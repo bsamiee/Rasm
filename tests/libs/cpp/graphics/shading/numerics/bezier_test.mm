@@ -51,7 +51,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Quadratic winding agrees with the c
         const bool above = start.y > 0;
         return above != (end.y > 0) && (start.x * end.y - end.x * start.y) / (end.y - start.y) > 0 ? (above ? 1 : -1) : 0;
     };
-    const auto found = probe<std::array<float, 2>>("bezier_probe", curves.size(), curves);
+    const auto found = probe<std::array<float, 2>>("bezier_probe", curves);
     std::ranges::for_each(std::views::zip(curves, found), [&](const auto& pair) {
         const auto& [posed, got] = pair;
         const auto winding = std::ranges::fold_left(posed.from_point() | std::views::adjacent_transform<2>(crossed), 0, std::plus{});
@@ -69,7 +69,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "The nearest place on a quadratic is
         {.curve = {{{2, 3}, {2, 3}, {2, 3}}}, .point = {4, 4}},
         {.curve = {{{-1, 0}, {1, 0}, {-1, 0}}}, .point = {0.05F, 0.01F}},
     }));
-    const auto found = probe<std::array<float, 2>>("bezier_probe", curves.size(), curves);
+    const auto found = probe<std::array<float, 2>>("bezier_probe", curves);
     std::ranges::for_each(std::views::zip(curves, found), [](const auto& pair) static {
         const auto& [posed, got] = pair;
         const auto nearest = std::ranges::min(posed.from_point() | std::views::transform([](simd_double2 way) static { return simd_length_squared(way); }));

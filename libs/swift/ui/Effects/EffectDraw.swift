@@ -49,8 +49,10 @@ extension DrawnEffect {
         let source = try textures.content()
         let draws = stated.isEmpty ? [.unchanged] : stated
         let limit = try draws.count > 1 ? textures.settledLimit(in: frame, into: &graph) : textures.limit
-        let targets = try draws.dropLast().map { _ throws(RenderingError) in try graph.effectTexture(like: textures.destination, label: "Effects.Step") } + [textures.destination]
-        _ = try zip(draws, chain(CollectionOfOne(source), targets).adjacentPairs()).map { draw, ends throws(RenderingError) in
+        let pictures = try textures.path(from: source, passes: draws.count) { count throws(RenderingError) in
+            try (0..<count).map { _ throws(RenderingError) in try graph.effectTexture(like: textures.destination, label: "Effects.Step") }
+        }
+        _ = try zip(draws, pictures.adjacentPairs()).map { draw, ends throws(RenderingError) in
             try draw.encode(textures.with { step in (step.source, step.destination, step.limit) = (ends.0, ends.1, limit) }, in: frame, passes: draws.count, into: &graph)
         }
     }
@@ -63,26 +65,19 @@ extension RenderedEffect {
 }
 
 public struct EffectDraw: Sendable {
-    struct Function: Hashable, Sendable {
-        let view: String
-        let kernel: String
-        let bundle: ShaderBundle
-        let usage: Shader.UsageType
-        let dithers: Bool
-    }
-
     static let unchanged = Self(effect_image())
-    static let plain = Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: unchanged.function.view), arguments: [])
+    static let plain = Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: unchanged.view), arguments: [])
     static let blank =
         unsafe CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast))?.makeImage()
         .map { image in Image(decorative: image, scale: 1) } ?? Image(systemName: "square")
     static let destinationColorProbes = [Color(.sRGBLinear, white: 0.25), Color(.sRGBLinear, red: 1, green: 0, blue: 0)]
 
-    let function: Function
+    private let bundle: ShaderBundle
+    private let dithers: Bool
     private(set) var authored: AuthoredRecord
     private let colors: [SIMD4<Float>]
     private let picture: FieldPicture?
-    private let reach: CGSize
+    private let reach: CGSize?
     private let spread: CGSize
     private let reads: [any MTLTexture]
     let needsTextures: Bool
@@ -91,6 +86,8 @@ public struct EffectDraw: Sendable {
     private var refusal: RenderingError?
     private var stated: [RenderingError.Refusal] = []
     var edges: (across: shading_texture_wrap, down: shading_texture_wrap) = (.clamp, .clamp)
+
+    private var view: String { "\(authored.name)_view" }
 }
 
 extension EffectDraw {
@@ -110,9 +107,8 @@ extension EffectDraw {
         reads: [any MTLTexture] = [], needsTextures: Bool = false, time: Double? = nil, dithers: Bool = false, refusal: RenderingError? = nil
     ) {
         self.init(
-            function: Function(view: "\(authored.name)_view", kernel: authored.name, bundle: bundle, usage: reach == nil ? .colorEffect : .layerEffect, dithers: dithers), authored: authored,
-            colors: colors, picture: picture, reach: reach ?? .zero, spread: spread ?? reach ?? .zero, reads: reads, needsTextures: needsTextures || !reads.isEmpty, time: time, limit: nil,
-            refusal: refusal)
+            bundle: bundle, dithers: dithers, authored: authored, colors: colors, picture: picture, reach: reach, spread: spread ?? reach ?? .zero, reads: reads,
+            needsTextures: needsTextures || !reads.isEmpty, time: time, limit: nil, refusal: refusal)
     }
 
     func limited(by outer: EffectLimit) -> Self {
@@ -123,16 +119,12 @@ extension EffectDraw {
 
     var refusals: [RenderingError.Refusal] { [refusal?.refusal].compactMap(\.self) + stated + authored.refusals }
 
-    func holds(_ record: String) -> Bool { authored.name == record }
-
-    func layout(of record: String) -> RecordLayout? { holds(record) ? authored.layout : nil }
-
     func driven(by member: AuthoredRecord.Member, of record: String) -> Self {
         var copy = self
-        switch (holds(record), function == Self.unchanged.function) {
-        case (true, _): copy.authored = authored.adding(member)
-        case (false, true): ()
-        case (false, false): copy.refusal = .refused(.init(.unknown, at: record, stating: "This effect draws \(authored.name) in place of the record named"))
+        switch authored.name {
+        case record: copy.authored = authored.adding(member)
+        case Self.unchanged.authored.name where bundle == EffectLibrary.bundle && reach == nil && !dithers: ()
+        default: copy.refusal = .refused(.init(.unknown, at: record, stating: "This effect draws \(authored.name) in place of the record named"))
         }
         return copy
     }
@@ -143,6 +135,7 @@ extension EffectDraw {
         let placement: effect_placement
         let record: Data
         let chain: Data
+        let kinds: UInt32
         let pictures: [FieldPicture]
         let reach: CGFloat
 
@@ -168,7 +161,7 @@ extension EffectDraw {
         let pictures = lowered.pictures + [picture].compactMap(\.self).filter { picture in isTexture || !lowered.pictures.contains(picture) }
         var settled = lowered.heading(as: effect_placement.self)
         settled.image = picture.flatMap { picture in pictures.lastIndex(of: picture) }.map { index in UInt32(index + 1) } ?? 0
-        return Placed(placement: settled, record: lowered.bytes, chain: lowered.chain, pictures: pictures, reach: CGFloat(lowered.reach))
+        return Placed(placement: settled, record: lowered.bytes, chain: lowered.chain, kinds: lowered.kinds, pictures: pictures, reach: CGFloat(lowered.reach))
     }
 
     // --- [DRAWING]
@@ -187,22 +180,22 @@ extension EffectDraw {
         let packed = try PackedPictures(placed.pictures, in: frame)
         let palette = Self.destinationColorProbes + colors.map(EffectContext.color(inLinearDisplayP3:))
         var shader = Shader(
-            function: ShaderFunction(library: .bundle(function.bundle.resources), name: placed.function(function.view)),
+            function: ShaderFunction(library: .bundle(bundle.resources), name: placed.function(view)),
             arguments: [bounds, .data(placed.record), .colorArray(palette), .image(packed.image ?? Self.blank), .data(placed.placement.laid(packed.parts, chain: placed.chain))])
-        shader.dithersColor = function.dithers
+        shader.dithersColor = dithers
         return shader
     }
 
     private func shown(in frame: EffectFrame, passes: Int) throws(RenderingError) -> InlinePass {
         let placed = try placed(viewing: frame, passes: passes)
         let most = frame.window.flatMap { _ in frame.canvas?.size } ?? CGSize(width: CGFloat.infinity, height: CGFloat.infinity)
-        let extent = CGSize(width: min(max(reach.width, spread.width) + placed.reach, most.width), height: min(max(reach.height, spread.height) + placed.reach, most.height))
+        let extent = CGSize(width: min(max(reach?.width ?? 0, spread.width) + placed.reach, most.width), height: min(max(reach?.height ?? 0, spread.height) + placed.reach, most.height))
         let shader = try shader(placed, in: frame, from: frame.window)
-        return switch function.usage {
+        return switch reach {
         case _ where !extent.width.isFinite || !extent.height.isFinite: throw .samplingExtent
-        case .layerEffect: .layer(shader, maxSampleOffset: extent, spread: spread)
-        case _ where placed.reach > 0 || spread != .zero: throw .samplingExtent
-        default: .color(shader)
+        case .some: .layer(shader, maxSampleOffset: extent, spread: spread)
+        case nil where placed.reach > 0 || spread != .zero: throw .samplingExtent
+        case nil: .color(shader)
         }
     }
 
@@ -233,6 +226,7 @@ extension EffectDraw {
             isUnbounded = isUnbounded || field.readsContent
             return Field.value(0)
         }
+        let reach = reach ?? .zero
         let texels = SIMD2(Double(reach.width + placed.reach), Double(reach.height + placed.reach)) / Double(frame.context.pixelLength)
         return isUnbounded || !(texels.max() < Double(Int32.max)) ? .whole : PictureWindows.Reach(margin: SIMD2<Int>(texels.rounded(.up)))
     }
@@ -270,7 +264,8 @@ extension EffectDraw {
                 .bytes(Array(placed.placement.laid(held.map(\.part), chain: placed.chain))), .bytes(Array(placed.record), accesses: read([source].compactMap(\.self) + reads)), .array(palette),
                 .array(held.isEmpty ? [MTLResourceID()] : held.map(\.texture.gpuResourceID), accesses: read(held.map(\.texture)))
             ])
-        try graph.encode(Pass(placed.function(function.kernel), bindings: bindings, library: .bundle(function.bundle)), label: "Effects.\(function.kernel)")
+        let constants: [Int: FunctionConstantValue] = bundle == EffectLibrary.bundle && !placed.chain.isEmpty ? [Int(field_kinds_constant): .uint32(placed.kinds)] : [:]
+        try graph.encode(Pass(placed.function(authored.name), bindings: bindings, library: .bundle(bundle), constants: constants), label: "Effects.\(authored.name)")
     }
 }
 

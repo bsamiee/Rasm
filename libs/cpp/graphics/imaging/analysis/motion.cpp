@@ -4,7 +4,6 @@
 #include <array>
 #include <bit>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <ranges>
@@ -193,17 +192,9 @@ auto planned(const imaging_motion_stack& stack, const scheduling_request& reques
 
 // --- [INTERFACE]
 
-extern "C" auto imaging_flow_plan(const imaging_flow* flow, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*flow, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_flow, imaging_flow, flow)
+SCHEDULING_PLAN(imaging_frame_between, imaging_frame_between, between)
 
-extern "C" auto imaging_frame_between_plan(const imaging_frame_between* between, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
-    -> std::size_t {
-    return scheduling::stated([&] { return planned(*between, *request); }, storage, size, refusal);
-}
-
-extern "C" auto imaging_motion_layers_plan(const imaging_motion_stack* stack, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*stack, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_motion_layers, imaging_motion_stack, stack)
 
 }

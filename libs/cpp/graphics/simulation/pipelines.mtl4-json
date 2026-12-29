@@ -1,0 +1,1005 @@
+{
+  "function_descriptors": {
+    "library_function_descriptors": [],
+    "specialized_function_descriptors": [
+      {
+        "constant_values": [
+          {
+            "id": {
+              "data": 0
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": false
+            },
+            "value_type": "ConstantBool"
+          }
+        ],
+        "function_descriptor": "#imaging_multigrid_advance_deep",
+        "label": "0"
+      },
+      {
+        "constant_values": [
+          {
+            "id": {
+              "data": 0
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": false
+            },
+            "value_type": "ConstantBool"
+          }
+        ],
+        "function_descriptor": "#imaging_multigrid_bottom",
+        "label": "1"
+      },
+      {
+        "constant_values": [
+          {
+            "id": {
+              "data": 0
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": false
+            },
+            "value_type": "ConstantBool"
+          }
+        ],
+        "function_descriptor": "#imaging_multigrid_bottom_lanes",
+        "label": "2"
+      },
+      {
+        "constant_values": [
+          {
+            "id": {
+              "data": 0
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": false
+            },
+            "value_type": "ConstantBool"
+          },
+          {
+            "id": {
+              "data": 1
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": false
+            },
+            "value_type": "ConstantBool"
+          }
+        ],
+        "function_descriptor": "#imaging_multigrid_relax",
+        "label": "3"
+      },
+      {
+        "constant_values": [
+          {
+            "id": {
+              "data": 0
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": false
+            },
+            "value_type": "ConstantBool"
+          },
+          {
+            "id": {
+              "data": 1
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": true
+            },
+            "value_type": "ConstantBool"
+          }
+        ],
+        "function_descriptor": "#imaging_multigrid_relax",
+        "label": "4"
+      },
+      {
+        "constant_values": [
+          {
+            "id": {
+              "data": 0
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": true
+            },
+            "value_type": "ConstantBool"
+          }
+        ],
+        "function_descriptor": "#imaging_multigrid_bottom",
+        "label": "5"
+      },
+      {
+        "constant_values": [
+          {
+            "id": {
+              "data": 0
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": true
+            },
+            "value_type": "ConstantBool"
+          },
+          {
+            "id": {
+              "data": 1
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": false
+            },
+            "value_type": "ConstantBool"
+          }
+        ],
+        "function_descriptor": "#imaging_multigrid_relax",
+        "label": "6"
+      },
+      {
+        "constant_values": [
+          {
+            "id": {
+              "data": 0
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 0
+            },
+            "value_type": "ConstantUInt"
+          }
+        ],
+        "function_descriptor": "#simulation_forces",
+        "label": "7"
+      },
+      {
+        "constant_values": [
+          {
+            "id": {
+              "data": 0
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 0
+            },
+            "value_type": "ConstantUInt"
+          }
+        ],
+        "function_descriptor": "#simulation_matter_change",
+        "label": "8"
+      },
+      {
+        "constant_values": [
+          {
+            "id": {
+              "data": 0
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 0
+            },
+            "value_type": "ConstantUInt"
+          }
+        ],
+        "function_descriptor": "#simulation_mixture_feed",
+        "label": "9"
+      },
+      {
+        "constant_values": [
+          {
+            "id": {
+              "data": 0
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 0
+            },
+            "value_type": "ConstantUInt"
+          }
+        ],
+        "function_descriptor": "#simulation_velocity",
+        "label": "10"
+      },
+      {
+        "constant_values": [
+          {
+            "id": {
+              "data": 0
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 0
+            },
+            "value_type": "ConstantUInt"
+          }
+        ],
+        "function_descriptor": "#simulation_walls",
+        "label": "11"
+      },
+      {
+        "constant_values": [
+          {
+            "id": {
+              "data": 0
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 0
+            },
+            "value_type": "ConstantUInt"
+          },
+          {
+            "id": {
+              "data": 1
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 16
+            },
+            "value_type": "ConstantUInt"
+          },
+          {
+            "id": {
+              "data": 2
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 0
+            },
+            "value_type": "ConstantUInt"
+          },
+          {
+            "id": {
+              "data": 3
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 1
+            },
+            "value_type": "ConstantUInt"
+          }
+        ],
+        "function_descriptor": "#simulation_pressure_transform",
+        "label": "12"
+      },
+      {
+        "constant_values": [
+          {
+            "id": {
+              "data": 0
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 0
+            },
+            "value_type": "ConstantUInt"
+          },
+          {
+            "id": {
+              "data": 1
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 16
+            },
+            "value_type": "ConstantUInt"
+          },
+          {
+            "id": {
+              "data": 2
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 1
+            },
+            "value_type": "ConstantUInt"
+          },
+          {
+            "id": {
+              "data": 3
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 0
+            },
+            "value_type": "ConstantUInt"
+          }
+        ],
+        "function_descriptor": "#simulation_pressure_transform",
+        "label": "13"
+      },
+      {
+        "constant_values": [
+          {
+            "id": {
+              "data": 0
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 0
+            },
+            "value_type": "ConstantUInt"
+          },
+          {
+            "id": {
+              "data": 1
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 32
+            },
+            "value_type": "ConstantUInt"
+          },
+          {
+            "id": {
+              "data": 2
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 0
+            },
+            "value_type": "ConstantUInt"
+          },
+          {
+            "id": {
+              "data": 3
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 1
+            },
+            "value_type": "ConstantUInt"
+          }
+        ],
+        "function_descriptor": "#simulation_pressure_transform",
+        "label": "14"
+      },
+      {
+        "constant_values": [
+          {
+            "id": {
+              "data": 0
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 0
+            },
+            "value_type": "ConstantUInt"
+          },
+          {
+            "id": {
+              "data": 1
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 32
+            },
+            "value_type": "ConstantUInt"
+          },
+          {
+            "id": {
+              "data": 2
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 1
+            },
+            "value_type": "ConstantUInt"
+          },
+          {
+            "id": {
+              "data": 3
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 0
+            },
+            "value_type": "ConstantUInt"
+          }
+        ],
+        "function_descriptor": "#simulation_pressure_transform",
+        "label": "15"
+      },
+      {
+        "constant_values": [
+          {
+            "id": {
+              "data": 0
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 1
+            },
+            "value_type": "ConstantUInt"
+          },
+          {
+            "id": {
+              "data": 1
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 16
+            },
+            "value_type": "ConstantUInt"
+          },
+          {
+            "id": {
+              "data": 2
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 1
+            },
+            "value_type": "ConstantUInt"
+          },
+          {
+            "id": {
+              "data": 3
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 1
+            },
+            "value_type": "ConstantUInt"
+          }
+        ],
+        "function_descriptor": "#simulation_pressure_transform",
+        "label": "16"
+      },
+      {
+        "constant_values": [
+          {
+            "id": {
+              "data": 0
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 1
+            },
+            "value_type": "ConstantUInt"
+          },
+          {
+            "id": {
+              "data": 1
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 32
+            },
+            "value_type": "ConstantUInt"
+          },
+          {
+            "id": {
+              "data": 2
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 0
+            },
+            "value_type": "ConstantUInt"
+          },
+          {
+            "id": {
+              "data": 3
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 1
+            },
+            "value_type": "ConstantUInt"
+          }
+        ],
+        "function_descriptor": "#simulation_pressure_transform",
+        "label": "17"
+      },
+      {
+        "constant_values": [
+          {
+            "id": {
+              "data": 0
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 1
+            },
+            "value_type": "ConstantUInt"
+          },
+          {
+            "id": {
+              "data": 1
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 32
+            },
+            "value_type": "ConstantUInt"
+          },
+          {
+            "id": {
+              "data": 2
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 1
+            },
+            "value_type": "ConstantUInt"
+          },
+          {
+            "id": {
+              "data": 3
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 0
+            },
+            "value_type": "ConstantUInt"
+          }
+        ],
+        "function_descriptor": "#simulation_pressure_transform",
+        "label": "18"
+      },
+      {
+        "constant_values": [
+          {
+            "id": {
+              "data": 0
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 2
+            },
+            "value_type": "ConstantUInt"
+          },
+          {
+            "id": {
+              "data": 1
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 32
+            },
+            "value_type": "ConstantUInt"
+          },
+          {
+            "id": {
+              "data": 2
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 1
+            },
+            "value_type": "ConstantUInt"
+          },
+          {
+            "id": {
+              "data": 3
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 1
+            },
+            "value_type": "ConstantUInt"
+          }
+        ],
+        "function_descriptor": "#simulation_pressure_transform",
+        "label": "19"
+      },
+      {
+        "constant_values": [
+          {
+            "id": {
+              "data": 0
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 32
+            },
+            "value_type": "ConstantUInt"
+          },
+          {
+            "id": {
+              "data": 1
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": false
+            },
+            "value_type": "ConstantBool"
+          }
+        ],
+        "function_descriptor": "#simulation_ocean_columns",
+        "label": "20"
+      },
+      {
+        "constant_values": [
+          {
+            "id": {
+              "data": 0
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 32
+            },
+            "value_type": "ConstantUInt"
+          },
+          {
+            "id": {
+              "data": 1
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": false
+            },
+            "value_type": "ConstantBool"
+          }
+        ],
+        "function_descriptor": "#simulation_ocean_rows",
+        "label": "21"
+      },
+      {
+        "constant_values": [
+          {
+            "id": {
+              "data": 0
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": 32
+            },
+            "value_type": "ConstantUInt"
+          },
+          {
+            "id": {
+              "data": 1
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": true
+            },
+            "value_type": "ConstantBool"
+          }
+        ],
+        "function_descriptor": "#simulation_ocean_rows",
+        "label": "22"
+      },
+      {
+        "constant_values": [
+          {
+            "id": {
+              "data": 2
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": false
+            },
+            "value_type": "ConstantBool"
+          }
+        ],
+        "function_descriptor": "#imaging_multigrid_measure_deep",
+        "label": "23"
+      },
+      {
+        "constant_values": [
+          {
+            "id": {
+              "data": 2
+            },
+            "id_type": "FunctionConstantIndex",
+            "value": {
+              "data": true
+            },
+            "value_type": "ConstantBool"
+          }
+        ],
+        "function_descriptor": "#imaging_multigrid_measure_deep",
+        "label": "24"
+      }
+    ]
+  },
+  "generator": "MetalFramework",
+  "pipeline_descriptors": {
+    "compute_pipeline_descriptors": [
+      {
+        "compute_function_descriptor": "#imaging_multigrid_faces",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "#imaging_multigrid_residual",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "#imaging_multigrid_restrict",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "#imaging_multigrid_search_deep",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "#imaging_multigrid_sum",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "#simulation_divergence",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "#simulation_fill",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "#simulation_foam_advance",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "#simulation_foam_surface",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "#simulation_matter_carry",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "#simulation_matter_drain",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "#simulation_matter_rest",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "#simulation_matter_weigh",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "#simulation_measured",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "#simulation_mixture_carry",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "#simulation_mixture_flux",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "#simulation_ocean_spectrum",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "#simulation_project",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "#simulation_velocity_predict",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "#simulation_wave_advance",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "#simulation_wave_raise",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "#simulation_wave_slopes",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "#simulation_weights",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "fnd:0",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "fnd:1",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "fnd:10",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "fnd:11",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "fnd:12",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "fnd:13",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "fnd:14",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "fnd:15",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "fnd:16",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "fnd:17",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "fnd:18",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "fnd:19",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "fnd:2",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "fnd:20",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "fnd:21",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "fnd:22",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "fnd:23",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "fnd:24",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "fnd:3",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "fnd:4",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "fnd:5",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "fnd:6",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "fnd:7",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "fnd:8",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      },
+      {
+        "compute_function_descriptor": "fnd:9",
+        "options": {
+          "shader_reflection": "BindingInfo"
+        }
+      }
+    ]
+  },
+  "version": {
+    "major": 0,
+    "minor": 1,
+    "sub_minor": 0
+  }
+}

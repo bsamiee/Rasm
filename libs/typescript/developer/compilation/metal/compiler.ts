@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { hashFile, hashObject } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
-import { Array, Cache, Duration, Effect, Exit, FileSystem, Option, Order, Struct } from 'effect';
+import { Array, Cache, Effect, FileSystem, Option, Order, Struct } from 'effect';
 import { CompilerCache } from '#/compiler-cache';
 import { Includes } from '#/includes';
 
@@ -31,7 +31,8 @@ const MetalCompiler = Object.assign(
         const configured = (args: readonly string[]) => Includes.inputs(args).map(located);
         const invoke = Effect.fnUntraced(function* (words: readonly string[], output: string, configurations: readonly string[], unit: string) {
             const ended = yield* xcrun(['metal', ...words, '-MD', '-MF', `${output}.d`, '-o', output]);
-            const rule = yield* NxWorkspace.readOptional(`${output}.d`);
+            const failed = !ended.hasExitCode(0);
+            const rule = failed ? Option.none() : yield* NxWorkspace.readOptional(`${output}.d`);
             const files = rule.pipe(
                 Option.map((listed) =>
                     listed
@@ -44,10 +45,11 @@ const MetalCompiler = Object.assign(
                 Option.filter((paths) => paths.includes(located(unit))),
                 Option.map((paths) => Array.dedupe([...configurations, ...paths])),
             );
-            return { text: ended.stderr, failed: !ended.hasExitCode(0), files };
+            return { text: ended.stderr, failed, files };
         });
         const textures = Effect.fnUntraced(function* ([folder, options, configurations]: readonly [string, readonly string[], readonly string[]]) {
-            const headers = (yield* fs.readDirectory(folder, { recursive: true })).toSorted(Order.String).map((name) => [name, hashFile(join(folder, name))] as const);
+            const entries = yield* fs.readDirectory(folder, { recursive: true });
+            const headers = (yield* Effect.filter(entries, (name) => Effect.map(fs.stat(join(folder, name)), ({ type }) => type === 'File'))).toSorted(Order.String).map((name) => [name, hashFile(join(folder, name))] as const);
             const cache = 'Modules';
             const modules = (directory: string) => ['-fmodules-validate-input-files-content', `-fmodules-cache-path=${directory}`];
             const emit = ['-Xclang', '-module-file-deps', '-Xclang', '-emit-module', '-Xclang', '-fmodule-name=textures', '-x', 'metal', '-c'];
@@ -57,14 +59,14 @@ const MetalCompiler = Object.assign(
             const moduleCache = join(directory, cache);
             const unit = join(directory, 'module.modulemap');
             const flags = modules(moduleCache);
-            const { at, failed } = yield* getOrCompute(
+            const module = yield* getOrCompute(
                 key,
                 (output) => invoke([...options, ...flags, ...emit, unit], output, configurations, unit),
                 (path) => extname(path) === '.pcm' && NxWorkspace.isContained(relative(moduleCache, path)),
             );
-            return { failed, args: failed ? flags : [...flags, '-Xclang', `-fmodule-file=${at}`] };
+            return { ...module, args: [...flags, '-Xclang', `-fmodule-file=${module.at}`] };
         });
-        const textureModules = yield* Cache.makeWith(textures, { capacity: Infinity, timeToLive: (exit) => (Exit.isSuccess(exit) && !exit.value.failed ? Duration.infinity : Duration.zero) });
+        const textureModules = yield* Cache.make({ capacity: Infinity, lookup: textures });
         const compiling = (mode: readonly string[]) =>
             Effect.fnUntraced(function* (unit: string, words: readonly string[], folder?: string) {
                 const flags = Includes.options(words, located).filter(({ word }) => word !== '');
@@ -72,9 +74,14 @@ const MetalCompiler = Object.assign(
                 const moduleOptions = flags.flatMap(({ word, search, args }) => (search === undefined && word !== '-mllvm' ? args : []));
                 const source = unit.endsWith('.metal') ? [unit] : ['-include', unit, '-x', 'metal', '/dev/null'];
                 const configurations = configured(options);
-                const loaded = folder === undefined ? [] : (yield* Cache.get(textureModules, [folder, moduleOptions, configurations])).args;
-                const args = [...options, ...loaded, ...mode, ...source];
-                return yield* getOrCompute(hashObject([identity, args]), (output) => invoke(args, output, configurations, unit));
+                const loaded = folder === undefined ? undefined : yield* Cache.get(textureModules, [folder, moduleOptions, configurations]);
+                const args = [...options, ...(loaded?.args ?? []), ...mode, ...source];
+                return loaded?.failed === true
+                    ? loaded
+                    : yield* Effect.map(
+                          getOrCompute(hashObject([identity, args]), (output) => invoke(args, output, configurations, unit)),
+                          (compiled) => ({ ...compiled, text: (loaded?.text ?? '') + compiled.text }),
+                      );
             });
         const link = Effect.fnUntraced(function* (inputs: readonly string[], flags: readonly string[]) {
             const files = inputs.map(located);

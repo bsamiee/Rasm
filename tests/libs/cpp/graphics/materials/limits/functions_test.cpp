@@ -18,6 +18,7 @@
 #include <string_view>
 
 #include "functions.hxx"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/surfaces/properties.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -27,42 +28,42 @@ namespace {
 constexpr float infinity = std::numeric_limits<float>::infinity();
 constexpr float nothing = std::numeric_limits<float>::quiet_NaN();
 constexpr auto last_count = std::numeric_limits<std::uint32_t>::max();
-constexpr std::size_t roughness = 16;
-constexpr std::size_t specular_weight = 15;
-constexpr std::size_t haze = 71;
-constexpr std::size_t strongest_haze = 68;
-constexpr std::size_t haze_roughness = 20;
-constexpr std::array indices_of_refraction{17UZ, 49UZ, 61UZ};
-constexpr std::array moments{18UZ, 19UZ, 22UZ, 23UZ, 50UZ, 51UZ};
 
-auto surface(const std::uint32_t seed) -> functions::Surface {
+auto surface(const std::uint32_t seed) -> shading_surface_properties {
     std::minstd_rand draws{seed};
     const auto drawn = [&](const float least, const float most) { return std::uniform_real_distribution<float>{least, most}(draws); };
-    functions::Surface held{};
-    std::ranges::generate(std::span{held.lanes}.first(offsetof(shading_surface_properties, haze_lean) / sizeof(float)), [&] { return drawn(0.05F, 1.0F); });
-    std::ranges::for_each(indices_of_refraction, [&](const std::size_t lane) { held.lanes[lane] = drawn(1.2F, 2.5F); });
-    std::ranges::for_each(moments, [&](const std::size_t lane) { held.lanes[lane] = drawn(-0.6F, 0.6F); });
-    held.lanes[roughness] = drawn(0.05F, 0.7F);
-    held.lanes[haze_roughness] = std::lerp(held.lanes[roughness], 1.0F, drawn(0.1F, 1.0F));
-    held.lanes[strongest_haze] = 1.0F;
+    functions::Surface raw{};
+    std::ranges::generate(std::span{raw.lanes}.first(offsetof(shading_surface_properties, haze_lean) / sizeof(float)), [&] { return drawn(0.05F, 1.0F); });
+    auto held = std::bit_cast<shading_surface_properties>(raw);
+    std::ranges::for_each(std::array{&held.ior, &held.coat_ior, &held.film_ior}, [&](auto* index) { *index = drawn(1.2F, 2.5F); });
+    std::ranges::for_each(std::array{&held.anisotropy, &held.haze_anisotropy, &held.coat_anisotropy}, [&](auto* moment) { *moment = {drawn(-0.6F, 0.6F), drawn(-0.6F, 0.6F)}; });
+    held.roughness = drawn(0.05F, 0.7F);
+    held.haze_roughness = std::lerp(held.roughness, 1.0F, drawn(0.1F, 1.0F));
+    held.haze.x = 1.0F;
     return held;
 }
 
+auto mixed(const shading_surface_properties& first, const shading_surface_properties& second, float share) -> shading_surface_properties {
+    return std::bit_cast<shading_surface_properties>(functions::mixed(std::bit_cast<functions::Surface>(first), std::bit_cast<functions::Surface>(second), share));
+}
+
+auto centers(std::size_t side, float width) {
+    const auto at = [pitch = width / static_cast<float>(side)](std::size_t place) { return (static_cast<float>(place) + 0.5F) * pitch; };
+    return std::views::indices(side * side) | std::views::transform([=](std::size_t index) { return std::array{at(index % side), at(index / side)}; });
+}
+
 auto struck(const functions::Marks& marks, const float texel) -> functions::Pressed {
-    constexpr std::size_t side = 192;
-    constexpr float width = 96.0F;
-    const auto at = [](const std::size_t place) { return (static_cast<float>(place) + 0.5F) * (width / static_cast<float>(side)); };
-    const auto taken = std::views::indices(side * side) | std::views::transform([&](const std::size_t index) { return functions::pressed(marks, {at(index % side), at(index / side)}, texel); });
+    const auto taken = centers(192U, 96.0F) | std::views::transform([&](auto at) { return functions::pressed(marks, at, texel); });
     const auto sum = std::ranges::fold_left(taken, functions::Pressed{}, [](const functions::Pressed& held, const functions::Pressed& next) static {
         return functions::Pressed{.depth = held.depth + next.depth, .steepness = held.steepness + next.steepness};
     });
-    constexpr auto count = static_cast<float>(side * side);
+    const auto count = static_cast<float>(taken.size());
     return {.depth = sum.depth / count, .steepness = sum.steepness / count};
 }
 
-auto farthest(const functions::Surface& left, const functions::Surface& right) -> float {
-    return std::ranges::max(std::views::zip_transform(
-        [](const float one, const float other) { return std::isfinite(one) && std::isfinite(other) ? std::abs(one - other) / std::max(1.0F, std::abs(other)) : infinity; }, left.lanes, right.lanes));
+auto farthest(const shading_surface_properties& left, const shading_surface_properties& right) -> float {
+    const auto distance = [](float one, float other) static { return std::isfinite(one) && std::isfinite(other) ? std::abs(one - other) / std::max(1.0F, std::abs(other)) : infinity; };
+    return std::ranges::max(std::views::zip_transform(distance, std::bit_cast<functions::Surface>(left).lanes, std::bit_cast<functions::Surface>(right).lanes));
 }
 
 }
@@ -84,7 +85,7 @@ TEST_CASE("a fold over a computed count runs its whole rounds, and none for a co
 }
 
 TEST_CASE("octaves run one more than the whole part of a detail, end at the limit a host is told, and never start for a detail that is no number of them", "[limits]") {
-    const auto last = functions::octave_limit();
+    constexpr std::uint32_t last = shading_octaves_limit_count;
     const auto [detail, want] = GENERATE_COPY(table<float, std::uint32_t>(
         {{0.0F, 1U},
             {0.25F, 2U},
@@ -110,62 +111,57 @@ TEST_CASE("a mixture gives back a surface mixed with itself, and one side whole 
     const auto one = surface(seed);
     const auto other = surface(seed + 100U);
     CAPTURE(share);
-    CHECK(farthest(functions::mixed(one, one, share), one) < 1e-3F);
-    CHECK(farthest(functions::mixed(one, other, 0.0F), one) < 1e-3F);
-    CHECK(farthest(functions::mixed(one, other, 1.0F), other) < 1e-3F);
+    CHECK(farthest(mixed(one, one, share), one) < 1e-3F);
+    CHECK(farthest(mixed(one, other, 0.0F), one) < 1e-3F);
+    CHECK(farthest(mixed(one, other, 1.0F), other) < 1e-3F);
 }
 
 TEST_CASE("a mixture is never smoother than the smoother of its sides", "[limits]") {
-    const auto dark = GENERATE(0U, 1U, 2U, 3U);
+    const auto first = GENERATE(1.0F, 0.0F);
+    const auto second = GENERATE(1.0F, 0.0F);
     const auto share = GENERATE(0.001F, 0.5F, 0.999F);
     const auto seed = GENERATE(range(1U, 9U));
-    auto one = surface(seed);
-    auto other = surface(seed + 100U);
-    one.lanes[haze] = 0.0F;
-    other.lanes[haze] = 0.0F;
-    one.lanes[specular_weight] = (dark & 1U) != 0U ? 0.0F : 1.0F;
-    other.lanes[specular_weight] = (dark & 2U) != 0U ? 0.0F : 1.0F;
-    CAPTURE(dark, share, one.lanes[roughness], other.lanes[roughness]);
-    CHECK(functions::mixed(one, other, share).lanes[roughness] >= std::min(one.lanes[roughness], other.lanes[roughness]) - 1e-3F);
+    const auto weighted = [](shading_surface_properties side, float specular) static {
+        side.haze.w = 0.0F;
+        side.specular.w = specular;
+        return side;
+    };
+    const auto one = weighted(surface(seed), first);
+    const auto other = weighted(surface(seed + 100U), second);
+    CAPTURE(first, second, share, one.roughness, other.roughness);
+    CHECK(mixed(one, other, share).roughness >= std::min(one.roughness, other.roughness) - 1e-3F);
 }
 
 TEST_CASE("a ground face shows the same share of stone near and far, however little of the form it took off", "[limits]") {
-    constexpr std::size_t side = 256;
-    constexpr float width = 128.0F;
     const auto cut = GENERATE(0.2F, 0.45F, 3.0F);
-    const auto shown = std::views::indices(side * side) | std::views::transform([&](const std::size_t index) {
-        const auto at = [](const std::size_t place) { return (static_cast<float>(place) + 0.5F) * (width / static_cast<float>(side)); };
-        return functions::stony(cut, {at(index % side), at(index / side)}, 0.02F);
-    });
-    const float near = std::ranges::fold_left(shown, 0.0F, std::plus{}) / static_cast<float>(side * side);
+    const auto shown = centers(256U, 128.0F) | std::views::transform([&](auto at) { return functions::stony(cut, at, 0.02F); });
+    const float near = std::ranges::fold_left(shown, 0.0F, std::plus{}) / static_cast<float>(shown.size());
     const float far = functions::stony(cut, {0.0F, 0.0F}, 40.0F);
     CAPTURE(cut, near, far);
     CHECK(std::abs(far / near - 1.0F) < 0.12F);
 }
 
 TEST_CASE("lays brushed across each other keep their places wherever one is worn a little smoother", "[limits]") {
-    constexpr std::size_t moment = 18;
     const auto [along, across] = GENERATE(table<float, float>({{0.33F, 0.35F}, {0.34F, 0.34F}, {0.35F, 0.33F}}));
     const auto share = GENERATE(0.2F, 0.5F, 0.8F);
     auto one = surface(1U);
     auto other = one;
-    one.lanes[haze] = other.lanes[haze] = 0.0F;
-    one.lanes[roughness] = along;
-    other.lanes[roughness] = across;
-    one.lanes[moment] = 0.9F;
-    other.lanes[moment] = -0.9F;
-    one.lanes[moment + 1] = other.lanes[moment + 1] = 0.0F;
+    one.haze.w = other.haze.w = 0.0F;
+    one.roughness = along;
+    other.roughness = across;
+    one.anisotropy = {0.9F, 0.0F};
+    other.anisotropy = {-0.9F, 0.0F};
     CAPTURE(along, across, share);
-    CHECK(std::abs(functions::mixed(one, other, share).lanes[moment] - 0.9F) < 1e-3F);
-    CHECK(std::abs(functions::mixed(other, one, share).lanes[moment] - 0.9F) < 1e-3F);
+    CHECK(std::abs(mixed(one, other, share).anisotropy.x - 0.9F) < 1e-3F);
+    CHECK(std::abs(mixed(other, one, share).anisotropy.x - 0.9F) < 1e-3F);
 }
 
 TEST_CASE("marks press the same mean depth into a face whatever share of one a texel spans", "[limits]") {
     const auto [name, marks] = GENERATE(table<std::string_view, functions::Marks>(
-        {{"sparse", {.share = 0.2F, .easing = 1.0F, .stretch = 0.0F, .contrast = 0.0F, .halvings = 0U, .evenness = 0.0F}},
-            {"crowded", {.share = 4.0F, .easing = 0.6F, .stretch = 0.0F, .contrast = 0.0F, .halvings = 2U, .evenness = 0.0F}},
-            {"crowded and clustered", {.share = 4.0F, .easing = 1.0F, .stretch = 1.0F, .contrast = 2.5F, .halvings = 0U, .evenness = 0.0F}},
-            {"blow beside blow", {.share = 4.0F, .easing = 1.0F, .stretch = 0.0F, .contrast = 0.0F, .halvings = 0U, .evenness = 0.05F}}}));
+        {{"sparse", {.share = 0.2F, .easing = 1.0F}},
+            {"crowded", {.share = 4.0F, .easing = 0.6F, .halvings = 2U}},
+            {"crowded and clustered", {.share = 4.0F, .easing = 1.0F, .stretch = 1.0F, .contrast = 2.5F}},
+            {"blow beside blow", {.share = 4.0F, .easing = 1.0F, .evenness = 0.05F}}}));
     const float fine = struck(marks, 0.05F).depth;
     std::ranges::for_each(std::array{0.3F, 0.7F, 1.5F, 48.0F}, [&](const float texel) {
         const float depth = struck(marks, texel).depth;
@@ -176,7 +172,7 @@ TEST_CASE("marks press the same mean depth into a face whatever share of one a t
 
 TEST_CASE("a hammered face spreads its shine as wide from across the street as in the hand", "[limits]") {
     const auto evenness = GENERATE(0.0F, 0.05F);
-    const functions::Marks marks{.share = 4.0F, .easing = 1.0F, .stretch = 0.0F, .contrast = 0.0F, .halvings = 0U, .evenness = evenness};
+    const functions::Marks marks{.share = 4.0F, .easing = 1.0F, .evenness = evenness};
     const float near = struck(marks, 0.05F).steepness;
     const float far = struck(marks, 48.0F).steepness;
     CAPTURE(evenness, near, far);
@@ -199,21 +195,13 @@ TEST_CASE("a tilted texel keeps facing out of its plane and stands on both of it
 }
 
 TEST_CASE("damp climbs a wall as high as Hall and Hoff's theory and two walls of Rirsch and Zhang say", "[limits]") {
-    struct Row {
-        const char* wall;
-        functions::Wall built;
-        float years;
-        float height;
-        float tolerance;
-    };
-
-    const auto [name, built, years, height, tolerance] = GENERATE(values<Row>({
-        {.wall = "limestone, 150 mm, steady", .built = {0.15F, 0.001F, 0.2F, 0.526F}, .years = 100.0F, .height = 0.61F, .tolerance = 0.03F},
-        {.wall = "the same after 31 days", .built = {0.15F, 0.001F, 0.2F, 0.526F}, .years = 31.0F / 365.25F, .height = 0.95F * 0.61F, .tolerance = 0.03F},
-        {.wall = "gravity against 1000 mm", .built = {0.056F, 0.001F, 0.2F, 0.07363F}, .years = 100.0F, .height = 0.951F, .tolerance = 0.005F},
-        {.wall = "gravity against 500 mm", .built = {0.056F, 0.001F, 0.2F, 0.29453F}, .years = 100.0F, .height = 0.488F, .tolerance = 0.005F},
-        {.wall = "brick in lean mortar", .built = {0.11F, 0.0012F, 0.34F, 0.526F}, .years = 1.0F, .height = 0.48F, .tolerance = 0.03F},
-        {.wall = "brick in cement mortar", .built = {0.11F, 0.00025F, 0.34F, 0.526F}, .years = 1.0F, .height = 0.09F, .tolerance = 0.15F},
+    const auto [name, built, years, height, tolerance] = GENERATE(table<std::string_view, functions::Wall, float, float, float>({
+        {"limestone, 150 mm, steady", {0.15F, 0.001F, 0.2F, 0.526F}, 100.0F, 0.61F, 0.03F},
+        {"the same after 31 days", {0.15F, 0.001F, 0.2F, 0.526F}, 31.0F / 365.25F, 0.95F * 0.61F, 0.03F},
+        {"gravity against 1000 mm", {0.056F, 0.001F, 0.2F, 0.07363F}, 100.0F, 0.951F, 0.005F},
+        {"gravity against 500 mm", {0.056F, 0.001F, 0.2F, 0.29453F}, 100.0F, 0.488F, 0.005F},
+        {"brick in lean mortar", {0.11F, 0.0012F, 0.34F, 0.526F}, 1.0F, 0.48F, 0.03F},
+        {"brick in cement mortar", {0.11F, 0.00025F, 0.34F, 0.526F}, 1.0F, 0.09F, 0.15F},
     }));
     CAPTURE(name, years);
     CHECK(std::abs(functions::damp_height(built, years) - height) <= tolerance * height);

@@ -6,7 +6,6 @@
 #include <array>
 #include <cstdint>
 #include <numbers>
-#include <ranges>
 
 #include "graphics/imaging/camera/flares.h"
 #include "metal/operation.hxx"
@@ -21,7 +20,7 @@ using test::metal::Operation_stage;
 TEST_CASE("An element reads its own colors at the place its ramp states", "[native][gpu][camera]") {
     const auto [offset, green, blue] = GENERATE(table<float, float, float>({{0.0F, 0.75F, 0.25F}, {0.5F, 1.0F, 0.0F}}));
     CAPTURE(offset);
-    @autoreleasepool {
+    test::metal::with_stage(1U, 1U, [&](const Operation_stage& stage) {
         constexpr imaging_lamp lamp{.anchor = {.position = {0.5F, 0.75F}}, .light = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .radius = 0.02F};
         const imaging_flare_element streak{
             .shape = imaging_flare_shape_streak,
@@ -46,9 +45,9 @@ TEST_CASE("An element reads its own colors at the place its ramp states", "[nati
             .size = 1.0F
         };
         constexpr float gain = 0.75F * 0.75F;
-        CHECK_THAT(Operation_stage(1U, 1U).picture(imaging_flare_plan, scene, imaging_flare_role_light).front(),
+        CHECK_THAT(stage.picture(imaging_flare_plan, scene, imaging_flare_role_light).front(),
             Catch::Matchers::RangeEquals(std::array{0.0F, gain * green, gain * blue, 0.0F}, test::Tolerance{.absolute = 2e-6}));
-    }
+    });
 }
 
 TEST_CASE("Images of a picture take the color of each pair of faces and fade toward its corners", "[gpu][camera]") {
@@ -57,22 +56,19 @@ TEST_CASE("Images of a picture take the color of each pair of faces and fade tow
     CAPTURE(count, colored);
     constexpr std::uint32_t width = 5U;
     constexpr std::uint32_t height = 3U;
-    @autoreleasepool {
-        const Operation_stage stage{width, height};
+    test::metal::with_stage(width, height, [&](const Operation_stage& stage) {
         const auto source = [](std::uint32_t x, std::uint32_t y) static { return std::array{0.125F * static_cast<float>(1U + x), 0.25F * static_cast<float>(y), 0.875F, 1.0F}; };
         const imaging_flare_scene scene{.ghosts = {.count = count, .sizes = {1.0F, 1.0F}, .modulation = colored ? 1.0F : 0.0F}, .size = 1.0F};
         const auto picture = stage.picture(imaging_flare_plan, scene, imaging_flare_role_light, {{.role = imaging_flare_role_source, .object = stage.plane(source)}});
-        std::ranges::for_each(std::views::indices(width * height), [&](std::uint32_t at) {
-            const auto x = at % width;
-            const auto y = at / width;
+        stage.each_pixel(picture, [&](std::uint32_t x, std::uint32_t y, const std::array<float, 4>& pixel) {
             CAPTURE(x, y);
             const auto across = static_cast<double>(2U * x + 1U) / width - 1.0;
             const auto down = static_cast<double>(2U * y + 1U) / height - 1.0;
             const auto fade = std::max(0.0, 1.0 - across * across - down * down);
             const auto lane = [&](std::uint32_t channel) { return fade * double{source(x, y)[channel]} * (colored ? (count + 2U - channel) / 3U : count) / count; };
-            CHECK_THAT(picture[at], Catch::Matchers::RangeEquals(std::array{lane(0U), lane(1U), lane(2U), 0.0}, test::Tolerance{.absolute = 1e-3}));
+            CHECK_THAT(pixel, Catch::Matchers::RangeEquals(std::array{lane(0U), lane(1U), lane(2U), 0.0}, test::Tolerance{.absolute = 1e-3}));
         });
-    }
+    });
 }
 
 }

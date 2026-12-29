@@ -193,10 +193,9 @@ static inline auto attitude_of(const float3 turn) -> float4 {
 
 // --- [SAMPLES]
 
-static inline auto beyond_slope(const Dual<2> whole) -> Dual<2> { return with<&Dual<2>::variance>(whole, metal::fdim(whole.variance, metal::length_squared(whole.slope) / 12.0F)); }
-
-static inline auto beyond_slope(const Field_sample whole) -> Field_sample {
-    return with<&Field_sample::variance>(whole, metal::fdim(whole.variance, (whole.slope[0] * whole.slope[0] + whole.slope[1] * whole.slope[1]) / 12.0F));
+template <typename Sample>
+[[gnu::always_inline]] static inline auto beyond_slope(const Sample whole) -> Sample {
+    return with<&Sample::variance>(whole, metal::fdim(whole.variance, resolved_variance(whole.slope)));
 }
 
 // --- [LISTS]

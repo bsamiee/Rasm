@@ -48,6 +48,7 @@ class SurfaceLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 image.shading_lamp_response.restype = None
                 image.surface_open.argtypes = (ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p), ctypes.c_char_p, ctypes.c_size_t)
                 image.surface_form.argtypes = (ctypes.c_void_p, ctypes.POINTER(_Area), ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t)
+                image.surface_open.restype = image.surface_form.restype = ctypes.c_uint32
                 image.surface_close.argtypes, image.surface_close.restype = (ctypes.c_void_p,), None
             except (OSError, AttributeError) as error:
                 return Error(Fault.of(Reason.UNREADABLE, path, error))
@@ -73,7 +74,7 @@ class SurfaceLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         texel = tile.span / tile.shape[1]
 
         def read(properties: Mapping[str, Channel], window: Window, reduction: int, /) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
-            lanes = numpy.array([channel.property + lane for channel in properties.values() for lane in range(channel.lanes)], numpy.uint32)
+            lanes = numpy.fromiter((channel.property + lane for channel in properties.values() for lane in range(channel.lanes)), numpy.uint32)
             ends = numpy.cumsum([channel.lanes for channel in properties.values()])[:-1]
 
             def formed(part: Window, /) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:

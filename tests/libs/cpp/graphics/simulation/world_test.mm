@@ -1,18 +1,15 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
-#include <functional>
-#include <memory>
-
 #include "graphics/simulation/waves.h"
 #include "library.hxx"
-#include "metal/operation.hxx"
 
 namespace {
 
 using test::simulation::Fluid;
 using test::simulation::Library;
 using test::simulation::plume;
+using test::simulation::World;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -35,10 +32,9 @@ TEST_CASE_METHOD(Library, "a scene keeps the picture of a frame it names after t
     const Fluid fluid{*this, setting};
     fluid.world.reach(0.1);
     auto shown = fluid.world.frame();
-    const id<MTLTexture> followed = (__bridge id<MTLTexture>)test::simulation::World::volume(simulation_fluid_field_read, fluid.held, *shown, simulation_quantity_smoke).picture.texture;
+    const id<MTLTexture> followed = (__bridge id<MTLTexture>)World::read_at(simulation_fluid_field_read, fluid.held, *shown, simulation_quantity_smoke).picture.texture;
     const simulation_wave_scene scene{.speed = 1.0F, .forcing = followed};
-    std::unique_ptr<simulation_waves, std::constant_wrapper<simulation_waves_destroy>> waves;
-    test::metal::done(simulation_waves_create, fluid.world.held.get(), &setting.domain, setting.resolution.cell, &scene, std::out_ptr(waves));
+    const auto waves = fluid.world.create<simulation_waves, simulation_waves_destroy>(simulation_waves_create, &setting.domain, setting.resolution.cell, &scene);
     shown.reset();
     const auto first = read(followed);
     fluid.world.reach(0.4);

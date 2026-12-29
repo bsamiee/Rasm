@@ -148,7 +148,7 @@ public sealed record MaterialMaps {
         .Map(static channel => channel.Property);
 
     public bool States(MaterialProperty property)
-        => Holds(property) || (property.Channel.Derived && MaterialTexels.Derivations[property].Inverse.Head.Exists(row => Holds(row.Property))
+        => Holds(property) || (property.Channel is { Derived: true } channel && channel.Inverse.Head.Exists(row => Holds(row.Property))
             && !property.Sources.Exists(source => source.Floats.Any(Values.Varying.Contains)));
 
     public Option<float> Constant(MaterialProperty property, int lane)
@@ -241,7 +241,7 @@ public sealed record MaterialMaps {
     public Fin<MaterialMaps> Stored {
         get {
             Seq<PropertyPlane> given = toSeq(Planes).Filter(static plane => plane.Channel.Derived).Strict();
-            Seq<PropertyPlane> lowered = toSeq(given.Bind(static plane => MaterialTexels.Derivations[plane.Property].Inverse.Map(row => (Derived: plane.Property, row.Property, row.Value)))
+            Seq<PropertyPlane> lowered = toSeq(given.Bind(static plane => plane.Channel.Inverse.Map(row => (Derived: plane.Property, row.Property, row.Value)))
                 .Filter(row => Plane(row.Property).IsNone && (row.Property is not MaterialProperty.Conductor || States(MaterialProperty.BaseMetalness)))
                 .DistinctBy(static row => row.Property)).Map(row => {
                     Action<int, int, Span<Vector4>> line = Lines(row.Derived, row.Derived.Sources, row.Value).Fill;

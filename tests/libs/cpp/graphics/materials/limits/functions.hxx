@@ -1,27 +1,17 @@
 #pragma once
 
 #include <array>
-#include <cstddef>
 #include <cstdint>
 
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/surfaces/properties.h"
 
 namespace functions {
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-inline constexpr std::uint32_t most_rounds = 12;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Surface {
     std::array<float, sizeof(shading_surface_properties) / sizeof(float)> lanes;
-};
-
-struct Octaves {
-    float detail;
-    float roughness;
-    float lacunarity;
 };
 
 struct Plane {
@@ -57,9 +47,7 @@ auto rounds(std::uint32_t wanted) -> std::uint32_t;
 
 auto rounds(float wanted) -> std::uint32_t;
 
-auto octaves(Octaves spectrum) -> std::uint32_t;
-
-auto octave_limit() -> std::uint32_t;
+auto octaves(const shading_octaves& spectrum) -> std::uint32_t;
 
 auto mixed(const Surface& first, const Surface& second, float share) -> Surface;
 

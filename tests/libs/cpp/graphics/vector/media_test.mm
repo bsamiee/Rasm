@@ -34,25 +34,9 @@ TEST_CASE("Graphite covers copy paper in proportion to load over hardness", "[gp
     const vector_medium medium{.compliance = compliance, .response = 1, .softness = 2.0e-7F, .grain_size = {1, 1}, .pigment = 0.3F, .rim_reach = 1};
     const vector_deposit_request request{.frame = {.rows = {{pixel, 0}, {0, pixel}, {0, 0}}}, .color = {0, 0, 0, 1}, .length = side * pixel, .stroke = 0};
     const auto covered = imaging::with_image(side, side, [&](const imaging::Image& image) {
-        return std::ranges::fold_left(image.pass({
-                                          .entry = "vector_deposit",
-                                          .grid = image.extent,
-                                          .buffers =
-                                              {{.index = 0U, .buffer = image.uniform(medium)},
-                                                  {.index = 1U, .buffer = image.uniform(copy_paper)},
-                                                  {.index = 2U, .buffer = image.uniform(request)},
-                                                  {.index = 3U, .buffer = image.uniform(vector_pen_sample{})}},
-                                          .textures =
-                                              {{.index = 1U, .texture = nil},
-                                                  {.index = 2U, .texture = nil},
-                                                  {.index = 3U, .texture = image.solid({1, 1, 0, 0})},
-                                                  {.index = 4U, .texture = nil},
-                                                  {.index = 5U, .texture = nil},
-                                                  {.index = 6U, .texture = nil}},
-                                      }),
-                   0.0,
-                   [](double sum, const auto& texel) static { return sum + static_cast<double>(texel[3]); })
-               / double{side * side};
+        const auto pixels = image.pass(
+            "vector_deposit", {nil, nil, image.solid({1, 1, 0, 0}), nil, nil, nil}, {image.uniform(medium), image.uniform(copy_paper), image.uniform(request), image.uniform(vector_pen_sample{})});
+        return std::ranges::fold_left(pixels, 0.0, [](double sum, const auto& texel) static { return sum + static_cast<double>(texel[3]); }) / double{side * side};
     });
     CAPTURE(hardness, covered);
     CHECK_THAT(covered, Catch::Matchers::WithinRel(spread * newtons / (hardness * std::numbers::pi * radius * radius), 0.1));

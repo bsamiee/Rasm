@@ -19,6 +19,12 @@ extern "C" {
 
 enum { material_path_side = 8, material_path_steps = 16, material_stored_paths = 1U << 19U, material_shaded_lamps = 3, material_sky_sectors = 8, material_sky_rows = 512, material_sun_rings = 96 };
 
+enum { material_cube_columns = 3, material_cube_rows = 2 };
+
+CONSTANT uint64_t material_surface_rows = material_stored_rows(material_property_pores) - 1U;
+CONSTANT uint64_t material_wall_rows =
+    material_stored_rows(material_property_wall, material_property_wall_depth, material_property_second_wall, material_property_second_wall_depth, material_property_drop_slope);
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [SURROUNDINGS]

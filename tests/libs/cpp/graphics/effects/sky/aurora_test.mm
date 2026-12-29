@@ -16,6 +16,7 @@
 #include "graphics/effects/sky/aurora.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/fields/paths.h"
+#include "metal/buffer.hxx"
 #include "metal/operation.hxx"
 
 namespace effects {
@@ -27,16 +28,11 @@ using Catch::Matchers::WithinRel;
 namespace {
 
 constexpr std::uint32_t side = 9U;
-constexpr test::metal::Picture_size table{.width = 64U, .height = 256U};
+constexpr test::metal::Extent table{.width = 64U, .height = 256U};
 
-constexpr auto way_between(field_waypoint start, field_waypoint end) -> std::array<field_waypoint, 2> {
-    end.from = 0U;
-    return {start, end};
+constexpr auto curtain_path(float depth, float end = 1.0e+6F) -> std::array<field_waypoint, 2> {
+    return {{{.position = {.x = -1.0e+6F, .y = 0, .z = depth}, .pressure = 1, .from = field_none}, {.position = {.x = end, .y = 0, .z = depth}, .pressure = 1, .from = 0U}}};
 }
-
-constexpr auto ahead = way_between({.position = {.x = -1.0e+6F, .y = 0, .z = -1.5e+5F}, .pressure = 1, .from = field_none}, {.position = {.x = 1.0e+6F, .y = 0, .z = -1.5e+5F}, .pressure = 1});
-constexpr auto overhead = way_between({.position = {.x = -1.0e+6F, .y = 0, .z = 0}, .pressure = 1, .from = field_none}, {.position = {.x = 1.0e+6F, .y = 0, .z = 0}, .pressure = 1});
-constexpr auto ending = way_between({.position = {.x = -1.0e+6F, .y = 0, .z = 0}, .pressure = 1, .from = field_none}, {.position = {.x = 0, .y = 0, .z = 0}, .pressure = 1});
 
 auto still_curtain(const std::array<field_waypoint, 2>& way, float elevation, float span) -> effect_aurora {
     const auto level = std::cos(elevation);
@@ -64,8 +60,8 @@ auto still_curtain(const std::array<field_waypoint, 2>& way, float elevation, fl
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Fast electrons glow green above a violet hem and slow air above them red, as bright as measured", "[gpu][aurora]") {
-    @autoreleasepool {
-        const test::metal::Operation_stage stage{side, side};
+    test::metal::with_stage(side, side, [](const test::metal::Operation_stage& stage) static {
+        constexpr auto ahead = curtain_path(-1.5e+5F);
         const auto below = stage.picture(effect_aurora_plan, still_curtain(ahead, 0.5F, 0.01F), effect_aurora_role_heights, {}, table);
         const auto altitude = [&](std::uint32_t column, std::size_t line, double share) {
             const auto total = double{below[((table.height - 1U) * table.width) + column][line]};
@@ -80,13 +76,14 @@ TEST_CASE("Fast electrons glow green above a violet hem and slow air above them 
         CHECK(altitude(five_kiloelectronvolts, 1U, 0.5) > 200.0);
         CHECK(altitude(thirty_kiloelectronvolts, 2U, 0.1) < altitude(thirty_kiloelectronvolts, 0U, 0.1));
         CHECK_THAT(double{below[((table.height - 1U) * table.width) + five_kiloelectronvolts][2]}, WithinRel(0.21, 0.15));
-    }
+    });
 }
 
 TEST_CASE("Curtains straight overhead are as bright all along their way, and end where it does", "[gpu][aurora]") {
-    @autoreleasepool {
+    test::metal::with_stage(side, side, [](const test::metal::Operation_stage& stage) static {
         constexpr auto upright = 0.5F * std::numbers::pi_v<float>;
-        const test::metal::Operation_stage stage{side, side};
+        constexpr auto overhead = curtain_path(0);
+        constexpr auto ending = curtain_path(0, 0);
         const auto lit = [&](const effect_aurora& aurora) { return stage.picture(effect_aurora_plan, aurora, effect_aurora_role_light) | std::views::elements<1> | std::ranges::to<std::vector>(); };
         const auto endless = lit(still_curtain(overhead, upright, 0.01F));
         const auto [least, most] = std::ranges::minmax(std::span{endless}.subspan(std::size_t{side} * (side / 2U), side));
@@ -101,7 +98,7 @@ TEST_CASE("Curtains straight overhead are as bright all along their way, and end
         const auto along = ended[side + 2U];
         CHECK(along > 0.0F);
         CHECK(ended[(2U * side) + 6U] < 0.01F * along);
-    }
+    });
 }
 
 }

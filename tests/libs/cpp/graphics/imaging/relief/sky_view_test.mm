@@ -62,18 +62,19 @@ TEST_CASE("Walls hide the sky through a periodic or mirrored edge and none stand
         {{shading_texture_wrap_transparent_black, false}, {shading_texture_wrap_clamp, false}, {shading_texture_wrap_periodic, true}, {shading_texture_wrap_mirror, true}}));
     const bool turned = GENERATE(false, true);
     constexpr auto side = 16U;
-    const test::metal::Operation_stage stage{side, side};
-    const auto walls = stage.plane([&](std::uint32_t x, std::uint32_t y) {
-        const auto at = turned ? y : x;
-        return std::array{at == 1U || at == 13U ? 1000.0F : 0.0F, 0.0F, 0.0F, 1.0F};
+    test::metal::with_stage(side, side, [&](const test::metal::Operation_stage& stage) {
+        const auto walls = stage.plane([&](std::uint32_t x, std::uint32_t y) {
+            const auto at = turned ? y : x;
+            return std::array{at == 1U || at == 13U ? 1000.0F : 0.0F, 0.0F, 0.0F, 1.0F};
+        });
+        const imaging_relief relief{
+            .domain = {.texel_size = {1.0F, 1.0F}, .across = turned ? shading_texture_wrap_clamp : wrap, .down = turned ? wrap : shading_texture_wrap_clamp}, .sky_view = {.radius = 4.0F}
+        };
+        const auto sky = stage.picture(imaging_relief_plan, relief, imaging_relief_role_sky, {{.role = imaging_relief_role_heights, .object = walls}});
+        const auto seen = sky[turned ? (side - 1U) * side + side / 2U : side / 2U * side + side - 1U][3];
+        CAPTURE(wrap, turned, seen);
+        CHECK((seen < 0.4F) == hidden);
     });
-    const imaging_relief relief{
-        .domain = {.texel_size = {1.0F, 1.0F}, .across = turned ? shading_texture_wrap_clamp : wrap, .down = turned ? wrap : shading_texture_wrap_clamp}, .sky_view = {.radius = 4.0F}
-    };
-    const auto sky = stage.picture(imaging_relief_plan, relief, imaging_relief_role_sky, {{.role = imaging_relief_role_heights, .object = walls}});
-    const auto seen = sky[turned ? (side - 1U) * side + side / 2U : side / 2U * side + side - 1U][3];
-    CAPTURE(wrap, turned, seen);
-    CHECK((seen < 0.4F) == hidden);
 }
 
 }

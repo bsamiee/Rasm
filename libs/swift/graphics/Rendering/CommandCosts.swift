@@ -59,12 +59,12 @@ final class CommandPacer: Sendable {
 
     func record(_ works: some Collection<CommandCosts.Work>, in seconds: TimeInterval) { costs.withLock { $0.record(works, in: seconds) } }
 
-    func next(of passes: some Collection<PreparedPass>, within seconds: TimeInterval) -> (command: [PreparedPass], rest: [PreparedPass]) {
+    func next(of passes: ArraySlice<PreparedPass>, within seconds: TimeInterval) -> (command: [PreparedPass], rest: ArraySlice<PreparedPass>) {
         costs.withLock { costs in
             let parts = passes.first?.split { work in costs.permits(work, within: seconds) } ?? []
-            let passes = parts + passes.dropFirst()
-            let end = costs.count(of: passes.map(\.work), within: seconds)
-            return (Array(passes[..<end]), Array(passes[end...]))
+            let pending = parts.count > 1 ? Array(chain(parts, passes.dropFirst()))[...] : passes
+            let count = costs.count(of: pending.lazy.map(\.work), within: seconds)
+            return (Array(pending.prefix(count)), pending.dropFirst(count))
         }
     }
 }

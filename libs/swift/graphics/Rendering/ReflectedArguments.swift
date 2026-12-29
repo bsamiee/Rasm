@@ -12,35 +12,34 @@ struct ReflectedArguments: Sendable {
         let usages: [PassResourceUsage]
     }
 
-    let buffers: Int
-    let textures: Int
-    let samplers: Int
+    private let slots: SIMD3<Int>
+    private let stages: MTLStages
     private(set) var bindings: [Binding]
 
     init(
         _ reflection: [any MTLBinding], arguments: [Pass.Binding: Pass.Argument], stages: MTLStages, device: any MTLDevice, shared: [Pass.Binding: Pass.Argument] = [:], allowsSpare: Bool = false
     ) throws(RenderingError) {
         try arguments.validate(in: reflection, allowsSpare: allowsSpare)
-        let active = reflection.filter { binding in
+        self.stages = stages
+        let active = reflection.lazy.filter { binding in
             switch binding.type {
             case .imageblockData, .imageblock, .objectPayload: false
             case .tensor where stages == .machineLearning: true
             default: binding.isUsed
             }
         }
-        func slots(_ end: (any MTLBinding) -> Int?) -> Int { active.reduce(0) { most, binding in max(most, end(binding) ?? 0) } }
-        buffers = slots { binding in
-            switch binding.type {
-            case .buffer, .tensor, .primitiveAccelerationStructure, .instanceAccelerationStructure, .visibleFunctionTable, .intersectionFunctionTable: binding.index + 1
-            default: nil
-            }
-        }
-        textures = slots { binding in binding.type == .texture ? binding.index + Self.textureCount(binding as? any MTLTextureBinding) : nil }
-        samplers = slots { binding in binding.type == .sampler ? binding.index + 1 : nil }
         bindings = try active.map { binding throws(RenderingError) in
             switch arguments[binding] ?? shared[binding] ?? Self.implied(by: binding) {
             case let argument?: try Self.bind(argument, to: binding, stages: stages, device: device)
             case nil: throw .unmet(.binding(name: binding.name, index: binding.index))
+            }
+        }
+        slots = bindings.reduce(.zero) { most, binding in
+            switch binding.value {
+            case .textures(let textures): pointwiseMax(most, SIMD3(0, binding.index + textures.count, 0))
+            case .sampler: pointwiseMax(most, SIMD3(0, 0, binding.index + 1))
+            case .threadgroupMemory: most
+            default: pointwiseMax(most, SIMD3(binding.index + 1, 0, 0))
             }
         }
     }
@@ -73,29 +72,29 @@ struct ReflectedArguments: Sendable {
         }
     }
 
-    func makeTable(in graph: inout PassGraph) throws(RenderingError) -> (any MTL4ArgumentTable)? {
-        switch (buffers, textures, samplers) {
-        case (0, 0, 0): return nil
+    func table(in frame: inout FrameSlot, residency: inout RecordingResidency) throws(RenderingError) -> (any MTL4ArgumentTable)? {
+        switch slots {
+        case .zero: return nil
         default:
-            var bufferValues = [BufferBinding](repeating: .address(0), count: buffers)
-            var textureValues = [(any MTLTexture)?](repeating: nil, count: textures)
-            var samplerValues = [(any MTLSamplerState)?](repeating: nil, count: samplers)
-            _ = try bindings.map { binding throws(RenderingError) in
+            let table = try frame.argumentTables.acquire(slots, stages: stages)
+            try bindings.encodeEach { binding throws(RenderingError) in
                 let index = binding.index
                 switch binding.value {
-                case .buffer(let buffer, let offset, _, _, _): bufferValues[index] = .buffer(buffer, offset: offset)
-                case .tensor(let tensor): bufferValues[index] = .resource(tensor.gpuResourceID)
-                case .accelerationStructure(let structure, _): bufferValues[index] = .resource(structure.gpuResourceID)
-                case .visibleFunctionTable(let table): bufferValues[index] = .resource(table.gpuResourceID)
-                case .intersectionFunctionTable(let table, _, _): bufferValues[index] = .resource(table.gpuResourceID)
-                case .bytes(let bytes, _, _, _): bufferValues[index] = try graph.scratch.allocate(bytes.span, alignment: binding.alignment).binding
-                case .textures(let textures): textureValues.replaceSubrange(index..<(index + textures.count), with: textures)
-                case .sampler(let sampler): samplerValues[index] = sampler
+                case .buffer(let buffer, let offset, _, _, _): table.setAddress(buffer.gpuAddress + UInt64(offset), index: index)
+                case .tensor(let tensor): table.setResource(tensor.gpuResourceID, bufferIndex: index)
+                case .accelerationStructure(let structure, _): table.setResource(structure.gpuResourceID, bufferIndex: index)
+                case .visibleFunctionTable(let functions): table.setResource(functions.gpuResourceID, bufferIndex: index)
+                case .intersectionFunctionTable(let functions, _, _): table.setResource(functions.gpuResourceID, bufferIndex: index)
+                case .bytes(let bytes, _, _, _): table.setAddress(try frame.scratch.allocate(bytes.span, alignment: binding.alignment).gpuAddress, index: index)
+                case .textures(let textures): textures.enumerated().forEach { offset, texture in table.setTexture(texture?.gpuResourceID ?? MTLResourceID(), index: index + offset) }
+                case .sampler(let sampler):
+                    residency.retain(object: sampler)
+                    table.setSamplerState(sampler.gpuResourceID, index: index)
                 case .threadgroupMemory: ()
                 }
-                binding.value.references.samplers.forEach { graph.residency.retain(object: $0) }
+                binding.value.references.samplers.forEach { residency.retain(object: $0) }
             }
-            return try graph.argumentTable(buffers: bufferValues, textures: textureValues, samplers: samplerValues)
+            return table
         }
     }
 
@@ -117,7 +116,7 @@ struct ReflectedArguments: Sendable {
             switch (binding.type, argument) {
             case (.texture, .textures(let textures)):
                 switch binding as? any MTLTextureBinding {
-                case let reflection? where textures.count == Self.textureCount(reflection):
+                case let reflection? where textures.count == max(reflection.arrayLength, 1):
                     textures.allSatisfy { texture in texture.map { $0.textureType == reflection.textureType && $0.device === device && Self.canBind($0, for: access.textureUsage) } ?? true }
                 default: false
                 }
@@ -159,8 +158,6 @@ struct ReflectedArguments: Sendable {
             }
         return Binding(value: value, index: binding.index, alignment: alignment, usages: argument.usages(for: access) + referenced)
     }
-
-    private static func textureCount(_ binding: (any MTLTextureBinding)?) -> Int { max(binding?.arrayLength ?? 0, 1) }
 
     private static func canBind(_ texture: any MTLTexture, for usage: MTLTextureUsage) -> Bool {
         !texture.isFramebufferOnly && texture.storageMode != .memoryless && (texture.usage == .unknown || texture.usage.isSuperset(of: usage))
@@ -204,33 +201,41 @@ struct ReflectedArguments: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension Pass.Argument {
+    fileprivate var textureElements: [(any MTLTexture)?] {
+        switch self {
+        case .textures(let values): values
+        default: []
+        }
+    }
+}
+
 extension Dictionary where Key == Pass.Binding, Value == Pass.Argument {
     subscript(_ binding: any MTLBinding) -> Value? {
         let argument = Pass.Binding(binding).flatMap { self[$0] } ?? self[.named(binding.name)]
         let count = (binding as? any MTLTextureBinding)?.arrayLength ?? 0
-        switch (argument, count) {
-        case (.textures(let values)?, _) where values.count != 1: return argument
-        case (.textures?, 2...), (nil, 2...):
+        switch (argument?.textureElements.count ?? 1, count) {
+        case (1, 2...):
             let slots = (0..<count).lazy.map { offset in offset == 0 ? argument : self[.texture(binding.index + offset)] }
-            return slots.contains { $0 != nil }
-                ? .textures(
-                    slots.map { slot in
-                        switch slot {
-                        case .textures(let held)?: held.first.flatMap(\.self)
-                        default: nil
-                        }
-                    }) : nil
+            return slots.contains { $0 != nil } ? .textures(slots.map { slot in slot?.textureElements.first.flatMap(\.self) }) : nil
         default: return argument
         }
     }
 
-    func validate(in reflection: [any MTLBinding], allowsSpare: Bool = false) throws(RenderingError) {
-        let slots = isEmpty || allowsSpare ? [] : Set(reflection.compactMap(Pass.Binding.init))
-        let invalid = (allowsSpare ? [:] : self).keys.first { key in
+    func validate(in reflected: @autoclosure () -> [any MTLBinding], allowsSpare: Bool) throws(RenderingError) {
+        let arguments = allowsSpare ? [:] : self
+        let reflection = arguments.isEmpty ? [] : reflected()
+        let slots = Set(reflection.compactMap(Pass.Binding.init))
+        let invalid = arguments.keys.first { key in
             switch key {
             case .named(let name):
                 let matches = reflection.filter { $0.name == name }
                 return matches.isEmpty || matches.compactMap(Pass.Binding.init).contains { self[$0] != nil }
+            case .texture(let index) where !slots.contains(key) && self[key]?.textureElements.count == 1:
+                return !reflection.lazy.compactMap { $0 as? any MTLTextureBinding }.contains { array in
+                    let head = self[.texture(array.index)] ?? self[.named(array.name)]
+                    return index > array.index && index - array.index < array.arrayLength && (head?.textureElements.count ?? 1) == 1
+                }
             default: return !slots.contains(key)
             }
         }

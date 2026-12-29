@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <iterator>
@@ -71,32 +70,25 @@ auto planned(const simulation_crystal_step& frame, const scheduling_request& req
             const auto level = grid_of(scheduling_format_r32_float, cells);
             const auto state = plan.kept(simulation_crystal_role_state, scheduling::as_role(simulation_crystal_role_state, cell));
             const auto height = plan.kept(simulation_crystal_role_height, scheduling::as_role(simulation_crystal_role_height, level));
-            struct Front {
-                Resource state;
-                Resource height;
-            };
-            const auto blank = [&] { return Front{.state = plan.scratch(cell), .height = plan.scratch(level)}; };
+            const auto blank = [&] { return std::array{plan.scratch(cell), plan.scratch(level)}; };
             const auto begin = [&] {
                 const auto first = blank();
-                run(plan, "simulation_crystal_seed", cells, {first.state, first.height}, {.resources = {seeds, walls}, .records = {Record{frame}}});
+                run(plan, "simulation_crystal_seed", cells, {first[0], first[1]}, {.resources = {seeds, walls}, .records = {Record{frame}}});
                 return first;
             };
-            const auto start = state.previous != Resource::none && height.previous != Resource::none ? Front{.state = state.previous, .height = height.previous} : begin();
+            const std::array previous{state.previous, height.previous};
+            const auto start = std::ranges::contains(previous, Resource::none) ? begin() : previous;
             const auto count = static_cast<std::uint32_t>(std::max(1.0, std::ceil(double{frame.interval} * pace / stable)));
             const auto faces = barriers(frame.parameters.temperature);
-            const std::array drafts{blank(), blank()};
-            const auto at = [&](std::uint32_t index) { return index == 0U ? start : index == count ? Front{.state = state.next, .height = height.next} : drafts[index % drafts.size()]; };
-            std::ranges::for_each(std::views::indices(count), [&](std::uint32_t index) {
+            evolve(count, start, std::array{state.next, height.next}, blank, [&](const auto& before, const auto& after, std::uint32_t index) {
                 auto step = frame;
                 step.interval /= static_cast<float>(count);
                 step.time -= static_cast<float>(count - index - 1U) * step.interval;
-                const auto before = at(index);
-                const auto after = at(index + 1U);
                 run(plan,
                     "simulation_crystal_grow",
                     cells,
-                    {after.state, after.height},
-                    {.resources = {before.state, before.height, vapor, walls}, .records = {Record{simulation_crystal_growth{.step = step, .barriers = faces}}}});
+                    {after[0], after[1]},
+                    {.resources = {before[0], before[1], vapor, walls}, .records = {Record{simulation_crystal_growth{.step = step, .barriers = faces}}}});
             });
             return plan;
         });
@@ -104,8 +96,6 @@ auto planned(const simulation_crystal_step& frame, const scheduling_request& req
 
 }
 
-extern "C" auto simulation_crystal_plan(const simulation_crystal_step* frame, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*frame, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(simulation_crystal, simulation_crystal_step, frame)
 
 }

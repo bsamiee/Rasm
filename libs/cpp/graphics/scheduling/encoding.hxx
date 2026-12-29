@@ -35,25 +35,17 @@ namespace graphics::scheduling {
 
 // --- [ACCESSES]
 
-enum class Conflict : std::uint8_t { none, shared, aliased };
-
 struct Storage : Placement {
     id<MTLAllocation> resource;
     std::size_t step{};
     bool written{};
     bool ordered{};
-
-    auto conflict(const Storage& later) const -> Conflict {
-        const bool dependent = step != later.step && (written || later.written) && overlaps(later);
-        const auto found = root == later.root ? (ordered ? Conflict::none : Conflict::shared) : Conflict::aliased;
-        return dependent ? found : Conflict::none;
-    }
 };
 
 struct History {
     std::vector<Storage> touched{};
 
-    auto follow(std::span<const Storage> accesses) -> Conflict;
+    auto follow(std::span<const Storage> accesses) -> std::optional<MTL4VisibilityOptions>;
 };
 
 // --- [MEMORY]
@@ -97,6 +89,8 @@ struct Latest {
     id<MTL4ComputeCommandEncoder> _Nullable encoder{};
     id<MTL4RenderCommandEncoder> _Nullable pass{};
     id<MTL4CounterHeap> _Nullable heap{};
+
+    auto buffer() const -> id<MTL4CommandBuffer> _Nullable { return commands != nil ? commands : pass != nil ? pass.commandBuffer : encoder.commandBuffer; }
 };
 
 struct Earlier {
@@ -110,21 +104,29 @@ struct Commands : std::variant<Latest, Earlier> {
     using variant::variant;
 };
 
+struct Lending {
+    Protocol* kind;
+    bool (*takes)(const Step&){};
+    Commands (*enter)(id<NSObject>){};
+
+    auto open(id<NSObject> commands, id<MTLDevice> device) const -> std::expected<Commands, Failure>;
+};
+
 struct Command_slot {
     Memory memory;
     id<MTL4CommandAllocator> allocator;
-    id<MTL4CommandBuffer> commands;
     id<MTLResidencySet> resident;
     std::array<id<MTL4ArgumentTable>, scheduling_stage_object + 1U> tables;
+    id<MTL4CommandBuffer> _Nullable commands{};
     id<MTLBuffer> _Nullable constants{};
     std::size_t constant_offset{};
     Commands into{};
     id<MTLFence> _Nullable fence{};
     std::optional<NSUInteger> span{};
     History history{};
-    NSMutableSet<id<MTLAllocation>>* resources{[NSMutableSet new]};
+    NSMutableSet<id<NSObject>>* resources{[NSMutableSet new]};
     std::vector<std::function<void()>> encodings{};
-    std::vector<Pipeline> drawn{};
+    std::vector<std::shared_ptr<const void>> plans{};
     Residents own{};
     Residents in_flight{};
     Workloads workloads{};
@@ -158,6 +160,7 @@ struct Work {
     std::function<std::expected<void, Failure>(Command_slot&, std::span<const Storage>, simd_ulong3, simd_ulong3)> encode{};
     std::function<void(id<MTL4CommandQueue>)> enqueue{};
     std::vector<Access> touched{};
+    std::optional<const std::shared_ptr<const void>&> plan{};
     std::shared_ptr<Timing> timing{};
     std::string_view kernel{};
     bool tried{};
@@ -166,6 +169,7 @@ struct Work {
     auto cost() const -> scheduling_cost;
     auto needs_trial() const -> bool;
     auto admitted(double timeout, bool recording) const -> std::expected<void, Failure>;
+    auto record(Command_slot& slot, std::span<const Storage> accesses, simd_ulong3 first, simd_ulong3 part) const -> std::expected<void, Failure>;
 
     auto priced() const -> double;
     auto seconds(simd_ulong3 part) const -> double;
@@ -188,7 +192,7 @@ auto time_of(std::span<const Work> works, bool preparing = false) -> Demand;
 
 auto demand(std::span<const Work> works) -> Demand;
 
-auto lent(id<NSObject> commands, std::span<const Step> steps) -> std::expected<Commands, Failure>;
+auto lent(id<NSObject> commands, std::span<const Step> steps) -> std::expected<Lending, Failure>;
 
 auto fitted(std::span<const Step> steps, const scheduling_attachments& pass, bool earlier) -> std::vector<Step>;
 

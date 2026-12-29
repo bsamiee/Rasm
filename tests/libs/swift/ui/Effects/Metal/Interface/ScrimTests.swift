@@ -18,7 +18,7 @@ internal import Testing
             let level: Float = x < 48 ? ((x + y).isMultiple(of: 3) ? 1 : 0.35) : (x == 60 && y == 12 ? 1 : 0.02)
             return SIMD4(level, level, level, 1)
         }
-        let source = try GPU.current.device.texture(.rgba32, content.width, content.height) { x, y in content[x, y] }
+        let source = try GPU.current.device.texture(.rgba32, content)
         let shown = try await Scrim(text: .white, contrast: contrast).drawn(over: source, as: .rgba32, context: EffectContext(contrast: preference, destination: .extendedLinearSRGB))
         let fallsShort = shown.values.contains { pixel in 1.05 / (pixel.x + 0.05) < ratio - 0.002 }
         #expect(!fallsShort)

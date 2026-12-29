@@ -31,6 +31,7 @@
 
 #include "domain.hxx"
 #include "graphics/scheduling/errors.hxx"
+#include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/shading/fields/pictures.h"
 #include "world.hxx"
@@ -107,6 +108,17 @@ inline auto pictured(id<MTLTexture> _Nullable held, field_picture volume) -> std
     });
 }
 
+inline auto growth_quantities(std::uint32_t role, Quantity height, double time) {
+    return std::array{
+        Quantity{.role = role},
+        Quantity{.role = role, .first = 1U},
+        height,
+        Quantity{.role = role, .unit = parameter_unit_second, .first = 2U},
+        Quantity{.role = role, .unit = parameter_unit_second, .scale = -1.0F, .offset = static_cast<float>(time), .first = 2U},
+        Quantity{.role = role, .unit = parameter_unit_meter, .first = 3U},
+    };
+}
+
 // --- [SOLVERS]
 
 struct Given {
@@ -116,10 +128,23 @@ struct Given {
     bool starts{};
 };
 
+template <auto... Lists>
+struct Grid_problem {
+    static auto held(auto scene, const simulation_fields& follows, Held_lists& lists) {
+        scene.follows = follows;
+        scene.bodies = lists.list(scene.bodies);
+        ((scene.*Lists = lists.list(scene.*Lists)), ...);
+        return scene;
+    }
+
+    static auto pictures(const auto&) -> std::span<const field_picture_slot> { return {}; }
+
+    auto kept(this auto problem, const auto&) { return problem; }
+};
+
 template <typename Problem, typename Stated, auto Plan>
 class Grid_solver {
-    static constexpr bool moves = requires { Problem::velocity; };
-    static constexpr auto surfaces = moves ? scheduling::role_mask(0U, 1U) : scheduling::role_mask(0U);
+    static constexpr auto surfaces = (1U << Problem::walls.size()) - 1U;
 
 public:
     struct Scene {
@@ -155,10 +180,7 @@ public:
         const auto lists = std::make_shared<Held_lists>();
         const auto divided = scheduling::valid({{.holds = cell_ > 0.0F, .reason = "is above zero", .control = "cell"}});
         return divided.and_then([&] { return lists->followed(given.follows); }).and_then([&](const simulation_fields& follows) {
-            Scene made{.stated = given, .lists = lists, .needs = {.named = named(lists->textures(), "follows"), .passing = given.passing != 0U}};
-            made.stated.follows = follows;
-            made.stated.bodies = lists->list(given.bodies);
-            keep_sources(made.stated, *lists);
+            Scene made{.stated = Problem::held(given, follows, *lists), .lists = lists, .needs = {.named = named(lists->textures(), "follows"), .passing = given.passing != 0U}};
             made.needs.named.append_range(Problem::given(given) | std::views::filter([](const Given& row) static { return row.texture != nil; }) | std::views::transform([](const Given& row) static {
                 return Named{.allocation = row.texture, .member = row.member};
             }));
@@ -187,37 +209,13 @@ public:
         const auto rows = state.problem.quantities(time);
         return scheduling::valid({{.holds = quantity < rows.size(), .reason = "is one its enumeration lists", .control = "quantity"}}).and_then([&] {
             const auto& row = rows[quantity];
-            return pictured(row.role == Problem::openness ? state.standing.at(0U) : state.grid.at(row.role), field_of(domain_, cells_, row, time));
+            return pictured(row.role == Problem::walls.front() ? state.standing.at(0U) : state.grid.at(row.role), field_of(domain_, cells_, row, time));
         });
     }
 
 private:
-    static auto kept(const Stated&) -> Problem { return {}; }
-
-    static auto kept(const Stated& stated) -> Problem
-        requires requires { Problem::kept(stated); }
-    {
-        return Problem::kept(stated);
-    }
-
-    static auto keep_sources(Stated&, Held_lists&) -> void {}
-
-    static auto keep_sources(Stated& stated, Held_lists& lists) -> void
-        requires requires { stated.sources; }
-    {
-        stated.sources = lists.list(stated.sources);
-    }
-
-    static auto pictures(const auto&) -> std::vector<field_picture_slot> { return {}; }
-
-    static auto pictures(const auto& record) -> std::vector<field_picture_slot>
-        requires requires { Problem::pictures(record); }
-    {
-        return Problem::pictures(record);
-    }
-
     static auto resources_of(const Scene& scene, bool begins, const auto& record) -> std::vector<scheduling::Bound> {
-        auto resources = bound_after(Problem::openness + 1U, pictures(record));
+        auto resources = bound_after(Problem::walls.front() + 1U, Problem::pictures(record));
         std::ranges::for_each(Problem::given(scene.stated), [&](const Given& row) { resources[row.role].resource = begins || !row.starts ? row.texture : nil; });
         return resources;
     }
@@ -226,7 +224,7 @@ private:
         const Field_moment moment{.time = step.moment.start(), .interval = step.moment.interval};
         const auto placed = [&](Rows rows) {
             const Body_cells standing{.domain = domain_, .cells = cells_, .moment = moment, .bodies = std::move(rows)};
-            auto resources = bound_after(moves ? 2UZ : 1UZ, pictures_in(standing.bodies));
+            auto resources = bound_after(Problem::walls.size(), pictures_in(standing.bodies));
             return step.run(operation_of<faces_plan>(standing, resources, surfaces));
         };
         const bool stays = !step.begins && !scene.moving;
@@ -238,9 +236,12 @@ private:
         return stood(step, scene, before.standing).and_then([&](Results standing) {
             const auto record = before.problem.record(scene.stated, domain_, cells_, {.time = step.moment.end(), .interval = interval});
             auto resources = resources_of(scene, step.begins, record);
-            std::ranges::for_each(std::views::indices(moves ? 2U : 1U), [&](std::uint32_t slot) { resources[Problem::openness - slot].resource = standing.at(slot); });
+            std::ranges::for_each(std::views::zip(std::views::iota(0U), Problem::walls), [&](const auto& row) {
+                const auto& [slot, role] = row;
+                resources[role].resource = standing.at(slot);
+            });
             return step.run(operation_of<Plan>(record, resources), before.grid.frames).transform([&](Results grid) {
-                return State{.grid = std::move(grid), .standing = std::move(standing), .problem = kept(scene.stated)};
+                return State{.grid = std::move(grid), .standing = std::move(standing), .problem = before.problem.kept(scene.stated)};
             });
         });
     }
@@ -249,6 +250,24 @@ private:
     float cell_;
     std::array<std::uint32_t, 3> cells_;
 };
+
+// --- [ENTRY_POINTS]
+
+#define SIMULATION_GRID(name, solver, problem, scene_type, quantity_type) \
+    extern "C" struct simulation_##name { \
+        graphics::simulation::Handle<graphics::simulation::Grid_solver<graphics::simulation::problem, scene_type, simulation_##name##_plan>> held; \
+    }; \
+    auto simulation_##name##_create(simulation_world* world, const simulation_domain* domain, float cell, const scene_type* scene, simulation_##name**(solver), void** error) noexcept \
+        -> scheduling_status { \
+        return graphics::simulation::created(*world, *scene, solver, error, *domain, cell); \
+    } \
+    auto simulation_##name##_edit(simulation_##name*(solver), const scene_type* scene, void** error) noexcept -> scheduling_status { \
+        return graphics::scheduling::reported(error, [&] { return (solver)->held.edit(*scene); }); \
+    } \
+    auto simulation_##name##_field_read(const simulation_##name*(solver), const simulation_frame* frame, quantity_type quantity, field_picture* volume, void** error) noexcept -> scheduling_status { \
+        return graphics::scheduling::reported(error, [&] { return (solver)->held.read(*frame, quantity, *volume); }); \
+    } \
+    auto simulation_##name##_destroy(simulation_##name* _Nullable(solver)) noexcept -> void { std::default_delete<simulation_##name>{}(solver); }
 
 #endif
 

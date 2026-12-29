@@ -34,9 +34,9 @@ typedef struct ROLE(substance, 0.25F) specimen_ground {
     const Dual<2> swell = wave(float3(1.0F, 0.0F, 0.0F), 0.3F) * wave(float3(0.0F, 1.0F, 0.0F), 0.9F);
     const Dual<2> share = swell * 0.5F + 0.5F;
     const float2 cell = held.site.point.xy / pitch;
-    const float2 inside = metal::abs(metal::fract(cell) - 0.5F);
-    const bool across = inside.x > inside.y;
-    const float2 side = across ? float2(metal::sign(metal::fract(cell.x) - 0.5F), 0.0F) : float2(0.0F, metal::sign(metal::fract(cell.y) - 0.5F));
+    const float2 centered = metal::fract(cell) - 0.5F;
+    const float2 inside = metal::abs(centered);
+    const float2 side = inside.x > inside.y ? float2(metal::sign(centered.x), 0.0F) : float2(0.0F, metal::sign(centered.y));
     const int2 unit = int2(metal::floor(cell));
     Surface_state next = held.raised(swell * relief);
     next.edge = {(metal::max(inside.x, inside.y) - 0.5F) * pitch, held.site.differential(float3(side, 0.0F))};
@@ -48,12 +48,13 @@ typedef struct ROLE(substance, 0.25F) specimen_ground {
     next.oxide = next.deposit = next.wear = next.pores.value;
     next.element = hashed(unit, as_type<uint>(pitch)).x;
     next.surroundings.sky = float3(0.0F, 0.0F, 1.0F);
-    next.surroundings.visibility = 1.0F - shelter * (1.0F - share);
+    const Dual<2> hollow = 1.0F - share;
+    next.surroundings.visibility = 1.0F - shelter * hollow;
     next.surroundings.shapes[0].convexity = float2(swell.value * relief * rate * rate);
-    next.surroundings.runoff = {{1.0F - share, 1.0F - share}};
-    next.surroundings.loose = (1.0F - share) * relief;
+    next.surroundings.runoff = {{hollow, hollow}};
+    next.surroundings.loose = hollow * relief;
     next.surroundings.worn = share * abrasion;
-    next.surroundings.water = (1.0F - share) * (0.5F * relief);
+    next.surroundings.water = hollow * (0.5F * relief);
     return next;
 }
 

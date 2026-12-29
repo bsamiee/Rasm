@@ -57,8 +57,12 @@ typedef struct SUBJECT(color) material_corrosion_product {
     float rain PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Logarithm of the weight it gains from a place under cover to one in open rain") USUAL(-2.0F, 2.0F);
 #ifdef __METAL_VERSION__
     auto weight(const struct Local_air air, const float years) const -> float;
-    auto expansion(const float metal_density) const -> float;
-    MEANING("Hardness of the layer. A foam loses strength by the 1.5th power of what is solid, and strength goes as the cube of Mohs") auto effective_hardness() const -> float;
+
+    auto expansion(const float metal_density) const -> float { return safe_div(metal_density, density * metal * (1.0F - matter.porosity)); }
+
+    MEANING("Hardness of the layer. A foam loses strength by the 1.5th power of what is solid, and strength goes as the cube of Mohs") auto effective_hardness() const -> float {
+        return hardness * metal::sqrt(1.0F - matter.porosity);
+    }
 #endif
 } material_corrosion_product;
 
@@ -108,13 +112,8 @@ typedef struct SUBJECT(age) material_corrosion_system {
     material_streaking streaking MEANING("Tracks running water cuts into the crust");
 #ifdef __METAL_VERSION__
     auto air(const Surface_state& held, const shading_climate climate) const -> struct Local_air;
-
-    [[gnu::always_inline]] auto settled(const Surface_state& held, const Dual<2> amount, const float years, const float3 mottle) const -> Surface_state {
-        const material_deposit& matter = outer[0].matter;
-        return amount.value * matter.scattering > FLT_EPSILON ? Deposit{saturating_growth(amount, 1.0F / matter.scattering), 0.5F * years, mottle}.laid(held, matter, 1.0F, held.constituent) : held;
-    }
-
     auto balanced(const struct Local_air air, const Dual<2> years) const -> struct Corrosion_balance;
+    auto bleeding(const Surface_state& held, const struct Local_air air, const Dual<2> reach, const float years, const float3 mottle = 0.0F) const -> Surface_state;
 
     MEANING("The metal in that climate, from the day a front bared each place") auto over(const Surface_state& held, const shading_climate climate, const Front& opened) const -> Surface_state;
 #endif
@@ -142,6 +141,7 @@ static_assert(sizeof(material_corrosion) == sizeof(material_corrosion_system) + 
 
 #ifdef __METAL_VERSION__
 
+#include "alloys.h"
 #include "graphics/materials/composition.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/noise.h"
@@ -182,10 +182,10 @@ struct Corrosion_layers {
 
 static inline auto taken_up(const float settling, const float half_saturation) -> float { return half_saturation > 0.0F ? settling / (settling + half_saturation) : 1.0F; }
 
-static inline auto first_year_loss(const material_corrodibility metal, const shading_climate& climate) -> float {
+static inline auto first_year_loss(const material_corrodibility& metal, const shading_climate& climate) -> float {
     constexpr float micrometer = 1.0e-6F;
     constexpr float parts = 1.0e+10F;
-    const auto lost = [&](const material_pollutant_response answer, const float settling) __attribute__((always_inline)) {
+    const auto lost = [&](const material_pollutant_response& answer, const float settling) __attribute__((always_inline)) {
         const float over = climate.temperature - answer.reference;
         const float settled = answer.exponent > 0.0F ? metal::powr(metal::max(settling, 0.0F), answer.exponent) : 1.0F;
         return answer.loss * settled * metal::exp(answer.humidity * climate.humidity + over * metal::select(answer.warming, answer.cooling, over < 0.0F));
@@ -208,11 +208,10 @@ static inline auto loss_after(const float first_year, const material_corrodibili
 
 inline auto material_corrosion_system::air(const Surface_state& held, const shading_climate climate) const -> Local_air {
     const float gap = metal::min(held.contact, metal::max(-held.edge.value, 0.0F));
-    const float closed = crevice > 0.0F ? metal::exp(-gap / crevice) : 0.0F;
-    const float pooled = crevice > 0.0F ? -expm1(-held.surroundings.water.value / crevice) : 0.0F;
-    const float wet = metal::saturate(metal::max3(held.moisture.value, closed, pooled));
+    const float2 pooled = crevice > 0.0F ? float2(metal::exp(-gap / crevice), -expm1(-held.surroundings.water.value / crevice)) : float2(0.0F);
+    const float wet = metal::saturate(metal::max3(held.moisture.value, pooled.x, pooled.y));
     const shading_climate place = with<&shading_climate::humidity>(climate, metal::mix(climate.humidity, 1.0F, wet));
-    const float arriving = held.surroundings.rain * metal::saturate(held.surroundings.visibility.value * held.local_visibility);
+    const float arriving = held.surroundings.rain * metal::saturate(held.sky_visibility().value);
     const float rained = climate.rain > 0.0F ? metal::saturate(arriving) : 0.0F;
     return {place, wet, rained, metal::exp2(corrosivity) * first_year_loss(metal, place), climate.rain * arriving * metal.dissolving / metal.density};
 }
@@ -222,15 +221,9 @@ inline auto material_corrosion_system::air(const Surface_state& held, const shad
 inline auto material_corrosion_product::weight(const Local_air air, const float years) const -> float {
     const float elapsed = metal::max(years, 0.0F);
     const float formed = forming > 0.0F ? -expm1(-elapsed / forming) : 1.0F;
-    const float turned = safe_div(elapsed, lasting);
-    const float left = safe_div(-expm1(-turned), turned, 1.0F);
-    const float taken = taken_up(air.climate.sulfur, sulfur) * taken_up(air.climate.chloride, chloride) * metal::exp(wetness * air.wet + rain * air.rained);
-    return density * metal > 0.0F ? share * formed * left * taken : 0.0F;
+    const float gas = taken_up(air.climate.sulfur, sulfur) * taken_up(air.climate.chloride, chloride);
+    return density * metal > 0.0F ? share * formed * exprel(-safe_div(elapsed, lasting)) * gas * metal::exp(wetness * air.wet + rain * air.rained) : 0.0F;
 }
-
-inline auto material_corrosion_product::effective_hardness() const -> float { return hardness * metal::sqrt(1.0F - matter.porosity); }
-
-inline auto material_corrosion_product::expansion(const float metal_density) const -> float { return safe_div(metal_density, density * metal * (1.0F - matter.porosity)); }
 
 [[gnu::always_inline]] inline auto material_corrosion_system::balanced(const Local_air air, const Dual<2> years) const -> Corrosion_balance {
     return by_reference([&]() __attribute__((always_inline)) -> Corrosion_balance {
@@ -254,6 +247,14 @@ inline auto material_corrosion_product::expansion(const float metal_density) con
     });
 }
 
+[[gnu::always_inline]] inline auto material_corrosion_system::bleeding(const Surface_state& held, const Local_air air, const Dual<2> reach, const float years, const float3 mottle) const
+    -> Surface_state {
+    const material_deposit& matter = outer[0].matter;
+    const float spilled = reach.value > 0.0F && settling > 0.0F && matter.scattering > 0.0F ? balanced(air, years).spilled : 0.0F;
+    const Dual<2> amount = reach * spilled;
+    return amount.value * matter.scattering > FLT_EPSILON ? Deposit{saturating_growth(amount, 1.0F / matter.scattering), 0.5F * years, mottle}.laid(held, matter, 1.0F, held.constituent) : held;
+}
+
 // --- [MORPHOLOGY]
 
 [[gnu::always_inline]] static inline auto pitted(
@@ -261,18 +262,19 @@ inline auto material_corrosion_product::expansion(const float metal_density) con
     -> Corrosion_layers {
     return by_reference([&]() __attribute__((always_inline)) -> Corrosion_layers {
         constexpr float heaped = 0.35F;
-        const float vigor = taken_up(climate.chloride, system.pitting.chloride);
+        const auto& attack = system.pitting;
+        const float vigor = taken_up(climate.chloride, attack.chloride);
         const auto dug = [&]() __attribute__((always_inline)) -> Corrosion_layers {
-            const Front pit = system.attack.within(system.pitting.sites, 5U)(held, since * vigor);
-            const auto [extent, inward] = material_crust::mound(pit, system.pitting.largest * (1.0F - (1.0F - vigor) * (1.0F - taken_up(climate.sulfur, system.pitting.sulfur))));
-            const Dual<2> rim = saturate(1.0F - abs(inward - 0.5F * system.pitting.width) * (2.0F / system.pitting.width)) * pit.covered;
-            const Dual<2> deep = extent * system.pitting.depth;
+            const Front pit = system.attack.within(attack.sites, 5U)(held, since * vigor);
+            const auto [extent, inward] = material_crust::mound(pit, attack.largest * (1.0F - (1.0F - vigor) * (1.0F - taken_up(climate.sulfur, attack.sulfur))));
+            const Dual<2> rim = saturate(1.0F - abs(inward - 0.5F * attack.width) * (2.0F / attack.width)) * pit.covered;
+            const Dual<2> deep = extent * attack.depth;
             const Dual<2> crown = domed(inward);
             const Dual<2> loss = deep * crown;
             const Dual<2> lined = saturating_growth(loss * system.inner.expansion(system.metal.density), max(system.inner.limit - under.inner.depth, 0.0F));
-            const Dual<2> cleared = 1.0F - inward * system.pitting.cleared;
+            const Dual<2> cleared = 1.0F - inward * attack.cleared;
             const Dual<2> blister = saturating_growth(deep * spent.expansion, extent * heaped) * crown * cleared;
-            const Dual<2> lip = deep * rim * rim * (3.0F - 2.0F * rim) * system.pitting.rim * spent.crusted;
+            const Dual<2> lip = deep * rim * rim * (3.0F - 2.0F * rim) * attack.rim * spent.crusted;
             return {
                 under.loss + loss,
                 under.lifted,
@@ -283,27 +285,25 @@ inline auto material_corrosion_product::expansion(const float metal_density) con
                     under.outer.mound * (1.0F - inward.value) + lip.value + blister.value}
             };
         };
-        return metal::min3(system.pitting.depth, system.pitting.sites.sizes.most, system.pitting.sites.speed) * vigor > 0.0F ? dug() : under;
+        return metal::min3(attack.depth, attack.sites.sizes.most, attack.sites.speed) * vigor > 0.0F ? dug() : under;
     });
 }
 
 [[gnu::always_inline]] static inline auto shed(
     const material_corrosion_system& system, const Surface_state& held, const Corrosion_balance& spent, const float years, const float first_year, const Corrosion_layers& under) -> Corrosion_layers {
     return by_reference([&]() __attribute__((always_inline)) -> Corrosion_layers {
+        const auto& peel = system.shedding;
         const Dual<2> whole = under.outer.depth;
         const auto fallen_from = [&]() __attribute__((always_inline)) -> Corrosion_layers {
-            const Layer_loss gone = with<&material_detachment::age>(system.shedding, metal::min(system.shedding.age, years)).lost(held);
-            const float size = system.shedding.crumbling;
-            const auto crumbs = [&]() {
-                const Dual<2> grain = rough(held.site, 2.0F * size, brownian, branch(system.shedding.seed, 4U));
-                return exp(-abs(gone.inside) / size) * saturate(0.5F + grain);
-            };
-            const Dual<2> retained = size > 0.0F && metal::isfinite(gone.inside.value) ? crumbs() : Dual<2>();
-            const Dual<2> fallen = system.shedding.removed(gone, whole) * (1.0F - retained);
+            const Layer_loss gone = with<&material_detachment::age>(peel, metal::min(peel.age, years)).lost(held);
+            const float size = peel.crumbling;
+            const Dual<2> retained =
+                size > 0.0F && metal::isfinite(gone.inside.value) ? exp(-abs(gone.inside) / size) * saturate(0.5F + rough(held.site, 2.0F * size, brownian, branch(peel.seed, 4U))) : Dual<2>();
+            const Dual<2> fallen = peel.removed(gone, whole) * (1.0F - retained);
             const float bared = metal::saturate(safe_div(fallen.value, whole.value));
             const Dual<2> since = gone.pace > 0.0F ? max(-gone.inside, 0.0F) / gone.pace : Dual<2>(metal::isfinite(gone.since) ? metal::max(gone.since, 0.0F) : 0.0F);
             const Dual<2> again = loss_after(first_year * system.regrowth, system.metal, since) * bared;
-            const Dual<2> left = whole - fallen + saturating_growth(again * spent.expansion, system.shedding.sheeted() ? min(whole, system.shedding.sheet) : whole);
+            const Dual<2> left = whole - fallen + saturating_growth(again * spent.expansion, peel.sheeted() ? min(whole, peel.sheet) : whole);
             return {
                 under.loss + again,
                 under.lifted + gone.lift,
@@ -311,7 +311,7 @@ inline auto material_corrosion_product::expansion(const float metal_density) con
                 {left, metal::mix(under.outer.age, since.value, bared), under.outer.mottle, under.outer.mound * safe_div(left.value, whole.value)}
             };
         };
-        return metal::min(system.shedding.age, whole.value) > 0.0F ? fallen_from() : under;
+        return metal::min(peel.age, whole.value) > 0.0F ? fallen_from() : under;
     });
 }
 
@@ -385,22 +385,18 @@ static inline auto crust_matter(const material_corrosion_system& system, const f
             const float inner_share = (1.0F - crusted_share) * film.hiding(inner.matter);
             const float hidden = share * crusted_share;
             const float veiled = share * (crusted_share + inner_share);
-            const Dual<2> drinking = held.pores * (1.0F - crusted_share - inner_share) + inner_share * inner.matter.porosity + crusted_share * shown.porosity;
+            const Dual<2> drinking = held.pores * (1.0F - crusted_share - inner_share) + (inner_share * inner.matter.porosity + crusted_share * shown.porosity);
             const auto clad = [&](const Surface_state& corroded) __attribute__((always_inline)) {
                 const float2 known = crusted.depth.value * spent.hardness + made.inner.depth.value * float2(float(inner.hardness > 0.0F), inner.effective_hardness());
                 const Dual<2> hardness = mix(held.hardness, Dual<2>(safe_div(known.y, known.x)), covered);
                 const Surface_rind rind{hardness, Differential(held.hardness), Differential(held.taken.field() + crusted.depth + made.inner.depth)};
                 return known.x > 0.0F && (share > 0.5F || !held.rind.stated()) ? corroded.with<&Surface_state::rind>(rind) : corroded;
             };
-            const Dual<2> halo = general == 0.0F && bleed * settling > 0.0F ? started.beyond(bleed) * balanced(around, opened.age).spilled * opened.covered : Dual<2>();
-            return clad(settled(held, halo, opened.age.value, grown.layer.mottle)
-                    .replaced(surface, covered, held.constituent + uint(veiled > 0.5F) + uint(hidden > 0.5F), drinking)
+            const Surface_state haloed = general == 0.0F ? bleeding(held, around, started.beyond(bleed) * opened.covered, opened.age.value, grown.layer.mottle) : held;
+            return clad(haloed.replaced(surface, covered, held.constituent + uint(veiled > 0.5F) + uint(hidden > 0.5F), drinking)
                     .raised((film.depth + top.depth + max(made.lifted - worn, 0.0F) - made.loss) * covered)
                     .with<&Surface_state::oxide, &Surface_state::deposit, &Surface_state::flakes, &Surface_state::age>(
-                        metal::max(held.oxide, share * (1.0F - safe_div(surface.conductor.a, held.surface.conductor.a, 1.0F))),
-                        held.deposit + (1.0F - held.deposit) * veiled,
-                        held.flakes.thinned(1.0F - veiled),
-                        veiled > 0.5F ? metal::min(held.age, top.age) : held.age));
+                        oxidized_share(held, surface, share), metal::mix(held.deposit, 1.0F, veiled), held.flakes.thinned(1.0F - veiled), veiled > 0.5F ? metal::min(held.age, top.age) : held.age));
         };
         return opened.age.value > 0.0F && opened.covered.value > 0.0F ? weathered() : held;
     });
@@ -429,8 +425,7 @@ static inline auto crust_matter(const material_corrosion_system& system, const f
     };
     const Surface_state coated = gone.share.value > 0.0F ? broken() : sealed;
     const float oldest = metal::max(paint.years(above) - paint.loss.holding, 0.0F);
-    const Dual<2> halo = gone.beside(system.bleed) * (1.0F - gone.share) * system.balanced(air, oldest).spilled;
-    return leaks.over(system.settled(coated, halo, oldest, float3(0.0F)), held, paint.loss.fronts, climate.rain > 0.0F ? oldest : 0.0F);
+    return leaks.over(system.bleeding(coated, air, gone.beside(system.bleed) * (1.0F - gone.share), oldest), held, paint.loss.fronts, climate.rain > 0.0F ? oldest : 0.0F);
 }
 
 #endif

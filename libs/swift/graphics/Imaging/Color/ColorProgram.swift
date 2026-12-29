@@ -23,22 +23,19 @@ public struct ImageColorStep: Sendable {
     init<Record: BitwiseCopyable>(
         _ code: imaging_color_step_code, _ record: Record, rows: RecordRows = RecordRows(), reading held: [(PartialKeyPath<Record>, (any MTLTexture)?)] = [], in space: imaging_working_space = .stored
     ) {
-        let authored = AuthoredRecord(record).followed(by: rows)
-        let body = authored.bytes
-        let padding = Data(count: RecordArena.aligned(body.count) - body.count)
         let head = MemoryLayout<imaging_color_step>.stride
-        var header = imaging_color_step()
-        (header.stride, header.code, header.space) = (UInt32(head + body.count + padding.count), code, space)
-        bytes = RecordRows([header]).bytes + body + padding
-        reads = held.compactMap { member, texture in texture.map { texture in (offset: head + MemoryLayout<Record>.place(of: member), texture: texture) } }
-        refusals = authored.refusals
+        self.init(
+            ColorStep(code, in: space, AuthoredRecord(record).followed(by: rows)),
+            reading: held.compactMap { member, texture in texture.map { texture in (offset: head + MemoryLayout<Record>.place(of: member), texture: texture) } })
     }
 
-    public init(_ step: ColorStep) {
+    public init(_ step: ColorStep) { self.init(step, reading: []) }
+
+    private init(_ step: ColorStep, reading: [(offset: Int, texture: any MTLTexture)]) {
         let record = step.authored
         let follows = !record.members.isEmpty
         let refused = follows ? [RenderingError.Refusal(.unfit, at: step.code.function, stating: "The step follows a field, which an effect reads and a program over a texture does not")] : []
-        (reads, refusals) = ([], record.refusals + refused)
+        (reads, refusals) = (reading, record.refusals + refused)
         bytes = record.bytes + Data(count: RecordArena.aligned(record.bytes.count) - record.bytes.count)
     }
 
@@ -60,7 +57,7 @@ public struct ImageColorProgram: Sendable {
         let placed = zip(starts, steps).flatMap { start, step in step.reads.map { read in (offset: start + read.offset, texture: read.texture) } }
         textures = placed.map { place, texture in imaging_color_texture(offset: UInt32(place), solid: texture.textureType == .type3D ? 1 : 0) }
         reads = placed.map(\.texture)
-        bytes = steps.reduce(into: Data()) { bytes, step in bytes += step.bytes }
+        bytes = steps.reduce(into: Data(capacity: starts.last ?? 0)) { bytes, step in bytes += step.bytes }
         (count, self.alpha) = (steps.count, (alpha, outputAlpha ?? alpha))
     }
 
@@ -72,11 +69,15 @@ public struct ImageColorProgram: Sendable {
         let isDrawn = !shown.usage.contains(.shaderWrite)
         let extent = (UInt32(picture.width), UInt32(picture.height), slices > 0 ? UInt32(picture.arrayLength) : 0)
         return Pass.Plan(reading: named, writing: [.shown: .texture(shown)], library: .imaging) { [bytes, textures, count, alpha] request, storage, size, refusal in
-            let arena = RecordArena()
-            let work = unsafe imaging_color_work(
-                steps: arena.copy(bytes), bytes: bytes.count, functions: nil, textures: arena.list(textures), step_count: UInt32(clamping: count), texture_count: UInt32(textures.count),
-                given: alpha.given, taken: alpha.taken, drawn: isDrawn ? 1 : 0, slices: UInt32(slices), extent: extent, left: 0, top: 0, width: 0, height: 0, part: .init(origin: origin, whole: whole))
-            return withExtendedLifetime(arena) { withUnsafePointer(to: work) { work in unsafe imaging_color_plan(work, request, storage, size, refusal) } }
+            unsafe bytes.withUnsafeBytes { bytes in
+                textures.withUnsafeBufferPointer { textures in
+                    let work = unsafe imaging_color_work(
+                        steps: bytes.baseAddress, bytes: bytes.count, functions: nil, textures: textures.baseAddress, step_count: UInt32(clamping: count), texture_count: UInt32(textures.count),
+                        given: alpha.given, taken: alpha.taken, drawn: isDrawn ? 1 : 0, slices: UInt32(slices), extent: extent, left: 0, top: 0, width: 0, height: 0,
+                        part: .init(origin: origin, whole: whole))
+                    return withUnsafePointer(to: work) { work in unsafe imaging_color_plan(work, request, storage, size, refusal) }
+                }
+            }
         }
     }
 }

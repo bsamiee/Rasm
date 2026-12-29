@@ -427,6 +427,7 @@
 
         windows = lib.mkIf (isLinux && isx86_64) {
           requires = [ "cpp" ];
+          dotnet = { };
           variables.LLVM_MINGW = "${mingw}";
         };
 

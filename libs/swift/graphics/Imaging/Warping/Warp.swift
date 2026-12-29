@@ -42,8 +42,17 @@ public struct ImageWarp: FieldFollower, Sendable {
     }
 
     fileprivate struct Step {
-        var bytes: Data
-        var reads: [any MTLTexture]
+        let bytes: Data
+        let reads: [any MTLTexture]
+
+        static func joining(_ steps: [Step]) -> Self {
+            let bytes = steps.reduce(into: Data()) { chain, step in
+                let header = parameter_step(stride: UInt32(MemoryLayout<parameter_step>.stride + step.bytes.count), reserved: (0, 0, 0))
+                withUnsafeBytes(of: header) { bytes in unsafe chain.append(contentsOf: bytes) }
+                chain.append(step.bytes)
+            }
+            return Self(bytes: bytes, reads: steps.flatMap(\.reads))
+        }
     }
 
     private struct Encoded {
@@ -103,13 +112,6 @@ extension ImageWarp.Map {
 // --- [ENCODING]
 
 extension ImageWarp {
-    private static func padded(_ data: Data) -> Data { data + Data(count: RecordArena.aligned(data.count) - data.count) }
-
-    private static func stepped(_ body: Data) -> Data {
-        let header = parameter_step(stride: UInt32(MemoryLayout<parameter_step>.stride + body.count), reserved: (0, 0, 0))
-        return withUnsafeBytes(of: header) { header in unsafe Data(header) } + body
-    }
-
     fileprivate static func followed<Record>(
         _ record: AuthoredRecord, by member: KeyPath<Record, UInt32>, behind rows: Data, reads: [any MTLTexture], under conditions: FieldConditions, on device: (any MTLDevice)?
     ) throws(RenderingError) -> Step {
@@ -119,34 +121,37 @@ extension ImageWarp {
             try device.map { device throws(RenderingError) in
                 try lowered.pictures.map { picture throws(RenderingError) in try picture.texture(on: device) { _ throws(RenderingError) in throw .unmet(.requiredInput) } }
             } ?? []
-        var body = padded(lowered.bytes) + padded(rows)
-        switch (lowered.chain.isEmpty, MemoryLayout<Record>.offset(of: member)) {
-        case (false, let place?):
-            withUnsafeBytes(of: UInt32(body.count)) { offset in unsafe body.replaceSubrange(place..<(place + offset.count), with: offset) }
-            let handles = pictures.map(\.gpuResourceID).withUnsafeBytes { handles in unsafe Data(handles) }
-            body += padded(lowered.chain + handles)
-        default: ()
+        var body = lowered.bytes
+        body.count = RecordArena.aligned(body.count)
+        body.append(rows)
+        body.count = RecordArena.aligned(body.count)
+        let offset = lowered.chain.isEmpty ? nil : UInt32(body.count)
+        let bytes = offset.map { start in
+            body.store(start, at: MemoryLayout<Record>.place(of: member))
+            body.append(lowered.chain)
+            pictures.map(\.gpuResourceID).withUnsafeBytes { handles in unsafe body.append(contentsOf: handles) }
+            body.count = RecordArena.aligned(body.count)
+            return body
         }
-        return Step(bytes: body, reads: reads + pictures)
+        return Step(bytes: bytes ?? body, reads: reads + pictures)
     }
 
-    private func encoded(over source: SIMD2<Int>, frames: Int = 1, on device: (any MTLDevice)?) throws(RenderingError) -> Encoded {
+    private func encoded(over source: SIMD2<Int>, frames: Int, on device: (any MTLDevice)?) throws(RenderingError) -> Encoded {
         var stated = Pass.attach(sampling, [(\.softened, softened)])
         (stated.moments, stated.frames, stated.fields) = (UInt32(moments.count), UInt32(clamping: frames), 0)
         let isPart = sampling.region.right > sampling.region.left
         stated.region = isPart ? sampling.region : shading_sample_region(left: 0, top: 0, right: Int32(clamping: source.x), bottom: Int32(clamping: source.y))
         let extent = stated.region.size
         func conditions(_ seconds: Float) -> FieldConditions { FieldConditions(extent: extent / extent.min(), time: Double(sampling.time + seconds)) }
-        let chains = try moments.enumerated().map { index, maps throws(RenderingError) -> Step in
-            let seen = conditions(imaging_warp_moment(stated, UInt32(index)))
-            let steps = try maps.map { map throws(RenderingError) in try map.step(seen, device) }
-            return Step(bytes: Self.stepped(steps.reduce(into: Data()) { chain, step in chain += Self.stepped(step.bytes) }), reads: steps.flatMap(\.reads))
-        }
-        let joined = chains.reduce(into: Data()) { bytes, chain in bytes += chain.bytes }
-        let head = try Self.followed(AuthoredRecord(stated, members), by: \imaging_warp_sampling.fields, behind: joined, reads: softened.map { [$0] } ?? [], under: conditions(0), on: device)
+        let chains = try Step.joining(
+            moments.enumerated().map { index, maps throws(RenderingError) -> Step in
+                let seen = conditions(imaging_warp_moment(stated, UInt32(index)))
+                return try Step.joining(maps.map { map throws(RenderingError) in try map.step(seen, device) })
+            })
+        let head = try Self.followed(AuthoredRecord(stated, members), by: \imaging_warp_sampling.fields, behind: chains.bytes, reads: softened.map { [$0] } ?? [], under: conditions(0), on: device)
         return Encoded(
             sampling: unsafe head.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: imaging_warp_sampling.self) },
-            moments: Data(head.bytes.dropFirst(MemoryLayout<imaging_warp_sampling>.stride)), reads: head.reads + chains.flatMap(\.reads))
+            moments: head.bytes.dropFirst(MemoryLayout<imaging_warp_sampling>.stride), reads: head.reads + chains.reads)
     }
 
     public func plan(
@@ -182,7 +187,7 @@ extension ImageWarp {
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] { [.plan(try plan(of: [Plane(source)], into: [target]))] }
 
     public func reach(of part: imaging_warp_box? = nil, in source: SIMD2<Int>) throws(RenderingError) -> imaging_warp_bounds {
-        let encoded = try encoded(over: source, on: nil)
+        let encoded = try encoded(over: source, frames: Int(sampling.frames), on: nil)
         let extent = encoded.sampling.region.size
         return withUnsafePointer(to: encoded.sampling) { sampling in
             unsafe encoded.moments.withUnsafeBytes { bytes in

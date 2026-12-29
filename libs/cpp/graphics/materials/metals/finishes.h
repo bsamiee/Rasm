@@ -47,7 +47,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
         const Dual<2> gone = max(met.height - made.relief.height, 0.0F);
         return {Dual<2>(gone.value, gone.slope, gone.curvature, metal::fdim(made.relief.height.variance, met.height.variance)), made.area};
     };
-    return tool.share > 0.0F ? cut() : Dual<2>();
+    return tool.share > 0.0F ? by_reference<true>(cut) : Dual<2>();
 }
 
 template <>
@@ -74,17 +74,18 @@ inline constexpr constant bool separate_formation<material_metal_finish> = false
         const Tool_path path = tool.path(held, at, seed);
         const Worked_face contact = tool.over(Tool_contact(met).grained(held), path, at, film);
 
+        const float pixel = at.footprint();
         const Striking blows = fold(Steps<field_rows_limit>(dents.count), Striking{}, [&](const uint index, const Striking before) -> Striking {
             const device material_marks& cause = dents.first[index];
-            const float narrowing = metal::exp2(cause.stretch);
-            const float deep = metal::abs(cause.depth) * cause.size / narrowing;
-            const float unseen = 1.0F - frequency_clamp(safe_div(at.footprint(), cause.size));
+            const float width = cause.size * metal::exp2(-cause.stretch);
+            const float deep = metal::abs(cause.depth) * width;
+            const float unseen = 1.0F - frequency_clamp(safe_div(pixel, cause.size));
             return cause.active() ? Striking{
                 metal::max(before.depth, deep),
                 deep > before.depth ? cause.size : before.size,
                 metal::max(before.raised, cause.depth < 0.0F ? deep : 0.0F),
                 before.light + cause.share,
-                before.flicker + cause.share * unseen * unseen * M_PI_4_F * cause.size * cause.size / narrowing
+                before.flicker + cause.share * unseen * unseen * M_PI_4_F * cause.size * width
             } : before;
         });
         const bool striking = blows.depth > 0.0F;
@@ -104,7 +105,7 @@ inline constexpr constant bool separate_formation<material_metal_finish> = false
         };
         const Dual<2> wear = lane > 0.0F ? band() : Dual<2>();
         const float track = lane > 0.0F ? metal::saturate(scored + (1.0F - scored) * (0.5F + wear.value)) : scored;
-        const float trapped = track + (1.0F - track) * hollow;
+        const float trapped = metal::mix(track, 1.0F, hollow);
         const float intact = contact.intact * (blows.depth > film ? 1.0F - beaten : 1.0F);
         const float opened = metal::saturate(safe_div(1.0F - intact, area));
 
@@ -140,7 +141,7 @@ inline constexpr constant bool separate_formation<material_metal_finish> = false
 
         const Dual<2> form =
             fold(Steps<field_rows_limit>(waves.count), Dual<2>(), [&](const uint index, const Dual<2> sum) { return sum + waves.first[index](at, tool.lay.direction, branch(seed, 32U + index)); });
-        const Worked_relief made = contact.relief.marked(Dual<2>(relief.value, relief.slope, relief.curvature, relief.variance), 0.0F, blows.raised * tool.share, blows.depth * tool.share, blows.size);
+        const Worked_relief made = contact.relief.marked(with<&Dual<2>::slope_covariance>(relief, metal::float2x2(0.0F)), 0.0F, blows.raised * tool.share, blows.depth * tool.share, blows.size);
         const Dual<2> moved = (form + made.height + held.recess + taken.depth).without_unresolved_variance();
         const float hidden = metal::max(form.variance + made.height.variance - held.recess.variance - taken.depth.variance, 0.0F);
         const float removed = metallic > 0.0F ? taken.over(1.0F - intact) * metal::min(held.oxide, 1.0F - metallic) : 0.0F;

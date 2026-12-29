@@ -24,7 +24,11 @@ public struct SimulationStep: Hashable, Sendable {
     public var loopOverlap: Double = 1
     public var mostSnapshots: Int = 64
 
-    var isValid: Bool { stepsPerSecond.isFinite && stepsPerSecond > 0 && (1...(1 << 20)).contains(mostSteps) && mostLag >= 0 && loopOverlap >= 0 && mostSnapshots >= 0 }
+    func reaches(_ time: Double) -> Bool {
+        let target = tick(reaching: time)
+        return time.isFinite && stepsPerSecond.isFinite && stepsPerSecond > 0 && (1 / stepsPerSecond).isFinite && target < 2 / Double.ulpOfOne && self.time(of: target).isFinite
+            && (1...(1 << 20)).contains(mostSteps) && mostLag >= 0 && loopOverlap >= 0 && mostSnapshots >= 0
+    }
 
     // --- [TICKS]
 
@@ -43,7 +47,8 @@ public struct SimulationStep: Hashable, Sendable {
 
     fileprivate func step(_ index: Int, at tick: Double) -> SimulationStep { SimulationStep(index: index, time: time(of: tick), seconds: index > 0 ? 1 / stepsPerSecond : 0) }
 
-    func step(reaching time: Double) -> SimulationStep {
+    func step(reaching time: Double) throws(RenderingError) -> SimulationStep {
+        try RenderingError.require(reaches(time), .parameters)
         let tick = tick(reaching: time)
         return step(Int(tick), at: tick)
     }
@@ -78,7 +83,7 @@ struct StageTime: Sendable {
         let led = min(0, shift - zero)
         let first = shown(at: led) < zero ? led : 0
         let spans = sequence(first: (before: first, after: last)) { bounds -> (before: Double, after: Double)? in
-            let middle: Double = 0.5 * bounds.before + 0.5 * bounds.after
+            let middle = max(bounds.before.nextUp, min(bounds.after.nextDown, 0.5 * bounds.before + 0.5 * bounds.after))
             return self.time(at: middle) >= time ? (bounds.before, middle) : (middle, bounds.after)
         }
         return switch (self.time(at: first) >= time, self.time(at: last) >= time) {
@@ -224,7 +229,7 @@ struct SolverCourse: Sendable {
         }
     }
 
-    func steps(along way: Way, until time: Double, needed isNeeded: Bool? = nil) -> [SimulationStep] {
+    func steps(along way: Way, until time: Double, needed isNeeded: Bool? = nil) -> some RandomAccessCollection<SimulationStep> {
         let last: State? = way.slot.flatMap { slot in kept[slot] } ?? reached
         let index = way.begins ? 0 : last.map { state in state.step.index + 1 } ?? 0
         let owed: Double = clock.tick(reaching: time) - way.next + 1
@@ -235,7 +240,7 @@ struct SolverCourse: Sendable {
             case (nil, _): max(0, clock.most - Double(taken))
             }
         let count = Int(max(0, min(owed, way.begins ? limit + 1 : limit)))
-        return (0..<count).map { offset in clock.step(index + offset, at: way.next + Double(offset)) }
+        return (0..<count).lazy.map { [clock] offset in clock.step(index + offset, at: way.next + Double(offset)) }
     }
 
     // --- [SEEKING]

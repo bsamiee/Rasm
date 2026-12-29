@@ -131,7 +131,7 @@ Workspace configuration and operations for Nx plugins.
 - `nx show projects --affected --withTarget=<target>` lists affected owners of a target, and `nx affected --explain --verbose` explains selection
 - Shared Metal headers can reach shaders in several projects
 - `nx run-many -t check--metal -- <path>` considers each selected project and reports every matching compilation context on its owning task
-- Headers under `libs/cpp`, `tests/libs/cpp` and `tests/support/cpp` select `check--metal` of `rasm`, whichever package holds them
+- `check--metal` of `rasm` follows the compiler's header extensions under `libs/cpp`, `tests/libs/cpp`, `tests/support/cpp` and beside other native shaders. The plugin's `includes` supply search paths. Its `headerRoots` add inputs without changing header resolution
 - Markdown is outside the default task inputs
 - `pack` hashes the README and license files it publishes, and Claude Code plugins hash all of theirs, as skills are Markdown
 - Task cache hits restore declared outputs when the inputs match

@@ -1,3 +1,4 @@
+#import <Metal/Metal.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -8,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <numbers>
 #include <ranges>
 #include <vector>
@@ -33,18 +35,19 @@ namespace {
 
 constexpr std::uint32_t side = 96U;
 
-auto body_of(const shading_surface_properties& material) -> effect_layer_drawing {
-    effect_layer_drawing drawing{};
-    drawing.pixel = 1;
-    drawing.reads = 24;
-    drawing.across = shading_texture_wrap_clamp;
-    drawing.down = shading_texture_wrap_clamp;
-    drawing.layer.body.material = material;
-    drawing.layer.body.backing = {.saturation = 1, .brightness = 1, .opacity = 1};
-    drawing.layer.body.light.white = 100;
-    drawing.layer.body.outline.center = {0.5F, 0.5F};
-    drawing.layer.body.outline.stretch = {1, 1};
-    return drawing;
+auto body_of(const shading_surface_properties& material, float thickness = 0) -> effect_layer_drawing {
+    return {
+        .layer =
+            {.body =
+                    {.material = material,
+                        .backing = {.thickness = thickness, .saturation = 1, .brightness = 1, .opacity = 1},
+                        .light = {.white = 100},
+                        .outline = {.center = {0.5F, 0.5F}, .stretch = {1, 1}}}},
+        .pixel = 1,
+        .reads = 24,
+        .across = shading_texture_wrap_clamp,
+        .down = shading_texture_wrap_clamp
+    };
 }
 
 auto pane(simd_float4 passing = {1, 1, 1, 1}) -> effect_layer_drawing {
@@ -52,34 +55,30 @@ auto pane(simd_float4 passing = {1, 1, 1, 1}) -> effect_layer_drawing {
     glass.roughness = 0;
     glass.transmission = passing;
     glass.transmission_depth = 8;
-    auto drawing = body_of(glass);
-    drawing.layer.body.backing.thickness = 8;
-    return drawing;
-}
-
-auto even(std::array<float, 4> color) {
-    return [color](std::uint32_t, std::uint32_t) -> std::array<float, 4> { return color; };
+    return body_of(glass, glass.transmission_depth);
 }
 
 auto page_edge(std::uint32_t column, std::uint32_t) -> std::array<float, 4> { return {column < side / 2U ? 0.0F : 1.0F, 0, 0, 1}; }
 
-template <typename Layer>
-auto drawn(const effect_layer_drawing& drawing, Layer layer) -> std::vector<std::array<float, 4>> {
-    @autoreleasepool {
-        const test::metal::Operation_stage stage{side, side};
-        return stage.picture(effect_layer_plan, drawing, effect_layer_role_picture, {{.role = effect_layer_role_layer, .object = stage.plane(layer)}});
+struct Layers {
+    test::metal::Operation_stage stage{side, side};
+
+    auto drawn(const effect_layer_drawing& drawing, id<MTLTexture> layer) const {
+        @autoreleasepool {
+            return stage.picture(effect_layer_plan, drawing, effect_layer_role_picture, {{.role = effect_layer_role_layer, .object = layer}});
+        }
     }
-}
+};
 
 auto at(const std::vector<std::array<float, 4>>& picture, std::uint32_t column, std::uint32_t row) -> std::array<double, 4> {
     const auto& texel = picture[(std::size_t{row} * side) + column];
     return {double{texel[0]}, double{texel[1]}, double{texel[2]}, double{texel[3]}};
 }
 
-auto edge_width(const effect_layer_drawing& drawing) -> double {
-    const auto picture = drawn(drawing, page_edge);
+auto edge_width(const std::vector<std::array<float, 4>>& picture) -> double {
     const auto level = [&](std::uint32_t column) {
-        return std::ranges::fold_left(std::views::indices(side), 0.0, [&](double sum, std::uint32_t row) { return sum + at(picture, column, row)[0]; }) / double{side};
+        const auto red = picture | std::views::drop(column) | std::views::stride(side) | std::views::elements<0>;
+        return std::ranges::fold_left(red, 0.0, std::plus{}) / double{side};
     };
     const double whole = level(side - 1U);
     return std::ranges::fold_left(std::views::indices(side), 0.0, [&](double sum, std::uint32_t column) { return sum + std::abs(level(column) / whole - (column < side / 2U ? 0.0 : 1.0)); });
@@ -91,17 +90,17 @@ auto edge_width(const effect_layer_drawing& drawing) -> double {
 
 // --- [OUTLINES]
 
-TEST_CASE("A segment of a ring one point wide keeps its area under rounder ends than it is wide", "[native][gpu][layers]") {
+TEST_CASE_METHOD(Layers, "A segment of a ring one point wide keeps its area under rounder ends than it is wide", "[native][gpu][layers]") {
     constexpr effect_layer_region arc{.rectangle = {8, 8, 80, 80}, .radii = {40, 40, 40, 40}, .arc = {0, 0.2F}, .hole = 0.975F, .rounding = 6};
     auto drawing = body_of(shading_surface_properties_dielectric);
     drawing.layer.regions = &arc;
     drawing.layer.body.regions = 1;
     drawing.layer.body.outline.source = effect_layer_outline_source_regions;
-    const auto covered = std::ranges::fold_left(drawn(drawing, even({})), 0.0, [](double sum, const std::array<float, 4>& texel) static { return sum + double{texel[3]}; });
+    const auto covered = std::ranges::fold_left(drawn(drawing, stage.solid({})) | std::views::elements<3>, 0.0, std::plus{});
     CHECK_THAT(covered, WithinRel(0.2 * std::numbers::pi * (40 * 40 - 39 * 39), 0.05));
 }
 
-TEST_CASE("An outline or a layer that covers half a pixel holds half the color of the body and none of the layer's, in linear light and encoded", "[native][gpu][layers]") {
+TEST_CASE_METHOD(Layers, "An outline or a layer that covers half a pixel holds half the color of the body and none of the layer's, in linear light and encoded", "[native][gpu][layers]") {
     const auto transfer = GENERATE(shading_color_transfer_linear, shading_color_transfer_srgb);
     const auto source = GENERATE(effect_layer_outline_source_regions, effect_layer_outline_source_alpha);
     CAPTURE(transfer, source);
@@ -114,10 +113,11 @@ TEST_CASE("An outline or a layer that covers half a pixel holds half the color o
     drawing.layer.regions = &plate;
     drawing.layer.body.regions = own ? 0U : 1U;
     drawing.layer.body.outline.source = source;
-    const auto picture = drawn(drawing, [own](std::uint32_t column, std::uint32_t) -> std::array<float, 4> {
+    const auto layer = stage.plane([own](std::uint32_t column, std::uint32_t) -> std::array<float, 4> {
         const auto cover = own ? std::clamp(10.5F - static_cast<float>(column), 0.0F, 1.0F) : 0.0F;
         return {0.5F * cover, 0.2F * cover, 0.1F * cover, cover};
     });
+    const auto picture = drawn(drawing, layer);
     const auto whole = at(picture, 5U, side / 2U);
     const auto half = at(picture, 10U, side / 2U);
     REQUIRE(whole[0] > 0.4);
@@ -128,22 +128,23 @@ TEST_CASE("An outline or a layer that covers half a pixel holds half the color o
 
 // --- [GLASS]
 
-TEST_CASE("Smoked glass dims a white page alike in its layer and behind a clear one", "[native][gpu][layers]") {
+TEST_CASE_METHOD(Layers, "Smoked glass dims a white page alike in its layer and behind a clear one", "[native][gpu][layers]") {
     const auto smoked = pane(simd_float4{0.5F, 0.5F, 0.5F, 1});
-    const auto within = at(drawn(smoked, even({1, 1, 1, 1})), side / 2U, side / 2U);
-    const auto over = at(drawn(smoked, even({})), side / 2U, side / 2U);
+    const auto within = at(drawn(smoked, stage.solid({1, 1, 1, 1})), side / 2U, side / 2U);
+    const auto over = at(drawn(smoked, stage.solid({})), side / 2U, side / 2U);
     REQUIRE(within[0] < 0.6);
     CHECK_THAT(over[0] + 1.0 - over[3], WithinAbs(within[0], 0.01));
 }
 
-TEST_CASE("A pane with a rough back is clear on the page and clouds as far as it is lifted", "[native][gpu][layers]") {
+TEST_CASE_METHOD(Layers, "A pane with a rough back is clear on the page and clouds as far as it is lifted", "[native][gpu][layers]") {
     constexpr float radius = 10;
     constexpr float lift = 40;
     auto drawing = pane();
     drawing.layer.body.backing.roughness = std::sqrt(0.5F * radius / (effect_layer_face_spread * lift * (drawing.layer.body.material.ior - 1)));
+    const auto page = stage.plane(page_edge);
     const auto lifted = [&](float distance) {
         drawing.layer.body.backing.distance = distance;
-        return edge_width(drawing);
+        return edge_width(drawn(drawing, page));
     };
     const double across = std::sqrt(2.0 * std::numbers::inv_pi) * 0.5 * double{radius};
     CHECK(lifted(0) < 0.1);
@@ -151,31 +152,31 @@ TEST_CASE("A pane with a rough back is clear on the page and clouds as far as it
     CHECK_THAT(lifted(2 * lift), WithinRel(2.0 * across, 0.2));
 }
 
-TEST_CASE("An edge of a letter stays sharp behind glass frosted on both faces where legibility is full", "[native][gpu][layers]") {
+TEST_CASE_METHOD(Layers, "An edge of a letter stays sharp behind glass frosted on both faces where legibility is full", "[native][gpu][layers]") {
     auto drawing = pane();
     drawing.layer.body.material.roughness = 0.6F;
     drawing.layer.body.backing.roughness = 0.6F;
     drawing.layer.body.backing.distance = 40;
     drawing.layer.body.backing.contrast = {0.1F, 0.4F};
+    const auto page = stage.plane(page_edge);
     const auto beside_edge = [&](float legibility) {
         drawing.layer.body.backing.legibility = legibility;
-        const auto picture = drawn(drawing, page_edge);
+        const auto picture = drawn(drawing, page);
         return at(picture, side / 2U, side / 2U)[0] / at(picture, side - 1U, side / 2U)[0];
     };
     CHECK(beside_edge(0) < 0.7);
     CHECK(beside_edge(1) > 0.95);
 }
 
-// --- [DROPS]
-
 // --- [LIGHT]
 
-TEST_CASE("The highlight on foil lies under its lamp and falls with the square of the distance", "[native][gpu][layers]") {
+TEST_CASE_METHOD(Layers, "The highlight on foil lies under its lamp and falls with the square of the distance", "[native][gpu][layers]") {
     const auto [across, down] = GENERATE(table<float, float>({{24.5F, 30.5F}, {70.5F, 60.5F}}));
     CAPTURE(across, down);
     auto foil = shading_surface_properties_dielectric;
     foil.conductor = {0.9F, 0.9F, 0.9F, 1};
     foil.roughness = 0.6F;
+    const auto page = stage.solid({});
     const auto lit_from = [&](float height) {
         const shading_light lamp{
             .shape = shading_light_shape_sphere,
@@ -187,7 +188,7 @@ TEST_CASE("The highlight on foil lies under its lamp and falls with the square o
         auto drawing = body_of(foil);
         drawing.layer.lamps = &lamp;
         drawing.layer.body.light.lamps = 1;
-        return drawn(drawing, even({}));
+        return drawn(drawing, page);
     };
     const auto red = [](const std::array<float, 4>& texel) static { return double{texel[0]}; };
     const auto near = lit_from(24);

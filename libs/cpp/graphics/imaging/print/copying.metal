@@ -22,7 +22,6 @@ constant bool charging [[function_constant(imaging_scan_constant_charging)]];
 
 namespace {
 
-constexpr constant metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
 constexpr constant float pixel_deviation = 0.29F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -73,7 +72,7 @@ static inline auto softened(const metal::texture2d<float, metal::access::sample>
     return graphics::imaging::softened(graphics::imaging::Overlapping_levels{picture, extent}, uv * extent, float3(variance, variance, 0.0F), reads, imaging_blur_edge_clamp);
 }
 
-[[gnu::always_inline]] static inline auto settled_debris(const imaging_scan_debris debris, const float2 point, const float texel, const uint field) -> float {
+[[gnu::always_inline]] static inline auto settled_debris(const imaging_scan_debris& debris, const float2 point, const float texel, const uint field) -> float {
     const auto settled = [&](const imaging_scattered_marks marks, const uint stream) { return scattered(marks, point, texel, branch(field, stream)).covered; };
     return metal::max3(settled(debris.dust, 9U), settled(debris.hairs, 10U), settled(debris.flakes, 17U));
 }
@@ -97,7 +96,8 @@ static inline auto glass_field(const shading_random_seed seed) -> uint { return 
 [[host_name("imaging_scan")]] [[kernel]] void scan(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> sheet [[texture(1)]],
     metal::texture2d<float, metal::access::sample> relief [[texture(2)]],
-    const device imaging_scan& scan [[buffer(0)]]) {
+    const device uchar* const scanned [[buffer(0)]]) {
+    const device imaging_scan& scan = *reinterpret_cast<const device imaging_scan*>(scanned);
     const uint2 position = grid_position();
     const float texel = scan.texel_size / scan.enlargement;
     const float2 point = pixel_offset(position, float2(texture_extent(output))) * texel;
@@ -106,61 +106,62 @@ static inline auto glass_field(const shading_random_seed seed) -> uint { return 
     const uint glass = glass_field(scan.seed);
     const float4 stray = normal_draws(int4(0), branch(field, 0U));
     const float2 beside = point - float2(scan.shift) - scan.shift_spread * stray.xy;
-    const auto keyed = [&](const float row) {
-        const device imaging_scan_key* const keys = reinterpret_cast<const device imaging_scan_key*>(&scan + 1);
-        const auto posed = [&](const uint index) { return float4(float2(keys[index].slip), keys[index].turn, keys[index].travel); };
-        return fold(Steps<imaging_scan_key_limit>(scan.key_count), float3(0.0F), [&](const uint index, const float3 held) {
-            const float4 next = posed(index);
-            const float4 last = posed(metal::max(index, 1U) - 1U);
-            return index == 0U || row >= last.w ? metal::mix(last.xyz, next.xyz, metal::smoothstep(0.0F, 1.0F, safe_div(row - last.w, next.w - last.w))) : held;
-        });
+    const auto interpolated = [&](const float row) {
+        const device imaging_scan_key* const keys = reinterpret_cast<const device imaging_scan_key*>(scanned + sizeof(imaging_scan));
+        const uint next = partition_point(0U, scan.key_count - 1U, [&](const uint index) { return keys[index].travel <= row; });
+        const imaging_scan_key last = keys[metal::subsat(next, 1U)];
+        const imaging_scan_key after = keys[next];
+        const float share = metal::smoothstep(0.0F, 1.0F, safe_div(row - last.travel, after.travel - last.travel));
+        return metal::mix(float3(float2(last.slip), last.turn), float3(float2(after.slip), after.turn), share);
     };
+    const auto keyed = [&](const float row) { return scan.key_count > 0U ? interpolated(row) : float3(0.0F); };
     const float3 pose = keyed(point.y);
     const metal::float2x2 straightened = rotation(-scan.skew - scan.skew_spread * stray.z - pose.z);
 
     const float from_spine = beside.x - scan.spine * float2(scan.size).x;
-    const float reach = metal::abs(from_spine) / scan.gutter_reach;
+    const float reach = safe_div(from_spine, scan.gutter_reach);
     const float lifted = scan.gutter * metal::exp(-reach * reach);
-    const float rise = -2.0F * from_spine / (scan.gutter_reach * scan.gutter_reach) * lifted;
-    const float hidden = 0.5F * scan.gutter * scan.gutter / scan.gutter_reach * metal::copysign(metal::saturate(reach), from_spine);
+    const float rise = -2.0F * reach * safe_div(lifted, scan.gutter_reach);
+    const float hidden = 0.5F * scan.gutter * safe_div(scan.gutter, scan.gutter_reach) * metal::clamp(reach, -1.0F, 1.0F);
 
     const bool wavers = scan.drag > 0.0F || scan.sway > 0.0F;
-    const auto slipped = [&](const float row) {
+    const auto slipped = [&](const float row, const float2 slip) {
         const auto drift = [&](const uint axis) { return gradient_noise(row / scan.drag_length, branch(field, 11U + axis)); };
-        return keyed(row).xy + (wavers ? float2(scan.sway, scan.drag) * float2(drift(0U), drift(1U)) : float2(0.0F));
+        return slip + (wavers ? float2(scan.sway, scan.drag) * float2(drift(0U), drift(1U)) : float2(0.0F));
     };
+    const float2 shift = slipped(point.y, pose.xy);
     const auto placed = [&](const float side) {
         const float row = point.y + side * (wavers || scan.key_count > 0U ? scan.split : 0.0F);
-        return (straightened * (beside + float2(hidden, 0.0F) - side * float2(scan.fringe) + slipped(row))) / float2(scan.size) + 0.5F;
+        const float2 moved = row == point.y ? shift : slipped(row, keyed(row).xy);
+        return (straightened * (beside + float2(hidden, 0.0F) - side * float2(scan.fringe) + moved)) / float2(scan.size) + 0.5F;
     };
     const float2 middle = placed(0.0F);
-    const float4 form = metal::is_null_texture(relief) ? float4(0.0F) : relief.sample(smooth, middle);
+    const float4 form = metal::is_null_texture(relief) ? float4(0.0F) : relief.sample(zero_linear, middle);
     const float height = lifted + metal::max(-form.x, 0.0F);
     const float2 finest = float2(texture_extent(sheet)) / float2(scan.size);
     const float blur = metal::length(float2(pixel_deviation * texel, scan.focus * height)) * metal::max(finest.x, finest.y);
     const auto seen = [&](const float2 at) { return page_picture(sheet, at, blur); };
-    const auto parted = [&] {
-        const float4 center = seen(middle);
-        return float4(seen(placed(-1.0F)).r, center.g, seen(placed(1.0F)).b, center.a);
-    };
-    const float4 paper = metal::any(placed(1.0F) != middle) ? parted() : seen(middle);
+    const float4 center = seen(middle);
+    const auto shifted = [&](const float2 at) { return metal::any(at != middle) ? seen(at) : center; };
+    const float4 paper(shifted(placed(-1.0F)).r, center.g, shifted(placed(1.0F)).b, center.a);
 
     const float2 slope = float2(rise, 0.0F) + metal::transpose(straightened) * form.yz;
     const float level = metal::rsqrt(1.0F + metal::length_squared(slope));
     const float leaning = metal::tan(scan.lamp_lean);
     const float2 sides = metal::max(1.0F + float2(-1.0F, 1.0F) * leaning * slope.y, 0.0F) * level;
     const float shaded = (sides.x + scan.lamp_return * sides.y) / (1.0F + scan.lamp_return) * (1.0F - 0.5F * metal::saturate(-rise));
-    const float falloff = 1.0F / (1.0F + metal::pow(height / scan.lamp, 2.0F));
+    const float drop = height / scan.lamp;
+    const float falloff = 1.0F / (1.0F + drop * drop);
     const float2 past = metal::abs(straightened * beside) - 0.5F * float2(scan.size);
     const float away = metal::max(metal::max(past.x, past.y), 0.0F);
     const float rim = scan.lift > 0.0F ? metal::exp(-away / scan.lift) : 0.0F;
     const float3 lid = float3(scan.lid) * (1.0F - metal::max(scan.shadow, 0.0F) * rim) + metal::max(-scan.shadow, 0.0F) * rim;
     const float3 surface = paper.rgb * (falloff * shaded) + (1.0F - paper.a) * lid;
 
-    const auto line = [&](const float at, const float width, const uint stream) {
-        return fbm(branch(machine, stream), {.detail = 2.0F, .roughness = 1.0F, .lacunarity = 4.0F})(at / width, texel / width).value;
+    const auto line = [&](const float amount, const float at, const float width, const uint stream) {
+        return amount > 0.0F ? amount * fbm(branch(machine, stream), {.detail = 2.0F, .roughness = 1.0F, .lacunarity = 4.0F})(at / width, texel / width).value : 0.0F;
     };
-    const float gain = metal::exp(scan.streaks * line(point.x, scan.streak_width, 1U) + scan.banding * line(point.y, scan.drag_length, 5U));
+    const float gain = metal::exp(line(scan.streaks, point.x, scan.streak_width, 1U) + line(scan.banding, point.y, scan.drag_length, 5U));
     const float dirt = settled_debris(scan.debris, point, texel, glass);
     const auto smeared = [&] {
         const imaging_film_variation wipes = scan.wipes;
@@ -253,7 +254,7 @@ static inline auto glass_field(const shading_random_seed seed) -> uint { return 
         return shade.darkness * normal_survival(distance / metal::max(0.5F * light.spread * climb, pixel));
     };
     const auto rise = [&](const float2 step) {
-        const float4 there = relief.sample(smooth, uv + step / float2(texture_extent(relief)));
+        const float4 there = relief.sample(zero_linear, uv + step / float2(texture_extent(relief)));
         return there.w * (there.x - form.x);
     };
     const float folded = metal::is_null_texture(highest) ? 1.0F : light.reaching(rise, highest.read(uint2(0U)).x - form.x, 1.0F / base);

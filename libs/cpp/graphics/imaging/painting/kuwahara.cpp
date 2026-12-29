@@ -2,11 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 
-#include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hxx"
 #include "graphics/imaging/analysis/structure_tensor.hxx"
 #include "graphics/imaging/filters/downsampling.hxx"
@@ -24,13 +22,6 @@ using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto halvings(const imaging_kuwahara& kuwahara, const scheduling_request& request) -> std::uint32_t {
-    constexpr auto finest = 8.0F;
-    const auto side = static_cast<float>(std::min(request.width, request.height));
-    const auto most = std::log2(std::max(side, 1.0F));
-    return static_cast<std::uint32_t>(std::clamp(std::floor(std::log2(std::max(kuwahara.radius * side / finest, 1.0F))), 0.0F, most));
-}
-
 auto planned(const imaging_kuwahara& kuwahara, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return within_limits(kuwahara, kuwahara.radius, kuwahara.eccentricity, kuwahara.sharpness).transform([&] {
         Plan plan{request, imaging_kuwahara_role_finished};
@@ -39,25 +30,27 @@ auto planned(const imaging_kuwahara& kuwahara, const scheduling_request& request
         const auto numbers = plan.supplied(imaging_kuwahara_role_numbers);
         const auto finished = plan.picture(scheduling_format_any);
         const auto full = plan.picture(scheduling_format_rgba16_float);
-        const auto steps = labels == Resource::none && numbers == Resource::none ? halvings(kuwahara, request) : 0U;
+        constexpr auto finest = 8.0F;
+        const auto radius = kuwahara.radius * static_cast<float>(std::min(request.width, request.height));
+        const auto steps = labels == Resource::none && numbers == Resource::none ? static_cast<std::uint32_t>(std::ilogb(std::max(radius / finest, 1.0F))) : 0U;
         const auto content = level_of(full, steps);
-        const auto read = reduced(plan, picture, full, steps, {.reduction = imaging_pyramid_reduction_mean, .reading = imaging_pyramid_reading_picture, .restraint = 0.0F});
+        const auto read = reduced(plan, picture, full, steps, {});
         const auto given = plan.supplied(imaging_kuwahara_role_form);
         const auto deviation = kuwahara.uniformity * static_cast<float>(std::min(content.extent[0], content.extent[1]));
         const auto along = kuwahara.eccentricity == 0.0F || given != Resource::none ? given : form(plan, {{.picture = read}}, content, deviation);
         const bool whole = steps == 0U && kuwahara.hold == 0.0F;
-        const auto flat = plan.run({.function = "imaging_kuwahara_flatten"},
-            whole ? finished : content,
-            {.resources = {read, along, plan.supplied(imaging_kuwahara_role_radii), labels, numbers}, .records = {Record{kuwahara}}});
-        plan.deliver(imaging_kuwahara_role_finished, whole ? flat : plan.run({.function = "imaging_kuwahara_widen"}, finished, {.resources = {picture, flat}, .records = {Record{kuwahara}}}));
+        const Record record{kuwahara};
+        const auto flat = plan.run(
+            {.function = "imaging_kuwahara_flatten"}, whole ? finished : content, {.resources = {read, along, plan.supplied(imaging_kuwahara_role_radii), labels, numbers}, .records = {record}});
+        plan.deliver(imaging_kuwahara_role_finished, whole ? flat : plan.run({.function = "imaging_kuwahara_widen"}, finished, {.resources = {picture, flat}, .records = {record}}));
         return plan;
     });
 }
 
 }
 
-extern "C" auto imaging_kuwahara_plan(const imaging_kuwahara* kuwahara, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*kuwahara, *request); }, storage, size, refusal);
-}
+// --- [INTERFACE]
+
+SCHEDULING_PLAN(imaging_kuwahara, imaging_kuwahara, kuwahara)
 
 }

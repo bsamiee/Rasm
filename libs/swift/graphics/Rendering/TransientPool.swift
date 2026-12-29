@@ -135,12 +135,21 @@ final class TransientLease: Sendable {
             self.idleFrames = idleFrames
         }
 
-        func lease() -> TransientLease {
-            let lent = idle.withLock { idle in
-                idle.forEach { held in held.pool.withLock { $0.beginFrame() } }
-                return idle.popLast()
+        func place(_ passes: [Pass], in history: FrameHistory) throws(RenderingError) -> (passes: [Pass], transients: TransientLease) {
+            let lent =
+                idle.withLock { idle in
+                    idle.forEach { held in held.pool.withLock { $0.beginFrame() } }
+                    return idle.popLast()
+                } ?? Lent(TransientPool(device: device, idleFrames: idleFrames))
+            var plans = PlanChanges()
+            do throws(RenderingError) {
+                let placed = try lent.pool.withLock { pool throws(RenderingError) in try Pass.placing(passes, in: &pool, changing: &plans, history: history) }
+                return (placed, TransientLease(lent, from: self, plans: plans))
+            } catch {
+                lent.pool.withLock { $0.discardFrame() }
+                take(back: lent)
+                throw error
             }
-            return TransientLease(lent ?? Lent(TransientPool(device: device, idleFrames: idleFrames)), from: self)
         }
 
         fileprivate func take(back lent: Lent) { idle.withLock { $0.append(lent) } }
@@ -150,20 +159,15 @@ final class TransientLease: Sendable {
 
     private let lent: Lent
     private let pools: Pools
-    private let changes = Mutex(PlanChanges())
+    let plans: PlanChanges
 
-    fileprivate init(_ lent: Lent, from pools: Pools) {
+    fileprivate init(_ lent: Lent, from pools: Pools, plans: PlanChanges) {
         self.lent = lent
         self.pools = pools
+        self.plans = plans
     }
 
     deinit { pools.take(back: lent) }
-
-    var plans: PlanChanges { changes.withLock(\.self) }
-
-    func place(_ passes: [Pass], in history: FrameHistory) throws(RenderingError) -> [Pass] {
-        try lent.pool.withLock { pool throws(RenderingError) in try changes.withLock { changes throws(RenderingError) in try Pass.placing(passes, in: &pool, changing: &changes, history: history) } }
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

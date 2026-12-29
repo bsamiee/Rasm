@@ -53,13 +53,9 @@ public enum MaterialLanes: Sendable {
         public var reduction: UInt32 = 1
 
         @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_window {
-            var window = unsafe material_window()
-            unsafe (window.planes, window.plane_count) = try arena.lowered(planes, in: library)
-            unsafe window.rows = try rows.map(library.unretained)
-            unsafe window.row_mask = rows == nil ? 0 : rowMask
-            unsafe window.first = first
-            unsafe window.reduction = reduction
-            return unsafe window
+            let records = try unsafe arena.lowered(planes, in: library)
+            return try unsafe material_window(
+                planes: records.first, plane_count: records.count, rows: rows.map(library.unretained), row_mask: rows == nil ? 0 : rowMask, first: first, reduction: reduction, reserved: 0)
         }
     }
 
@@ -88,12 +84,8 @@ public enum MaterialLanes: Sendable {
                 unsafe walls.isEmpty
                 ? [] : [Self.node(String(describing: material_unit_object.self), at: nil, holding: arena.copy(walls), size: walls.count * MemoryLayout<material_unit_object>.stride, in: arena)]
             let nodes = unsafe own + given.map { rows in unsafe Self.node(rows.stage, at: rows.place, holding: arena.copy(rows.rows), size: rows.rows.count, in: arena) }
-            var record = unsafe material_instance()
-            unsafe (record.given, record.given_count) = (arena.buffer(nodes), nodes.count)
-            unsafe record.textures = arena.objects(held)
-            unsafe record.texture_count = held.count
-            unsafe (record.object, record.instance, record.face) = (object, instance, face)
-            return unsafe record
+            return unsafe material_instance(
+                textures: arena.objects(held), texture_count: held.count, given: arena.buffer(nodes), given_count: nodes.count, object: object, instance: instance, face: face, reserved: 0)
         }
 
         @unsafe private static func node(_ stage: String, at place: String?, holding rows: UnsafeRawPointer, size: Int, in arena: RecordArena) -> material_node {
@@ -140,48 +132,70 @@ public enum MaterialLanes: Sendable {
     // --- [WRITING]
 
     @concurrent public func measure(of rowMask: UInt64 = 0, progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) -> material_measure {
+        try await turns.withLock { () async throws(RenderingError) in try await measured(rowMask, progress: progress) }
+    }
+
+    private func measured(_ rowMask: UInt64, progress: (@Sendable (Double) async -> Void)?) async throws(RenderingError) -> material_measure {
         var measure = material_measure()
-        try await turns.advance(reporting: progress) { parts, cancelled, share throws(RenderingError) in
-            try unsafe library.runtime.settled { error in unsafe library.runtime.bake_measure(handle, rowMask, parts, cancelled, share, &measure, error) }
-        }
+        try await advance(reporting: progress) { parts, cancelled, share, error in unsafe library.runtime.bake_measure(handle, rowMask, parts, cancelled, share, &measure, error) }
         return measure
     }
 
     @concurrent public func write(_ window: Window, progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) {
+        try await turns.withLock { () async throws(RenderingError) in try await written(window, progress: progress) }
+    }
+
+    @concurrent public func encode(_ window: Window, into commands: any MTLCommandBuffer) async throws(RenderingError) {
+        try RenderingError.require(commands.device === library.device, .sameDevice)
+        try await turns.withLock { () async throws(RenderingError) in try await written(window, into: commands, progress: nil) }
+    }
+
+    private func written(_ window: Window, into commands: (any MTLCommandBuffer)? = nil, progress: (@Sendable (Double) async -> Void)?) async throws(RenderingError) {
         let arena = RecordArena()
-        defer { withExtendedLifetime((window, arena)) {} }
-        let record = try unsafe arena.copy(CollectionOfOne(window.record(in: library, arena: arena)))
-        try await turns.advance(reporting: progress) { parts, cancelled, share throws(RenderingError) in
-            try unsafe library.runtime.settled { error in unsafe library.runtime.bake_write(handle, record, nil, parts, cancelled, share, error) }
+        defer { withExtendedLifetime((self, window, arena, commands)) {} }
+        var record = try unsafe window.record(in: library, arena: arena)
+        switch commands {
+        case let commands?: try unsafe library.runtime.settled { error in unsafe library.runtime.bake_write(handle, &record, commands, 0, nil, nil, error) }
+        case nil: try await advance(reporting: progress) { parts, cancelled, share, error in unsafe library.runtime.bake_write(handle, &record, nil, parts, cancelled, share, error) }
         }
     }
 
-    public func encode(_ window: Window, into commands: any MTLCommandBuffer) throws(RenderingError) {
-        try RenderingError.require(commands.device === library.device, .sameDevice)
-        let arena = RecordArena()
-        defer { withExtendedLifetime((self, window, arena, commands)) {} }
-        let record = try unsafe arena.copy(CollectionOfOne(window.record(in: library, arena: arena)))
-        try unsafe library.runtime.settled { error in unsafe library.runtime.bake_write(handle, record, commands, 0, nil, nil, error) }
+    @safe private func advance(
+        reporting progress: (@Sendable (Double) async -> Void)?,
+        _ step: (UInt32, UnsafePointer<UInt32>, UnsafeMutablePointer<Double>, UnsafeMutablePointer<UnsafeMutableRawPointer?>) -> scheduling_status
+    ) async throws(RenderingError) {
+        let parts: UInt32 = progress == nil ? 0 : 1
+        func advancePart() async throws(RenderingError) -> Bool {
+            let share = try await AtomicCell.stopping { signal throws(RenderingError) in
+                var completed = 0.0
+                try unsafe library.runtime.settled { error in unsafe step(parts, signal, &completed, error) }
+                return completed
+            }
+            await progress?(share)
+            return share < 1
+        }
+        while try await advancePart() {}
     }
 
     @concurrent public func maps(
         of rowMask: UInt64 = MaterialMaps.allRows, storage: MTLStorageMode = .private, progress: (@Sendable (Double) async -> Void)? = nil
     ) async throws(RenderingError) -> MaterialMaps {
-        let measure = try await measure(of: rowMask)
-        let extent = SIMD2(Float(domain.width), Float(domain.height)) * domain.placement.texel
-        switch measure.varying & rowMask {
-        case 0: return MaterialMaps(uniform: measure.least, extent: extent)
-        case let varying:
-            let descriptor = MTLTextureDescriptor()
-            descriptor.textureType = .type2DArray
-            descriptor.pixelFormat = .rgba32Float
-            (descriptor.width, descriptor.height, descriptor.arrayLength) = (domain.width, domain.height, varying.nonzeroBitCount)
-            descriptor.usage = [.shaderRead, .shaderWrite]
-            descriptor.storageMode = storage
-            let rows = try library.device.texture(descriptor)
-            try await write(Window(rows: rows, rowMask: varying), progress: progress)
-            return MaterialMaps(rows: rows, texel: domain.placement.texel, rowMask: varying, uniform: measure.least)
+        try await turns.withLock { () async throws(RenderingError) in
+            let measure = try await measured(rowMask, progress: nil)
+            switch measure.varying & rowMask {
+            case 0: return MaterialMaps(uniform: measure.least, extent: SIMD2(Float(domain.width), Float(domain.height)) * domain.placement.texel)
+            case let varying:
+                let rows = try texture(of: 0..<domain.height, rows: varying.nonzeroBitCount, storage: storage)
+                try await written(Window(rows: rows, rowMask: varying), progress: progress)
+                return MaterialMaps(rows: rows, texel: domain.placement.texel, rowMask: varying, uniform: measure.least)
+            }
         }
+    }
+
+    func texture(of lines: Range<Int>, rows: Int? = nil, storage: MTLStorageMode = .shared) throws(RenderingError) -> any MTLTexture {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: domain.width, height: lines.count, mipmapped: false)
+        (descriptor.textureType, descriptor.arrayLength, descriptor.usage, descriptor.storageMode) = (rows == nil ? .type2D : .type2DArray, rows ?? 1, [.shaderRead, .shaderWrite], storage)
+        return try library.device.texture(descriptor)
     }
 }
 
@@ -198,21 +212,5 @@ extension MaterialLanes: Equatable {
 extension MaterialBake.Instance: Equatable {
     public static func == (one: Self, other: Self) -> Bool {
         (one.object, one.instance, one.face, one.walls, one.given) == (other.object, other.instance, other.face, other.walls, other.given) && one.textures.elementsEqual(other.textures, by: ===)
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension AsyncLock where Key == Never {
-    @safe func advance(
-        reporting progress: (@Sendable (Double) async -> Void)?, _ step: (UInt32, UnsafePointer<UInt32>, UnsafeMutablePointer<Double>) throws(RenderingError) -> Void
-    ) async throws(RenderingError) {
-        func next() async throws(RenderingError) -> Double {
-            var share = 0.0
-            try await AtomicCell.stopping { signal throws(RenderingError) in try unsafe step(progress == nil ? 0 : 1, signal, &share) }
-            await progress?(share)
-            return share
-        }
-        try await withLock { () async throws(RenderingError) in while case let share = try await next(), share < 1 {} }
     }
 }

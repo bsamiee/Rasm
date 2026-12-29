@@ -44,6 +44,7 @@ public struct BitmapLayout: Hashable, Sendable {
     // --- [STORAGE]
 
     public var isFloating: Bool { depth == .half || depth == .float }
+    var needsFullPrecision: Bool { depth == .short || depth == .float }
     public var bitsPerComponent: Int { traits.bits }
     public var bytesPerPixel: Int { channels.count * traits.bits / UInt8.bitWidth }
     public var bitmapInfo: CGBitmapInfo { CGBitmapInfo(alpha: channels.alpha, component: isFloating ? .float : .integer, byteOrder: traits.order) }
@@ -56,18 +57,7 @@ public struct BitmapLayout: Hashable, Sendable {
         }
     }
 
-    package var metalFormat: MTLPixelFormat {
-        switch (depth, isGray && isOpaque) {
-        case (.byte, true): .r8Unorm
-        case (.byte, false): .rgba8Unorm
-        case (.short, true): .r16Unorm
-        case (.short, false): .rgba16Unorm
-        case (.half, true): .r16Float
-        case (.half, false): .rgba16Float
-        case (.float, true): .r32Float
-        case (.float, false): .rgba32Float
-        }
-    }
+    package var metalFormat: MTLPixelFormat { isGray && isOpaque ? traits.single : traits.rgba }
 
     private var channels: (count: Int, alpha: CGImageAlphaInfo) {
         switch (isGray, isOpaque) {
@@ -78,12 +68,12 @@ public struct BitmapLayout: Hashable, Sendable {
         }
     }
 
-    private var traits: (bits: Int, order: CGImageByteOrderInfo, color: CIFormat, gray: CIFormat, opaqueGray: CIFormat) {
+    private var traits: (bits: Int, order: CGImageByteOrderInfo, color: CIFormat, gray: CIFormat, opaqueGray: CIFormat, single: MTLPixelFormat, rgba: MTLPixelFormat) {
         switch depth {
-        case .byte: (8, .orderDefault, .RGBA8, .LA8, .L8)
-        case .short: (16, .order16Little, .RGBA16, .LA16, .L16)
-        case .half: (16, .order16Little, .RGBAh, .LAh, .Lh)
-        case .float: (32, .order32Little, .RGBAf, .LAf, .Lf)
+        case .byte: (UInt8.bitWidth, .orderDefault, .RGBA8, .LA8, .L8, .r8Unorm, .rgba8Unorm)
+        case .short: (UInt16.bitWidth, .order16Little, .RGBA16, .LA16, .L16, .r16Unorm, .rgba16Unorm)
+        case .half: (UInt16.bitWidth, .order16Little, .RGBAh, .LAh, .Lh, .r16Float, .rgba16Float)
+        case .float: (UInt32.bitWidth, .order32Little, .RGBAf, .LAf, .Lf, .r32Float, .rgba32Float)
         }
     }
 
@@ -101,14 +91,11 @@ public struct BitmapLayout: Hashable, Sendable {
     }
 
     public func covering(_ range: DynamicRangeMode?) -> Self {
-        var layout = self
-        layout.depth =
-            switch (range?.isExtended, isFloating) {
-            case (true?, false): .half
-            case (false?, true): .short
-            case (nil, _), (true?, true), (false?, false): depth
-            }
-        return layout
+        switch range {
+        case .edr? where !isFloating: Self(.half, isGray: isGray, isOpaque: isOpaque)
+        case .sdr? where isFloating: Self(.short, isGray: isGray, isOpaque: isOpaque)
+        default: self
+        }
     }
 
     // --- [BITMAPS]

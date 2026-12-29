@@ -56,10 +56,6 @@ static inline auto saunderson_external(const T within, const float index, const 
     return highlight * outer + (1.0F - outer) * (1.0F - inner) * within / (1.0F - inner * within);
 }
 
-static inline auto saunderson_external(const Band_spectrum& within, const float index) -> Band_spectrum {
-    return within.mapped([&](const float4 band) { return saunderson_external(band, index); });
-}
-
 template <typename T>
 static inline auto saunderson_internal(const T seen, const float index, const float outer = 0.0F, const float highlight = 0.0F) -> T {
     const float inner = mean_dielectric_fresnel(1.0F / index);
@@ -87,19 +83,19 @@ static inline auto kubelka_munk_reflectance(const T absorption, const T scatteri
 
 template <typename T>
 static inline auto kubelka_munk_reflectance(const T absorption, const T scattering, const T ground) -> T {
-    const T depth = 2.0F * metal::sqrt(absorption * (absorption + 2.0F * scattering));
-    const T passed = metal::exp(-depth);
-    const T rate = 1.0F / exprel(-depth, passed);
-    const T turned = scattering * kubelka_munk_reflectance(absorption, scattering);
+    const T root = metal::sqrt(absorption * (absorption + 2.0F * scattering));
+    const T passed = metal::exp(-2.0F * root);
+    const T rate = 1.0F / exprel(-2.0F * root, passed);
+    const T turned = scattering * safe_div(scattering, absorption + scattering + root);
     return (scattering + ground * (rate * passed - turned)) / (rate + turned - scattering * ground);
 }
 
 template <typename T>
 static inline auto kubelka_munk_transmittance(const T absorption, const T scattering) -> T {
-    const T depth = metal::sqrt(absorption * (absorption + 2.0F * scattering));
-    const T passed = metal::exp(-depth);
-    const T rate = 1.0F / exprel(-2.0F * depth, passed * passed);
-    return rate * passed / (rate + scattering * kubelka_munk_reflectance(absorption, scattering));
+    const T root = metal::sqrt(absorption * (absorption + 2.0F * scattering));
+    const T passed = metal::exp(-root);
+    const T rate = 1.0F / exprel(-2.0F * root, passed * passed);
+    return rate * passed / (rate + scattering * safe_div(scattering, absorption + scattering + root));
 }
 
 template <typename T>
@@ -107,13 +103,13 @@ static inline auto reflectance_scaled(const T color, const T absorption, const T
     return metal::select(kubelka_munk_reflectance(kubelka_munk_ratio(color) * absorption, scattering) + (color - attainable(color)), color, absorption == scattering);
 }
 
-static inline auto pigment_mix(const float3 from, const float3 to, const float share) -> float3 {
-    const float stirred = metal::saturate(share);
+static inline auto pigment_mix(const float3 from, const float3 to, const float amount) -> float3 {
+    const float share = metal::saturate(amount);
     const auto mixed = [&](const float4 a, const float4 b) {
-        const float4 beyond = metal::mix(a - attainable(a), b - attainable(b), stirred);
-        return kubelka_munk_reflectance(metal::mix(kubelka_munk_ratio(a), kubelka_munk_ratio(b), stirred), float4(1.0F)) + beyond;
+        const float4 beyond = metal::mix(a - attainable(a), b - attainable(b), share);
+        return kubelka_munk_reflectance(metal::mix(kubelka_munk_ratio(a), kubelka_munk_ratio(b), share), float4(1.0F)) + beyond;
     };
-    return Band_spectrum::reflecting(from).mapped(Band_spectrum::reflecting(to), mixed).color();
+    return share <= 0.0F ? from : share >= 1.0F ? to : Band_spectrum::reflecting(from).mapped(Band_spectrum::reflecting(to), mixed).color();
 }
 
 // --- [GRAINS]
@@ -124,12 +120,13 @@ static inline auto grain_contrast(const float index, const float surrounding) ->
     return amplitude * amplitude;
 }
 
-static inline auto grain_scattering(const float index, const float surrounding, const float grain, const float4 wavelength) -> float4 {
+template <typename T>
+static inline auto grain_scattering(const float index, const float surrounding, const float grain, const T wavelength) -> T {
     constexpr float3 regimes(4.0F, 5.5F, 3.2F);
     constexpr float flawed = 0x1p-10F;
     const float contrast = grain_contrast(index, surrounding) + flawed;
-    const float4 size = M_PI_F * grain * surrounding / wavelength;
-    return metal::min3(regimes.x * contrast * (size * size) * (size * size), regimes.y * contrast * metal::sqrt(size), float4(regimes.z * metal::sqrt(contrast))) / grain;
+    const T size = M_PI_F * grain * surrounding / wavelength;
+    return metal::min3(regimes.x * contrast * (size * size) * (size * size), regimes.y * contrast * metal::sqrt(size), T(regimes.z * metal::sqrt(contrast))) / grain;
 }
 
 // --- [PIGMENTS]
@@ -151,19 +148,20 @@ struct Pigment {
         const Band_spectrum seen = measured.total() > 0.0F ? measured : Band_spectrum::reflecting(float3(body.color));
         const Band_spectrum ratio = seen.mapped([&](const float4 band) { return kubelka_munk_ratio(saunderson_internal(band, reference)); });
         const float coarser = metal::exp2(colorant.grind);
-        const bool resolved = body.index * body.grain > 0.0F;
-        const auto turned = [&](const float surrounding, const float grain) {
-            const float standard = grain_scattering(body.index, reference, body.grain, float4(photopic_wavelength)).x;
-            return Band_spectrum::sampled([&](const Wavelengths at) { return grain_scattering(body.index, surrounding, grain, at.length) / standard; });
+        const auto resolved = [&] {
+            const float standard = grain_scattering(body.index, reference, body.grain, photopic_wavelength);
+            const auto turned = [&](const float surrounding, const float grain) {
+                return Band_spectrum::sampled([&](const Wavelengths at) { return grain_scattering(body.index, surrounding, grain, at.length) / standard; });
+            };
+            return Pigment{ratio * turned(reference, body.grain), turned(binder, body.grain * coarser)};
         };
-        const Band_spectrum absorption = ratio * (resolved ? turned(reference, body.grain) : Band_spectrum(1.0F)) * body.scattering;
-        const Band_spectrum scattering = (resolved ? turned(binder, body.grain * coarser) : Band_spectrum(1.0F / coarser)) * body.scattering;
+        const Pigment unit = (body.index * body.grain > 0.0F ? resolved() : Pigment{ratio, 1.0F / coarser}) * body.scattering;
         const float packed = body.packing > 0.0F ? safe_div(metal::max(1.0F - solids, 0.0F), 1.0F - body.packing, 1.0F) : 1.0F;
         const auto shadowed = [&](const float4 absorbed) {
             constexpr float meters = 1.0e-6F;
             return absorbed / (1.0F + metal::min(absorbed * (body.grain * meters / 3.0F), 1.0F) * (coarser - 1.0F));
         };
-        return {absorption.mapped(shadowed) * colorant.share, scattering * (packed * colorant.share)};
+        return {unit.absorption.mapped(shadowed) * colorant.share, unit.scattering * (packed * colorant.share)};
     }
 
     static auto dispersed(const shading_pigment_share_rows pigments, const float binder) {
@@ -200,7 +198,7 @@ struct Pigment {
 
     friend auto operator*(const Pigment a, const float amount) -> Pigment { return {a.absorption * amount, a.scattering * amount}; }
 
-    friend auto mix(const Pigment& a, const Pigment b, const float share) -> Pigment { return a * (1.0F - share) + b * share; }
+    friend auto mix(const Pigment a, const Pigment b, const float share) -> Pigment { return a * (1.0F - share) + b * share; }
 };
 
 // --- [MOISTURE]

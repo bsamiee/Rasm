@@ -113,7 +113,10 @@ template <typename Record, typename Host, typename... Type>
             0U,
             [&](const uint count, const auto read, const Field_sample found) __attribute__((always_inline)) {
                 const device field_follower* const following = read.followers() + read.step().own;
-                each(Steps<field_controls_limit>(uint(read.step().followers)), [&](const uint index) { following[index].control().store(following[index].answer(found), bytes); });
+                each(Steps<field_controls_limit>(uint(read.step().followers)), [&](const uint index) {
+                    const field_control control = following[index].control();
+                    control.store(control(found), bytes);
+                });
                 taken.followed = read.step().result != 0U ? found.value : taken.followed;
                 return count + 1U;
             });

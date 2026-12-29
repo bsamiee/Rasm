@@ -72,7 +72,9 @@ typedef struct SUBJECT(light) effect_water_gathering {
 
 typedef struct effect_water_beam {
     uint32_t lamp MEANING("Lamp whose light is followed down, counted from 1. 0 for none");
-    uint32_t axis MEANING("Axis a pass softens along");
+    uint32_t colors MEANING("Planes of light at each depth, one together or one per color");
+    float tallest MEANING("Meters above and below the level that hold the relief");
+    float steepness MEANING("Deviation of the slopes the relief holds");
 } effect_water_beam;
 
 // --- [PICTURE]
@@ -131,7 +133,7 @@ typedef struct SUBJECT(light) effect_water_scene {
 } effect_water_scene;
 
 static_assert(sizeof(effect_water_bands) == 144U && alignof(effect_water_bands) == 4U && sizeof(effect_water_window) == 16U && sizeof(effect_water_ripples) == 20U);
-static_assert(sizeof(effect_water_gathering) == 28U && alignof(effect_water_gathering) == 4U && sizeof(effect_water_beam) == 8U);
+static_assert(sizeof(effect_water_gathering) == 28U && alignof(effect_water_gathering) == 4U && sizeof(effect_water_beam) == 16U);
 static_assert(__builtin_offsetof(effect_water_bands, slopes) == 48U && __builtin_offsetof(effect_water_bands, finer) == 120U);
 static_assert(sizeof(effect_water_look) == 88U && alignof(effect_water_look) == 4U && __builtin_offsetof(effect_water_look, bed) == 36U);
 
@@ -195,30 +197,19 @@ struct Water_surface {
         return fold(Steps<effect_water_most_bands>(count), start, [&](const uint band, const Held held) { return add(held, band, resolved(footprint, bands.sizes[band] / float(waves.get_width()))); });
     }
 
-    MEANING("Meters above and below the level that hold the relief") auto tallest() const -> float {
-        const auto add = [&](const uint band, const float held) { return held + bands.heights[band] * bands.heights[band]; };
-        return 0.001F + region.highest + 4.5F * metal::sqrt(fold(Steps<effect_water_most_bands>(bands.count), 0.0F, add));
-    }
-
-    MEANING("Deviation of the slopes the relief holds") auto steepness() const -> float {
-        return metal::sqrt(fold(Steps<effect_water_most_bands>(bands.count), 0.0F, [&](const uint band, const float held) { return held + bands.slopes[band].x + bands.slopes[band].y; }));
-    }
-
     // --- [RELIEF]
 
     auto relief(const float2 origin, const float footprint, const bool sloped = true) const -> Water_relief {
-        constexpr metal::sampler tiled(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
-        constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
         const auto place = [&](const float2 at) { return (at - float2(region.corner)) / float2(region.size); };
         const auto texel = [&]() __attribute__((always_inline)) { return metal::abs(region.size.x) / float(ripples.get_width()); };
         const float carried = !metal::is_null_texture(ripples) && metal::all(place(origin) >= 0.0F && place(origin) <= 1.0F) ? resolved(footprint, texel()) : 0.0F;
         const auto rippled = [&] {
-            const auto height = [&](const float2 at) { return ripples.sample(smooth, float3(place(at), 0.5F), metal::level(0.0F)).r; };
+            const auto height = [&](const float2 at) { return ripples.sample(unit_linear, float3(place(at), 0.5F), metal::level(0.0F)).r; };
             const float2 slope = sloped ? central_difference(height, origin, texel()) / (2.0F * texel()) : float2(0.0F);
             return carried * metal::float2x4(float4(0.0F, height(origin), 0.0F, 0.0F), float4(slope, 0.0F, 0.0F));
         };
         return {over(footprint, carried > 0.0F ? rippled() : metal::float2x4(0.0F), [&](const metal::float2x4 held, const uint band, const float share) {
-            const auto plane = [&](const uint at) { return waves.sample(tiled, origin / bands.sizes[band], effect_water_band_planes * band + at, metal::level(0.0F)); };
+            const auto plane = [&](const uint at) { return waves.sample(tile_linear, origin / bands.sizes[band], effect_water_band_planes * band + at, metal::level(0.0F)); };
             return share > 0.0F ? held + share * metal::float2x4(plane(0U), sloped ? plane(1U) : float4(0.0F)) : held;
         })};
     }
@@ -271,7 +262,6 @@ struct Water_net {
 
     MEANING("Light at a point over that under still water, where its lamp stands this way as seen under water. Where a pixel is wider than a cell its nets even out") auto light(
         const metal::texture2d_array<float> planes, const float3 point, const float3 toward, const float width) const -> float3 {
-        constexpr metal::sampler tiled(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
         constexpr float grazing = 0.1F;
         constexpr float rim = 0.125F;
         const float under = metal::max(water->level - point.y, 0.0F);
@@ -282,7 +272,7 @@ struct Water_net {
             const float count = float(water->gathering.depths);
             const float place = count * metal::min(metal::sqrt(under / deepest()), 1.0F) - 1.0F;
             const float low = metal::floor(place);
-            const auto plane = [&](const float index) { return index >= 0.0F ? planes.sample(tiled, share, uint(metal::min(index, count - 1.0F)), metal::level(0.0F)).rgb : float3(1.0F); };
+            const auto plane = [&](const float index) { return index >= 0.0F ? planes.sample(tile_linear, share, uint(metal::min(index, count - 1.0F)), metal::level(0.0F)).rgb : float3(1.0F); };
             return metal::mix(float3(1.0F), metal::mix(plane(low), plane(low + 1.0F), place - low), held);
         };
         return held > 0.0F && metal::all(metal::isfinite(share)) ? thrown() : float3(1.0F);

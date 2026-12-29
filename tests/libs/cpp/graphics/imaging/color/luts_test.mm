@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cstdint>
 #include <ranges>
 #include <span>
@@ -44,8 +43,8 @@ TEST_CASE("A cube interpolates by trilinear weights or along its largest fractio
             };
             CHECK_THAT(image.color_program("imaging_cube", cube, colors, {lattice, volume}) | std::views::join, Catch::Matchers::RangeEquals(expected | std::views::join, test::Tolerance{1e-6}));
         };
-        looked(std::bit_cast<shading_texture_table>(lattice.gpuResourceID), {});
-        looked({}, std::bit_cast<shading_texture_volume>(volume.gpuResourceID));
+        looked(texture_table(lattice), {});
+        looked({}, texture_volume(volume));
     });
 }
 
@@ -60,11 +59,7 @@ TEST_CASE("A cube carries light on past both of its ends when told to, and stops
     with_image(beyond.size(), 1, [&](const Image& image) {
         const auto lattice = image.plane(corners, corners.size());
         const imaging_cube unchanged{
-            .interpolation = imaging_lut_interpolation_tetrahedral,
-            .size = 2U,
-            .domain_maximum = {.x = 1, .y = 1, .z = 1},
-            .lattice = std::bit_cast<shading_texture_table>(lattice.gpuResourceID),
-            .extended = extended
+            .interpolation = imaging_lut_interpolation_tetrahedral, .size = 2U, .domain_maximum = {.x = 1, .y = 1, .z = 1}, .lattice = texture_table(lattice), .extended = extended
         };
         CHECK_THAT(image.color_program("imaging_cube", unchanged, beyond, {lattice}) | std::views::join,
             Catch::Matchers::RangeEquals((extended != 0U ? beyond : stopped) | std::views::join, test::Tolerance{1e-6}));

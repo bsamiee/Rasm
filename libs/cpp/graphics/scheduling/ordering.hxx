@@ -5,9 +5,9 @@
 #include <bit>
 #include <cstdint>
 #include <iterator>
+#include <numeric>
 #include <ranges>
 #include <utility>
-#include <vector>
 
 #include "ordering.h"
 #include "plan.h"
@@ -40,30 +40,34 @@ struct Indexed {
 
 // --- [COUNTS]
 
-constexpr auto counts(std::uint32_t capacity) -> scheduling_resource { return buffer((std::uint64_t{capacity} / 4U + 1U) * 4U * sizeof(std::uint32_t)); }
+constexpr auto counts(std::uint32_t capacity) -> scheduling_resource {
+    constexpr auto lanes = std::uint64_t{scheduling_sum_block / scheduling_group_threads};
+    return buffer((std::uint64_t{capacity} / lanes + 1U) * lanes * sizeof(std::uint32_t));
+}
 
 inline auto counting(Reads reads, std::uint32_t capacity, Resource count) -> Reads {
     count == Resource::none ? void(reads.records.emplace(reads.records.begin(), capacity)) : reads.resources.push_back(count);
     return reads;
 }
 
-inline auto grouped(Plan& plan, std::uint32_t capacity, std::uint32_t size, Resource count) -> Groups {
+inline auto grouped(Plan& plan, std::uint32_t capacity, std::uint32_t size, Resource count, std::uint32_t first = 0U) -> Groups {
+    const auto most = std::saturating_add(1U, std::saturating_sub(capacity, first) / size);
     const auto counted = [&] {
-        return plan.run({.function = "scheduling_groups", .grid = {1U, 1U, 1U}}, buffer(sizeof(scheduling_pass::grid)), counting({.records = {Record{size}}, .reach = {Reach{}}}, capacity, count));
+        return plan.run({.function = "scheduling_groups", .grid = {1U, 1U, 1U}}, buffer(sizeof(scheduling_pass::grid)), {.resources = {count}, .records = {Record{size, first}}, .reach = {Reach{}}});
     };
-    return {.most = capacity / size + 1U, .counted = count == Resource::none ? Resource::none : counted()};
+    return {.most = most, .counted = count == Resource::none || most == 1U ? Resource::none : counted()};
 }
 
 // --- [LISTS]
 
-constexpr auto ranks(std::uint32_t capacity, std::uint32_t ways = 1U) -> scheduling_resource { return buffer(std::uint64_t{capacity} * ways * sizeof(scheduling_list_rank)); }
+constexpr auto ranks(std::uint32_t capacity, std::uint32_t ways = 1U) -> scheduling_resource { return buffer(std::max<std::uint64_t>(capacity, 1U) * ways * sizeof(scheduling_list_rank)); }
 
 inline auto ranked(Plan& plan, Resource starts, std::uint32_t capacity, const Groups& groups, std::uint32_t ways = 1U, Resource count = Resource::none) -> Resource {
-    const auto rounds = (static_cast<std::uint32_t>(std::bit_width(capacity - 1U)) + scheduling_rank_bits - 1U) / scheduling_rank_bits;
-    return std::ranges::fold_left(std::views::indices(rounds), starts, [&](Resource held, std::uint32_t round) {
+    const auto bits = static_cast<std::uint32_t>(std::bit_width(std::saturating_sub(capacity, 1U)));
+    return std::ranges::fold_left(std::views::indices(bits) | std::views::stride(scheduling_rank_bits), starts, [&](Resource held, std::uint32_t shift) {
         return plan.run(groups.over({.function = "scheduling_list_ranks", .cut = scheduling_axis_flags_x}),
             ranks(capacity, ways),
-            counting({.resources = {held}, .records = {Record{ways}, Record{1U << (round * scheduling_rank_bits)}}}, capacity, count));
+            counting({.resources = {held}, .records = {Record{ways}, Record{1U << shift}}, .reach = {Reach{}}}, capacity, count));
     });
 }
 
@@ -85,38 +89,29 @@ inline auto summed(Plan& plan, Resource values, std::uint32_t capacity, Resource
     return sums;
 }
 
-inline auto kept(Plan& plan, Resource sums, std::uint32_t capacity, Resource count = Resource::none, Resource into = Resource::none) -> Resource {
-    const auto places = into == Resource::none ? plan.scratch(counts(capacity)) : into;
-    plan.update(grouped(plan, capacity, scheduling_group_threads, count).over({.function = "scheduling_kept", .cut = scheduling_axis_flags_x}),
-        places,
-        counting({.resources = {sums}, .reach = {Reach{}}}, capacity, count),
-        scheduling_access_written);
-    return places;
+inline auto kept(Plan& plan, Resource sums, std::uint32_t capacity, Resource count = Resource::none) -> Resource {
+    return plan.run(grouped(plan, capacity, scheduling_group_threads, count, 1U).over({.function = "scheduling_kept", .cut = scheduling_axis_flags_x}),
+        counts(capacity),
+        counting({.resources = {sums}, .reach = {Reach{}}}, capacity, count));
 }
 
 // --- [SORTING]
 
 constexpr auto pairs(std::uint32_t capacity) -> scheduling_resource { return buffer(std::uint64_t{capacity} * 2U * sizeof(std::uint32_t)); }
 
-inline auto sorted(Plan& plan, Resource unsorted, const scheduling_sort& sort, Resource count = Resource::none, Resource into = Resource::none) -> Resource {
-    const auto groups = grouped(plan, sort.capacity, scheduling_sort_block, count);
-    const auto last = (sort.last - sort.first - 1U) / scheduling_sort_digit_bits;
-    return std::ranges::fold_left(std::views::indices(last + 1U), unsorted, [&](Resource held, std::uint32_t turn) {
-        const auto reads = [&](std::vector<Resource> resources) {
-            const auto shift = sort.first + turn * scheduling_sort_digit_bits;
-            const auto bits = std::min(sort.last - shift, std::uint32_t{scheduling_sort_digit_bits});
-            const scheduling_sort_round round{.shift = shift, .mask = (1U << bits) - 1U, .descending = sort.descending};
-            return counting({.resources = std::move(resources), .records = {Record{round}}, .reach = {Reach{}}}, sort.capacity, count);
+inline auto sorted(Plan& plan, Resource unsorted, const scheduling_sort& sort, Resource count = Resource::none) -> Resource {
+    const auto groups = grouped(plan, sort.capacity, scheduling_sort_block, count, 1U);
+    return std::ranges::fold_left(std::views::iota(sort.first, sort.last) | std::views::stride(scheduling_sort_digit_bits), unsorted, [&](Resource held, std::uint32_t shift) {
+        const auto digits = 1U << std::min(sort.last - shift, std::uint32_t{scheduling_sort_digit_bits});
+        const scheduling_sort_round round{.shift = shift, .mask = digits - 1U, .descending = sort.descending};
+        const auto inputs = [&](Resource rows) { return counting({.resources = {held}, .records = {Record{round}}, .reach = {Reach{}}}, sort.capacity, rows); };
+        const auto scanned = [&] {
+            const auto offsets =
+                plan.run(groups.over({.function = "scheduling_sort_count", .cut = scheduling_axis_flags_x}), buffer((1U + std::uint64_t{groups.most} * digits) * sizeof(std::uint32_t)), inputs(count));
+            plan.update({.function = "scheduling_sort_offsets", .grid = {digits, 1U, 1U}, .unit = scheduling_unit_simdgroups, .cut = scheduling_axis_flags_x}, offsets);
+            return offsets;
         };
-        const auto offsets = plan.run(groups.over({.function = "scheduling_sort_count", .cut = scheduling_axis_flags_x}),
-            buffer(std::uint64_t{groups.most + 1U} * scheduling_sort_digits * sizeof(std::uint32_t)),
-            reads({held}));
-        plan.update({.function = "scheduling_sort_offsets", .grid = {scheduling_sort_digits, 1U, 1U}, .unit = scheduling_unit_simdgroups, .cut = scheduling_axis_flags_x},
-            offsets,
-            counting({.reach = {Reach{}}}, sort.capacity, count));
-        const auto next = turn == last && into != Resource::none ? into : plan.scratch(pairs(sort.capacity));
-        plan.update(groups.over({.function = "scheduling_sort_scatter", .cut = scheduling_axis_flags_x}), next, reads({held, offsets}), scheduling_access_written);
-        return next;
+        return plan.run(groups.over({.function = "scheduling_sort_scatter", .cut = scheduling_axis_flags_x}), pairs(std::max(sort.capacity, 1U)), inputs(groups.most == 1U ? count : scanned()));
     });
 }
 
@@ -124,14 +119,12 @@ inline auto sorted(Plan& plan, Resource unsorted, const scheduling_sort& sort, R
 
 constexpr auto bounds(std::uint32_t buckets) -> scheduling_resource { return buffer((std::uint64_t{buckets} + 1U) * sizeof(std::uint32_t)); }
 
-inline auto indexed(Plan& plan, Resource unsorted, const scheduling_index& index, Resource count = Resource::none, Resource bounded = Resource::none, Resource into = Resource::none) -> Indexed {
+inline auto indexed(Plan& plan, Resource unsorted, const scheduling_index& index, Resource count = Resource::none) -> Indexed {
     const auto last = static_cast<std::uint32_t>(std::bit_width(index.buckets));
-    const auto ordered = sorted(plan, unsorted, {.capacity = index.capacity, .first = 0U, .last = last, .descending = 0U}, count, into);
-    const auto starts = bounded == Resource::none ? plan.scratch(bounds(index.buckets)) : bounded;
-    plan.update({.function = "scheduling_starts", .grid = {index.buckets + 1U, 1U, 1U}, .cut = scheduling_axis_flags_x},
-        starts,
-        counting({.resources = {ordered}, .reach = {Reach{}}}, index.capacity, count),
-        scheduling_access_written);
+    const auto ordered = sorted(plan, unsorted, {.capacity = index.capacity, .first = 0U, .last = last, .descending = 0U}, count);
+    const auto starts = plan.run({.function = "scheduling_starts", .grid = {index.buckets + 1U, 1U, 1U}, .cut = scheduling_axis_flags_x},
+        bounds(index.buckets),
+        counting({.resources = {ordered}, .reach = {Reach{}}}, index.capacity, count));
     return {.starts = starts, .sorted = ordered};
 }
 

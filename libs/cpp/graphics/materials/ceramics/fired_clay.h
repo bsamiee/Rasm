@@ -266,8 +266,8 @@ template <typename Entry, typename Rows>
         const Surface_unit unit = laid.unit;
         const float3 extent(unit.half_extent);
         const auto drawn_back = [&](const Dual<2> side, const float3 along, const float3 half_extent, const float2 strain) __attribute__((always_inline)) {
-            const Dual_vector<2, 2> normal = border_normal(wall, side);
-            return side + abs(dot(normal, along.xy)) * (half_extent.x * strain.x) + abs(dot(normal, float2(-along.y, along.x))) * (half_extent.y * strain.y);
+            const auto normal = metal::transpose(rotation(along.xy)) * border_normal(wall, side);
+            return side + abs(normal[0]) * (half_extent.x * strain.x) + abs(normal[1]) * (half_extent.y * strain.y);
         };
         const Unit_distortion change = distorted(unit.own, clays);
         const auto reduced = [&] {
@@ -309,9 +309,7 @@ template <typename Entry, typename Rows>
         const Dual<2> uneven = drift > 0.0F ? rough(held.stock, patch, heat_hurst, branch(seed, 1U)) * drift : Dual<2>();
         const Dual<2> rimmed = arris != 0.0F && held.unit.sawn == 0U ? bordering(held, -min(held.edge, 0.0F), margin) * (arris * face) : Dual<2>();
         const Dual<2> core = heart > 0.0F && rind > 0.0F ? body.deeper(0.5F * rind, 1.5F * rind) : Dual<2>();
-        const Kiln_heat still{
-            piece.temperature + uneven + rimmed - covered * kissed.heat, 1.0F - (1.0F - core * heart) * (1.0F - piece.lot.reduction), 1.0F - body.deeper(0.0F, finest_relief), bordered(core) * heart
-        };
+        const Kiln_heat still{piece.temperature + uneven + rimmed - covered * kissed.heat, either(core * heart, piece.lot.reduction), 1.0F - body.deeper(0.0F, finest_relief), bordered(core) * heart};
         return fold(Steps<field_rows_limit>(flames.count), still, [&](const uint index, const Kiln_heat before) __attribute__((always_inline)) {
             const material_flame flame = flames.first[index];
             const uint stream = branch(seed, flame.licked.seed + 4U);
@@ -329,7 +327,7 @@ template <typename Entry, typename Rows>
                 const bool glazed = flame.ash > 0.0F && left.value > before.ashed.value;
                 return Kiln_heat{
                     before.temperature + share * flame.heat,
-                    1.0F - (1.0F - before.reduction) * (1.0F - share * flame.reduction),
+                    either(before.reduction, share * flame.reduction),
                     before.skin * (1.0F - met * gone),
                     metal::min(before.band + bordered(share) * flame.reduction, 1.0F),
                     glazed ? left : before.ashed,
@@ -364,22 +362,20 @@ template <typename Entry, typename Rows>
         const Kiln_heat heat = reached(held, piece);
         const float3 base = first.shade(held.surface.base.rgb);
         const Fired_body own = first.fired(base, held.pores, held.hardness, heat);
+        const auto mixed_clay = [&](const Fired_body& before, const uint name, const Dual<2> share, const bool even = false) __attribute__((always_inline)) {
+            const material_clay other = entry_named<material_clay>(clays, name);
+            return before.joined(other.fired(other.shade(held.surface.base.rgb), other.body.matrix.porosity, other.body.matrix.body.resistance(held.hardness), heat), share, even);
+        };
         const auto kneaded = [&]() __attribute__((always_inline)) {
             const bool even = lot.streak <= 0.0F;
-            const Dual<2> share = even ? Dual<2>(lot.mixture) : patches(rough(held.stock, lot.streak, heat_hurst, branch(seed, 3U)), lot.mixture, 1.0F);
-            const material_clay second = entry_named<material_clay>(clays, lot.second);
-            return own.joined(second.fired(second.shade(held.surface.base.rgb), second.body.matrix.porosity, second.body.matrix.body.resistance(held.hardness), heat), share, even);
+            return mixed_clay(own, lot.second, even ? Dual<2>(lot.mixture) : patches(rough(held.stock, lot.streak, heat_hurst, branch(seed, 3U)), lot.mixture, 1.0F), even);
         };
         const Fired_body body = lot.mixture > 0.0F ? kneaded() : own;
         const Band_spectrum grain = Pigment::from(held.bands()).absorption;
         const Band_spectrum burnt =
             Pigment::from(body.color).absorption.mapped(Pigment::from(base).absorption, [](const float4 fired, const float4 stated) { return fired / metal::max(stated, FLT_EPSILON); });
         const Fired_body grained = with<&Fired_body::color>(body, Pigment{grain * burnt, 1.0F}.opaque());
-        const auto figured = [&]() __attribute__((always_inline)) {
-            const material_clay clay = entry_named<material_clay>(clays, drawing.clay);
-            return grained.joined(clay.fired(clay.shade(held.surface.base.rgb), clay.body.matrix.porosity, clay.body.matrix.body.resistance(held.hardness), heat), drawing.share);
-        };
-        const Fired_body clay = drawing.share.value > 0.0F ? figured() : grained;
+        const Fired_body clay = drawing.share.value > 0.0F ? mixed_clay(grained, drawing.clay, drawing.share) : grained;
         const Dual<2> glass = clay.glass * heat.skin;
         const float3 color = lot.mixture > 0.0F ? clay.color.color() : tinted(clay.color.color(), float3(metal::exp(lot.stray * piece.departure.x)));
         const auto face = with<&shading_surface_properties::roughness, &shading_surface_properties::metamerism>(
@@ -438,7 +434,7 @@ template <typename Entry, typename Rows>
                     return Clay_drawing{other && share.value > under.value ? figure.clay : before.clay, other ? max(share, under) : under, before.rise + height - sunk - gap};
                 };
                 const auto emptied = [&] { return Clay_drawing{before.clay, before.share * (1.0F - cover), before.rise - cover * figure.depth}; };
-                const bool fallen = unit_draws(int4(as_type<int>(shaped.element), 0, 0, 5), figure.motif.seed).x < figure.fallen;
+                const bool fallen = figure.fallen > 0.0F && unit_draws(int4(as_type<int>(shaped.element), 0, 0, 5), figure.motif.seed).x < figure.fallen;
                 return figure.clay == 0U || thickness == 0.0F ? Clay_drawing{before.clay, before.share, before.rise + height} : fallen ? emptied() : filled();
             };
             return figure.motif.pieces.holds(shaped.unit, figure.motif.seed) ? pressed() : before;

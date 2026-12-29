@@ -5,6 +5,7 @@
 
 #include <concepts>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -40,10 +41,10 @@ auto finished(std::invocable<void**> auto call) -> void {
     REQUIRE(answer.status == scheduling_status_done);
 }
 
-template <typename Made, auto Destroy>
-auto made_by(std::invocable<Made**, void**> auto call) -> std::unique_ptr<Made, std::constant_wrapper<Destroy>> {
+template <typename Made, auto Destroy, typename... Inputs>
+auto made_by(std::invocable<Inputs..., Made**, void**> auto create, Inputs... inputs) -> std::unique_ptr<Made, std::constant_wrapper<Destroy>> {
     std::unique_ptr<Made, std::constant_wrapper<Destroy>> made;
-    finished([&](void** error) { return call(std::out_ptr(made), error); });
+    finished([&](void** error) { return create(inputs..., std::out_ptr(made), error); });
     return made;
 }
 
@@ -55,8 +56,10 @@ inline auto library() -> const material_library& {
     return *opened;
 }
 
-inline auto design_of(std::string_view text) {
-    return made_by<material_design, material_design_destroy>([&](material_design** made, void** error) { return material_design_read(&library(), text.data(), text.size(), made, error); });
-}
+inline auto design_of(std::string_view text) { return made_by<material_design, material_design_destroy>(material_design_read, &library(), text.data(), text.size()); }
+
+inline constexpr auto compiled = [](const material_design& design, std::span<void* const> pictures = {}) static {
+    return made_by<material_program, material_program_destroy>(material_design_compile, &design, pictures.data(), pictures.size(), nullptr);
+};
 
 }

@@ -16,33 +16,6 @@
 
 namespace {
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Aperture_edge {
-    float2 segment;
-    float2 middle;
-};
-
-struct Diffraction_aperture {
-    imaging_iris_boundary boundary;
-    float horizontal_scale;
-    uint count;
-
-    [[gnu::always_inline]] static auto of(const imaging_diffraction star, const float2 extent) -> Diffraction_aperture {
-        const imaging_iris_boundary boundary = imaging_iris_bounds(star.iris);
-        const float horizontal_scale = 1.0F / star.iris.squeeze;
-        const float farthest = metal::length(0.5F * float2(horizontal_scale, 1.0F) * extent);
-        const float turned = imaging_airy_zero * star.iris.circumradius * farthest / imaging_diffraction_narrowest(star);
-        return {boundary, horizontal_scale, boundary.sector == 0.0F ? 0U : imaging_iris_parts(boundary, turned)};
-    }
-
-    auto edge(const uint index) const -> Aperture_edge {
-        const float2 from = float2(imaging_iris_corner(boundary, index, count));
-        const float2 to = float2(imaging_iris_corner(boundary, index + 1U, count));
-        return {to - from, 0.5F * (to + from)};
-    }
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Power>
@@ -73,29 +46,40 @@ template <typename Power>
     return bands.x > 0.0F ? float3(banded(bands.x), banded(bands.y), banded(bands.z)) : star.dispersion == 0.0F ? float3(banded(imaging_airy_wavelength)) : sunlit();
 }
 
-[[gnu::always_inline]] inline auto star_of_blades(const imaging_diffraction star, const float2 offset, const Diffraction_aperture pupil, const threadgroup Aperture_edge* edges) -> float3 {
+[[gnu::always_inline]] inline auto star_of_blades(const imaging_diffraction star, const float2 offset, const uint2 extent, threadgroup float4* edges, const Worker worker) -> float3 {
+    const imaging_iris_boundary boundary = imaging_iris_bounds(star.iris);
+    const float horizontal_scale = 1.0F / star.iris.squeeze;
+    const float farthest = metal::length(0.5F * float2(horizontal_scale, 1.0F) * float2(extent));
+    const float turned = imaging_airy_zero * star.iris.circumradius * farthest / imaging_diffraction_narrowest(star);
+    const auto polygon = [&] {
+        const uint parts = imaging_iris_parts(boundary, turned);
+        each_share<imaging_iris_most_blades>(parts, worker, [&](const uint index) { edges[index] = float4(imaging_iris_edge(boundary, index, parts)); });
+        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+        return parts;
+    };
+    const uint count = boundary.sector == 0.0F ? 0U : polygon();
     const auto amplitude = [&](const float4 across, const float4 down) {
         const auto disk = [&] {
-            const float4 x = across * pupil.horizontal_scale;
-            const float4 radius = pupil.boundary.scale * metal::sqrt(x * x + down * down);
-            const float area = M_PI_F * pupil.boundary.scale * pupil.boundary.scale * pupil.horizontal_scale;
+            const float4 x = across * horizontal_scale;
+            const float4 radius = boundary.scale * metal::sqrt(x * x + down * down);
+            const float area = M_PI_F * boundary.scale * boundary.scale * horizontal_scale;
             return Phasor(area * lanes_of<4, float>([&](const int lane) { return safe_div(2.0F * bessel<1U>(radius[lane]), radius[lane], 1.0F); }));
         };
         const auto summed = [&] {
-            return fold(Steps<uint(imaging_iris_most_blades)>(pupil.count), Phasor(), [&](const uint index, const Phasor held) {
-                const Aperture_edge edge = edges[index];
-                const float4 span = sinc((across * edge.segment.x + down * edge.segment.y) / math_tau);
-                return held + Phasor::turned(-(across * edge.middle.x + down * edge.middle.y) / math_tau) * (span * (across * edge.segment.y - down * edge.segment.x));
+            return fold(Steps<uint(imaging_iris_most_blades)>(count), Phasor(), [&](const uint index, const Phasor held) {
+                const float4 edge = edges[index];
+                const float4 span = sinc((across * edge.x + down * edge.y) / math_tau);
+                return held + Phasor::turned(-(across * edge.z + down * edge.w) / math_tau) * (span * (across * edge.y - down * edge.x));
             });
         };
-        return pupil.count == 0U ? disk() : summed() * safe_div(float4(1.0F), across * across + down * down);
+        return count == 0U ? disk() : summed() * safe_div(float4(1.0F), across * across + down * down);
     };
     const float obstruction = metal::saturate(star.iris.obstruction);
     const auto vaned = [&](const float4 across, const float4 down) {
         return fold(Steps<uint(imaging_lens_vane_limit)>(star.glass.vanes), Phasor(), [&](const uint index, const Phasor held) {
             const float angle = math_tau * float(index) / float(star.glass.vanes) - star.glass.vane_turn;
             const float2 axis = bearing(angle);
-            const float rim = pupil.boundary(angle);
+            const float rim = boundary(angle);
             const float half_length = 0.5F * (1.0F - obstruction) * rim;
             const float4 along = axis.x * across + axis.y * down;
             const float4 beside = axis.x * down - axis.y * across;
@@ -103,13 +87,13 @@ template <typename Power>
             return held + Phasor::turned(along * (-0.5F * (1.0F + obstruction) * rim / math_tau)) * blocked;
         });
     };
-    const float area = iris_area(star.iris) - pupil.horizontal_scale * vaned(float4(0.0F), float4(0.0F)).real.x;
+    const float area = iris_area(star.iris) - horizontal_scale * vaned(float4(0.0F), float4(0.0F)).real.x;
     const auto power = [&](const float4 frequency, const metal::float2x4 axes) {
         const float4 across = frequency * axes[0];
         const float4 down = frequency * axes[1];
         const Phasor whole = amplitude(across, down);
         const Phasor ring = obstruction > 0.0F ? whole - amplitude(obstruction * across, obstruction * down) * (obstruction * obstruction) : whole;
-        const Phasor open = star.glass.vanes > 0U ? ring - vaned(pupil.horizontal_scale * across, down) * pupil.horizontal_scale : ring;
+        const Phasor open = star.glass.vanes > 0U ? ring - vaned(horizontal_scale * across, down) * horizontal_scale : ring;
         const float4 energy = metal::select(open.power(), float4(area * area), across * across + down * down < metal::sqrt(FLT_EPSILON));
         return energy * frequency * frequency / (math_tau * math_tau * area);
     };
@@ -171,15 +155,12 @@ template <typename Power>
     constant imaging_diffraction& record [[buffer(0)]],
     const uint lane [[thread_index_in_threadgroup]],
     const uint2 lanes [[threads_per_threadgroup]]) {
-    threadgroup Aperture_edge edges[imaging_iris_most_blades];
+    threadgroup float4 edges[imaging_iris_most_blades];
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(output);
     const imaging_diffraction star = record;
-    const Diffraction_aperture opening = Diffraction_aperture::of(star, float2(extent));
-    each_share<imaging_iris_most_blades>(opening.count, {lane, lanes.x * lanes.y}, [&](const uint index) { edges[index] = opening.edge(index); });
-    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     const float2 offset = float2(int2(position) - int2(extent / 2U));
-    const float3 light = metal::is_null_texture(waves) ? star_of_blades(star, offset, opening, edges) : star_of_waves(star, offset, waves, extent);
+    const float3 light = metal::is_null_texture(waves) ? star_of_blades(star, offset, extent, edges, {lane, lanes.x * lanes.y}) : star_of_waves(star, offset, waves, extent);
     output.write(float4(light, float(metal::all(offset == 0.0F))), position);
 }
 

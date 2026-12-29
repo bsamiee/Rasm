@@ -14,6 +14,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/fibers/blades.h"
 #include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/shapes.h"
@@ -51,7 +52,7 @@ typedef struct SUBJECT(form) material_fallen_leaf {
         bool under MEANING("Its lower face is in view");
     };
 
-    auto rested(const Heaped piece, const Dual<2> along, const Dual<2> across, const float dryness) const -> Shape;
+    auto rested(const Heaped piece, const Dual<2> along, const Dual<2> across, const float dryness, const float width) const -> Shape;
 
 private:
     auto behind() const -> float;
@@ -100,6 +101,7 @@ struct Fallen {
     float moisture;
     float age;
     float seen;
+    float width;
     float spread MEANING("Share of the pixel taken by pieces too small to tell apart, 0 for one piece");
     Dual<2> ground;
     Dual<2> stray;
@@ -146,7 +148,7 @@ inline auto material_fallen_leaf::reach(const float beyond) const -> Heap_reach 
     return {behind() + form.length, form.width + 2.0F * span, area, form.tooth + stray, beyond};
 }
 
-[[gnu::always_inline]] inline auto material_fallen_leaf::rested(const Heaped piece, const Dual<2> along, const Dual<2> across, const float dryness) const -> Shape {
+[[gnu::always_inline]] inline auto material_fallen_leaf::rested(const Heaped piece, const Dual<2> along, const Dual<2> across, const float dryness, const float width) const -> Shape {
     return by_reference([&]() __attribute__((always_inline)) -> Shape {
         struct Rolled {
             Dual<2> across MEANING("Meters over the blade itself");
@@ -163,7 +165,7 @@ inline auto material_fallen_leaf::reach(const float beyond) const -> Heap_reach 
             leaf.form, leaf.form.bow * (2.0F * draw.z - 1.0F), leaf.form.cup * dryness, leaf.form.ripple * dryness, leaf.form.stalk_bend * swung);
         const bool fallen = draw.x < turned;
         const float turn = curl * dryness * metal::mix(0.5F, 1.0F, draw.y);
-        const float radius = safe_div(0.5F * reach(0.0F).width, turn);
+        const float radius = safe_div(0.5F * width, turn);
         const Dual<2> run = along * inverse - behind();
         const Dual<2> aside = across * inverse;
         const auto rolled = [&] {
@@ -183,7 +185,7 @@ inline auto material_fallen_leaf::reach(const float beyond) const -> Heap_reach 
         const Rolled lying = radius > 0.0F ? rolled() : Rolled{aside, Dual<2>()};
         const Leaf_place blade = form.laid(run, lying.across, leaf.veins.midrib);
         const Dual<2> bladed = radius > 0.0F ? max(blade.margin, abs(aside) - radius) : blade.margin;
-        const Dual<2> climbed = heap.blades > 1U ? blade.run * (2.0F - blade.run) : squared(blade.run);
+        const Dual<2> climbed = heap.blades > 1U ? domed(blade.run) : squared(blade.run);
         const bool whole = blade.outward.value < 1.0F - form.notch && leaf.whole();
         const Heaped_section section{
             .edge = min(bladed, blade.stalk.edge()) * piece.size,
@@ -200,7 +202,7 @@ inline auto material_fallen_leaf::reach(const float beyond) const -> Heap_reach 
         constexpr float damp = 0.005F;
         const Surface_location at = beneath.stock;
         const float dryness = 1.0F - fallen.moisture;
-        const Shape rest = rested(piece, piece.along(at), piece.across(at), dryness);
+        const Shape rest = rested(piece, piece.along(at), piece.across(at), dryness, fallen.width);
         const float low = damp / (damp + metal::max(rest.lying.rise.value, 0.0F));
         const float hurried = guided(pace, at.point, at.footprint(), 1.0F);
         const bool blended = fallen.spread > 0.0F;
@@ -249,6 +251,11 @@ inline auto material_fallen_leaf::reach(const float beyond) const -> Heap_reach 
 // --- [LITTER]
 
 [[gnu::always_inline]] inline auto material_litter::operator()(const Surface_state substrate) const -> Surface_state {
+    struct Litter {
+        Heap heap;
+        float2 load MEANING("Unresolved area still lying here and the area that left a stain");
+    };
+
     struct Laying {
         Surface_state state;
         float covered;
@@ -264,45 +271,53 @@ inline auto material_fallen_leaf::reach(const float beyond) const -> Heap_reach 
     const auto chosen = [&](const uint kind, const auto read) __attribute__((always_inline)) { return kind < species ? read(leaves.first[kind]) : read(debris.first[kind - species]); };
     const auto heap_of = [&](const uint kind) -> const device material_heap& { return kind < species ? leaves.first[kind].heap : debris.first[kind - species].heap; };
     const auto reach_of = [&](const uint kind) { return chosen(kind, [&](const device auto& matter) { return matter.reach(beyond); }); };
-    const float lit = daylight * ground.surroundings.visibility.value * ground.local_visibility;
+    const float lit = daylight * ground.sky_visibility().value;
     const auto grown = [&](const uint kind) { return kind < species ? metal::saturate(safe_div(lit, leaves.first[kind].light, 1.0F)) : 1.0F; };
-    const auto section = [&](const Heaped& piece, const Dual<2> along, const Dual<2> across) __attribute__((always_inline)) {
-        const float2 chance = piece.drawn(3U).xy;
-        const auto present = [&]() __attribute__((always_inline)) {
-            const Heaped_section shape =
-                piece.kind < species ? leaves.first[piece.kind].rested(piece, along, across, dryness).lying : debris.first[piece.kind - species].piece.section(piece, along, across);
-            const auto broken = [&] {
-                const device auto& form = debris.first[piece.kind - species].piece;
-                return 0.5F * farthest_deviation * form.raggedness * form.length * form.width;
-            };
-            const float margin = piece.kind < species ? leaves.first[piece.kind].leaf.form.tooth : broken();
-            return with<&Heaped_section::lies>(shape, (piece.kind >= species || chance.x >= blown) && shape.edge.value < 0.5F * ground.stock.footprint() + piece.size * margin);
+    const auto left = [&](const uint kind, const Heap_reach reach, const float share) { return heap_of(kind).unseen(ground.stock, reach, share * (kind < species ? 1.0F - blown : 1.0F)); };
+    const Litter litter = fold(kinds, Litter{}, [&](const uint kind, const Litter& held) __attribute__((always_inline)) {
+        const Heap_reach reach = reach_of(kind);
+        const float share = grown(kind);
+        const float kept = left(kind, reach, share);
+        const float2 load(kept, kind < species && blown > 0.0F ? heap_of(kind).unseen(ground.stock, reach, share) : kept);
+        const auto broken = [&] {
+            const device auto& form = debris.first[kind - species].piece;
+            return 0.5F * farthest_deviation * form.raggedness * form.length * form.width;
         };
-        return chance.y < grown(piece.kind) ? by_reference(present) : Heaped_section{.edge = INFINITY, .lies = false};
-    };
-    const auto left = [&](const uint kind, const float lost) { return heap_of(kind).unseen(ground.stock, reach_of(kind), grown(kind) * (kind < species ? 1.0F - lost : 1.0F)); };
-    const Heap heap = fold(kinds, Heap{}, [&](const uint kind, const Heap& held) __attribute__((always_inline)) { return heap_of(kind).laid(held, ground.stock, reach_of(kind), kind, section); });
+        const float margin = kind < species ? leaves.first[kind].leaf.form.tooth : broken();
+        const auto section = [&](const Heaped& piece, const Dual<2> along, const Dual<2> across) __attribute__((always_inline)) {
+            const float2 chance = piece.drawn(3U).xy;
+            const auto present = [&]() __attribute__((always_inline)) {
+                const Heaped_section shape =
+                    kind < species ? leaves.first[kind].rested(piece, along, across, dryness, reach.width).lying : debris.first[kind - species].piece.section(piece, along, across);
+                return with<&Heaped_section::lies>(shape, (kind >= species || chance.x >= blown) && shape.edge.value < 0.5F * ground.stock.footprint() + piece.size * margin);
+            };
+            return chance.y < share ? by_reference(present) : Heaped_section{.edge = INFINITY, .lies = false};
+        };
+        return Litter{heap_of(kind).laid(held.heap, ground.stock, reach, kind, section), held.load + load};
+    });
+    const Heap& heap = litter.heap;
     const uint count = heap.shown();
-    const auto load_of = [&](const float lost) { return fold(kinds, 0.0F, [&](const uint kind, const float held) { return held + left(kind, lost); }); };
-    const float load = load_of(blown);
-    const float hidden_area = -expm1(-load);
-    const uint spreads = load > faintest && !heap.sealed(count) ? kinds.count : 0U;
+    const float2 hidden_area = -expm1(-litter.load);
+    const uint spreads = litter.load.x > faintest && !heap.sealed(count) ? kinds.count : 0U;
     const float halo = leaching > 0.0F ? metal::exp(-metal::max(heap.edge, 0.0F) / leaching) : float(heap.edge < 0.0F);
-    const float soaked = metal::max(halo, blown > 0.0F ? -expm1(-load_of(0.0F)) : hidden_area);
+    const float soaked = metal::max(halo, hidden_area.y);
     const Band_spectrum leached = Pigment::from(float3(tannin)).absorption * (staining * soaked);
     const Surface_state damp = (staining * soaked > 0.0F ? redyed(ground, [&](const Band_spectrum own) { return own + leached; }) : ground)
                                    .with<&Surface_state::moisture>(max(ground.moisture.field(), Dual<2>(moisture * soaked)));
     const auto laying = [&](const uint index, const Laying& held) __attribute__((always_inline)) {
         const bool spread = index < spreads;
-        const Heaped piece = spread ? heap_of(index).typical(ground.stock, reach_of(index), index) : heap.pieces[count + spreads - 1U - index];
-        const float portion = spread ? hidden_area * left(index, blown) / load : 0.0F;
-        const Heap_reach reach = reach_of(piece.kind);
+        const uint rank = count + spreads - 1U - index;
+        const uint kind = spread ? index : heap.pieces[rank].kind;
+        const Heap_reach reach = reach_of(kind);
+        const Heaped piece = spread ? heap_of(kind).typical(ground.stock, reach, kind) : heap.pieces[rank];
+        const float portion = spread ? hidden_area.x * left(kind, reach, grown(kind)) / litter.load.x : 0.0F;
         const float seen = reach.seen(ground.stock);
         const Fallen fallen{
             moisture,
             age,
             seen,
-            portion / metal::max(1.0F - hidden_area + held.covered + portion, FLT_MIN),
+            reach.width,
+            portion / metal::max(1.0F - hidden_area.x + held.covered + portion, FLT_MIN),
             ground.coat,
             spread ? reach.grain(ground.stock, heap_of(piece.kind), seen).stray : Dual<2>()
         };

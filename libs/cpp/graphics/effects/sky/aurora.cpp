@@ -114,8 +114,6 @@ auto planned(const effect_aurora& aurora, const scheduling_request& request) -> 
 
 // --- [INTERFACE]
 
-extern "C" auto effect_aurora_plan(const effect_aurora* aurora, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*aurora, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(effect_aurora, effect_aurora, aurora)
 
 }

@@ -49,8 +49,8 @@
         const vector_stop stop = stops[paint.source + step];
         const float4 color = entered_at(step);
         const auto through = [&] {
-            const float2 spans(step > 0U ? stop.position - stops[paint.source + step - 1U].position : 0.0F, step + 1U < paint.count ? stops[paint.source + step + 1U].position - stop.position : 0.0F);
-            const float4 before = spans.x > 0.0F ? (color - entered_at(step - 1U)) / spans.x : float4(0.0F);
+            const float2 spans(step > 0U ? stop.position - prior.position : 0.0F, step + 1U < paint.count ? stops[paint.source + step + 1U].position - stop.position : 0.0F);
+            const float4 before = spans.x > 0.0F ? (color - float4(prior.color)) / spans.x : float4(0.0F);
             const float4 after = spans.y > 0.0F ? (entered_at(step + 1U) - color) / spans.y : float4(0.0F);
             const float2 share = float2(spans.x + 2.0F * spans.y, 2.0F * spans.x + spans.y) / (3.0F * (spans.x + spans.y));
             const float4 joined = metal::select(float4(0.0F), before * after / (share.x * after + share.y * before), before * after > 0.0F);

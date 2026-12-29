@@ -4,7 +4,6 @@
 #include <array>
 #include <bit>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <numbers>
@@ -74,7 +73,7 @@ auto frame_of(const effect_drops_scene& scene, const scheduling_request& request
     const auto& drops = scene.drops;
     const auto& size = drops.size;
     const auto& part = scene.part;
-    const auto spell = prevailing(lived(scene.storm, scene.time));
+    const auto spell = Storm::at(scene.storm, scene.time).prevailing();
     auto rain = spell.fall;
     rain.rate *= 1.0F - rain.frozen;
     rain.frozen = 0.0F;
@@ -203,8 +202,6 @@ auto planned(const effect_drops_scene& scene, const scheduling_request& request)
 
 // --- [INTERFACE]
 
-extern "C" auto effect_drops_plan(const effect_drops_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*scene, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(effect_drops, effect_drops_scene, scene)
 
 }

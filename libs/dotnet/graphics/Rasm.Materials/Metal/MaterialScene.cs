@@ -14,6 +14,7 @@ using Rasm.Materials.Forming;
 using Rasm.Materials.Layouts;
 using Rasm.Materials.Maps;
 using Rasm.Metal;
+using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
 
 namespace Rasm.Materials.Metal;
@@ -253,10 +254,11 @@ public sealed record SceneSampling {
 
     internal SceneSampling Gathering => this with { Samples = 0u, Step = 0u };
 
-    internal material_shot Shot(shading_camera_view view, UnitsNet.Luminance white) {
+    internal material_shot Shot(Camera camera, DepthRange depth, UnitsNet.Luminance white) {
         material_sampling sampling = _held with { white_luminance = (float)white.CandelasPerSquareMeter };
         return new() {
-            view = view with { jitter = Jitter.IfNone(Vector2.Zero) },
+            view = new() { camera = camera.Parameters(), depth = depth.Parameters(camera.Lens), jitter = Jitter.IfNone(Vector2.Zero) },
+            focus = camera.Focus.Map(static focus => focus.Parameters()).IfNone(default(imaging_lens_focus)),
             centered = Jitter.IsSome ? 1u : 0u,
             sampling = Method switch {
                 SceneMethod.Shaded { Sharp: var sharp } => sampling with { method = sharp ? material_method.formed : material_method.shaded },

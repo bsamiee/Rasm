@@ -17,18 +17,23 @@ namespace {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr MTLResourceOptions transient_options = MTLResourceStorageModePrivate | MTLResourceHazardTrackingModeUntracked;
-constexpr auto minimum_buffer_length = 16UZ;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Heap_block {
-    std::size_t length;
-    std::size_t alignment;
+    std::variant<MTLTextureDescriptor*, std::size_t> spec;
+    MTLSizeAndAlign layout;
     Lifetime alive;
-    std::function<id<MTLResource> _Nullable(id<MTLHeap>, std::size_t)> place;
     std::size_t offset{};
 
-    auto end() const -> std::size_t { return std::saturating_add(offset, length); }
+    auto end() const -> std::size_t { return std::saturating_add(offset, layout.size); }
+
+    auto place(id<MTLHeap> heap) const -> id<MTLResource> _Nullable {
+        return spec.visit<id<MTLResource> _Nullable>(data::outcomes::Overloaded{
+            [&](MTLTextureDescriptor* descriptor) { return [heap newTextureWithDescriptor:descriptor offset:offset]; },
+            [&](std::size_t wanted) { return [heap newBufferWithLength:wanted options:transient_options offset:offset]; }
+        });
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -39,29 +44,25 @@ auto describe_heap_block(id<MTLDevice> device, const Transient& request) -> Heap
     return request.content.visit<Heap_block>(data::outcomes::Overloaded{
         [&](const Shape& shape) {
             MTLTextureDescriptor* const descriptor = describe(shape, transient_options);
-            const auto [length, alignment] = [device heapTextureSizeAndAlignWithDescriptor:descriptor];
-            const auto place = [=](id<MTLHeap> heap, std::size_t offset) { return [heap newTextureWithDescriptor:descriptor offset:offset]; };
-            return Heap_block{.length = length, .alignment = alignment, .alive = request.alive, .place = place};
+            return Heap_block{.spec = descriptor, .layout = [device heapTextureSizeAndAlignWithDescriptor:descriptor], .alive = request.alive};
         },
         [&](std::size_t bytes) {
             const auto wanted = std::max(bytes, minimum_buffer_length);
-            const auto [length, alignment] = wanted <= device.maxBufferLength ? [device heapBufferSizeAndAlignWithLength:wanted options:transient_options] : MTLSizeAndAlign{};
-            const auto place = [wanted](id<MTLHeap> heap, std::size_t offset) { return [heap newBufferWithLength:wanted options:transient_options offset:offset]; };
-            return Heap_block{.length = length, .alignment = alignment, .alive = request.alive, .place = place};
+            const auto layout = wanted <= device.maxBufferLength ? [device heapBufferSizeAndAlignWithLength:wanted options:transient_options] : MTLSizeAndAlign{};
+            return Heap_block{.spec = wanted, .layout = layout, .alive = request.alive};
         }
     });
 }
 
 auto pack(std::span<Heap_block> blocks) -> std::size_t {
     auto order = blocks | std::views::transform([](Heap_block& block) static { return std::ref(block); }) | std::ranges::to<std::vector>();
-    std::ranges::stable_sort(order, std::ranges::greater{}, &Heap_block::length);
+    std::ranges::stable_sort(order, std::ranges::greater{}, [](const Heap_block& block) static { return block.layout.size; });
     std::ranges::for_each(std::views::iota(order.begin(), order.end()), [&](auto current) {
         auto& block = current->get();
         const auto placed = std::ranges::subrange{order.begin(), current};
         block.offset = std::ranges::fold_left(placed, 0UZ, [&](std::size_t start, const Heap_block& other) {
             const bool live = other.alive.first <= block.alive.last && block.alive.first <= other.alive.last;
-            const bool overlaps = other.offset < std::saturating_add(start, block.length) && start < other.end();
-            return live && overlaps ? aligned(other.end(), block.alignment) : start;
+            return live && other.offset < std::saturating_add(start, block.layout.size) && start < other.end() ? aligned(other.end(), block.layout.align) : start;
         });
         std::ranges::rotate(std::ranges::upper_bound(placed, block.offset, {}, &Heap_block::offset), current, std::ranges::next(current));
     });
@@ -115,18 +116,8 @@ auto Memory::trim() const -> void {
 // --- [RESOURCE_ALLOCATION]
 
 auto buffer(const Memory& memory, std::size_t length, MTLResourceOptions options) -> std::expected<id<MTLBuffer>, Failure> {
-    const auto device = memory.device;
     const auto wanted = std::max(length, minimum_buffer_length);
-    return memory.allocate<id<MTLBuffer>>(wanted, [&] { return wanted <= device.maxBufferLength ? [device newBufferWithLength:wanted options:options] : nil; });
-}
-
-auto buffer(const Memory& memory, std::span<const std::byte> contents) -> std::expected<id<MTLBuffer>, Failure> {
-    return buffer(memory, contents.size(), MTLResourceStorageModeShared).transform([&](id<MTLBuffer> made) {
-#pragma clang unsafe_buffer_usage begin
-        std::ranges::copy(contents, static_cast<std::byte*>(made.contents));
-#pragma clang unsafe_buffer_usage end
-        return made;
-    });
+    return memory.allocate<id<MTLBuffer>>(wanted, [&] { return [memory.device newBufferWithLength:wanted options:options]; }, wanted <= memory.device.maxBufferLength);
 }
 
 auto texture_of(id<MTLResource> _Nullable resource) -> id<MTLTexture> _Nullable { return [resource conformsToProtocol:@protocol(MTLTexture)] ? static_cast<id<MTLTexture>>(resource) : nil; }
@@ -141,16 +132,15 @@ auto view_of(id<MTLTexture> whole, std::uint32_t level, std::uint32_t plane) -> 
 }
 
 auto Transients::open(const Memory& memory, std::span<const Transient> requests) -> std::expected<Transients, Failure> {
-    const auto device = memory.device;
-    auto blocks = requests | std::views::transform([device](const Transient& request) { return describe_heap_block(device, request); }) | std::ranges::to<std::vector>();
-    const auto length = std::ranges::all_of(blocks, [](const Heap_block& block) static { return block.length > 0U && block.alignment > 0U; }) ? pack(blocks) : 0UZ;
+    auto blocks = requests | std::views::transform([&](const Transient& request) { return describe_heap_block(memory.device, request); }) | std::ranges::to<std::vector>();
     MTLHeapDescriptor* const descriptor = [MTLHeapDescriptor new];
     descriptor.type = MTLHeapTypePlacement;
     descriptor.resourceOptions = transient_options;
-    descriptor.size = length;
-    return memory.allocate<id<MTLHeap>>(length, [&] { return [device newHeapWithDescriptor:descriptor]; }).and_then([&](id<MTLHeap> heap) {
-        const auto place = [&](const Heap_block& block) { return required<id<MTLResource>>(block.place(heap, block.offset), "a heap holds no more resources", Cause::out_of_memory); };
-        return data::outcomes::traverse(blocks, place).transform([&](std::vector<id<MTLResource>> resources) { return Transients{.heap = heap, .resources = std::move(resources), .bytes = length}; });
+    descriptor.size = std::ranges::all_of(blocks, [](const Heap_block& block) static { return block.layout.size > 0U && block.layout.align > 0U; }) ? pack(blocks) : 0UZ;
+    return memory.allocate<id<MTLHeap>>(descriptor.size, [&] { return [memory.device newHeapWithDescriptor:descriptor]; }).and_then([&](id<MTLHeap> heap) {
+        return data::outcomes::traverse(blocks, [&](const Heap_block& block) {
+            return required<id<MTLResource>>(block.place(heap), "a heap holds no more resources", Cause::out_of_memory);
+        }).transform([&](std::vector<id<MTLResource>> resources) { return Transients{.heap = heap, .resources = std::move(resources), .bytes = descriptor.size}; });
     });
 }
 

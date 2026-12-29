@@ -42,11 +42,9 @@ auto quiet(std::uint32_t rows) -> imaging_sensor_capture {
 }
 
 auto taken(const imaging_sensor_capture& capture, std::uint32_t width, std::uint32_t height) -> std::vector<std::array<float, 4>> {
-    @autoreleasepool {
-        const test::metal::Operation_stage stage{width, height};
-        return stage.picture(
-            imaging_sensor_plan, capture, imaging_sensor_role_raw, {{.role = imaging_sensor_role_scene, .object = stage.plane([](std::uint32_t, std::uint32_t) static { return gray_card; })}});
-    }
+    return test::metal::with_stage(width, height, [&](const test::metal::Operation_stage& stage) {
+        return stage.picture(imaging_sensor_plan, capture, imaging_sensor_role_raw, {{.role = imaging_sensor_role_scene, .object = stage.solid(gray_card)}});
+    });
 }
 
 }
@@ -63,8 +61,8 @@ TEST_CASE("A part of a picture is exposed as it is in the whole one, bands and f
     const auto whole = taken(capture, side, side);
     capture.whole = {.x = side, .y = side};
     capture.origin = {.y = half};
-    const auto reading = std::views::transform([](const std::array<float, 4>& texel) static { return texel[0]; });
-    CHECK_THAT(taken(capture, side, half) | reading, Catch::Matchers::RangeEquals(whole | std::views::drop(std::size_t{side} * half) | reading, test::Tolerance{.absolute = 1e-6}));
+    CHECK_THAT(taken(capture, side, half) | std::views::elements<0>,
+        Catch::Matchers::RangeEquals(whole | std::views::drop(std::size_t{side} * half) | std::views::elements<0>, test::Tolerance{.absolute = 1e-6}));
 }
 
 }

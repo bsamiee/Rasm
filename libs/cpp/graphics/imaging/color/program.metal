@@ -9,12 +9,6 @@
 #include "program.h"
 #include "tone.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto part_drawn(const imaging_color_part part, const uint2 extent) -> uint4 {
-    return uint4(part.origin.x, part.origin.y, part.whole.x > 0U ? part.whole.x : extent.x, part.whole.y > 0U ? part.whole.y : extent.y);
-}
-
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 // --- [STEPS]
@@ -41,12 +35,17 @@ IMAGING_PICTURE_STEPS(INSTANTIATE_COLOR_STEP)
 
 [[visible]] auto imaging_color_steps(float4 color, uint2 position, uint4 part, const device uchar* step) -> float4;
 
+static inline auto worked(const metal::texture2d<float, metal::access::read> input, const uint2 position, const imaging_color_part part, const device uchar* const steps) -> float4 {
+    const uint2 whole(part.whole.x, part.whole.y);
+    return imaging_color_steps(input.read(position), position, uint4(part.origin.x, part.origin.y, metal::select(texture_extent(input), whole, whole > 0U)), steps);
+}
+
 [[kernel]] void imaging_color_program(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     const device uchar* steps [[buffer(0)]],
     constant imaging_color_part& part [[buffer(1)]]) {
     const uint2 position = grid_position();
-    output.write(imaging_color_steps(input.read(position), position, part_drawn(part, texture_extent(input)), steps), position);
+    output.write(worked(input, position, part, steps), position);
 }
 
 [[vertex]] float4 imaging_color_corners(constant imaging_color_area& area [[buffer(0)]], const uint corner [[vertex_id]]) {
@@ -57,8 +56,7 @@ IMAGING_PICTURE_STEPS(INSTANTIATE_COLOR_STEP)
 [[fragment]] auto imaging_color_program_drawn(
     const float4 at [[position]], metal::texture2d<float, metal::access::read> input [[texture(1)]], const device uchar* steps [[buffer(0)]], constant imaging_color_part& part [[buffer(1)]])
     -> float4 {
-    const uint2 position = uint2(at.xy);
-    return imaging_color_steps(input.read(position), position, part_drawn(part, texture_extent(input)), steps);
+    return worked(input, uint2(at.xy), part, steps);
 }
 
 // --- [TABLES]

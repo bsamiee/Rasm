@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <ranges>
@@ -31,23 +30,14 @@ constexpr auto most_steps = 4096.0;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto cells_crossed(const simulation_wave_step& frame) -> double {
+auto planned(const simulation_wave_step& frame, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto steepness = std::ranges::fold_left(std::views::zip(frame.cells, dimensions(frame.domain)), 0.0, [](double held, const auto& axis) static {
         const auto& [count, size] = axis;
         return held + (count > 1U ? std::pow(count / double{size}, 2.0) : 0.0);
     });
-    return double{frame.speed} * std::sqrt(steepness);
-}
-
-auto divisible(const simulation_wave_step& frame, double crossed) -> std::expected<void, scheduling_refusal> {
-    return bounded(frame.domain, frame.cells).and_then([&] { return within_limits(frame, frame.speed); }).and_then([&] {
-        return within("interval", frame.interval, 0.0, crossed > 0.0 ? std::min(most_steps * stable_crossing / crossed, greatest_finite) : greatest_finite);
-    });
-}
-
-auto planned(const simulation_wave_step& frame, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    const auto crossed = cells_crossed(frame);
-    return divisible(frame, crossed).transform([&] {
+    const auto crossed = double{frame.speed} * std::sqrt(steepness);
+    const auto duration = crossed > 0.0 ? std::min(most_steps * stable_crossing / crossed, greatest_finite) : greatest_finite;
+    return scheduling::every(bounded(frame.domain, frame.cells), within_limits(frame, frame.speed), within("interval", frame.interval, 0.0, duration)).transform([&] {
         Plan plan{request, simulation_wave_role_surface};
         const auto cells = std::to_array(frame.cells);
         const auto supplied = [&](simulation_wave_role role) { return plan.supplied(role, grid_of(scheduling_format_any, cells)); };
@@ -56,9 +46,7 @@ auto planned(const simulation_wave_step& frame, const scheduling_request& reques
         const auto speeds = supplied(simulation_wave_role_speeds);
         const auto forcing = supplied(simulation_wave_role_forcing);
         const auto motion = grid_of(scheduling_format_rg32_float, cells);
-        auto kept = motion;
-        kept.role = simulation_wave_role_state;
-        const auto state = plan.kept(simulation_wave_role_state, kept);
+        const auto state = plan.kept(simulation_wave_role_state, as_role(simulation_wave_role_state, motion));
 
         // --- [START]
 
@@ -71,10 +59,12 @@ auto planned(const simulation_wave_step& frame, const scheduling_request& reques
         auto divided = frame;
         divided.interval /= static_cast<float>(steps);
         const Record record{divided};
-        const std::array drafts{plan.scratch(motion), plan.scratch(motion)};
-        const auto after = [&](std::uint32_t step) { return step == 0U ? start : step == steps ? state.next : drafts[step % drafts.size()]; };
-        std::ranges::for_each(std::views::indices(steps),
-            [&](std::uint32_t step) { run(plan, "simulation_wave_advance", cells, {after(step + 1U)}, {.resources = {after(step), openness, speeds, forcing}, .records = {record}}); });
+        evolve(
+            steps,
+            start,
+            state.next,
+            [&] { return plan.scratch(motion); },
+            [&](Resource before, Resource after, std::uint32_t) { run(plan, "simulation_wave_advance", cells, {after}, {.resources = {before, openness, speeds, forcing}, .records = {record}}); });
         plan.output({.function = "simulation_wave_slopes"},
             as_role(simulation_wave_role_surface, grid_of(scheduling_format_rgba16_float, cells)),
             {.resources = {state.next, openness, speeds}, .records = {record}});
@@ -84,8 +74,6 @@ auto planned(const simulation_wave_step& frame, const scheduling_request& reques
 
 }
 
-extern "C" auto simulation_waves_plan(const simulation_wave_step* frame, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*frame, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(simulation_waves, simulation_wave_step, frame)
 
 }

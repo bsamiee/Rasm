@@ -4,9 +4,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <ranges>
 #include <span>
-#include <vector>
 
 #include "graphics/imaging/potentials/multigrid.hxx"
 #include "graphics/scheduling/plan.hxx"
@@ -21,21 +21,11 @@ using scheduling::constant;
 using scheduling::Plan;
 using scheduling::Record;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Line {
-    std::uint32_t axis;
-    std::uint32_t length;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto lines_of(const simulation_domain& domain, const std::array<std::uint32_t, 3>& cells) -> std::vector<Line> {
-    const std::span lower{domain.lower};
-    const std::span upper{domain.upper};
-    return std::views::indices(3U) | std::views::filter([&](std::uint32_t axis) { return cells[axis] > 1U; }) | std::views::transform([&](std::uint32_t axis) {
-        return Line{.axis = axis, .length = cells[axis] * (lower[axis] == upper[axis] ? 1U : 2U)};
-    }) | std::ranges::to<std::vector>();
+auto lines_of(const simulation_domain& domain, const std::array<std::uint32_t, 3>& cells) {
+    const auto length = [](std::uint32_t count, simulation_side lower, simulation_side upper) static { return count > 1U ? count * (lower == upper ? 1U : 2U) : 0U; };
+    return std::views::zip_transform(length, cells, domain.lower, domain.upper);
 }
 
 }
@@ -51,29 +41,28 @@ auto box_of(const simulation_domain& domain, simulation_side edge) -> multigrid_
     };
 }
 
-auto longest_line(const simulation_domain& domain, const std::array<std::uint32_t, 3>& cells) -> std::uint32_t {
-    return std::ranges::fold_left(lines_of(domain, cells), 0U, [](std::uint32_t held, const Line& line) static { return std::max(held, line.length); });
-}
+auto longest_line(const simulation_domain& domain, const std::array<std::uint32_t, 3>& cells) -> std::uint32_t { return std::ranges::max(lines_of(domain, cells)); }
 
 auto solve_spectrally(Plan& plan, const simulation_domain& domain, const std::array<std::uint32_t, 3>& cells, const imaging::Multigrid::Equation& equation) -> void {
     constexpr auto bundle = 4U;
-    const auto forward = lines_of(domain, cells);
-    const auto legs = 2U * forward.size() - 1U;
-    const auto place = [&](std::size_t leg) { return (legs - leg) % 2U == 0U ? equation.solution : equation.source; };
-    std::ranges::for_each(std::views::indices(legs), [&](std::size_t leg) {
-        const auto [axis, length] = forward[std::min(leg, legs - 1U - leg)];
+    const auto lines = lines_of(domain, cells);
+    auto axes = std::views::indices(3U) | std::views::filter([&](std::uint32_t axis) { return lines[axis] > 0U; });
+    const auto middle = std::ranges::distance(axes) - 1;
+    const auto place = [&](auto leg) { return leg % 2 == 0 ? equation.source : equation.solution; };
+    std::ranges::for_each(std::views::enumerate(std::views::concat(axes, axes | std::views::reverse | std::views::drop(1))), [&](const auto& entry) {
+        const auto& [leg, axis] = entry;
         const auto rows = (cells[axis == 0U ? 1U : 0U] + bundle - 1U) / bundle * cells[axis == 2U ? 1U : 2U];
-        const Fourier_grid grid{.length = length, .rows = rows, .samples = pressure_longest_line};
+        const Fourier_grid grid{.length = lines[axis], .rows = rows, .samples = pressure_longest_line};
         grid.transform(plan,
             "simulation_pressure_transform",
-            place(leg + 1U),
+            place(leg + 1),
             place(leg),
             {.records = {Record{domain}},
                 .constants = {
                     constant(pressure_constant_axis, axis),
                     constant(pressure_constant_cells, cells[axis]),
-                    constant(pressure_constant_forward, leg < forward.size() ? 1U : 0U),
-                    constant(pressure_constant_inverse, leg + 1U >= forward.size() ? 1U : 0U)
+                    constant(pressure_constant_forward, leg <= middle ? 1U : 0U),
+                    constant(pressure_constant_inverse, leg >= middle ? 1U : 0U)
                 }});
     });
 }

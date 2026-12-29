@@ -234,7 +234,7 @@ auto picture_direction(const imaging_lighting& settings, const Light_gradient& l
     constexpr auto height_spread = 0.35F;
     constexpr auto layout_share = 0.8F;
     constexpr auto telling = 8.0F;
-    constexpr auto measured_pixels = 96.0F * 96.0F;
+    constexpr auto measured_pixels = imaging_light_slope_side * imaging_light_slope_side;
     const simd_float2 rise = slopes.mean.xy;
     const auto steepness = simd_length_squared(rise);
     const auto agreeing = over(steepness * slopes.weight, steepness + simd_length_squared(simd_make_float2(slopes.deviation))) * over(measured_pixels, slopes.pixels);
@@ -272,15 +272,19 @@ auto faces_of(const imaging_light_weights& light, std::span<const float> facings
     return faces;
 }
 
-auto line(std::span<const Facing> faces, simd_float3 way, float edge, std::invocable<const Facing&> auto wanted) {
-    const auto pair = [&](const Facing& face) { return simd_make_float2(Cap::at(simd_dot(face.way, way), edge).light, std::invoke(wanted, face)); };
-    const auto mean = std::ranges::fold_left(faces, simd_float2{}, [&](simd_float2 held, const Facing& face) { return held + face.weight * pair(face); });
-    const auto sums = std::ranges::fold_left(faces, simd_float2{}, [&](simd_float2 held, const Facing& face) {
-        const auto delta = pair(face) - mean;
-        return held + face.weight * (delta.x * delta);
-    });
-    const auto slope = over(sums.y, sums.x);
-    return std::pair{slope, mean.y - slope * mean.x};
+template <typename Value>
+auto line(std::span<const Facing> faces, simd_float3 way, float edge, Value Facing::* channel) {
+    const auto sums = [&](float at, Value center, auto weight) {
+        return std::ranges::fold_left(faces, std::pair<float, Value>{}, [&](const auto& held, const Facing& face) {
+            const auto light = Cap::at(simd_dot(face.way, way), edge).light - at;
+            const auto scale = weight(light);
+            return std::pair{held.first + face.weight * (scale * light), held.second + face.weight * (scale * (face.*channel - center))};
+        });
+    };
+    const auto [at, mean] = sums(0.0F, Value{}, [](float) static { return 1.0F; });
+    const auto [variance, covariance] = sums(at, mean, std::identity{});
+    const auto slope = variance > 0.0F ? covariance / variance : Value{};
+    return std::pair{slope, mean - slope * at};
 }
 
 auto solved(std::ranges::input_range auto equations) -> simd_float3 {
@@ -335,20 +339,16 @@ auto shaded_by(std::span<const Facing> faces) -> Shaded {
     std::ranges::transform(half_angles, fits.begin(), [&](float half_angle) { return fitted(faces, start, half_angle); });
     const auto total = weighed(faces, [level](const Facing& face) { return (face.light - level) * (face.light - level); });
     const auto least = std::ranges::min(fits, {}, &Fitted::error).error;
-    const auto trust = [&, scale = std::max({least, rounding * total, std::numeric_limits<float>::min()})](const Fitted& fit) { return std::exp(sharpness * (least - fit.error) / scale); };
-    const auto way = unit(std::ranges::fold_left(fits, simd_float3{}, [&](simd_float3 held, const Fitted& fit) { return held + trust(fit) * fit.way; }));
-    const auto trusted = std::ranges::fold_left(fits, 0.0F, [&](float held, const Fitted& fit) { return held + trust(fit); });
-    const auto half_angle = std::ranges::fold_left(fits, 0.0F, [&](float held, const Fitted& fit) { return held + trust(fit) * fit.half_angle; }) / trusted;
-    const auto lane = [&, edge = std::sin(half_angle)](auto channel) { return line(faces, way, edge, channel); };
-    const auto [red, red_base] = lane([](const Facing& face) static { return face.color.x; });
-    const auto [green, green_base] = lane([](const Facing& face) static { return face.color.y; });
-    const auto [blue, blue_base] = lane([](const Facing& face) static { return face.color.z; });
+    const auto scale = std::max({least, rounding * total, std::numeric_limits<float>::min()});
+    const auto [sum, weight] = std::ranges::fold_left(fits, std::pair<simd_float4, float>{}, [&](const auto& held, const Fitted& fit) {
+        const auto trust = std::exp(sharpness * (least - fit.error) / scale);
+        return std::pair{held.first + trust * simd_make_float4(fit.way.x, fit.way.y, fit.way.z, fit.half_angle), held.second + trust};
+    });
+    const auto way = unit(simd_make_float3(sum));
+    const auto half_angle = sum.w / weight;
+    const auto [lamp, surround] = line(faces, way, std::sin(half_angle), &Facing::color);
     return {
-        .toward = way,
-        .spread = within_degrees(spreads, over(total - least, total)),
-        .half_angle = half_angle,
-        .lamp = simd_max(simd_make_float3(red, green, blue), simd_float3{}),
-        .surround = simd_max(simd_make_float3(red_base, green_base, blue_base), simd_float3{})
+        .toward = way, .spread = within_degrees(spreads, over(total - least, total)), .half_angle = half_angle, .lamp = simd_max(lamp, simd_float3{}), .surround = simd_max(surround, simd_float3{})
     };
 }
 
@@ -401,11 +401,10 @@ auto styled(float mean, float ratio, float split) -> imaging_light_style {
     return mean >= high && ratio <= 2.0F ? imaging_light_style_high_key : mean >= middle && ratio <= 3.0F && split <= even ? imaging_light_style_middle_key : imaging_light_style_low_key;
 }
 
-auto answered(const imaging_lighting& settings, std::span<const float> table, std::span<const float> facings) -> imaging_light {
+auto answered(const imaging_lighting& settings, std::span<const float> table, std::span<const float> facings, const Reading& whole) -> imaging_light {
     constexpr auto middle_gray = 0.18F;
     constexpr auto deep_range = 2.5849625F;
     constexpr auto size_spread = 0.19F;
-    const auto whole = read(table, imaging_light_row_whole);
     const auto key = read(table, imaging_light_row_key);
     const auto fill = read(table, imaging_light_row_fill);
     const auto span = read(table, imaging_light_row_span);
@@ -525,8 +524,7 @@ auto followed_by(const shading_light_rig& rig, std::span<const shading_light_rig
 
 auto accepted(const imaging_lighting& lighting, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto [left, top, right, bottom] = region_of(lighting.region, request.width, request.height);
-    const bool shaped =
-        std::ranges::any_of(std::array{imaging_light_role_subject, imaging_light_role_normals, imaging_light_role_depth}, [&](imaging_light_role role) { return includes(request.held, role); });
+    const bool shaped = (request.held & scheduling::role_mask(imaging_light_role_subject, imaging_light_role_normals, imaging_light_role_depth)) != 0U;
     return sized(request)
         .and_then([&] {
             return every(within("region.left", left, 0.0, right - 1.0),
@@ -646,8 +644,8 @@ auto planned(const imaging_lighting& lighting, const scheduling_request& request
         return plan.run({.function = "imaging_light_facings", .weight = static_cast<float>(width * height)}, content, {.resources = {scene, normals}});
     };
     steadied(imaging_light_role_readings, 0U, plane(scheduling_format_rgba32_float, imaging_measured_columns, imaging_light_row_count), readings);
-    std::ranges::for_each(std::views::repeat(plane(scheduling_format_rgba32_float, imaging_light_facing_side, imaging_light_facing_side), plan.wants(imaging_light_role_facings) ? 1U : 0U),
-        [&](const scheduling_resource& content) { steadied(imaging_light_role_facings, 1U, content, facings); });
+    const auto ball = plan.wants(imaging_light_role_facings) ? std::optional{plane(scheduling_format_rgba32_float, imaging_light_facing_side, imaging_light_facing_side)} : std::nullopt;
+    std::ranges::for_each(ball, [&](const scheduling_resource& content) { steadied(imaging_light_role_facings, 1U, content, facings); });
     return plan;
 }
 
@@ -665,9 +663,9 @@ extern "C" auto imaging_light_read(const imaging_lighting* lighting, const float
     constexpr auto lanes = 4UZ;
     const auto table = data::outcomes::borrowed(readings, lanes * imaging_measured_columns * imaging_light_row_count);
     const auto faces = data::outcomes::borrowed(facings, lanes * imaging_light_facing_side * imaging_light_facing_side);
-    *light = read(table, imaging_light_row_whole).weight > 0.0F
-                 ? answered(*lighting, table, faces)
-                 : imaging_light{.direction = {.x = 0.0F, .y = 0.0F, .z = 1.0F}, .turn_spread = half_turn, .height_spread = 0.5F * half_turn, .size_spread = 0.5F * half_turn};
+    const auto whole = read(table, imaging_light_row_whole);
+    *light = whole.weight > 0.0F ? answered(*lighting, table, faces, whole)
+                                 : imaging_light{.direction = {.x = 0.0F, .y = 0.0F, .z = 1.0F}, .turn_spread = half_turn, .height_spread = 0.5F * half_turn, .size_spread = 0.5F * half_turn};
 }
 
 extern "C" auto imaging_rig_follow(const shading_light_rig* rig,

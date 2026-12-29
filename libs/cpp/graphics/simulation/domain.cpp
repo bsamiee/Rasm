@@ -5,12 +5,11 @@
 #include <cmath>
 #include <cstdint>
 #include <expected>
+#include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <ranges>
 #include <span>
-#include <string>
-#include <vector>
 
 #include "data/outcomes/borrowed.hxx"
 #include "domain.h"
@@ -29,13 +28,9 @@ using scheduling::each_row;
 using scheduling::every;
 using scheduling::within;
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr auto axes = 3UZ;
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-}
 
 auto spacing_of(const simulation_domain& domain, const std::array<std::uint32_t, 3>& cells) -> std::array<float, 3> {
     auto spacing = dimensions(domain);
@@ -85,20 +80,21 @@ auto field_of(const simulation_domain& domain, const std::array<std::uint32_t, 3
 }
 
 auto run(scheduling::Plan& plan,
-    const std::string& function,
+    scheduling::Control_name function,
     const std::array<std::uint32_t, 3>& cells,
-    const std::vector<scheduling::Resource>& targets,
+    std::initializer_list<scheduling::Resource> targets,
     const scheduling::Reads& reads,
     double weight,
     scheduling_access access) -> void {
-    plan.update({.function = function.c_str(), .grid = {cells[0], cells[1], cells[2]}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(weight)}, targets, reads, access);
+    plan.update({.function = function.text, .grid = {cells[0], cells[1], cells[2]}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(weight)}, targets, reads, access);
 }
 
 extern "C" auto simulation_domain_cells_read(const simulation_domain* domain, float cell, uint32_t* cells) noexcept -> void {
     constexpr auto most = static_cast<float>(simulation_most_side + 1);
-    std::ranges::transform(dimensions(*domain), data::outcomes::borrowed(cells, axes).begin(), [&](float length) {
+    const auto size = dimensions(*domain);
+    std::ranges::transform(size, data::outcomes::borrowed(cells, size.size()).begin(), [&](float length) {
         const auto count = static_cast<std::uint32_t>(std::fmin(std::fmax(std::round(length / cell), 1.0F), most));
-        return *std::ranges::find_if(std::views::iota(count, 2U * count + 1U), halves);
+        return static_cast<std::uint32_t>(divisible_side(count));
     });
 }
 

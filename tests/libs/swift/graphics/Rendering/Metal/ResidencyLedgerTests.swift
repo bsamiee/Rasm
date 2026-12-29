@@ -30,9 +30,7 @@ extension ResidencyLedger {
         let device = try GPU.current.device
         let texture = try device.output(.rgba8, 16, 16)
         let view = try #require(texture.makeTextureView(pixelFormat: .rgba8Unorm_srgb))
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 16, height: 16, mipmapped: false)
-        (descriptor.storageMode, descriptor.usage) = (.memoryless, .renderTarget)
-        let tile = try #require(device.makeTexture(descriptor: descriptor))
+        let tile = try device.texture(texture.pixelFormat, texture.width, texture.height, usage: .renderTarget, storage: .memoryless)
         var recording = RecordingResidency()
         recording.retain([view, texture, texture, tile])
         let retentions = recording.retentions
@@ -100,9 +98,11 @@ extension ResidencyLedger {
         withExtendedLifetime(owner) { #expect(ledger.attached(among: sets) == [0, 2]) }
     }
 
-    @Test func aLayerTakesOnePlaceUntilItIsDetached() throws {
+    @MainActor @Test func aLayerTakesOnePlaceUntilItIsDetached() throws {
         let queue = try GPU.current.queue
         let ledger = try ResidencyLedger(device: queue.device, queue: queue)
+        CATransaction.begin()
+        defer { CATransaction.commit() }
         let layer = CAMetalLayer()
         layer.device = queue.device
         let places = ledger.freePlaces

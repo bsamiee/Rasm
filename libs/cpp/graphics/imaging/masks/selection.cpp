@@ -1,11 +1,9 @@
 #include "selection.h"
 
 #include <array>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <limits>
-#include <utility>
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
@@ -33,15 +31,17 @@ constexpr field_type key_type{.name = "imaging_key", .size = sizeof(imaging_key)
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto planned(const imaging_selection& selection, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    const auto chain = scheduling::chain_of(selection.fields);
-    return every(within_limits(selection, selection.canvas.shutter), within("fields.pictures", chain.pictures, 0.0, std::numeric_limits<std::uint64_t>::digits - imaging_selection_role_followed))
+    const auto chain = scheduling::fields_of(selection.fields);
+    return every(
+        within_limits(selection, selection.canvas.shutter), within("fields.pictures", chain.header.pictures, 0.0, std::numeric_limits<std::uint64_t>::digits - imaging_selection_role_followed))
         .transform([&] {
             Plan plan{request, imaging_selection_role_matte};
-            auto handles = chain.handles(plan, imaging_selection_role_followed, 0U);
-            const auto picture = plan.supplied(imaging_selection_role_picture);
             plan.output({.function = "imaging_selection_matte"},
                 as_role(imaging_selection_role_matte, plan.picture(scheduling_format_r16_unorm)),
-                {.resources = {picture}, .records = {Record{chain.bytes}, Record{selection.canvas}}, .constants = {chain.kinds}, .handles = std::move(handles)});
+                {.resources = {plan.supplied(imaging_selection_role_picture)},
+                    .records = {Record{chain}, Record{selection.canvas}},
+                    .constants = {chain.kinds()},
+                    .handles = chain.handles(plan, imaging_selection_role_followed, 0U)});
             return plan;
         });
 }
@@ -50,11 +50,8 @@ auto planned(const imaging_selection& selection, const scheduling_request& reque
 
 extern "C" auto imaging_key_type(void) noexcept -> const field_type* { return &key_type; }
 
-extern "C" auto imaging_selection_plan(const imaging_selection* selection, const scheduling_request* request, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
-    -> std::size_t {
-    return scheduling::stated([&] { return planned(*selection, *request); }, storage, size, refusal);
-}
-
-}
-
 #pragma clang assume_nonnull end
+
+SCHEDULING_PLAN(imaging_selection, imaging_selection, selection)
+
+}

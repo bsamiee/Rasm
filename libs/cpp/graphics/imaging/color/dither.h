@@ -103,11 +103,18 @@ typedef struct SUBJECT(pattern) imaging_dither_thresholds {
         const uint2 start = metal::select(uint2(0U), pcg(uint3(period, 0U, 0U)).xy >> 16U, period != 0U);
         switch (source) {
         case imaging_threshold_screen:
-            return float3(screen.read((at + start) % texture_extent(screen)).x);
-        case imaging_threshold_picture:
-            return float3(screen.read((at + start) % texture_extent(screen)).rgb) - 0.5F;
-        case imaging_threshold_masks:
-            return blue_noise(thresholds, metal::max(frames, 1U), at, period, 0U).xyz - 0.5F;
+        case imaging_threshold_picture: {
+            const uint2 extent = texture_extent(screen);
+            const auto sampled = [&] {
+                const float3 value = screen.read((at + start) % extent).rgb;
+                return source == imaging_threshold_screen ? value.xxx : value - 0.5F;
+            };
+            return metal::all(extent > 0U) ? sampled() : float3(0.0F);
+        }
+        case imaging_threshold_masks: {
+            const uint count = metal::max(frames, 1U);
+            return screen.get_width() > 0U && screen.get_height() >= count ? blue_noise(screen, count, at, period, 0U).xyz - 0.5F : float3(0.0F);
+        }
         case imaging_threshold_dispersed:
             return float3(bayer_threshold(at + start, doublings) - 0.5F);
         case imaging_threshold_sequence:
@@ -131,7 +138,7 @@ typedef struct SUBJECT(pattern) imaging_quantized {
     imaging_dither_thresholds dither;
 
 #ifdef __METAL_VERSION__
-    auto light(const float3 code) const -> float3 { return transfer_decoded(code, curve); }
+    auto light(const float3 code) const -> float3 { return transfer_applied(code, &curve, true); }
 
     auto lifted(const float3 color, const float levels, const float3 offset) const -> float3 {
         const float3 code = levels * metal::saturate(color);
@@ -146,7 +153,7 @@ typedef struct SUBJECT(pattern) imaging_quantized {
     }
 
     auto operator()(const float3 color, const float3 offset) const -> float3 {
-        return (*this)(color, offset, [held = curve](const float3 code) { return transfer_decoded(code, held); });
+        return (*this)(color, offset, [&](const float3 code) { return light(code); });
     }
 #endif
 } imaging_quantized;
@@ -235,7 +242,7 @@ template <uint Most = imaging_dither_palette_limit_entries, typename Distance>
 }
 
 template <typename Light, typename Seen>
-[[gnu::always_inline]] inline auto palette_entry(const imaging_quantized settings, const float3 color, const uint colors, const float3 offset, const Light light, const Seen seen) -> uint {
+[[gnu::always_inline]] inline auto palette_entry(const imaging_quantized& settings, const float3 color, const uint colors, const float3 offset, const Light light, const Seen seen) -> uint {
     const auto nearest = [&]() {
         const float levels = metal::max(metal::powr(float(colors), 1.0F / 3.0F) - 1.0F, 1.0F);
         const float3 sought = rgb_to_oklab(settings.light(color + settings.lifted(color, levels, offset) / levels));
@@ -271,13 +278,16 @@ template <typename Light, typename Seen>
 
 // --- [STEPS]
 
-[[gnu::always_inline]] static inline auto quantized_applied(const float4 color, const float2 point, const imaging_quantized settings, const Step_payload payload) -> float4 {
+[[gnu::always_inline]] static inline auto quantized_applied(const float4 color, const float2 point, const imaging_quantized& settings, const Step_payload payload) -> float4 {
     const Table_texels palette = payload.table(1);
     const uint colors = palette.extent.x * palette.extent.y;
     const bool shifted = settings.amount != 0.0F || (colors > 0U && settings.mixture > 1U);
     const float3 offset = shifted ? settings.dither.threshold(uint2(point), payload.texels(settings.dither.thresholds)) : float3(0.0F);
     const auto light = [&](const uint at) { return float4(palette.texels[at]).rgb; };
-    const auto painted = [&]() { return transfer_encoded(light(palette_entry(settings, color.rgb, colors, offset, light, [&](const uint at) { return rgb_to_oklab(light(at)); })), settings.curve); };
+    const auto painted = [&]() {
+        const uint entry = palette_entry(settings, color.rgb, colors, offset, light, [&](const uint at) { return rgb_to_oklab(light(at)); });
+        return transfer_applied(light(entry), &settings.curve, false);
+    };
     return float4(colors > 0U ? painted() : settings(color.rgb, offset), color.a);
 }
 #endif

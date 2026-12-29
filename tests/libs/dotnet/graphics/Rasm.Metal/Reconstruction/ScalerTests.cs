@@ -19,42 +19,30 @@ public sealed class ScalerTests(TestHost host) {
 
     [Fact]
     public async Task SpatialScalingCopiesAllFourQuadrantsIntoTheCallersSharedTexture() {
-        IMTLDevice device = host.Device;
         Assert.True(TestHost.Renderer.Support.SpatialScaling.IsSome);
-        Vector4 leftTop = new(1f, 0f, 0f, 1f);
-        Vector4 rightTop = new(0f, 1f, 0f, 1f);
-        Vector4 leftBottom = new(0f, 0f, 1f, 1f);
-        Vector4 rightBottom = new(1f, 1f, 0f, 1f);
-        Vector4[] colors = PixelSamples.Create(s_low.Width, s_low.Height, sample =>
-            (sample.X < s_low.Width / 2, sample.Y < s_low.Height / 2) switch {
-                (true, true) => leftTop,
-                (false, true) => rightTop,
-                (true, false) => leftBottom,
-                (false, false) => rightBottom,
-            });
-        using IMTLTexture input = TextureSamples.Texture(device, s_low, colors);
-        using IMTLTexture output = TextureSamples.Texture(device, s_high, PixelSamples.Create(s_high.Width, s_high.Height, static _ => Vector4.Zero));
+        Vector4[] quadrants = [new(1f, 0f, 0f, 1f), new(0f, 1f, 0f, 1f), new(0f, 0f, 1f, 1f), new(1f, 1f, 0f, 1f)];
+        Vector4[] colors = PixelSamples.Create(s_low.Width, s_low.Height,
+            sample => quadrants[2 * (sample.Y / (s_low.Height / 2)) + sample.X / (s_low.Width / 2)]);
+        using IMTLTexture input = TextureSamples.Texture(host.Device, s_low, colors);
+        using IMTLTexture output = TextureSamples.Texture(host.Device, s_high, PixelSamples.Create(s_high.Width, s_high.Height, Vector4.Zero));
         CancellationToken token = TestContext.Current.CancellationToken;
         Picture spatial = new Picture.Reconstructed(new Picture.Frame(), s_high, new ViewReconstruction.Spatial(UpscaleColorMode.Linear));
 
         _ = await TestHost.Drawn(spatial, new FrameTextures(input, output, [])).RunAsync(token);
         Vector4[] actual = TextureSamples.Read(output);
-        Vector4[] interiors = [
-            actual[s_high.Width * (s_high.Height / 4) + s_high.Width / 4],
-            actual[s_high.Width * (s_high.Height / 4) + s_high.Width * 3 / 4],
-            actual[s_high.Width * (s_high.Height * 3 / 4) + s_high.Width / 4],
-            actual[s_high.Width * (s_high.Height * 3 / 4) + s_high.Width * 3 / 4],
-        ];
-        Expect.Close([leftTop, rightTop, leftBottom, rightBottom], interiors, 0.03f);
+        Vector4[] interiors = [.. from y in new[] { s_high.Height / 4, 3 * s_high.Height / 4 }
+                                  from x in new[] { s_high.Width / 4, 3 * s_high.Width / 4 }
+                                  select actual[y * s_high.Width + x]];
+        Expect.Close(quadrants, interiors, 0.03f);
     }
 
-    private static Picture Plane(PixelExtent extent, Vector4 value) => TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => value), extent).Opaque;
+    private static Picture Plane(PixelExtent extent, Vector4 value) => extent.Solid(value).Opaque;
 
     private static ViewReconstruction.Temporal Still() => new(Plane(s_low, new(0.5f, 0.5f, 0.5f, 1f)), Plane(s_low, new(0f, 0f, 0f, 1f)), new shading_camera_view {
         camera = new shading_camera_pose { view_to_world = Matrix4x4.Identity, lens = new shading_camera_lens { kind = shading_camera_projection.rectilinear, size = new Vector2(2f) } },
         depth = new shading_camera_depth { scale = 10f, reciprocal = 1u },
     }) {
-        Exposure = Some(Plane(PixelExtent.Validated(1, 1).ThrowIfFail(), Vector4.One)),
+        Exposure = Some(Plane(PixelExtent.Single, Vector4.One)),
     };
 
     [Theory]
@@ -65,14 +53,14 @@ public sealed class ScalerTests(TestHost host) {
         Assert.True((denoised ? support.DenoisedScaling : support.TemporalScaling).IsSome);
         CancellationToken token = TestContext.Current.CancellationToken;
         Picture prior = Plane(s_low, new(0.75f, 0.5f, 0.25f, 1f));
-        Picture current = TextureSamples.Pass(PixelSamples.Create(s_low.Width, s_low.Height, sample =>
-            sample.X < s_low.Width / 2 ? new(0.5f, 0.25f, 0.625f, 1f) : new(0.625f, 0.375f, 0.5f, 1f)), s_low).Opaque;
+        Picture current = s_low.Sampled(sample =>
+            sample.X < s_low.Width / 2 ? new(0.5f, 0.25f, 0.625f, 1f) : new(0.625f, 0.375f, 0.5f, 1f)).Opaque;
         ViewReconstruction.Temporal still = Still();
         Option<TemporalDenoiseGuides> guides = denoised
             ? Some(new TemporalDenoiseGuides(current, still.Motion, Plane(s_low, new(0f, 0f, 1f, 1f)), still.Depth))
             : None;
-        using IMTLTexture input = TextureSamples.Texture(host.Device, s_low, PixelSamples.Create(s_low.Width, s_low.Height, static _ => Vector4.Zero));
-        using IMTLTexture output = TextureSamples.Texture(host.Device, s_high, PixelSamples.Create(s_high.Width, s_high.Height, static _ => Vector4.Zero));
+        using IMTLTexture input = TextureSamples.Texture(host.Device, s_low, PixelSamples.Create(s_low.Width, s_low.Height, Vector4.Zero));
+        using IMTLTexture output = TextureSamples.Texture(host.Device, s_high, PixelSamples.Create(s_high.Width, s_high.Height, Vector4.Zero));
         using TemporalHistory held = new();
         using TemporalHistory fresh = new();
         async Task<Vector4[]> DrawnAsync(Picture color, TemporalHistory history, bool cut) {

@@ -26,8 +26,6 @@ typedef struct SUBJECT(pattern) material_forging {
     uint32_t seed SEED("Draw of the places pieces were cut from");
 #ifdef __METAL_VERSION__
     auto steps() const -> shading_pattern_steps { return grid_steps(2.0F * float2(pieces), direction); }
-
-    auto undone(const struct Surface_location at, const Pattern_period period, const bool beyond) const -> struct Billet_place;
 #endif
 } material_forging;
 
@@ -52,44 +50,7 @@ typedef struct ROLE(finish, 0.08F) SUBJECT(pattern) material_pattern_weld {
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 
-struct Billet_place {
-    Surface_location at;
-    Dual<2> weld MEANING("Meters to the weld with the next piece") = FLT_MAX;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-[[gnu::always_inline]] inline auto material_forging::undone(const Surface_location at, const Pattern_period period, const bool beyond) const -> Billet_place {
-    return by_reference([&]() __attribute__((always_inline)) -> Billet_place {
-        constexpr float slices = 64.0F;
-        const float2 pitch(pieces);
-        const auto worked = [&]() __attribute__((always_inline)) -> Billet_place {
-            const Repeating_lattice lattice = repeating(steps(), period.on(at));
-            const auto face = lattice.stated * in_plane(at);
-            const Dual<2> depth = at.along(float3(0.0F, 0.0F, 1.0F));
-            const float2 nearest = metal::rint(safe_div(face.value(), pitch));
-            const auto margin = [&](const int axis)
-                                    __attribute__((always_inline)) { return pitch[axis] > 0.0F ? 0.5F * pitch[axis] - abs(face[axis] - nearest[axis] * pitch[axis]) : Dual<2>(FLT_MAX); };
-            const int side = int(margin(1).value < margin(0).value);
-            const float2 across = metal::copysign(float2(float(side == 0), float(side == 1)), face.value() - nearest * pitch);
-            const float2 cell = beyond ? nearest + across : nearest;
-            const auto own = face - cell * pitch;
-
-            const bool tiled = pitch.x > 0.0F;
-            const int2 odd = int2(cell) & 1;
-            const int2 pair = (int2(cell) - odd) / 2;
-            const int2 home = 2 * (tiled ? lattice.wrapped(pair) : lattice.wrapped(pair.yx).yx) + odd;
-            const float2 facing = mirrored != 0U ? 1.0F - 2.0F * float2(odd) : float2(1.0F);
-            const Dual<2> bar = (tiled ? depth : face[0]) + slice * metal::floor(slices * unit_draws(home, seed).x);
-            const Dual<2> beside = tiled ? own[0] * facing.x : own[1] * facing.y;
-            const Dual<2> above = tiled ? own[1] * facing.y : depth + 0.5F * pitch.y * (1.0F - ground);
-            const int corner = odd.y != 0 ? 3 - odd.x : odd.x;
-            const auto turn = bearing(bar * (math_tau * twist) + M_PI_2_F * float((uint(corner) * turns) & 3U));
-            return {Surface_location::of(Dual_vector<3, 2>{{{bar, turn[0] * beside + turn[1] * above, turn[0] * above - turn[1] * beside}}}), margin(side)};
-        };
-        return metal::max3(pitch.x, pitch.y, twist) > 0.0F ? worked() : Billet_place{at};
-    });
-}
 
 [[gnu::always_inline]] inline auto material_pattern_weld::operator()(const Surface_state held) const -> Surface_state {
     struct Etched_steel {
@@ -97,7 +58,7 @@ struct Billet_place {
         uint key;
     };
 
-    const Surface_location face = held.stock.moved(held.stock.normal(), -held.taken.field());
+    const Surface_location stock = held.stock.moved(held.stock.normal(), -held.taken.field());
     const bool laminated = billet.laminae.thickness > 0.0F && billet.laminae.thickness < billet.beds.thickness;
     const auto etched = [&](const Surface_location& cut) -> Etched_steel {
         const Strata_point at = billet.restored(cut);
@@ -112,16 +73,43 @@ struct Billet_place {
         const Dual<2> beds = order(bed, billet.beds);
         return {0.5F * (1.0F - (laminated ? beds * order(lamina, billet.laminae) : beds)), laminated ? branch(bed.key, lamina.key) : bed.key};
     };
-    const Billet_place own = forging.undone(face, held.period, false);
-    const Etched_steel here = etched(own.at);
-    const Dual<2> across = shape_coverage(own.weld);
-    const Dual<2> share = across.value > 0.0F ? mix(here.share, etched(forging.undone(face, held.period, true).at).share, across) : here.share;
+    constexpr float slices = 64.0F;
+    const float2 pitch(forging.pieces);
+    const auto worked = [&]() __attribute__((always_inline)) {
+        const Repeating_lattice lattice = repeating(forging.steps(), held.period.on(stock));
+        const auto face = lattice.stated * in_plane(stock);
+        const Dual<2> depth = stock.along(float3(0.0F, 0.0F, 1.0F));
+        const float2 nearest = metal::rint(safe_div(face.value(), pitch));
+        const auto margin = [&](const int axis) __attribute__((always_inline)) { return pitch[axis] > 0.0F ? 0.5F * pitch[axis] - abs(face[axis] - nearest[axis] * pitch[axis]) : Dual<2>(FLT_MAX); };
+        const Dual<2> first = margin(0);
+        const Dual<2> second = margin(1);
+        const bool along_second = second.value < first.value;
+        const float2 step = metal::copysign(float2(float(!along_second), float(along_second)), face.value() - nearest * pitch);
+        const bool tiled = pitch.x > 0.0F;
+        const auto cut = [&](const float2 cell) __attribute__((always_inline)) {
+            const auto own = face - cell * pitch;
+            const int2 odd = int2(cell) & 1;
+            const int2 pair = (int2(cell) - odd) / 2;
+            const int2 home = 2 * (tiled ? lattice.wrapped(pair) : lattice.wrapped(pair.yx).yx) + odd;
+            const float2 facing = forging.mirrored != 0U ? 1.0F - 2.0F * float2(odd) : float2(1.0F);
+            const Dual<2> bar = (tiled ? depth : face[0]) + forging.slice * metal::floor(slices * unit_draws(home, forging.seed).x);
+            const Dual<2> beside = tiled ? own[0] * facing.x : own[1] * facing.y;
+            const Dual<2> above = tiled ? own[1] * facing.y : depth + 0.5F * pitch.y * (1.0F - forging.ground);
+            const int corner = odd.y != 0 ? 3 - odd.x : odd.x;
+            const auto turn = bearing(bar * (math_tau * forging.twist) + M_PI_2_F * float((uint(corner) * forging.turns) & 3U));
+            return etched(Surface_location::of(Dual_vector<3, 2>{{{bar, turn[0] * beside + turn[1] * above, turn[0] * above - turn[1] * beside}}}));
+        };
+        const Etched_steel here = cut(nearest);
+        const Dual<2> across = shape_coverage(min(first, second));
+        return across.value > 0.0F ? Etched_steel{mix(here.share, cut(nearest + step).share, across), here.key} : here;
+    };
+    const Etched_steel met = metal::max3(pitch.x, pitch.y, forging.twist) > 0.0F ? worked() : etched(stock);
     const auto dark = with<&shading_surface_properties::conductor, &shading_surface_properties::roughness>(
         held.surface, float4(held.metal_bands().color() * float3(darkened), held.surface.conductor.a), metal::max(roughness, held.surface.roughness));
-    const Dual<2> sunk = share * -etch;
+    const Dual<2> sunk = met.share * -etch;
     return Worked_relief::sunk(held, sunk, etch, laminated ? billet.laminae.thickness : billet.beds.thickness)
-        .replaced(dark, share, held.constituent + 1U)
-        .with<&Surface_state::element, &Surface_state::taken>(here.key, held.taken.field() - sunk);
+        .replaced(dark, met.share, held.constituent + 1U)
+        .with<&Surface_state::element, &Surface_state::taken>(met.key, held.taken.field() - sunk);
 }
 
 #endif

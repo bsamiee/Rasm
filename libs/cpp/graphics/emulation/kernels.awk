@@ -16,15 +16,6 @@ function declared(text, name) {
     return substr(name, 1, match(name, /[<(]/) - 1)
 }
 
-function instantiated(text, form, called) {
-    called = within(text, "decltype")
-    if (called == "") {
-        called = substr(text, index(text, form "<"))
-        called = substr(called, 1, index(called, ">("))
-    }
-    return called
-}
-
 function registered(form, called, name) {
     return "template struct metal::emulation::Registered_kernel<[] { " called "(); }, " name ", " (reads[form] ? "true" : "false") ", " (sizes[form] != "" ? sizes[form] : "0") ">;"
 }
@@ -35,12 +26,16 @@ function listed(row) {
     }
 }
 
-function read_kernel(text, templated, form, name) {
+function read_kernel(text, templated, form, name, called) {
     form = declared(text)
     name = within(text, "host_name")
     if (text ~ /;$/) {
-        form = text ~ /decltype\(/ ? substr(within(text, "decltype"), 1, index(within(text, "decltype"), "<") - 1) : form
-        listed(registered(form, instantiated(text, form), name))
+        called = within(text, "decltype")
+        if (called == "") {
+            called = substr(text, index(text, form "<"))
+            called = substr(called, 1, index(called, ">("))
+        }
+        listed(registered(substr(called, 1, index(called, "<") - 1), called, name))
         return
     }
     sizes[form] = within(text, "required_threads_per_threadgroup")
@@ -79,6 +74,16 @@ function read_as_lanes(member, name) {
         member = member " auto get_" substr(name, RSTART) "() const -> const " substr(name, 1, RSTART - 2) "& { return " substr(name, RSTART) "; }"
     }
     return member
+}
+
+function swizzled(line, output, member) {
+    while (match(line, /"([^"\\]|\\.)*"|\.([xyzw]{2,4}|[rgba]{2,4})/)) {
+        member = substr(line, RSTART, RLENGTH)
+        output = output substr(line, 1, RSTART - 1)
+        line = substr(line, RSTART + RLENGTH)
+        output = output (member ~ /^\./ && line !~ /^[A-Za-z0-9_(]|^ *([-+*\/%|&^]|<<|>>)?=([^=]|$)/ ? ".get_" substr(member, 2) "()" : member)
+    }
+    return output line
 }
 
 function after_head(line, at, open_angles, letter) {
@@ -184,6 +189,15 @@ function follows_pass(text, words, count_of, at) {
 }
 
 # --- [KEYWORDS] -------------------------------------------------------------------------
+
+{ sub(/\r$/, "") }
+
+!system_header && !/^#/ && /\.([xyzw][xyzw]|[rgba][rgba])/ { $0 = swizzled($0) }
+
+!system_header && /function_constant\(/ {
+    gsub(/, *function_constant\([^][]*\)\]\]/, "]]")
+    gsub(/\[\[function_constant\([^][]*\), */, "[[")
+}
 
 !system_header && match($0, /^ *(template *(<[^>]*>)? *)?(\[\[[^]]*\]\] *)*(kernel|vertex|fragment) +/) {
     stage = substr($0, 1, RLENGTH)

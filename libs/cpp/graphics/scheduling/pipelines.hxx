@@ -58,20 +58,21 @@ class Pipeline {
 public:
     explicit Pipeline(Pipeline_state compiled, std::optional<std::chrono::duration<double>> built = {});
 
-    auto dispatched() const -> id<MTLComputePipelineState> _Nullable {
-        return state_.visit<id<MTLComputePipelineState> _Nullable>(
-            data::outcomes::Overloaded{[](id<MTLComputePipelineState> pipeline) static { return pipeline; }, [](const Raster_state&) static { return nil; }});
+    auto dispatched() const -> std::expected<id<MTLComputePipelineState>, Failure> {
+        const auto compute = state_.visit<id<MTLComputePipelineState> _Nullable>(
+            data::outcomes::Overloaded{[](id<MTLComputePipelineState> state) static { return state; }, [](const Raster_state&) static { return nil; }});
+        return required<id<MTLComputePipelineState>>(compute, "a draw has no compute pipeline", Cause::invalid);
     }
 
     auto raster() const [[clang::lifetimebound]] -> std::optional<const Raster_state&> {
         return state_.visit<std::optional<const Raster_state&>>(data::outcomes::Overloaded{
-            [](const Raster_state& drawn [[clang::lifetimebound]]) static -> const Raster_state& { return drawn; }, [](id<MTLComputePipelineState>) static { return std::nullopt; }
+            [](const Raster_state& state [[clang::lifetimebound]]) static -> const Raster_state& { return state; }, [](id<MTLComputePipelineState>) static { return std::nullopt; }
         });
     }
 
-    auto built() const -> std::optional<std::chrono::duration<double>> { return built_; }
+    auto built() const -> Built;
 
-    auto timing(std::uint64_t workload) const -> std::shared_ptr<Timing> { return timings_->timing(workload); }
+    auto timing(std::uint64_t workload) const -> std::shared_ptr<Timing> { return timings_.timing(workload); }
 
     auto slots(std::size_t stage) const -> const Slots& { return slots_[stage]; }
 
@@ -79,7 +80,7 @@ private:
     Pipeline_state state_;
     std::optional<std::chrono::duration<double>> built_;
     std::array<Slots, scheduling_stage_object + 1U> slots_;
-    std::shared_ptr<Timings> timings_{std::make_shared<Timings>()};
+    mutable Timings timings_{};
 };
 
 class Pipelines {
@@ -89,7 +90,6 @@ public:
     auto add(id<MTLLibrary> library) -> std::expected<void, Failure>;
     auto library(const std::string& name) const -> id<MTLLibrary> _Nullable;
     auto known(const Kernel& kernel) const -> std::optional<const Pipeline&>;
-    auto find(const Kernel& kernel) -> std::expected<std::reference_wrapper<const Pipeline>, Failure>;
     auto begin(std::span<const Kernel> kernels) -> void;
     auto ready(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled = {}) -> std::expected<void, Failure>;
     auto prepare(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled = {}) -> std::expected<void, Failure>;

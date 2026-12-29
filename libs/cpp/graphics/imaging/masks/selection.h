@@ -170,23 +170,21 @@ inline auto imaging_key::answered(const float value, const float edge) const -> 
 
 template <typename Read>
 [[gnu::always_inline]] inline auto imaging_key::operator()(const Field_site, const Read read) const -> Field_sample {
-    constexpr uint sides = 2U;
-    constexpr uint directions = sides + 4U;
     const Field_sample held = read.before(source);
-    const float4 lost = metal::sqrt(held.variance);
-    const bool varies = metal::any(held.slope[0] != 0.0F) || metal::any(held.slope[1] != 0.0F) || metal::any(lost != 0.0F);
-    const float3 spread = fold(Steps<directions>(varies ? directions : 0U), float3(0.0F), [&](const uint index, const float3 sum) {
-        const float4 step = index < sides ? held.slope[int(index)] : metal::select(float4(0.0F), lost, uint4(0U, 1U, 2U, 3U) == index - sides);
-        const float apart = level(held.value + 0.5F * step) - level(held.value - 0.5F * step);
+    const auto difference = [&](const float4 step) {
+        const float apart = metal::any(step != 0.0F) ? level(held.value + 0.5F * step) - level(held.value - 0.5F * step) : 0.0F;
         const float nearest = circular(measure) ? apart - metal::rint(apart) : apart;
-        const float change = metal::isfinite(nearest) ? nearest : 0.0F;
-        return sum + (index < sides ? change * float3(index == 0U, index == 1U, 0.0F) : float3(0.0F, 0.0F, change * change));
-    });
+        return metal::isfinite(nearest) ? nearest : 0.0F;
+    };
+    const float2 slope(difference(held.slope[0]), difference(held.slope[1]));
+    const float4 lost = metal::sqrt(held.variance);
+    const float4 scattered = metal::any(lost != 0.0F) ? lanes_of<4, float>([&](const int lane) { return difference(metal::select(float4(0.0F), lost, int4(0, 1, 2, 3) == lane)); }) : float4(0.0F);
+    const float variance = metal::length_squared(scattered);
     const float value = level(held.value);
-    const float edge = metal::sqrt(softness * softness + 0.25F * metal::length_squared(spread.xy) + 3.0F * spread.z);
+    const float edge = metal::sqrt(softness * softness + 0.25F * metal::length_squared(slope) + 3.0F * variance);
     const auto across = [&](const float step) { return step != 0.0F ? answered(value + 0.5F * step, edge) - answered(value - 0.5F * step, edge) : 0.0F; };
-    const float hidden = across(metal::sqrt(spread.z));
-    return Dual<2>(answered(value, edge), float2(across(spread.x), across(spread.y)), metal::float2x2(0.0F), hidden * hidden);
+    const float hidden = across(metal::sqrt(variance));
+    return Dual<2>(answered(value, edge), float2(across(slope.x), across(slope.y)), metal::float2x2(0.0F), hidden * hidden);
 }
 
 // --- [CANVAS]

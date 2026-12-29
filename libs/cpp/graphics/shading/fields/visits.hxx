@@ -5,7 +5,6 @@
 #include <bit>
 #include <cmath>
 #include <concepts>
-#include <cstddef>
 #include <cstdint>
 #include <iterator>
 #include <limits>
@@ -13,6 +12,7 @@
 #include <ranges>
 #include <type_traits>
 
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
 #include "scatter.h"
 
@@ -51,30 +51,6 @@ concept Reaches = std::is_invocable_r_v<Element_reach, const Reach&, const Eleme
 
 // --- [LAWS]
 
-inline auto log_gamma(double shape) -> double {
-    constexpr auto lift = 8;
-    const auto lifted = shape + lift;
-    const auto rising = std::ranges::fold_left(std::views::indices(lift), 1.0, [shape](double product, int step) { return product * (shape + step); });
-    return ((lifted - 0.5) * std::log(lifted)) - lifted + (0.5 * std::log(2.0 * std::numbers::pi)) + (1.0 / (12.0 * lifted)) - (1.0 / (360.0 * lifted * lifted * lifted)) - std::log(rising);
-}
-
-inline auto gamma_above(double shape, double value) -> double {
-    const auto mass = [&] { return std::exp((shape * std::log(value)) - value - log_gamma(shape)); };
-    const auto series = [&] {
-        const auto terms = 64 + static_cast<int>(8.0 * std::min(std::sqrt(value), 1.0e4));
-        return std::ranges::fold_left(std::views::indices(terms), 1.0, [&](double held, int index) { return 1.0 + (held * value / (shape + (terms - index))); });
-    };
-    const auto fraction = [&] {
-        constexpr auto depth = 64;
-        const auto first = value + 1.0 - shape;
-        return std::ranges::fold_left(std::views::indices(depth), first + (2.0 * depth), [&](double held, int index) {
-            const auto order = static_cast<double>(depth - index);
-            return first + (2.0 * (order - 1.0)) + (order * (shape - order) / held);
-        });
-    };
-    return value <= 0.0 ? 1.0 : value < shape + 1.0 ? 1.0 - (mass() * series() / shape) : mass() / fraction();
-}
-
 inline auto survival(const shading_random_distribution& law, double value) -> double {
     const auto location = double{law.location};
     const auto spread = double{law.spread};
@@ -95,12 +71,31 @@ inline auto survival(const shading_random_distribution& law, double value) -> do
     case shading_random_law_power: {
         const auto span = std::log(most / least);
         const auto raised = std::pow(positive / (spread > 0.0 ? least : most), -spread);
-        return std::abs(spread * span) < 1.0e-6 ? std::log(most / positive) / span : spread > 0.0 ? raised : 1.0 - raised;
+        return std::abs(spread * span) < double{std::sqrt(std::numeric_limits<float>::epsilon())} ? std::log(most / positive) / span : spread > 0.0 ? raised : 1.0 - raised;
     }
     case shading_random_law_gamma:
-        return gamma_above(spread, positive / location);
-    case shading_random_law_poisson:
-        return positive > 0.0 ? 1.0 - gamma_above(std::ceil(positive), location) : 1.0;
+    case shading_random_law_poisson: {
+        constexpr int terms = shading_gamma_terms;
+        const bool lower = law.law == shading_random_law_poisson;
+        const double shape = lower ? (value < most ? std::ceil(positive) : std::floor(value) + 1.0) : spread;
+        const double x = lower ? location : positive / location;
+        const auto peaked = [&] {
+            const double ninth = 1.0 / (9.0 * shape);
+            const double standard = (std::cbrt(x / shape) - 1.0 + ninth) / std::sqrt(ninth);
+            return above(lower ? -standard : standard);
+        };
+        const auto summed = [&] {
+            const double mass = std::exp(shape * std::log(x) - x) / std::tgamma(shape + 1.0);
+            const auto orders = std::views::iota(1, terms + 1) | std::views::reverse;
+            const auto series = [&](double sum, double order) { return 1.0 + sum * x / (shape + order); };
+            const double first = x + 1.0 - shape;
+            const auto fraction = [&](double held, double order) { return first + 2.0 * (order - 1.0) + order * (shape - order) / held; };
+            const bool direct = x < shape + 1.0;
+            const double share = direct ? mass * std::ranges::fold_left(orders, 1.0, series) : shape * mass / std::ranges::fold_left(orders, first + 2.0 * terms, fraction);
+            return std::clamp(lower == direct ? share : 1.0 - share, 0.0, 1.0);
+        };
+        return shape <= 0.0 ? 1.0 : x <= 0.0 ? static_cast<double>(!lower) : shape < terms ? summed() : peaked();
+    }
     case shading_random_law_marshall_palmer:
         return std::exp(-positive / double{shading_distribution_drop_scale(law)});
     case shading_random_law_weibull:
@@ -131,17 +126,16 @@ inline auto largest_elements(const shading_scatter_settings& scatter) -> Largest
     const auto rarest = std::exp2(-2.0 * levels);
     const auto flown = scatter.flying != 0U ? 1.0 : 0.0;
     const auto tail = [rarest](double depth) { return std::clamp((std::exp2(-2.0 * depth) - rarest) / (1.0 - rarest), 0.0, 1.0); };
-    const auto drawn = [&](const shading_random_distribution& law, float correlation, double depth) {
-        return largest(law, correlation >= 1.0F ? tail(depth + 1.0 + flown) : correlation <= -1.0F ? 1.0 - tail(depth - flown) : 0.0);
+    const auto peak = [&](float base, float variation, const shading_random_distribution& law [[clang::lifetimebound]], float correlation) {
+        const float scale = std::max(base, 0.0F) * std::exp2(std::abs(variation));
+        const bool ranked = std::abs(correlation) >= 1.0F;
+        const float common = ranked ? 0.0F : scale * largest(law, 0.0);
+        return [&, scale, common, ranked, correlation](double depth) { return ranked ? scale * largest(law, correlation > 0.0F ? tail(depth + 1.0 + flown) : 1.0 - tail(depth - flown)) : common; };
     };
-    const auto ending = [&](std::uint32_t level) {
-        return Largest_element{
-            .size = std::max(scatter.size, 0.0F) * std::exp2(std::abs(scatter.variation.x)) * drawn(scatter.size_spread, scatter.ranks.x, level),
-            .gain = std::max(scatter.gain, 0.0F) * std::exp2(std::abs(scatter.variation.y)) * drawn(scatter.gain_spread, scatter.ranks.y, level)
-        };
-    };
+    const auto size = peak(scatter.size, scatter.variation.x, scatter.size_spread, scatter.ranks.x);
+    const auto gain = peak(scatter.gain, scatter.variation.y, scatter.gain_spread, scatter.ranks.y);
     Largest_elements found{};
-    std::ranges::transform(std::views::indices(levels), found.levels.begin(), ending);
+    std::ranges::transform(std::views::indices(levels), found.levels.begin(), [&](std::uint32_t level) { return Largest_element{.size = size(level), .gain = gain(level)}; });
     return found;
 }
 
@@ -203,7 +197,7 @@ struct Walk {
     auto present() const -> float {
         const auto dense = scatter.density;
         const auto fade = scatter.fade;
-        return (dense > fade ? dense - (0.5F * fade) : 0.5F * dense * dense / fade) * (scatter.lifetime > 0.0F ? 2.0F * std::numbers::inv_pi_v<float> : 1.0F);
+        return (dense >= fade ? dense - (0.5F * fade) : 0.5F * dense * dense / fade) * (scatter.lifetime > 0.0F ? 2.0F * std::numbers::inv_pi_v<float> : 1.0F);
     }
 
     auto shown(std::uint32_t level, float scale, float cell) const -> Element_reach {
@@ -213,9 +207,11 @@ struct Walk {
     }
 
     auto visits() const -> float {
+        const auto base = opening();
+        const auto seen = present();
         return Strata{scatter}.fold(0.0F, [&](float held, std::uint32_t level, float scale, float cell) {
             const auto [radius, swept] = shown(level, scale, cell);
-            return held + opening() + (present() < crowd * cell * cell ? places(scatter, radius / cell, swept / cell) : 0.0F);
+            return held + base + (seen < crowd * cell * cell ? places(scatter, radius / cell, swept / cell) : 0.0F);
         });
     }
 };
@@ -227,7 +223,8 @@ auto passing(const std::predicate<double> auto& passes) -> double {
     constexpr auto doublings = 32U;
     const auto times = [](std::uint32_t step) static { return std::exp2(static_cast<double>(step) / parts); };
     const auto steps = std::views::indices(doublings * parts);
-    return times(static_cast<std::uint32_t>(std::ranges::distance(steps.begin(), std::ranges::partition_point(steps, [&](std::uint32_t step) { return !passes(times(step)); }))));
+    const auto enough = [&](std::uint32_t step) { return !passes(times(step)); };
+    return passes(1.0) ? 1.0 : times(static_cast<std::uint32_t>(std::ranges::distance(steps.begin(), std::ranges::partition_point(steps, enough))));
 }
 
 auto least_spacing(const shading_scatter_settings& scatter, const Reaches auto& reach) -> double {

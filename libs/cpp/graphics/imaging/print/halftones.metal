@@ -18,24 +18,7 @@ constant uint exposure [[function_constant(imaging_plate_constant_exposure)]];
 
 namespace {
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Grain_filter_axes {
-    float2 row;
-    float2 column;
-    float shear;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-inline auto grain_filter_axes(const imaging_screen_grain grain) -> Grain_filter_axes {
-    const float2 heading = bearing(grain.angle);
-    const float long_variance = grain.elongation * grain.elongation;
-    const float upright = metal::dot(heading * heading, float2(1.0F, long_variance));
-    const float mixed = (long_variance - 1.0F) * heading.x * heading.y;
-    const float2 sigmas = 0.5F * grain.dot * float2(1.0F, grain.spacing);
-    return {sigmas * grain.elongation / metal::sqrt(upright), sigmas * metal::sqrt(upright), mixed / upright};
-}
 
 inline auto exposed_place(const device imaging_print_process& process, const uint index, const float2 sheet) -> float2 {
     const device imaging_print_press& press = print_plates(process)[index].press;
@@ -55,15 +38,21 @@ inline auto smeared(const device imaging_print_process& process, const uint inde
 }
 
 template <typename Source>
-inline auto filter_grain_axis(const Source source, const uint2 position, const float2 step, const float2 sigmas) -> float2 {
+inline auto filter_grain_axis(const Source source, const uint2 position, const imaging_screen_grain grain) -> float2 {
     constexpr float support = 3.0F;
+    const float2 heading = bearing(grain.angle);
+    const float long_variance = grain.elongation * grain.elongation;
+    const float upright = metal::dot(heading * heading, float2(1.0F, long_variance));
+    const float shear = (long_variance - 1.0F) * heading.x * heading.y / upright;
+    const float2 scale = 0.5F * grain.dot * float2(1.0F, grain.spacing);
+    const float2 sigmas = grain_upright ? scale * metal::sqrt(upright) : scale * grain.elongation / metal::sqrt(upright);
     const uint reach = Steps<imaging_screen_tile_side / 2U - 1U>(metal::ceil(support * sigmas.y)).count;
     const float4 sums = fold(Steps<imaging_screen_tile_side - 1U>(2U * reach + 1U), float4(0.0F), [&](const uint tap, const float4 held) {
         const float along = float(int(tap) - int(reach));
-        const float across = along * step.x;
+        const float across = grain_upright ? along * shear : along;
         const float low = metal::floor(across);
-        const int2 at = int2(position) + int2(int(low), int(along * step.y));
-        const float2 level = metal::mix(source(at), source(at + int2(1, 0)), across - low);
+        const int2 at = int2(position) + int2(int(low), grain_upright ? int(along) : 0);
+        const float2 level = source(at, across - low);
         const float2 weight(gaussian_weight(along * along, sigmas.x), gaussian_weight(along * along, sigmas.y));
         return held + float4(weight * level, weight);
     });
@@ -87,25 +76,13 @@ inline auto rocked(const imaging_screen_grain grain, const uint2 position) -> fl
     return grain.rocking * deviation * metal::sqrt(2.0F / float(headings * waves)) * level;
 }
 
-template <typename Source>
-inline auto wrapped(const Source source, const int2 at) -> float4 {
-    const int2 extent = int2(texture_extent(source));
-    return source.read(uint2((at + extent) % extent));
-}
-
-inline auto share_under(const metal::texture2d<float, metal::access::read> sorted, const float level) -> float {
-    constexpr uint halvings = 8U;
-    static_assert(1U << halvings == uint(imaging_screen_tile_side));
-    const uint2 extent = texture_extent(sorted);
-    const auto below = [&](const uint row, const bool with_equals) {
-        return fold(Steps<halvings + 1U>(), 0U, [&](const uint halving, const uint found) {
-            const uint next = found + (uint(imaging_screen_tile_side) >> halving);
-            const float other = next <= extent.x ? sorted.read(uint2(next - 1U, row)).x : INFINITY;
-            return other < level || (with_equals && other == level) ? next : found;
-        });
-    };
-    const uint twice = fold(Steps<imaging_screen_tile_side>(extent.y), 0U, [&](const uint row, const uint held) { return held + below(row, false) + below(row, true); });
-    return 0.5F * float(twice) / float(extent.x * extent.y);
+inline auto share_under(const shading_texture_table sorted, const float level) -> float {
+    constexpr uint side = imaging_screen_tile_side;
+    const uint twice = fold(Steps<side>(), 0U, [&](const uint row, const uint held) {
+        const uint2 range = order_range([&](const uint column) { return sorted.read(uint2(column, row)).x; }, level);
+        return held + range.x + range.y;
+    });
+    return 0.5F * float(twice) / float(side * side);
 }
 
 }
@@ -127,12 +104,13 @@ inline auto share_under(const metal::texture2d<float, metal::access::read> sorte
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> held [[texture(1)]], constant imaging_print_screen& screen [[buffer(0)]]) {
     const uint2 position = grid_position();
     const imaging_screen_grain grain = screen.grain;
-    const Grain_filter_axes passes = grain_filter_axes(grain);
-    const auto level = [&](const int2 at) {
-        constexpr int side = int(imaging_screen_tile_side);
-        return metal::is_null_texture(held) ? unit_draws(int4((at + side) % side, 0, 0), grain.seed).xy : wrapped(held, at).xy;
+    const bool empty = metal::is_null_texture(held);
+    const auto read = [&](const int2 at) {
+        const int2 place = at & (int(imaging_screen_tile_side) - 1);
+        return empty ? unit_draws(int4(place, 0, 0), grain.seed).xy : held.read(uint2(place)).xy;
     };
-    const float2 spread = filter_grain_axis(level, position, grain_upright ? float2(passes.shear, 1.0F) : float2(1.0F, 0.0F), grain_upright ? passes.column : passes.row);
+    const auto level = [&](const int2 at, const float share) { return grain_upright ? metal::mix(read(at), read(at + int2(1, 0)), share) : read(at); };
+    const float2 spread = filter_grain_axis(level, position, grain);
     const float rows = grain_upright && grain.rocking > 0.0F && grain.row > 0.0F ? rocked(grain, position) : 0.0F;
     output.write(grain_upright ? float4(spread.x - spread.y + rows) : float4(spread, 0.0F, 1.0F), position);
 }
@@ -163,21 +141,17 @@ inline auto share_under(const metal::texture2d<float, metal::access::read> sorte
     metal::texture2d<float, metal::access::read> thresholds [[texture(2)]],
     metal::texture2d<float, metal::access::sample> bends [[texture(3)]],
     metal::texture2d<float, metal::access::read> places [[texture(4)]],
-    metal::array<metal::texture2d<float, metal::access::read>, imaging_screen_tile_fields> stripes [[texture(5)]],
-    metal::array<metal::texture2d<float, metal::access::read>, imaging_screen_tile_fields> waves [[texture(13)]],
-    metal::array<metal::texture2d<float, metal::access::read>, imaging_screen_tile_fields> swells [[texture(21)]],
-    metal::array<metal::texture2d<float, metal::access::read>, imaging_screen_tile_fields> swell_waves [[texture(29)]],
-    metal::texture2d<float, metal::access::read> mark [[texture(37)]],
+    shading_texture_table mark [[texture(5)]],
+    const metal::array<shading_texture_table, 4 * imaging_screen_tile_fields> guides [[texture(6)]],
     const device uchar* const printing [[buffer(0)]],
     const device uchar* fields [[buffer(1)]]) {
     const device imaging_print_process& process = print_process(printing);
-    constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
     const uint3 position = grid_index();
     const float texel = process.texel_size;
     const float2 sheet = printed_place(process, places, position.xy, texture_extent(output));
     const auto edge = [&](const uint index, const uint lane, const float2 point) {
-        const auto toned = [&](const float2 at) { return separations.sample(smooth, picture_place(process, at), position.z)[lane]; };
-        return Plate_fields{process, fields}.edge(index, point, texel, toned, thresholds, mark, bends, stripes, waves, swells, swell_waves);
+        const auto toned = [&](const float2 at) { return separations.sample(zero_linear, picture_place(process, at), position.z)[lane]; };
+        return Plate_fields{process, fields}.edge(index, point, texel, toned, thresholds, mark, bends, guides);
     };
     const auto exposed = [&](const uint index, const uint lane) { return smeared(process, index, sheet, [&](const float2 point) { return edge(index, lane, point); }); };
     output.write(plate_lanes(process, position.z, 0.5F, exposed), position.xy, position.z);
@@ -187,8 +161,9 @@ inline auto share_under(const metal::texture2d<float, metal::access::read> sorte
     metal::texture2d<float, metal::access::read> raster [[texture(1)]],
     metal::texture2d<float, metal::access::read> places [[texture(2)]],
     constant imaging_print_raster& settings [[buffer(0)]],
-    const device imaging_print_process& process [[buffer(1)]],
+    const device uchar* const printing [[buffer(1)]],
     constant uint& group [[buffer(2)]]) {
+    const device imaging_print_process& process = print_process(printing);
     const uint2 position = grid_position();
     const float texel = process.texel_size;
     const float2 sheet = printed_place(process, places, position, texture_extent(output));

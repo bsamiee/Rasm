@@ -1,9 +1,12 @@
 #pragma once
 
 #include <catch2/catch_test_macros.hpp>
+#include <simd/simd.h>
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -19,6 +22,7 @@
 #include <variant>
 #include <vector>
 
+#include "buffer.hxx"
 #include "compute_harness.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/parameters/parameter.h"
@@ -41,6 +45,11 @@ struct alignas(sizeof(parameter_step)) Instruction {
     Parameters parameters;
 };
 
+struct Moments {
+    double mean;
+    double deviation;
+};
+
 struct Light_moments {
     double light;
     double across;
@@ -51,28 +60,22 @@ struct Light_moments {
 
     static auto of(std::span<const std::array<float, 4>> pixels, std::size_t width) -> Light_moments {
         const auto total = [&](auto term) {
-            return std::ranges::fold_left(std::views::indices(pixels.size()), 0.0, [&](double sum, std::size_t at) {
+            return std::ranges::fold_left(std::views::indices(pixels.size()), simd_double3{}, [&](simd_double3 sum, std::size_t at) {
                 const auto row = at / width;
-                return sum + double{pixels[at][0]} * term(static_cast<double>(at % width), static_cast<double>(row));
+                return sum + double{pixels[at][0]} * term(simd_double2{static_cast<double>(at % width), static_cast<double>(row)});
             });
         };
-        const auto light = total([](double, double) static { return 1.0; });
-        const auto across = total([](double x, double) static { return x; }) / light;
-        const auto down = total([](double, double y) static { return y; }) / light;
-        return {
-            .light = light,
-            .across = across,
-            .down = down,
-            .wide = total([&](double x, double) { return (x - across) * (x - across); }) / light,
-            .high = total([&](double, double y) { return (y - down) * (y - down); }) / light,
-            .lean = total([&](double x, double y) { return (x - across) * (y - down); }) / light
-        };
+        const auto first = total([](simd_double2 point) static { return simd_double3{1.0, point.x, point.y}; });
+        const simd_double2 center = first.yz / first.x;
+        const auto second = total([center](simd_double2 point) {
+            const auto offset = point - center;
+            return offset.xyx * offset.xyy;
+        }) / first.x;
+        return {.light = first.x, .across = center.x, .down = center.y, .wide = second.x, .high = second.y, .lean = second.z};
     }
 };
 
 struct Image {
-    static constexpr NSUInteger table_width = 16'384U;
-
     test::metal::Compute_harness gpu;
     MTLSize extent{};
 
@@ -86,8 +89,7 @@ struct Image {
     template <typename Sample>
         requires std::regular_invocable<Sample&, NSUInteger, NSUInteger>
     auto plane(NSUInteger width, NSUInteger height, Sample sample, std::source_location source = std::source_location::current()) const -> id<MTLTexture> _Nonnull {
-        const auto texel = [&](NSUInteger at) { return std::invoke(sample, at % width, at / width); };
-        return plane(std::views::indices(width * height) | std::views::transform(texel) | std::ranges::to<std::vector>(), width, source);
+        return plane(test::metal::sampled(width, height, std::move(sample)), width, source);
     }
 
     auto solid(std::array<float, 4> color, NSUInteger width = 1U, NSUInteger height = 1U, std::source_location source = std::source_location::current()) const -> id<MTLTexture> _Nonnull {
@@ -180,6 +182,19 @@ struct Image {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto moments(std::ranges::forward_range auto&& samples) -> Moments {
+    const auto count = static_cast<double>(std::ranges::distance(samples));
+    const auto mean = std::ranges::fold_left(samples, 0.0, std::plus<double>{}) / count;
+    const auto square = [mean](double sum, double value) { return sum + (value - mean) * (value - mean); };
+    return {.mean = mean, .deviation = std::sqrt(std::ranges::fold_left(samples, 0.0, square) / count)};
+}
+
+inline auto texture_table(id<MTLTexture> _Nullable texture) -> shading_texture_table { return texture == nil ? shading_texture_table{} : std::bit_cast<shading_texture_table>(texture.gpuResourceID); }
+
+inline auto texture_volume(id<MTLTexture> _Nullable texture) -> shading_texture_volume {
+    return texture == nil ? shading_texture_volume{} : std::bit_cast<shading_texture_volume>(texture.gpuResourceID);
+}
 
 auto with_image(NSUInteger width, NSUInteger height, std::invocable<const Image&> auto run, std::source_location source = std::source_location::current()) {
     @autoreleasepool {

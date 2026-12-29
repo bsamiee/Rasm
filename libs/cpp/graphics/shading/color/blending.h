@@ -96,8 +96,7 @@ struct Light_layer {
     auto matter() const -> Light_layer { return coverage > 0.0F ? Light_layer{emission / coverage, metal::max(1.0F - (1.0F - transmission) / coverage, 0.0F), 1.0F} : *this; }
 
     auto dissolved(const float threshold) const -> Light_layer {
-        const auto bare = [&] { return coverage > 0.0F ? Light_layer{float3(0.0F), metal::min(transmission / (1.0F - coverage), 1.0F), 0.0F} : *this; };
-        return threshold < coverage ? matter() : bare();
+        return threshold < coverage ? matter() : coverage > 0.0F ? Light_layer{float3(0.0F), metal::min(safe_div(transmission, float4(1.0F - coverage), float4(1.0F)), 1.0F), 0.0F} : *this;
     }
 
     auto over(const Light_layer behind) const -> Light_layer {
@@ -117,190 +116,154 @@ static inline auto lit_over(const float4 base, const float3 light) -> float4 { r
 
 // --- [MODES]
 
-template <typename Laws>
-static inline auto blend(const shading_blend_mode mode, const Laws& laws, const float3 backdrop, const float3 source) -> float3 {
+template <bool Scene>
+static inline auto blend_modes(const shading_blend_mode mode, const float grey, const float3 luminance, const float3 under, const float3 over) -> float3 {
+    const auto pick = [](const auto scene, const auto signal) {
+        if constexpr (Scene) {
+            return scene();
+        } else {
+            return signal();
+        }
+    };
+    const auto level = [&](const float3 color) { return metal::dot(color, Scene ? luminance : float3(1.0F)); };
+    const auto squared = [](const float3 light) { return light * (2.0F + metal::abs(light)); };
+    const auto rooted = [](const float3 square) {
+        const float3 finite = metal::clamp(square, -FLT_MAX, FLT_MAX);
+        return finite / (1.0F + metal::sqrt(1.0F + metal::abs(finite)));
+    };
+    const auto exposed = [&](const float3 base, const float3 gain) { return 0.5F * rooted(attenuated(gain * gain, squared(2.0F * base))); };
+    const auto quotient = [](const float3 part, const float3 room) {
+        return metal::select(metal::max(part, metal::min(safe_div(part, metal::max(room, 0.0F), float3(1.0F)), 1.0F)), part, part <= 0.0F);
+    };
+    const auto split = [](const float3 top, const auto dark, const auto bright) { return metal::select(bright(2.0F * top - 1.0F), dark(2.0F * top), top <= 0.5F); };
+    const auto hard_light = [&](const float3 base, const float3 top) {
+        return pick(
+            [&] {
+                const float3 dim = grey / metal::max(top, grey);
+                return metal::select(base * (2.0F - dim) + (top - grey) * (1.0F - dim), base * (top / grey), top <= grey);
+            },
+            [&] { return split(top, [&](const float3 low) { return base * low; }, [&](const float3 high) { return metal::fma(1.0F - base, high, base); }); });
+    };
+    const auto toned = [&](const float3 hue, const float3 purity, const float3 light) {
+        return pick(
+            [&] {
+                const auto share = [&](const float3 color) { return safe_div(color, float3(level(color)), float3(1.0F)); };
+                const float3 tint = share(hue);
+                const float limit = metal::max(safe_div(1.0F, 1.0F - channel_range(tint).x, 1.0F), 1.0F);
+                return level(light) * (1.0F + metal::min(safe_div(chroma(share(purity)), chroma(tint)), limit) * (tint - 1.0F));
+            },
+            [&] {
+                constexpr float3 weights(0.3F, 0.59F, 0.11F);
+                const float2 range = channel_range(hue);
+                const float3 saturated = chroma(purity) * linearstep(float3(range.x), float3(range.y), hue);
+                const float luminosity = metal::dot(light, weights);
+                const float3 shifted = saturated + (luminosity - metal::dot(saturated, weights));
+                const float2 reach = channel_range(shifted);
+                const float kept = metal::min3(1.0F, safe_div(luminosity, luminosity - reach.x, 1.0F), safe_div(1.0F - luminosity, reach.y - luminosity, 1.0F));
+                return luminosity == metal::saturate(luminosity) ? metal::mix(float3(luminosity), shifted, kept) : shifted;
+            });
+    };
     switch (mode) {
     case shading_blend_mode_normal:
     case shading_blend_mode_dissolve:
-        return source;
+        return over;
     case shading_blend_mode_multiply:
-        return backdrop * source;
+        return under * over;
     case shading_blend_mode_screen:
-        return laws.screen(backdrop, source);
+        return pick([&] { return rooted(squared(under) + squared(over)); }, [&] { return metal::fma(1.0F - under, over, under); });
     case shading_blend_mode_overlay:
-        return laws.hard_light(source, backdrop);
+        return hard_light(over, under);
     case shading_blend_mode_darken:
-        return metal::min(backdrop, source);
+        return metal::min(under, over);
     case shading_blend_mode_lighten:
-        return metal::max(backdrop, source);
+        return metal::max(under, over);
     case shading_blend_mode_color_dodge:
-        return laws.color_dodge(backdrop, source);
+        return pick([&] { return exposed(under, 1.0F + metal::max(over, 0.0F) / grey); }, [&] { return quotient(under, 1.0F - over); });
     case shading_blend_mode_color_burn:
-        return laws.color_burn(backdrop, source);
+        return pick([&] { return exposed(under, metal::max(over, 0.0F)); }, [&] { return 1.0F - quotient(1.0F - under, over); });
     case shading_blend_mode_hard_light:
-        return laws.hard_light(backdrop, source);
+        return hard_light(under, over);
     case shading_blend_mode_soft_light:
-        return laws.soft_light(backdrop, source);
+        return pick([&] { return exposed(under, metal::exp2(1.0F - 2.0F * grey / (metal::max(over, 0.0F) + grey))); },
+            [&] {
+                const float3 lifted = metal::select(metal::sqrt(metal::max(under, 0.0F)), ((16.0F * under - 12.0F) * under + 4.0F) * under, under <= 0.25F);
+                const float3 slope = 2.0F * over - 1.0F;
+                return under + metal::select(slope * (lifted - under), slope * under * (1.0F - under), over <= 0.5F);
+            });
     case shading_blend_mode_difference:
-        return metal::abs(backdrop - source);
+        return metal::abs(under - over);
     case shading_blend_mode_exclusion:
-        return laws.exclusion(backdrop, source);
+        return pick(
+            [&] {
+                const float3 total = under + over;
+                const float3 shared = metal::max(safe_div(2.0F * under * over, total), 0.0F);
+                return total - 2.0F * shared * (shared / (shared + grey));
+            },
+            [&] { return under + over - 2.0F * under * over; });
     case shading_blend_mode_hue:
-        return laws.toned(source, backdrop, backdrop);
+        return toned(over, under, under);
     case shading_blend_mode_saturation:
-        return laws.toned(backdrop, source, backdrop);
+        return toned(under, over, under);
     case shading_blend_mode_color:
-        return laws.toned(source, source, backdrop);
+        return toned(over, over, under);
     case shading_blend_mode_luminosity:
-        return laws.toned(backdrop, backdrop, source);
+        return toned(under, under, over);
     case shading_blend_mode_add:
-        return backdrop + source;
+        return under + over;
     case shading_blend_mode_subtract:
-        return backdrop - source;
+        return under - over;
     case shading_blend_mode_divide:
-        return safe_div(backdrop, source, backdrop);
+        return safe_div(under, over, under);
     case shading_blend_mode_linear_light:
-        return laws.linear_light(backdrop, source);
+        return pick([&] { return under + over - grey; }, [&] { return under + 2.0F * over - 1.0F; });
     case shading_blend_mode_linear_burn:
-        return backdrop + source - 1.0F;
+        return under + over - 1.0F;
     case shading_blend_mode_darker_color:
-        return laws.level(source) < laws.level(backdrop) ? source : backdrop;
+        return level(over) < level(under) ? over : under;
     case shading_blend_mode_lighter_color:
-        return laws.level(source) > laws.level(backdrop) ? source : backdrop;
+        return level(over) > level(under) ? over : under;
     case shading_blend_mode_vivid_light:
-        return laws.vivid_light(backdrop, source);
+        return pick([&] { return exposed(under, metal::max(over, 0.0F) / grey); },
+            [&] { return split(over, [&](const float3 low) { return 1.0F - quotient(1.0F - under, low); }, [&](const float3 high) { return quotient(under, 1.0F - high); }); });
     case shading_blend_mode_pin_light:
-        return laws.pin_light(backdrop, source);
+        return pick(
+            [&] {
+                const bool3 dark = over < grey;
+                return metal::select(metal::max(under, over - grey), metal::min(under, grey * over / metal::select(float3(1.0F), grey - over, dark)), dark);
+            },
+            [&] { return split(over, [&](const float3 low) { return metal::min(under, low); }, [&](const float3 high) { return metal::max(under, high); }); });
     case shading_blend_mode_hard_mix:
-        return metal::step(float3(1.0F), backdrop + source);
+        return metal::step(float3(1.0F), under + over);
     }
 }
 
 static inline auto signal_blending(const shading_blend_mode mode, const float white = 1.0F) -> shading_blend_settings { return {.mode = mode, .space = shading_blend_space_signal, .white = white}; }
 
-static inline auto blend(const shading_blend_settings blending, const float3 backdrop, const float3 source) -> float3 {
-    struct Signal_laws {
-        auto level(const float3 color) const -> float { return color.r + color.g + color.b; }
-
-        auto screen(const float3 backdrop, const float3 source) const -> float3 { return metal::fma(1.0F - backdrop, source, backdrop); }
-
-        auto hard_light(const float3 backdrop, const float3 source) const -> float3 { return metal::select(screen(backdrop, 2.0F * source - 1.0F), 2.0F * backdrop * source, source <= 0.5F); }
-
-        auto soft_light(const float3 backdrop, const float3 source) const -> float3 {
-            const float3 lifted = metal::select(metal::sqrt(metal::max(backdrop, 0.0F)), ((16.0F * backdrop - 12.0F) * backdrop + 4.0F) * backdrop, backdrop <= 0.25F);
-            const float3 slope = 2.0F * source - 1.0F;
-            return backdrop + metal::select(slope * (lifted - backdrop), slope * backdrop * (1.0F - backdrop), source <= 0.5F);
-        }
-
-        auto quotient(const float3 part, const float3 room) const -> float3 {
-            return metal::select(metal::max(part, metal::min(safe_div(part, metal::max(room, 0.0F), float3(1.0F)), 1.0F)), part, part <= 0.0F);
-        }
-
-        auto color_dodge(const float3 backdrop, const float3 source) const -> float3 { return quotient(backdrop, 1.0F - source); }
-
-        auto color_burn(const float3 backdrop, const float3 source) const -> float3 { return 1.0F - quotient(1.0F - backdrop, source); }
-
-        auto exclusion(const float3 backdrop, const float3 source) const -> float3 { return backdrop + source - 2.0F * backdrop * source; }
-
-        auto linear_light(const float3 backdrop, const float3 source) const -> float3 { return backdrop + 2.0F * source - 1.0F; }
-
-        auto vivid_light(const float3 backdrop, const float3 source) const -> float3 {
-            return metal::select(color_dodge(backdrop, 2.0F * source - 1.0F), color_burn(backdrop, 2.0F * source), source <= 0.5F);
-        }
-
-        auto pin_light(const float3 backdrop, const float3 source) const -> float3 {
-            return metal::select(metal::max(backdrop, 2.0F * source - 1.0F), metal::min(backdrop, 2.0F * source), source <= 0.5F);
-        }
-
-        auto toned(const float3 hue, const float3 purity, const float3 light) const -> float3 {
-            constexpr float3 weights(0.3F, 0.59F, 0.11F);
-            const float2 range = channel_range(hue);
-            const float3 saturated = chroma(purity) * linearstep(float3(range.x), float3(range.y), hue);
-            const float luminosity = metal::dot(light, weights);
-            const float3 shifted = saturated + (luminosity - metal::dot(saturated, weights));
-            const float2 reach = channel_range(shifted);
-            const float kept = metal::min3(1.0F, safe_div(luminosity, luminosity - reach.x, 1.0F), safe_div(1.0F - luminosity, reach.y - luminosity, 1.0F));
-            return luminosity == metal::saturate(luminosity) ? metal::mix(float3(luminosity), shifted, kept) : shifted;
-        }
-    };
-
-    struct Light_laws {
-        float grey;
-        float3 luminance;
-
-        auto level(const float3 light) const -> float { return metal::dot(light, luminance); }
-
-        auto squared(const float3 light) const -> float3 { return light * (2.0F + metal::abs(light)); }
-
-        auto rooted(const float3 square) const -> float3 {
-            const float3 finite = metal::clamp(square, -FLT_MAX, FLT_MAX);
-            return finite / (1.0F + metal::sqrt(1.0F + metal::abs(finite)));
-        }
-
-        auto screen(const float3 backdrop, const float3 source) const -> float3 { return rooted(squared(backdrop) + squared(source)); }
-
-        auto exposed(const float3 backdrop, const float3 gain) const -> float3 { return 0.5F * rooted(attenuated(gain * gain, squared(2.0F * backdrop))); }
-
-        auto hard_light(const float3 backdrop, const float3 source) const -> float3 {
-            const float3 dim = grey / metal::max(source, grey);
-            return metal::select(backdrop * (2.0F - dim) + (source - grey) * (1.0F - dim), backdrop * (source / grey), source <= grey);
-        }
-
-        auto soft_light(const float3 backdrop, const float3 source) const -> float3 { return exposed(backdrop, metal::exp2(1.0F - 2.0F * grey / (metal::max(source, 0.0F) + grey))); }
-
-        auto color_dodge(const float3 backdrop, const float3 source) const -> float3 { return exposed(backdrop, 1.0F + metal::max(source, 0.0F) / grey); }
-
-        auto color_burn(const float3 backdrop, const float3 source) const -> float3 { return exposed(backdrop, metal::max(source, 0.0F)); }
-
-        auto exclusion(const float3 backdrop, const float3 source) const -> float3 {
-            const float3 total = backdrop + source;
-            const float3 shared = metal::max(safe_div(2.0F * backdrop * source, total), 0.0F);
-            return total - 2.0F * shared * (shared / (shared + grey));
-        }
-
-        auto linear_light(const float3 backdrop, const float3 source) const -> float3 { return backdrop + source - grey; }
-
-        auto vivid_light(const float3 backdrop, const float3 source) const -> float3 { return exposed(backdrop, metal::max(source, 0.0F) / grey); }
-
-        auto pin_light(const float3 backdrop, const float3 source) const -> float3 {
-            const auto dark = source < grey;
-            return metal::select(metal::max(backdrop, source - grey), metal::min(backdrop, grey * source / metal::select(float3(1.0F), grey - source, dark)), dark);
-        }
-
-        auto toned(const float3 hue, const float3 purity, const float3 light) const -> float3 {
-            const auto share = [&](const float3 color) { return safe_div(color, float3(level(color)), float3(1.0F)); };
-            const float3 tint = share(hue);
-            const float limit = metal::max(safe_div(1.0F, 1.0F - channel_range(tint).x, 1.0F), 1.0F);
-            return level(light) * (1.0F + metal::min(safe_div(chroma(share(purity)), chroma(tint)), limit) * (tint - 1.0F));
-        }
-    };
-
-    constexpr float brightest = 0x1p48F;
-    const auto curved = [&](const float3 level, const bool encodes) -> float3 {
-        switch (blending.space) {
-        case shading_blend_space_scene_linear:
-        case shading_blend_space_signal:
-            return level;
-        case shading_blend_space_logarithmic: {
-            const float range = metal::max(metal::exp2(blending.latitude) - 2.0F, 0x1p-10F);
-            const float slope = range / blending.grey;
-            const float octaves = 2.0F * metal::log2(1.0F + range);
-            const float3 magnitude = metal::abs(level);
-            return metal::copysign(encodes ? metal::log2(1.0F + magnitude * slope) / octaves : (metal::exp2(magnitude * octaves) - 1.0F) / slope, level);
-        }
-        case shading_blend_space_display:
-            return encodes ? srgb_encoded(level) : srgb_decoded(level);
-        }
-    };
-    const auto entered = [&](const float3 light) { return curved(metal::clamp(light / blending.white, -brightest, brightest), true); };
-    const float3 under = entered(backdrop);
-    const float3 over = entered(source);
-    const float3 joined = blending.space == shading_blend_space_scene_linear ? blend(blending.mode, Light_laws{blending.grey, float3(blending.luminance)}, under, over)
-                                                                             : blend(blending.mode, Signal_laws{}, under, over);
-    return blending.white * curved(joined, false);
-}
-
 static inline auto replaces(const shading_blend_mode mode) -> bool { return mode == shading_blend_mode_normal || mode == shading_blend_mode_dissolve; }
+
+static inline auto blend(const shading_blend_settings blending, const float3 backdrop, const float3 source) -> float3 {
+    constexpr float brightest = 0x1p48F;
+    const auto scaled = [&](const float3 light) { return metal::clamp(light / blending.white, -brightest, brightest); };
+    const float3 base = scaled(backdrop);
+    const float3 top = scaled(source);
+    const auto in_signal = [&] {
+        const float range = blending.space == shading_blend_space_logarithmic ? metal::max(metal::exp2(blending.latitude) - 2.0F, 0x1p-10F) : 1.0F;
+        const float2 warp = blending.space == shading_blend_space_logarithmic ? float2(range / blending.grey, 2.0F * metal::log2(1.0F + range)) : float2(1.0F);
+        const auto curved = [&](const float3 value, const bool encodes) -> float3 {
+            switch (blending.space) {
+            case shading_blend_space_scene_linear:
+            case shading_blend_space_signal:
+                return value;
+            case shading_blend_space_logarithmic:
+                return metal::copysign(encodes ? metal::log2(1.0F + metal::abs(value) * warp.x) / warp.y : (metal::exp2(metal::abs(value) * warp.y) - 1.0F) / warp.x, value);
+            case shading_blend_space_display:
+                return encodes ? srgb_encoded(value) : srgb_decoded(value);
+            }
+        };
+        return curved(blend_modes<false>(blending.mode, blending.grey, float3(1.0F), curved(base, true), curved(top, true)), false);
+    };
+    return blending.white * (blending.space == shading_blend_space_scene_linear ? blend_modes<true>(blending.mode, blending.grey, float3(blending.luminance), base, top) : in_signal());
+}
 
 // --- [COMPOSITING]
 

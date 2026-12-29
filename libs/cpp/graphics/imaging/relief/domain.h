@@ -75,14 +75,14 @@ static inline auto relief_dual(const metal::texture2d<float, metal::access::samp
 // --- [SLOPES]
 
 template <typename Texture>
-static inline auto surface_slope(const Texture heights, const imaging_relief_domain domain, const uint2 at) -> float2 {
+static inline auto surface_slope(const Texture heights, const imaging_relief_domain domain, const uint2 at, const float center, const uint channel = 0U) -> float2 {
     const bool2 ends = wraps(domain, shading_texture_wrap_clamp);
     const auto height = [&](const int2 step) {
         const int2 near = int2(at) + step;
         const bool past = metal::any(ends && (near < 0 || near >= int2(texture_extent(heights))));
-        return past ? NAN : texel(heights, near, domain.across, domain.down).r;
+        return past ? NAN : texel(heights, near, domain.across, domain.down)[channel];
     };
-    return safe_div(height_slope(height), float2(domain.texel_size));
+    return safe_div(height_slope(center, height), float2(domain.texel_size));
 }
 
 static inline auto raster_up(const float3 vector) -> float3 { return vector * float3(1.0F, -1.0F, 1.0F); }

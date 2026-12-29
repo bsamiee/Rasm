@@ -79,10 +79,10 @@ inline auto material_margin::inside(const Surface_state& held) const -> Dual<2> 
     const float4 bands = width * (1.0F - float4(spared));
     const float2 half_extent = float3(held.unit.half_extent).xy;
     const auto parted = [&] {
+        const auto within = in_plane(held.unit.within);
         const auto beyond = [&](const int axis, const float low, const float high) {
-            const Dual<2> place = plane_axis(held.unit.within, axis == 0 ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F));
             const auto side = [&](const float band, const Dual<2> along) { return band > 0.0F ? along + (half_extent[axis] - band) : Dual<2>(INFINITY); };
-            return min(side(low, place), side(high, -place));
+            return min(side(low, within[axis]), side(high, -within[axis]));
         };
         return min(beyond(0, bands.x, bands.y), beyond(1, bands.z, bands.w));
     };
@@ -124,9 +124,7 @@ inline auto material_margin::inside(const Surface_state& held) const -> Dual<2> 
             return tilt > 0.0F ? parted() : unseen();
         };
         const auto angle = [&] {
-            const metal::float3x3 axes = surface_axes(at);
-            const float2 rise = metric_relief(at, held.edge).slope;
-            const float2 outward = axes[0].xy * rise.x + axes[1].xy * rise.y;
+            const float2 outward = raster_plane(at) * metric_relief(at, held.edge).slope;
             return metal::any(outward != 0.0F) ? metal::precise::atan2(outward.x, -outward.y) : 0.0F;
         };
         const auto dressed = [&]() __attribute__((always_inline)) -> Dressed_face {
@@ -142,8 +140,7 @@ inline auto material_margin::inside(const Surface_state& held) const -> Dual<2> 
             const Dual<2> swept = parted ? met : positive_share(cut + finest_relief) * (faced ? met : band);
 
             const Impression blow = landed(blows, at, lay);
-            const Dual<2> pressed = blow.pressed * panel;
-            const Dual<2> reached = swept + (1.0F - swept) * pressed;
+            const Dual<2> reached = either(swept, blow.pressed * panel);
             const Dual<2> split = splitting > 0.0F && metal::isfinite(held.constituent_breadth) ? cleavage() * reached : Dual<2>();
             return {
                 ((parted ? cut : positive_part(cut)) - blow.rise * yielding(held.hardness, reference, volume) * panel + split) * area,

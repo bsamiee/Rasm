@@ -16,13 +16,14 @@
 struct Pixel_samples {
     static constexpr constant uint width = vector_sample_columns;
     static constexpr constant uint height = vector_sample_rows;
-    static constexpr constant uint groups = 4U;
+    static constexpr constant uint lanes = sizeof(uint4) / sizeof(uint);
+    static constexpr constant uint groups = height / lanes;
 
     metal::array<uint4, groups> rows;
 
     template <typename Row>
     static auto of(const Row row) -> Pixel_samples {
-        return {{{row(0U), row(1U), row(2U), row(3U)}}};
+        return {collected<groups>(row)};
     }
 
     static auto whole() -> Pixel_samples {
@@ -36,7 +37,7 @@ struct Pixel_samples {
         });
     }
 
-    static auto row_indices(const uint group) -> uint4 { return uint4(0U, 1U, 2U, 3U) + groups * group; }
+    static auto row_indices(const uint group) -> uint4 { return uint4(0U, 1U, 2U, 3U) + lanes * group; }
 
     static auto down(const uint group) -> float4 { return (float4(row_indices(group)) + 0.5F) / float(height); }
 
@@ -59,7 +60,7 @@ struct Pixel_samples {
         return of([&](const uint group) { return rows[group] & ~other.rows[group]; });
     }
 
-    auto row(const uint at) const -> uint { return rows[at / groups][at % groups]; }
+    auto row(const uint at) const -> uint { return rows[at / lanes][at % lanes]; }
 
     auto holds(const uint sample) const -> bool { return ((row(sample / width) >> (sample % width)) & 1U) != 0U; }
 
@@ -71,7 +72,9 @@ struct Pixel_samples {
             [](const uint held) { return held == vector_none; });
     }
 
-    auto any() const -> bool { return metal::any((rows[0U] | rows[1U] | rows[2U] | rows[3U]) != 0U); }
+    auto any() const -> bool {
+        return metal::any(unrolled<1, groups>(rows[0], [&](const int group, const uint4 held) { return held | rows[uint(group)]; }) != 0U);
+    }
 
     auto area() const -> float {
         const uint4 counts = fold(Steps<groups>(), uint4(0U), [&](const uint group, const uint4 sum) { return sum + metal::popcount(rows[group]); });
@@ -112,16 +115,18 @@ struct Pixel_segment {
 
     auto whole() const -> int { return (spanning() ? int(turn.y) : 0) - (crossing <= 0.0F ? int(turn.x) : 0); }
 
-    auto winding(const float2 at) const -> int {
-        const auto passed = [&] { return arc.at(arc.parameters(1U, float4(at.y)).x).x <= at.x; };
-        return (at.y >= rows.x && at.y < rows.y && passed() ? int(turn.y) : 0) - (at.y >= crossing ? int(turn.x) : 0);
+    auto across(const float4 y) const -> float4 { return Quadratic_curve::sampled(arc.parameters(1U, y), float4(arc.start.x), float4(arc.control.x), float4(arc.end.x)).position; }
+
+    auto winding(const float2 x, const float2 y) const -> int2 {
+        const bool2 active = y >= rows.x && y < rows.y;
+        const bool2 passed = metal::any(active) ? active && across(y.xyxy).xy <= x : active;
+        return int2(passed) * int(turn.y) - int2(y >= crossing) * int(turn.x);
     }
 
     auto touches() const -> bool {
         const auto entered = [&] {
-            const float2 ends = arc.parameters(1U, float4(0.0F, 1.0F, 0.0F, 1.0F)).xy;
-            const float2 across(arc.at(ends.x).x, arc.at(ends.y).x);
-            return metal::max(across.x, across.y) > 0.0F && metal::min(across.x, across.y) < 1.0F;
+            const float2 x = across(float4(0.0F, 1.0F, 0.0F, 1.0F)).xy;
+            return metal::max(x.x, x.y) > 0.0F && metal::min(x.x, x.y) < 1.0F;
         };
         return !left() && !right() && metal::min(arc.start.y, arc.end.y) < 1.0F && metal::max(arc.start.y, arc.end.y) > 0.0F && entered();
     }
@@ -141,7 +146,10 @@ struct Pixel_segment {
             const float half_width = 0.5F * (sides.y - sides.x);
             const float node = half_width * (1.0F / metal::sqrt(3.0F));
             const float middle = 0.5F * (sides.x + sides.y);
-            const auto density = [&](const float t) { return (1.0F - arc.at(t).x) * arc.velocity(t).y; };
+            const auto density = [&](const float t) {
+                const auto sample = Quadratic_curve::sampled(float2(t), arc.start, arc.control, arc.end);
+                return (1.0F - sample.position.x) * (2.0F * sample.tangent.y);
+            };
             return beside + metal::abs(half_width * (density(middle - node) + density(middle + node)));
         };
         const float own = span.x >= span.y || right() ? 0.0F : left() ? span.y - span.x : partial();
@@ -201,9 +209,7 @@ struct Winding_counts {
             base -= metal::select(uint4(0U), uint4(uint(int(segment.turn.x))), y >= segment.crossing);
             const bool4 active = y >= segment.rows.x && y < segment.rows.y;
             const auto crossed = [&] {
-                const Quadratic_curve arc = segment.arc;
-                const float4 x = Quadratic_curve::sampled(arc.parameters(1U, y), float4(arc.start.x), float4(arc.control.x), float4(arc.end.x)).position;
-                const uint4 members = metal::select(uint4(0U), Pixel_samples::beyond(x, group), active);
+                const uint4 members = metal::select(uint4(0U), Pixel_samples::beyond(segment.across(y), group), active);
                 const bool negative = segment.turn.y < 0.0F;
                 base -= uint(negative);
                 fold(
@@ -245,7 +251,7 @@ struct Tile_outlines {
 
     static auto stored(const vector_tile tile, const uint2 pixel) -> size_t {
         const uint2 at = pixel % vector_tile_side;
-        return size_t(tile.dense) * vector_tile_pixels + (size_t(at.y) * vector_tile_side + at.x) * area_words(tile.count);
+        return (size_t(tile.dense) * vector_tile_pixels + size_t(at.y) * vector_tile_side + at.x) * vector_area_words;
     }
 
     template <uint Most, typename State, typename Step>
@@ -310,11 +316,7 @@ struct Tile_outlines {
             0U,
             [&](const vector_segment segment, const uint) {
                 const Pixel_segment piece(segment, pixel);
-                const auto crossing = [&] {
-                    const float x = piece.arc.at(piece.arc.parameters(1U, float4(at)).x).x;
-                    return Pixel_samples::begins(x, row);
-                };
-                const uint column = at >= piece.rows.x && at < piece.rows.y ? crossing() : width;
+                const uint column = at >= piece.rows.x && at < piece.rows.y ? Pixel_samples::begins(piece.across(float4(at)).x, row) : width;
                 column < width ? void(changes[column] += int(piece.turn.y)) : void();
                 changes[0U] -= at >= piece.crossing ? int(piece.turn.x) : 0;
                 return 0U;
@@ -372,8 +374,7 @@ struct Tile_region {
         const vector_tile held = outlines.tiles[row];
         const vector_fill_rule rule = drawing.items()[placed[shape].item].fill_rule;
         const int2 winding = outlines.over_segments<vector_item_limit>(held, int2(held.backdrop), [&](const vector_segment segment, const int2 sum) {
-            const Pixel_segment piece(segment, float2(0.0F));
-            return sum + int2(piece.winding(one), piece.winding(other));
+            return sum + Pixel_segment(segment, float2(0.0F)).winding(float2(one.x, other.x), float2(one.y, other.y));
         });
         return bool2(winding_filled(winding.x, rule), winding_filled(winding.y, rule));
     }
@@ -421,17 +422,18 @@ struct Tile_region {
     }
 
     template <typename State, typename Step>
-    [[gnu::always_inline]] auto over_rows(const State start, const Step step) const -> State {
+    [[gnu::always_inline]] auto over_segments(const State start, const Step step) const -> State {
         struct Walk {
             uint level;
             State state;
         };
 
+        const auto crossed = [&](const uint row, const State held) { return outlines.over_segments<vector_item_limit>(outlines.tiles[row], held, step); };
         const auto visited = [&](const uint index, const Walk held) {
             const vector_reference reference = references[list.first + index];
             const uint level = placed[reference.placed].level;
-            const State before = level == held.level ? held.state : over_clips(level, held.state, step);
-            return Walk{level, reference.tile != vector_none ? step(reference.tile, before) : before};
+            const State before = level == held.level ? held.state : over_clips(level, held.state, crossed);
+            return Walk{level, reference.tile != vector_none ? crossed(reference.tile, before) : before};
         };
         return fold(Steps<vector_item_limit>(list.count), Walk{vector_none, start}, visited).state;
     }
@@ -483,7 +485,7 @@ struct Edge_search {
             const bool met = !alike && range.y > from && range.x <= range.y + rounding;
             return met ? metal::min(held, range.x > from ? range.x : approached()) : held;
         };
-        return region.over_rows(1.0F, [&](const uint row, const float held) { return region.outlines.over_segments<vector_item_limit>(region.outlines.tiles[row], held, nearest); });
+        return region.over_segments(1.0F, nearest);
     }
 
     MEANING("Whether the outline of a node or of its clip runs here, and no earlier one along the same line") auto leads(const float2 at) const -> bool {
@@ -492,11 +494,8 @@ struct Edge_search {
             const bool close = metal::all(at >= metal::min(other.start, other.end) - edge_clearance) && metal::all(at <= metal::max(other.start, other.end) + edge_clearance);
             return close && metal::length_squared(other.closest(at).offset) < edge_clearance * edge_clearance;
         };
-        const bool2 found = region.over_rows(bool2(false), [&](const uint row, const bool2 before) {
-            return region.outlines.over_segments<vector_item_limit>(region.outlines.tiles[row], before, [&](const vector_segment segment, const bool2 held) {
-                return bool2(held.x || segment.arc == index, held.y || (segment.arc < index && passes(segment)));
-            });
-        });
+        const bool2 found = region.over_segments(
+            bool2(false), [&](const vector_segment segment, const bool2 held) { return bool2(held.x || segment.arc == index, held.y || (segment.arc < index && passes(segment))); });
         return found.x && !found.y;
     }
 

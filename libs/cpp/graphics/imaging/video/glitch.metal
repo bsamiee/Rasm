@@ -22,9 +22,10 @@
     const imaging_glitch_settings record = parameters;
     const uint2 position = grid_position();
     const float2 extent = float2(texture_extent(picture));
+    const float2 center = 0.5F * extent;
     const float2 point = pixel_offset(position, extent);
     const float2 scale = record.scale(extent);
-    const Field_site middle(Surface_location{float3(0.5F * extent, 0.0F), float3(1.0F, 0.0F, 0.0F), float3(0.0F, 1.0F, 0.0F)}, record.blocks.time);
+    const Field_site middle(Surface_location{float3(center, 0.0F), float3(1.0F, 0.0F, 0.0F), float3(0.0F, 1.0F, 0.0F)}, record.blocks.time);
     const Scatter_fields read{
         static_cast<const device void*>(fields),
         shared_fields(fields_form),
@@ -34,9 +35,9 @@
         uint(__builtin_offsetof(imaging_glitch_settings, blocks))
     };
     const auto field = graphics::shading::Motion_reader::over(motion, record.motion, extent);
-    const auto drag = [&](const float2 at) { return field(at + 0.5F * extent, 1.0F); };
+    const auto drag = [&](const float2 at) { return field(at + center, 1.0F); };
     const auto coded = [&](const float4 texel) { return display_codes(texel, pixels); };
-    const auto tap = [&](const float2 at) { return bilinear(picture, at + 0.5F * extent, record.wrap, record.wrap, float2(0.0F), coded); };
+    const auto tap = [&](const float2 at) { return bilinear(picture, at + center, record.wrap, record.wrap, float2(0.0F), coded); };
     const Glitch_place moved = record.place(point, extent, read, drag);
     metal::is_null_texture(output) ? void() : output.write(from_display_codes(record.shown(point, extent, moved, tap), pixels), position);
     write_bound(moves, float4(-record.stepped(moved.block + moved.line, metal::min(extent.x, extent.y)), 1.0F, 0.0F), position);

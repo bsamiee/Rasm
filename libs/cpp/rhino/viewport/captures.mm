@@ -109,11 +109,9 @@ struct Light_sum {
     }
 
     auto add(const Pass& pass, id<MTLBuffer> sums, std::uint32_t width) -> std::expected<void, values::Rhino_error> {
-        const float share = 1.0F / static_cast<float>(pass.format.samples);
         return pipelines.bind(pass, stage).transform([&] {
             [pass.encoder setFragmentBuffer:sums offset:0U atIndex:0U];
             [pass.encoder setFragmentBytes:&width length:sizeof(width) atIndex:1U];
-            [pass.encoder setFragmentBytes:&share length:sizeof(share) atIndex:2U];
             [pass.encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0U vertexCount:3U];
         });
     }

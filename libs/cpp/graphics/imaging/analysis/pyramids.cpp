@@ -1,10 +1,8 @@
 #include "pyramids.hxx"
 
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <ranges>
-#include <vector>
 
 #include "graphics/imaging/filters/downsampling.hxx"
 #include "graphics/imaging/pixel_format.h"
@@ -39,7 +37,7 @@ auto planned(const imaging_pyramid& pyramid, const scheduling_request& request) 
             const auto wanted = [&](std::uint32_t halvings) { return plan.wants(imaging_pyramid_role_level + halvings); };
             const auto levels = std::views::indices(std::uint32_t{imaging_pyramid_level_slots}) | std::views::filter(wanted) | std::views::transform([&](std::uint32_t halvings) {
                 return Pyramid_level{.halvings = halvings, .target = plan.result(imaging_pyramid_role_level + halvings, level_of(content, halvings)), .mip = 0U};
-            }) | std::ranges::to<std::vector>();
+            });
             fill_levels(plan, picture, content, levels, pyramid);
             return plan;
         });
@@ -49,8 +47,6 @@ auto planned(const imaging_pyramid& pyramid, const scheduling_request& request) 
 
 // --- [INTERFACE]
 
-extern "C" auto imaging_pyramid_plan(const imaging_pyramid* pyramid, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*pyramid, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_pyramid, imaging_pyramid, pyramid)
 
 }

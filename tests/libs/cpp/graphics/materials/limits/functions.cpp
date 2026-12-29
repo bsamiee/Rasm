@@ -9,6 +9,7 @@
 #include "graphics/materials/weathering/fading.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/surfaces/lit_surface.h"
+#include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 
 namespace functions {
@@ -17,7 +18,10 @@ namespace functions {
 
 namespace {
 
+constexpr std::uint32_t most_rounds = 12;
 constexpr auto counted = [](const uint, const uint held) { return held + 1U; };
+
+auto location(const std::array<float, 2> at, const float texel) -> Surface_location { return {float3(at[0], at[1], 0.0F), float3(texel, 0.0F, 0.0F), float3(0.0F, texel, 0.0F), 1.0F}; }
 
 }
 
@@ -25,11 +29,9 @@ auto rounds(const std::uint32_t wanted) -> std::uint32_t { return fold(Steps<mos
 
 auto rounds(const float wanted) -> std::uint32_t { return fold(Steps<most_rounds>(wanted), 0U, counted); }
 
-auto octaves(const Octaves spectrum) -> std::uint32_t {
-    return octave_fold(0U, shading_octaves{.detail = spectrum.detail, .roughness = spectrum.roughness, .lacunarity = spectrum.lacunarity}, [](const uint held, const auto) { return held + 1U; });
+auto octaves(const shading_octaves& spectrum) -> std::uint32_t {
+    return octave_fold(0U, spectrum, [](const uint held, const auto) { return held + 1U; });
 }
-
-auto octave_limit() -> std::uint32_t { return shading_octaves_limit_count; }
 
 auto mixed(const Surface& first, const Surface& second, const float share) -> Surface {
     return __builtin_bit_cast(Surface, phase_mixed(__builtin_bit_cast(shading_surface_properties, first), __builtin_bit_cast(shading_surface_properties, second), share));
@@ -50,7 +52,7 @@ auto pressed(const Marks& marks, const std::array<float, 2> at, const float texe
         .halvings = marks.halvings,
         .seed = 7U
     };
-    const Dual<2> rise = struck.landed(Surface_location{float3(at[0], at[1], 0.0F), float3(texel, 0.0F, 0.0F), float3(0.0F, texel, 0.0F), 1.0F}).rise;
+    const Dual<2> rise = struck.landed(location(at, texel)).rise;
     return {.depth = -rise.value, .steepness = (metal::length_squared(rise.slope) + rise.slope_variance()) / (texel * texel)};
 }
 
@@ -62,9 +64,8 @@ auto stony(const float cut, const std::array<float, 2> at, const float texel) ->
         .volume = 0.1F,
         .seed = 7U
     };
-    const Surface_location form{float3(at[0], at[1], 0.0F), float3(texel, 0.0F, 0.0F), float3(0.0F, texel, 0.0F), 1.0F};
     const Particle_exposure sawn{.settings = {.cut = cut}};
-    return sown.met(sawn.settings.section(form), sawn).occupied_share().value;
+    return sown.met(sawn.settings.section(location(at, texel)), sawn).occupied_share().value;
 }
 
 auto tilted(const Plane& plane, const std::array<float, 2> slope) -> std::array<float, 3> {

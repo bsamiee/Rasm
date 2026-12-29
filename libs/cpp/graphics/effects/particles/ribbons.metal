@@ -4,8 +4,10 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/textures.h"
 #include "graphics/vector/paths.h"
 #include "graphics/vector/ribbons.h"
 #include "ribbons.h"
@@ -55,9 +57,8 @@ constant bool ribbon_deep [[function_constant(0)]];
     };
     const effect_ribbon_station before = head.y == 0U ? first() : history[start + last];
     const auto velocity = [&](const float3 place) {
-        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
         const auto read = [&] {
-            const float3 held = flow.sample(linear, safe_div(place - low, size, float3(0.5F))).xyz;
+            const float3 held = flow.sample(unit_linear, safe_div(place - low, size, float3(0.5F))).xyz;
             return metal::select(float3(0.0F), held, metal::isfinite(held)) * float3(1.0F, 1.0F, float(ribbon_deep));
         };
         return flight.speed * (metal::is_null_texture(flow) ? float3(effect_swirls(place.xy, flight.swirls, flight.seed), 0.0F) : read());
@@ -76,7 +77,7 @@ constant bool ribbon_deep [[function_constant(0)]];
     history[start + (last + 1U) % length] = inside && before.gain != 0.0F && left > 0.0F ? continued() : birth(head.z + 1U, 1.0F);
 }
 
-[[kernel, required_threads_per_threadgroup(effect_ribbon_lanes, 1U, 1U)]] void effect_ribbons_join(const device effect_ribbon_station* const history [[buffer(0)]],
+[[kernel]] void effect_ribbons_join(const device effect_ribbon_station* const history [[buffer(0)]],
     constant uint4& head [[buffer(1)]],
     constant effect_ribbon_look& stated [[buffer(2)]],
     const device field_knot* const knots [[buffer(3)]],
@@ -84,8 +85,7 @@ constant bool ribbon_deep [[function_constant(0)]];
     device float* const distances [[buffer(5)]],
     device vector_ribbon_path* const paths [[buffer(6)]],
     device vector_ribbon* const ribbons [[buffer(7)]],
-    const uint index [[threadgroup_position_in_grid]],
-    const uint lane [[thread_index_in_simdgroup]]) {
+    const uint index [[threadgroup_position_in_grid]]) {
     const effect_ribbon_look look = stated;
     const uint length = look.stations;
     const uint first = index * length;
@@ -105,40 +105,27 @@ constant bool ribbon_deep [[function_constant(0)]];
         const float4 color = ink * float4(float3(metal::abs(station.gain)), thin * thin * left);
         return vector_joint{packed_float3(position(station, age)), metal::copysign(station.width * thin, station.gain), packed_float4(color)};
     };
-    constexpr uint lanes = effect_ribbon_lanes;
-    fold(Steps<vector_curve_limit>(1U + metal::subsat(count, 1U) / lanes), 0.0F, [&](const uint block, const float before) {
-        const uint age = block * lanes + lane;
-        const vector_joint row = age < count ? joint(age) : vector_joint{};
+    const auto written = [&](const uint age) {
+        const vector_joint row = joint(age);
+        joints[first + age] = row;
         const auto segment = [&] {
             const effect_ribbon_station newer = sample(age - 1U);
             return newer.gain > 0.0F ? metal::distance(float3(row.position), position(newer, age - 1U)) : 0.0F;
         };
-        const float distance = age > 0U && age < count ? segment() : 0.0F;
-        const float along = before + metal::simd_prefix_inclusive_sum(distance);
-        const auto store = [&] {
-            joints[first + age] = row;
-            distances[first + age] = along;
-        };
-        age < count ? store() : void();
-        return before + metal::simd_sum(distance);
-    });
-    const auto store = [&] {
-        paths[index] = {first, count, 0U};
-        vector_ribbon line{};
-        line.path = index;
-        line.beneath = vector_none;
-        line.beneath_paint = vector_none;
-        constexpr uint pieces = vector_ribbon_group_limit * vector_ribbon_group_pieces;
-        const uint runs = 1U + (length - 2U) / pieces;
-        each(Steps<vector_curve_limit>(runs), [&](const uint run) {
-            const uint start = run * pieces;
-            const uint last = metal::min(start + pieces, metal::subsat(count, 1U));
-            const bool drawn = last > start;
-            vector_ribbon part = line;
-            part.start = {drawn ? start : 1U, 0.0F, drawn ? joint(start).values : packed_float4(0.0F)};
-            part.end = {drawn ? last - 1U : 0U, 1.0F, drawn ? joint(last).values : packed_float4(0.0F)};
-            ribbons[index * runs + run] = part;
-        });
+        return age > 0U ? segment() : 0.0F;
     };
-    lane == 0U ? store() : void();
+    simd_scan<vector_curve_limit>(count, written, [&](const uint age, const float along, const float) { distances[first + age] = along; });
+    metal::simdgroup_barrier(metal::mem_flags::mem_device);
+    metal::simd_is_first() ? void(paths[index] = {first, count, 0U}) : void();
+    constexpr uint pieces = vector_ribbon_group_limit * vector_ribbon_group_pieces;
+    const uint runs = 1U + (length - 2U) / pieces;
+    each_share<vector_curve_limit>(runs, Worker::active(), [&](const uint run) {
+        const uint start = run * pieces;
+        const uint last = metal::min(start + pieces, metal::subsat(count, 1U));
+        const bool drawn = last > start;
+        const auto ink = [&](const uint age) { return drawn ? packed_float4(joints[first + age].values) : packed_float4(0.0F); };
+        ribbons[index * runs + run] = {
+            .path = index, .start = {drawn ? start : 1U, 0.0F, ink(start)}, .end = {drawn ? last - 1U : 0U, 1.0F, ink(last)}, .beneath = vector_none, .beneath_paint = vector_none
+        };
+    });
 }

@@ -1,4 +1,5 @@
 #include "graphics/shading/numerics/fourier.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "ocean.h"
 #include "shallow_water.h"
 
@@ -87,7 +88,7 @@ static inline auto discharge(const float speed, const float4 lo, const float4 hi
     metal::texture3d<float, metal::access::write> output [[texture(0)]], metal::texture3d<float, metal::access::read> input [[texture(1)]], constant simulation_shallow_step& step [[buffer(0)]]) {
     const uint3 at = grid_index();
     const uint2 count = Grid::extent(input).xy;
-    const float2 pitch = float3(step.domain.size).xy / float2(step.cells[0], step.cells[1]);
+    const float2 pitch = float3(step.domain.size).xy / float2(count);
     const float2 angle = math_tau * (float2(at.xy) / float2(count) - metal::select(float2(0.0F), 1.0F, at.xy > count / 2U));
     const float wave = metal::length(angle / pitch);
     const auto pressures = [&] {
@@ -95,18 +96,23 @@ static inline auto discharge(const float speed, const float4 lo, const float4 hi
         const float2 other = conjugate(input.read(uint3((count - at.xy) % count, 0U)).xy);
         const float2 height = 0.5F * (pair.xy + other);
         const float2 u = complex_product(float2(0.0F, -0.5F), pair.xy - other);
-        const float2 slope = (metal::cos(angle) - 1.0F) / pitch;
-        const float2 phase = metal::sin(angle) / pitch;
+        float2 cosine;
+        const float2 sine = metal::sincos(0.5F * angle, cosine);
+        const float2 gradient = 2.0F * sine / pitch;
+        const float2 slope = -gradient * sine;
+        const float2 phase = gradient * cosine;
         const float2 divergence = complex_product(float2(slope.x, phase.x), u) + complex_product(float2(slope.y, phase.y), pair.zw);
-        const float square = -2.0F * metal::dot(slope, 1.0F / pitch);
+        const float square = metal::length_squared(gradient);
         const float dt = step.interval;
-        const float loss = metal::exp(-2.0F * step.water.viscosity * wave * wave * dt);
-        const float2 drag = -(1.0F - loss * loss) / (dt * square) * divergence;
+        const float damping = -2.0F * step.water.viscosity * wave * wave * dt;
+        const float loss = metal::exp(damping);
+        const float change = expm1(damping, loss);
+        const float2 drag = change * (1.0F + loss) / (dt * square) * divergence;
         const auto band = [&](const float share) {
             const float depth = metal::max(step.water.depth * share, FLT_EPSILON);
             const float omega = simulation_ocean_pulse_of(wave, depth, step.water.tension / density).omega;
-            const float sine = metal::sin(0.5F * omega * dt);
-            const float stiffness = ((1.0F - loss) * (1.0F - loss) + 4.0F * loss * sine * sine) / (dt * dt * square * depth);
+            const float pulse = 2.0F * metal::sin(0.5F * omega * dt);
+            const float stiffness = (change * change + loss * pulse * pulse) / (dt * dt * square * depth);
             return height * (stiffness - shading_standard_gravity) + drag;
         };
         const auto packed = [&](const float fraction) { return band(fraction) + complex_product(float2(0.0F, 1.0F), band(2.0F * fraction)); };

@@ -23,11 +23,10 @@ namespace {
 
 using scheduling::around;
 using scheduling::as_role;
-using scheduling::chain_of;
 using scheduling::every;
+using scheduling::fields_of;
 using scheduling::greatest_finite;
 using scheduling::halved;
-using scheduling::includes;
 using scheduling::inside_whole;
 using scheduling::least_normal;
 using scheduling::Plan;
@@ -80,9 +79,9 @@ struct Scene {
 };
 
 struct Side {
-    std::vector<Resource> reaches = std::vector<Resource>(imaging_defocus_level_limit);
-    std::vector<Resource> light = std::vector<Resource>(imaging_defocus_level_limit);
-    std::vector<Resource> share = std::vector<Resource>(imaging_defocus_level_limit);
+    std::array<Resource, imaging_defocus_level_limit> reaches{};
+    std::array<Resource, imaging_defocus_level_limit> light{};
+    std::array<Resource, imaging_defocus_level_limit> share{};
     Resource shapes{};
 };
 
@@ -92,19 +91,15 @@ struct Side {
 
 auto focused(const imaging_defocus_shot& shot, const Plan& plan) -> Focused {
     const auto& defocus = shot.defocus;
-    const bool stated = shot.fields != nullptr || plan.holds(imaging_defocus_role_radius) || plan.holds(imaging_defocus_role_depth);
+    const bool supplied = shot.fields != nullptr || plan.holds(imaging_defocus_role_radius);
+    const bool stated = supplied || plan.holds(imaging_defocus_role_depth);
     const bool even = !stated && !plan.holds(imaging_defocus_role_share);
-    const bool in_front = stated ? shot.fields != nullptr || plan.holds(imaging_defocus_role_radius) || defocus.strength.x > 0.0F : defocus.radius < 0.0F;
+    const bool in_front = supplied || (stated ? defocus.strength.x > 0.0F : defocus.radius < 0.0F);
     return {.stated = stated, .even = even, .in_front = in_front, .behind = !even || !in_front};
 }
 
-auto far_roles(float side) -> std::array<std::uint32_t, 2> {
-    return side < 0.0F ? std::array<std::uint32_t, 2>{imaging_defocus_role_front, imaging_defocus_role_front_radius}
-                       : std::array<std::uint32_t, 2>{imaging_defocus_role_back, imaging_defocus_role_back_radius};
-}
-
 auto names_far(std::uint64_t roles) -> bool {
-    return std::ranges::any_of(std::views::concat(far_roles(-1.0F), far_roles(1.0F)), [roles](std::uint32_t role) { return includes(roles, role); });
+    return (roles & scheduling::role_mask(imaging_defocus_role_front, imaging_defocus_role_front_radius, imaging_defocus_role_back, imaging_defocus_role_back_radius)) != 0U;
 }
 
 // --- [LEVELS]
@@ -166,55 +161,44 @@ auto reads(const imaging_defocus& defocus) -> float {
 
 // --- [SIDES]
 
-auto reduced(Plan& plan, const Scene& scene, float side) -> std::vector<Blurred> {
-    const Reach beside{.across = scene.stretch(), .down = scene.stretch()};
-    const auto [light, radius] = far_roles(side);
-    return std::ranges::fold_left(std::views::indices(scene.levels), std::vector{scene.finest}, [&](std::vector<Blurred> levels, std::uint32_t finer) {
-        const auto image = scene.image(finer + 1U);
+auto gathered(Plan& plan, const Scene& scene, float side, const Blurred& level, std::uint32_t index) -> Side {
+    const auto records = records_at(scene, index, side);
+    const auto coarser = [&] {
+        const auto next = index + 1U;
+        const auto image = scene.image(next);
         auto blur = image;
         blur.format = scheduling_format_rg16_float;
-        const bool far = finer + 1U == scene.halvings;
-        const auto made = [&] {
+        const auto [light, radius] = side < 0.0F ? std::array{imaging_defocus_role_front, imaging_defocus_role_front_radius} : std::array{imaging_defocus_role_back, imaging_defocus_role_back_radius};
+        const auto reduced = [&] {
+            const auto output = [&](std::uint32_t role, const scheduling_resource& content) { return next == scene.halvings ? as_role(role, content) : content; };
+            const auto beside = around(scene.stretch());
             return plan.run({.function = "imaging_defocus_reduce"},
-                std::array{far ? as_role(light, image) : image, far ? as_role(radius, blur) : blur},
-                {.resources = {levels.back().light, levels.back().radius}, .records = records_at(scene, finer, side), .reach = {beside, beside}});
+                std::array{output(light, image), output(radius, blur)},
+                {.resources = {level.light, level.radius}, .records = records, .reach = {beside, beside}});
         };
-        const auto halves = finer + 1U == scene.level.standing ? std::vector{plan.supplied(light, image), plan.supplied(radius, blur)} : made();
-        levels.push_back({.image = image, .light = halves[0], .radius = halves[1]});
-        return levels;
-    });
-}
-
-auto reach_of(Plan& plan, const Scene& scene, const Blurred& level, std::uint32_t index, float side) -> Resource {
+        const auto halves = next == scene.level.standing ? std::vector{plan.supplied(light, image), plan.supplied(radius, blur)} : reduced();
+        return gathered(plan, scene, side, {.image = image, .light = halves[0], .radius = halves[1]}, next);
+    };
+    auto held = index < scene.levels ? coarser() : Side{};
     const auto tiles = [](std::uint32_t side_texels) static { return (side_texels + imaging_defocus_tile - 1U) / imaging_defocus_tile; };
     auto image = plane(scheduling_format_r16_float, tiles(level.image.extent[0]), tiles(level.image.extent[1]));
     image.step = level.image.step == stands_whole ? stands_whole : 0U;
-    const auto records = records_at(scene, index, side);
     const auto widest = plan.run({.function = "imaging_defocus_tiles", .weight = float{imaging_defocus_tile * imaging_defocus_tile}},
         image,
         {.resources = {level.light, level.radius}, .records = records, .reach = {Reach{}, Reach{}}});
-    return plan.run({.function = "imaging_defocus_reach"}, image, {.resources = {widest}, .records = records, .reach = {Reach{}}});
-}
-
-auto gathered(Plan& plan, const Scene& scene, float side) -> Side {
-    const auto levels = reduced(plan, scene, side);
-    const bool shaped = scene.defocus.highlight_detail > scene.defocus.detail;
-    return std::ranges::fold_left(std::views::indices(scene.levels + 1U) | std::views::reverse, Side{}, [&](Side held, std::uint32_t index) {
-        const auto& level = levels[index];
-        held.reaches[index] = reach_of(plan, scene, level, index, side);
-        const auto arrived = [&] {
-            const std::array own{level.light, level.radius, scene.glass, held.reaches[index], held.shapes};
-            const auto resources = std::views::concat(own, held.share) | std::ranges::to<std::vector>();
-            return plan.run({.function = "imaging_defocus_gather", .weight = reads(scene.defocus)},
-                std::array{level.image, level.image, shaped ? level.image : scheduling_resource{}},
-                {.resources = resources, .records = records_at(scene, index, side), .reach = landing(scene, index, resources.size())});
-        };
-        const auto made = index > 0U ? arrived() : std::vector{Resource::none, Resource::none, held.shapes};
+    held.reaches[index] = plan.run({.function = "imaging_defocus_reach"}, image, {.resources = {widest}, .records = records, .reach = {Reach{}}});
+    const auto arrived = [&] {
+        const std::array own{level.light, level.radius, scene.glass, held.reaches[index], held.shapes};
+        const auto shaped = scene.defocus.highlight_detail > scene.defocus.detail;
+        const auto made = plan.run({.function = "imaging_defocus_gather", .weight = reads(scene.defocus)},
+            std::array{level.image, level.image, shaped ? level.image : scheduling_resource{}},
+            {.resources = std::views::concat(own, held.share) | std::ranges::to<std::vector>(), .records = records, .reach = landing(scene, index, own.size() + held.share.size())});
         held.light[index] = made[0];
         held.share[index] = made[1];
         held.shapes = made[2];
         return held;
-    });
+    };
+    return index == 0U ? held : arrived();
 }
 
 // --- [RADIUS]
@@ -224,14 +208,14 @@ auto measured_radius(Plan& plan, const imaging_defocus_shot& shot, const imaging
     const auto depth = plan.supplied(imaging_defocus_role_depth);
     const auto radius = plan.supplied(imaging_defocus_role_radius);
     const auto share = plan.supplied(imaging_defocus_role_share, plane(scheduling_format_any, 0U, 0U));
-    const auto chain = chain_of(shot.fields);
     const auto measured = [&] {
+        const auto fields = fields_of(shot.fields);
         return plan.run({.function = "imaging_defocus_radii"},
             radius == Resource::none ? as_role(imaging_defocus_role_radius, made) : made,
             {.resources = {depth, radius, share},
-                .records = {Record{shot.defocus}, Record{chain.bytes}, Record{finest}},
-                .constants = {chain.form, chain.kinds},
-                .handles = chain.handles(plan, imaging_defocus_role_followed, 1U),
+                .records = {Record{shot.defocus}, Record{fields}, Record{finest}},
+                .constants = {fields.form(), fields.kinds()},
+                .handles = fields.handles(plan, imaging_defocus_role_followed, 1U),
                 .reach = {Reach{}, Reach{}, Reach{}}});
     };
     return radius != Resource::none && share == Resource::none ? radius : measured();
@@ -257,7 +241,7 @@ auto accepted(const imaging_defocus_shot& shot, const scheduling_request& reques
         supplies(request, imaging_defocus_role_back, "back", held && sides.behind),
         supplies(request, imaging_defocus_role_back_radius, "back_radius", held && sides.behind),
         inside_whole(shot, request),
-        within("fields", chain_of(shot.fields).pictures, 0.0, most_pictures),
+        within("fields", fields_of(shot.fields).header.pictures, 0.0, most_pictures),
         within_limits(shot, defocus.detail, defocus.highlight_detail, defocus.limit),
         within("defocus.lens.pupil", farthest(defocus), least_normal, greatest_finite))
         .and_then([&] {
@@ -284,14 +268,13 @@ auto defocused(const imaging_defocus_shot& shot, const scheduling_request& reque
         .halvings = shot.halvings,
         .levels = std::max(static_cast<std::uint32_t>(level.last), names_far(request.wanted) ? shot.halvings : 0U)
     };
-    const auto front = focus.in_front ? gathered(plan, scene, -1.0F) : Side{};
-    const auto back = focus.behind ? gathered(plan, scene, 1.0F) : Side{};
+    const auto front = focus.in_front ? gathered(plan, scene, -1.0F, scene.finest, 0U) : Side{};
+    const auto back = focus.behind ? gathered(plan, scene, 1.0F, scene.finest, 0U) : Side{};
     const std::array own{light, radius, scene.glass, plan.supplied(imaging_defocus_role_behind), plan.supplied(imaging_defocus_role_grain), front.shapes, back.shapes};
     const auto resources = std::views::concat(own, front.reaches, front.light, front.share, back.reaches, back.light, back.share) | std::ranges::to<std::vector>();
-    plan.update({.function = "imaging_defocus_resolve", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all, .weight = reads(defocus)},
-        plan.result(imaging_defocus_role_picture, plan.picture(scheduling_format_any)),
-        {.resources = resources, .records = {Record{defocus}, Record{level}}, .reach = landing(scene, 0U, resources.size())},
-        scheduling_access_written);
+    plan.output({.function = "imaging_defocus_resolve", .weight = reads(defocus)},
+        as_role(imaging_defocus_role_picture, plan.picture(scheduling_format_any)),
+        {.resources = resources, .records = {Record{defocus}, Record{level}}, .reach = landing(scene, 0U, resources.size())});
     return plan;
 }
 
@@ -318,8 +301,6 @@ auto planned(imaging_defocus_shot shot, const scheduling_request& request) -> st
 
 // --- [INTERFACE]
 
-extern "C" auto imaging_defocus_plan(const imaging_defocus_shot* shot, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*shot, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_defocus, imaging_defocus_shot, shot)
 
 }

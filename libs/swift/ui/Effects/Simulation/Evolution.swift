@@ -80,12 +80,12 @@ extension ComputeEffectSession {
         decidedBy past: (@Sendable (SimulationStep) -> Pass.Plan.Past?)? = nil, into graph: inout PassGraph, make: (Allocator) throws(RenderingError) -> State,
         step: (State, SimulationStep, inout PassGraph) throws(RenderingError) -> [Pass]
     ) throws(RenderingError) -> Evolved<State> {
-        try RenderingError.require(clock.isValid && time.isFinite, .parameters)
         let (reader, sought, seat, taken) = storage.held.withLock { held in
             let seat = SolverSeat(slot: Slot(scope: scope, owner: ObjectIdentifier(owner)), place: stage.place, reader: held.reader?.slot)
             return (held.reader, held.sought, seat, held.seats[seat])
         }
         let (shown, aim) = (reader?.time ?? time, sought.map { screen in stage.time(at: screen) })
+        try RenderingError.require(clock.reaches(time) && (aim.map(clock.reaches) ?? true), .parameters)
         let lane = taken?.lane ?? 0
         let own = sought == nil || lane == 0 ? self : instance(SolverLane(index: lane))
         let (state, run) = try own.running(owner, for: key, over: extent, keeping: parts, snapshots: clock.mostSnapshots, in: graph, make: make)
@@ -142,7 +142,7 @@ extension ComputeEffectSession {
             }
         course.begin(at: time, aiming: goal, by: clock, on: stage, toward: sought, again: again, backTo: latest)
         let way = course.way(to: time, needed: isAwaited && reader != nil, remembering: past)
-        let steps = way.map { way in course.steps(along: way, until: time, needed: sought == nil ? nil : reader?.takes) } ?? []
+        let steps = way.map { way in course.steps(along: way, until: time, needed: sought == nil ? nil : reader?.takes) }
         switch (way?.begins, way?.slot) {
         case (true?, _): course.leave()
         case (_, let slot?):
@@ -150,7 +150,7 @@ extension ComputeEffectSession {
             course.restore(slot)
         case (_, nil): ()
         }
-        _ = try steps.map { next throws(RenderingError) in
+        _ = try steps?.map { next throws(RenderingError) in
             try take(next, along: way)
             _ = try course.slot(for: next).map { slot throws(RenderingError) in
                 try Self.copy(run.memory, to: run.kept[slot], into: &graph)
@@ -158,7 +158,7 @@ extension ComputeEffectSession {
             }
         }
         let isWaiting: Bool = sought != nil && !course.isExact(at: time) && !course.isAhead(of: time, by: clock)
-        switch (steps.isEmpty, isWaiting, course.reached) {
+        switch (steps?.isEmpty ?? true, isWaiting, course.reached) {
         case (true, true, _): _ = try passes(of: clock.step(reaching: time), takes: false)
         case (true, false, let state?) where retakes && isStill: try take(state.step)
         case _: ()
@@ -261,7 +261,7 @@ extension [(field: Field, share: Float)] { fileprivate var mixed: Field { dropFi
 extension EffectFrame {
     var inClip: Self { context.overlap == nil ? self : with { frame in (frame.context.time, frame.context.overlap) = (context.looped(context.time), nil) } }
 
-    fileprivate func parts(of effect: Any, reading textures: EffectTextures) -> [(textures: EffectTextures, frame: Self, share: Float)] {
+    fileprivate func parts(of effect: Any, reading textures: EffectTextures) throws(RenderingError) -> [(textures: EffectTextures, frame: Self, share: Float)] {
         let clock = (effect as? any Simulated).flatMap { simulated in simulated.drivers.contains(.clock) ? simulated.clock : nil }
         switch (clock, context.loop) {
         case (let clock?, let seconds?) where context.overlap == nil && seconds > 0:
@@ -270,10 +270,15 @@ extension EffectFrame {
             let left = seconds * (turn + 1) - context.time
             let isOver = left <= overlap + 1e-9
             let rising = Float(max(0, 1 - left / max(overlap, .leastNormalMagnitude))).eased
-            return (isOver ? [turn, turn + 1] : [turn]).map { part in
+            return try (isOver ? [turn, turn + 1] : [turn]).map { part throws(RenderingError) in
+                let index =
+                    switch Int(exactly: part) {
+                    case let number?: number
+                    case nil: throw RenderingError.unmet(.parameters)
+                    }
                 let shift = seconds * part - overlap
                 return (
-                    textures.with { held in held.session = textures.session.staged { stage in (stage.shift, stage.turn) = (shift, Int(part)) } },
+                    textures.with { held in held.session = textures.session.staged { stage in (stage.shift, stage.turn) = (shift, index) } },
                     with { frame in (frame.context.time, frame.context.overlap) = (context.time - shift, overlap) }, part == turn ? 1 : rising
                 )
             }
@@ -291,7 +296,7 @@ extension FieldSource {
 
 extension PassGraph {
     mutating func looped(_ effect: some ComputeEffect, _ textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) {
-        let parts = frame.parts(of: effect, reading: textures)
+        let parts = try frame.parts(of: effect, reading: textures)
         switch parts.count {
         case 1: try draw(effect, parts[0].textures, in: parts[0].frame)
         default:

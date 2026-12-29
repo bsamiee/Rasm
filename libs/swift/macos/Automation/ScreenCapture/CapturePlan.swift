@@ -6,10 +6,8 @@ internal import CoreGraphics
 internal import Desktop
 internal import Encoding
 internal import Imaging
-@unsafe @preconcurrency internal import Metal
 internal import OrderedCollections
 internal import Processes
-internal import Rendering
 @unsafe @preconcurrency internal import ScreenCaptureKit
 internal import WindowServer
 
@@ -21,8 +19,7 @@ struct CapturePlan: Sendable {
         case regions([(filter: SCContentFilter, frame: CGRect)], fallbackDisplays: [SCDisplay] = [])
     }
 
-    static let imagingQueue: ImagingQueue? = MTLCreateSystemDefaultDevice().flatMap { device in Result { () throws(RenderingError) in try ImagingQueue(device: device) }[case: \.success] }
-    static let imageContext = imagingQueue?.ciContext ?? CIContext(options: [.cacheIntermediates: false])
+    static let imageContext = CaptureService.sharedQueue[case: \.success]?.ciContext ?? CIContext(options: [.cacheIntermediates: false])
 
     let content: Content
     let frame: CGRect
@@ -43,9 +40,9 @@ struct CapturePlan: Sendable {
 
     func capture(longestSide: Capture.LongestSide?) async throws(AutomationError) -> (image: CGImage, frame: CGRect, backingStore: Bool) {
         let options = CaptureOptions(longestSide: longestSide?.rawValue)
-        let native = CaptureService(connection: connection, imagingQueue: Self.imagingQueue, method: .screenCaptureKit, includesChildWindows: false)
+        let native = CaptureService(connection: connection, method: .screenCaptureKit, includesChildWindows: false)
         func stored(_ number: CGWindowID) async throws(WindowServerError) -> (image: CGImage, frame: CGRect, backingStore: Bool) {
-            let service = CaptureService(connection: connection, imagingQueue: Self.imagingQueue, method: .backingStore, includesChildWindows: false)
+            let service = CaptureService(connection: connection, method: .backingStore, includesChildWindows: false)
             let captured = try await service.captureWindow(number, region: frame, options: options, ownerPID: ownerPID)
             return (captured.image, captured.bounds, true)
         }

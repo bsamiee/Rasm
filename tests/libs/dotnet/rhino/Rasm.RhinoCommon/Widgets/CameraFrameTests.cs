@@ -19,13 +19,13 @@ public sealed class CameraFrameTests {
 
     [Fact]
     public Task ARetainedFrameKeepsItsTextureAfterItsSourceReleases()
-        => RhinoHost.RunAsync(RhinoHost.Native((
-            from renderer in MetalRenderer.Default
+        => RhinoHost.RunAsync(RhinoHost.Native(
+            from renderer in use(MetalRenderer.Default)
             from size in IO.lift(static () => PixelExtent.Validated(23, 13))
             let shape = new TextureShape(size, MTLPixelFormat.RGBA8Unorm, MTLTextureUsage.ShaderRead)
             from colors in use(SKColorSpace.CreateSrgb)
-            from texture in IO.lift(() => renderer.Textures.Leased(shape))
-            let frame = new CameraFrame(texture.Texture, texture) { ColorSpace = Some(colors) }
+            from texture in use(IO.lift(() => renderer.Textures.Leased(shape)))
+            from frame in use(() => new CameraFrame(texture.Texture, texture) { ColorSpace = Some(colors) })
             let allocation = texture.Texture.Handle
             from copy in use(() => frame.Retain().IfNone(static () => throw new InvalidOperationException("The retained camera frame was unavailable.")))
             from released in IO.lift(frame.Dispose)
@@ -38,6 +38,6 @@ public sealed class CameraFrameTests {
                 copy.Dispose();
                 Assert.True(texture.Retain().IsNone);
             })
-            select unit).Bracket()));
+            select unit));
 }
 #endif

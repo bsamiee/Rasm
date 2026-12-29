@@ -115,6 +115,12 @@ auto drawn(const scheduling_request& request, const Kernel& kernel, std::initial
     return plan;
 }
 
+auto accepted(const auto& settings) -> std::expected<void, scheduling_refusal> { return every(flat("camera.camera.lens", settings.camera), within_limits(settings)); }
+
+auto drawn(const auto& settings, const scheduling_request& request, const Kernel& kernel, std::initializer_list<Picture> pictures = {}) -> std::expected<Plan, scheduling_refusal> {
+    return accepted(settings).transform([&] { return drawn(request, kernel, pictures, {Record{settings}}); });
+}
+
 // --- [ANALYSIS]
 
 auto planned(const viewport_measuring& measuring, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
@@ -134,9 +140,7 @@ auto planned(const viewport_measuring& measuring, const scheduling_request& requ
 }
 
 auto planned(const viewport_normal_fit& fit, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(flat("camera.camera.lens", fit.camera), within_limits(fit)).transform([&] {
-        return drawn(request, {.function = "viewport_normals_fitted", .result = viewport_normal_role_picture, .weight = 1.0F + static_cast<float>(fit.samples)}, {}, {Record{fit}});
-    });
+    return drawn(fit, request, {.function = "viewport_normals_fitted", .result = viewport_normal_role_picture, .weight = 1.0F + static_cast<float>(fit.samples)});
 }
 
 // --- [TONES]
@@ -158,22 +162,20 @@ auto planned(const viewport_toning& toning, const scheduling_request& request) -
 
 auto planned(const viewport_lighting& lighting, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr auto taps = 4.0F;
-    return every(flat("camera.camera.lens", lighting.camera), within_limits(lighting)).transform([&] {
-        return drawn(request,
-            {.function = "viewport_lit", .result = viewport_lit_role_picture, .weight = 1.0F + (2.0F * taps)},
-            {{.role = viewport_lit_role_light, .required = true, .any_size = true},
-                {.role = viewport_lit_role_light_depths, .required = true, .any_size = true},
-                {.role = viewport_lit_role_light_identities, .any_size = true, .format = scheduling_format_rg32_uint},
-                {.role = viewport_lit_role_tint},
-                {.role = viewport_lit_role_scene}},
-            {Record{lighting}});
-    });
+    return drawn(lighting,
+        request,
+        {.function = "viewport_lit", .result = viewport_lit_role_picture, .weight = 1.0F + (2.0F * taps)},
+        {{.role = viewport_lit_role_light, .required = true, .any_size = true},
+            {.role = viewport_lit_role_light_depths, .required = true, .any_size = true},
+            {.role = viewport_lit_role_light_identities, .any_size = true, .format = scheduling_format_rg32_uint},
+            {.role = viewport_lit_role_tint},
+            {.role = viewport_lit_role_scene}});
 }
 
 auto planned(const viewport_relief& relief, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr auto around = 8.0F;
     const auto rings = std::is_eq(relief.near_radius <=> relief.far_radius) || relief.far_share <= 0.0F || relief.far_share >= 1.0F ? 1.0F : 2.0F;
-    return every(flat("camera.camera.lens", relief.camera), within_limits(relief)).transform([&] {
+    return accepted(relief).transform([&] {
         auto shaded = relief;
         shaded.whole = entire(relief.whole, relief.camera);
         return drawn(request,
@@ -392,12 +394,10 @@ auto planned(const viewport_texturing& texturing, const scheduling_request& requ
 }
 
 auto planned(const viewport_board& board, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(flat("camera.camera.lens", board.camera), within_limits(board)).transform([&] {
-        return drawn(request,
-            {.function = "viewport_boarded", .result = viewport_board_role_result},
-            {{.role = viewport_board_role_picture, .required = true, .any_size = true}, {.role = viewport_board_role_scene}, {.role = viewport_board_role_nearest}},
-            {Record{board}});
-    });
+    return drawn(board,
+        request,
+        {.function = "viewport_boarded", .result = viewport_board_role_result},
+        {{.role = viewport_board_role_picture, .required = true, .any_size = true}, {.role = viewport_board_role_scene}, {.role = viewport_board_role_nearest}});
 }
 
 // --- [VISIBILITY]
@@ -420,7 +420,7 @@ auto rounds_of(shading_visibility_filter filter, const scheduling_request& reque
 }
 
 auto planned(const viewport_occlusion& occlusion, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(flat("camera.camera.lens", occlusion.camera), within_limits(occlusion)).transform([&] {
+    return accepted(occlusion).transform([&] {
         Plan plan{request, viewport_occlusion_role_picture};
         const auto surface = surface_of(plan);
         const auto plane = [&](viewport_occlusion_role role) { return as_role(role, plan.picture(scheduling_format_rgba16_float)); };
@@ -448,16 +448,14 @@ auto planned(const viewport_occlusion& occlusion, const scheduling_request& requ
 }
 
 auto planned(const viewport_shadow& shadow, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(flat("camera.camera.lens", shadow.camera), within_limits(shadow)).transform([&] {
-        return drawn(request,
-            {.function = "viewport_shadowed", .result = viewport_shadow_role_picture, .weight = static_cast<float>(shadow.samples) * static_cast<float>(shadow.contact.steps)},
-            {{.role = viewport_shadow_role_scene}},
-            {Record{shadow}});
-    });
+    return drawn(shadow,
+        request,
+        {.function = "viewport_shadowed", .result = viewport_shadow_role_picture, .weight = static_cast<float>(shadow.samples) * static_cast<float>(shadow.contact.steps)},
+        {{.role = viewport_shadow_role_scene}});
 }
 
 auto planned(const viewport_reflection& reflection, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(flat("camera.camera.lens", reflection.camera), within_limits(reflection)).transform([&] {
+    return accepted(reflection).transform([&] {
         Plan plan{request, viewport_reflection_role_picture};
         const auto surface = surface_of(plan);
         const auto meters = plan.picture(scheduling_format_r32_float);
@@ -479,49 +477,16 @@ auto planned(const viewport_reflection& reflection, const scheduling_request& re
 
 // --- [INTERFACE]
 
-extern "C" auto viewport_measure_plan(const viewport_measuring* measuring, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*measuring, *request); }, storage, size, refusal);
-}
-
-extern "C" auto viewport_normal_plan(const viewport_normal_fit* fit, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*fit, *request); }, storage, size, refusal);
-}
-
-extern "C" auto viewport_tone_plan(const viewport_toning* toning, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*toning, *request); }, storage, size, refusal);
-}
-
-extern "C" auto viewport_lit_plan(const viewport_lighting* lighting, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*lighting, *request); }, storage, size, refusal);
-}
-
-extern "C" auto viewport_texture_plan(const viewport_texturing* texturing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*texturing, *request); }, storage, size, refusal);
-}
-
-extern "C" auto viewport_board_plan(const viewport_board* board, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*board, *request); }, storage, size, refusal);
-}
-
-extern "C" auto viewport_relief_plan(const viewport_relief* relief, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*relief, *request); }, storage, size, refusal);
-}
-
-extern "C" auto viewport_mark_plan(const viewport_marking* marking, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*marking, *request); }, storage, size, refusal);
-}
-
-extern "C" auto viewport_occlusion_plan(const viewport_occlusion* occlusion, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*occlusion, *request); }, storage, size, refusal);
-}
-
-extern "C" auto viewport_shadow_plan(const viewport_shadow* shadow, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*shadow, *request); }, storage, size, refusal);
-}
-
-extern "C" auto viewport_reflection_plan(const viewport_reflection* reflection, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
-    -> std::size_t {
-    return scheduling::stated([&] { return planned(*reflection, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(viewport_measure, viewport_measuring, measuring)
+SCHEDULING_PLAN(viewport_normal, viewport_normal_fit, fit)
+SCHEDULING_PLAN(viewport_tone, viewport_toning, toning)
+SCHEDULING_PLAN(viewport_lit, viewport_lighting, lighting)
+SCHEDULING_PLAN(viewport_texture, viewport_texturing, texturing)
+SCHEDULING_PLAN(viewport_board, viewport_board, board)
+SCHEDULING_PLAN(viewport_relief, viewport_relief, relief)
+SCHEDULING_PLAN(viewport_mark, viewport_marking, marking)
+SCHEDULING_PLAN(viewport_occlusion, viewport_occlusion, occlusion)
+SCHEDULING_PLAN(viewport_shadow, viewport_shadow, shadow)
+SCHEDULING_PLAN(viewport_reflection, viewport_reflection, reflection)
 
 }

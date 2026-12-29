@@ -13,8 +13,7 @@ namespace Rasm.Metal.Tests.Pipelines;
 
 public sealed class EffectTests {
     private static Vector4[] Drawn(Vector4[] pixels, EffectContext context, params Seq<IEffect> states)
-        => [.. TestHost.Renderer.Rendered(
-            EffectSamples.Chain(states).Graph(TextureSamples.Pass(pixels, context.Extent), context, EffectFiles.Create()).Run().Root, context.Extent).Run().View.Span];
+        => [.. TestHost.Rendered(TextureSamples.Pass(pixels, context.Extent), context, EffectSamples.Chain(states)).Run().View.Span];
 
     // --- [LEVELS]
 

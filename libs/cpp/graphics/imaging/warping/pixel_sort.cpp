@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <ranges>
@@ -171,8 +170,6 @@ auto planned(const imaging_sort& sort, const scheduling_request& request) -> std
 
 }
 
-extern "C" auto imaging_sort_plan(const imaging_sort* sort, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*sort, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_sort, imaging_sort, sort)
 
 }

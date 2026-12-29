@@ -38,9 +38,10 @@ struct Front_row {
         return {row, pass.sides > 1U ? side : 0, int(pass.length), int(pcg(uint3(uint(row), pass.run, 0U)).x & (pass.length - 1U))};
     }
 
-    auto first_place(const int first_column, const int width) const -> int { return ((heading(row) > 0 ? first_column : 1 - first_column - width) + phase) & -length; }
-
-    auto column(const int place) const -> int { return heading(row) * (place - phase); }
+    auto start(const int first_column, const int width, const uint cell) const -> int {
+        const int first = heading(row) > 0 ? first_column : 1 - first_column - width;
+        return int(cell) * length - ((first + phase) & (length - 1));
+    }
 };
 
 struct Void_candidates {
@@ -69,19 +70,16 @@ struct Void_candidates {
     const imaging_quantized held = settings;
     const bool open = metal::is_null_texture(entries);
     const uint colors = open ? 0U : table_size(entries);
-    const auto known = cached_table(cached, entries, {lane, size.x * size.y}, [held](const float4 entry) { return float4(rgb_to_oklab(held.light(entry.rgb)), 0.0F); });
-    const auto seen = [&](const uint at) { return known(at).rgb; };
+    const auto known = cached_table(cached, entries, {lane, size.x * size.y}, [&](const float4 entry) { return float4(rgb_to_oklab(held.light(entry.rgb)), 0.0F); });
     const uint2 position = grid_position();
     const float4 color = input.read(position);
-    const float unit = association(color.a);
-    const float3 straight = color.rgb / unit;
-    const auto mapped = [&] {
+    const auto mapped = [&](const float3 straight) {
         const float3 offset = held.amount != 0.0F || (!open && held.mixture > 1U) ? held.dither(position) : float3(0.0F);
         const auto light = [&](const uint at) { return held.light(table_entry(entries, at).rgb); };
-        const auto painted = [&] { return table_entry(entries, palette_entry(held, straight, colors, offset, light, seen)).rgb; };
-        return float4((open ? held(straight, offset) : painted()) * unit, color.a);
+        const auto seen = [&](const uint at) { return known(at).rgb; };
+        return open ? held(straight, offset) : table_entry(entries, palette_entry(held, straight, colors, offset, light, seen)).rgb;
     };
-    output.write(color.a > 0.0F ? mapped() : color, position);
+    output.write(color.a > 0.0F ? map_unpremultiplied(color, mapped) : color, position);
 }
 
 // --- [ERROR_DIFFUSION]
@@ -104,13 +102,13 @@ struct Void_candidates {
     const imaging_quantized held = settings.rounding;
     const bool open = metal::is_null_texture(entries);
     const uint colors = open ? 0U : table_size(entries);
-    const auto known = cached_table(cached, entries, {lane, size.x * size.y}, [held](const float4 entry) { return float4(rgb_to_oklab(held.light(entry.rgb)), 0.0F); });
+    const auto known = cached_table(cached, entries, {lane, size.x * size.y}, [&](const float4 entry) { return float4(rgb_to_oklab(held.light(entry.rgb)), 0.0F); });
     const auto lit = [&](const float4 code) { return plates ? code : float4(held.light(code.rgb), 0.0F); };
     const float4 darkest = lit(float4(0.0F));
     const float4 brightest = lit(float4(1.0F));
     const auto between_levels = [&](const float4 light) {
         const float4 bounded = metal::clamp(light, darkest, brightest);
-        const float4 scaled = held.max_code * metal::saturate(plates ? bounded : float4(transfer_encoded(bounded.rgb, held.curve), 0.0F));
+        const float4 scaled = held.max_code * metal::saturate(plates ? bounded : float4(transfer_applied(bounded.rgb, &held.curve, false), 0.0F));
         const float4 below = metal::min(metal::floor(scaled), metal::max(held.max_code - 1.0F, 0.0F));
         const float4 nearer = lit(below / held.max_code);
         const float4 way = lit((below + 1.0F) / held.max_code) - nearer;
@@ -142,7 +140,10 @@ struct Void_candidates {
     const uint2 cell = grid_position();
     const Front_row row = Front_row::of(cell.y, pass, origin.y);
     const bool opens = pass.distance == 0U;
-    const int first_place = row.first_place(origin.x, int(extent.x)) + int(cell.x) * row.length;
+    const int first = row.start(origin.x, int(extent.x), cell.x);
+    const uint skipped = uint(metal::max(-first, 0));
+    const uint start = uint(metal::max(first, 0));
+    const Steps<imaging_diffusion_front_line> places(metal::min(uint(row.length) - skipped, metal::subsat(extent.x, start)));
     const uint own = spread.offset + 1U;
     const uint ahead = spread.columns - own;
     const uint later = metal::min(spread.columns * pass.rows, uint(imaging_dither_palette_limit_weights)) - spread.columns;
@@ -152,7 +153,10 @@ struct Void_candidates {
     const float whole = held.amount * weighed(own, ahead + later);
     const float across = weighed(spread.columns, metal::min(later, spread.columns * (uint(imaging_diffusion_front_rows) - pass.distance)));
     const auto inside = [&](const int2 at) { return metal::all(at >= 0) && metal::all(at < int2(extent)); };
-    const auto placed = [&](const uint place) { return int2(row.column(first_place + int(place)), row.row) - origin; };
+    const auto placed = [&](const uint place) {
+        const uint column = start + place;
+        return int2(int(Front_row::heading(row.row) > 0 ? column : extent.x - 1U - column), row.row - origin.y);
+    };
     const auto stored = [](const float4 error) { return plates ? 0.25F * error + zero_code : error; };
     const auto restored = [](const float4 kept) { return plates ? 4.0F * (kept - zero_code) : kept; };
     const auto arriving = [&](const int2 at) {
@@ -169,19 +173,13 @@ struct Void_candidates {
         });
     };
     const auto diffuse = [&] {
-        const Steps<imaging_diffusion_front_line> places(uint(row.length));
         metal::array<float4, imaging_diffusion_front_line> passed;
-        const auto mean = [&] {
-            const float count = fold(places, 0.0F, [&](const uint place, const float sum) { return sum + float(inside(placed(place))); });
-            return fold(places, float4(0.0F), [&](const uint place, const float4 sum) { return sum + passed[place]; }) / metal::max(count, 1.0F);
-        };
-        each(places, [&](const uint place) {
-            const int2 at = placed(place);
-            passed[place] = inside(at) ? arriving(at) : float4(0.0F);
-        });
+        const auto mean = [&] { return fold(places, float4(0.0F), [&](const uint place, const float4 sum) { return sum + passed[place]; }) / float(places.count); };
+        each(places, [&](const uint place) { passed[place] = arriving(placed(place)); });
         const float4 handed = opens ? mean() : float4(0.0F);
         const float4 phases = unit_draws(uint(row.row), spread.seed);
-        const auto round_pixel = [&](const uint place, const int2 at, const float4 beside) {
+        fold(places, float4(0.0F), [&](const uint place, const float4 beside) {
+            const int2 at = placed(place);
             const float4 source = plates ? area_average(input, graphics::shading::sample_position(uint2(at + origin)) * ratio, metal::max(ratio, 1.0F)) : input.read(uint2(at));
             const float coverage = plates ? 1.0F : association(source.a);
             const float4 tone = plates ? source : lit(metal::saturate(source / coverage));
@@ -200,27 +198,20 @@ struct Void_candidates {
             const float4 wanted = metal::clamp(tone + settled + (along + arrived) / coverage, 2.0F * darkest - brightest, 2.0F * brightest - darkest);
             const int2 behind = at - int2(0, row.way == 0 ? 1 : row.way);
             const float4 above = opens || metal::is_null_texture(laid) || !inside(behind) ? tone : laid.read(uint2(behind));
-            const float4 pull = spread.clustering * (0.5F * ((place == 0U ? tone : beside) + above) - tone);
+            const float4 pull = spread.clustering * (0.5F * ((place + skipped == 0U ? tone : beside) + above) - tone);
             const Rounding_step shown = rounded(wanted + width * (open ? draws : draws.xxxx) * step.way + pull);
             const bool covered = plates || source.a > 0.0F;
-            const float onward = weighed(own, metal::min(ahead, uint(row.length) - 1U - place));
+            const float onward = weighed(own, metal::min(ahead, uint(row.length) - 1U - skipped - place));
             passed[place] = covered ? safe_div(whole * coverage, onward + across) * (wanted - settled - shown.nearer) : float4(0.0F);
             const float4 finished = plates ? metal::select(shown.code, tone, tone <= 0.0F || tone >= 1.0F) : covered ? float4(shown.code.rgb * coverage, source.a) : source;
-            metal::is_null_texture(output) ? void() : output.write(finished, uint2(at));
-            metal::is_null_texture(laid) ? void() : laid.write(shown.nearer, uint2(at));
+            write_bound(output, finished, uint2(at));
+            write_bound(laid, shown.nearer, uint2(at));
             return shown.nearer;
-        };
-        fold(places, float4(0.0F), [&](const uint place, const float4 beside) {
-            const int2 at = placed(place);
-            return inside(at) ? round_pixel(place, at, beside) : beside;
         });
         const float4 halved = opens ? 0.5F * mean() : float4(0.0F);
-        each(places, [&](const uint place) {
-            const int2 at = placed(place);
-            inside(at) ? errors.write(stored(passed[place] - halved), uint2(at)) : void();
-        });
+        each(places, [&](const uint place) { errors.write(stored(passed[place] - halved), uint2(placed(place))); });
     };
-    inside(int2(0, row.row - origin.y)) ? diffuse() : void();
+    places.count > 0U && inside(int2(0, row.row - origin.y)) ? diffuse() : void();
 }
 
 // --- [RANKING]
@@ -312,13 +303,13 @@ struct Void_candidates {
 // --- [QUANTILES]
 
 [[kernel]] void imaging_noise_mask_values(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> ranks [[texture(1)]], constant imaging_noise_mask_pass& pass [[buffer(0)]]) {
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> ranks [[texture(1)]], constant imaging_noise_mask_domain& domain [[buffer(0)]]) {
     const uint2 texel = grid_position();
     const uint2 stored = texture_extent(ranks);
     const float4 level = (-ranks.read(texel) - 0.5F) / float(stored.x * stored.y);
     const Sample_point first{level.xy};
     const auto quantile = [&] {
-        switch (pass.mask.domain) {
+        switch (domain) {
         case imaging_noise_mask_domain_uniform:
             return level;
         case imaging_noise_mask_domain_triangular:

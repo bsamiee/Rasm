@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <ranges>
@@ -176,13 +175,8 @@ auto planned(const imaging_page_photograph& stated, const scheduling_request& re
 
 // --- [INTERFACE]
 
-extern "C" auto imaging_scan_plan(const imaging_scanned_picture* scanned, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*scanned, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_scan, imaging_scanned_picture, scanned)
 
-extern "C" auto imaging_page_photograph_plan(const imaging_page_photograph* photograph, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
-    -> std::size_t {
-    return scheduling::stated([&] { return planned(*photograph, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_page_photograph, imaging_page_photograph, photograph)
 
 }

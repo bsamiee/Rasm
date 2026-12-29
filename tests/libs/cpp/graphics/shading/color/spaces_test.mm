@@ -63,7 +63,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Perceptual mixing blends Oklab ligh
     const auto inputs = amounts
                         | std::views::transform([&](float amount) { return shading_mix_input{.from = std::bit_cast<packed_float4>(from), .to = std::bit_cast<packed_float4>(to), .amount = amount}; })
                         | std::ranges::to<std::vector>();
-    const auto mixes = probe<std::array<float, 4>>("perceptual_probe", inputs.size(), inputs);
+    const auto mixes = probe<std::array<float, 4>>("perceptual_probe", inputs);
     CHECK(mixes.front() == from);
     CHECK(mixes.back() == to);
     const auto start = oklab(from);

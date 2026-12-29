@@ -17,6 +17,8 @@
 
 enum { imaging_light_longest_side = 128, imaging_light_facing_side = 16 };
 
+CONSTANT float imaging_light_slope_side = 96.0F;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(light) imaging_lighting {

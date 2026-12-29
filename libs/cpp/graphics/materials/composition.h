@@ -52,9 +52,6 @@ typedef struct ROLE(join, 1.0F) SUBJECT(pattern) material_mixture {
     float relief PARAMETER(parameter_unit_per_meter, 0.0F, 100000.0F, "Share the higher surface gains per meter it stands above the other") USUAL(0.0F, 1000.0F);
     uint32_t reserved;
     material_contribution_rows gives MEANING("What the second surface gives, so a smudge can change the gloss alone and an emboss the relief alone. Without any it gives all it holds");
-#ifdef __METAL_VERSION__
-    auto sets_overburden() const -> bool { return material_join_mode == material_join_whole; }
-#endif
     JOIN
 } material_mixture;
 
@@ -90,9 +87,6 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(light) material_texture {
     float coat_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the varnish");
     float occlusion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sky a picture of shade leaves, before the relief takes its own");
     STAGE
-#ifdef __METAL_VERSION__
-    auto supplies_slope() const -> bool { return metal::any(float3(normal) != 0.0F); }
-#endif
 } material_texture;
 
 typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_displacement {
@@ -111,54 +105,32 @@ static_assert(sizeof(material_contribution) == 12U && sizeof(material_adjustment
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/surfaces/properties.h"
 
-struct Sample_meeting {
-    const Field_sample& first;
-    const Field_sample& second;
-    const Field_sample& share;
-
-    auto before(const uint index) const -> const Field_sample& { return index == 1U ? first : index == 2U ? second : share; }
-
-    auto linked() const -> bool { return false; }
-
-    [[gnu::noinline]] auto combined(const Surface_location& site, const field_operation operation) const -> Field_sample {
-        const field_combination met{
-            .operation = operation, .first = 1U, .second = 2U, .mask = 3U, .first_lane = field_lane_each, .second_lane = field_lane_each, .mask_lane = field_lane_each, .share = 1.0F
-        };
-        return met(Field_site(site), *this);
-    }
-};
-
-struct Surface_rows {
-    metal::array<float4, sizeof(shading_surface_properties) / sizeof(float4)> held;
-};
-
 struct Departure {
     float rate MEANING("Step of a texel over that of the surfaces formed wide");
     bool relief MEANING("A height, which has no least and no most");
 
-    auto operator()(const float own, const float level, const float second) const -> float {
-        const float bounded = metal::clamp(own + second - level, metal::min(metal::min3(own, level, second), 0.0F), metal::max(metal::max3(own, level, second), 1.0F));
-        return present(second - level) ? relief ? own + second - level : bounded : second;
-    }
-
-    auto operator()(const float2 own, const float2 level, const float2 second) const -> float2 { return float2((*this)(own.x, level.x, second.x), (*this)(own.y, level.y, second.y)); }
-
-    auto operator()(const float3 own, const float3 level, const float3 second) const -> float3 {
-        return float3((*this)(float2(own.xy), float2(level.xy), float2(second.xy)), (*this)(own.z, level.z, second.z));
+    template <typename T>
+    auto operator()(const T own, const T level, const T second) const {
+        if constexpr (metal::is_same_v<T, Differential> || metal::is_same_v<T, Filtered>) {
+            return (*this)(own.field(), level.field(), second.field());
+        } else {
+            const T shifted = own + second - level;
+            const T bounded = metal::clamp(shifted, metal::min(metal::min3(own, level, second), T(0.0F)), metal::max(metal::max3(own, level, second), T(1.0F)));
+            return metal::select(second, relief ? shifted : bounded, metal::isfinite(second - level));
+        }
     }
 
     [[gnu::noinline]] auto operator()(const Dual<2>& own, const Dual<2> level, const Dual<2> second) const -> Dual<2> {
         const Dual<2> step = (second.without_unresolved_variance() - level.without_unresolved_variance()).pulled_back(metal::float2x2(rate));
         return present(step.value) ? with<&Dual<2>::value>(own + step, (*this)(own.value, level.value, second.value)) : second;
     }
-
-    template <typename T>
-    auto operator()(const T own, const T level, const T second) const -> Dual<2> {
-        return (*this)(own.field(), level.field(), second.field());
-    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto sets_overburden(const material_mixture&) -> bool { return material_join_mode == material_join_whole; }
+
+static inline auto supplies_slope(const material_texture& texture) -> bool { return metal::any(float3(texture.normal) != 0.0F); }
 
 // --- [CONTRIBUTIONS]
 
@@ -188,15 +160,10 @@ static inline auto spread_of(const float4 first, const float4 second, const floa
     return ((1.0F - share) * (1.0F - share) + occupied) * first + (share * share + occupied) * second + occupied * step * step;
 }
 
-#define AROUND_POINTER(name, ...) , &Surface_surroundings::name
-#define HELD_BROAD(name, number, lanes, start, weight, type, member, ...) named == material_property_##name ? void(second.member = type(departed(held.member, held_level.member, second_level.member))):
-#define AROUND_BROAD(name, number, lanes, start, weight, type, ...) \
-    named == material_property_##name ? void(second.surroundings.name = type(departed(held.surroundings.name, held_level.surroundings.name, second_level.surroundings.name))):
-
 inline auto material_contribution::lanes() const -> bool4 {
     const uint first = uint(property) % 4U;
     const uint4 lane(0U, 1U, 2U, 3U);
-    return lane >= first && lane < first + material_property_lanes(uint(property));
+    return lane - first < material_property_lanes(uint(property));
 }
 
 [[gnu::always_inline]] inline auto material_contribution::broaden(
@@ -206,27 +173,33 @@ inline auto material_contribution::lanes() const -> bool4 {
     const Surface_location site = held_level.site;
     const Departure departed{safe_div(held.site.footprint(), site.footprint(), 1.0F), relief || named == uint(material_property_coat_height)};
     const auto faced = [&]() __attribute__((always_inline)) {
-        const uint row = named / 4U;
-        const float4 own = reinterpret_cast<const thread Surface_rows*>(&held.surface)->held[row];
-        const float4 level = reinterpret_cast<const device Surface_rows*>(&held_level.surface)->held[row];
-        const float4 other = reinterpret_cast<const device Surface_rows*>(&second_level.surface)->held[row];
+        const uint row = material_row(property);
+        const float4 own = reinterpret_cast<const thread float4*>(&held.surface)[row];
+        const float4 level = reinterpret_cast<const device float4*>(&held_level.surface)[row];
+        const float4 other = reinterpret_cast<const device float4*>(&second_level.surface)[row];
         const float4 toned = metal::min(own * safe_div(other, level), metal::max(other, 1.0F));
-        const float4 shifted(departed(float2(own.xy), float2(level.xy), float2(other.xy)), departed(float2(own.zw), float2(level.zw), float2(other.zw)));
-        auto& target = reinterpret_cast<thread Surface_rows*>(&second.surface)->held[row];
-        target = metal::select(target, material_property_lanes(named) > 2U ? metal::select(other, toned, level > 0.0F) : shifted, lanes());
+        auto& target = reinterpret_cast<thread float4*>(&second.surface)[row];
+        target = metal::select(target, material_property_lanes(named) > 2U ? metal::select(other, toned, level > 0.0F) : departed(own, level, other), lanes());
         second.conductor = named == uint(material_property_conductor) ? Band_spectrum() : second.conductor;
     };
     const auto stated = [&]() __attribute__((always_inline)) -> void {
         second.recess = relief ? held.recess : second.recess;
         second.recess_extent = relief ? held.recess_extent : second.recess_extent;
-        MATERIAL_PROPERTIES(HELD_BROAD, AROUND_BROAD, NOTHING) void();
+        switch (named) {
+#define HELD_BROAD(name, number, lanes, start, weight, type, member, ...) \
+    case material_property_##name: \
+        return void(second.member = type(departed(held.member, held_level.member, second_level.member)));
+#define AROUND_BROAD(name, number, lanes, start, weight, type, ...) HELD_BROAD(name, number, lanes, start, weight, type, surroundings.name, __VA_ARGS__)
+            MATERIAL_PROPERTIES(HELD_BROAD, AROUND_BROAD, NOTHING)
+#undef AROUND_BROAD
+#undef HELD_BROAD
+        }
     };
     named < uint(material_property_height) ? faced() : stated();
 }
 
 struct Property_change {
     material_contribution rule;
-    const Surface_location& site;
     const Dual<2>& share;
     const thread Field_sample* supplied = nullptr;
     uint name = 0U;
@@ -240,30 +213,19 @@ struct Property_change {
         return supplied ? restored(*supplied, other) : other;
     }
 
-    template <material_property Key, typename T>
-    auto placed(const T other, const Dual<2>& lift) const -> T {
-        if constexpr (Key == material_property_coat_height) {
-            return other + (counted() ? Dual<2>() : lift);
-        } else {
-            return other;
-        }
+    [[gnu::noinline]] auto combined(const Field_sample& a, const Field_sample& b, const Field_sample& mask) const -> Field_sample {
+        return field_combination{.operation = rule.operation, .share = 1.0F}.combined(a, b, mask, false);
     }
 
     template <typename T>
     [[gnu::noinline]] auto met(const T own, const T other) const -> T {
-        const auto combined = [&] { return Sample_meeting{sample_of(own), sample_of(other), Field_sample(share)}.combined(site, rule.operation); };
-        return replaces() ? mixed_by(own, other, share) : restored(combined(), own);
+        return replaces() ? mixed_by(own, other, share) : restored(combined(sample_of(own), sample_of(other), Field_sample(share)), own);
     }
 
     [[gnu::noinline]] auto facing(const float4 own, const float4 other) const -> float4 {
         const uint first = uint(rule.property) % 4U;
-        const auto shifted = [&] {
-            const float4 lanes = supplied->value;
-            return float4(lanes[(4U - first) % 4U], lanes[(5U - first) % 4U], lanes[(6U - first) % 4U], lanes[(7U - first) % 4U]);
-        };
-        const float4 next = supplied ? shifted() : other;
-        const auto combined = [&] { return Sample_meeting{Field_sample(own), Field_sample(next), Field_sample(float4(1.0F))}.combined(site, rule.operation).value; };
-        const float4 result = replaces() ? next : combined();
+        const float4 next = supplied ? lanes_of<4, float>([&](const int lane) { return supplied->value[(uint(lane) - first) % 4U]; }) : other;
+        const float4 result = replaces() ? next : combined(Field_sample(own), Field_sample(next), Field_sample(float4(1.0F))).value;
         const bool diffuse = rule.property == material_property_base || rule.property == material_property_subsurface;
         return metal::select(own, diffuse ? metal::saturate(result) : result, rule.lanes());
     }
@@ -283,18 +245,9 @@ struct Property_change {
 
     [[gnu::noinline]] auto runoff(const metal::array<Differential, 2>& own, const metal::array<Differential, 2>& other) const {
         return collected<2>([&](const uint way) {
-            const Differential incoming = supplied ? Differential(supplied->lane(way == 0U ? field_lane_x : field_lane_y)) : other[way];
+            const Differential incoming = supplied ? Differential(supplied->lane(field_lane(way))) : other[way];
             return met(own[way], incoming);
         });
-    }
-
-    [[gnu::noinline]] auto glints(const graphics::shading::Flakes& own, const graphics::shading::Flakes& other) const -> graphics::shading::Flakes {
-        const auto changed = [&](const material_property lane, const float a, const float b) { return rule.property == lane ? met(a, given(b)) : a; };
-        return {
-            float2(changed(material_property_glint_density, own.density.x, other.density.x), changed(material_property_coarse_glint_density, own.density.y, other.density.y)),
-            float2(changed(material_property_glint_roughness, own.roughness.x, other.roughness.x), changed(material_property_coarse_glint_roughness, own.roughness.y, other.roughness.y)),
-            changed(material_property_coarse_glint_share, own.coarse, other.coarse)
-        };
     }
 
     [[gnu::always_inline]] auto apply(thread Surface_state& result, const Surface_state& second, const Dual<2>& lift) const -> void {
@@ -307,10 +260,11 @@ struct Property_change {
             };
             result.conductor = named == material_property_conductor ? alloy() : result.conductor;
             result.color_ior = replaces() && named == material_property_base ? result.color_ior_beside(second.color_ior, given(second.pores).value, share.value) : result.color_ior;
-            const uint row = named / 4U;
-            Surface_rows rows = *reinterpret_cast<const thread Surface_rows*>(&result.surface);
-            rows.held[row] = facing(rows.held[row], reinterpret_cast<const thread Surface_rows*>(&second.surface)->held[row]);
-            result.surface = phase_mixed(result.surface, *reinterpret_cast<const thread shading_surface_properties*>(&rows), share.value);
+            const uint row = material_row(rule.property);
+            auto surface = result.surface;
+            auto& target = reinterpret_cast<thread float4*>(&surface)[row];
+            target = facing(target, reinterpret_cast<const thread float4*>(&second.surface)[row]);
+            result.surface = phase_mixed(result.surface, surface, share.value);
         };
         const auto relieved = [&]() __attribute__((always_inline)) {
             const Dual<2> raised = given(second.height) + (counted() ? Dual<2>() : lift);
@@ -324,51 +278,37 @@ struct Property_change {
         const auto stated = [&]() __attribute__((always_inline)) {
             const auto area = [&](const auto a, const auto b) { return met(a, given(b)); };
             const auto front = [&](const auto a, const auto b) { return share.value > 0.5F ? given(b) : a; };
-            const auto own = front;
-            const auto solid = area;
-            const auto open = area;
-            const auto porous = area;
-            const auto fired = area;
-            const auto deeper = area;
-            const auto gathered = area;
+            const auto lifted = [&](const Dual<2> a, const Dual<2> b) { return area(a, b + (counted() ? Dual<2>() : lift)); };
             const auto identity = [&](const uint a, const uint b) { return share.value > 0.5F ? supplied ? name : b : a; };
             const Dual<2> loose = result.surroundings.loose;
-            const auto& b = second.surroundings;
             auto& around = result.surroundings;
-            around.sky = sky(around.sky, b.sky);
-            const bool4 changed = uint4(material_property_oxide, material_property_deposit, material_property_wear, material_property_heat) == named;
+            around.sky = sky(around.sky, second.surroundings.sky);
+            const bool4 changed = Surface_state::spread_lanes(named);
             const auto spreading = [&] {
                 const float4 step = (supplied ? float4(supplied->value.x) : second.spreading()) - result.spreading();
                 return spread_of(result.spread, supplied ? float4(0.0F) : second.spread, step, share.value * float4(changed), share.variance * float4(changed));
             };
             result.spread = replaces() && metal::any(changed) ? spreading() : result.spread;
-#define HELD_CHANGE(key, number, lanes, start, weight, type, member, ...) \
-    case material_property_##key: \
-        return void(result.member = weight(result.member, placed<material_property_##key>(second.member, lift)));
-#define AROUND_CHANGE(key, number, lanes, start, weight, ...) \
-    case material_property_##key: \
-        return void(around.key = weight(around.key, b.key));
             const auto change = [&]() __attribute__((always_inline)) -> void {
                 switch (named) {
-                    MATERIAL_PROPERTIES(HELD_CHANGE, AROUND_CHANGE, NOTHING)
-                case material_property_convexity:
-                    return void(around.shapes = curvature(around.shapes, b.shapes));
-                case material_property_runoff:
-                    return void(around.runoff = runoff(around.runoff, b.runoff));
-                case material_property_visibility:
-                    return void(around.visibility = area(around.visibility, b.visibility));
-                case material_property_region:
-                    return void(around.region = identity(around.region, b.region));
-                case material_property_element:
-                    return void(result.element = identity(result.element, second.element));
-                case material_property_part:
-                    return void(result.part = identity(result.part, second.part));
-                case material_property_constituent:
-                    return void(result.constituent = identity(result.constituent, second.constituent));
-                case material_property_lot:
-                    return void(result.lot = identity(result.lot, second.lot));
+#define PROPERTY_CHANGE(key, member, weight) \
+    case material_property_##key: \
+        return void(result.member = weight(result.member, second.member));
+#define HELD_CHANGE(key, number, lanes, start, weight, type, member, ...) PROPERTY_CHANGE(key, member, weight)
+#define AROUND_CHANGE(key, number, lanes, start, weight, ...) PROPERTY_CHANGE(key, surroundings.key, weight)
+#define NAMED_CHANGE(key, ...) PROPERTY_CHANGE(key, key, identity)
+#define GLINT_CHANGE(key, number, lanes, start, weight, source, ...) PROPERTY_CHANGE(key, source, weight)
+                    MATERIAL_CHANNELS(HELD_CHANGE, AROUND_CHANGE, NOTHING, NAMED_CHANGE, GLINT_CHANGE, STATED_WEIGHT)
+                    PROPERTY_CHANGE(convexity, surroundings.shapes, curvature)
+                    PROPERTY_CHANGE(runoff, surroundings.runoff, runoff)
+                    PROPERTY_CHANGE(visibility, surroundings.visibility, area)
+                    PROPERTY_CHANGE(region, surroundings.region, identity)
+#undef GLINT_CHANGE
+#undef NAMED_CHANGE
+#undef AROUND_CHANGE
+#undef HELD_CHANGE
+#undef PROPERTY_CHANGE
                 }
-                result.flakes = glints(result.flakes, second.flakes);
             };
             change();
             result.cells = named == material_property_pores ? met(result.cells, supplied ? Filtered() : second.cells) : result.cells;
@@ -383,34 +323,33 @@ struct Property_change {
     -> Surface_state {
     each(Steps<field_rows_limit>(gives.count), [&](const uint index) {
         const material_contribution own = gives.first[index];
-        Property_change{own, held.site, share}.apply(held, second, lift);
+        Property_change{own, share}.apply(held, second, lift);
     });
     return held;
 }
 
-template <typename Join, typename = decltype(Join::gives)>
-[[gnu::always_inline]] static inline auto broadened(
-    const Join& join, const Surface_state& held, Surface_state second, const device Surface_state& held_level, const device Surface_state& second_level, const int) -> Surface_state {
-    each(Steps<field_rows_limit>(material_join_mode == material_join_detailed ? join.gives.count : 0U), [&](const uint index) {
-        const material_contribution own = join.gives.first[index];
+[[gnu::always_inline]] static inline auto broaden(
+    const material_contribution_rows gives, const Surface_state& held, thread Surface_state& second, const device Surface_state& held_level, const device Surface_state& second_level) -> void {
+    each(Steps<field_rows_limit>(material_join_mode == material_join_detailed ? gives.count : 0U), [&](const uint index) {
+        const material_contribution own = gives.first[index];
         own.detail > 0.0F ? own.broaden(held, second, held_level, second_level) : void();
     });
-    return second;
 }
 
 MEANING("One property stated without a second surface, an identity by its name") [[gnu::always_inline]] static inline auto adjusted(
     const Surface_state& held, const material_property property, const field_operation operation, const Field_sample value, const uint name, const Dual<2> share) -> Surface_state {
     Surface_state result = held;
-    Property_change{{property, operation, 0.0F}, held.site, share, &value, name}.apply(result, held, Dual<2>());
+    Property_change{{property, operation, 0.0F}, share, &value, name}.apply(result, held, Dual<2>());
     return result;
 }
 
 [[gnu::always_inline]] inline auto material_adjustment::operator()(const Surface_state held) const -> Surface_state {
-    return adjusted(held, property, operation, Field_sample(float4(value)), uint(value.x), Dual<2>(share, float2(0.0F), metal::float2x2(0.0F), share * (1.0F - share)));
+    return adjusted(held, property, operation, Field_sample(float4(value)), uint(value.x), binary_coverage(share));
 }
 
 // --- [JOINS]
 
+#define AROUND_POINTER(name, ...) , &Surface_surroundings::name
 #define AROUND_MIXED(name, number, lanes, start, weight, ...) , weight(a.name, b.name)
 #define HELD_MIXED(name, number, lanes, start, weight, type, member, ...) together.member = weight(first.member, second.member);
 
@@ -455,7 +394,7 @@ struct Surface_blend {
             const float2 openings(first.opened().value, second.opened().value);
             const auto open = held_by(openings.x, openings.y);
             const auto porous = held_by(first.pores.value, second.pores.value);
-            const auto own = [&](const auto x, const auto y) { return front(x, y); };
+            const auto coating = [&](const Dual<2> x, const Dual<2> y) { return mix(x, y, share, carried); };
             const auto fired = [&](const float x, const float y) { return heated.mean(x, y); };
             const auto deeper = [&](const float2 x, const float2 y) { return (1.0F - share.value) * x.x < share.value * y.x ? y : x * float(share.value < 1.0F); };
             const auto borne = [](const Surface_state& held) { return held.body_hardness > 0.0F ? held.body_hardness : held.hardness.value; };
@@ -481,7 +420,6 @@ struct Surface_blend {
             together.flakes = first.flakes.mixed(second.flakes, share.value);
             MATERIAL_PROPERTIES(HELD_MIXED, NOTHING, NOTHING)
             together.rind = seen.rind.counted(together.taken.field() - seen.taken.field());
-            together.coat = mix(first.coat, second.coat, share, carried);
             together.soaked = first.soaked_beside(second.surface, second.soaked, second.water(), share.value, together);
             return together;
         });
@@ -493,7 +431,7 @@ struct Surface_blend {
 }
 
 [[gnu::always_inline]] static inline auto covered(const Surface_state& first, const Surface_state& second, const Dual<2> area, const float carried = 0.0F) -> Surface_state {
-    return blended(first, second, with<&Dual<2>::variance>(area, area.value * (1.0F - area.value)), carried);
+    return blended(first, second, binary_coverage(area), carried);
 }
 
 [[gnu::always_inline]] inline auto material_mixture::operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state {
@@ -528,20 +466,17 @@ struct Surface_blend {
         };
         const auto bonded = [&]() __attribute__((always_inline)) {
             const bool loose = second.surroundings.loose.value > 0.0F;
-            second.surroundings.loose = loose ? second.surroundings.loose : held.surroundings.loose;
-            second.surroundings.matter = loose ? second.surroundings.matter : held.surroundings.matter;
+            const auto& upper = loose ? second : held;
+            second.surroundings.loose = upper.surroundings.loose;
+            second.surroundings.matter = upper.surroundings.matter;
             second.bed = !loose && held.ice.value != 0.0F ? held.bed : second.bed;
-            second.ice = loose ? second.ice : held.ice;
-            second.overburden = loose ? second.overburden : held.overburden;
-            second.lying = loose ? second.lying : held.lying;
+            second.ice = upper.ice;
+            second.overburden = upper.overburden;
+            second.lying = upper.lying;
             const Dual<2> covering = area * (1.0F - held.surroundings.pierced(second.coat + thickness - held.coat * leveling, blend)) * opacity;
             const Dual<2> lift = held.coat * carried + thickness - held.surroundings.worn;
-            const auto whole = [&]() __attribute__((always_inline)) {
-                second.height = second.height + lift;
-                second.coat = second.coat + lift;
-                return covered(held, second, covering, carried);
-            };
-            return material_join_mode == material_join_whole ? whole() : contributed(gives, held, second, with<&Dual<2>::variance>(covering, covering.value * (1.0F - covering.value)), lift);
+            const auto shared = binary_coverage(covering);
+            return material_join_mode == material_join_whole ? blended(held, second.raised(lift), shared, carried) : contributed(gives, held, second, shared, lift);
         };
         return clearance > 0.0F ? suspended() : bonded();
     });
@@ -574,7 +509,7 @@ struct Surface_blend {
         };
         return held.with<&Surface_state::local_visibility>(held.local_visibility * metal::mix(1.0F, occlusion, color.a))
             .replaced(surface, color.a, held.constituent, held.pores)
-            .raised((supplies_slope() ? leaning() : Dual<2>(height)) * color.a);
+            .raised((supplies_slope(*this) ? leaning() : Dual<2>(height)) * color.a);
     });
 }
 

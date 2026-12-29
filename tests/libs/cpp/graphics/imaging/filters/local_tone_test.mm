@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "graphics/imaging/filters/local_tone.h"
+#include "metal/buffer.hxx"
 #include "metal/operation.hxx"
 
 namespace imaging {
@@ -43,22 +44,20 @@ auto toned(const test::metal::Operation_stage& stage, id<MTLTexture> scene, floa
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Local tone without a change returns every pixel exactly", "[gpu][filters]") {
-    @autoreleasepool {
-        const test::metal::Operation_stage stage{side, side};
+    test::metal::with_stage(side, side, [](const test::metal::Operation_stage& stage) static {
         const auto scene = stage.plane([](std::uint32_t x, std::uint32_t) static {
             const float light = gray * (x < side / 2U ? 0.125F : 8.0F);
             return std::array{light, light, 0.5F * gray, 0.5F};
         });
-        CHECK(toned(stage, scene, 2.0F, packed_float2{0.0F, 0.0F}) == test::metal::Operation_stage::texels(scene));
-    }
+        CHECK(toned(stage, scene, 2.0F, packed_float2{0.0F, 0.0F}) == test::metal::texels(scene));
+    });
 }
 
 TEST_CASE("Shadows and highlights take half of their lift at its reach, evenly up to the edge between them", "[gpu][filters]") {
     const auto reach = GENERATE(2.75F, 3.0F, 3.4F);
     const auto lift = GENERATE(0.0F, -2.0F);
     CAPTURE(reach, lift);
-    @autoreleasepool {
-        const test::metal::Operation_stage stage{side, side};
+    test::metal::with_stage(side, side, [&](const test::metal::Operation_stage& stage) {
         const auto stops = [reach](std::uint32_t x) { return x < side / 2U ? -reach : reach; };
         const auto scene = stage.plane([&](std::uint32_t x, std::uint32_t) {
             const float light = gray * std::exp2(stops(x));
@@ -70,7 +69,7 @@ TEST_CASE("Shadows and highlights take half of their lift at its reach, evenly u
             const float gained = std::log2(actual[side / 2U * side + x][1] / gray) - stops(x);
             CHECK_THAT(double{gained}, Catch::Matchers::WithinAbs(x < side / 2U ? 1.0 : 0.5 * double{lift}, 0.02));
         });
-    }
+    });
 }
 
 }

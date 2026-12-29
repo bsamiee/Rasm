@@ -172,19 +172,22 @@ struct Moving_picture {
         return {found.offset * metal::min(tiles.reach / metal::max(farthest, FLT_MIN), 1.0F), found.confidence, found.recession};
     }
 
-    auto choice(const float2 at, const uint index) const -> float2 {
+    template <typename State, typename Step>
+    [[gnu::always_inline]] auto alternatives(const float2 at, const State start, const Step step) const -> State {
         const auto stored = [&] {
-            const uint2 cells = texture_extent(choices) / uint2(1U, uint(imaging_motion_choice_limit) / 2U);
+            constexpr uint pairs = uint(imaging_motion_choice_limit) / 2U;
+            const uint2 cells = texture_extent(choices) / uint2(1U, pairs);
             const uint2 cell = metal::min((uint2(metal::max(at, 0.0F)) + tiles.before()) / tiles.tile, cells - 1U);
-            const float4 pair = choices.read(cell + uint2(0U, cells.y * (index / 2U)));
-            return (index & 1U) != 0U ? pair.zw : pair.xy;
+            return fold(Steps<pairs>(), start, [&](const uint index, const State held) {
+                const float4 pair = choices.read(cell + uint2(0U, cells.y * index));
+                return step(step(held, pair.xy), pair.zw);
+            });
         };
-        return metal::is_null_texture(choices) ? float2(NAN) : stored();
+        return metal::is_null_texture(choices) ? start : stored();
     }
 
     auto longest(const float2 at, const float2 own) const -> float {
-        const float speed =
-            fold(Steps<uint(imaging_motion_choice_limit)>(), metal::length(own), [&](const uint index, const float held) { return metal::precise::fmax(held, metal::length(choice(at, index))); });
+        const float speed = alternatives(at, metal::length(own), [](const float held, const float2 other) { return metal::precise::fmax(held, metal::length(other)); });
         return speed * (tiles.span.y - tiles.span.x);
     }
 
@@ -206,8 +209,7 @@ struct Moving_picture {
 
     auto seen(const float2 at, const float2 own, const float when) const -> Moved_light {
         constexpr float apart = 0.5F;
-        return fold(Steps<uint(imaging_motion_choice_limit)>(), landed(at, own, when), [&](const uint index, const Moved_light held) {
-            const float2 other = choice(at, index);
+        return alternatives(at, landed(at, own, when), [&](const Moved_light held, const float2 other) {
             return metal::distance(other, own) * metal::abs(when) > apart ? held.over(landed(at, other, when), discontinuity) : held;
         });
     }

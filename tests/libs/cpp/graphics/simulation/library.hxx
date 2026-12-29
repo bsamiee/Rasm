@@ -7,14 +7,12 @@
 
 #include <algorithm>
 #include <array>
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <ranges>
-#include <span>
-#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "graphics/simulation/fluids/flow.h"
@@ -25,6 +23,17 @@
 #include "metal/operation.hxx"
 
 namespace test::simulation {
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+inline constexpr auto frame_step = 1.0 / 60.0;
+inline constexpr simulation_fluid_parameters weighty{.gravity = {.x = 0.0F, .y = -9.81F, .z = 0.0F}, .buoyancy = 1.0F, .sharpness = 1.0F};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto summed(auto&& values) -> double { return std::ranges::fold_left(std::forward<decltype(values)>(values), 0.0, std::plus{}); }
+
+constexpr auto ball(packed_float3 center, float radius) -> simulation_shape { return {.radius = radius, .center = center, .extent = {.x = radius, .y = radius, .z = radius}}; }
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -38,62 +47,38 @@ struct Library {
         const scheduling_shaders shaders{.path = SIMULATION_SHADERS, .bytes = nullptr, .size = 0U};
         NS_VALID_UNTIL_END_OF_SCOPE NSString* const script = metal::pipeline_script(NSProcessInfo.processInfo.environment[@"METAL_PIPELINE_SCRIPTS"]);
         const scheduling_opening opening{.script = script.fileSystemRepresentation};
-        const auto [status, error] = metal::answered(simulation_library_open, [gpu.device() newMTL4CommandQueue], &shaders, 1UZ, &opening, std::out_ptr(held));
+        const auto [status, error] = metal::answered(simulation_library_open, gpu.queue(), &shaders, 1UZ, &opening, std::out_ptr(held));
         INFO(([NSString stringWithFormat:@"%@", error].UTF8String));
         REQUIRE(status == scheduling_status_done);
     }
 
-    template <std::regular_invocable<NSUInteger, NSUInteger> Texel>
-    auto filled(NSUInteger width, NSUInteger height, Texel texel, metal::Texture_layout layout = {}) const -> id<MTLTexture> {
-        constexpr auto format = std::same_as<std::invoke_result_t<Texel&, NSUInteger, NSUInteger>, float> ? MTLPixelFormatR32Float : MTLPixelFormatRGBA32Float;
-        const auto texels = std::views::indices(width * height) | std::views::transform([&](NSUInteger at) { return std::invoke(texel, at % width, at / width); }) | std::ranges::to<std::vector>();
-        return metal::checked(gpu.texture(MTLSizeMake(width, height, 1U), format, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, std::as_bytes(std::span{texels}), layout));
+    template <typename Scalar, std::size_t Channels>
+    static auto decoded(id<MTLBuffer> buffer, std::size_t count) -> std::vector<std::array<float, 4>> {
+        return metal::buffer_span<const std::array<Scalar, Channels>>(buffer).first(count) | std::views::transform([](const auto& texel) static -> std::array<float, 4> {
+            std::array<float, 4> lanes{};
+            std::ranges::transform(texel, lanes.begin(), [](Scalar value) static { return static_cast<float>(value); });
+            return lanes;
+        }) | std::ranges::to<std::vector>();
     }
 
     auto read(id<MTLTexture> source, NSUInteger slice = 0U) const -> std::vector<std::array<float, 4>> {
         struct Layout {
             MTLPixelFormat format;
-            std::size_t lanes;
-            bool whole;
+            decltype(&decoded<float, 4>) decode;
         };
 
         constexpr std::array layouts{
-            Layout{.format = MTLPixelFormatR16Uint, .lanes = 1UZ, .whole = false},
-            Layout{.format = MTLPixelFormatR16Float, .lanes = 1UZ, .whole = false},
-            Layout{.format = MTLPixelFormatRG16Float, .lanes = 2UZ, .whole = false},
-            Layout{.format = MTLPixelFormatRGBA16Float, .lanes = 4UZ, .whole = false},
-            Layout{.format = MTLPixelFormatRG32Float, .lanes = 2UZ, .whole = true},
-            Layout{.format = MTLPixelFormatRGBA32Float, .lanes = 4UZ, .whole = true}
+            Layout{.format = MTLPixelFormatR16Uint, .decode = decoded<std::uint16_t, 1>},
+            Layout{.format = MTLPixelFormatR16Float, .decode = decoded<_Float16, 1>},
+            Layout{.format = MTLPixelFormatRG16Float, .decode = decoded<_Float16, 2>},
+            Layout{.format = MTLPixelFormatRGBA16Float, .decode = decoded<_Float16, 4>},
+            Layout{.format = MTLPixelFormatRG32Float, .decode = decoded<float, 2>},
+            Layout{.format = MTLPixelFormatRGBA32Float, .decode = decoded<float, 4>}
         };
         const auto layout = std::ranges::find(layouts, source.pixelFormat, &Layout::format);
         REQUIRE(layout != layouts.end());
-        const auto lanes = layout->lanes;
-        const MTLSize size{.width = source.width, .height = source.height, .depth = source.depth};
-        const auto row = size.width * lanes * (layout->whole ? sizeof(float) : sizeof(_Float16));
-        NS_VALID_UNTIL_END_OF_SCOPE const id<MTLBuffer> buffer = metal::checked(gpu.buffer(row * size.height * size.depth));
-        const id<MTLCommandBuffer> commands = [[gpu.device() newCommandQueue] commandBuffer];
-        const id<MTLBlitCommandEncoder> encoder = [commands blitCommandEncoder];
-        [encoder copyFromTexture:source
-                         sourceSlice:slice
-                         sourceLevel:0U
-                        sourceOrigin:MTLOriginMake(0U, 0U, 0U)
-                          sourceSize:size
-                            toBuffer:buffer
-                   destinationOffset:0U
-              destinationBytesPerRow:row
-            destinationBytesPerImage:row * size.height];
-        [encoder endEncoding];
-        [commands commit];
-        [commands waitUntilCompleted];
-        REQUIRE(commands.error == nil);
-        const auto singles = metal::buffer_span<const float>(buffer);
-        const auto halves = metal::buffer_span<const _Float16>(buffer);
-        const auto counts = metal::buffer_span<const std::uint16_t>(buffer);
-        const auto small = [&](std::size_t at) { return layout->format == MTLPixelFormatR16Uint ? static_cast<float>(counts[at]) : static_cast<float>(halves[at]); };
-        return std::views::indices(size.width * size.height * size.depth) | std::views::transform([&](std::size_t cell) {
-            const auto lane = [&](std::size_t at) { return at >= lanes ? 0.0F : layout->whole ? singles[cell * lanes + at] : small(cell * lanes + at); };
-            return std::array{lane(0U), lane(1U), lane(2U), lane(3U)};
-        }) | std::ranges::to<std::vector>();
+        NS_VALID_UNTIL_END_OF_SCOPE const id<MTLBuffer> buffer = metal::checked(gpu.download(source, slice));
+        return layout->decode(buffer, source.width * source.height * source.depth);
     }
 };
 
@@ -101,9 +86,16 @@ struct World {
     std::reference_wrapper<const Library> library;
     std::unique_ptr<simulation_world, std::constant_wrapper<simulation_world_destroy>> held;
 
-    World(const Library& owner, const simulation_clock& clock)
+    explicit World(const Library& owner, const simulation_clock& clock = {.frame = frame_step})
         : library{owner} {
         metal::done(simulation_world_create, owner.held.get(), &clock, std::out_ptr(held));
+    }
+
+    template <typename Made, auto Destroy>
+    auto create(auto open, auto&&... stated) const -> std::unique_ptr<Made, std::constant_wrapper<Destroy>> {
+        std::unique_ptr<Made, std::constant_wrapper<Destroy>> made;
+        metal::done(open, held.get(), std::forward<decltype(stated)>(stated)..., std::out_ptr(made));
+        return made;
     }
 
     auto reach(double time) const -> void { metal::done(simulation_world_advance, held.get(), time, scheduling_pace_shared, nullptr, nullptr); }
@@ -113,24 +105,24 @@ struct World {
             metal::present(simulation_world_frame_read(held.get()), metal::Compute_failure::readback, "simulation frame"))};
     }
 
-    static auto volume(auto read, const auto& solver, const simulation_frame& shown, auto quantity) -> field_picture {
-        field_picture field{};
-        metal::done(read, solver.get(), &shown, quantity, &field);
-        return field;
+    template <typename Output = field_picture>
+    static auto read_at(auto read, const auto& solver, const simulation_frame& shown, auto&&... stated) -> Output {
+        Output out{};
+        metal::done(read, solver.get(), &shown, std::forward<decltype(stated)>(stated)..., &out);
+        return out;
     }
 
-    auto stored(auto read, const auto& solver, auto quantity) const -> std::vector<std::array<float, 4>> {
+    auto stored(double time, auto read, const auto& solver, auto quantity) const -> std::vector<std::array<float, 4>> {
+        reach(time);
         const auto shown = frame();
-        return library.get().read((__bridge id<MTLTexture>)volume(read, solver, *shown, quantity).picture.texture);
+        return library.get().read((__bridge id<MTLTexture>)read_at(read, solver, *shown, quantity).picture.texture);
     }
 };
 
 // --- [FLUIDS]
 
-inline constexpr simulation_fluid_parameters weighty{.gravity = {.x = 0.0F, .y = -9.81F, .z = 0.0F}, .buoyancy = 1.0F, .sharpness = 1.0F};
-
 struct Setting {
-    simulation_clock clock{.frame = 1.0 / 60.0, .history = 0U};
+    simulation_clock clock{.frame = frame_step, .history = 0U};
     simulation_domain domain{};
     simulation_resolution resolution{.cell = 0.02F, .refinement = 1U, .courant = 2.0F, .steps = 32U, .cycles = 6U, .solver = simulation_solver_automatic};
     simulation_fluid_scene scene{.fluid = {.sharpness = 1.0F}, .air = {.temperature = 293.0F, .density = 1.2F, .oxygen = 0.232F, .expansion = 0.0F}};
@@ -162,33 +154,31 @@ struct Fluid {
     std::unique_ptr<simulation_fluid, std::constant_wrapper<simulation_fluid_destroy>> held;
 
     Fluid(const Library& library, const Setting& setting)
-        : world{library, setting.clock} {
-        const auto scene = setting.stated();
-        metal::done(simulation_fluid_create, world.held.get(), &setting.domain, &setting.resolution, &scene, std::out_ptr(held));
-    }
+        : world{library, setting.clock}, held{[&] {
+              const auto scene = setting.stated();
+              return world.create<simulation_fluid, simulation_fluid_destroy>(simulation_fluid_create, &setting.domain, &setting.resolution, &scene);
+          }()} {}
 
     auto edit(const Setting& setting) const -> void {
         const auto scene = setting.stated();
         metal::done(simulation_fluid_edit, held.get(), &scene);
     }
 
-    auto stored(simulation_quantity quantity) const -> std::vector<std::array<float, 4>> { return world.stored(simulation_fluid_field_read, held, quantity); }
-
-    auto at(double time, simulation_quantity quantity) const -> std::vector<std::array<float, 4>> {
-        world.reach(time);
-        return stored(quantity);
-    }
+    auto at(double time, simulation_quantity quantity) const -> std::vector<std::array<float, 4>> { return world.stored(time, simulation_fluid_field_read, held, quantity); }
 
     auto values(simulation_quantity quantity) const -> std::vector<float> {
         const auto shown = world.frame();
-        const auto field = World::volume(simulation_fluid_field_read, held, *shown, quantity);
+        const auto field = World::read_at(simulation_fluid_field_read, held, *shown, quantity);
         return world.library.get().read((__bridge id<MTLTexture>)field.picture.texture)
                | std::views::transform([&](const auto& lanes) { return field.offset + field.scale * lanes[field.first]; })
                | std::ranges::to<std::vector>();
     }
-};
 
-constexpr auto ball(packed_float3 center, float radius) -> simulation_shape { return {.radius = radius, .center = center, .extent = {.x = radius, .y = radius, .z = radius}}; }
+    auto values(double time, simulation_quantity quantity) const -> std::vector<float> {
+        world.reach(time);
+        return values(quantity);
+    }
+};
 
 inline auto given(const simulation_shape& shape, simulation_matter matter, float rate, std::array<float, 2> active, simulation_supply supply = simulation_supply_toward) -> simulation_fluid_source {
     const auto paced = [rate](float value) { return value > 0.0F ? rate : 0.0F; };

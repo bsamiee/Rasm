@@ -50,6 +50,7 @@ struct Address {
 
 struct Picture_slot {
     std::string place{};
+    std::string path{};
     std::uint32_t page{};
     std::string layer{};
     Address at{};
@@ -76,7 +77,6 @@ struct Record_bytes {
 
     std::vector<std::byte> record{};
     std::deque<std::vector<std::byte>> lists{};
-    std::deque<std::string> texts{};
     std::vector<List_link> links{};
     std::vector<Picture_slot> pictures{};
     std::vector<field_control> controls{};
@@ -128,11 +128,9 @@ struct Graph {
 struct Record;
 
 struct Preset {
-    Preset(std::string called, std::string evidence, std::vector<Node> record, std::vector<Node> fields)
-        : name{std::move(called)}, source{std::move(evidence)}, graph{std::move(record), std::move(fields), 0U} {}
+    Preset(Node record, std::vector<Node> fields)
+        : graph{std::vector<Node>(std::from_range, std::views::single(std::move(record)) | std::views::as_rvalue), std::move(fields), 0U} {}
 
-    std::string name;
-    std::string source;
     Graph graph;
     mutable std::once_flag decoded{};
     mutable std::shared_ptr<const Record> basis{};
@@ -151,7 +149,7 @@ struct Definition {
     std::uint32_t lanes;
     material_role role;
     float width;
-    const glz::generic* _Nullable stated;
+    glz::generic stated{};
     std::deque<std::string> texts{};
     std::deque<std::vector<material_case>> cases{};
     std::vector<material_parameter> parameters{};
@@ -184,10 +182,9 @@ struct Catalog {
     std::map<std::string, std::array<double, 3U>, std::less<>> colors{};
     std::map<std::string, std::array<double, 3U>, std::less<>> spreads{};
     std::set<std::string, std::less<>> lists{};
-    std::deque<glz::generic> documents{};
     std::deque<std::string> texts{};
     std::deque<std::vector<const char*>> synonyms{};
-    std::map<std::string_view, const Definition*> index{};
+    std::map<std::string_view, std::size_t> index{};
     std::optional<std::string> channel_rows{};
     mutable std::mutex guard{};
     mutable std::set<std::string, std::less<>> places{};
@@ -318,7 +315,9 @@ auto parts_of(const Definition& definition, const Record_bytes& record, const Ad
 
 auto alike(const Node& one, const Node& other) -> bool;
 
-auto holds(const Definition& definition, const std::function<bool(const material_parameter&)>& wanted) -> bool;
+auto holds(const Definition& definition, const auto& wanted) -> bool {
+    return std::ranges::any_of(definition.parameters, wanted) || std::ranges::any_of(definition.parts, [&](const Definition* _Nullable part) { return part != nullptr && holds(*part, wanted); });
+}
 
 // --- [LIBRARIES]
 

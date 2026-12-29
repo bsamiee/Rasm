@@ -20,13 +20,13 @@ public struct RecordLayout: Equatable, Sendable {
     }
 
     package struct Field: Equatable, Sendable {
-        package let name: String
-        package let offset: Int
-        package let length: Int
+        let name: String
+        let offset: Int
+        let length: Int
         let scalar: Scalar
         let isSigned: Bool
         let limits: ClosedRange<Double>
-        package let parameter: RecordParameter?
+        let parameter: RecordParameter?
         let row: RecordLayout?
 
         init(name: String, offset: Int, length: Int, scalar: Scalar, isSigned: Bool = false, parameter: RecordParameter? = nil, row: RecordLayout? = nil) {
@@ -41,8 +41,8 @@ public struct RecordLayout: Equatable, Sendable {
                 }
         }
 
-        package var place: Range<Int> { offset..<(offset + length) }
-        package var isNumber: Bool { scalar == .real || scalar == .integer && length <= 4 }
+        var place: Range<Int> { offset..<(offset + length) }
+        var isNumber: Bool { scalar == .real || scalar == .integer && length <= 4 }
 
         var number: parameter_scalar {
             switch (scalar, length) {
@@ -69,14 +69,22 @@ public struct RecordLayout: Equatable, Sendable {
             }
         }
 
-        @unsafe package func value(in record: UnsafeRawBufferPointer) -> Double {
-            let bits = unsafe record[place].reversed().reduce(UInt64.zero) { bits, byte in bits << UInt8.bitWidth | UInt64(byte) }
-            let unused = UInt64.bitWidth - UInt8.bitWidth * length
-            return switch (scalar, length) {
-            case (.real, 2): Double(Float16(bitPattern: UInt16(bits)))
-            case (.real, 4): Double(Float(bitPattern: UInt32(bits)))
-            case (.real, _): Double(bitPattern: bits)
-            case (_, _): isSigned ? Double(Int64(bitPattern: bits << unused) >> unused) : Double(bits)
+        @unsafe package static func value(_ scalar: parameter_scalar, in record: UnsafeRawBufferPointer, at offset: Int) -> Double {
+            let real = scalar == parameter_scalar_float16 || scalar == parameter_scalar_float32
+            return unsafe read(record, at: offset..<(offset + Int(parameter_scalar_size(scalar))), real: real, signed: scalar == parameter_scalar_int32)
+        }
+
+        @unsafe func value(in record: UnsafeRawBufferPointer) -> Double { unsafe Self.read(record, at: place, real: scalar == .real, signed: isSigned) }
+
+        @unsafe private static func read(_ record: UnsafeRawBufferPointer, at place: Range<Int>, real: Bool, signed: Bool) -> Double {
+            switch (real, place.count) {
+            case (true, 2): return unsafe Double(record.loadUnaligned(fromByteOffset: place.lowerBound, as: Float16.self))
+            case (true, 4): return unsafe Double(record.loadUnaligned(fromByteOffset: place.lowerBound, as: Float.self))
+            case (true, _): return unsafe record.loadUnaligned(fromByteOffset: place.lowerBound, as: Double.self)
+            case (false, _):
+                let bits = unsafe record[place].reversed().reduce(UInt64.zero) { bits, byte in bits << UInt8.bitWidth | UInt64(byte) }
+                let unused = UInt64.bitWidth - UInt8.bitWidth * place.count
+                return signed ? Double(Int64(bitPattern: bits << unused) >> unused) : Double(bits)
             }
         }
 
@@ -127,7 +135,7 @@ public struct RecordLayout: Equatable, Sendable {
 
     let stride: Int
     let isRecord: Bool
-    package let fields: [Field]
+    let fields: [Field]
     private let parts: [Range<Int>]
 
     init(_ content: Content, stride: Int) {
@@ -140,18 +148,6 @@ public struct RecordLayout: Equatable, Sendable {
             }
         case .scalars, .rows: self.init(stride: stride, isRecord: false, content.fields())
         }
-    }
-
-    package init(stride: Int, listing members: [(parameter: RecordParameter, scalar: parameter_scalar?, offset: Int, lanes: Int, count: Int, stride: Int)]) {
-        let placed = members.map { member -> (name: String, offset: Int, content: Content) in
-            let entry: Content =
-                member.scalar.map { scalar in
-                    let kind: Scalar = scalar == parameter_scalar_float32 || scalar == parameter_scalar_float16 ? .real : .integer
-                    return .scalars(kind, width: Int(parameter_scalar_size(scalar)), count: member.lanes, isSigned: scalar == parameter_scalar_int32, stating: member.parameter)
-                } ?? .scalars(.opaque, width: member.stride, stating: member.parameter)
-            return (name: member.parameter.name, offset: member.offset, content: member.count == 0 ? entry : .array(entry, count: member.count, stride: member.stride))
-        }
-        self.init(stride: stride, isRecord: true, Content.members(placed).fields())
     }
 
     private init(stride: Int, isRecord: Bool, _ entries: [(field: Field, part: Range<Int>?)]) {

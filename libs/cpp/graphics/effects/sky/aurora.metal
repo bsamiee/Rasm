@@ -261,8 +261,6 @@ auto emitted(const float energy, const float kilometers) -> float3 {
     metal::texture2d<float> current [[texture(1)]],
     metal::texture2d<float> energy [[texture(2)]],
     const device uchar* const block [[buffer(0)]]) {
-    constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
-    constexpr metal::sampler edge(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const uint2 position = grid_position();
     const Aurora aurora{*reinterpret_cast<const device effect_aurora_drawing*>(block)};
     const Path_tree way{reinterpret_cast<const device field_tree*>(block + sizeof(effect_aurora_drawing))};
@@ -277,8 +275,8 @@ auto emitted(const float energy, const float kilometers) -> float3 {
     };
     const bool follows = way.held->leaf_count > 0U;
     const float4 hung = follows ? aurora.hung(point, cell, way) : even();
-    const float share = metal::is_null_texture(current) ? float(follows) : metal::max(current.sample(bounded, uv).r, 0.0F);
-    const float deeper = metal::is_null_texture(energy) ? 1.0F : metal::max(energy.sample(edge, uv).r, 0.0F);
+    const float share = metal::is_null_texture(current) ? float(follows) : metal::max(current.sample(zero_linear, uv).r, 0.0F);
+    const float deeper = metal::max(sampled_or(energy, uv, float4(1.0F)).r, 0.0F);
     output.write(hung * float4(share, deeper, 1.0F, 1.0F), position);
 }
 
@@ -290,11 +288,10 @@ auto emitted(const float energy, const float kilometers) -> float3 {
     metal::texture2d<float, metal::access::read> depth [[texture(5)]],
     metal::texture2d<float, metal::access::read> scene [[texture(6)]],
     constant effect_aurora_drawing& drawing [[buffer(0)]]) {
-    constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const uint2 position = grid_position();
     const Aurora aurora{drawing};
     const auto below = [&](const float2 uv) { return table_sample(heights, uv).xyz; };
-    const auto seen = [&](const Ray ray) { return aurora.light(ray, [&](const float2 uv) { return footprint.sample(linear, uv); }, below); };
+    const auto seen = [&](const Ray ray) { return aurora.light(ray, [&](const float2 uv) { return footprint.sample(unit_linear, uv); }, below); };
     const float2 at = graphics::shading::sample_position(position);
     const auto all_sky = [&] {
         const float3 way = graphics::shading::octahedral_direction(at / float2(texture_extent(sphere)));

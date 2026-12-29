@@ -89,7 +89,7 @@ inline auto material_clay_crack::opened(const Surface_state& held, const float c
         const Dual<2> path = wander > 0.0F ? line + rough(held.stock, 2.0F * half_extent.y, torn, branch(seed, held.element)) * wander : line;
         return crowned(1.0F)(path / radius) * (-farthest_deviation * radius);
     };
-    return draw.x < share + cracked && radius.value > 0.0F && metal::all(metal::isfinite(half_extent)) ? split() : Dual<2>();
+    return draw.x < share + cracked && radius.value > 0.0F && present(half_extent) ? split() : Dual<2>();
 }
 
 [[gnu::always_inline]] inline auto material_forming::shaped(const Surface_state& held, const material_mix& clay, const float cracked) const -> Surface_state {
@@ -117,9 +117,8 @@ inline auto material_clay_crack::opened(const Surface_state& held, const float c
         const auto stepped = [&]() __attribute__((always_inline)) {
             constexpr float riser = 0.15F;
             const Dual<2> layers = body.depth * (1.0F / lamination) + rough(held.stock, 32.0F * lamination, 0.8F, branch(seed, 3U)) * 0.25F;
-            const float whole = metal::floor(layers.value);
-            const float seen = frequency_clamp(metal::length(layers.slope));
-            return (layers - whole - smoothstep(0.5F - riser, 0.5F + riser, layers - whole)) * (lamination * seen) * body.broken;
+            const Dual<2> part = layers - metal::floor(layers.value);
+            return (part - smoothstep(0.5F - riser, 0.5F + riser, part)) * (lamination * frequency_clamp(metal::length(layers.slope))) * body.broken;
         };
         const Dual<2> ledges = lamination > 0.0F && body.broken.value > 0.0F && held.unit.sawn == 0U ? stepped() : Dual<2>();
         const Dual<2> relief = ledges + swell(held.stock, seed);

@@ -334,37 +334,37 @@ static inline auto double_difference(const ulong bits, const float2 origin) -> f
 
 static inline auto column_value(const chart_column column, const uint row) -> float {
     const uint before_end = column.capacity - column.first;
-    const uint at = column.capacity == 0U ? column.first + row : row < before_end ? column.first + row : row - before_end;
+    const uint at = column.capacity == 0U || row < before_end ? column.first + row : row - before_end;
     const float2 origin(column.origin);
     const auto read = [&]() -> float {
-        const device uchar* const place = column.values + size_t(at) * column.stride;
+        const auto place = [&] { return column.values + size_t(at) * column.stride; };
         switch (column.scalar) {
         case chart_scalar_constant:
             return column.number;
         case chart_scalar_row:
             return difference(long(row), origin);
         case chart_scalar_float16:
-            return difference(float(*reinterpret_cast<const device half*>(place)), origin);
+            return difference(float(*reinterpret_cast<const device half*>(place())), origin);
         case chart_scalar_float32:
-            return difference(*reinterpret_cast<const device float*>(place), origin);
+            return difference(*reinterpret_cast<const device float*>(place()), origin);
         case chart_scalar_float64:
-            return double_difference(*reinterpret_cast<const device ulong*>(place), origin);
+            return double_difference(*reinterpret_cast<const device ulong*>(place()), origin);
         case chart_scalar_int8:
-            return difference(long(*reinterpret_cast<const device char*>(place)), origin);
+            return difference(long(*reinterpret_cast<const device char*>(place())), origin);
         case chart_scalar_int16:
-            return difference(long(*reinterpret_cast<const device short*>(place)), origin);
+            return difference(long(*reinterpret_cast<const device short*>(place())), origin);
         case chart_scalar_int32:
-            return difference(long(*reinterpret_cast<const device int*>(place)), origin);
+            return difference(long(*reinterpret_cast<const device int*>(place())), origin);
         case chart_scalar_int64:
-            return difference(*reinterpret_cast<const device long*>(place), origin);
+            return difference(*reinterpret_cast<const device long*>(place()), origin);
         case chart_scalar_uint8:
-            return difference(long(*place), origin);
+            return difference(long(*place()), origin);
         case chart_scalar_uint16:
-            return difference(long(*reinterpret_cast<const device ushort*>(place)), origin);
+            return difference(long(*reinterpret_cast<const device ushort*>(place())), origin);
         case chart_scalar_uint32:
-            return difference(long(*reinterpret_cast<const device uint*>(place)), origin);
+            return difference(long(*reinterpret_cast<const device uint*>(place())), origin);
         case chart_scalar_uint64:
-            return difference(*reinterpret_cast<const device ulong*>(place), origin);
+            return difference(*reinterpret_cast<const device ulong*>(place()), origin);
         }
     };
     const bool stated = column.count == 0U || row < column.count;

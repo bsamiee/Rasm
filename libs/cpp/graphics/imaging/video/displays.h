@@ -375,24 +375,24 @@ struct Opening {
     float2 home;
     float4 passed;
 
-    auto rounding() const -> float { return metal::min3(aperture.corner, aperture.half_extent[0], aperture.half_extent[1]); }
-
-    auto area() const -> float { return 4.0F * aperture.half_extent[0] * aperture.half_extent[1] - (4.0F - M_PI_F) * rounding() * rounding(); }
+    auto area() const -> float { return 4.0F * aperture.half_extent[0] * aperture.half_extent[1] - (4.0F - M_PI_F) * aperture.corner * aperture.corner; }
 
     auto reach() const -> float2 { return aperture.angle != 0.0F ? float2(metal::length(float2(aperture.half_extent))) : float2(aperture.half_extent); }
 
     auto covered(const float2 offset, const float2 width) const -> float {
         const float2 half_extent = aperture.half_extent;
+        const float corner = aperture.corner;
+        const float widest = metal::max(width.x, width.y);
         const auto boxed = [&] {
             const float2 share = crossed(offset, half_extent, width);
             return share.x * share.y * area() / (4.0F * half_extent.x * half_extent.y);
         };
         const auto edged = [&] {
             const float2 local = offset * rotation(aperture.angle);
-            return 0.5F - risen(rounded_box(half_extent, rounding())(local.x, local.y).distance / metal::max(width.x, width.y));
+            return 0.5F - risen(rounded_box(half_extent, corner)(local.x, local.y).distance / widest);
         };
-        const bool shaped = rounding() > 0.0F || aperture.angle != 0.0F;
-        const float coarse = shaped ? metal::smoothstep(0.5F, 2.0F, metal::max(width.x, width.y) / metal::min(half_extent.x, half_extent.y)) : 1.0F;
+        const bool shaped = corner > 0.0F || aperture.angle != 0.0F;
+        const float coarse = shaped ? metal::smoothstep(0.5F, 2.0F, widest / metal::min(half_extent.x, half_extent.y)) : 1.0F;
         return coarse < 1.0F ? metal::mix(edged(), boxed(), coarse) : boxed();
     }
 };
@@ -433,10 +433,11 @@ struct Mask {
             const uint row = index / counts.x % counts.y;
             const uint order = index / (counts.x * counts.y);
             const imaging_display_aperture aperture = layout->apertures[order];
+            const float corner = metal::min3(aperture.corner, aperture.half_extent[0], aperture.half_extent[1]);
             const float3 light = aperture.light;
             const float3 passed = split ? float3(lane == 0U, lane == 1U, lane == 2U) : metal::any(light > 0.0F) ? light : float3(1.0F);
             const float2 home = float2(aperture.center) + float(lane) * triad + 0.5F * float(row) * extent();
-            return step(held, Opening{aperture, order, home, float4(passed, 1.0F)});
+            return step(held, Opening{with<&imaging_display_aperture::corner>(aperture, corner), order, home, float4(passed, 1.0F)});
         });
     }
 
@@ -450,9 +451,10 @@ struct Mask {
         const auto layout = &screen->layout;
         const float pitch = screen->pitch;
         const float2 size = extent();
+        const float2 span = size * pitch;
         const auto pictured = [&] {
-            const float2 cell = size * pitch / metal::max(float2(layout->cells), 1.0F);
-            return light(tile(seen.center / (size * pitch), seen.extent / (size * pitch)), Footprint{(metal::floor(seen.center / cell) + 0.5F) * cell, metal::max(cell, seen.extent)});
+            const float2 cell = span / metal::max(float2(layout->cells), 1.0F);
+            return light(tile(seen.center / span, seen.extent / span), Footprint{(metal::floor(seen.center / cell) + 0.5F) * cell, metal::max(cell, seen.extent)});
         };
         const float2 texel = size / float2(float(layout->count), 1.0F);
         const float2 width = metal::min(seen.extent / pitch, size);
@@ -465,19 +467,20 @@ struct Mask {
             return fold(Steps<9U>(counts.x * counts.y), openings, [&](const uint corner, const float3 held) {
                 const float2 cell = first + float2(uint2(corner % counts.x, corner / counts.x));
                 const float2 center = opening.home + cell * size;
-                const float covered = opening.covered(point - center, width);
+                const float2 offset = point - center;
+                const float covered = opening.covered(offset, width);
                 const auto lit = [&] {
                     const Footprint driven = layout->indexed != 0U
                                                  ? Footprint{(cell * size + float2(float(opening.order) + 0.5F, 0.5F) * texel) * pitch, texel * pitch}
                                                  : Footprint{float2(center.x - lean * center.y, center.y) * pitch, metal::max(2.0F * pitch * float2(opening.aperture.half_extent), seen.extent)};
-                    const auto middle = [&] { return opening.covered((point - center) / core.y, width / core.y) / (core.y * core.y); };
+                    const auto middle = [&] { return opening.covered(offset / core.y, width / core.y) / (core.y * core.y); };
                     return (core.x > 0.0F ? metal::mix(covered, middle(), core.x) : covered) * light(opening.passed, driven);
                 };
                 return covered > 0.0F ? held + lit() : held;
             });
         };
-        const bool even = (layout->count == 0U && !tile.bound()) || metal::all(seen.extent >= size * pitch);
-        return even ? light(open(), Footprint{seen.center, metal::max(seen.extent, size * pitch)}) : tile.bound() ? pictured() : fold_openings(float3(0.0F), opened);
+        const bool even = (layout->count == 0U && !tile.bound()) || metal::all(seen.extent >= span);
+        return even ? light(open(), Footprint{seen.center, metal::max(seen.extent, span)}) : tile.bound() ? pictured() : fold_openings(float3(0.0F), opened);
     }
 };
 
@@ -520,17 +523,20 @@ static inline auto aimed(const float2 turns) -> metal::float3x3 {
     const float3 eye = frame[2] * view.distance + float3(center, 0.0F);
     const float3 ray = frame * float3(image, -1.0F);
     const auto traced = [&](const int axis) { return Dual<2>(ray[axis], scale * float2(frame[0][axis], frame[1][axis])); };
+    const Dual<2> rx = traced(0);
+    const Dual<2> ry = traced(1);
     const float2 bend = face.curvature;
-    const Dual<2> a = 0.5F * bend.x * traced(0) * traced(0) + 0.5F * bend.y * traced(1) * traced(1);
-    const Dual<2> b = traced(2) + eye.x * bend.x * traced(0) + eye.y * bend.y * traced(1);
+    const Dual<2> a = 0.5F * bend.x * rx * rx + 0.5F * bend.y * ry * ry;
+    const Dual<2> b = traced(2) + eye.x * bend.x * rx + eye.y * bend.y * ry;
     const float c = eye.z + 0.5F * metal::dot(eye.xy * eye.xy, bend);
     const Dual<2> root = b * b - 4.0F * c * a;
     const Dual<2> reach = 2.0F * c / (sqrt(max(root, 0.0F)) - b);
-    const auto met = [&](const int axis) { return eye[axis] + reach * traced(axis); };
+    const Dual<2> hx = eye.x + reach * rx;
+    const Dual<2> hy = eye.y + reach * ry;
     const auto unrolled = [](const Dual<2> along, const float curvature) { return along + curvature * curvature / 6.0F * along * along * along; };
-    const Dual<2> across = unrolled(met(0), bend.x);
-    const Dual<2> down = unrolled(met(1), bend.y);
-    const float3 normal = metal::normalize(float3(bend.x * met(0).value, bend.y * met(1).value, 1.0F));
+    const Dual<2> across = unrolled(hx, bend.x);
+    const Dual<2> down = unrolled(hy, bend.y);
+    const float3 normal = metal::normalize(float3(bend.x * hx.value, bend.y * hy.value, 1.0F));
     const float2 point = root.value > 0.0F ? float2(across.value, down.value) : float2(INFINITY);
     const float blur = view.aperture * metal::abs(reach.value / (view.focus > 0.0F ? view.focus : view.distance) - 1.0F);
     return {point, float2(metal::length(across.slope), metal::length(down.slope)), -metal::normalize(ray), normal, pixel.y / output.y, blur};
@@ -599,7 +605,11 @@ template <uint Most, typename State, typename Step>
 [[gnu::always_inline]] static inline auto fold_reached(const float2 reached, const float count, const State start, const Step step) -> State {
     const float2 ends = metal::clamp(float2(metal::floor(reached.x), metal::ceil(reached.y)), 0.0F, count);
     const float stride = metal::max(metal::ceil((ends.y - ends.x) / float(Most)), 1.0F);
-    const auto stepped = [&](const uint index, const State held) { return step(held, ends.x + (float(index) + 0.5F) * stride, stride); };
+    const auto stepped = [&](const uint index, const State held) {
+        const float first = ends.x + float(index) * stride;
+        const float span = metal::min(stride, ends.y - first);
+        return step(held, first + 0.5F * span, span);
+    };
     return fold(Steps<Most>(metal::ceil((ends.y - ends.x) / stride)), start, stepped);
 }
 
@@ -648,17 +658,20 @@ struct Raster {
         const float lines = float(display->beam.lines.count);
         const uint passes = imaging_raster_fields(display->beam.lines);
         const float behind = float(passes - display->beam.lines.first % passes);
-        const float pitch = swept().y / lines;
+        const float2 sweep = swept();
+        const float gain = gathered();
+        const float pitch = sweep.y / lines;
         const float limit = brightest(view);
-        const float place = seen.center.y - 0.5F * (size.y - swept().y);
+        const Afterglow persistence = afterglow(display->phosphor, screen->rate);
+        const float2 window = shutter(view, screen->rate, sight.down);
+        const float place = seen.center.y - 0.5F * (size.y - sweep.y);
         const float3 error = landing(sight.point, 1U);
         const float around = metal::max(reach(error), pitch / limit) + height;
         const float3 drawn = fold_reached<64U>((place + float2(-around, around)) / pitch, lines, float3(0.0F), [&](const float3 held, const float line, const float count) {
             const Footprint at{float2(seen.center.x / size.x, line / lines), float2(seen.extent.x / size.x, 0.0F)};
             const float phase = (metal::fmod(metal::floor(line) + behind, float(passes)) + at.center.y) / float(passes);
             const Beam landed = landed_at(at);
-            const float3 light =
-                emitted(gathered() * landed.energy, gathered() * older(at, landed), afterglow(display->phosphor, screen->rate), 0.0F, float3(phase), shutter(view, screen->rate, sight.down), limit);
+            const float3 light = emitted(gain * landed.energy, gain * older(at, landed), persistence, 0.0F, float3(phase), window, limit);
             const float3 radius = metal::max(landed.radius, light * pitch / limit);
             const float3 offset = place - error - line * pitch;
             const float3 width = metal::max(radius, FLT_EPSILON * pitch);
@@ -791,12 +804,11 @@ static inline auto projected(const imaging_display_projection projection, const 
     const float3 ray = float3(seen.point, 0.0F) - projection.distance * frame[2];
     const float3 turned = ray * frame;
     const float depth = -turned.z;
-    const float far = metal::length(ray);
     const float scale = projection.distance / metal::max(depth, FLT_EPSILON);
     const float2 point = scale * turned.xy;
     const float2 reach = 2.0F * point / float2(face.size);
     const float outside = metal::max(metal::abs(reach.x), metal::abs(reach.y));
-    const float arriving = scale * scale * far * metal::max(-ray.z / far, 0.0F) / metal::max(depth, FLT_EPSILON) * (1.0F - 0.5F * projection.falloff * metal::min(metal::length_squared(reach), 2.0F));
+    const float arriving = scale * scale * metal::max(-ray.z, 0.0F) / metal::max(depth, FLT_EPSILON) * (1.0F - 0.5F * projection.falloff * metal::min(metal::length_squared(reach), 2.0F));
     const float blur = metal::length(float2(scale * seen.blur, projection.softness * pitch));
     return Beamed{Sight{point, scale * seen.step, seen.toward, seen.normal, seen.down, blur}, depth > 0.0F && outside < 1.0F ? arriving : 0.0F};
 }

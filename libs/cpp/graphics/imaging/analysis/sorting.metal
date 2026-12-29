@@ -1,3 +1,4 @@
+#include "graphics/imaging/pixel_format.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
@@ -7,7 +8,6 @@
 
 constexpr constant uint word_bits = CHAR_BIT * sizeof(uint);
 constexpr constant uint row_levels = 12U;
-constexpr constant uint row_most_texels = 1U << 15U;
 
 static_assert(1U << row_levels == imaging_sort_row_texels);
 
@@ -89,14 +89,15 @@ static inline auto row_key(const float4 value, const int channel) -> Row_key {
     const uint row [[threadgroup_position_in_grid]]) {
     const uint width = keys.get_width();
     const uint first = row * width;
-    const auto key_at = [&](const uint x) { return row_key(keys.read(uint2(x, row)), channel); };
-    static_cast<void>(simd_scan<row_most_texels / least_lanes>(
+    static_cast<void>(simd_scan<imaging_pixel_maximum_texture_side / least_lanes>(
         width,
-        [&](const uint x) { return uint(x == 0U || key_at(x).opens); },
-        [&](const uint x, const uint through) {
-            const Row_key key = key_at(x);
-            pairs[first + x] = uint2(key.rank, first + x);
-            runs[first + x] = ((first + through - 1U) << 2U) | key.place;
+        [&](const uint x) {
+            const Row_key key = row_key(keys.read(uint2(x, row)), channel);
+            return uint3(uint(x == 0U || key.opens), key.rank, key.place);
+        },
+        [&](const uint x, const uint3 through, const uint3 own) {
+            pairs[first + x] = uint2(own.y, first + x);
+            runs[first + x] = ((first + through.x - 1U) << 2U) | own.z;
         }));
 }
 

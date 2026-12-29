@@ -41,8 +41,7 @@
     };
     const Field_site at(geographic != 0U ? globe() : Surface_location{float3(point, 0.0F), float3(pitch.x, 0.0F, 0.0F), float3(0.0F, pitch.y, 0.0F)}, row.time, 0.0F);
     const float2 extent = geographic != 0U ? float2(1.0F) : 2.0F * grid.place(float2(1.0F));
-    constexpr metal::sampler wrap(metal::filter::linear, metal::s_address::repeat, metal::t_address::clamp_to_edge);
-    const float share = metal::is_null_texture(world) ? 1.0F : world.sample(wrap, uv, metal::level(0.0F)).r;
+    const float share = metal::is_null_texture(world) ? 1.0F : world.sample(panorama_linear, uv, metal::level(0.0F)).r;
     const effect_cloud_deck stated = row.deck;
     const effect_cloud_deck found = fields_followed(chain, shared_fields(), at, Field_textures::behind(chain, extent), stated);
     output.write(float4(metal::saturate(found.coverage * share), metal::max(found.base_height, 0.0F), metal::max(found.depth, 1.0F), metal::max(found.matter.water, 0.0F)), pixel);
@@ -69,9 +68,9 @@
     metal::texture2d<float> scattered [[texture(3)]],
     metal::texture2d<float, metal::access::read> surfaces [[texture(4)]],
     const metal::array<metal::texture3d<float>, effect_cloud_most_decks> stored [[texture(5)]],
-    const metal::array<shading_texture_table, effect_cloud_most_decks> droplets [[texture(13)]],
-    const metal::array<metal::texture2d<float>, effect_cloud_most_decks> crystals [[texture(21)]],
-    shading_texture_table rainbow [[texture(29)]],
+    const metal::array<shading_texture_table, effect_cloud_most_decks> droplets [[texture(5 + effect_cloud_most_decks)]],
+    const metal::array<metal::texture2d<float>, effect_cloud_most_decks> crystals [[texture(5 + 2 * effect_cloud_most_decks)]],
+    shading_texture_table rainbow [[texture(5 + 3 * effect_cloud_most_decks)]],
     const device Cloud_row* const rows [[buffer(0)]],
     constant Cloud_march& march [[buffer(1)]],
     constant effect_sky_medium& medium [[buffer(2)]],

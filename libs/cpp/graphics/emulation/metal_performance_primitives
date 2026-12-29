@@ -38,19 +38,23 @@ template <matmul2d_descriptor Descriptor, typename Scope, typename... Options>
 class matmul2d {
     using Rows = metal::emulation::Shared_rows<Scope>;
 
+    template <typename Index, int Columns, int Height, bool Transposed>
+    using Shape = metal::extents<Index, std::size_t(Transposed ? Height : Columns), std::size_t(Transposed ? Columns : Height)>;
+
 public:
     using scope = Scope;
 
     static constexpr matmul2d_descriptor descriptor = Descriptor;
 
     template <typename Element, typename Index = int>
-    using cooperative_tensor_left_input_t = metal::cooperative_tensor<Element, metal::extents<Index, std::size_t(Descriptor.k), std::size_t(Descriptor.m)>, Rows>;
+    using cooperative_tensor_left_input_t =
+        metal::cooperative_tensor<Element, Shape<Index, Descriptor.k, Descriptor.m, Descriptor.transpose_left>, std::conditional_t<Descriptor.transpose_left, metal::emulation::Whole_rows, Rows>>;
 
     template <typename Element, typename Index = int>
-    using cooperative_tensor_right_input_t = metal::cooperative_tensor<Element, metal::extents<Index, std::size_t(Descriptor.n), std::size_t(Descriptor.k)>, metal::emulation::Whole_rows>;
+    using cooperative_tensor_right_input_t = metal::cooperative_tensor<Element, Shape<Index, Descriptor.n, Descriptor.k, Descriptor.transpose_right>, metal::emulation::Whole_rows>;
 
     template <typename Element, typename Index = int>
-    using cooperative_tensor_destination_t = metal::cooperative_tensor<Element, metal::extents<Index, std::size_t(Descriptor.n), std::size_t(Descriptor.m)>, Rows>;
+    using cooperative_tensor_destination_t = metal::cooperative_tensor<Element, Shape<Index, Descriptor.n, Descriptor.m, false>, Rows>;
 
     // --- [PRODUCT]
 
@@ -61,10 +65,13 @@ public:
         const uint stated = metal::min(extent(left, Descriptor.transpose_left ? 1U : 0U), extent(right, Descriptor.transpose_right ? 0U : 1U));
         const uint depth = Descriptor.k > 0 ? metal::min(uint(Descriptor.k), stated) : stated;
         const auto rows = Rows::of(uint(Descriptor.m));
+        const uint height = extent(left, Descriptor.transpose_left ? 0U : 1U);
+        const uint width = extent(right, Descriptor.transpose_right ? 1U : 0U);
         for (uint row = rows.first; row < metal::min(rows.first + rows.count, extent(destination, 1U)); ++row) {
             for (uint column = 0U; column < metal::min(uint(Descriptor.n), extent(destination, 0U)); ++column) {
                 Sum sum = Descriptor.matmul_mode == matmul2d_descriptor::mode::multiply_accumulate ? Sum(element(destination, column, row)) : Sum(0);
-                for (uint at = 0U; at < depth; ++at) {
+                const uint count = row < height && column < width ? depth : 0U;
+                for (uint at = 0U; at < count; ++at) {
                     sum += Sum(turned<Descriptor.transpose_left>(left, at, row)) * Sum(turned<Descriptor.transpose_right>(right, column, at));
                 }
                 element(destination, column, row) = Value(sum);
@@ -97,7 +104,7 @@ public:
     template <typename Left, typename Right, typename Element, typename Source>
         requires metal::is_cooperative_tensor_v<Source>
     auto is_compatible_as_left_input(const Source&) const -> bool {
-        return int(Source::columns) == Descriptor.k && int(Source::rows) == Descriptor.m && !Descriptor.transpose_left;
+        return int(Source::columns) == Descriptor.k && int(Source::rows) == Descriptor.m && !Descriptor.transpose_left && std::same_as<typename Source::layout, Rows>;
     }
 
     template <typename Left, typename Right, typename Element, typename Index = int>

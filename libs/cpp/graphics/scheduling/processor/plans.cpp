@@ -112,9 +112,7 @@ auto formed(const scheduling_pass& pass, std::span<const Held> held, std::uint32
         const auto grid = pass.counted > 0U ? counted() : std::to_array(pass.grid);
         const bool groups = pass.unit != scheduling_unit_threads;
         std::ranges::transform(grid, bindings.group, bindings.grid.begin(), [groups](std::uint32_t count, std::uint32_t threads) { return groups ? count * threads : count; });
-        return !bound                                               ? std::unexpected{std::format("{} names a mip level or plane outside its texture", pass.function)}
-               : emulation::dispatch(executable, bindings, workers) ? std::expected<void, std::string>{}
-                                                                    : std::unexpected{std::format("{} ends some threads of a group while the others wait at its threadgroup_barrier", pass.function)};
+        return bound ? emulation::dispatch(executable, bindings, workers) : std::unexpected{std::format("{} names a mip level or plane outside its texture", pass.function)};
     };
     const auto kernel = emulation::kernel_named(pass.function);
     return pass.draw != nullptr                              ? std::unexpected{std::format("{} draws, which needs a GPU", pass.function)}

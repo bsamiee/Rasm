@@ -224,7 +224,7 @@ struct vector_totals {
     uint32_t most MEANING("Segments of the fullest tile, vector_none where a count passes 32 bits");
     uint32_t dense MEANING("Crowded tiles whose coverage one pass finds");
     uint32_t partitioned MEANING("Crowded tiles whose winding is put together over several passes");
-    uint32_t areas MEANING("Words of coverage for each pixel of a tile, over all crowded tiles");
+    uint32_t strips MEANING("Strips of the placed shapes that fit in full");
     uint32_t deep MEANING("Tiles that take more steps or held levels than one dispatch has");
     uint32_t steps MEANING("Most steps of one pixel for one region");
     uint32_t reserved;
@@ -468,8 +468,6 @@ static inline auto snap_to_subpixel_grid(const float2 at) -> float2 {
 }
 
 static inline auto winding_filled(const int winding, const vector_fill_rule rule) -> bool { return rule == vector_fill_rule_even_odd ? (winding & 1) != 0 : winding != 0; }
-
-static inline auto area_words(const uint segments) -> uint { return segments > vector_pixel_segments ? vector_area_words : 0U; }
 
 static inline auto window_grid(constant vector_window& window) -> uint2 { return uint2(vector_steps(window.extent[0], vector_tile_side), vector_steps(window.extent[1], vector_tile_side)); }
 

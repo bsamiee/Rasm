@@ -25,7 +25,10 @@ public final class PixelBudget: Sendable {
     // --- [ADMISSION]
 
     @discardableResult public func admit(width: Int, height: Int, bytesPerPixel: Int) throws(RenderingError) -> Int {
-        try admit(CollectionOfOne((width: width, height: height, bytesPerPixel: bytesPerPixel)))
+        try RenderingError.require(width > 0 && height > 0 && bytesPerPixel > 0, .parameters)
+        let (pixels, limit) = (Int128(width) * Int128(height), bytes / bytesPerPixel)
+        try RenderingError.require(pixels <= Int128(limit), .capacity(Int(clamping: pixels), limit: limit))
+        return Int(pixels) * bytesPerPixel
     }
 
     @discardableResult func admit(_ image: CGImage, as layout: BitmapLayout? = nil) throws(RenderingError) -> Int {
@@ -34,18 +37,13 @@ public final class PixelBudget: Sendable {
     }
 
     @discardableResult func admit(_ alternatives: some Sequence<(width: Int, height: Int, bytesPerPixel: Int)>) throws(RenderingError) -> Int {
-        try alternatives.map { width, height, depth throws(RenderingError) -> Int in
-            try RenderingError.require(width > 0 && height > 0 && depth > 0, .parameters)
-            let (pixels, limit) = (Int128(width) * Int128(height), bytes / depth)
-            try RenderingError.require(pixels <= Int128(limit), .capacity(Int(clamping: pixels), limit: limit))
-            return Int(pixels) * depth
-        }.max() ?? 0
+        try alternatives.map { size throws(RenderingError) in try admit(width: size.width, height: size.height, bytesPerPixel: size.bytesPerPixel) }.max() ?? 0
     }
 
     // --- [SHARING]
 
     public func holding<Value>(_ share: Int, _ work: () async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
-        try RenderingError.require(share <= bytes, .capacity(share, limit: bytes))
+        try RenderingError.require(share >= 0 && share <= bytes, .capacity(share, limit: bytes))
         let turn = Deferred<Void, Never>()
         advance { queue in queue.append((share, turn)) }
         defer { advance { queue in queue.removeAll { entry in entry.turn === turn } } }

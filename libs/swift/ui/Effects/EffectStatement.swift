@@ -151,7 +151,7 @@ extension JSONValue {
         let following = try Following(self, by: parts)
         let probe = EffectFrame(size: CGSize(width: 1_024, height: 1_024))
         func driven(_ effect: some DrawnEffect) -> (any Effect)? {
-            let layout = effect.draws(in: probe).firstNonNil { draw in draw.layout(of: record) } ?? (effect as? any WarpStep)?.maps(in: probe).firstNonNil { map in map.layout(of: record) }
+            let layout = effect.draws(in: probe).first { $0.authored.name == record }?.authored.layout ?? (effect as? any WarpStep)?.maps(in: probe).firstNonNil { map in map.layout(of: record) }
             return layout.flatMap { layout in layout.member(at: place, following: following).map { member in DrivenEffect(base: effect, member: member, of: record, in: layout) } }
         }
         switch (effect as? any DrawnEffect).flatMap({ effect in driven(effect) }) {

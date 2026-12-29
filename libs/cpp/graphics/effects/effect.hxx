@@ -123,12 +123,14 @@ inline auto draw(scheduling::Plan& plan, std::uint32_t picture, Effect_look look
     auto handles = tables_of(plan, look.tables);
     handles.append_range(std::views::indices(header.pictures) | std::views::transform([&](std::uint32_t slot) { return image(slot, table(plan, look.followed + slot)); }));
     handles.append_range(std::views::repeat(image(header.pictures, look.own), own));
-    scheduling::Reads reads{.resources = {look.beneath, look.levels}, .handles = std::move(handles), .reach = {look.reach, look.reach}};
+    scheduling::Reads reads{
+        .resources = {look.beneath, look.levels}, .constants = std::vector<scheduling_constant>(std::size_t{varies}, fields.kinds()), .handles = std::move(handles), .reach = {look.reach, look.reach}
+    };
     reads.records.reserve(images_place + 1UZ);
     reads.records.emplace_back(look.placement, parts, std::vector<std::byte>(start - length), chain);
     reads.records.push_back(std::move(look.record));
-    reads.records.emplace_back(look.colors);
-    reads.records.emplace_back().bytes.resize(count * sizeof(shading_texture_table));
+    reads.records.push_back(look.colors.empty() ? scheduling::Record{simd_half4{}} : scheduling::Record{look.colors});
+    reads.records.emplace_back().bytes.resize(std::max(count, 1U) * sizeof(shading_texture_table));
     plan.output({.function = varies ? look.kernels.varied : look.kernels.even, .weight = look.weight}, scheduling::as_role(picture, plan.picture(scheduling_format_any)), reads);
 }
 

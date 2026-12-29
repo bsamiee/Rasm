@@ -128,34 +128,32 @@ static_assert(sizeof(imaging_blur_work) == 44U + sizeof(imaging_lens_pupil) && s
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 MEANING("Lines that give an even blur one after the other, 0 for a shape no two lines make") static inline uint32_t imaging_blur_lines(const imaging_blur blur) {
-    const float wide = __builtin_fabsf(blur.radius.x);
-    const float narrow = __builtin_fabsf(blur.radius.y);
-    const uint32_t crossed = wide > 0.0F && narrow > 0.0F ? 2U : 1U;
-    return blur.opening != imaging_blur_opening_even || (crossed > 1U && blur.softness > 0.6F) ? 0U : crossed;
+    const uint32_t lines = __builtin_fabsf(blur.radius.x) > 0.0F && __builtin_fabsf(blur.radius.y) > 0.0F ? 2U : 1U;
+    return blur.opening != imaging_blur_opening_even || (lines == 2U && blur.softness > 0.6F) ? 0U : lines;
 }
 
 MEANING("One of those lines, the longer first, so that a share that changes from place to place shows along the shorter alone") static inline imaging_path_blur imaging_blur_line(
     const imaging_blur blur, const uint32_t index) {
-    const uint32_t upright = __builtin_fabsf(blur.radius.y) > __builtin_fabsf(blur.radius.x) ? 1U : 0U;
-    const uint32_t across = index != 0U ? 1U - upright : upright;
+    const uint32_t upright = __builtin_fabsf(blur.radius.y) > __builtin_fabsf(blur.radius.x) ? 0U : 1U;
     const float cosine = __builtin_cosf(blur.angle);
     const float sine = __builtin_sinf(blur.angle);
-    const float reach = across != 0U ? blur.radius.y : blur.radius.x;
+    const packed_float2 horizontal = {blur.radius.x * cosine, blur.radius.x * sine};
+    const packed_float2 vertical = {-blur.radius.y * sine, blur.radius.y * cosine};
     const imaging_path_blur line = {
-        .travel = {reach * (across != 0U ? -sine : cosine), reach * (across != 0U ? cosine : sine)},
-        .center = {0.5F, 0.5F},
-        .zoom = 0.0F,
-        .spin = 0.0F,
-        .order = 1.0F,
-        .roundness = 1.0F,
-        .shutter = {.seconds = 0.0F, .opening = 0.0F, .closing = 0.0F, .phase = 0.0F, .readout = {0.0F, 0.0F}},
-        .reach = 0.0F,
-        .softness = blur.softness,
-        .dispersion = 0.0F,
-        .steadiness = blur.steadiness,
-        .edge = blur.edge
+        .travel = index == upright ? vertical : horizontal, .center = {0.5F, 0.5F}, .order = 1.0F, .roundness = 1.0F, .softness = blur.softness, .steadiness = blur.steadiness, .edge = blur.edge
     };
     return line;
+}
+
+static inline float imaging_blur_spread(const imaging_blur blur) {
+    switch (blur.opening) {
+    case imaging_blur_opening_even:
+        return 1.0F;
+    case imaging_blur_opening_lens:
+        return imaging_lens_reach(blur.pupil);
+    case imaging_blur_opening_picture:
+        return __builtin_sqrtf(2.0F);
+    }
 }
 
 static inline float imaging_path_blur_length(const imaging_path_blur blur, const float moved) {
@@ -423,10 +421,9 @@ template <typename Place, typename Levels, typename Shape>
     const metal::float2x2 turn = rotation(record.angle);
     const metal::float2x2 reach(radius.x * turn[0], radius.y * turn[1]);
     const metal::float2x2 inverse = metal::transpose(metal::float2x2(turn[0] / radius.x, turn[1] / radius.y));
-    const auto gathered = [&](const float wider, const auto weigh) __attribute__((always_inline)) {
-        constexpr float rim = 1.2F;
-        const metal::float2x2 window = wider * reach;
-        const float reads = rim * metal::abs(metal::determinant(window)) / (pixel * pixel);
+    const metal::float2x2 window = imaging_blur_spread(record) * reach;
+    const float reads = 1.2F * metal::abs(metal::determinant(window)) / (pixel * pixel);
+    const auto gathered = [&](const auto weigh) __attribute__((always_inline)) {
         const auto exact = [&] {
             const auto covered = [&](const uint, const auto summed) __attribute__((always_inline)) { return summed(spread_of(window), weigh); };
             return across_levels(levels, at, imaging_blur_octave(0.0F, reads, float(site.reads)), record.edge, covered);
@@ -434,7 +431,7 @@ template <typename Place, typename Levels, typename Shape>
         return levels.top() == 0.0F && reads > float(site.reads) ? scattered(site, levels, at, window, record.edge, weigh) : exact();
     };
     const auto even = [&] {
-        return gathered(1.0F, [&](const float4 x, const float4 y, const float2 cell) {
+        return gathered([&](const float4 x, const float4 y, const float2 cell) {
             const float4 across = inverse[0].x * x + inverse[1].x * y;
             const float4 down = inverse[0].y * x + inverse[1].y * y;
             const float4 squared = across * across + down * down;
@@ -448,7 +445,7 @@ template <typename Place, typename Levels, typename Shape>
     };
     const auto bladed = [&] {
         const auto opening = lens_opening(record.pupil, field_offset(at - 0.5F * site.bounds.zw, site.bounds.zw));
-        return gathered(imaging_lens_reach(record.pupil), [&](const float4 x, const float4 y, const float2 cell) {
+        return gathered([&](const float4 x, const float4 y, const float2 cell) {
             const float texels = metal::max(radius.x, radius.y) / metal::max(cell.x, cell.y);
             const metal::float4x4 passed = [&](const auto... corner) { return metal::float4x4(opening(-texels * (inverse * float2(x[corner], y[corner])), float4(texels))...); }(0, 1, 2, 3);
             const float4 lit = metal::max(float4(0.25F) * passed, 0.0F);
@@ -456,7 +453,7 @@ template <typename Place, typename Levels, typename Shape>
         });
     };
     const auto drawn = [&] {
-        return gathered(M_SQRT2_F, [&](const float4 x, const float4 y, const float2 cell) {
+        return gathered([&](const float4 x, const float4 y, const float2 cell) {
             const float2 place = inverse * float2(0.25F * metal::dot(x, float4(1.0F)), 0.25F * metal::dot(y, float4(1.0F)));
             const float footprint = metal::max(metal::length(inverse[0]) * cell.x, metal::length(inverse[1]) * cell.y);
             return Corners{float4(metal::all(metal::abs(place) <= 1.0F) ? shape(0.5F - 0.5F * place, footprint) : 0.0F)};

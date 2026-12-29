@@ -1,10 +1,8 @@
 using System.Numerics;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
-using Rasm.Editing.Values;
 using Rasm.Graphics.Benchmarks;
 using Rasm.Imaging;
-using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
@@ -66,26 +64,17 @@ public class PictureGraphBenchmarks {
     }
 
     private static Picture FusedChain(int stages) {
-        ColorTransform.Cdl correction = new(new(1.02f, 1f, 0.98f), new(0.01f), new(1.04f), 1.05f);
-        ColorTransform.Affine balance = new(Matrix4x4.CreateScale(0.99f, 1f, 1.01f));
-        ColorTransform.GamutCompression compression = new(GamutCompression.Reference);
-        return toSeq(Range(0, stages)).Fold(new Picture.Frame(), (Picture input, int index) => new Picture.Transformed(input, (index % 3) switch {
-            0 => balance,
-            1 => correction,
-            _ => compression,
-        }));
+        ColorTransform[] grades = [
+            new ColorTransform.Affine(Matrix4x4.CreateScale(0.99f, 1f, 1.01f)),
+            new ColorTransform.Cdl(new(1.02f, 1f, 0.98f), new(0.01f), new(1.04f), 1.05f),
+            new ColorTransform.GamutCompression(GamutCompression.Reference),
+        ];
+        return Range(0, stages).Fold(new Picture.Frame(), (Picture input, int index) => new Picture.Transformed(input, grades[index % grades.Length]));
     }
 
     private static (Picture Root, Seq<KernelResource> Readings) RetainedLook(int stages) {
         EffectContext context = new(PixelExtent.Reference, Gamut.Acescg, DisplayDevice.DisplayP3) { Depth = OutputDepth.UInt8 };
         Picture root = Plates.Look(stages).Graph(new Picture.Frame(), context, EffectFiles.Create()).Run().Root;
-        HistogramScale scale = HistogramScale.Highlights(binsPerStop: 16, topStop: 8).ThrowIfFail();
-        Seq<KernelResource> readings = [
-            new Picture.Measured(root, new Measurement.Luminance(FrameStatistic.MeanColor) { Working = Gamut.Acescg }),
-            new Picture.Measured(root, new Measurement.Percentiles(Fraction.Create(0.01f), Fraction.Create(0.99f)) { Working = Gamut.Acescg }),
-            new Picture.Measured(root, new Measurement.Clipping(new LevelRange(0.01f, 0.99f))),
-            new Picture.Measured(root, new Measurement.Histogram(scale) { Working = Gamut.Acescg }),
-        ];
-        return (root, readings);
+        return (root, FramePassBenchmarks.LiveReadings(root).Reads);
     }
 }

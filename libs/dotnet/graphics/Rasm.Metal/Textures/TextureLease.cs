@@ -73,11 +73,13 @@ public sealed class TextureLease : IGpuResource, IDisposable {
             : throw Fault.Of(MetalReason.Mismatch, (shape, hold.Resource.StorageMode)).ToErrorException());
     }
 
+    private TextureLease(ResourceHold<IMTLTexture> hold, TextureLease source) => (_hold, Shape, Digest, _mapped) = (hold, source.Shape, source.Digest, source._mapped);
+
     public static TextureLease Lent(IMTLTexture texture, Option<UInt128> digest = default, IDisposable? owner = null)
         => new(ResourceHold<IMTLTexture>.Lent(texture, owner),
             new TextureShape(texture.Dimensions.ThrowIfFail(), texture.PixelFormat, texture.Usage), digest);
 
-    public Option<TextureLease> Retain() => _hold.Retained().Map(hold => new TextureLease(hold, Shape, Digest));
+    public Option<TextureLease> Retain() => _hold.Retained().Map(hold => new TextureLease(hold, this));
 
     public unsafe Span2D<T> Texels<T>() where T : unmanaged {
         int width = Shape.Extent.Width * TexturePool.TexelBytes(Shape.Format).ThrowIfFail() / Unsafe.SizeOf<T>();

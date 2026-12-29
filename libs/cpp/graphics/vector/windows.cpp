@@ -443,9 +443,9 @@ public:
         const auto resources = kept_ | std::views::transform([this](const Shared_buffer& held) {
             return held.role == vector_picture_role_counts ? Resource::none : held.empty ? made(held) : plan_.get().required(held.role, held.content());
         }) | std::ranges::to<std::vector>();
-        const Shared_buffer areas{
-            vector_picture_role_areas, totals | std::views::transform([](const vector_totals& held) static { return std::uint64_t{held.areas} * vector_tile_pixels * sizeof(std::uint32_t); })
-        };
+        const Shared_buffer areas{vector_picture_role_areas, totals | std::views::transform([](const vector_totals& held) static {
+                                      return std::uint64_t{held.found.crowded} * vector_tile_pixels * vector_area_words * sizeof(std::uint32_t);
+                                  })};
         const auto views = borrowed(viewing_.views, viewing_.view_count);
         const auto grows = [&](std::size_t tree) { return tree_kinds[tree % tree_kinds.size()].grows(views[tree / tree_kinds.size()]); };
         const auto tree_size = [&](std::size_t tree) { return grows(tree) ? std::uint64_t{field_outline_tree_size(static_cast<std::uint32_t>(leaves[tree]))} : 0U; };
@@ -556,13 +556,12 @@ private:
 
         // --- [PLACING]
 
-        state(over({.function = "vector_window_open"}, 1U), {totals.written()}, {stated});
         state(over({.function = "vector_place_levels"}, record.level_count), {drawing_, levels.written()}, {stated, batches});
         state(over({.function = "vector_place_counts"}, instances), {drawing_, counted[0].written(), counted[1].written(), counted[2].written()}, {stated, batches});
         const auto before = [&](const Slice& held) -> Slice { return instances > 0U ? Slice{.resource = summed(plan_, held.resource, instances)} : held; };
         const std::array sums{before(counted[0]), before(counted[1]), before(counted[2])};
-        state(
-            over({.function = "vector_place"}, instances), {drawing_, sums[0], sums[1], sums[2], placed.written(), strips.written(), levels.updated(), totals.updated()}, {stated, batches, measured});
+        state(over({.function = "vector_window_open"}, 1U), {totals.written(), sums[0], sums[1], sums[2]}, {stated});
+        state(over({.function = "vector_place"}, instances), {drawing_, sums[0], sums[1], sums[2], placed.written(), strips.written(), levels.updated(), totals}, {stated, batches, measured});
 
         // --- [OUTLINES]
 
@@ -858,10 +857,7 @@ auto planned(const vector_viewing& viewing, const scheduling_request& request) -
 
 // --- [INTERFACE]
 
-std::size_t vector_picture_plan(
-    const vector_viewing* const viewing, const scheduling_request* const request, void* _Nullable const storage, const std::size_t size, scheduling_refusal* _Nullable const refusal) noexcept {
-    return graphics::scheduling::stated([&] { return planned(*viewing, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(vector_picture, vector_viewing, viewing)
 
 vector_view vector_view_changed(vector_view view, const vector_change change) noexcept {
     view.viewport = viewport_of(view);

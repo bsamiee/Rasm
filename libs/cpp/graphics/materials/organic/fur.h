@@ -56,7 +56,6 @@ typedef struct ROLE(substance, 0.15F) SUBJECT(form) material_fur {
 #ifdef __METAL_VERSION__
 
 struct Coat_frame {
-    float2 point;
     Dual<2> along;
     Dual<2> across;
     Dual<2> belly;
@@ -68,7 +67,7 @@ struct Coat_frame {
         const float step = metal::max(at.footprint(), finest);
         const Skin_place skin = anatomy.mapped(Surface_location{.point = at.point, .dx = float3(step, 0.0F, 0.0F), .dy = float3(0.0F, step, 0.0F), .sides = at.sides}, seed);
         const auto metric = [&](const Dual<2> field) __attribute__((always_inline)) { return field.pulled_back(metal::float2x2(1.0F / step)); };
-        return {at.point.xy, metric(skin.along), metric(skin.across), metric(skin.belly), metric(skin.neck), skin.at.tile()};
+        return {metric(skin.along), metric(skin.across), metric(skin.belly), metric(skin.neck), skin.at.tile()};
     }
 
     static auto level(const Dual<2> field, const float2 step) -> float { return field.value + metal::dot(step, field.slope + 0.5F * (field.curvature * step)); }
@@ -105,8 +104,9 @@ struct Coat_frame {
     const auto grown_length = [&](const float2 step) { return nap.length * metal::exp2(metal::dot(float2(lengthening.belly, lengthening.neck), body.region(step))); };
     const auto cut = [&](const float grown) { return clipped > 0.0F ? metal::min(safe_div(clipped, grown, 1.0F), 8.0F) : 8.0F; };
     const float whole = grown_length(0.0F);
-    const float left = metal::min(cut(whole), 1.0F);
-    const material_tufts groomed = locks.shorn(cut(whole)).wetted(wet * left);
+    const float uncut = cut(whole);
+    const float left = metal::min(uncut, 1.0F);
+    const material_tufts groomed = locks.shorn(uncut).wetted(wet * left);
     const material_nap drawn = nap.closing(body.sides, held.period.stretch).wetted(wet * left);
     const float slant = metal::tan(metal::min(drawn.lean, material_nap::flattest)) / (1.0F + locks.droop * (1.0F - left));
     const material_nap coat = with<&material_nap::lean>(drawn, metal::atan(slant));
@@ -128,7 +128,7 @@ struct Coat_frame {
         float lit;
     };
 
-    const metal::float2x2 texel(at.dx.xy, at.dy.xy);
+    const auto texel = at.plane_jacobian();
     const auto locked = [&]() -> Locked {
         const Lattice_repeat grid = Lattice_repeat::fitted(held.period.on(at), float2(locks.pitch));
         const Tuft_yarn bundle{guard.diameter * metal::sqrt(hairs * grid.pitch.x * grid.pitch.y / packed), 1.0F - guard.clumping, guard.diameter};
@@ -148,42 +148,34 @@ struct Coat_frame {
                 const material_coat_marking own = markings.first[index];
                 const Marking_shares found = own.pattern.shares(body.rooted(step, at), pixel, metal::mix(0.5F, draw.y, seen));
                 const float area = own.area.field != 0U ? taken(own.area(at.shifted(float3(step, 0.0F))).value, draw.z) : 1.0F;
-                const float3 within = metal::mix(before, colored(own.middle, before), found.within * area);
-                const float3 beside = metal::mix(within, colored(own.rim, before), found.beside * area);
-                return metal::mix(beside, colored(own.marked, before), found.marked * area);
+                return found.blended(before, colored(own.middle, before), colored(own.rim, before), colored(own.marked, before), float3(area));
             });
         };
 
         const auto thatched = [&](const float highest) -> Cloth_sample {
             struct Seen {
                 float cover;
-                float place;
-                float spread;
-                float height;
-                float open;
+                float4 moments MEANING("Weighted place, its square, height and open share");
             };
 
             const Seen sum = canopy.descended(Seen{}, [&](const Seen before, const float share, const float level) {
                 const float place = 1.0F - canopy.below(metal::saturate(1.0F - level));
                 const float own = level < highest ? share : 0.0F;
-                return Seen{
-                    before.cover + own, before.place + own * place, before.spread + own * place * place, before.height + own * level, before.open + own * (1.0F - nap.lost(canopy.above(level)))
-                };
+                return Seen{before.cover + own, before.moments + float4(own * place, own * place * place, own * level, own * (1.0F - nap.lost(canopy.above(level))))};
             });
-            const float inside = safe_div(1.0F, sum.cover);
-            const float place = sum.place * inside;
-            const float stretch = metal::sqrt(12.0F * metal::max(sum.spread * inside - place * place, 0.0F));
+            const float4 moments = sum.moments * safe_div(1.0F, sum.cover);
+            const float place = moments.x;
+            const float stretch = metal::sqrt(12.0F * metal::max(moments.y - place * place, 0.0F));
             const float3 shown = dyed(point - Nap_lie{canopy.lean}.leaning() * (place * reach), place * left, stretch * left, 0U, 0.0F);
             const float flatness = 1.0F - groomed.compression;
             const float slope = metal::length(canopy.lean);
             const float2 heading = slope > 0.0F ? canopy.lean / slope : float2(1.0F, 0.0F);
             const float2 astray = float2(nap.turning * uniform, nap.disorder / metal::max(slope, 1.0F)) * metal::sqrt(canopy.mingled);
             const float fan = metal::length(float4(guard.disorder, groomed.disorder / metal::max(slope, 1.0F), astray));
-            const Dual<2> stand = canopy.stand * (sum.height * inside) + unresolved_slopes(Dual<2>(0.0F, float2(-heading.y, heading.x)), 4.0F / 3.0F * flatness * flatness)
-                                  + unresolved_slopes(float3(canopy.hidden, 0.0F));
-            const Cloth_sample laid = Cloth_sample::lying(
-                with<&material_fiber::disorder>(guard, fan), shown, float3(heading * canopy.lay.x, canopy.lay.y), float3(0.0F, 0.0F, 1.0F), stand, 0.5F * guard.roundness * guard.roundness, 0U);
-            return with<&Cloth_sample::open>(laid, sum.open * inside);
+            const Dual<2> stand = canopy.stand * moments.z + unresolved_slopes(float3(canopy.hidden, 0.0F) + Cloth_sample::moment(float2(heading.y, -heading.x)) * (4.0F / 3.0F * flatness * flatness));
+            const Cloth_sample laid =
+                Cloth_sample::lying(with<&material_fiber::disorder>(guard, fan), shown, float3(heading * canopy.lay.x, canopy.lay.y), float3(0.0F, 0.0F, 1.0F), stand, guard.packing(), 0U);
+            return with<&Cloth_sample::open>(laid, moments.w);
         };
         const Dual<2> thatch = canopy.ground * canopy.covered();
 
@@ -205,13 +197,8 @@ struct Coat_frame {
                 const float kept = metal::min(cut(grown_length(found.foot - point)), 1.0F);
                 const float3 tint = dyed(found.foot, metal::saturate(course.place.value) * kept, widening * kept * pixel * metal::length(course.place.slope), hair, seen);
                 const float2 way = course.heading + finish.drift * float2(-course.heading.y, course.heading.x);
-                const Cloth_sample laid = Cloth_sample::lying(guard,
-                    tint * metal::exp(finish.tone),
-                    metal::normalize(float3(way * course.lay.x, course.lay.y)),
-                    slope_normal(height.slope),
-                    height,
-                    0.5F * guard.roundness * guard.roundness,
-                    found.tuft.key.x);
+                const Cloth_sample laid = Cloth_sample::lying(
+                    guard, tint * metal::exp(finish.tone), metal::normalize(float3(way * course.lay.x, course.lay.y)), slope_normal(height.slope), height, guard.packing(), found.tuft.key.x);
                 return with<&Cloth_sample::open>(laid, 1.0F - nap.lost(canopy.above(safe_div(found.height, canopy.stand.value))));
             };
             const float weight = found.above * found.cover;

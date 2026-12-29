@@ -7,8 +7,6 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
-
 constant bool guided_scalar [[function_constant(imaging_guided_constant_scalar)]];
 constant bool guided_colored [[function_constant(imaging_guided_constant_colored)]];
 constant bool guided_column [[function_constant(imaging_guided_constant_column)]];
@@ -59,8 +57,8 @@ template <typename Slice>
     const float2 cell = texels / float2(texture_extent(output));
     const auto moments = [&](const int2 at) {
         const float2 uv = (float2(at) + 0.5F) / texels;
-        const float weight = metal::is_null_texture(weights) ? 1.0F : metal::max(weights.sample(linear_clamp, uv * float2(texture_extent(weights))).r, 0.0F);
-        return graphics::imaging::Moments::of(input.sample(linear_clamp, uv * source), measure(guide.sample(linear_clamp, uv * guidance)), weight);
+        const float weight = metal::is_null_texture(weights) ? 1.0F : metal::max(weights.sample(edge_linear, uv * float2(texture_extent(weights))).r, 0.0F);
+        return graphics::imaging::Moments::of(input.sample(edge_linear, uv * source), measure(guide.sample(edge_linear, uv * guidance)), weight);
     };
     const graphics::imaging::Moments mean = area_sum(graphics::shading::sample_position(position) * cell, cell, graphics::imaging::Moments{}, [&](const int2 at, const float2 shares) {
         return shares.x * moments(at) + shares.y * moments(at + int2(1, 0));
@@ -101,7 +99,7 @@ template <typename Slice>
     const auto mean = [&](const uint slice) {
         const auto tap = [&](const float x) {
             const float2 at(x, float(center.y));
-            return input.sample(linear_clamp, (guided_column ? at.yx : at) + 0.5F, slice);
+            return input.sample(edge_linear, (guided_column ? at.yx : at) + 0.5F, slice);
         };
         const auto edge_sum = [&] {
             const float4 before = overhang.x > 0U ? float(overhang.x) * tap(0.0F) : float4(0.0F);
@@ -145,8 +143,8 @@ template <typename Slice>
     const uint2 position = grid_position();
     const imaging_guide_measure measure = parameters.guide;
     const float2 uv = graphics::shading::sample_position(position) / float2(texture_extent(output));
-    const float3 level = measure(guide.sample(linear_clamp, uv * float2(texture_extent(guide))));
-    const auto part = [&](const uint slice) { return fit.sample(linear_clamp, uv * float2(texture_extent(fit)), slice); };
+    const float3 level = measure(guide.sample(edge_linear, uv * float2(texture_extent(guide))));
+    const auto part = [&](const uint slice) { return fit.sample(edge_linear, uv * float2(texture_extent(fit)), slice); };
     const auto line = [&] { return metal::float4x4(part(0U), guided_colored ? part(1U) : float4(0.0F), guided_colored ? part(2U) : float4(0.0F), part(guided_colored ? 3U : 1U)); };
     output.write(guided_scalar ? float4(metal::dot(part(0U), float4(level, 1.0F)), 0.0F, 0.0F, 1.0F) : graphics::imaging::color_at(line(), level), position);
 }

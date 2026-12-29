@@ -84,11 +84,7 @@ public import SwiftUI
             ], grid: grid)
         try EffectLibrary.encode([place], into: &graph, label: "Effects.Pieces")
         let picture = try graph.effectTexture(like: pair.output, format: .rgba16Float, label: "Effects.Pieces.Picture")
-        var painting = effect_sprites.standard
-        (painting.capacity, painting.order) = (pieces.slots, covers ? .middle : .none)
-        painting.view = .flat(over: picture)
-        let reading: [effect_sprites_role: Pass.Plan.Resource?] = [.count: sorted.map { sorted in .buffer(sorted.counts) }, .sprites: .buffer(sprites)]
-        _ = try graph.encode(Pass.Plan(unsafe effect_sprites_plan, painting, reading: reading, writing: [.picture: .texture(picture)], library: .bundle(EffectLibrary.bundle)))
+        try graph.draw(sprites: .buffer(sprites), count: sorted.map { sorted in .buffer(sorted.counts) }, capacity: pieces.slots, covers: covers, into: picture, view: .flat(over: picture))
         try graph.encode(ImagePresentation.copy(picture, into: pair.output, color: .init(from: shading_color_pixel(), to: pair.pixels.output)))
     }
 

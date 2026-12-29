@@ -77,36 +77,34 @@ TEST_CASE("bricks drawn as paths bake into units with exact distances, lots and 
     const material_drawing drawing{.paths = &paths, .units = units.data(), .rule = vector_fill_rule_nonzero};
     const material_outline outline{.drawing = &drawing};
     const auto library = checked(Library::open());
-    const auto program = checked(library.program(std::array{test::material::Node{
-        .stage = "material_adjustment",
-        .text =
-            R"({"stage": "material_adjustment", "property": "moisture", "operation": "over", "value": [1, 0, 0, 0], "share": {"field": {"stage": "material_piece_side", "direction": 1.5707964}, "lane": "y"}})"
-    }}));
-    const auto baked = checked(test::material::bake(*program, tile, {.passes = {.outline = &outline}}));
+    const auto program = checked(library.compile(R"({"formed": [
+        {"stage": "material_adjustment", "property": "moisture", "operation": "over", "value": [1, 0, 0, 0],
+         "share": {"field": {"stage": "material_piece_side", "direction": 1.5707964}, "lane": "y"}}
+    ]})"));
+    const auto baked = checked(library.bake(*program, tile, {.passes = {.outline = &outline}}));
     constexpr double width = double{pitch} * tile.width;
     constexpr double height = double{pitch} * tile.height;
+    constexpr std::array shifts{-1.0, 0.0, 1.0};
+    const auto offsets = std::views::indices(shifts.size() * shifts.size())
+                         | std::views::transform([&](std::size_t index) { return simd_double2{width * shifts[index % shifts.size()], height * shifts[index / shifts.size()]}; });
     std::ranges::for_each(std::views::indices(std::size_t{tile.width} * tile.height), [&](std::size_t pixel) {
         const auto x = pixel % tile.width;
         const auto y = pixel / tile.width;
         const simd_double2 at{(static_cast<double>(x) + 0.5) * double{pitch}, -(static_cast<double>(y) + 0.5) * double{pitch}};
-        const auto nearest = [&](const Brick& own) {
-            return std::ranges::min(std::views::indices(9) | std::views::transform([&](int copy) {
-                const int row = copy / 3;
-                return own.distance(at + simd_double2{width * (copy % 3 - 1), height * (row - 1)});
-            }));
-        };
-        const auto distances = bricks | std::views::transform(nearest) | std::ranges::to<std::vector>();
+        const auto nearest = [&](const Brick& own) { return std::ranges::min(offsets | std::views::transform([&](simd_double2 offset) { return own.distance(at + offset); })); };
+        std::array<double, bricks.size()> distances{};
+        std::ranges::transform(bricks, distances.begin(), nearest);
         const auto closest = std::ranges::min_element(distances);
-        const auto low = static_cast<std::uint32_t>(baked.at(material_property_element, x, y));
+        const auto low = static_cast<std::uint32_t>(baked.at(material_property_element, pixel));
         const auto expected = *closest <= 0 ? static_cast<std::uint32_t>(closest - distances.begin()) + 11U : 0U;
         CAPTURE(x, y, *closest);
-        CHECK(Tolerance{.absolute = 1e-6}(double{baked.at(material_property_edge_distance, x, y)}, *closest));
+        CHECK(Tolerance{.absolute = 1e-6}(double{baked.at(material_property_edge_distance, pixel)}, *closest));
         CHECK(low == expected);
         std::ranges::for_each(std::views::indices(bricks.size()) | std::views::filter([&](std::size_t index) { return distances[index] <= 0; }), [&](std::size_t index) {
             const auto& [bottom, top] = bricks[index];
             const auto risen = std::fmod(at.y - bottom.y + height, height) / (top.y - bottom.y);
-            CHECK(static_cast<std::uint32_t>(baked.at(material_property_lot, x, y)) == units[index].lot);
-            CHECK(Tolerance{.absolute = 1e-5}(double{baked.at(material_property_moisture, x, y)}, index % 2U == 0U ? 1.0 - risen : risen));
+            CHECK(static_cast<std::uint32_t>(baked.at(material_property_lot, pixel)) == units[index].lot);
+            CHECK(Tolerance{.absolute = 1e-5}(double{baked.at(material_property_moisture, pixel)}, index % 2U == 0U ? 1.0 - risen : risen));
         });
     });
 }

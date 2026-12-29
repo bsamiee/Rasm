@@ -1,4 +1,3 @@
-internal import Algorithms
 internal import AsyncAlgorithms
 internal import Concurrency
 public import CoreGraphics
@@ -75,7 +74,7 @@ extension ImagingQueue {
         at time: Duration = .zero, width: Int, height: Int, role: ColorRole = .drawable, highlights: HighlightMapping? = nil, within memory: PixelBudget = .memory,
         pace: scheduling_pace = scheduling_pace.frame, draw: (ImageFrame) async throws(RenderingError) -> GPUSubmission?
     ) async throws(RenderingError) -> CGImage {
-        try memory.admit(width: width, height: height, bytesPerPixel: MemoryLayout<SIMD4<Float16>>.stride)
+        try memory.admit(width: width, height: height, bytesPerPixel: colorContract.workingLayout.bytesPerPixel)
         let texture = try makeTexture(width: width, height: height)
         _ = try await draw(ImageFrame(queue: self, timeline: .still(at: time), index: 0, eye: nil, texture: texture, pace: pace))?.completion()
         return try await createCGImage(from: picture(rendered: texture).image(), role: role, highlights: highlights, within: memory)
@@ -102,17 +101,16 @@ extension ImagingQueue {
         _ timeline: ImageTimeline, width: Int, height: Int, eyes: [ImageFrame.Eye?] = [nil], within memory: PixelBudget, pace: scheduling_pace, progress: (@Sendable (Double) async -> Void)?,
         draw: (ImageFrame) async throws(RenderingError) -> GPUSubmission?, keep: @escaping @Sendable ([ImageFrame]) async throws(RenderingError) -> Void
     ) async throws(RenderingError) {
-        let bytes = MemoryLayout<SIMD4<Float16>>.stride * eyes.count
-        try memory.admit(width: width, height: height, bytesPerPixel: bytes)
-        let depth = min(timeline.count, ring.depth.rawValue, memory.bytes / (width * height * bytes))
+        let bytes = try memory.admit(width: width, height: height, bytesPerPixel: colorContract.workingLayout.bytesPerPixel * eyes.count)
+        let depth = min(timeline.count, ring.depth.rawValue, memory.bytes / bytes)
         let textures = try (0..<depth).map { _ throws(RenderingError) in try eyes.map { _ throws(RenderingError) in try makeTexture(width: width, height: height) } }
         let (free, lend) = AsyncStream<Int>.makeStream()
-        let (drawn, hand) = AsyncStream<(frames: [ImageFrame], submissions: [GPUSubmission])>.makeStream()
+        let (drawn, hand) = AsyncStream<(frames: [ImageFrame], submissions: [GPUSubmission?])>.makeStream()
         textures.indices.forEach { index in lend.yield(index) }
         async let kept = Result { () async throws(RenderingError) in
             defer { lend.finish() }
             try await drawn.forEach { frames, submissions async throws(RenderingError) in
-                try await submissions.async.forEach { submission async throws(RenderingError) in _ = try await submission.completion() }
+                try await submissions.async.forEach { submission async throws(RenderingError) in _ = try await submission?.completion() }
                 try await keep(frames)
                 lend.yield(frames[0].index + depth)
                 await progress?(Double(frames[0].index + 1) / Double(timeline.count))
@@ -121,11 +119,8 @@ extension ImagingQueue {
         try await free.prefix(timeline.count).forEach { index async throws(RenderingError) in
             try RenderingError.checkCancellation()
             let frames = zip(eyes, textures[index % depth]).map { eye, texture in ImageFrame(queue: self, timeline: timeline, index: index, eye: eye, texture: texture, pace: pace) }
-            var submissions: [GPUSubmission] = []
-            try await frames.async.forEach { frame async throws(RenderingError) in
-                let submission = try await draw(frame)
-                submissions.append(contentsOf: [submission].compacted())
-            }
+            var submissions: [GPUSubmission?] = []
+            try await frames.async.forEach { frame async throws(RenderingError) in submissions.append(try await draw(frame)) }
             hand.yield((frames, submissions))
         }
         hand.finish()
@@ -137,8 +132,12 @@ extension ImagingQueue {
 extension URL {
     fileprivate func numbered(_ count: Int) -> [String] {
         let (stem, type, digits) = (deletingPathExtension().lastPathComponent, pathExtension, max(4, String(count).count))
-        let numbers = (1...count).map { number in "\(number)" }.map { number in String(repeating: "0", count: digits - number.count) + number }
-        return count == 1 ? [lastPathComponent] : numbers.map { number in "\(stem)-\(number).\(type)" }
+        return count == 1
+            ? [lastPathComponent]
+            : (1...count).map { index in
+                let number = String(index)
+                return "\(stem)-\(String(repeating: "0", count: digits - number.count))\(number).\(type)"
+            }
     }
 }
 
@@ -151,8 +150,7 @@ extension CIImage {
             case .contained: SIMD2(repeating: scale.min())
             case .covering: SIMD2(repeating: scale.max())
             }
-        let turn = CGAffineTransform(translationX: -extent.midX, y: -extent.midY).concatenating(CGAffineTransform(scaleX: side.x, y: side.y)).concatenating(
-            CGAffineTransform(translationX: area.midX, y: area.midY))
+        let turn = CGAffineTransform(a: side.x, b: 0, c: 0, d: side.y, tx: area.midX - extent.midX * side.x, ty: area.midY - extent.midY * side.y)
         let laid = clampedToExtent().transformed(by: turn, highQualityDownsample: side.min() < 1).cropped(to: extent.applying(turn))
         return laid.composited(over: CIImage(color: .clear)).cropped(to: area)
     }

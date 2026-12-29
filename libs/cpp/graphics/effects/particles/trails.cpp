@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <limits>
@@ -25,9 +24,9 @@ using scheduling::Resource;
 
 auto planned(const effect_trails_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& step = scene.step;
-    const auto chain = scheduling::chain_of(scene.fields);
+    const auto chain = scheduling::fields_of(scene.fields);
     constexpr auto pictures = std::numeric_limits<std::uint64_t>::digits - effect_trails_role_followed;
-    return scheduling::every(scheduling::sized(request), scheduling::within_limits(step), scheduling::within("fields", chain.pictures, 0U, pictures)).transform([&] {
+    return scheduling::every(scheduling::sized(request), scheduling::within_limits(step), scheduling::within("fields", chain.header.pictures, 0U, pictures)).transform([&] {
         Plan plan{request, scheduling::includes(request.wanted, effect_trails_role_agents) ? effect_trails_role_agents : effect_trails_role_density};
         const auto cells = request.width * request.height;
         const auto agents = plan.kept(effect_trails_role_agents, as_role(effect_trails_role_agents, buffer(std::uint64_t{step.count} * sizeof(packed_float4))));
@@ -35,7 +34,7 @@ auto planned(const effect_trails_scene& scene, const scheduling_request& request
         const auto seed = [&] {
             plan.update({.function = "effect_trails_seed", .grid = {std::max(step.count, cells), 1U, 1U}, .cut = scheduling_axis_flags_x},
                 std::array{agents.next, density.next},
-                {.records = {Record{step}, Record{scene.starts}, Record{chain.bytes}, Record{scene.span}}, .constants = {chain.form}, .handles = chain.handles(plan, effect_trails_role_followed, 2U)},
+                {.records = {Record{step}, Record{scene.starts}, Record{chain}, Record{scene.span}}, .constants = {chain.form()}, .handles = chain.handles(plan, effect_trails_role_followed, 2U)},
                 scheduling_access_written);
         };
         const auto walk = [&] {
@@ -58,8 +57,6 @@ auto planned(const effect_trails_scene& scene, const scheduling_request& request
 
 // --- [INTERFACE]
 
-extern "C" auto effect_trails_plan(const effect_trails_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*scene, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(effect_trails, effect_trails_scene, scene)
 
 }

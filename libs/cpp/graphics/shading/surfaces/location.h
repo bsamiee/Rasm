@@ -50,7 +50,12 @@ struct Surface_location {
 
     auto along(const float3 direction) const -> Dual<2> { return {metal::dot(point, direction), differential(direction), bent(direction)}; }
 
-    [[gnu::always_inline]] auto coordinates() const -> Dual_vector<3, 2> { return {{{along(float3(1.0F, 0.0F, 0.0F)), along(float3(0.0F, 1.0F, 0.0F)), along(float3(0.0F, 0.0F, 1.0F))}}}; }
+    [[gnu::always_inline]] auto coordinates() const -> Dual_vector<3, 2> {
+        const auto lane = [&](const int at) -> Dual<2> {
+            return {point[at], float2(dx[at], dy[at]), metal::float2x2(float2(curvature[0][at], curvature[1][at]), float2(curvature[1][at], curvature[2][at]))};
+        };
+        return {{{lane(0), lane(1), lane(2)}}};
+    }
 
     auto moved(const float3 direction, const Dual<2> distance) const -> Surface_location {
         const metal::float3x3 change(direction * distance.curvature[0].x, direction * distance.curvature[0].y, direction * distance.curvature[1].y);
@@ -65,6 +70,8 @@ struct Surface_location {
     }
 
     auto differential(const float3 direction) const -> float2 { return float2(metal::dot(dx, direction), metal::dot(dy, direction)); }
+
+    auto plane_jacobian() const -> metal::float2x2 { return {dx.xy, dy.xy}; }
 
     MEANING("Way out of the body") auto normal() const -> float3 { return safe_normalize(metal::cross(dx, dy)) * outward; }
 
@@ -116,7 +123,14 @@ static inline auto along(const Dual<3>& field, const Surface_location& at) -> Du
 
 static inline auto plane_axis(const Surface_location& at, const float2 heading) -> Dual<2> { return at.along(float3(heading, 0.0F)); }
 
-static inline auto in_plane(const Surface_location at) -> Dual_vector<2, 2> { return {{{plane_axis(at, float2(1.0F, 0.0F)), plane_axis(at, float2(0.0F, 1.0F))}}}; }
+static inline auto in_plane(const Surface_location& at) -> Dual_vector<2, 2> {
+    const auto all = at.coordinates();
+    return {{{all[0], all[1]}}};
+}
+
+static inline auto operator*(const metal::float2x2 frame, const Surface_location& at) -> Surface_location {
+    return at.mapped([=](const float3 step) { return float3(frame * step.xy, step.z); }, metal::determinant(frame));
+}
 
 static inline auto operator*(const metal::float3x3 frame, const Surface_location& at) -> Surface_location {
     return at.mapped([=](const float3 step) { return frame * step; }, metal::determinant(frame));
@@ -127,14 +141,14 @@ static inline auto rotated(const float4 turn, const Surface_location& at) -> Sur
 }
 
 MEANING("Right and down as they lie on the raster, at right angles, and the way out of the body. A turn between places of different handedness mirrors") static inline auto surface_axes(
-    const Surface_location at) -> metal::float3x3 {
+    const Surface_location& at) -> metal::float3x3 {
     const float3 along = safe_normalize(at.dx);
     const float3 cross = metal::cross(along, safe_normalize(at.dy));
     const float3 normal = safe_normalize(cross);
     return metal::length_squared(cross) > FLT_EPSILON ? metal::float3x3(along, metal::cross(normal, along), normal * at.outward) : metal::float3x3(0.0F);
 }
 
-MEANING("Right and down of the raster in the plane of a place. A vector of that plane times it lies along them") static inline auto raster_plane(const Surface_location at) -> metal::float2x2 {
+MEANING("Right and down of the raster in the plane of a place. A vector of that plane times it lies along them") static inline auto raster_plane(const Surface_location& at) -> metal::float2x2 {
     const metal::float3x3 axes = surface_axes(at);
     return {axes[0].xy, axes[1].xy};
 }
@@ -158,17 +172,19 @@ static inline auto placed(const metal::texture2d<float, metal::access::read> pos
     return metal::all(at >= 0 && at < int2(texture_extent(positions))) ? positions.read(uint2(at)) : float4(0.0F);
 }
 
-template <typename Place>
-static inline auto surface_delta(const Place& place, const uint2 position, const float3 center, const int2 offset) -> float3 {
+static inline auto surface_delta(const float4 next, const float4 previous, const float3 center) -> float3 {
 #pragma METAL fp math_mode(safe)
 #pragma METAL fp contract(off)
-    const float4 next = place(int2(position) + offset);
-    const float4 previous = place(int2(position) - offset);
     const float3 forward = next.xyz - center;
     const float3 backward = center - previous.xyz;
     const float2 squared(metal::length_squared(forward), metal::length_squared(backward));
     const float2 span = metal::select(float2(INFINITY), squared, float2(next.w, previous.w) > 0.0F && squared > 0.0F);
     return metal::isfinite(metal::min(span.x, span.y)) ? (span.x <= span.y ? forward : backward) : float3(0.0F);
+}
+
+template <typename Place>
+static inline auto surface_delta(const Place& place, const uint2 position, const float3 center, const int2 offset) -> float3 {
+    return surface_delta(place(int2(position) + offset), place(int2(position) - offset), center);
 }
 
 static inline auto surface_delta(const metal::texture2d<float, metal::access::read> positions, const uint2 position, const float3 center, const int2 offset) -> float3 {

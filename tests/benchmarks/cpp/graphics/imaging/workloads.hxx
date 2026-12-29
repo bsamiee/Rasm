@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <ranges>
 #include <span>
+#include <utility>
 
 #include "metal/runner.hxx"
 
@@ -16,12 +18,18 @@ namespace bench::imaging {
 // --- [VALUES] --------------------------------------------------------------------------
 
 inline constexpr std::array frames{Extent{.width = 3840U, .height = 2160U}, Extent{.width = 7680U, .height = 4320U}};
+inline constexpr auto frame = std::span{frames}.first(1U);
+inline constexpr auto delivery = std::span{frames}.last(1U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+constexpr auto gray(float light) -> Texel { return Texel::of(light, light, light); }
 
 constexpr auto evenly(Texel paint) {
     return [paint](std::uint32_t, std::uint32_t) { return paint; };
 }
+
+constexpr auto evenly(float light) { return evenly(gray(light)); }
 
 constexpr auto unchanged(Texel paint, float tolerance = 0.02F) {
     return [=](std::span<const Texel> texels) {
@@ -41,11 +49,12 @@ inline auto varied(std::span<const Texel> texels) -> bool {
            && std::ranges::any_of(texels, [first = texels.front().lanes](const Texel& texel) { return texel.lanes != first; });
 }
 
-inline auto redrawn(std::uint32_t width) {
-    return [width](std::span<const Texel> texels) {
-        const auto kept = [&](std::size_t at) { return texels[at].lanes == shaded(static_cast<std::uint32_t>(at % width), static_cast<std::uint32_t>(at / width)).lanes; };
-        return varied(texels) && 2 * std::ranges::count_if(std::views::indices(texels.size()), kept) < std::ssize(texels);
-    };
+template <typename Role, std::same_as<Given>... Inputs>
+auto redrawn(Extent extent, Plan plan, Role source, Role target, Inputs... inputs) -> Work {
+    return {.plan = std::move(plan), .given = {Given{.role = source, .content = shaded}, std::move(inputs)...}, .wanted = target, .expected = [width = extent.width](std::span<const Texel> texels) {
+                const auto kept = [&](std::size_t at) { return texels[at].lanes == shaded(static_cast<std::uint32_t>(at % width), static_cast<std::uint32_t>(at / width)).lanes; };
+                return varied(texels) && 2 * std::ranges::count_if(std::views::indices(texels.size()), kept) < std::ssize(texels);
+            }};
 }
 
 inline auto mean_of(std::span<const Texel> texels) -> double {

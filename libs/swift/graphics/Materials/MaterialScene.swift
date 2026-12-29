@@ -19,17 +19,18 @@ public enum MaterialSurface: Sendable {
     case baked(MaterialMaps)
     case program(MaterialProgram, extent: SIMD2<Float> = .zero, corner: SIMD2<Float> = .zero, texels: Int = 0, environment: MaterialProgram.Environment? = nil, instance: MaterialBake.Instance? = nil)
 
-    fileprivate var library: MaterialLibrary? {
+    var source: MaterialProgram? {
         switch self {
         case .uniform, .baked: nil
-        case .program(let program, _, _, _, _, _): program.library
+        case .program(let program, _, _, _, _, _): program
         }
     }
 
-    @unsafe fileprivate func record(in library: MaterialLibrary, identity: UInt32, depth: Float, arena: RecordArena) throws(RenderingError) -> material_surface {
+    @unsafe fileprivate func record(
+        in library: MaterialLibrary, identity: UInt32, depth: UnsafePointer<Float>?, texels requested: UInt32?, arena: RecordArena
+    ) throws(RenderingError) -> material_surface {
         var surface = unsafe material_surface()
-        unsafe surface.identity = identity
-        unsafe surface.depth = arena.stored(depth)
+        unsafe (surface.identity, surface.depth) = (identity, depth)
         switch self {
         case .uniform(let texel): unsafe surface.texel = texel
         case .baked(let maps):
@@ -44,7 +45,7 @@ public enum MaterialSurface: Sendable {
             unsafe surface.instance = try arena.lowered(instance, in: library)
             unsafe surface.extent = extent
             unsafe surface.corner = corner
-            unsafe surface.texels = UInt32(clamping: texels)
+            unsafe surface.texels = requested ?? UInt32(clamping: texels)
         }
         return unsafe surface
     }
@@ -74,13 +75,9 @@ extension MaterialSurface: Equatable {
     }
 
     @MemberwiseInit(.public) public struct Surroundings: Sendable {
+        public var illumination: Map = Map()
         public var reflection: Map? = nil
         public var background: Map? = nil
-        public var backdrop: shading_light_studio = .photographic
-        public var panorama: (any MTLTexture)? = nil
-        public var radiance: (any MTLTexture)? = nil
-        public var turn: packed_quaternion = .zero
-        public var gain: SIMD3<Float> = SIMD3(repeating: 1)
         public var sun: Float = 0
         public var masks: [LightMask] = []
         public var size: Float = 0
@@ -107,7 +104,7 @@ extension MaterialSurface: Equatable {
     @unsafe private static func rig(_ lamps: [SceneLamp], in surroundings: Surroundings, library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> UnsafePointer<material_light_sources>?
     {
         let emitters = lamps.compactMap(\.emitter)
-        let places = lamps.reductions(0) { place, lamp in place + (lamp.emitter == nil ? 0 : 1) }
+        let places = lamps.lazy.reductions(0) { place, lamp in place + (lamp.emitter == nil ? 0 : 1) }
         func handle(_ picture: FieldPicture?) throws(RenderingError) -> shading_texture_picture {
             let handle = try picture.map { picture throws(RenderingError) in
                 let texture = try picture.texture(on: library.device)
@@ -136,14 +133,13 @@ extension MaterialSurface: Equatable {
             return unsafe scene
         }
         var rig = unsafe material_light_sources()
+        let light = try unsafe stated(surroundings.illumination)
         unsafe rig.reflection = try surroundings.reflection.map(stated) ?? material_surroundings()
         unsafe rig.background = try surroundings.background.map(stated) ?? material_surroundings()
         unsafe (rig.lights.first, rig.lights.count) = (arena.buffer(records), UInt32(records.count))
         unsafe (rig.masks.first, rig.masks.count) = (arena.buffer(masks), UInt32(masks.count))
         unsafe (rig.emitters.first, rig.emitters.count) = (arena.buffer(emitters), UInt32(emitters.count))
-        unsafe rig.panorama = try surroundings.panorama.map(library.unretained)
-        unsafe rig.radiance = try surroundings.radiance.map(library.unretained)
-        unsafe (rig.backdrop, rig.turn, rig.gain) = (surroundings.backdrop, surroundings.turn, packed_float3(surroundings.gain))
+        unsafe (rig.panorama, rig.radiance, rig.backdrop, rig.turn, rig.gain) = (light.panorama, light.radiance, light.backdrop, light.turn, light.gain)
         unsafe (rig.sun, rig.size, rig.side, rig.filtered_side) = (surroundings.sun, surroundings.size, surroundings.side, surroundings.filteredSide)
         return unsafe arena.stored(rig)
     }
@@ -159,14 +155,14 @@ extension MaterialSurface: Equatable {
     }
 
     public convenience init(_ sky: (radiance: any MTLTexture, lamps: [shading_light]), library: MaterialLibrary) throws(RenderingError) {
-        try self.init(sky.lamps, in: Surroundings(radiance: sky.radiance), library: library)
+        try self.init(sky.lamps, in: Surroundings(illumination: Map(radiance: sky.radiance)), library: library)
     }
 
     public convenience init(in library: MaterialLibrary) throws(RenderingError) { try unsafe self.init(nil, in: library) }
 
     public convenience init(_ rig: shading_light_rig, in library: MaterialLibrary) throws(RenderingError) {
         let placed = unsafe rig.placed()
-        try self.init(placed.lamps, in: Surroundings(backdrop: placed.surroundings, masks: placed.masks), library: library)
+        try self.init(placed.lamps, in: Surroundings(illumination: Map(backdrop: placed.surroundings), masks: placed.masks), library: library)
     }
 
     public convenience init(_ rig: MaterialLibrary.Preset, in library: MaterialLibrary) throws(RenderingError) {
@@ -275,6 +271,7 @@ extension MaterialSurface: Equatable {
         public var object: UInt32 = 0
         public var cut: UInt32 = 0
         public var contents: UInt64 = 0
+        var surfaceTexels: UInt32?
 
         public init(_ surfaces: [MaterialSurface], as form: Form, identities: [UInt32] = []) {
             self.surfaces = surfaces
@@ -284,11 +281,10 @@ extension MaterialSurface: Equatable {
 
         public init(_ surface: MaterialSurface, as form: Form) { self.init([surface], as: form) }
 
-        fileprivate var library: MaterialLibrary? { surfaces.lazy.compactMap(\.library).first }
-
         @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_shape {
+            let depth = unsafe arena.stored(self.depth)
             let records = try unsafe surfaces.enumerated().map { entry throws(RenderingError) in
-                try unsafe entry.element.record(in: library, identity: identities.indices.contains(entry.offset) ? identities[entry.offset] : 0, depth: depth, arena: arena)
+                try unsafe entry.element.record(in: library, identity: identities.indices.contains(entry.offset) ? identities[entry.offset] : 0, depth: depth, texels: surfaceTexels, arena: arena)
             }
             var shape = unsafe material_shape(
                 surfaces: arena.copy(records), surface_count: records.count, form: .plane, cells: cells, origin: origin, size: size, thickness: thickness, rounding: rounding,
@@ -344,7 +340,7 @@ extension MaterialSurface: Equatable {
 
     @concurrent public init(_ shapes: [Shape], in owner: MaterialLibrary? = nil) async throws(RenderingError) {
         let library =
-            switch owner ?? shapes.lazy.compactMap(\.library).first {
+            switch owner ?? shapes.lazy.flatMap(\.surfaces).compactMap(\.source).first?.library {
             case let library?: library
             case nil: throw RenderingError.unmet(.requiredInput)
             }

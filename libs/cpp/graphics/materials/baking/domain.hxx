@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <vector>
 
@@ -142,18 +143,20 @@ struct Domain {
 struct Environment {
     explicit Environment(const material_environment& stated);
 
-    std::vector<material_supply> supplies;
-    std::optional<std::uint32_t> cycles;
-    std::optional<imaging_relief_sky_view> exposure;
-    std::optional<imaging_relief_erosion> weathering;
-    std::optional<material_wash> wash;
-    std::optional<material_grouping> grouping;
-    std::optional<material_outline> outline;
-    float finest;
     id<MTLTexture> _Nullable raised{};
-    bool borrows MEANING("Looks at a surface for a bake or a sampler, which has the heights found from normals and hands them over in raised"){};
     id<MTLBuffer> _Nullable outlines{};
     id<MTLBuffer> _Nullable units{};
+    std::vector<material_supply> supplies;
+    std::vector<material_supply_row> channels{};
+    std::optional<material_outline> outline;
+    float finest;
+    std::optional<std::uint32_t> cycles;
+    std::optional<imaging_relief_sky_view> exposure;
+    std::optional<material_grouping> grouping;
+    std::optional<material_wash> wash;
+    std::optional<imaging_relief_erosion> weathering;
+    bool borrows MEANING("Looks at a surface for a bake or a sampler, which has the heights found from normals and hands them over in raised"){};
+    bool restates{};
 
     auto supplied(material_property property) const -> id<MTLTexture> _Nullable;
 
@@ -161,18 +164,13 @@ struct Environment {
 
     auto normals() const -> id<MTLTexture> _Nullable { return !borrows && supplied(material_property_height) == nil ? supplied(material_property_geometry_normal) : nil; }
 
-    auto maps() const -> std::vector<id<MTLTexture>>;
-
-    auto supply(scheduling::Kernel kernel) const -> scheduling::Kernel;
+    auto maps() const {
+        return supplies | std::views::transform([](const material_supply& supply) static { return id<MTLTexture>{supply.texture}; });
+    }
 
     auto supply(scheduling::Pass pass, id<MTLTexture> _Nullable relief) const -> scheduling::Pass;
 
-    auto restates() const -> bool;
-
     auto hold(scheduling::Storing& storing) -> void;
-
-private:
-    auto known(id<MTLTexture> _Nullable relief) const -> std::vector<material_supply_row>;
 };
 
 struct Placement_maps {
@@ -193,7 +191,15 @@ auto floor_of(std::int64_t value, std::int64_t step) -> std::int64_t;
 
 auto tiles_in(const Window& window, Texels extent, std::int64_t step) -> std::vector<Tile>;
 
-auto parts_of(const Window& window, Texels side) -> std::vector<Window>;
+inline auto parts_of(Window window, Texels side) {
+    const auto across = (window.size.x + side.x - 1) / side.x;
+    const auto down = (window.size.y + side.y - 1) / side.y;
+    return std::views::indices(across * down) | std::views::transform([=](std::int64_t index) {
+        const Texels offset{.x = index % across * side.x, .y = index / across * side.y};
+        const auto left = window.size - offset;
+        return Window{.first = window.first + offset, .size = {.x = std::min(side.x, left.x), .y = std::min(side.y, left.y)}};
+    });
+}
 
 // --- [START]
 

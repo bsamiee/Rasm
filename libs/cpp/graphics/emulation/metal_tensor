@@ -4,70 +4,11 @@
 
 namespace metal {
 
-inline constexpr std::size_t dynamic_extent = ~std::size_t{0U};
+using std::dextents;
+using std::dynamic_extent;
+using std::extents;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-// --- [EXTENTS]
-
-template <typename Index, std::size_t... Sizes>
-class extents {
-public:
-    using index_type = Index;
-    using size_type = std::make_unsigned_t<Index>;
-    using rank_type = std::size_t;
-
-    constexpr extents() = default;
-
-    template <std::convertible_to<Index>... Given>
-        requires(sizeof...(Given) > 0U && sizeof...(Given) == sizeof...(Sizes))
-    explicit constexpr extents(const Given... given)
-        : sides{{static_cast<Index>(given)...}} {}
-
-    template <std::convertible_to<Index>... Given>
-        requires(sizeof...(Given) > 0U && sizeof...(Given) < sizeof...(Sizes) && sizeof...(Given) == ((Sizes == dynamic_extent) + ... + 0U))
-    explicit constexpr extents(const Given... given) {
-        const Index stated[]{static_cast<Index>(given)...};
-        rank_type next = 0U;
-        for (rank_type at = 0U; at < rank(); ++at) {
-            sides[at] = static_extent(at) == dynamic_extent ? stated[next++] : Index(static_extent(at));
-        }
-    }
-
-    template <typename Other, std::size_t... Others>
-        requires(sizeof...(Others) == sizeof...(Sizes))
-    constexpr extents(const extents<Other, Others...> other) {
-        for (rank_type at = 0U; at < rank(); ++at) {
-            sides[at] = Index(other.extent(at));
-        }
-    }
-
-    static constexpr auto rank() -> rank_type { return sizeof...(Sizes); }
-
-    static constexpr auto rank_dynamic() -> rank_type { return ((Sizes == dynamic_extent) + ... + 0U); }
-
-    static constexpr auto static_extent(const rank_type at) -> std::size_t { return array<std::size_t, sizeof...(Sizes)>{{Sizes...}}[at]; }
-
-    constexpr auto extent(const rank_type at) const -> Index { return sides[at]; }
-
-private:
-    array<Index, sizeof...(Sizes)> sides{{(Sizes == dynamic_extent ? Index(0) : Index(Sizes))...}};
-};
-
-namespace emulation {
-
-template <typename Index, typename Sequence>
-struct Dynamic_extents;
-
-template <typename Index, std::size_t... At>
-struct Dynamic_extents<Index, index_sequence<At...>> {
-    using type = extents<Index, (static_cast<void>(At), dynamic_extent)...>;
-};
-
-}
-
-template <typename Index, std::size_t Rank>
-using dextents = emulation::Dynamic_extents<Index, make_index_sequence<Rank>>::type;
 
 // --- [TENSORS]
 
@@ -92,12 +33,7 @@ public:
     constexpr tensor() = default;
 
     constexpr tensor(Element* const elements, const Extents sizes)
-        : first(elements), sides(sizes) {
-        index_type step = 1;
-        for (rank_type at = 0U; at < Extents::rank(); step *= sides.extent(at++)) {
-            steps[at] = step;
-        }
-    }
+        : tensor(elements, sizes, dimensions([layout = std::layout_left::mapping<Extents>(sizes)](rank_type axis) { return layout.stride(axis); })) {}
 
     constexpr tensor(Element* const elements, const Extents sizes, const strides_type strides)
         : first(elements), sides(sizes), steps(strides) {}
@@ -105,11 +41,7 @@ public:
     template <typename Other, typename Others, typename Origin, typename... Marks>
         requires(std::convertible_to<Other*, Element*> && Others::rank() == Extents::rank())
     constexpr tensor(const tensor<Other, Others, Origin, Marks...>& other)
-        : first(other.data_handle()), sides(other.get_extents()) {
-        for (rank_type at = 0U; at < Extents::rank(); ++at) {
-            steps[at] = index_type(other.get_stride(at));
-        }
-    }
+        : first(other.data_handle()), sides(other.get_extents()), steps(dimensions([&](rank_type axis) { return other.get_stride(axis); })) {}
 
     static constexpr auto get_rank() -> rank_type { return Extents::rank(); }
 
@@ -131,12 +63,38 @@ public:
 
     // --- [ELEMENTS]
 
-    constexpr auto operator[](const strides_type at) const -> Element& { return first[offset(at)]; }
+    template <typename Index>
+    constexpr auto operator[](const array<Index, get_rank()>& at) const -> Element& {
+        return first[offset(at)];
+    }
 
     template <std::convertible_to<index_type>... At>
         requires(sizeof...(At) == Extents::rank())
     constexpr auto operator[](const At... at) const -> Element& {
-        return first[offset({{static_cast<index_type>(at)...}})];
+        return (*this)[strides_type{{static_cast<index_type>(at)...}}];
+    }
+
+    template <typename Index>
+    constexpr auto get(const array<Index, get_rank()>& at) const -> value_type {
+        const auto from = dimensions([&](rank_type axis) { return get_extent(axis) == 1 && at[axis] > 0 ? 0 : at[axis]; });
+        return contains(from) ? (*this)[from] : value_type{};
+    }
+
+    template <std::convertible_to<index_type>... At>
+        requires(sizeof...(At) == get_rank())
+    constexpr auto get(const At... at) const -> value_type {
+        return get(strides_type{{static_cast<index_type>(at)...}});
+    }
+
+    template <typename Index>
+    constexpr auto set(const value_type value, const array<Index, get_rank()>& at) const -> void {
+        contains(at) ? void((*this)[at] = value) : void();
+    }
+
+    template <std::convertible_to<index_type>... At>
+        requires(sizeof...(At) == get_rank())
+    constexpr auto set(const value_type value, const At... at) const -> void {
+        set(value, strides_type{{static_cast<index_type>(at)...}});
     }
 
     // --- [SLICES]
@@ -145,24 +103,27 @@ public:
         requires(sizeof...(At) == Extents::rank())
     constexpr auto slice(const At... at) const {
         const strides_type origin{{static_cast<index_type>(at)...}};
-        if constexpr (sizeof...(Sizes) > 0U) {
-            using Sides = extents<index_type, Sizes...>;
-            return tensor<Element, Sides, tensor_inline, Tags...>(first + offset(origin), Sides(), steps);
-        } else {
-            using Sides = dextents<index_type, Extents::rank()>;
-            return [&]<std::size_t... Axis>(index_sequence<Axis...>) {
-                return tensor<Element, Sides, tensor_inline, Tags...>(first + offset(origin), Sides((sides.extent(Axis) - origin[Axis])...), steps);
-            }(make_index_sequence<Extents::rank()>{});
-        }
+        using Sides = std::conditional_t<sizeof...(Sizes) == 0U, dextents<index_type, get_rank()>, extents<index_type, Sizes...>>;
+        using Slice = std::conditional_t<std::same_as<Descriptor, tensor_handle> && !(std::same_as<Tags, tensor_offset> || ...),
+            tensor<Element, Sides, Descriptor, tensor_offset, Tags...>,
+            tensor<Element, Sides, Descriptor, Tags...>>;
+        const auto remaining = [&](rank_type axis) { return Sides::static_extent(axis) == dynamic_extent ? get_extent(axis) - origin[axis] : index_type(Sides::static_extent(axis)); };
+        return [&]<std::size_t... Axis>(index_sequence<Axis...>) { return Slice(first + offset(origin), Sides(remaining(Axis)...), steps); }(make_index_sequence<get_rank()>{});
     }
 
 private:
-    constexpr auto offset(const strides_type at) const -> std::ptrdiff_t {
-        std::ptrdiff_t place = 0;
-        for (rank_type axis = 0U; axis < Extents::rank(); ++axis) {
-            place += std::ptrdiff_t(at[axis]) * std::ptrdiff_t(steps[axis]);
-        }
-        return place;
+    static constexpr auto dimensions(const auto along) -> strides_type {
+        return [&]<std::size_t... Axis>(index_sequence<Axis...>) { return strides_type{{index_type(along(Axis))...}}; }(make_index_sequence<get_rank()>{});
+    }
+
+    template <typename Index>
+    constexpr auto contains(const array<Index, get_rank()>& at) const -> bool {
+        return [&]<std::size_t... Axis>(index_sequence<Axis...>) { return ((at[Axis] >= 0 && std::cmp_less(at[Axis], get_extent(Axis))) && ...); }(make_index_sequence<get_rank()>{});
+    }
+
+    template <typename Index>
+    constexpr auto offset(const array<Index, get_rank()>& at) const -> std::ptrdiff_t {
+        return std::inner_product(at.begin(), at.end(), steps.begin(), std::ptrdiff_t{}, std::plus{}, std::multiplies<std::ptrdiff_t>{});
     }
 
     Element* first = nullptr;

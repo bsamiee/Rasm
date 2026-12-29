@@ -6,6 +6,7 @@
 #include "graphics/imaging/print/sheet_light.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/paper.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/substances.h" // IWYU pragma: export
 #ifndef __METAL_VERSION__
 #include <stddef.h>
@@ -23,10 +24,11 @@ extern "C" {
 
 typedef enum imaging_paint_limit : uint32_t {
     imaging_paint_limit_pigments = 12U,
-    imaging_paint_limit_planes MEANING("Planes of four pigments") = 3U,
+    imaging_paint_limit_planes MEANING("Planes of four pigments") = imaging_paint_limit_pigments / 4U,
     imaging_paint_limit_scales = 14U,
     imaging_paint_limit_levels = 16U,
     imaging_paint_limit_rounds = 6U,
+    imaging_paint_limit_lane_steps = 4096U,
     imaging_paint_limit_drawings = 16U,
     imaging_paint_limit_brushes MEANING("Brushes that paint from the picture whose strokes a clip keeps, or a caller hands over") = 16U,
     imaging_paint_limit_media = 8U,
@@ -39,11 +41,14 @@ typedef enum imaging_paint_column : uint32_t { imaging_paint_column_grains = 4U,
 typedef enum imaging_paint_table : uint32_t {
     imaging_paint_table_side = 33U,
     imaging_paint_table_columns = imaging_paint_column_facing,
-    imaging_paint_table_rows = 16U,
+    imaging_paint_table_rows = imaging_paint_limit_pigments + imaging_paint_limit_planes + 1U,
     imaging_paint_table_flakes = imaging_paint_column_middle - imaging_paint_column_grains
 } imaging_paint_table;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_paint_constant : uint32_t { imaging_paint_constant_flakes } imaging_paint_constant;
+
+CONSTANT float imaging_paint_water_weight = 1000.0F * shading_standard_gravity;
+CONSTANT float imaging_paint_drying_depth MEANING("Depth in meters of the film whose drying time the medium states") = 1.0e-4F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -268,7 +273,7 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_paint_role : uint
 
 static_assert(sizeof(imaging_paint_pigment) == sizeof(shading_pigment) + sizeof(imaging_ink_metal) + 16U
               && sizeof(imaging_paint_palette) == imaging_paint_limit_pigments * sizeof(imaging_paint_pigment) + 16U && alignof(imaging_paint_palette) == 4U);
-static_assert(imaging_paint_limit_pigments == 4U * imaging_paint_limit_planes && imaging_paint_table_rows == imaging_paint_limit_pigments + imaging_paint_limit_planes + 1U);
+static_assert(imaging_paint_limit_pigments == 4U * imaging_paint_limit_planes);
 static_assert(sizeof(imaging_paint_sheet) == 24U + sizeof(shading_paper_tooth) && sizeof(imaging_paint_water) == 48U && sizeof(imaging_paint_lanes) == 32U && sizeof(imaging_paint_round) == 20U
               && sizeof(imaging_paint_wash) == 36U + 4U * imaging_paint_limit_pigments && sizeof(imaging_paint_brush) == 124U + 8U * imaging_paint_limit_pigments);
 static_assert(sizeof(imaging_paint_medium) == sizeof(imaging_paint_palette) + sizeof(imaging_paint_water)

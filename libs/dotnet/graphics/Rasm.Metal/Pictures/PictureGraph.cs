@@ -243,14 +243,11 @@ internal sealed class PictureGraph {
                 .Rows(brought.Constants, static (digest, constant) => digest.Integer(constant.index).Integer((int)constant.type).Integer(constant.value))), held.Edges), step.Record);
 
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashRecord((XxHash128 Digest, Seq<UInt128> Edges) held, KernelRecord record)
-        => record.Stated([]).FoldM(
-            (held.Digest.Integer(PictureDigest.s_library(record.Library)).Text(record.Function).Integer(record.GroupBytes)
+        => record.Parameters.Fold(
+            Fin.Succ((held.Digest.Integer(PictureDigest.s_library(record.Library)).Text(record.Function).Integer(record.GroupBytes)
                 .Rows(record.Constants, static (written, constant) => written.Integer(constant.Index).Integer(constant.Value))
-                .Optional(record.Grid, static (written, grid) => written.Integer(grid.Width).Integer(grid.Height).Integer(grid.Depth).Flag(grid.Grouped).Flag(grid.Tiled)), held.Edges),
-            (written, buffer) => buffer switch {
-                BoundRecord rows => HashBound(written, rows),
-                BufferRange => Fault.Of(ImagingReason.Unsupported, (record.Function, nameof(BufferRange))),
-            }).As();
+                .Optional(record.Grid, static (written, grid) => written.Integer(grid.Width).Integer(grid.Height).Integer(grid.Depth).Flag(grid.Grouped).Flag(grid.Tiled)), held.Edges)),
+            (written, rows) => written.Bind(state => HashBound(state, rows)));
 
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashBound((XxHash128 Digest, Seq<UInt128> Edges) held, BoundRecord record)
         => record.Handles.FoldM((Digest: held.Digest.Bytes(record.Bytes.Span).Integer(record.Handles.Count), held.Edges), (written, handle) => handle.Source is Picture or KernelVolume

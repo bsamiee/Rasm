@@ -12,43 +12,42 @@ namespace Rasm.Materials.Metal.Benchmarks;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("Metal", "MaterialRaster", CpuCounterDiagnoser.ProcessCounters)]
-public class MaterialRasterBenchmarks {
-    private const int PictureSide = 1024;
-    private const float Below = 0.003f;
+public abstract class MaterialBenchmarks : MetalBenchmarks<MaterialRaster> {
+    public abstract int Texels { get; init; }
 
-    private EnvIO? _scope;
+    private protected abstract (MaterialDesign Design, MaterialDomain.Tile Tile) Source(MetalMaterials library, PixelExtent extent);
+
+    protected sealed override IO<MaterialRaster> Open
+        => from library in MetalMaterials.Default
+           let source = Source(library, PixelExtent.Validated(Texels, Texels).ThrowIfFail())
+           from program in use(library.Compile(source.Design))
+           from raster in program.Raster(source.Tile)
+           select raster;
+}
+
+[BenchmarkCategory("Metal", "MaterialRaster", CpuCounterDiagnoser.ProcessCounters)]
+public class MaterialRasterBenchmarks : MaterialBenchmarks {
+    private const float Below = 0.003f;
     private MaterialDesign? _design;
-    private MaterialRaster? _raster;
     private int _moves;
 
     [Params(512, 2048)]
-    public int Texels { get; init; }
+    public override int Texels { get; init; }
 
-    [GlobalSetup]
-    public void Prepare() {
-        EnvIO scope = EnvIO.New(token: CancellationToken.None);
-        _scope = scope;
-        PixelExtent size = PixelExtent.Validated(PictureSide, PictureSide).ThrowIfFail();
-        PixelFrame picture = new(default, size, size, new PixelContent.Values(), static index => new Vector4((float)(index % PictureSide) / (PictureSide - 1)));
+    private protected override (MaterialDesign Design, MaterialDomain.Tile Tile) Source(MetalMaterials library, PixelExtent extent) {
+        PixelExtent size = PixelExtent.Validated(1024, 1024).ThrowIfFail();
+        PixelFrame picture = new(default, size, size, new PixelContent.Values(), index => new Vector4((float)(index % size.Width) / (size.Width - 1)));
         material_texture texture = new() {
             color = Vector128.Create(0.5f, 0.25f, 0.125f, 1f), ior = 1.5f,
             film_ior = MaterialPresets.material_texture_photograph.Read(static (ref material_texture stage) => ref stage.film_ior).ToFin().ThrowIfFail(),
         };
-        (MaterialDesign design, MaterialRaster raster) = (from library in MetalMaterials.Default
-                                                          from made in IO.lift(MaterialDesign.Of("body", texture, library)
-                                                              .Bind(body => body.Edit(
-                                                                  MaterialEdit.Field("ramp", new field_picture { sampling = field_sampling.linear }),
-                                                                  MaterialEdit.Set($"ramp.{nameof(field_picture.picture)}", picture),
-                                                                  body.Control("body", static (ref material_texture stage) => ref stage.roughness).Follow("ramp", (0d, 0.25f), (1d, 0.75f)),
-                                                                  MaterialEdit.Add("relief", new material_displacement { height = Below }),
-                                                                  MaterialEdit.Add("cover", new material_displacement()))))
-                                                          from extent in IO.lift(PixelExtent.Validated(Texels, Texels))
-                                                          from program in use(library.Compile(made))
-                                                          from held in use(program.Raster(new MaterialDomain.Tile(extent) { Edges = (WrapMode.Clamp, WrapMode.Clamp) }))
-                                                          select (made, held)).Run(scope);
-        (_design, _raster) = (design, raster);
-        Verify();
+        _design = MaterialDesign.Of("body", texture, library).Bind(body => body.Edit(
+            MaterialEdit.Field("ramp", new field_picture { sampling = field_sampling.linear }),
+            MaterialEdit.Set($"ramp.{nameof(field_picture.picture)}", picture),
+            body.Control("body", static (ref material_texture stage) => ref stage.roughness).Follow("ramp", (0d, 0.25f), (1d, 0.75f)),
+            MaterialEdit.Add("relief", new material_displacement { height = Below }),
+            MaterialEdit.Add("cover", new material_displacement()))).ThrowIfFail();
+        return (_design, new MaterialDomain.Tile(extent) { Edges = (WrapMode.Clamp, WrapMode.Clamp) });
     }
 
     [Benchmark]
@@ -57,13 +56,7 @@ public class MaterialRasterBenchmarks {
         return planes.Textures.Count;
     }
 
-    [GlobalCleanup]
-    public void Close() {
-        Verify();
-        _scope?.Dispose();
-    }
-
-    private void Verify() {
+    protected override void Verify() {
         for (int move = 0; move < 2; move++) {
             float height = Below + Height(_moves);
             using MaterialPlanes planes = Moved();
@@ -73,11 +66,11 @@ public class MaterialRasterBenchmarks {
         }
     }
 
-    private MaterialPlanes Moved()
-        => DigestValidator.Required(_design).Edit(MaterialEdit.Set("cover.height", Height(_moves++))).ThrowIfFail() switch {
-            var edited => DigestValidator.Required(_raster).Follow(edited, [MaterialProperty.SpecularRoughness, MaterialProperty.Height]).Run(DigestValidator.Required(_scope))
-                .IfNone(static () => throw new InvalidOperationException(nameof(MaterialRaster.Follow))),
-        };
+    private MaterialPlanes Moved() {
+        MaterialDesign edited = DigestValidator.Required(_design).Edit(MaterialEdit.Set("cover.height", Height(_moves++))).ThrowIfFail();
+        return Resource.Follow(edited, [MaterialProperty.SpecularRoughness, MaterialProperty.Height]).Run(Scope)
+            .IfNone(static () => throw new InvalidOperationException(nameof(MaterialRaster.Follow)));
+    }
 
     private static float Height(int move) => 0.001f * (1 + move % 2);
 }

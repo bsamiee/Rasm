@@ -4,13 +4,10 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstdint>
-#include <optional>
 #include <ranges>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "graphics/imaging/color/channels.h"
@@ -40,8 +37,8 @@ TEST_CASE("Differences in straight light take the whole gain of target over floo
         const auto reference = image.solid({0.375F, 0.375F, 0.375F, 0.75F}, shifts.size());
         const auto reach = image.plane(std::to_array<std::array<float, 4>>({{1, 0, 0, 0}, {quantile, 1, 0, 0}}), 2);
         const imaging_difference_settings parameters{
-            .reference = std::bit_cast<shading_texture_table>(reference.gpuResourceID),
-            .reach = std::bit_cast<shading_texture_table>(reach.gpuResourceID),
+            .reference = texture_table(reference),
+            .reach = texture_table(reach),
             .gain = target,
             .low = 1,
             .high = 8,
@@ -79,18 +76,16 @@ TEST_CASE("Channel routes select from the input or a second image, and each late
         return Instruction<imaging_channels>{.parameters = {.source = source, .red = red, .green = green, .blue = blue, .alpha = alpha}};
     };
     with_image(input.size(), 1, [&](const Image& image) {
-        const auto source = attached ? std::optional{image.plane(second, second.size())} : std::nullopt;
+        const id<MTLTexture> source = attached ? image.plane(second, second.size()) : nil;
         const struct {
             Instruction<imaging_channels> routed;
             parameter_step opaque{};
             Instruction<imaging_channels> reversed;
-        } program{
-            .routed = route(routes, source ? std::bit_cast<shading_texture_table>((*source).gpuResourceID) : shading_texture_table{}),
-            .opaque = {.stride = sizeof(parameter_step), .reserved = {}},
-            .reversed = route(reverse)
-        };
-        auto reads = source ? std::vector<id<MTLAllocation>>{*source} : std::vector<id<MTLAllocation>>{};
-        const auto actual = image.color_program(std::vector<std::string>{"imaging_channels", "imaging_opaque", "imaging_channels"}, image.uniform(program), input, std::move(reads));
+        } program{.routed = route(routes, texture_table(source)), .opaque = {.stride = sizeof(parameter_step), .reserved = {}}, .reversed = route(reverse)};
+        const auto actual = image.color_program(std::vector<std::string>{"imaging_channels", "imaging_opaque", "imaging_channels"},
+            image.uniform(program),
+            input,
+            source != nil ? std::vector<id<MTLAllocation>>{source} : std::vector<id<MTLAllocation>>{});
         image.each_pixel(actual, [&](NSUInteger x, NSUInteger, const auto& pixel) {
             constexpr std::array<float, 4> absent{};
             const auto channels = std::views::concat(input[x], attached ? second[x] : absent);
@@ -107,7 +102,7 @@ TEST_CASE("A matte shows the table entry of each whole index and clears every ot
     with_image(indices.size(), 1, [&](const Image& image) {
         const auto entries = image.plane(table, table.size());
         const auto input = indices | std::views::transform([](float index) static { return std::array{index, 1.0F, 1.0F, 1.0F}; }) | std::ranges::to<std::vector>();
-        const auto actual = image.color_program("imaging_matte", imaging_matte{.table = std::bit_cast<shading_texture_table>(entries.gpuResourceID)}, input, {entries});
+        const auto actual = image.color_program("imaging_matte", imaging_matte{.table = texture_table(entries)}, input, {entries});
         CHECK_THAT(actual, Catch::Matchers::RangeEquals(expected));
     });
 }

@@ -20,9 +20,9 @@ public import ShadingLayout
     public init(_ flare: imaging_flare = .init()) { self.flare = flare }
 
     @safe public init(_ look: imaging_flare_scene) {
-        @unsafe func rows<Row>(_ first: UnsafePointer<Row>?, _ count: UInt32) -> [Row] { unsafe Array(UnsafeBufferPointer(start: first, count: first == nil ? 0 : Int(count))) }
+        @unsafe func rows<Row>(_ first: UnsafePointer<Row>?, _ count: UInt32) -> UnsafeBufferPointer<Row> { unsafe UnsafeBufferPointer(start: first, count: first == nil ? 0 : Int(count)) }
         unsafe self.init(look.flare)
-        unsafe lamps = rows(look.lamps.first, look.lamps.count)
+        unsafe lamps = Array(rows(look.lamps.first, look.lamps.count))
         let scale = unsafe look.size
         unsafe elements = rows(look.elements.first, look.elements.count).map { element in element.scaled(by: scale) }
         unsafe (glass, ghosts, shafts, threshold, knee) = (look.glass, look.ghosts, look.shafts, look.threshold, look.knee)
@@ -93,16 +93,8 @@ extension imaging_flare_element {
         self.init()
         (self.shape, self.size, self.light) = (shape, size, .init(light))
         (copies, first, last, spacing, answer) = (1, 1, 1, 1, .steady)
-        color_count = UInt32(min(colors.count, Int(imaging_flare_color_limit)))
-        withUnsafeMutableBytes(of: &self.colors) { held in
-            colors.map { color in packed_float3(color) }.withUnsafeBytes { stated in unsafe held.copyMemory(from: UnsafeRawBufferPointer(rebasing: stated.prefix(held.count))) }
-        }
-    }
-
-    package func scaled(by unit: Float) -> Self {
-        var scaled = self
-        (scaled.size, scaled.width, scaled.softness, scaled.pitch) = (unit * size, unit * width, unit * softness, unit * pitch)
-        scaled.offset *= unit
-        return scaled
+        let ramp = colors.prefix(Int(imaging_flare_color_limit)).map { packed_float3($0) }
+        color_count = UInt32(ramp.count)
+        withUnsafeMutableBytes(of: &self.colors) { held in ramp.withUnsafeBytes { stated in unsafe held.copyMemory(from: stated) } }
     }
 }

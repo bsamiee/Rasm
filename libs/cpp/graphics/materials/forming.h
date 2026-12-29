@@ -55,7 +55,18 @@ constant bool material_is_varied [[function_constant(0)]];
 constant bool material_is_carried [[function_constant(1)]];
 constant uint material_absent [[function_constant(2)]];
 
-template <typename Stage>
+template <auto Part, typename Stage>
+static inline auto clear_absent_part(thread Stage& own) -> decltype(void(own.*Part = {})) {
+    own.*Part = {};
+}
+
+MEANING("Pairs each part with its specialization bit so the compiler drops it where the design leaves it out") template <auto... Part, typename Stage, uint... Bit>
+static inline auto clear_absent_parts([[maybe_unused]] thread Stage& own, metal::integer_sequence<uint, Bit...>) -> void {
+    [[maybe_unused]] const uint absent = is_function_constant_defined(material_absent) ? material_absent : 0U;
+    (((absent & (1U << Bit)) != 0U ? clear_absent_part<Part>(own) : void()), ...);
+}
+
+template <typename Stage, auto... Part>
 struct Stage_controls {
     const device Stage& record;
     constant material_following* following MEANING("Null where no control follows a field, as its buffer is not bound then");
@@ -70,34 +81,48 @@ struct Stage_controls {
         return followed.samples[followed.each * texel];
     }
 
-    auto level(const uint entry) const -> Dual<2> { return sampled(entry).lane(following->followed.first[entry].lane); }
-
-    static auto change(const Dual<2> level) -> float { return metal::sqrt(metal::length_squared(level.slope) + level.slope_variance()); }
-
-    static auto step(const Dual<2> level) -> float {
-        constexpr float least_change = 0x1p-10F;
-        return metal::max(change(level), least_change * metal::abs(level.value));
-    }
-
     [[gnu::noinline]] auto hidden_share() const -> float {
-        return fold(controls(), 0.0F, [&](const uint index, const float held) {
-            const field_control control = following->controls.first[index];
-            const auto found = [&] { return control.hidden(sampled(control.field - 1U), [&](const uint knot) { return control.response.knots.first[knot]; }); };
-            return control.offset == __builtin_offsetof(Stage, share) && control.rows == 0U ? found() : held;
-        });
+        if constexpr (Stage::surfaces == 2U) {
+            return fold(controls(), 0.0F, [&](const uint index, const float held) {
+                const field_control control = following->controls.first[index];
+                return control.offset == __builtin_offsetof(Stage, share) && control.rows == 0U ? control.hidden(sampled(control.field - 1U)) : held;
+            });
+        } else {
+            return 0.0F;
+        }
     }
 
-    MEANING("Writes what its fields say here into a copy of the record, the controls of one of them moved on by a step of it") auto apply(thread Stage& own, const uint moved, const float step) const
-        -> void {
+    MEANING("Writes what its fields say here into a copy of the record, the controls of one of them moved on by a step of it") [[gnu::always_inline]] auto apply(
+        thread Stage& own, const uint moved, const float step) const -> void {
         thread uchar* const bytes = reinterpret_cast<thread uchar*>(&own);
         each(controls(), [&](const uint index) {
             const field_control control = following->controls.first[index];
             const uint entry = control.field - 1U;
-            const Field_sample sample = sampled(entry);
-            const auto knots = [&](const uint knot) { return control.response.knots.first[knot]; };
             const bool moves = entry == moved && (control.scalar == parameter_scalar_float32 || control.scalar == parameter_scalar_float16);
-            control.store(control(sample, knots, moves ? step : 0.0F), bytes);
+            control.store(control(sampled(entry), moves ? step : 0.0F), bytes);
         });
+    }
+
+    MEANING("Runs a stage at its stated controls, then again for each field that changes here, with that field moved on by a step") template <bool Separate = false,
+        typename State,
+        typename Round,
+        typename... Continue>
+    auto follow(const thread State& start, const Round& run, const Continue... continuing) const -> State {
+        constexpr float least_change = 0x1p-10F;
+        const auto formed = [&](const uint round, const thread State& held) {
+            const uint entry = round - 1U;
+            const Dual<2> level = round > 0U ? sampled(entry).lane(following->followed.first[entry].lane) : Dual<2>();
+            const float change = metal::sqrt(level.slope_energy().value);
+            const auto moved = [&]() __attribute__((always_inline)) -> State {
+                const float step = metal::max(change, least_change * metal::abs(level.value));
+                Stage own = record;
+                material_is_varied ? apply(own, entry, step) : void();
+                clear_absent_parts<Part...>(own, metal::make_integer_sequence<uint, sizeof...(Part)>{});
+                return run(own, round, level, step, held);
+            };
+            return round == 0U || change > 0.0F ? by_reference<Separate>(moved) : held;
+        };
+        return fold(Steps<field_controls_limit + 1U>(carried() + 1U), start, formed, continuing...);
     }
 };
 
@@ -109,6 +134,8 @@ MEANING("Where a surface is read: at its texel, or in the middle of the piece th
 
     auto once() const -> bool { return reach == field_reach_piece || reach == field_reach_surface; }
 
+    auto pieced() const -> bool { return reach == field_reach_piece && present(float3(held.unit.half_extent).xy); }
+
     auto site() const -> Surface_location { return over(held.site); }
 
     auto stock() const -> Surface_location { return over(held.stock); }
@@ -116,8 +143,6 @@ MEANING("Where a surface is read: at its texel, or in the middle of the piece th
     auto within() const -> Surface_location { return once() && !pieced() ? whole() * float3(1.0F, -1.0F, 1.0F) : over(held.unit.within); }
 
 private:
-    auto pieced() const -> bool { return reach == field_reach_piece && present(float3(held.unit.half_extent).xy); }
-
     auto over(const Surface_location& at) const -> Surface_location { return pieced() ? middle(at) : once() ? whole() : at; }
 
     auto middle(const Surface_location& at) const -> Surface_location {
@@ -173,9 +198,9 @@ struct Material_host {
 
     [[gnu::always_inline]] auto surface(const uint number) const -> Surface_state {
         return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
-            Surface_state own = number != 0U ? surfaces[number - 1U].texels[texel.index] : held;
-            once() ? center(own) : void();
-            return own;
+            const Surface_state own = number != 0U ? surfaces[number - 1U].texels[texel.index] : held;
+            const Sampled_location there{own, region, reach};
+            return there.once() ? own.with<&Surface_state::site, &Surface_state::stock, &Surface_state::unit>(there.site(), there.stock(), with<&Surface_unit::within>(own.unit, there.within())) : own;
         });
     }
 
@@ -184,7 +209,7 @@ struct Material_host {
     measured(const shading_texture_table map, const shading_texture_table pieces, const uint property, const float radius) const -> Field_sample {
         const bool opens = property == uint(material_property_sky);
         const bool counted = once() && !metal::is_null_texture(pieces);
-        const Supplied whole = counted ? Piece_means{pieces}.of(reach == field_reach_piece && present(float3(held.unit.half_extent).xy) ? held.element : 0U) : Supplied{{}, 0.0F};
+        const Supplied whole = counted ? Piece_means{pieces}.of(location().pieced() ? held.element : 0U) : Supplied{{}, 0.0F};
         const auto read = [&]() __attribute__((always_inline)) {
             const Surface_location site = location().site();
             const Surface_location there = within(site, region);
@@ -209,16 +234,6 @@ struct Material_host {
         const auto lanes = whole.share.value > 0.0F ? whole.lanes : read();
         return {lanes[0], lanes[1], lanes[2], lanes[3]};
     }
-
-private:
-    MEANING("Moves a surface to the middle it is read at") auto center(thread Surface_state& own) const -> void {
-        const Sampled_location there{own, region, reach};
-        const Surface_location site = there.site();
-        const Surface_location stock = there.stock();
-        own.unit.within = there.within();
-        own.site = site;
-        own.stock = stock;
-    }
 };
 
 template <typename Pages>
@@ -242,68 +257,26 @@ template <typename Pages>
 
 // --- [STAGES]
 
-template <typename Stage>
-static inline auto supplies_slope(const Stage& own, const int) -> decltype(own.supplies_slope()) {
-    return own.supplies_slope();
-}
+template <typename Stage, typename = void>
+inline constexpr constant bool has_contributions = false;
 
 template <typename Stage>
-static inline auto supplies_slope(const Stage&, const long) -> bool {
+inline constexpr constant bool has_contributions<Stage, decltype(void(&Stage::gives))> = true;
+
+template <typename Stage>
+static inline auto supplies_slope(const Stage&) -> bool {
     return false;
 }
 
 template <typename Stage>
-static inline auto sets_overburden(const Stage& own, const int) -> decltype(own.sets_overburden()) {
-    return own.sets_overburden();
-}
-
-template <typename Stage>
-static inline auto sets_overburden(const Stage&, const long) -> bool {
+static inline auto sets_overburden(const Stage&) -> bool {
     return false;
 }
 
-template <auto Part, typename Stage>
-static inline auto clear_absent_part(thread Stage& own) -> decltype(void(own.*Part = {})) {
-    own.*Part = {};
-}
-
-template <auto Part, typename Stage>
-static inline auto past_absent_part(thread Stage& own, const uint left) -> uint {
-    (left & 1U) != 0U ? clear_absent_part<Part>(own) : void();
-    return left >> 1U;
-}
-
-MEANING("Clears the parts of a record that do nothing, beside the text that runs it, so that the compiler drops them there") template <auto... Part, typename Stage>
-static inline auto clear_absent_parts([[maybe_unused]] thread Stage& own) -> void {
-    [[maybe_unused]] uint left = is_function_constant_defined(material_absent) ? material_absent : 0U;
-    (void(left = past_absent_part<Part>(own, left)), ...);
-}
-
-MEANING("Runs a stage once by the record its fields state here, then once more for each field that changes here, with that field moved on by a step. Every round has a record of its own to "
-        "change") template <typename Stage, typename State, typename Round, typename... Continue>
-static inline auto fold_followed(const Stage_controls<Stage>& controls, const thread State& start, const Round& run, const Continue... continuing) -> State {
-    return fold(
-        Steps<field_controls_limit + 1U>(controls.carried() + 1U),
-        start,
-        [&](const uint round, const thread State& held) {
-            const uint entry = round - 1U;
-            const Dual<2> level = round > 0U ? controls.level(entry) : Dual<2>();
-            const float step = controls.step(level);
-            const auto moved = [&] {
-                Stage own = controls.record;
-                material_is_varied ? controls.apply(own, entry, step) : void();
-                return run(own, round, level, step, held);
-            };
-            return round == 0U || controls.change(level) > 0.0F ? moved() : held;
-        },
-        continuing...);
-}
-
-MEANING("Forms a stage into its texel, and tells whether it states itself what lies on the ground after it") template <auto... Part, typename Stage, typename Form>
-static inline auto formed_following(const Stage_controls<Stage> controls, device Surface_state& after, const Form form) -> bool {
-    const auto formed = [&](thread Stage& own, const uint round, const Dual<2> level, const float step, const Followed_relief& held) -> Followed_relief {
-        clear_absent_parts<Part...>(own);
-        const Surface_state found = by_reference<separate_formation<Stage>>([&]() __attribute__((always_inline)) { return form(own); });
+MEANING("Forms a stage into its texel, and tells whether it states itself what lies on the ground after it") template <typename Stage, auto... Part, typename Form>
+static inline auto formed_following(const Stage_controls<Stage, Part...> controls, device Surface_state& after, const Form form) -> bool {
+    const auto formed = [&](const Stage& own, const uint round, const Dual<2> level, const float step, const Followed_relief& held) __attribute__((always_inline)) -> Followed_relief {
+        const Surface_state found = form(own);
         const auto settled = [&]() -> Followed_relief {
             const Dual<2> height = after.height;
             const Dual<2> coat = after.coat;
@@ -313,11 +286,11 @@ static inline auto formed_following(const Stage_controls<Stage> controls, device
         };
         const auto kept = [&]() -> Followed_relief {
             after = found;
-            return {Dual<2>(), Dual<2>(), supplies_slope(own, 0), sets_overburden(own, 0)};
+            return {.supplies_slope = supplies_slope(own), .sets_overburden = sets_overburden(own)};
         };
         return round > 0U ? settled() : kept();
     };
-    const Followed_relief carried = fold_followed(controls, Followed_relief{}, formed, [](const Followed_relief held) { return !held.supplies_slope; });
+    const Followed_relief carried = controls.template follow<separate_formation<Stage>>(Followed_relief{}, formed, [](const Followed_relief held) { return !held.supplies_slope; });
     const auto carry = [&] {
         const Dual<2> height = after.height;
         const Dual<2> coat = after.coat;
@@ -338,7 +311,7 @@ template <material_loss Loss, typename Stage, auto... Part>
     const device Surface_state* second [[buffer(5)]],
     constant material_history& history [[buffer(material_history_slot)]]) {
     const uint index = Bake_pixel{region}.index;
-    const Stage_controls<Stage> controls{record, material_is_varied ? &following : nullptr, index};
+    const Stage_controls<Stage, Part...> controls{record, material_is_varied ? &following : nullptr, index};
     const bool remembers = Loss != material_loss_none || (material_has_losses && history.inactive == 0U);
     const auto past = [&] { return Stage_history{history, index}; };
     const auto run = [&] {
@@ -346,31 +319,41 @@ template <material_loss Loss, typename Stage, auto... Part>
         const Dual<2> ground = state[index].coat;
         const Dual<2> bed = state[index].bed;
         const Surface_state held = remembers ? past().given(state[index]) : state[index];
+        const float hidden = controls.hidden_share();
         const auto form = [&](const Stage& own) __attribute__((always_inline)) {
             if constexpr (Loss == material_loss_broken) {
                 return own(held, past().found(), past().taken());
             } else if constexpr (Loss == material_loss_worn) {
                 return own(held, past().taken());
             } else if constexpr (Stage::surfaces == 2U) {
-                const bool spans = remembers ? history.second_level != nullptr : false;
-                const auto evened = [&]() __attribute__((always_inline)) { return broadened(own, held, second[index], history.level[index], history.second_level[index], 0); };
-                return own(held, spans ? evened() : second[index], with<&Dual<2>::variance>(Dual<2>(own.share), controls.hidden_share()));
+                const auto incoming = [&]() __attribute__((always_inline)) -> Surface_state {
+                    if constexpr (has_contributions<Stage>) {
+                        Surface_state other = second[index];
+                        remembers&& history.second_level != nullptr ? broaden(own.gives, held, other, history.level[index], history.second_level[index]) : void();
+                        return other;
+                    } else {
+                        return second[index];
+                    }
+                };
+                return own(held, incoming(), with<&Dual<2>::variance>(Dual<2>(own.share), hidden));
             } else {
                 return own(held);
             }
         };
-        const bool sets_overburden = formed_following<Part...>(controls, state[index], form);
+        const bool buried = formed_following(controls, state[index], form);
         const auto identify = [&] {
             constexpr uint rows = sizeof(shading_surface_properties) / sizeof(float4);
             const auto& before = *reinterpret_cast<const thread metal::array<float4, rows>*>(&held.surface);
             const auto& after = *reinterpret_cast<const device metal::array<float4, rows>*>(&state[index].surface);
-            const bool changed = fold(Steps<rows>(), held.constituent != state[index].constituent, [&](const uint row, const bool different) {
-                return different || metal::any(metal::abs(before[row] - after[row]) > 0.0F);
-            });
+            const bool changed = fold(
+                Steps<rows>(),
+                held.constituent != state[index].constituent,
+                [&](const uint row, const bool) { return metal::any(metal::abs(before[row] - after[row]) > 0.0F); },
+                [](const bool different) { return !different; });
             state[index].formed_by = changed ? region.node : held.formed_by;
         };
         region.node != 0U && Stage::surfaces == 1U ? identify() : void();
-        Loss != material_loss_none || sets_overburden ? void() : bury(ground, bed, held.surroundings.loose, state[index]);
+        Loss != material_loss_none || buried ? void() : bury(ground, bed, held.surroundings.loose, state[index]);
         remembers ? past().settle(stock, ground, held.stock, state[index]) : void();
     };
     const bool skips = remembers ? past().skipped() : false;
@@ -385,18 +368,16 @@ template <material_loss Loss, typename Stage, auto... Part>
     device material_stored_loss* losses [[buffer(4)]],
     device Surface_location* places [[buffer(5)]]) {
     const uint index = Bake_pixel{region}.index;
-    const Stage_controls<Stage> controls{record, material_is_varied ? &following : nullptr, index};
+    const Stage_controls<Stage, Part...> controls{record, material_is_varied ? &following : nullptr, index};
     const Surface_state held = before[index];
-    losses[index] =
-        fold_followed(controls, material_stored_loss{}, [&](thread Stage& own, const uint round, const Dual<2> level, const float step, const material_stored_loss taken) -> material_stored_loss {
-            clear_absent_parts<Part...>(own);
-            const Surface_loss loss = own.lost(held);
-            const auto begun = [&] {
-                Loss == material_loss_broken ? void(places[index] = loss.site) : void();
-                return material_stored_loss::of(loss.depth, loss.coverage, loss.narrowed);
-            };
-            return round > 0U ? material_stored_loss::of(taken.field() + level.mapped(0.0F, (loss.depth.value - taken.depth.x) / step), taken.coverage, taken.narrowed) : begun();
-        });
+    losses[index] = controls.follow(material_stored_loss{}, [&](const Stage& own, const uint round, const Dual<2> level, const float step, const material_stored_loss taken) -> material_stored_loss {
+        const Surface_loss loss = own.lost(held);
+        const auto begun = [&] {
+            Loss == material_loss_broken ? void(places[index] = loss.site) : void();
+            return material_stored_loss::of(loss.depth, loss.coverage, loss.narrowed);
+        };
+        return round > 0U ? material_stored_loss::of(taken.field() + level.mapped(0.0F, (loss.depth.value - taken.depth.x) / step), taken.coverage, taken.narrowed) : begun();
+    });
 }
 
 template <typename... Type>

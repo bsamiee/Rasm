@@ -20,14 +20,14 @@ inline auto edge_strength(const metal::texture2d<float, metal::access::read> pic
     const auto tap = [&](const int2 offset) { return clamped(picture, at, offset).rgb; };
     const float3 across = tap(int2(1, 0)) - tap(int2(-1, 0));
     const float3 down = tap(int2(0, 1)) - tap(int2(0, -1));
-    return 0.5F * metal::fast::length(float2(metal::fast::length(across), metal::fast::length(down)));
+    return 0.5F * metal::fast::sqrt(metal::length_squared(across) + metal::length_squared(down));
 }
 
 template <typename Same_region>
 inline auto flattened(
     const metal::texture2d<float, metal::access::read> source, const Same_region same_region, const uint2 position, const Orientation flow, const float2 stated, const float sharpness) -> float4 {
     const float4 pixel = source.read(position);
-    const float3 straight = unpremultiply(pixel).rgb;
+    const float4 straight = unpremultiply(pixel);
     const float stride = metal::max(metal::ceil(metal::max(stated.x, stated.y) / float(kuwahara_reach)), 1.0F);
     const auto filtered = [&] {
         const float2 radii = stated / stride;
@@ -38,15 +38,11 @@ inline auto flattened(
         const float padding = 0.5F * metal::sqrt(metal::max(metal::length_squared(float2(1.0F) * axes), metal::length_squared(float2(1.0F, -1.0F) * axes)));
         const float support = 1.0F + (feather > 0.0F ? padding : 0.0F);
         const int2 bound = int2(metal::floor(float2(metal::length(radii * flow.along), metal::length(radii * flow.along.yx)) + 0.5F));
-        const Brush_reader read{
-            [&](const float2 offset) {
-                const int2 at = int2(position) + int(stride) * int2(offset);
-                return same_region(at) ? clamped(source, at) : float4(0.0F);
-            },
-            pixel,
-            straight
+        const auto tap = [&](const int2 offset) {
+            const int2 at = int2(position) + int(stride) * offset;
+            return same_region(at) ? clamped(source, at) : float4(0.0F);
         };
-        const auto sectors = fold(Steps<kuwahara_reach + 1U>(uint(bound.y + 1)), read.start(), [&](const uint row, const Brush_sectors& held) __attribute__((always_inline)) {
+        const auto sectors = fold(Steps<kuwahara_reach + 1U>(uint(bound.y + 1)), Brush_sectors{}, [&](const uint row, const Brush_sectors& held) __attribute__((always_inline)) {
             const float down = float(row);
             const float reach = metal::sqrt(metal::max(metal::fma(-determinant * down, down, support * support * form[0].x), 0.0F));
             const float2 ends = (float2(-reach, reach) - form[0].y * down) / form[0].x;
@@ -59,10 +55,10 @@ inline auto flattened(
                 const float2 slope = metal::abs(axes * disk);
                 const float soft = metal::saturate(0.5F + safe_div((1.0F - distance) * distance, slope.x + slope.y));
                 const float coverage = metal::mix(float(distance <= 1.0F), soft, feather);
-                return coverage > 0.0F ? sum.with(coverage * Brush_sectors::weights(disk), read(float2(at))) : sum;
+                return coverage > 0.0F ? sum.with(coverage * Brush_sectors::weights(disk), straight, tap(at), tap(-at)) : sum;
             });
         });
-        return sectors.flattened(pixel, straight, sharpness);
+        return sectors.flattened(pixel, straight.rgb, sharpness);
     };
     return pixel.a > 0.0F && metal::max(stated.x, stated.y) > 0.5F ? filtered() : pixel;
 }
@@ -103,12 +99,8 @@ inline auto widened(const metal::texture2d<float, metal::access::read> paint, co
     const float side = metal::min(extent.x, extent.y);
     const imaging_kuwahara record = stated;
     const imaging_kuwahara brush = record.scaled(side, metal::is_null_texture(radii) ? 1.0F : metal::mix(record.least, 1.0F, coverage_read(radii, place)));
-    const auto labeled = same_chart(labels, at);
-    const auto numbered = same_chart(numbers, at);
-    const auto same_region = [&](const int2 beside) {
-        const uint2 held = uint2(metal::clamp(beside, int2(0), int2(extent) - 1));
-        return labeled(held) && numbered(held);
-    };
+    const auto chart = same_chart(at, labels, numbers);
+    const auto same_region = [&](const int2 beside) { return chart(uint2(metal::clamp(beside, int2(0), int2(extent) - 1))); };
     const Orientation flow = Orientation::of(sampled_or(form, place, float4(0.0F)).xyz);
     output.write(flattened(picture, same_region, at, flow, brush.reach(flow), brush.sharpness), at);
 }

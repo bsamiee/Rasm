@@ -1,6 +1,5 @@
 #include "splats.h"
 
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 
@@ -39,8 +38,6 @@ auto planned(const effect_splats& splats, const scheduling_request& request) -> 
 
 }
 
-extern "C" auto effect_splat_sprites_plan(const effect_splats* splats, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*splats, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(effect_splat_sprites, effect_splats, splats)
 
 }

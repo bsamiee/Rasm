@@ -2,7 +2,6 @@
 #include <objc/objc.h>
 
 #include <algorithm>
-#include <array>
 #include <bit>
 #include <cmath>
 #include <concepts>
@@ -90,7 +89,7 @@ struct Prepared {
 
 struct Handed {
     std::reference_wrapper<Bound> bound;
-    id<MTLResource> _Nullable resource;
+    id<MTLResource> _Nullable resource{};
 };
 
 struct Need {
@@ -230,16 +229,13 @@ auto concrete(scheduling_resource content, const Bound& given, const scheduling_
     content.extent[0] = kept(content.extent[0], picture.width, request.width);
     content.extent[1] = kept(content.extent[1], picture.height, request.height);
     content.extent[2] = kept(content.extent[2], std::max(picture.depth, picture.arrayLength), 1U);
-    content.bytes = std::max<std::uint64_t>({content.bytes, stored.length, sizeof(simd_uint4)});
+    content.bytes = std::max<std::uint64_t>({content.bytes, stored.length, minimum_buffer_length});
     return content;
 }
 
 // --- [ARGUMENTS]
 
 auto kernel_of(const Section& section, const scheduling_pass& stated) -> Kernel {
-    constexpr auto listed = [](const char* const* _Nullable names, std::size_t count) static {
-        return borrowed(names, count) | std::views::transform([](const char* name) static { return std::string{name}; }) | std::ranges::to<std::vector>();
-    };
     constexpr auto constants = [](const auto& row) static {
         return borrowed(row.constants, row.constant_count) | std::views::transform([](const scheduling_constant& constant) static {
             const auto bits = constant.type == scheduling_constant_type_bool ? std::uint32_t{constant.value != 0U} : constant.value;
@@ -254,7 +250,7 @@ auto kernel_of(const Section& section, const scheduling_pass& stated) -> Kernel 
     return {
         .name = stated.function,
         .constants = constants(stated) | std::ranges::to<std::vector>(),
-        .reachable = listed(stated.linked, stated.linked_count),
+        .reachable = borrowed(stated.linked, stated.linked_count) | std::ranges::to<std::vector<std::string>>(),
         .chain = borrowed(stated.chain).transform([&](const scheduling_chain& chain) {
             return Chain{
                 .name = chain.name,
@@ -269,28 +265,15 @@ auto kernel_of(const Section& section, const scheduling_pass& stated) -> Kernel 
 
 auto size_of(std::span<const std::uint32_t, 3> sides) -> MTLSize { return MTLSizeMake(sides[0], sides[1], sides[2]); }
 
-auto bound_at(const Section& section, const scheduling_pass& stated, scheduling_stage stage) -> std::expected<Pass, Failure> {
+auto bound_at(const Section& section, const scheduling_pass& stated, scheduling_stage stage, Pass& pass, auto& into) -> std::expected<void, Failure> {
     const auto arguments = borrowed(stated.arguments, stated.argument_count);
-    const auto at_stage = std::views::filter([stage](const scheduling_argument& argument) { return argument.stage == stage; });
-    auto records = arguments | at_stage | std::views::filter([](const scheduling_argument& argument) static {
+    const auto selected = std::views::filter([stage](const scheduling_argument& argument) { return argument.stage == stage; });
+    auto records = arguments | selected | std::views::filter([](const scheduling_argument& argument) static {
         return argument.kind == scheduling_argument_kind_record;
     }) | std::views::transform([](const scheduling_argument& argument) static {
         return std::pair{argument.slot, borrowed(static_cast<const std::byte*>(argument.bytes), argument.size) | std::ranges::to<std::vector>()};
     }) | std::ranges::to<std::map>();
-    Pass pass{.kernel = {}};
     const auto picture = [&](const scheduling_argument& argument) { return part_of(static_cast<id<MTLTexture>>(place_of(section, argument.resource).resource), argument); };
-    const auto image = [&](const scheduling_argument& argument) {
-        return picture(argument).transform([&](id<MTLTexture> _Nullable part) {
-            pass.textures.resize(std::max(pass.textures.size(), argument.slot + 1UZ));
-            pass.textures[argument.slot] = part;
-        });
-    };
-    const auto range = [&](const scheduling_argument& argument) -> std::expected<void, Failure> {
-        const auto [resource, offset] = place_of(section, argument.resource);
-        std::ranges::for_each(filled(static_cast<id<MTLBuffer>>(resource)),
-            [&](id<MTLBuffer> held) { pass.arguments.push_back({.slot = argument.slot, .value = Range{.buffer = held, .offset = offset + argument.offset}}); });
-        return {};
-    };
     const auto handle = [&](const scheduling_argument& argument) {
         const auto record = records.find(argument.slot);
         const bool holds = record != records.end() && argument.offset <= record->second.size() && record->second.size() - argument.offset >= sizeof(MTLResourceID);
@@ -303,9 +286,16 @@ auto bound_at(const Section& section, const scheduling_pass& stated, scheduling_
     const auto bind = [&](const scheduling_argument& argument) -> std::expected<void, Failure> {
         switch (argument.kind) {
         case scheduling_argument_kind_texture:
-            return image(argument);
-        case scheduling_argument_kind_buffer:
-            return range(argument);
+            return picture(argument).transform([&](id<MTLTexture> _Nullable part) {
+                into.textures.resize(std::max(into.textures.size(), argument.slot + 1UZ));
+                into.textures[argument.slot] = part;
+            });
+        case scheduling_argument_kind_buffer: {
+            const auto [resource, offset] = place_of(section, argument.resource);
+            std::ranges::for_each(filled(static_cast<id<MTLBuffer>>(resource)),
+                [&](id<MTLBuffer> held) { into.arguments.push_back({.slot = argument.slot, .value = Range{.buffer = held, .offset = offset + argument.offset}}); });
+            return {};
+        }
         case scheduling_argument_kind_record:
             return {};
         case scheduling_argument_kind_handle:
@@ -316,9 +306,8 @@ auto bound_at(const Section& section, const scheduling_pass& stated, scheduling_
         }
         return failure(Cause::invalid, "a pass binds an argument outside its enumeration");
     };
-    return each(arguments | at_stage, bind).transform([&] {
-        pass.arguments.append_range(records | std::views::transform([](auto& row) static { return Argument{.slot = row.first, .value = std::move(row.second)}; }));
-        return std::move(pass);
+    return each(arguments | selected, bind).transform([&] {
+        into.arguments.append_range(records | std::views::transform([](auto& row) static { return Argument{.slot = row.first, .value = std::move(row.second)}; }));
     });
 }
 
@@ -337,23 +326,6 @@ auto ask(const Operation& operation, const scheduling_request& request, std::spa
 
 auto plan_in(std::span<const std::byte> storage [[clang::lifetimebound]]) -> const scheduling_plan& {
     return *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan)));
-}
-
-auto pass_of(const Section& section, const scheduling_pass& stated) -> std::expected<Pass, Failure> {
-    return bound_at(section, stated, scheduling_stage_main).transform([&](Pass pass) {
-        const auto& [across, down, deep] = stated.group;
-        const auto [resource, offset] = place_of(section, stated.counted);
-        pass.kernel = kernel_of(section, stated);
-        pass.grid = size_of(stated.grid);
-        pass.origin = size_of(stated.origin);
-        pass.unit = stated.unit;
-        pass.reached.append_range(section.operation.get().reached);
-        pass.group = across != 0U ? std::optional{MTLSizeMake(across, std::max(down, 1U), std::max(deep, 1U))} : std::nullopt;
-        pass.weight = stated.weight > 0.0F ? static_cast<double>(stated.weight) : 1.0;
-        pass.cut = stated.cut;
-        pass.counted = filled(static_cast<id<MTLBuffer>>(resource)).transform([&](id<MTLBuffer> buffer) { return Range{.buffer = buffer, .offset = offset + stated.counted_offset}; });
-        return pass;
-    });
 }
 
 }
@@ -455,20 +427,46 @@ private:
 // --- [LOWERING]
 
 class Queue::Lowering {
+    struct Lease {
+        std::shared_ptr<Cache> cache;
+        std::optional<Cache::Entry> scratch{};
+        std::vector<Prepared> fresh{};
+        std::optional<id<MTLBuffer> _Nullable> mark{};
+
+        explicit Lease(std::shared_ptr<Cache> owner)
+            : cache{std::move(owner)} {}
+
+        Lease(Lease&&) = delete;
+
+        ~Lease() {
+            std::ranges::for_each(mark, [this](id<MTLBuffer> _Nullable buffer) {
+                const bool written = borrowed(static_cast<const std::uint32_t*>(buffer.contents)).value_or(0U) != 0U;
+                retire(buffer == nil || written, written);
+            });
+        }
+
+        auto retire(bool ended, bool proven) -> void {
+            (ended && scratch) ? cache->keep(*std::exchange(scratch, std::nullopt)) : scratch.reset();
+            std::ranges::for_each(std::exchange(fresh, {}) | std::views::filter([proven](const Prepared& made) { return proven && made.key; }),
+                [&](const Prepared& made) { cache->keep({.key = *made.key, .kept = {.resources = {made.resource}, .bytes = made.resource.allocatedSize}}); });
+        }
+    };
+
 public:
     Lowering(const Queue& queue, bool ahead, bool lent)
-        : memory_{queue.memory()}, cache_{queue.cache_}, ahead_{ahead}, lent_{lent} {
-        cache_->exchange_plans(plans_);
+        : memory_{queue.memory()}, lease_{std::make_shared<Lease>(queue.cache_)}, ahead_{ahead}, lent_{lent} {
+        lease_->cache->exchange_plans(plans_);
     }
 
     Lowering(Lowering&&) = delete;
 
-    ~Lowering() {
-        std::ranges::for_each(mark_, [this](id<MTLBuffer> _Nullable mark) {
-            const bool written = borrowed(static_cast<const std::uint32_t*>(mark.contents)).value_or(0U) != 0U;
-            retire(mark == nil || written, written);
-        });
-        cache_->exchange_plans(plans_);
+    ~Lowering() { lease_->cache->exchange_plans(plans_); }
+
+    auto lower(std::span<const Operation> operations) -> std::expected<void, Failure> {
+        return each(std::views::enumerate(operations), [&](const auto& row) {
+            const auto& [index, operation] = row;
+            return state(operation, static_cast<std::size_t>(index));
+        }).and_then([&] { return share(); });
     }
 
     auto state(const Operation& operation, std::size_t index) -> std::expected<void, Failure> {
@@ -482,26 +480,45 @@ public:
 
     auto share() -> std::expected<void, Failure>;
 
-    auto steps() const -> std::expected<std::vector<Step>, Failure> {
-        std::vector<Step> stated = mappings_;
+    auto steps(bool watched = false) -> std::expected<std::vector<Step>, Failure> {
+        auto stated = std::move(mappings_);
+        stated.reserve(stated.size() + passes_ + std::size_t{watched});
         Pass_targets open{};
         return each(sections_ | std::views::filter([this](const Section& section) { return !ahead_ || section.prepares; }), [&](const Section& section) {
             return entered(section, stated, open);
-        }).transform([&] { return std::move(stated); });
+        }).transform([&] {
+            std::ranges::fill(stated | std::views::transform(&Step::plan), lease_);
+            return std::move(stated);
+        });
+    }
+
+    auto record(bool marked) -> std::expected<std::vector<Step>, Failure> {
+        const bool watched = marked && lease_->cache->keeps();
+        return steps(watched).and_then([&](std::vector<Step> stated) {
+            const auto commit = [&](id<MTLBuffer> _Nullable mark) {
+                lease_->mark.emplace(mark);
+                std::ranges::for_each(streams_, [](auto& row) static { row.first->resume(std::move(row.second)); });
+                std::ranges::for_each(handed_, [](const Handed& made) static { made.bound.get().resource = made.resource; });
+                return std::move(stated);
+            };
+            const auto watch = [&](id<MTLBuffer> mark) {
+                *static_cast<std::uint32_t*>(mark.contents) = 0U;
+                stated.emplace_back(Fill{.range = {.buffer = mark}, .value = 1U}).plan = lease_;
+                return commit(mark);
+            };
+            return watched ? buffer(memory_, sizeof(std::uint32_t), MTLResourceStorageModeShared).transform(watch) : std::expected<std::vector<Step>, Failure>{commit(nil)};
+        });
     }
 
     auto timed(const Queue& queue, const Submission& trial = {}) const -> std::expected<double, Failure>;
 
-    auto commit(id<MTLBuffer> _Nullable mark) -> void {
-        mark_.emplace(mark);
-        std::ranges::for_each(streams_, [](auto& row) static { row.first->resume(std::move(row.second)); });
-        std::ranges::for_each(handed_, [](const Handed& made) static { made.bound.get().resource = made.resource; });
-    }
-
-    auto retire(bool ended, bool proven) -> void {
-        (ended && scratch_) ? cache_->keep(*std::exchange(scratch_, std::nullopt)) : scratch_.reset();
-        std::ranges::for_each(std::exchange(fresh_, {}) | std::views::filter([proven](const Prepared& made) { return proven && made.key; }),
-            [&](const Prepared& made) { cache_->keep({.key = *made.key, .kept = {.resources = {made.resource}, .bytes = made.resource.allocatedSize}}); });
+    auto prepare(const Queue& queue) -> std::expected<double, Failure> {
+        return steps()
+            .and_then([&](const std::vector<Step>& made) { return made.empty() ? std::expected<void, Failure>{} : queue.submit([&](Schedule& schedule) { return schedule.run(made); }); })
+            .and_then([&] {
+                lease_->retire(true, true);
+                return timed(queue);
+            });
     }
 
 private:
@@ -515,7 +532,7 @@ private:
     auto serve(Section& section) -> std::expected<void, Failure>;
     auto entered(const Section& section, std::vector<Step>& steps, Pass_targets& open) const -> std::expected<void, Failure>;
     auto step_of(const Section& section, const scheduling_pass& stated) const -> std::expected<Step, Failure>;
-    auto drawing_of(const Section& section, const scheduling_pass& stated, const scheduling_draw& drawn, Pass pass) const -> std::expected<Step, Failure>;
+    auto drawing_of(const Section& section, const scheduling_pass& stated, const scheduling_draw& drawn, Pass&& pass) const -> std::expected<Step, Failure>;
     auto timed(const Queue& queue, const Submission& trial, const Section& section, std::size_t index) const -> std::expected<double, Failure>;
 
     auto sparse(const scheduling_resource& content, MTLTextureUsage usage) -> std::expected<id<MTLResource>, Failure> {
@@ -531,9 +548,12 @@ private:
         return operation.allocate ? operation.allocate(content, shape_of(content, usage | MTLTextureUsageShaderRead)) : allocated(memory_, content, usage);
     }
 
-    static auto bound(const Operation& operation, std::uint32_t role) -> std::optional<Bound&> {
-        return role < operation.resources.size() ? std::optional<Bound&>{operation.resources[role]} : std::nullopt;
+    auto publish(Bound& into, id<MTLResource> resource) -> void {
+        auto& destination = into.passed != 0U ? kept_[into.passed] : handed_.emplace_back(into).resource;
+        destination = resource;
     }
+
+    static auto bound(const Operation& operation, std::uint32_t role) -> std::optional<Bound&> { return data::outcomes::at(operation.resources, role); }
 
     static auto lost(const scheduling_plan& plan, const std::vector<Stream::Pair>& pairs) -> std::uint64_t {
         const auto absent = [&](const scheduling_resource& content) {
@@ -545,9 +565,9 @@ private:
     }
 
     static auto served(const Operation& operation, const scheduling_plan& plan, const scheduling_resource& content) -> std::optional<Bound&> {
-        const bool stated = std::ranges::any_of(resources_of(plan), [&](const scheduling_resource& other) { return other.source == scheduling_source_caller && other.role == content.role; });
-        const bool held = includes(operation.request.held, content.role);
-        return content.source == scheduling_source_next && !stated && !held ? bound(operation, content.role) : std::nullopt;
+        const auto given = content.source == scheduling_source_next && !includes(operation.request.held, content.role) ? bound(operation, content.role) : std::nullopt;
+        const auto caller = [&](const scheduling_resource& other) { return other.source == scheduling_source_caller && other.role == content.role; };
+        return given && (given->passed != 0U || given->resource != nil || includes(operation.request.wanted, content.role)) && std::ranges::none_of(resources_of(plan), caller) ? given : std::nullopt;
     }
 
     static auto shared(const Section& section, const scheduling_resource& content) -> std::optional<std::uint32_t> {
@@ -559,16 +579,13 @@ private:
 
     Memory memory_;
     std::vector<Step> mappings_{};
-    std::shared_ptr<Cache> cache_;
+    std::shared_ptr<Lease> lease_;
     std::vector<std::vector<std::byte>> plans_{};
     std::size_t used_{};
     std::vector<Section> sections_{};
     std::map<Stream*, std::vector<Stream::Pair>> streams_{};
     std::map<std::uint32_t, id<MTLResource>> kept_{};
-    std::vector<Prepared> fresh_{};
     std::vector<Handed> handed_{};
-    std::optional<id<MTLBuffer> _Nullable> mark_{};
-    std::optional<Cache::Entry> scratch_{};
     std::size_t passes_{};
     bool ahead_;
     bool lent_;
@@ -611,7 +628,7 @@ auto Queue::Lowering::planned(const Operation& operation, const std::vector<Stre
 
 auto Queue::Lowering::placed(const Operation& operation, std::size_t index, const scheduling_plan& plan, const std::vector<Stream::Pair>& pairs, std::optional<Made> made, std::uint64_t kept)
     -> std::expected<void, Failure> {
-    const auto uses = uses_of(plan);
+    auto uses = uses_of(plan);
     const auto resolved = [&](const auto& row) -> std::expected<Placed, Failure> {
         const auto& [content, use] = row;
         const bool blank = ahead_ && !made && content.source != scheduling_source_prepared;
@@ -634,9 +651,9 @@ auto Queue::Lowering::placed(const Operation& operation, std::size_t index, cons
     };
     return traverse(std::views::zip(resources_of(plan), uses), resolved).and_then([&](std::vector<Placed> places) {
         auto& section = sections_.emplace_back(
-            Section{.operation = operation, .index = index, .plan = plan, .uses = uses, .placed = std::move(places), .first = passes_, .prepares = made.has_value(), .kept = kept});
+            Section{.operation = operation, .index = index, .plan = plan, .uses = std::move(uses), .placed = std::move(places), .first = passes_, .prepares = made.has_value(), .kept = kept});
         passes_ += plan.pass_count;
-        return serve(section);
+        return data::outcomes::require(operation.stream == nullptr, [&] { return serve(section); });
     });
 }
 
@@ -652,7 +669,7 @@ auto Queue::Lowering::supplied(const Operation& operation, const scheduling_reso
     };
     const auto made = [&] {
         return lasting(operation, content, use.usage).transform([&](id<MTLResource> resource) {
-            handed_.emplace_back(*given, resource);
+            publish(*given, resource);
             return Placed{.resource = resource};
         });
     };
@@ -668,8 +685,7 @@ auto Queue::Lowering::prepared(const Operation& operation, std::size_t index, co
     const auto stated = borrowed(content.made);
     auto reads = stated.transform([](const scheduling_plan& plan) static { return resources_of(plan); }).value_or(std::span<const scheduling_resource>{})
                  | std::views::filter([&](const scheduling_resource& read) { return read.source == scheduling_source_caller && read.role != content.role; })
-                 | std::views::transform([&](const scheduling_resource& read) { return bound(operation, read.role).value_or(Bound{}); })
-                 | std::ranges::to<std::vector>();
+                 | std::views::transform([&](const scheduling_resource& read) { return bound(operation, read.role).value_or(Bound{}); });
     const bool dated = std::ranges::all_of(reads, [](const Bound& read) static { return read.resource != nil && read.version != 0U; });
     const auto key = std::ranges::fold_left(reads, Digest{}.add(content.identity), [](Digest held, const Bound& read) static {
 #ifdef __OBJC__
@@ -679,12 +695,12 @@ auto Queue::Lowering::prepared(const Operation& operation, std::size_t index, co
 #endif
         return held.add(std::bit_cast<std::uintptr_t>(identity)).add(read.offset).add(read.version);
     }).value();
-    const auto earlier = std::ranges::find(fresh_, std::optional{key}, &Prepared::key);
-    const id<MTLResource> found = !dated ? nil : earlier != fresh_.end() ? earlier->resource : cache_->find(key);
+    const auto earlier = std::ranges::find(lease_->fresh, std::optional{key}, &Prepared::key);
+    const id<MTLResource> found = !dated ? nil : earlier != lease_->fresh.end() ? earlier->resource : lease_->cache->find(key);
     const auto make = [&] {
         return allocated(memory_, content, every_usage).and_then([&](id<MTLResource> resource) {
             return placed(operation, index, *stated, {}, Made{.role = content.role, .resource = resource}).transform([&] {
-                fresh_.push_back({.key = dated ? std::optional{key} : std::nullopt, .resource = resource});
+                lease_->fresh.push_back({.key = dated ? std::optional{key} : std::nullopt, .resource = resource});
                 return Placed{.resource = resource};
             });
         });
@@ -714,11 +730,7 @@ auto Queue::Lowering::advanced(const Operation& operation, const scheduling_plan
                                                : lasting(operation, content, every_usage))
             .transform(keep);
     };
-    const auto alone = [&] {
-        const bool wanted = includes(operation.request.wanted, content.role);
-        const auto given = served(operation, plan, content).transform([&](const Bound& stated) { return stated.resource != nil || (wanted && stated.passed == 0U); }).value_or(false);
-        return given ? supplied(operation, content, use) : std::expected<Placed, Failure>{Placed{}};
-    };
+    const auto alone = [&] -> std::expected<Placed, Failure> { return served(operation, plan, content) ? supplied(operation, content, use) : Placed{}; };
     return operation.stream == nullptr ? alone() : use.written ? write() : Placed{.resource = held ? before->held : nil};
 }
 
@@ -726,25 +738,22 @@ auto Queue::Lowering::serve(Section& section) -> std::expected<void, Failure> {
     const Operation& operation = section.operation;
     return each(std::views::zip(resources_of(section.plan), section.placed), [&](const auto& row) {
         const auto& [content, place] = row;
-        const auto given = operation.stream != nullptr && place.resource != nil ? served(operation, section.plan, content) : std::nullopt;
-        return each(given, [&](Bound& into) -> std::expected<void, Failure> {
-            const bool wanted = includes(operation.request.wanted, content.role);
-            const auto copied = [&] {
-                const auto from = static_cast<id<MTLTexture>>(place.resource);
-                const bool same = !is_buffer(content) && fits(into.resource, into.offset, content, true) && static_cast<id<MTLTexture>>(into.resource).pixelFormat == from.pixelFormat;
-                return valid({{.holds = same, .reason = "a kept picture can be copied into a texture of its own size and format alone"}})
-                    .transform([&] { section.after.emplace_back(Copy{.from = from, .into = static_cast<id<MTLTexture>>(into.resource)}); })
-                    .transform_error([&](Failure refusal) { return detailed(std::move(refusal), SCHEDULING_ERROR_ROLE_KEY, content.role); });
-            };
-            const auto passed = [&] -> std::expected<void, Failure> {
-                kept_.insert_or_assign(into.passed, place.resource);
-                return {};
-            };
-            const auto handed = [&] -> std::expected<void, Failure> {
-                handed_.emplace_back(into, place.resource);
-                return {};
-            };
-            return into.passed != 0U ? passed() : into.resource != nil ? copied() : wanted ? handed() : std::expected<void, Failure>{};
+        return each(filled(place.resource), [&](id<MTLResource> resource) {
+            return each(served(operation, section.plan, content), [&](Bound& into) {
+                const auto give = [&] -> std::expected<void, Failure> {
+                    publish(into, resource);
+                    return {};
+                };
+                const auto copy = [&] {
+                    const auto from = static_cast<id<MTLTexture>>(resource);
+                    const auto target = static_cast<id<MTLTexture>>(into.resource);
+                    const bool same = !is_buffer(content) && fits(target, into.offset, content, true) && target.pixelFormat == from.pixelFormat;
+                    return valid({{.holds = same, .reason = "a kept picture can be copied into a texture of its own size and format alone"}})
+                        .transform([&] { section.after.emplace_back(Copy{.from = from, .into = target}); })
+                        .transform_error([&](Failure refusal) { return detailed(std::move(refusal), SCHEDULING_ERROR_ROLE_KEY, content.role); });
+                };
+                return into.passed != 0U || into.resource == nil ? give() : copy();
+            });
         });
     });
 }
@@ -786,29 +795,18 @@ auto Queue::Lowering::share() -> std::expected<void, Failure> {
     return traverse(needs, request).and_then([&](const std::vector<Transient>& requests) {
         const auto key = std::ranges::fold_left(needs, Digest{}, [](Digest held, const Need& need) static {
             const auto& content = need.content;
-            const std::array numbers_of{
-                std::uint64_t{content.kind},
-                std::uint64_t{content.format},
-                std::uint64_t{content.extent[0]},
-                std::uint64_t{content.extent[1]},
-                std::uint64_t{content.extent[2]},
-                std::uint64_t{content.levels},
-                content.bytes,
-                std::uint64_t{need.usage},
-                std::uint64_t{need.alive.first},
-                std::uint64_t{need.alive.last}
-            };
-            return held.add(std::as_bytes(std::span{numbers_of}));
+            const auto& [width, height, depth] = content.extent;
+            return held.add(content.kind).add(content.format).add(width).add(height).add(depth).add(content.levels).add(content.bytes).add(need.usage).add(need.alive.first).add(need.alive.last);
         }).value();
         const auto place = [&](Transients&& made) {
-            const auto& entry = scratch_.emplace(key, std::move(made));
+            const auto& entry = lease_->scratch.emplace(key, std::move(made));
             std::ranges::for_each(std::views::zip(needs, entry.kept.resources), [](const auto& row) static {
                 const auto& [need, resource] = row;
                 std::ranges::for_each(need.places, [&](Placed& into) { into.resource = resource; });
             });
         };
         const auto open = [&] { return Transients::open(memory_, requests); };
-        return requests.empty() ? std::expected<void, Failure>{} : data::outcomes::present(cache_->take(key), open).transform(place);
+        return requests.empty() ? std::expected<void, Failure>{} : data::outcomes::present(lease_->cache->take(key), open).transform(place);
     });
 }
 
@@ -816,14 +814,15 @@ auto Queue::Lowering::share() -> std::expected<void, Failure> {
 
 auto Queue::Lowering::entered(const Section& section, std::vector<Step>& steps, Pass_targets& open) const -> std::expected<void, Failure> {
     constexpr auto same = [](const Target& held, const Target& next) static { return held.texture == next.texture && held.level == next.level && held.plane == next.plane && !next.cleared; };
-    const auto zeroed = [&](std::size_t index) {
-        const auto cleared = [&](const auto& row) {
-            const auto& [content, use, place] = row;
-            const bool starts = content.zeroed != 0U && use.first == index && place.resource != nil;
-            return starts ? std::optional<Step>{Fill{.range = {.buffer = static_cast<id<MTLBuffer>>(place.resource), .offset = place.offset, .length = content.bytes}}} : std::nullopt;
-        };
-        steps.append_range(std::views::zip(resources_of(section.plan), section.uses, section.placed) | std::views::transform(cleared) | std::views::join);
+    const auto clear = [](const auto& row) static {
+        const auto& [content, use, place] = row;
+        return content.zeroed != 0U && use.first && place.resource != nil;
     };
+    std::multimap<std::size_t, Fill> clears{};
+    std::ranges::for_each(std::views::zip(resources_of(section.plan), section.uses, section.placed) | std::views::filter(clear), [&](const auto& row) {
+        const auto& [content, use, place] = row;
+        clears.emplace(*use.first, Fill{.range = {.buffer = static_cast<id<MTLBuffer>>(place.resource), .offset = place.offset, .length = content.bytes}});
+    });
     const auto accesses = [&](const scheduling_pass& pass, bool drawn) {
         std::vector<Access> found{};
         touch(pass, [&](std::uint32_t place, scheduling_access access, MTLTextureUsage usage) {
@@ -836,7 +835,8 @@ auto Queue::Lowering::entered(const Section& section, std::vector<Step>& steps, 
     };
     return each(std::views::enumerate(passes_of(section.plan)), [&](const auto& row) {
         const auto& [index, pass] = row;
-        zeroed(static_cast<std::size_t>(index));
+        const auto [first, end] = clears.equal_range(static_cast<std::size_t>(index));
+        steps.append_range(std::ranges::subrange{first, end} | std::views::values);
         return step_of(section, pass).transform([&](Step step) {
             const auto drawn = step.drawing();
             const auto last = steps.empty() ? std::nullopt : steps.back().drawing();
@@ -853,12 +853,24 @@ auto Queue::Lowering::entered(const Section& section, std::vector<Step>& steps, 
 }
 
 auto Queue::Lowering::step_of(const Section& section, const scheduling_pass& stated) const -> std::expected<Step, Failure> {
-    return pass_of(section, stated).and_then([&](Pass pass) {
+    Pass pass{.kernel = {}};
+    return bound_at(section, stated, scheduling_stage_main, pass, pass).and_then([&] {
+        const auto& [across, down, deep] = stated.group;
+        const auto [resource, offset] = place_of(section, stated.counted);
+        pass.kernel = kernel_of(section, stated);
+        pass.grid = size_of(stated.grid);
+        pass.origin = size_of(stated.origin);
+        pass.unit = stated.unit;
+        pass.reached.append_range(section.operation.get().reached);
+        pass.group = across != 0U ? std::optional{MTLSizeMake(across, std::max(down, 1U), std::max(deep, 1U))} : std::nullopt;
+        pass.weight = stated.weight > 0.0F ? static_cast<double>(stated.weight) : 1.0;
+        pass.cut = stated.cut;
+        pass.counted = filled(static_cast<id<MTLBuffer>>(resource)).transform([&](id<MTLBuffer> buffer) { return Range{.buffer = buffer, .offset = offset + stated.counted_offset}; });
         return stated.draw != nullptr ? drawing_of(section, stated, *stated.draw, std::move(pass)) : std::expected<Step, Failure>{std::move(pass)};
     });
 }
 
-auto Queue::Lowering::drawing_of(const Section& section, const scheduling_pass& stated, const scheduling_draw& drawn, Pass pass) const -> std::expected<Step, Failure> {
+auto Queue::Lowering::drawing_of(const Section& section, const scheduling_pass& stated, const scheduling_draw& drawn, Pass&& pass) const -> std::expected<Step, Failure> {
     const auto depth = borrowed(drawn.depth);
     const auto targets = borrowed(drawn.targets, drawn.target_count);
     const auto target = [&](const scheduling_target& into) -> std::expected<Target, Failure> {
@@ -877,8 +889,10 @@ auto Queue::Lowering::drawing_of(const Section& section, const scheduling_pass& 
         const auto& extent = resources_of(section.plan)[into.resource - 1U].extent;
         return MTLSizeMake(extent[0], extent[1], 1U);
     };
+    const auto last = drawn.primitive == scheduling_primitive_mesh && drawn.object != nullptr && *drawn.object != '\0' ? scheduling_stage_object : scheduling_stage_vertex;
     const auto writes = [&](const scheduling_argument& argument) {
-        const bool changes = argument.access != scheduling_access_read && (argument.kind == scheduling_argument_kind_texture || argument.kind == scheduling_argument_kind_buffer);
+        const bool changes =
+            argument.stage <= last && argument.access != scheduling_access_read && (argument.kind == scheduling_argument_kind_texture || argument.kind == scheduling_argument_kind_buffer);
         return changes ? filled(place_of(section, argument.resource).resource) : std::nullopt;
     };
     constexpr auto formed = [](const scheduling_target& into, const Target& color) static {
@@ -886,16 +900,9 @@ auto Queue::Lowering::drawing_of(const Section& section, const scheduling_pass& 
     };
     const auto first = targets.empty() ? depth : borrowed(targets.data());
     pass.written.append_range(borrowed(stated.arguments, stated.argument_count) | std::views::transform(writes) | std::views::join);
-    Drawing drawing{.size = first.transform(size).value_or(MTLSize{}), .draws = {Draw{.pass = std::move(pass)}}};
-    auto& draw = drawing.draws.front();
-    const auto bound = [&](std::size_t stage) {
-        return bound_at(section, stated, static_cast<scheduling_stage>(stage + 1U)).transform([&](Pass held) {
-            draw.stages[stage] = {.textures = std::move(held.textures), .arguments = std::move(held.arguments)};
-            draw.pass.reached.append_range(held.reached);
-            draw.pass.written.append_range(held.written);
-            draw.pass.memory.append_range(held.memory);
-        });
-    };
+    Drawing drawing{.size = first.transform(size).value_or(MTLSize{})};
+    auto& draw = drawing.draws.emplace_back(std::move(pass));
+    const auto bound = [&](std::uint32_t stage) { return bound_at(section, stated, static_cast<scheduling_stage>(stage + 1U), draw.pass, draw.stages[stage]); };
     return traverse(targets, target)
         .and_then([&](std::vector<Target> colors) {
             draw.pass.kernel.raster = Raster{
@@ -909,7 +916,7 @@ auto Queue::Lowering::drawing_of(const Section& section, const scheduling_pass& 
             drawing.colors = std::move(colors);
             return each(depth, [&](const scheduling_target& into) { return target(into).transform([&](Target held) { drawing.depth = held; }); });
         })
-        .and_then([&] { return each(std::views::indices(draw.stages.size()), bound); })
+        .and_then([&] { return each(std::views::indices(std::to_underlying(last)), bound); })
         .transform([&] -> Step { return std::move(drawing); });
 }
 
@@ -1012,51 +1019,24 @@ Queue::Queue(std::shared_ptr<State> state, std::uint64_t kept)
 
 Schedule::~Schedule() = default;
 
-auto Queue::lowered(std::span<const Operation> operations, bool ahead, bool lent) const -> std::expected<std::shared_ptr<Lowering>, Failure> {
-    auto lowering = std::make_shared<Lowering>(*this, ahead, lent);
-    return each(std::views::enumerate(operations), [&](const auto& row) {
-        const auto& [index, operation] = row;
-        return lowering->state(operation, static_cast<std::size_t>(index));
-    }).and_then([&] {
-          return lowering->share();
-      }).transform([&] { return std::move(lowering); });
+auto Queue::recorded(std::span<const Operation> operations, bool marked, bool lent, std::optional<const Submission&> running) const -> std::expected<std::vector<Step>, Failure> {
+    Lowering lowering{*this, false, lent};
+    const auto measured = [&](const Submission& submission) {
+        return lowering.timed(*this, {.pace = submission.pace, .cancelled = submission.cancelled, .memory = submission.memory}).transform([](double) static {});
+    };
+    return lowering.lower(operations).and_then([&] { return each(running, measured); }).and_then([&] { return lowering.record(marked); });
 }
 
-auto Queue::recorded(std::span<const Operation> operations, bool marked, bool lent, std::optional<const Submission&> running) const -> std::expected<Recording, Failure> {
-    return lowered(operations, false, lent).and_then([&](std::shared_ptr<Lowering> lowering) {
-        const auto measured = [&](const Submission& submission) {
-            return lowering->timed(*this, {.pace = submission.pace, .cancelled = submission.cancelled, .memory = submission.memory}).transform([](double) static {});
-        };
-        return each(running, measured).and_then([&] { return lowering->steps(); }).and_then([&](std::vector<Step> steps) {
-            const auto finished = [&](id<MTLBuffer> _Nullable mark) {
-                lowering->commit(mark);
-                return Recording{.steps = std::move(steps), .retained = std::move(lowering)};
-            };
-            const auto watched = [&](id<MTLBuffer> mark) {
-                *static_cast<std::uint32_t*>(mark.contents) = 0U;
-                steps.emplace_back(Fill{.range = {.buffer = mark}, .value = 1U});
-                return finished(mark);
-            };
-            return marked && cache_->keeps() ? buffer(memory(), sizeof(std::uint32_t), MTLResourceStorageModeShared).transform(watched) : std::expected<Recording, Failure>{finished(nil)};
-        });
-    });
-}
-
-auto Queue::steps(std::span<const Operation> operations) const -> std::expected<Recording, Failure> { return recorded(operations, true); }
+auto Queue::steps(std::span<const Operation> operations) const -> std::expected<std::vector<Step>, Failure> { return recorded(operations, true); }
 
 auto Queue::prepare(std::span<const Operation> operations) const -> std::expected<double, Failure> {
-    return lowered(operations, true).and_then([&](const std::shared_ptr<Lowering>& lowering) {
-        const auto made = lowering->steps().and_then(
-            [&](const std::vector<Step>& steps) { return steps.empty() ? std::expected<void, Failure>{} : submit([&](Schedule& schedule) { return schedule.run(steps); }); });
-        lowering->retire(made.has_value(), made.has_value());
-        return made.and_then([&] { return lowering->timed(*this); });
-    });
+    Lowering lowering{*this, true, false};
+    return lowering.lower(operations).and_then([&] { return lowering.prepare(*this); });
 }
 
 auto Queue::run(std::span<const Operation> operations, const Submission& submission) const -> std::expected<void, Failure> {
-    return followed(operations, recorded(operations, true, false, submission).and_then([&](Recording recording) {
-        return perform([&](Schedule& schedule) { return schedule.run(recording.steps); }, submission, std::move(recording.retained));
-    }));
+    return followed(operations,
+        recorded(operations, true, false, submission).and_then([&](const std::vector<Step>& steps) { return perform([&](Schedule& schedule) { return schedule.run(steps); }, submission); }));
 }
 
 auto Queue::followed(std::span<const Operation> operations, std::expected<void, Failure> outcome) -> std::expected<void, Failure> {

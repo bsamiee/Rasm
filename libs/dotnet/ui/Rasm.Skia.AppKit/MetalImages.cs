@@ -38,15 +38,15 @@ internal static class AppKitPixels {
 }
 
 public static class MetalImages {
-    private readonly record struct MappedPixels(IMTLBuffer Buffer, nint Address, int Stride);
+    private readonly record struct MappedPixels(nint Address, int Stride, IMTLBuffer? Copy = null);
 
     public static Fin<ImageSource> Backed(IMTLTexture texture, IDisposable owner, SKColorSpace? colorSpace = null)
         => Described(texture, colorSpace).Map<ImageSource>(info => {
             Lazy<Fin<MappedPixels>> mapped = new(() => Mapped(texture, info));
             ImageSource.Backed? source = null;
-            return source = new ImageSource.Backed(info, device => Opened(() => Optional(source).Bind(static held => held.Retain()), texture, mapped, info, device), () => {
-                owner.Dispose();
-                ignore(mapped.IsValueCreated ? mapped.Value.IfSucc(static pixels => pixels.Buffer.Dispose()) : unit);
+            return source = new ImageSource.Backed(info, device => Opened(source, texture, mapped, info, device), () => {
+                using (owner)
+                    ignore(mapped.IsValueCreated ? mapped.Value.IfSucc(static pixels => pixels.Copy?.Dispose()) : unit);
             });
         }).MapFail(error => fun(owner.Dispose)().Return(error));
 
@@ -87,7 +87,7 @@ public static class MetalImages {
 
     // --- [OPENING]
 
-    private static Fin<SKImage> Opened(Func<Option<ImageSource.Backed>> retain, IMTLTexture texture, Lazy<Fin<MappedPixels>> mapped, SKImageInfo info, PaintDevice device) {
+    private static Fin<SKImage> Opened(ImageSource.Backed? source, IMTLTexture texture, Lazy<Fin<MappedPixels>> mapped, SKImageInfo info, PaintDevice device) {
         return device switch {
             PaintDevice.Graphite { Recorder: var recorder } => GraphiteDevice.Shared
                 .Bind(shared => Fault.Unless(recorder.Handle == shared.Recorder.Handle, SkiaReason.Unfit, recorder.Backend).Map(_ => shared))
@@ -96,10 +96,14 @@ public static class MetalImages {
             PaintDevice.Raster or PaintDevice.Ganesh => Rastered(),
         };
 
-        Fin<SKImage> Rastered() => mapped.Value.Bind(pixels => Held(held => Mapped(pixels, held, info)));
+        Fin<SKImage> Rastered() => Held(held => mapped.Value.Bind(pixels => {
+            using SKPixmap shown = new(info, pixels.Address, pixels.Stride);
+            return Optional(SKImage.FromPixels(shown, (_, _) => held.Dispose())).ToFin(Fault.Of(SkiaReason.Refused, info));
+        }));
 
         Fin<SKImage> Held(Func<IDisposable, Fin<SKImage>> open)
-            => retain().ToFin(Fault.Of(SkiaReason.Missing, info)).Bind(held => Try.lift(() => open(held)).Run().MapFail(error => fun(held.Dispose)().Return(error)));
+            => Optional(source).Bind(static held => held.Retain()).ToFin(Fault.Of(SkiaReason.Missing, info))
+                .Bind(held => Try.lift(Fin<SKImage> () => open(held)).Run().MapFail(error => fun(held.Dispose)().Return(error)));
     }
 
     private static Fin<SKImage> Sampled(IMTLTexture texture, IDisposable held, SKImageInfo info, GraphiteDevice device)
@@ -111,15 +115,10 @@ public static class MetalImages {
                     .ToFin(Fault.Of(SkiaReason.Refused, info));
             });
 
-    private static Fin<SKImage> Mapped(MappedPixels pixels, IDisposable held, SKImageInfo info) {
-        using SKPixmap shown = new(info, pixels.Address, pixels.Stride);
-        return Optional(SKImage.FromPixels(shown, (_, _) => held.Dispose())).ToFin(Fault.Of(SkiaReason.Refused, info));
-    }
-
     private static Fin<MappedPixels> Mapped(IMTLTexture texture, SKImageInfo info)
-        => texture is { Buffer: { Contents: not 0 } buffer, BufferOffset: var offset, BufferBytesPerRow: var stride }
-            ? new MappedPixels(buffer, buffer.Contents + (nint)offset, (int)stride)
-            : Copied(texture, info).Map(copy => new MappedPixels(copy, copy.Contents, info.RowBytes));
+        => texture is { Buffer.Contents: not 0 and var address, BufferOffset: var offset, BufferBytesPerRow: var stride }
+            ? new MappedPixels(address + (nint)offset, (int)stride)
+            : Copied(texture, info).Map(copy => new MappedPixels(copy.Contents, info.RowBytes, copy));
 
     private static Fin<IMTLBuffer> Copied(IMTLTexture texture, SKImageInfo info) {
         nuint stride = (nuint)info.RowBytes;

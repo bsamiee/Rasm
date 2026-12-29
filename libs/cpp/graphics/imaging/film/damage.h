@@ -255,6 +255,7 @@ imaging_film_gate_reach(const imaging_film_gate gate) {
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
+#include "graphics/shading/textures.h"
 
 // --- [RECORDS]
 
@@ -291,15 +292,11 @@ struct Film_drawings {
     }
 
     auto seen(const uint slice, const float2 place, const float span) const -> float4 {
-        constexpr metal::sampler smooth(metal::coord::normalized, metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge);
         const bool drawn = !metal::is_null_texture(pictures) && slice - 1U < pictures.get_array_size();
-        return drawn ? pictures.sample(smooth, place, slice - 1U, metal::level(metal::log2(metal::max(span * float(pictures.get_width()), 1.0F)))) : float4(1.0F, 1.0F, 1.0F, 0.0F);
+        return drawn ? pictures.sample(edge_trilinear, place, slice - 1U, metal::level(metal::log2(metal::max(span * float(pictures.get_width()), 1.0F)))) : float4(1.0F, 1.0F, 1.0F, 0.0F);
     }
 
-    auto wanted(const float2 place) const -> float {
-        constexpr metal::sampler smooth(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
-        return metal::is_null_texture(guide) ? 1.0F : metal::saturate(guide.sample(smooth, place, metal::level(0.0F)).r);
-    }
+    auto wanted(const float2 place) const -> float { return metal::saturate(sampled_or(guide, place, float4(1.0F)).r); }
 };
 
 struct Film_found {
@@ -321,11 +318,8 @@ struct Film_layers {
     float3 tops;
 
     static auto of(const float3 dyes, const float3 depths) -> Film_layers {
-        const auto above = [&](const int layer) {
-            const float3 over = metal::select(float3(0.0F), depths, depths < depths[layer]);
-            return metal::max3(over.x, over.y, over.z);
-        };
-        return {dyes, depths, lanes_of<3, float>(above)};
+        const auto above = [&](const float3 other) { return metal::select(float3(0.0F), other, other < depths); };
+        return {dyes, depths, metal::max(above(depths.yzx), above(depths.zxy))};
     }
 
     auto opened(const float depth) const -> float3 { return metal::exp10(dyes * metal::saturate((depth - tops) / metal::max(depths - tops, FLT_MIN))); }
@@ -503,11 +497,9 @@ struct Film_mark {
             float3 last;
         };
 
-        const auto place = [&](const uint index) {
-            const imaging_film_point point = rows.points[kind.first_point + index];
-            return size * float2(point.across, point.along);
-        };
-        const Steps<uint(imaging_film_damage_limit_points) - 1U> segments(metal::max(kind.points, 1U) - 1U);
+        const device imaging_film_point* const points = rows.points + kind.first_point;
+        const auto place = [&](const uint index) { return size * float2(points[index].across, points[index].along); };
+        const Steps<uint(imaging_film_damage_limit_points) - 1U> segments(metal::subsat(kind.points, 1U));
         return fold(segments, Walk{{}, float3(place(0U), 0.0F)}, [&](const uint index, const Walk held) {
             const float2 next = place(index + 1U);
             const float3 to(next, held.last.z + metal::distance(held.last.xy, next));
@@ -516,12 +508,10 @@ struct Film_mark {
     }
 
     auto path(const float2 local, const Film_rows rows, const Film_sight sight, const Film_layers layers) const -> Film_trace {
-        const auto read = [&](const uint index) -> imaging_film_point { return rows.points[kind.first_point + index]; };
         const auto drawn = [&] {
             const Polyline_nearest touch = nearest(local, rows);
-            const imaging_film_point from = read(touch.segment);
-            const imaging_film_point to = read(touch.segment + 1U);
-            const float2 pen = metal::mix(float2(from.width, from.pressure), float2(to.width, to.pressure), touch.share);
+            const device imaging_film_point* const pair = rows.points + kind.first_point + touch.segment;
+            const float2 pen = metal::mix(float2(pair[0].width, pair[0].pressure), float2(pair[1].width, pair[1].pressure), touch.share);
             return groove(float2(touch.run, touch.side * metal::sqrt(touch.squared)), pen, float2(-touch.heading.y, touch.heading.x), sight, layers);
         };
         return kind.points > 1U ? drawn() : Film_trace{0.0F, float4(1.0F), 0.0F};
@@ -649,14 +639,7 @@ struct Film_mark {
     // --- [SURROUNDINGS]
 
     MEANING("Um from the outline of the mark, below 0 on it") auto beside(const float2 local, const Film_rows rows, const Film_sight sight) const -> float {
-        const auto lined = [&](const float2 along) {
-            const float2 past(metal::abs(along.x) - 0.5F * size, metal::abs(along.y) - 0.5F * kind.width);
-            return metal::length(metal::max(past, 0.0F)) + metal::min(metal::max(past.x, past.y), 0.0F);
-        };
-        const auto stroked = [&] {
-            const float2 along = unrolled(local);
-            return lined(float2(along.x, strayed(along, sight)));
-        };
+        const auto lined = rounded_box(0.5F * float2(size, kind.width), 0.0F);
         const auto blotted = [&] {
             const float2 even = local * stretched();
             return outline(even) * safe_div(metal::length(local), metal::length(even), 1.0F);
@@ -666,10 +649,14 @@ struct Film_mark {
             return metal::abs(strayed(float2(touch.run, touch.side * metal::sqrt(touch.squared)), sight)) - 0.5F * kind.width;
         };
         switch (kind.shape) {
-        case imaging_film_mark_stroke:
-            return stroked();
-        case imaging_film_mark_fiber:
-            return lined(strung(local).xy);
+        case imaging_film_mark_stroke: {
+            const float2 along = unrolled(local);
+            return lined(along.x, strayed(along, sight)).distance;
+        }
+        case imaging_film_mark_fiber: {
+            const float3 bent = strung(local);
+            return lined(bent.x, bent.y).distance;
+        }
         case imaging_film_mark_particle:
         case imaging_film_mark_water:
             return blotted();
@@ -775,33 +762,42 @@ struct Film_marked {
     }
 
     [[gnu::always_inline]] auto nearby(const uint order, const float2 point, const float2 half_box) const -> Nearby_marks {
-        constexpr float narrowest = 16.0F;
         const imaging_film_marks kind = rows.marks[order];
         const imaging_film_frame frame = marking.frame;
         const bool strip = kind.place == imaging_film_place_strip;
-        const bool scattered = kind.density > 0.0F || kind.gained > 0.0F;
-        const metal::float2x2 turned = axes();
-        const float2 center = turned * point;
-        const float2 reach = Film_mark::reach(kind, median(kind), drawings.tall(kind));
-        const float2 margin = reach + metal::float2x2(metal::abs(turned[0]), metal::abs(turned[1])) * half_box + Film_mark::softness(kind, marking) + 1.5F * Film_mark::bridged(kind.height, roll);
-        const float2 cell = Poisson_points<2>::cell_of(reach, narrowest);
-        const float lifted = fold(Steps<imaging_film_damage_limit_events>(marking.events), 1.0F, [&](const uint event, const float held) { return held + metal::max(rows.events[event].lift, 0.0F); });
-        const Film_place at = strip && scattered ? frame.strip(point, cell.y) : Film_place{strip ? frame.after(kind.span.first, point) : center, 0};
-        const float2 place_of = scattered ? at.at : at.at - float2(kind.across, pitch() * (kind.along + running(kind).y));
-        const uint field = pcg(uint4(frame.draws(kind.seed), uint(kind.shape), uint(kind.place), 0U)).x;
-        const Lattice<2> lattice = lattice_at(place_of / cell);
-        const auto points = Poisson_points<2>::around(with<&Lattice<2>::cell>(lattice, lattice.neighbor(int2(0, at.turn))),
-            cell,
-            margin,
-            lifted * density(kind) * bursts(kind).strongest() * cell.x * cell.y,
-            imaging_film_damage_limit_crowd,
-            field);
-        const float step = strip ? kind.interval * pitch() : 0.0F;
-        const float last = kind.span.count > 0U ? metal::ceil(float(kind.span.count) / metal::max(kind.interval, FLT_MIN)) - 1.0F : INFINITY;
-        const float2 copies(metal::max(metal::ceil((place_of.y - margin.y) / step), 0.0F), metal::min(metal::floor((place_of.y + margin.y) / step), last));
-        const uint repeated = step > 0.0F ? uint(metal::clamp(copies.y - copies.x + 1.0F, 0.0F, float(imaging_film_damage_limit_crowd))) : 1U;
-        const bool shown = kind.place == place && (strip || kind.span.level(float(frame.index)) > 0.0F);
-        return {points, place_of, order, scattered, center, step, step > 0.0F ? copies.x : 0.0F, !shown ? 0U : scattered ? points.count() : repeated};
+        const auto population = [&]() __attribute__((always_inline)) {
+            const metal::float2x2 turned = axes();
+            const float2 center = turned * point;
+            const float2 reach = Film_mark::reach(kind, median(kind), drawings.tall(kind));
+            const float2 margin = reach + metal::float2x2(metal::abs(turned[0]), metal::abs(turned[1])) * half_box + Film_mark::softness(kind, marking) + 1.5F * Film_mark::bridged(kind.height, roll);
+            const uint field = pcg(uint4(frame.draws(kind.seed), uint(kind.shape), uint(kind.place), 0U)).x;
+            const auto dispersed = [&]() __attribute__((always_inline)) {
+                constexpr float narrowest = 16.0F;
+                const float2 cell = Poisson_points<2>::cell_of(reach, narrowest);
+                const Film_place at = strip ? frame.strip(point, cell.y) : Film_place{center, 0};
+                const Lattice<2> lattice = lattice_at(at.at / cell);
+                const float lifted =
+                    fold(Steps<imaging_film_damage_limit_events>(marking.events), 1.0F, [&](const uint event, const float held) { return held + metal::max(rows.events[event].lift, 0.0F); });
+                const auto points = Poisson_points<2>::around(with<&Lattice<2>::cell>(lattice, lattice.neighbor(int2(0, at.turn))),
+                    cell,
+                    margin,
+                    lifted * density(kind) * bursts(kind).strongest() * cell.x * cell.y,
+                    imaging_film_damage_limit_crowd,
+                    field);
+                return Nearby_marks{points, at.at, order, true, center, 0.0F, 0.0F, points.count()};
+            };
+            const auto placed = [&]() __attribute__((always_inline)) {
+                const float2 at = (strip ? frame.after(kind.span.first, point) : center) - float2(kind.across, pitch() * (kind.along + running(kind).y));
+                const float step = strip ? kind.interval * pitch() : 0.0F;
+                const float last = kind.span.count > 0U ? metal::ceil(float(kind.span.count) / metal::max(kind.interval, FLT_MIN)) - 1.0F : INFINITY;
+                const float first = step > 0.0F ? metal::max(metal::ceil((at.y - margin.y) / step), 0.0F) : 0.0F;
+                const float end = step > 0.0F ? metal::min(metal::floor((at.y + margin.y) / step), last) : 0.0F;
+                const uint count = uint(metal::clamp(end - first + 1.0F, 0.0F, float(imaging_film_damage_limit_crowd)));
+                return Nearby_marks{Poisson_points<2>{.margin = margin, .field = field}, at, order, false, center, step, first, count};
+            };
+            return kind.density > 0.0F || kind.gained > 0.0F ? dispersed() : placed();
+        };
+        return kind.place == place && (strip || kind.span.level(float(frame.index)) > 0.0F) ? population() : Nearby_marks{};
     }
 
     auto candidate(const thread Nearby_marks& held, const uint step) const -> Film_candidate { return held.scattered ? scattered(held, step) : set(held, step); }

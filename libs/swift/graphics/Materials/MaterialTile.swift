@@ -16,52 +16,42 @@ public struct MaterialTile: Equatable, Sendable {
     public static func == (one: Self, other: Self) -> Bool { identical(one.surface, other.surface) && one.bytes == other.bytes && one.extent == other.extent }
 }
 
-private struct TileCells {
-    private struct Highlight {
-        let roughness: material_property
-        let moment: material_property
-        let variance: material_property
-        let covariance: material_property
-    }
-
-    private static let highlights = [
-        Highlight(roughness: .specular_roughness, moment: .anisotropy, variance: .slope_variance, covariance: .slope_covariance),
-        Highlight(roughness: .haze_roughness, moment: .haze_anisotropy, variance: .slope_variance, covariance: .slope_covariance),
-        Highlight(roughness: .coat_roughness, moment: .coat_anisotropy, variance: .coat_slope_variance, covariance: .coat_slope_covariance)
+extension MaterialMaps {
+    fileprivate static let highlights: [(roughness: material_property, moment: material_property, variance: material_property, covariance: material_property)] = [
+        (.specular_roughness, .anisotropy, .slope_variance, .slope_covariance), (.haze_roughness, .haze_anisotropy, .slope_variance, .slope_covariance),
+        (.coat_roughness, .coat_anisotropy, .coat_slope_variance, .coat_slope_covariance)
     ]
 
-    private let uniform: material_texel
-    private let rows: [Int: [SIMD4<Float>]]
+    fileprivate static let tileRows = surface(including: highlights.flatMap { held in [held.variance, held.covariance] } + [.slope])
 
-    static let rowMask = MaterialMaps.surface(including: highlights.flatMap { held in [held.variance, held.covariance] } + [.slope])
-
-    init(_ maps: MaterialMaps) {
-        let held = MaterialMaps.rows(in: maps.rowMask)
-        uniform = maps.uniform
-        rows = Dictionary(uniqueKeysWithValues: held.enumerated().map { slice, row in (row, maps.rows?.texels(slice: slice) ?? []) })
-    }
-
-    func lanes(scaling lengths: Set<Int>, by scale: Float) -> [[Float]] {
-        let resolved = Dictionary(uniqueKeysWithValues: Self.highlights.flatMap(resolved))
-        let own = (0..<shading_surface_tile_slope).map { lane in (resolved[lane] ?? values(lane)).map { value in lengths.contains(lane) ? value * scale : value } }
-        return own + [values(place(.slope)), values(place(.slope) + 1)]
-    }
-
-    private func place(_ property: material_property) -> Int { Int(property.rawValue) }
-
-    private func values(_ lane: Int) -> [Float] {
-        let (row, component) = lane.quotientAndRemainder(dividingBy: SIMD4<Float>.scalarCount)
-        return rows[row].map { texels in texels.map { texel in texel[component] } } ?? [uniform.float(at: lane)]
-    }
-
-    private func resolved(_ held: Highlight) -> [(Int, [Float])] {
-        let (roughness, moment, variance, covariance) = (place(held.roughness), place(held.moment), place(held.variance), place(held.covariance))
-        let read = [roughness, moment, moment + 1, variance, covariance, covariance + 1].map(values)
-        let found = (0..<(read.map(\.count).max() ?? 1)).map { cell in
-            let at = read.map { values in values[min(cell, values.count - 1)] }
-            return material_highlight_resolved(material_highlight(roughness: at[0], moment: packed_float2(x: at[1], y: at[2])), at[3], packed_float2(x: at[4], y: at[5]))
+    fileprivate func tileLanes(scaling lengths: Set<Int>, by scale: Float) -> [[Float]] {
+        let planes = Dictionary(uniqueKeysWithValues: Self.rows(in: rowMask).enumerated().map { slice, row in (row, rows?.texels(slice: slice) ?? []) })
+        func input(_ lane: Int) -> (samples: [SIMD4<Float>]?, component: Int, uniform: Float) {
+            let (row, component) = lane.quotientAndRemainder(dividingBy: SIMD4<Float>.scalarCount)
+            return (planes[row], component, uniform.float(at: lane))
         }
-        return [(roughness, found.map(\.roughness)), (moment, found.map(\.moment.x)), (moment + 1, found.map(\.moment.y))]
+        func values(_ lane: Int) -> [Float] {
+            let held = input(lane)
+            return held.samples?.map { sample in sample[held.component] } ?? [held.uniform]
+        }
+        let resolved = Dictionary(
+            uniqueKeysWithValues: Self.highlights.flatMap { highlight -> [(Int, [Float])] in
+                let (roughness, moment) = (Int(highlight.roughness.rawValue), Int(highlight.moment.rawValue))
+                let (variance, covariance) = (Int(highlight.variance.rawValue), Int(highlight.covariance.rawValue))
+                let read = [roughness, moment, moment + 1, variance, covariance, covariance + 1].map(input)
+                let count = read.lazy.compactMap { held in held.samples?.count }.first ?? 1
+                let found = (0..<count).map { cell in
+                    func at(_ index: Int) -> Float { read[index].samples?[cell][read[index].component] ?? read[index].uniform }
+                    return material_highlight_resolved(material_highlight(roughness: at(0), moment: packed_float2(x: at(1), y: at(2))), at(3), packed_float2(x: at(4), y: at(5)))
+                }
+                return [(roughness, found.map(\.roughness)), (moment, found.map(\.moment.x)), (moment + 1, found.map(\.moment.y))]
+            })
+        let own = (0..<shading_surface_tile_slope).map { lane in
+            let held = resolved[lane] ?? values(lane)
+            return lengths.contains(lane) ? held.map { value in value * scale } : held
+        }
+        let slope = Int(material_property.slope.rawValue)
+        return own + [values(slope), values(slope + 1)]
     }
 }
 
@@ -73,20 +63,17 @@ extension MaterialProgram {
         let meters = width > 0 ? width : self.width
         let (side, most) = (max(1, Int((meters * points / cellLength).rounded(.up))), library.device.maximumTexture2DExtent)
         try RenderingError.require(side <= most, .capacity(side, limit: most))
-        let maps = try await MaterialBake(self, over: domain(spanning: meters, texels: SIMD2(repeating: side))).maps(of: TileCells.rowMask, storage: .shared)
+        let maps = try await MaterialBake(self, over: domain(spanning: meters, texels: SIMD2(repeating: side))).maps(of: MaterialMaps.tileRows, storage: .shared)
         let measured = library.channels.values.filter { channel in channel.unit == parameter_unit_meter }
         let lengths = Set(measured.flatMap { channel -> [Int] in (0..<channel.lanes).map { lane in Int(channel.property.rawValue) + lane } })
-        let lanes = TileCells(maps).lanes(scaling: lengths, by: points)
+        let lanes = maps.tileLanes(scaling: lengths, by: points)
         let (own, across, down) = (lanes.prefix(shading_surface_tile_slope), lanes[shading_surface_tile_slope], lanes[shading_surface_tile_slope + 1])
         let varying = lanes.enumerated().filter { place, values -> Bool in
             let usual: Float = place < shading_surface_tile_slope ? values[0] : 0
             return values.contains { value in value != usual }
         }
         let farthest: [Float] = own.map { values in values.max { one, other in abs(one) < abs(other) } ?? 0 }
-        let steepest = (0..<max(across.count, down.count)).reduce(Float(0)) { most, cell in
-            let slope = SIMD2<Float>(across[min(cell, across.count - 1)], down[min(cell, down.count - 1)])
-            return max(most, (slope * slope).sum())
-        }
+        let steepest = zip(across, down).reduce(Float(0)) { most, slope in max(most, slope.0 * slope.0 + slope.1 * slope.1) }
         let extent = maps.extent * points
         let tile = shading_surface_tile(
             origin: .init(), extent: packed_float2(x: extent.x, y: extent.y), columns: UInt32(side), rows: UInt32(side), lanes: UInt32(varying.count), steepest: steepest.squareRoot())

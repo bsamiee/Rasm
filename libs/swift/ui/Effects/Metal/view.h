@@ -19,6 +19,8 @@ struct View_layer {
     float2 first;
     float2 last;
 
+    auto present() const -> bool { return true; }
+
     auto sample(const float2 at) const -> float4 { return metal::all(at > first && at < last) ? float4(layer.sample(at)) : float4(0.0F); }
 };
 
@@ -69,11 +71,10 @@ template <typename Effect, bool Varied>
     const auto shown = [&](const effect_placement placed) __attribute__((always_inline)) {
         const shading_color_encoding encoding = swiftui_display_encoding(palette[0], palette[1]);
         const Placed_rows rows(placement);
-        const auto picture = [&](const uint index) { return with<&Effect_picture::encoding>(rows.picture(image, index), encoding); };
         const Site site{
             bounds, position, pixel, encoding, placed.image != 0U ? rows.picture(image, placed.image - 1U) : Effect_picture{}, float4(0.0F), palette + 2, step_after<Effect>(record), placed.reads
         };
-        return applied<Effect, Varied>(view_site(site, input, placed), record, size, placed, rows.chain(placed.chain), Field_textures{nullptr, bounds.zw}, picture);
+        return applied<Effect, Varied>(view_site(site, input, placed), record, size, placed, rows.chain(placed.chain), Field_textures{nullptr, bounds.zw}, rows.pictures(image, encoding));
     };
     return half4(load_record<effect_placement>(placement, placement_size, [&] { return view_content(input, position); }, shown));
 }

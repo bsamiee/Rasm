@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Globalization;
 using System.Numerics;
+using Darkroom.Grading;
 using Darkroom.Output.Delivery;
 using Darkroom.Output.Formats;
 using Darkroom.Pictures;
@@ -13,13 +14,11 @@ using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Display.Cameras;
 using Rasm.RhinoCommon.Imaging;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.AppKit;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Media;
 using Rasm.Storage.Files;
@@ -32,7 +31,6 @@ namespace Darkroom.Output.Proofs;
 
 internal static class ProofImages {
     private static readonly DisplayMapping.Coordinates s_coordinates = new(Some((Vector3.Zero, Vector3.One))) { UseAlpha = true };
-    private static readonly SKColorSpace s_srgb = SKColorSpace.CreateSrgb();
 
     internal static ItemPicture.Live Print(RhinoDoc doc, PlannedFile.Print print, EffectChain stack, LayerKey layer,
         Option<DifferenceGain> difference = default, float exposure = 0f, Option<(UnitPoint At, double Scale)> detail = default)
@@ -148,14 +146,14 @@ internal static class ProofImages {
         }).IfNone("Files.Proof.Display"));
 
     private static IO<ImageSource> Mapped(IO<PixelFrame> frame, SKSizeI size, Option<DisplayMapping> mapping = default, float exposure = 0f)
-        => (from opened in frame
+        => RenderPicture.Backed((
+            from opened in frame
             from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
             let display = mapping.IfNone(() => DisplayMapping.For(opened))
             let mode = display is DisplayMapping.Color color ? color with { Exposure = exposure } : display
             from pass in mode.Preview(opened, extent)
-            from renderer in MetalRenderer.Default
+            from renderer in GradeEffect.Renderer
             from pixels in pass is Picture.Image { Source: PixelSource.Frame direct } ? IO.pure(direct.Data) : renderer.Rendered(pass)
             from lease in IO.lift(renderer.Textures.Leased(pixels))
-            from source in IO.lift(MetalImages.Backed(lease.Texture, lease, s_srgb))
-            select source).Bracket();
+            select lease).Bracket());
 }

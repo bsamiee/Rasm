@@ -1,13 +1,13 @@
 #include "repair.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <ranges>
 #include <span>
-#include <vector>
 
 #include "downsampling.hxx"
 #include "graphics/imaging/motion.hxx"
@@ -41,14 +41,14 @@ using scheduling::within_limits;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Donors {
-    imaging_repair repair;
-    std::vector<Resource> images;
-    std::vector<Reach> reach;
+    imaging_repair repair{};
+    std::array<Resource, 2UZ * imaging_repair_most_donors> images{};
+    std::array<Reach, 2UZ * imaging_repair_most_donors> reach{};
 };
 
 struct Found {
     Resource places{};
-    Reach reach;
+    Reach reach{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -73,9 +73,10 @@ auto carried(const imaging_picture_repair& settings, const scheduling_request& r
 
 // --- [SPREAD]
 
-auto compared(const Donors& donors, Resource picture, Resource holes) -> Reads {
+auto compared(const Donors& donors, Resource picture, Resource holes, std::span<const Resource> extra = {}) -> Reads {
     Reads reads{.resources = {picture, holes}, .records = {Record{donors.repair}}, .reach = {Reach{}, Reach{}}};
     reads.resources.append_range(donors.images);
+    reads.resources.append_range(extra);
     reads.reach.append_range(donors.reach);
     return reads;
 }
@@ -90,51 +91,46 @@ auto sought(const imaging_patch_search& search, std::size_t level, float texel) 
 }
 
 auto found_places(Plan& plan, const imaging_picture_repair& settings, std::span<const Spread> spread, const scheduling_resource& content) -> Found {
-    constexpr Reach in_hole{};
+    constexpr std::array steps{4U, 2U, 1U};
+    constexpr auto stride = static_cast<std::uint32_t>(steps.size()) + 1U;
     const auto& search = settings.search;
     const auto levels = halvings(content);
-    const auto allowed = plan.supplied(imaging_repair_role_allowed, plane(scheduling_format_any, content.extent[0], content.extent[1]));
+    const auto allowed = plan.supplied(imaging_repair_role_allowed);
     const float side = 2.0F * static_cast<float>(search.radius) + 1.0F;
     const auto fitting =
         static_cast<std::size_t>(std::ranges::count_if(levels, [&](const scheduling_resource& level) { return static_cast<float>(std::min(level.extent[0], level.extent[1])) >= 4.0F * side; }));
     const bool told = settings.widest > 0.0F;
     const auto wanted = told ? static_cast<std::size_t>(std::max(std::ilogb(settings.widest / side) + 2, 1)) : levels.size();
     const auto coarsest = std::min({wanted, std::max(fitting, 1UZ), spread.size()}) - 1U;
-    std::uint32_t draw{};
-    Resource places{};
-    std::ranges::for_each(std::views::indices(coarsest + 1U) | std::views::reverse, [&](std::size_t level) {
-        const auto known = spread[level].known;
+    const auto refined = [&](Resource prior, std::size_t level) {
+        struct Match {
+            Resource places;
+            Resource filled;
+        };
+        const auto& [known, joined] = spread[level];
+        const auto first = static_cast<std::uint32_t>(coarsest - level) * (2U + stride * settings.rounds);
         const auto known_there = sought(search, level, std::ldexp(1.0F, static_cast<int>(level)));
-        const auto field = [&](scheduling_format format) {
-            auto texel = levels[level];
-            texel.format = format;
-            return texel;
+        const auto permitted = sought(search, level, 1.0F);
+        auto light = levels[level];
+        light.format = scheduling_format_rgba16_float;
+        const auto searched = [&](Resource places, Resource filled, std::uint32_t step, std::uint32_t draw) {
+            const imaging_patch_pass pass{
+                .search = search, .origin = {.x = settings.origin.x >> level, .y = settings.origin.y >> level}, .level = static_cast<std::uint32_t>(level), .step = step, .draw = first + draw
+            };
+            const float tries = step != 0U ? 13.0F : places == Resource::none ? 24.0F : 1.0F;
+            return plan.run({.function = "imaging_patch_places", .weight = tries},
+                levels[level],
+                {.resources = {known, filled, places, allowed}, .records = {Record{pass}}, .reach = {known_there, Reach{}, Reach{}, permitted}});
         };
-        const auto pass = [&](std::uint32_t step) {
-            return Record{imaging_patch_pass{
-                .search = search, .origin = {.x = settings.origin.x >> level, .y = settings.origin.y >> level}, .level = static_cast<std::uint32_t>(level), .step = step, .draw = draw++
-            }};
-        };
-        const auto joined = [&](Resource filled) {
-            return plan.run(
-                {.function = "imaging_patches_joined"}, field(scheduling_format_rgba16_float), {.resources = {known, filled, places}, .records = {pass(0U)}, .reach = {known_there, in_hole, in_hole}});
-        };
-        const auto searched = [&](Resource filled, std::uint32_t step, scheduling_resource content_of) {
-            const float tries = step == 0U ? places == Resource::none ? 24.0F : 1.0F : 13.0F;
-            places = plan.run({.function = "imaging_patch_places", .weight = tries},
-                content_of,
-                {.resources = {known, filled, places, allowed}, .records = {pass(step)}, .reach = {known_there, in_hole, in_hole, sought(search, level, 1.0F)}});
-        };
-        searched(spread[level].joined, 0U, field(scheduling_format_rgba32_float));
-        auto filled = joined(spread[level].joined);
-        std::ranges::for_each(std::views::iota(1U, settings.rounds + 1U), [&](std::uint32_t round) {
-            const bool finished = level == 0U && round == settings.rounds;
-            std::ranges::for_each(std::vector{4U, 2U, 1U}, [&](std::uint32_t step) {
-                searched(filled, step, finished && step == 1U ? as_role(imaging_repair_role_places, field(scheduling_format_rgba32_float)) : field(scheduling_format_rgba32_float));
-            });
-            filled = joined(filled);
-        });
-    });
+        const Match seeded{.places = searched(prior, joined, 0U, 0U), .filled = joined};
+        return std::ranges::fold_left(std::views::indices(settings.rounds), seeded, [&](const Match& held, std::uint32_t round) {
+            const auto filled = plan.run({.function = "imaging_patches_joined"}, light, {.resources = {known, held.filled, held.places}, .records = {Record{search}}, .reach = {known_there}});
+            const auto advance = [&](Resource places, std::uint32_t tap) { return searched(places, filled, steps[tap], 2U + stride * round + tap); };
+            return Match{.places = std::ranges::fold_left(std::views::indices(stride - 1U), held.places, advance), .filled = filled};
+        }).places;
+    };
+    const auto places = std::ranges::fold_left(std::views::indices(coarsest + 1U) | std::views::reverse, Resource::none, refined);
+    plan.deliver(imaging_repair_role_places, places);
     return {.places = places, .reach = told ? around(texels(settings.widest + std::ldexp(static_cast<float>(search.radius), static_cast<int>(coarsest)))) : everywhere};
 }
 
@@ -162,7 +158,7 @@ auto planned(const imaging_picture_repair& settings, const scheduling_request& r
         const auto holes = plan.supplied(imaging_repair_role_holes);
         auto smooth = settings.repair;
         smooth.donors = 0U;
-        const Donors alone{.repair = smooth, .images = {}, .reach = {}};
+        const Donors alone{.repair = smooth};
         const auto grain = settings.grain.amount > 0.0F || plan.wants(imaging_repair_role_noise) ? grain_sizes(plan, settings.grain, picture) : Resource::none;
         const imaging_repair_grain_pass laid{.amount = settings.grain.amount, .seed = settings.search.seed, .origin = settings.origin};
         const auto spread_out = [&](const Donors& donors, Resource source, Resource marks) {
@@ -171,13 +167,11 @@ auto planned(const imaging_picture_repair& settings, const scheduling_request& r
         };
         const auto repaired = [&](const Donors& donors, Resource source, Resource marks, Resource before, bool last) {
             const auto spread = spread_out(donors, source, marks);
-            auto reads = compared(donors, source, marks);
-            reads.resources.resize(2U + 2U * std::size_t{imaging_repair_most_donors});
-            reads.resources.append_range(std::vector{spread.front().joined, before, last && settings.grain.amount > 0.0F ? grain : Resource::none});
+            auto reads = compared(donors, source, marks, std::array{spread.front().joined, before, last && settings.grain.amount > 0.0F ? grain : Resource::none});
             reads.records.emplace_back(laid);
-            const auto evidence = as_role(imaging_repair_role_evidence, plan.picture(scheduling_format_rgba16_float));
-            const std::vector finished{as_role(imaging_repair_role_repaired, plan.picture(scheduling_format_any)), plan.wants(imaging_repair_role_evidence) ? evidence : scheduling_resource{}};
-            const std::vector outputs = last ? finished : std::vector{plan.picture(scheduling_format_rgba32_float), plan.picture(scheduling_format_rgba16_float)};
+            const auto marks_content = plan.picture(scheduling_format_rgba16_float);
+            const auto evidence = plan.wants(imaging_repair_role_evidence) ? as_role(imaging_repair_role_evidence, marks_content) : scheduling_resource{};
+            const std::array outputs = last ? std::array{as_role(imaging_repair_role_repaired, plan.picture(scheduling_format_any)), evidence} : std::array{differences, marks_content};
             return plan.run({.function = "imaging_repaired"}, outputs, reads);
         };
         const auto offered = [&](std::uint32_t motion, const imaging_repair_donor& donor) {
@@ -186,7 +180,7 @@ auto planned(const imaging_picture_repair& settings, const scheduling_request& r
         };
         const auto first = offered(imaging_repair_role_first_motion, settings.repair.donor[0]);
         const auto second = offered(imaging_repair_role_second_motion, settings.repair.donor[1]);
-        const std::vector images{
+        const std::array images{
             plan.supplied(imaging_repair_role_first), plan.supplied(imaging_repair_role_second), plan.supplied(imaging_repair_role_first_motion), plan.supplied(imaging_repair_role_second_motion)
         };
         const auto searched = [&] {
@@ -213,8 +207,6 @@ auto planned(const imaging_picture_repair& settings, const scheduling_request& r
 
 // --- [INTERFACE]
 
-extern "C" auto imaging_repair_plan(const imaging_picture_repair* repair, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*repair, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_repair, imaging_picture_repair, repair)
 
 }

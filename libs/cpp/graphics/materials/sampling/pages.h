@@ -129,11 +129,16 @@ struct Prepared_pages {
 
     auto wrapped(const float2 at) const -> float2 { return metal::clamp(repeated(table, at), 0.0F, float2(table.size)); }
 
+    auto page_of(const uint level, const float2 point) const -> float2 {
+        const auto pages = table.level[level].pages;
+        return metal::clamp(metal::floor(point / float(material_page_side)), 0.0F, float2(pages.x, pages.y) - 1.0F);
+    }
+
     auto place(const uint level, const float2 at) const -> Page_place {
         const material_listed held = listed[object * table.levels + level];
         const float2 texel(table.level[level].texel);
         const float2 point = at / texel;
-        const float2 page = metal::floor(point / float(material_page_side));
+        const float2 page = page_of(level, point);
         const int2 within = int2(page) - int2(int(held.first.x), int(held.first.y));
         const bool inside = metal::all(within >= 0) && metal::all(within < int2(int(held.pages.x), int(held.pages.y)));
         const uint slot = inside ? slots[held.entry + uint(within.y) * held.pages.x + uint(within.x)] : 0U;
@@ -191,13 +196,13 @@ struct Prepared_pages {
 
     template <typename Texture>
     [[gnu::always_inline]] auto seen(const Texture map, const Surface_location over) const -> metal::array<Dual<2>, 4> {
-        const metal::float2x2 steps(over.dx.xy, over.dy.xy);
+        const auto steps = over.plane_jacobian();
         const auto lanes = duals(map, over.point.xy, level_of(steps));
         return collected<4>([&](const uint lane) __attribute__((always_inline)) { return lanes[lane].pulled_back(steps); });
     }
 
     auto relief(const metal::texture2d<float, metal::access::sample> heights, const Surface_location& over, const float radius) const -> Dual<2> {
-        return duals(heights, over.point.xy, metal::max(level_of(metal::float2x2(over.dx.xy, over.dy.xy)), level_of(radius)))[0];
+        return duals(heights, over.point.xy, metal::max(level_of(over.plane_jacobian()), level_of(radius)))[0];
     }
 };
 
@@ -211,12 +216,12 @@ static inline auto unpacked_texel(const uint packed) -> uint2 { return uint2(pac
 
 static inline auto footprint_along(const metal::float2x2 steps, const float finest) -> metal::float2x2 {
     constexpr float narrowest = 1.0F / 64.0F;
-    const float2 right(steps[0].x, steps[1].x);
-    const float2 down(steps[0].y, steps[1].y);
-    const float widest = metal::max(metal::length(right), metal::length(down));
+    const auto axes = metal::transpose(steps);
+    const float vertical = metal::length(axes[1]);
+    const float widest = metal::max(metal::length(axes[0]), vertical);
     const float least = widest > 0.0F ? narrowest * widest : finest;
-    const float height = metal::max(metal::length(down), least);
-    return metal::float2x2(float2(metal::max(metal::abs(metal::determinant(steps)) / height, least), 0.0F), float2(metal::dot(right, down) / height, height));
+    const float height = metal::max(vertical, least);
+    return metal::float2x2(float2(metal::max(metal::abs(metal::determinant(steps)) / height, least), 0.0F), float2(metal::dot(axes[0], axes[1]) / height, height));
 }
 
 static inline auto listed_point(const Surface_location& at, const uint target, const uint entry, const material_sampled_object own, const float coverage) -> material_point {

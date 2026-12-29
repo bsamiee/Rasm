@@ -1,5 +1,4 @@
 internal import BenchmarkSupport
-internal import Containers
 internal import Effects
 internal import Fixtures
 @unsafe @preconcurrency internal import Metal
@@ -7,21 +6,22 @@ internal import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Workload: Editable, Sendable {
+struct Workload: Sendable {
     fileprivate let operation: String
     fileprivate let regime: String
     fileprivate let prepare: @Sendable (Stage) async throws(any Error) -> @Sendable (_ step: Int) throws(RenderingError) -> [Pass]
-    var costs: Set<BenchmarkSupport.Measurement> = [.timed]
-    var size = Stage.fullHD
-    var subject = Stage.Subject.photograph
-    var timesPasses = false
+    private var costs: Set<BenchmarkSupport.Measurement> = [.timed]
+    fileprivate var size = Stage.fullHD
+    fileprivate var subject = Stage.Subject.photograph
+    fileprivate var timesPasses = false
     fileprivate var ranges: (light: ClosedRange<Double>, detail: ClosedRange<Double>, changed: ClosedRange<Double>) = (0.9...1.1, 0.5...2, 0.5...1)
 }
 
 extension Workload {
-    static func passes(_ operation: Any.Type, _ regime: String, _ prepare: @escaping @Sendable (Stage) async throws(any Error) -> @Sendable (_ step: Int) throws(RenderingError) -> [Pass]) -> Self {
-        Self(operation: String(describing: operation), regime: regime, prepare: prepare)
-    }
+    init(
+        passes operation: Any.Type, _ regime: String, timingPasses: Bool = false,
+        _ prepare: @escaping @Sendable (Stage) async throws(any Error) -> @Sendable (_ step: Int) throws(RenderingError) -> [Pass]
+    ) { self.init(operation: String(describing: operation), regime: regime, prepare: prepare, timesPasses: timingPasses) }
 
     init(_ type: Any.Type, _ regime: String, draw prepare: @escaping @Sendable (Stage) async throws(any Error) -> @Sendable (_ step: Int, _ graph: inout PassGraph) throws(RenderingError) -> Void) {
         let operation = String(describing: type)
@@ -48,8 +48,13 @@ extension Workload {
 
     // --- [CLAIMS]
 
-    func shows(light: ClosedRange<Double>? = nil, detail: ClosedRange<Double>? = nil, changed: ClosedRange<Double>? = nil) -> Self {
-        with { workload in workload.ranges = (light ?? ranges.light, detail ?? ranges.detail, changed ?? ranges.changed) }
+    func shows(
+        _ subject: Stage.Subject? = nil, size: SIMD2<Int>? = nil, moving costs: Set<BenchmarkSupport.Measurement>? = nil, light: ClosedRange<Double>? = nil, detail: ClosedRange<Double>? = nil,
+        changed: ClosedRange<Double>? = nil
+    ) -> Self {
+        Self(
+            operation: operation, regime: regime, prepare: prepare, costs: costs ?? self.costs, size: size ?? self.size, subject: subject ?? self.subject, timesPasses: timesPasses,
+            ranges: (light ?? ranges.light, detail ?? ranges.detail, changed ?? ranges.changed))
     }
 
     func register() {
@@ -101,26 +106,25 @@ private actor Frames {
             case nil: throw RenderingError.unavailable(.device)
             }
         supplied = stage.device.currentAllocatedSize
-        try await settle(from: 0, windows: 64)
-        settled = stage.device.currentAllocatedSize
+        settled = try await settledAllocation(samples: 8, retries: 64)
     }
 
     // --- [FRAMES]
 
-    private func settle(from before: Int, windows: Int) async throws(any Error) {
-        let now = try await median(of: 8)
-        switch windows {
-        case _ where Double(abs(now - before)) <= 0.05 * Double(before): ()
-        case 1...: try await settle(from: now, windows: windows - 1)
-        default: throw Fault.unsettled
+    private func settledAllocation(samples: Int, retries: Int) async throws(any Error) -> Int {
+        let timings = AsyncThrowingStream<Int, any Error>(unfolding: { try await self.next().gpuNs })
+        let medians = AsyncThrowingStream<Int, any Error> {
+            let times = try await timings.prefix(samples).reduce(into: [Int]()) { times, sample in times.append(sample) }
+            try Task.checkCancellation()
+            return times.sorted()[samples / 2]
         }
-    }
-
-    private func median(of remaining: Int, _ times: [Int] = []) async throws(any Error) -> Int {
-        switch remaining {
-        case 0: times.sorted()[times.count / 2]
-        default: try await median(of: remaining - 1, times + [next().gpuNs])
+        var previous = 0
+        let stable = try await medians.prefix(retries + 1).contains { current in
+            let before = exchange(&previous, with: current)
+            return Double(abs(current - before)) <= 0.05 * Double(before)
         }
+        try Task.checkCancellation()
+        return if stable { stage.device.currentAllocatedSize } else { throw Fault.unsettled }
     }
 
     private func submit() async throws(RenderingError) -> GPUSubmission {

@@ -206,7 +206,7 @@ struct Plaster_sample {
         };
     };
     const Surface_state faced = fold(layers, Plaster_sample{held, {}}, coated).state.with<&Surface_state::surroundings>(held.surroundings);
-    return dash.aggregate.packing.volume > 0.0F ? dash.settled({faced, {}}, dash.exposure.recess, dash.exposure.hold) : faced;
+    return dash.aggregate.packing.volume > 0.0F ? dash.settled({.state = faced, .host = faced.surface.base.rgb}, dash.exposure.recess, dash.exposure.hold) : faced;
 }
 
 #endif

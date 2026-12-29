@@ -3,6 +3,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/textures.h"
 #include "graphics/simulation/domain.h"
 #include "graphics/simulation/fields.h"
 #include "graphics/simulation/fluids/flow.h"
@@ -34,7 +35,7 @@ static inline auto born(constant simulation_liquid_frame& frame, const uint id, 
     };
 }
 
-static inline auto coast(const metal::texture3d<float> sea, const Grid grid, const float3 place) -> float4 { return sea.sample(grid_linear, float3(grid.coordinate(place).xz, 0.5F)); }
+static inline auto coast(const metal::texture3d<float> sea, const Grid grid, const float3 place) -> float4 { return sea.sample(tile_linear, float3(grid.coordinate(place).xz, 0.5F)); }
 
 struct Feed {
     float4 motion;
@@ -42,6 +43,12 @@ struct Feed {
 };
 
 struct Pool {
+    struct Face {
+        float4 fluid;
+        float share;
+        float wall;
+    };
+
     Grid grid;
     metal::texture3d<float, metal::access::read> volume;
     metal::texture3d<float, metal::access::read> walls;
@@ -50,25 +57,22 @@ struct Pool {
     float onset;
 
     auto inside(const int3 cell) const -> bool {
-        return grid.holds(cell) && is_open(walls, uint3(cell)) && (metal::is_null_texture(container) || container.sample(grid_linear, grid.coordinate(float3(cell) + 0.5F).xy).x <= 0.0F);
+        return grid.holds(cell) && is_open(walls, uint3(cell)) && (metal::is_null_texture(container) || container.sample(tile_linear, grid.coordinate(float3(cell) + 0.5F).xy).x <= 0.0F);
     }
 
     auto fluid(const int3 cell) const -> float4 { return inside(cell) ? volume.read(uint3(cell)) : float4(0.0F); }
 
-    auto face(const int3 cell, const uint side) const -> float {
+    auto face(const int3 cell, const int3 other, const uint side) const -> Face {
         const uint axis = side / 2U;
-        const int3 other = grid.around(cell + side_step(side));
         const bool low = (side & 1U) == 0U;
-        const bool edge = !grid.holds(other);
-        const bool open = low ? grid.open_below[axis] : grid.open_above[axis];
-        const uint3 at = uint3(low || edge ? cell : other);
-        const float share = metal::is_null_texture(walls) ? 1.0F : walls.read(at)[axis];
-        return edge ? float(open) : inside(other) ? share : 0.0F;
-    }
-
-    auto wall(const int3 cell, const uint side) const -> float {
-        const int3 other = grid.around(cell + side_step(side));
-        return metal::is_null_texture(moving) || !grid.holds(other) ? 0.0F : moving.read(uint3((side & 1U) == 0U ? cell : other))[side / 2U];
+        const auto neighbor = [&] {
+            const uint3 at = uint3(low ? cell : other);
+            const bool open = inside(other);
+            const float share = metal::is_null_texture(walls) ? 1.0F : walls.read(at)[axis];
+            const float speed = metal::is_null_texture(moving) ? 0.0F : moving.read(at)[axis];
+            return Face{open ? volume.read(uint3(other)) : float4(0.0F), open ? share : 0.0F, speed};
+        };
+        return grid.holds(other) ? neighbor() : Face{float4(0.0F), float(low ? grid.open_below[axis] : grid.open_above[axis]), 0.0F};
     }
 
     auto fraction(const float here, const float there) const -> float { return there >= onset ? 1.0F : metal::clamp(safe_div(here - onset, here - there), 0.05F, 1.0F); }
@@ -230,12 +234,11 @@ struct Pool {
     const auto edge = [&](const uint side) {
         const uint axis = side / 2U;
         const int3 other = grid.around(cell + side_step(side));
-        const float4 there = pool.fluid(other);
+        const auto [there, free, wall] = pool.face(cell, other, side);
         const float width = grid.spacing[axis];
-        const float free = pool.face(cell, side);
         const bool air = there.w < pool.onset;
         const float passing = (air ? own[axis] : 0.5F * (own[axis] + there[axis])) + impulse[axis];
-        const float speed = metal::mix(pool.wall(cell, side), passing, free);
+        const float speed = metal::mix(wall, passing, free);
         const float drain = air && grid.holds(other) ? free / (pool.fraction(own.w, there.w) * width * width) : 0.0F;
         const float wet = metal::mix(own.w + metal::cos(frame.matter.contact), there.w, free);
         return grid.cells[axis] > 1 ? float4(air ? 0.0F : free, drain, ((side & 1U) == 0U ? speed : -speed) / width, (own.w - wet) / width) : float4(0.0F);
@@ -265,24 +268,28 @@ struct Pool {
     const float4 own = pool.fluid(cell);
     const float2 here = pressure.read(at).xy;
     const float3 advanced = own.xyz + frame.interval * float3(frame.matter.gravity);
+
+    struct Projection {
+        float2 motion;
+        float4 diffusion;
+    };
+
     const auto edge = [&](const uint side) {
         const uint axis = side / 2U;
         const int3 other = grid.around(cell + side_step(side));
-        const float4 there = pool.fluid(other);
+        const auto [there, free, wall] = pool.face(cell, other, side);
         const float2 beyond = grid.holds(other) ? pressure.read(uint3(other)).xy : float2(0.0F);
-        const float free = pool.face(cell, side);
         const float pitch = grid.spacing[axis];
         const float2 slope = own.w >= pool.onset ? (here - beyond) * (((side & 1U) == 0U ? -1.0F : 1.0F) / (pitch * pool.fraction(own.w, there.w))) : float2(0.0F);
-        const float speed = metal::mix(pool.wall(cell, side), advanced[axis] + slope.x, free);
+        const float speed = metal::mix(wall, advanced[axis] + slope.x, free);
         const float rate = there.w > 0.0F ? free / (pitch * pitch) : 0.0F;
-        return float4(speed, slope.y * free, rate, 0.0F);
+        return Projection{float2(speed, slope.y * free), rate * float4(there.xyz - own.xyz, 1.0F)};
     };
     const auto terms = collected<6U>(edge);
-    const auto along = [&](const uint axis) { return 0.5F * (terms[2U * axis] + terms[2U * axis + 1U]); };
+    const auto along = [&](const uint axis) { return 0.5F * (terms[2U * axis].motion + terms[2U * axis + 1U].motion); };
     const float3 velocity = along_axes([&](const uint axis) { return along(axis).x; });
     const float3 correction = along_axes([&](const uint axis) { return along(axis).y; });
-    const float4 neighbors =
-        fold(Steps<6U>(), float4(0.0F), [&](const uint side, const float4 held) { return held + terms[side].z * float4(pool.fluid(grid.around(cell + side_step(side))).xyz - own.xyz, 1.0F); });
+    const float4 neighbors = unrolled<0, 6>(float4(0.0F), [&](const int side, const float4 held) { return held + terms[uint(side)].diffusion; });
     const float diffusivity = frame.interval * frame.matter.viscosity / frame.matter.density;
     const float3 smoothed = velocity + neighbors.xyz * diffusivity / (1.0F + neighbors.w * diffusivity);
     const bool shore = !metal::is_null_texture(sea) && metal::any(at.xz == 0U || at.xz + 1U == uint2(grid.cells.xz));
@@ -344,7 +351,7 @@ struct Pool {
     const float3 impact = hit && !metal::is_null_texture(moving) ? moving.read(at).xyz : float3(0.0F);
     const float3 reflected = metal::select(speed, -frame.matter.restitution * speed, (wrapped - clipped) * speed > 0.0F);
     const auto collide = [&] {
-        const auto read = [&](const float2 p) { return safe_div(container.sample(grid_linear, p / size.xy).x, frame.scale); };
+        const auto read = [&](const float2 p) { return safe_div(container.sample(tile_linear, p / size.xy).x, frame.scale); };
         const float outside = metal::max(read(clipped.xy), 0.0F);
         const float2 normal = safe_normalize(central_difference(read, clipped.xy, 0.5F) / grid.spacing.xy);
         const float2 bounced = reflected.xy - (1.0F + frame.matter.restitution) * metal::max(0.0F, metal::dot(reflected.xy, normal)) * normal;
@@ -382,5 +389,5 @@ struct Pool {
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture3d<float> distance [[texture(1)]], constant simulation_liquid_frame& frame [[buffer(0)]]) {
     const uint2 at = grid_position();
     const float2 uv = (float2(at) + 0.5F) / float2(output.get_width(), output.get_height());
-    output.write(frame.scale * distance.sample(grid_linear, float3(uv, 0.5F)), at);
+    output.write(frame.scale * distance.sample(tile_linear, float3(uv, 0.5F)), at);
 }

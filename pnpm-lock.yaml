@@ -7419,9 +7419,6 @@ importers:
 
   tests/products/developer/nx/metal:
     devDependencies:
-      '@nx/devkit':
-        specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=983abcbda913cff7fab5dec05b6acd5847f491d98783b7d20b530039ee224c51)(@typescript/typescript6@6.0.2))
       '@rasm/compilation':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/developer/compilation

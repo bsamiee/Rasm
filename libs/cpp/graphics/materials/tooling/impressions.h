@@ -235,9 +235,9 @@ struct Outline_measure {
 };
 
 struct Bearing_ground {
-    material_bearing strength;
-    Dual<2> damp;
-    Surface_location at;
+    const material_bearing& strength;
+    const Dual<2>& damp;
+    const Surface_location& at;
     float2 convexity MEANING("Of the body it lies on, over the reach of what presses");
     Outline_measure print MEANING("Of what presses");
 };
@@ -290,7 +290,7 @@ struct Snowpack {
             return part.breadth > 0.0F ? held.joined(barred(part), joining * size) : held;
         });
     };
-    return parts.count > 0U ? gathered() : drawn.field != 0U ? traced() : clear;
+    return parts.count > 0U ? by_reference<true>(gathered) : drawn.field != 0U ? traced() : clear;
 }
 
 inline auto material_silhouette::measured(const float size) const -> Outline_measure {
@@ -344,8 +344,7 @@ inline auto material_silhouette::around(const Dual_vector<2, 2>& place, const Du
     };
     const float2 right = place[0].slope;
     const float2 ahead = place[1].slope;
-    const float2 outward =
-        safe_normalize(float2(edge.slope.x * ahead.y - edge.slope.y * ahead.x, edge.slope.y * right.x - edge.slope.x * right.y) * metal::sign(right.x * ahead.y - right.y * ahead.x));
+    const float2 outward = safe_normalize(float2(wedge(edge.slope, ahead), wedge(right, edge.slope)) * metal::sign(wedge(right, ahead)));
     const float2 foot = place.value() - outward * edge.value;
     const float2 start = fold(Steps<settling>(), float2(0.5F * size.x, 0.0F), [&](const uint, const float2 held) {
         const float3 beside = sloped(held);
@@ -367,8 +366,7 @@ inline auto material_silhouette::around(const Dual_vector<2, 2>& place, const Du
         return {to, float2(-out.y, out.x), held.walked + chord, nearer ? away : held.nearest, nearer ? held.walked + along : held.passed, home};
     };
     const Walk walk = fold(Steps<strides>(), Walk{.from = start, .way = float2(-leaving.y, leaving.x)}, stepped, [](const Walk held) { return !held.round; });
-    const float2 girth(walk.walked, walk.passed);
-    return {Dual<2>(girth.y, ahead * outward.x - right * outward.y), girth.x / metal::max(metal::rint(girth.x / pitch), 1.0F)};
+    return {Dual<2>(walk.passed, ahead * outward.x - right * outward.y), walk.walked / metal::max(metal::rint(walk.walked / pitch), 1.0F)};
 }
 
 // --- [TREAD]
@@ -376,19 +374,19 @@ inline auto material_silhouette::around(const Dual_vector<2, 2>& place, const Du
 inline auto material_tread::cut(const Dual<2> along, const Dual<2> across) const -> Gap {
     const float pixel = metal::max(metal::length(along.slope), metal::length(across.slope));
     const auto grooved = [&]() -> Gap {
-        const Dual<2> phase = along * safe_div(2.0F, period);
+        const bool zigzag = swing > 0.0F;
+        const Dual<2> phase = zigzag ? along * safe_div(2.0F, period) : Dual<2>();
         const float corner = metal::rint(phase.value);
-        const float outward = swing > 0.0F ? 4.0F * metal::fract(0.5F * corner) - 1.0F : 1.0F;
-        const Dual<2> run = swing > 0.0F ? abs(phase - corner) : Dual<2>(1.0F);
+        const float outward = zigzag ? 4.0F * metal::fract(0.5F * corner) - 1.0F : 1.0F;
+        const Dual<2> run = zigzag ? abs(phase - corner) : Dual<2>(1.0F);
         const Dual<2> strayed = across - (1.0F - run * 2.0F) * (outward * swing);
-        const float upright = swing > 0.0F ? metal::rsqrt(1.0F + 16.0F * swing * swing / (period * period)) : 1.0F;
+        const float upright = zigzag ? metal::rsqrt(1.0F + 16.0F * swing * swing / (period * period)) : 1.0F;
         const float line = metal::floor(strayed.value / spacing);
         const float half_width = 0.5F * width[int(line) & 1];
         const Dual<2> from = (strayed - (line + 0.5F) * spacing) * (upright * outward);
-        const Dual<2> slot = max(run * (0.5F * period) - 0.5F * notch, max(from - (half_width + notch_length), -from));
         const Dual<2> edge = abs(from) - half_width;
-        const float mean = metal::min(0.5F * (width[0] + width[1]) / spacing, 1.0F);
-        return {notch > 0.0F ? min(edge, slot) : edge, mean};
+        const auto slotted = [&] { return min(edge, max(run * (0.5F * period) - 0.5F * notch, max(from - (half_width + notch_length), -from))); };
+        return {notch > 0.0F ? slotted() : edge, metal::min(0.5F * (width[0] + width[1]) / spacing, 1.0F)};
     };
     const auto barred = [&]() -> Gap {
         constexpr float steepest = 0.95F;
@@ -408,11 +406,11 @@ inline auto material_tread::cut(const Dual<2> along, const Dual<2> across) const
     const Gap crosswise = pitch > 0.0F ? barred() : Gap{};
     const Dual<2> beside = min(lengthwise.beside, crosswise.beside);
     const float finest = metal::min(spacing > 0.0F ? spacing : FLT_MAX, pitch > 0.0F ? pitch : FLT_MAX);
-    const Dual<2> mean = 1.0F - (1.0F - lengthwise.share) * (1.0F - crosswise.share);
+    const float mean = 1.0F - (1.0F - lengthwise.share.value) * (1.0F - crosswise.share.value);
     const auto unseen = [&](const Dual<2>& crossed, const float distance) {
         return distance > 0.0F ? unresolved_slopes(crossed, 2.0F / (draft * distance), frequency_clamp(metal::length(crossed.slope) / distance)) : Dual<2>();
     };
-    return {beside, mix(mean, shape_coverage(beside, draft), frequency_clamp(pixel / finest)) + unseen(along, pitch) + unseen(across, spacing)};
+    return {beside, mix(Dual<2>(mean), shape_coverage(beside, draft), frequency_clamp(pixel / finest)) + unseen(along, pitch) + unseen(across, spacing)};
 }
 
 [[gnu::always_inline]] inline auto material_tread_face::operator()(const Surface_state held) const -> Surface_state {
@@ -487,8 +485,7 @@ inline auto material_indenter::measured() const -> Outline_measure {
                 const auto part = Dual_vector<2, 2>::made([&](const int axis) { return Dual<2>(place[axis].value + metal::dot(place[axis].slope, aside), place[axis].slope / float(side)); });
                 return sum + shape_coverage(tool.outline(part, tool.length).edge).value / float(side * side);
             });
-            const float share = metal::min(safe_div(area, shape_coverage(found.edge).value, 1.0F), 1.0F);
-            const Dual<2> held(share, float2(0.0F), metal::float2x2(0.0F), share * (1.0F - share));
+            const Dual<2> held = binary_coverage(metal::min(safe_div(area, shape_coverage(found.edge).value, 1.0F), 1.0F));
             return with<&Impression::rise, &Impression::pressed>(made, mix(before.rise, made.rise, held), mix(before.pressed, made.pressed, held));
         };
         const bool blurred = drawn && tool.outline.parts.count > 0U && ground.at.footprint() > told_apart * tool.length;
@@ -502,7 +499,8 @@ template <typename Level>
     const auto& print = ground.print;
     const float crumb = ground.strength.crumb;
     const auto section = ground.strength.under(pressure * load, print.breadth, ground.damp, before.pressed);
-    const float beyond = print.reach + section.reach() + material_bearing::strewn * crumb + ground.at.footprint();
+    const float rim_reach = section.reach();
+    const float beyond = print.reach + rim_reach + material_bearing::strewn * crumb + ground.at.footprint();
     const auto landed = [&]() __attribute__((always_inline)) {
         const bool drawn = !rolling() && outline.stated();
         const auto boxed = [&]() __attribute__((always_inline)) {
@@ -518,7 +516,7 @@ template <typename Level>
             const float2 bend = metal::clamp(float2(metal::dot(share.yx, ground.convexity), rolling() ? 0.0F : metal::dot(share, ground.convexity)), -sharpest, sharpest);
             return 0.5F * (bend.x * (squared(place[0]) - span.x * span.x / 12.0F) + bend.y * (squared(place[1]) - span.y * span.y / 12.0F)) + level();
         };
-        return edge.value < section.reach() + metal::length(edge.slope) ? indented(*this, before, ground, section, place, found, edge, resting(), name) : before;
+        return edge.value < rim_reach + metal::length(edge.slope) ? indented(*this, before, ground, section, place, found, edge, resting(), name) : before;
     };
     return section.depth.value > 0.0F && (rolling() ? metal::abs(place[0].value) : metal::length(place.value())) < beyond ? landed() : before;
 }
@@ -582,7 +580,8 @@ template <typename Level>
         };
         const Dual<2> beside = inside.value < 1.0F && rim.value * spill > 0.0F ? pushed() : before.rise;
         const Dual<2> met = kept.value < depth.value ? inside * reached * shape_coverage(kept - depth) : Dual<2>();
-        return with<&Impression::rise, &Impression::pressed>(before, inside.value > 0.0F ? mix(beside, sunk(), inside) + unseen() : beside, before.pressed + met * (1.0F - before.pressed));
+        return with<&Impression::rise, &Impression::pressed>(
+            before, inside.value > 0.0F ? mix(beside, sunk(), inside) + (inside.value < 1.0F ? unseen() : Dual<2>()) : beside, before.pressed + met * (1.0F - before.pressed));
     });
 }
 
@@ -617,7 +616,7 @@ inline auto material_bearing::Section::mean(const Outline_measure outline) const
 // --- [PRESSING]
 
 template <typename Press>
-[[gnu::always_inline]] static inline auto impressed(const Surface_state& held, const material_bearing strength, const material_shrinkage& breaking, const float wetness, const Press press)
+[[gnu::always_inline]] static inline auto impressed(const Surface_state& held, const material_bearing& strength, const material_shrinkage& breaking, const float wetness, const Press& press)
     -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         constexpr float stiffer = 10.0F;
@@ -629,7 +628,7 @@ template <typename Press>
         const float stone = metal::isfinite(held.constituent_breadth) ? 0.5F * held.constituent_breadth : 0.0F;
         const Dual<2> grain = stone > 0.0F ? max(min(relief, stone), -stone) : Dual<2>();
         const Dual<2> yielding = stone > 0.0F ? (relief - grain).without_unresolved_variance() : relief;
-        const Impression left = press(ground, damp, Impression{.rise = yielding});
+        const Impression left = by_reference<true>([&]() __attribute__((always_inline)) { return press(ground, damp, Impression{.rise = yielding}); });
         const Dual<2> moved = (left.rise - yielding).without_unresolved_variance();
         const auto pressed = [&]() __attribute__((always_inline)) {
             const Surface_state broken = breaking.broken(held, left.pressed);
@@ -663,20 +662,20 @@ inline constexpr constant bool separate_formation<material_tracks> = false;
     constexpr float heaviest = 2.5F;
     constexpr float repeated = 1.0F / 3.0F;
     constexpr float loose = 0.2F;
-    const Surface_location at = held.site;
+    const Surface_location& at = held.site;
     const Dual<2> pixel = at.pixel();
     const bool stepping = !indenter.rolling();
     const Outline_measure print = indenter.measured();
     const float step = stepping ? 0.5F * stride : lanes.spacing;
-    const float2 convexity = held.shape(print.reach).convexity;
 
     const auto crossed = [&](const material_bearing& ground, const Dual<2>& damp, const Impression& untrodden) __attribute__((always_inline)) -> Impression {
+        const Bearing_ground bed{ground, damp, at, held.shape(print.reach).convexity, print};
         const float load = metal::powr(metal::max(passes, 1.0F), repeated * ground.stiffening);
         const auto section = [&](const float carried) __attribute__((always_inline)) { return ground.under(indenter.pressure * load * carried, print.breadth, damp, Dual<2>()); };
         const float margin = print.reach + section(metal::exp(heaviest * unevenness)).reach() + material_bearing::strewn * ground.crumb;
         const auto landed = [&](const Impression& before, const Dual_vector<2, 2>& place, const float2 ahead, const float draw, const uint name) __attribute__((always_inline)) {
             const float own = unevenness > 0.0F ? load * lognormal(unevenness, normal_quantile(draw)) : load;
-            return indenter.pressed(before, {ground, damp, at, convexity, print}, place, ahead, own, name, [] { return 0.0F; });
+            return indenter.pressed(before, bed, place, ahead, own, name, [] { return 0.0F; });
         };
         const auto crossing = [&](const uint index, const Impression& before) __attribute__((always_inline)) {
             const uint own = index > 0U ? branch(lanes.seed, uint(material_track_crossings) + index) : lanes.seed;
@@ -685,18 +684,18 @@ inline constexpr constant bool separate_formation<material_tracks> = false;
             const Lane_place place = ways.placed(at, step, held.period);
             const auto rolled = [&](const Track_lane& way, const Impression& so) __attribute__((always_inline)) {
                 const Dual<2> beside = ways.gauge > 0.0F ? abs(way.across) - 0.5F * ways.gauge : way.across;
-                return landed(so, {{{beside, way.along}}}, ahead, way.draw.y, way.name ^ (uint(way.across.value < 0.0F) << 1U));
+                return landed(so, {{{beside, place.along}}}, ahead, way.draw.y, way.name ^ (uint(way.across.value < 0.0F) << 1U));
             };
             const auto trodden = [&](const Track_lane& way, const int count, const Impression& so) __attribute__((always_inline)) {
                 const uint4 words = hashed(int4(place.lattice.wrapped(int2(count, way.index)), 0, 1), ways.seed);
                 const float4 draw = unit_draws(words);
                 const float hand = (count & 1) == 0 ? -1.0F : 1.0F;
-                const Dual<2> along = way.along - (float(count) + way.draw.w + loose * (draw.x - 0.5F)) * step;
+                const Dual<2> along = place.along - (float(count) + way.draw.w + loose * (draw.x - 0.5F)) * step;
                 const auto foot = rotation(hand * splay) * Dual_vector<2, 2>{{{way.across - 0.5F * hand * ways.gauge, along}}};
                 return landed(so, {{{foot[0] * hand, foot[1]}}}, ahead, draw.y, words.w);
             };
             const auto walked = [&](const Track_lane& way, const Impression& so) __attribute__((always_inline)) {
-                const float middle = way.along.value / step - way.draw.w;
+                const float middle = place.along.value / step - way.draw.w;
                 const float reached = (margin + pixel.value) / step + 0.5F * loose;
                 const float first = metal::ceil(middle - reached);
                 return fold(Steps<material_track_steps>(metal::floor(middle + reached) - first + 1.0F), so, [&](const uint order, const Impression& earlier) __attribute__((always_inline)) {
@@ -705,18 +704,16 @@ inline constexpr constant bool separate_formation<material_tracks> = false;
             };
             return ways.followed(place, margin, before, [&](const Impression& so, const Track_lane& way) __attribute__((always_inline)) { return stepping ? walked(way, so) : rolled(way, so); });
         };
-        const Dual<2> crowd = (1.0F + (2.0F * margin + lanes.spacing + lanes.gauge + pixel) / lanes.spacing) / float(material_track_lanes);
-        const Dual<2> seen = frequency_clamp(max(pixel / (stepping ? indenter.length : lanes.spacing), crowd));
+        const Dual<2> seen = lanes.visibility(pixel, stepping ? indenter.length : lanes.spacing, 2.0F * margin + lanes.spacing + lanes.gauge);
         const Impression near = seen.value > 0.0F ? fold(Steps<material_track_crossings>(crossings), untrodden, crossing) : untrodden;
         const auto blurred = [&]() __attribute__((always_inline)) {
             const auto usual = section(1.0F);
             const float2 mean = usual.mean(print);
             const float area = lanes.share * print.area * (stepping || lanes.gauge == 0.0F ? 1.0F : 2.0F) / (lanes.spacing * (stepping ? step : 1.0F));
             const float cover = -expm1(-float(crossings) * area);
-            const Dual<2> covered(cover, float2(0.0F), metal::float2x2(0.0F), cover * (1.0F - cover));
             const Dual<2> floor = untrodden.rise * metal::sqrt(1.0F - positive_share(untrodden.rise + usual.depth).value) + mean.x;
             return with<&Impression::rise, &Impression::pressed>(
-                near, mix(mix(untrodden.rise, floor, covered), near.rise, seen) + at.unresolved_slopes(mean.y * cover, seen.value), mix(Dual<2>(cover), near.pressed, seen));
+                near, mix(mix(untrodden.rise, floor, binary_coverage(cover)), near.rise, seen) + at.unresolved_slopes(mean.y * cover, seen.value), mix(Dual<2>(cover), near.pressed, seen));
         };
         return seen.value < 1.0F ? blurred() : near;
     };

@@ -22,7 +22,6 @@
 
 #ifdef __METAL_VERSION__
 constexpr constant float3 flame_foot(0.5F, 0.0F, 0.5F);
-constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -34,9 +33,12 @@ extern "C" {
 #endif
 
 CONSTANT uint32_t volume_most_crossed = effect_volume_most_filled + 8U;
+CONSTANT uint32_t volume_flames_constant = 0U;
 CONSTANT uint32_t volume_stored_grids = effect_volume_most_grids + 2U * effect_volume_most_filled;
 CONSTANT uint32_t volume_levels = 4U;
-CONSTANT uint32_t volume_level_cells = 8U;
+CONSTANT uint32_t volume_level_cells = 1U << (volume_levels - 1U);
+CONSTANT uint32_t volume_samples_across = 3U;
+CONSTANT uint32_t volume_samples = volume_samples_across * volume_samples_across * volume_samples_across;
 
 struct Volume_box {
     packed_float3 corner;
@@ -74,7 +76,16 @@ struct Volume_box {
 struct Volume_places {
     uint32_t cells MEANING("Place of its cells of light among those of the volumes that are filled, counted from 1. 0 for a flame");
     uint32_t fire MEANING("Place of its fire among those measured, counted from 1. Flames that differ by place and seed alone share one. 0 for matter that does not burn");
+#if defined(__cplusplus) || defined(__METAL_VERSION__)
+    auto noise() const -> uint32_t { return effect_volume_most_grids + cells; }
+
+    auto surface() const -> uint32_t { return noise() + effect_volume_most_filled; }
+#endif
 };
+
+#ifdef __METAL_VERSION__
+constant bool volume_flames [[function_constant(volume_flames_constant)]];
+#endif
 
 struct Volume_matter {
     Volume_box box;
@@ -92,13 +103,9 @@ struct Volume_matter {
     float condensed MEANING("Drops in kg/m3 by the root of the share of moist gas, in even steps")[volume_steam_steps + 1U];
     effect_volume stated;
 #ifdef __METAL_VERSION__
-    auto flaming() const -> bool { return stated.form == effect_volume_form_flame; }
+    auto flaming() const -> bool { return (!is_function_constant_defined(volume_flames) || volume_flames) && stated.form == effect_volume_form_flame; }
 
     auto seen() const -> bool { return stated.form != effect_volume_form_sprites; }
-
-    auto noise() const -> uint { return stated.variation > 0.0F ? uint(effect_volume_most_grids) + places.cells : 0U; }
-
-    auto surface() const -> uint { return stated.billows.turbulence > 0.0F ? uint(effect_volume_most_grids) + uint(effect_volume_most_filled) + places.cells : 0U; }
 #endif
 };
 
@@ -201,7 +208,7 @@ static inline auto volume_extent(const Volume volume, const Level... level) -> u
 struct Grid_reads {
     const thread metal::array<metal::texture3d<float>, volume_stored_grids>& grids;
 
-    auto operator()(const uint slot, const float3 share) const -> float4 { return grids[slot - 1U].sample(bounded, share, metal::level(0.0F)); }
+    auto operator()(const uint slot, const float3 share) const -> float4 { return grids[slot - 1U].sample(unit_linear, share, metal::level(0.0F)); }
 
     auto cells(const uint slot) const -> float3 { return float3(volume_extent(grids[slot - 1U])); }
 
@@ -308,14 +315,10 @@ struct Volumes {
     auto folded(const device Volume_matter& held, const Ray sight, const float first, const float width, const bool fine) const -> float {
         const float3 from = held.box.share(sight.origin + sight.direction * first);
         const float3 to = held.box.share(sight.origin + sight.direction * (first + width));
-        const uint noise = held.noise();
+        const uint noise = held.places.noise();
         const float3 cell = 1.0F / read.cells(noise);
         const float3 middle = 0.5F * (from + to);
-        const float3 rise = unrolled<0, 3>(float3(0.0F), [&](const int axis, float3 before) {
-            const float3 step = metal::select(float3(0.0F), cell, int3(0, 1, 2) == axis);
-            before[axis] = (read(noise, middle + step).x - read(noise, middle - step).x) / (2.0F * cell[axis] * held.stated.size[axis]);
-            return before;
-        });
+        const float3 rise = central_difference([&](const float3 at) { return read(noise, at).x; }, middle, cell) / (2.0F * cell * float3(held.stated.size));
         const auto level = [&](const float3 share) { return fine ? read.smooth(noise, share) : read(noise, share).x; };
         const float2 ends(level(from), level(to));
         const float stated = 0.5F * held.stated.sheet;
@@ -343,7 +346,7 @@ struct Volumes {
         constexpr uint sizes = 10U;
         constexpr float seen = 0.01F;
         const effect_billows billows = held.stated.billows;
-        const float2 surface = read(held.surface(), share).xy;
+        const float2 surface = read(held.places.surface(), share).xy;
         const float extinction = held.stated.amount * graphics::shading::channel_mean(float3(held.absorption) + float3(held.scattering));
         const float hidden = -expm1(-extinction * surface.y * billows.turbulence);
         const auto risen = [&] {
@@ -370,9 +373,9 @@ struct Volumes {
             const float risen = own.falloff > 0.0F ? metal::exp(-own.falloff * height) : 1.0F;
             const float drawn = fine ? 2.0F * pixel(place) : 0.0F;
             const float level = given(held, point);
-            const float stored = held.surface() != 0U ? billowing(held, share, level, drawn > 0.0F ? drawn : width) : level;
+            const float stored = own.billows.turbulence > 0.0F ? billowing(held, share, level, drawn > 0.0F ? drawn : width) : level;
             const auto swung = [&] {
-                const float swing = own.sheet > 0.0F ? folded(held, sight, first, width, fine) : read(held.noise(), share).x;
+                const float swing = own.sheet > 0.0F ? folded(held, sight, first, width, fine) : read(held.places.noise(), share).x;
                 return modulated(swing, own.variation * (own.calm > 0.0F ? metal::smoothstep(0.0F, own.calm, height) : 1.0F));
             };
             return own.amount * faded * risen * stored * (own.variation > 0.0F ? swung() : 1.0F);
@@ -391,7 +394,7 @@ struct Volumes {
 
     // --- [BETWEEN_TWO_PLACES]
 
-    auto burned(const uint index, const Ray sight, const float first, const float width) const -> Burning_sheet {
+    [[gnu::always_inline]] auto burned(const uint index, const Ray sight, const float first, const float width) const -> Burning_sheet {
         const device Volume_matter& held = matter[index];
         const effect_flame flame = held.stated.flame;
         const auto standing = [&](const float place) { return (held.box.share(sight.origin + sight.direction * place) - flame_foot) * float3(held.stated.size); };
@@ -476,21 +479,21 @@ struct Volumes {
         });
     }
 
-    auto depth(const float3 point, const float3 toward, const float distance, const uint samples, const float growth, const float offset) const -> float3 {
+    [[gnu::noinline]] auto depth(const float3 point, const float3 toward, const float distance, const uint samples, const float growth, const float offset) const -> float3 {
         const Ray sight{point, toward};
         return fold(Steps<effect_volume_most>(count), float3(0.0F), [&](const uint index, const float3 held) {
+            const device Volume_matter& own = matter[index];
             const auto media = [&](const float place, const float width) {
-                const device Volume_matter& own = matter[index];
                 const float3 at = point + toward * place;
                 const float from = metal::fma(-offset, width, place);
                 const float level = own.flaming() ? burned(index, sight, from, width).soot : density(own, sight, from, width, place, false);
                 return level > 0.0F ? stained(own, at) * level : graphics::shading::Medium<>{};
             };
             const auto taken = [&] {
-                const auto [first, last] = matter[index].box.crossed(sight);
+                const auto [first, last] = own.box.crossed(sight);
                 return graphics::shading::optical_depth(graphics::shading::Ray_path{{first, metal::min(last, distance)}}, Steps<effect_volume_most_shadow_samples>(samples), growth, offset, media);
             };
-            return matter[index].seen() ? held + taken() : held;
+            return own.seen() && (!own.flaming() || own.stated.flame.soot > 0.0F) ? held + taken() : held;
         });
     }
 };

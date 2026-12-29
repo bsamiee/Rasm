@@ -4,7 +4,6 @@ using Rasm.Benchmarking;
 using Rasm.Imaging;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Frames;
 
 namespace Rasm.Metal.Benchmarks.Passes;
 
@@ -15,24 +14,18 @@ public class ConvolutionBenchmarks : FramePassBenchmarks {
     [Params(15, 33)]
     public int Side { get; init; }
 
-    private bool FrequencyDomain => Side is 33;
-
-    private protected override int ExpectedStages => FrequencyDomain ? 3 : 2;
-
-    private protected override Picture PassAt(int slot) {
+    private protected override Pass PassAt(int slot) {
         PixelExtent spread = PixelExtent.Validated(Side, Side).ThrowIfFail();
-        return FrequencyDomain
-            ? new Picture.Convolved(new Picture.Frame(),
-                Picture.Of(new PixelFrame(default, spread, spread, new PixelContent.Values(), static block => block.Fill(1f))), WrapMode.Clamp)
-            : new Picture.Filtered(new Picture.Frame(),
-                new ImageFilter.Correlation(Side, Side, [.. Enumerable.Repeat(1f / (Side * Side), Side * Side)], WrapMode.Clamp));
+        int area = Side * Side;
+        return Side is 33
+            ? new(new Picture.Convolved(new Picture.Frame(), Picture.Of(new PixelFrame(default, spread, spread, new PixelContent.Values(), static block => block.Fill(1f))), WrapMode.Clamp), 3)
+            : new(new Picture.Filtered(new Picture.Frame(), new ImageFilter.Correlation(Side, Side, [.. Enumerable.Repeat(1f / area, area)], WrapMode.Clamp)), 2);
     }
 
     [Benchmark]
     public Unit Convolve() => SubmitNextFrame();
 
-    private protected override void RequireResult(FrameTextures frame, Vector4[] pixels) {
-        Vector4[] source = ReadPixels(frame.Read);
+    private protected override void RequireResult(Vector4[] source, Vector4[] pixels) {
         (int X, int Y)[] probes = [.. from y in new[] { 0, Extent.Height / 2, Extent.Height - 1 }
                                    from x in new[] { 0, Extent.Width / 2, Extent.Width - 1 }
                                    select (x, y)];

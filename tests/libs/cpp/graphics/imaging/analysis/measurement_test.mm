@@ -13,6 +13,7 @@
 
 #include "graphics/imaging/analysis/measurement.h"
 #include "graphics/imaging/analysis/measurement.hxx"
+#include "metal/buffer.hxx"
 #include "metal/image.hxx"
 #include "metal/operation.hxx"
 #include "testing/tolerance.hxx"
@@ -22,22 +23,12 @@ namespace imaging {
 namespace {
 
 using Catch::Matchers::RangeEquals;
+using test::metal::Extent;
 using test::metal::Operation_stage;
-using test::metal::Picture_size;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 constexpr imaging_light_weights even_light{.rgb = {.x = 0.25F, .y = 0.5F, .z = 0.25F}};
-
-auto asked(const imaging_measured& pixels, imaging_measurement measurement) -> imaging_measurement {
-    measurement.rows = &pixels;
-    measurement.row_count = 1;
-    return measurement;
-}
-
-auto texels_within(double tolerance) {
-    return [within = test::Tolerance{.absolute = tolerance}](const auto& left, const auto& right) { return std::ranges::equal(left, right, within); };
-}
 
 }
 
@@ -70,15 +61,13 @@ TEST_CASE("Each reading and weight comes from straight light, and leaves out a p
     settings.measures = {.x = imaging_measure_light, .y = imaging_measure_peak, .z = imaging_measure_least, .w = imaging_measure_spread};
     settings.alpha = shading_color_alpha_premultiplied;
     settings.light = even_light;
-    @autoreleasepool {
-        const Operation_stage stage{first.size(), 1U};
+    test::metal::with_stage(first.size(), 1U, [&](const Operation_stage& stage) {
         const auto actual = stage.picture(imaging_measurement_plan,
-            asked(settings, {}),
+            imaging_measurement{.rows = &settings, .row_count = 1U},
             imaging_measurement_role_quantities,
-            {{.role = imaging_measurement_role_picture, .object = stage.plane([&](std::uint32_t x, std::uint32_t) { return first[x]; })},
-                {.role = imaging_measurement_role_other, .object = stage.plane([&](std::uint32_t x, std::uint32_t) { return second[x]; })}});
-        CHECK_THAT(actual, RangeEquals(expected, texels_within(1e-6)));
-    }
+            {{.role = imaging_measurement_role_picture, .object = stage.plane(first)}, {.role = imaging_measurement_role_other, .object = stage.plane(second)}});
+        CHECK_THAT(actual | std::views::join, RangeEquals(expected | std::views::join, test::Tolerance{.absolute = 1e-6}));
+    });
 }
 
 // --- [SCOPES]
@@ -119,40 +108,40 @@ TEST_CASE("Tallies keep odd whole numbers past what a float holds", "[gpu][analy
 // --- [TILES]
 
 TEST_CASE("Tones of uneven tiles are their exact ends or a rank to a 63rd of display code, and none where no pixel counts", "[gpu][analysis]") {
-    constexpr Picture_size size{.width = 53U, .height = 119U};
+    constexpr Extent size{.width = 53U, .height = 119U};
     const auto [low, high] = GENERATE(table<float, float>({{0.0F, 1.0F}, {0.25F, 0.75F}}));
     CAPTURE(low, high);
     const auto level = [](std::uint32_t x, std::uint32_t y) static { return (static_cast<float>(x + 2U * y) - 8.0F) / 256.0F; };
     const auto covered = [](std::uint32_t x, std::uint32_t y) static { return x < 35U || y >= 59U; };
     const imaging_tiles tiles{.columns = 3U, .rows = 2U, .low = low, .high = high};
     const imaging_measured pixels{.ranged = imaging_measure_light, .alpha = shading_color_alpha_straight, .light = even_light};
-    @autoreleasepool {
-        const Operation_stage stage{size.width, size.height};
+    test::metal::with_stage(size.width, size.height, [&](const Operation_stage& stage) {
         const auto picture = stage.plane([&](std::uint32_t x, std::uint32_t y) { return std::array{level(x, y), level(x, y), level(x, y), covered(x, y) ? 1.0F : 0.0F}; });
         const auto tones = stage.picture(imaging_measurement_plan,
-            asked(pixels, {.tiles = &tiles}),
+            imaging_measurement{.rows = &pixels, .row_count = 1U, .tiles = &tiles},
             imaging_measurement_role_tones,
             {{.role = imaging_measurement_role_picture, .object = picture}},
-            {.width = tiles.columns, .height = tiles.rows});
-        std::ranges::for_each(std::views::indices(tiles.columns * tiles.rows), [&](std::uint32_t tile) {
-            CAPTURE(tile);
-            const auto within = [](std::uint32_t at, std::uint32_t place, std::uint32_t count, std::uint32_t side) static { return at >= place * side / count && at < (place + 1U) * side / count; };
-            auto levels = std::views::indices(size.width * size.height) | std::views::filter([&](std::uint32_t at) {
-                const auto x = at % size.width;
-                const auto y = at / size.width;
-                return covered(x, y) && within(x, tile % tiles.columns, tiles.columns, size.width) && within(y, tile / tiles.columns, tiles.rows, size.height);
-            }) | std::views::transform([&](std::uint32_t at) {
-                return std::max(level(at % size.width, at / size.width), 0.0F);
-            }) | std::ranges::to<std::vector>();
+            Extent{.width = tiles.columns, .height = tiles.rows});
+        Operation_stage::each_pixel(tones, tiles.columns, [&](std::uint32_t column, std::uint32_t row, const std::array<float, 4>& tone) {
+            CAPTURE(column, row);
+            const auto span = [](std::uint32_t place, std::uint32_t count, std::uint32_t side) static { return std::views::iota(place * side / count, (place + 1U) * side / count); };
+            const auto columns = span(column, tiles.columns, size.width);
+            auto levels =
+                span(row, tiles.rows, size.height)
+                | std::views::transform([&](std::uint32_t y) {
+                      return columns | std::views::filter([&, y](std::uint32_t x) { return covered(x, y); }) | std::views::transform([&, y](std::uint32_t x) { return std::max(level(x, y), 0.0F); });
+                  })
+                | std::views::join
+                | std::ranges::to<std::vector>();
             std::ranges::sort(levels);
             const auto ranked = [&](float share) {
                 const auto held = double{levels[static_cast<std::size_t>(std::max(std::ceil(share * static_cast<float>(levels.size())), 1.0F)) - 1U]};
                 return high - low >= 1.0F ? held : std::pow(std::round(63 * std::pow(held, 1 / 2.2)) / 63, 2.2);
             };
             const auto expected = levels.empty() ? std::array<double, 4>{} : std::array{ranked(low), ranked(high), 0.0, 1.0};
-            CHECK_THAT(tones[tile], RangeEquals(expected, test::Tolerance{.absolute = 2e-6}));
+            CHECK_THAT(tone, RangeEquals(expected, test::Tolerance{.absolute = 2e-6}));
         });
-    }
+    });
 }
 
 }

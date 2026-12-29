@@ -279,8 +279,7 @@ public import SimulationLayout
     }
 
     private func flown(from textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Flown {
-        var grid = try space.grid(in: frame)
-        grid = grid.with(cells: grid.domain.cells(near: space.metersAcross / Float(max(space.cells, 1))))
+        let grid = try space.grid(in: frame, halving: true)
         let (size, extent) = (grid.size, SIMD2(grid.size.x, grid.size.y))
         let (sources, bodies) = (sources.map { source in source.laid(over: size) }, bodies.map { body in body.laid(over: size) })
         let framed = records(of: sources, bodies).framed(over: extent)
@@ -436,12 +435,4 @@ extension effect_volume_view {
         (view.up, view.sky.above, view.sky.below) = (packed_float3(SIMD3(0, -1, 0)), packed_float3(.one), packed_float3(.one))
         return view
     }()
-}
-
-extension simulation_domain {
-    func cells(near side: Float) -> SIMD3<Int> {
-        var counts = [UInt32](repeating: 1, count: 3)
-        withUnsafePointer(to: self) { domain in unsafe simulation_domain_cells_read(domain, side, &counts) }
-        return SIMD3(Int(counts[0]), Int(counts[1]), Int(counts[2]))
-    }
 }

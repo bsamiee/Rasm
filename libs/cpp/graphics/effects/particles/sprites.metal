@@ -8,6 +8,7 @@
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
@@ -28,7 +29,6 @@ constexpr constant uint edge_taps = 4U;
 constexpr constant uint lens_taps = 8U;
 constexpr constant uint small_side = 4U;
 constexpr constant float pixel_reach = 0.5F;
-constexpr constant float bell_filter = 0.45F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -99,10 +99,8 @@ struct Crossing {
         const float beside = deviations * wedge(heading, at);
         const float width = deviations * length;
         const float2 tails = normal_survival(deviations * metal::dot(at, heading) + width * within(float2(0.0F), 1.0F));
-        return metal::exp(-0.5F * beside * beside) * (math_root_tau / width) * (tails.x - tails.y);
+        return metal::exp(-0.5F * beside * beside) * (metal::sqrt(math_tau) / width) * (tails.x - tails.y);
     }
-
-    static constexpr constant float math_root_tau = 2.50662827F;
 };
 
 struct Placed_sprite {
@@ -122,8 +120,6 @@ struct Placed_sprite {
     float opened MEANING("Radius of the disc a lens spreads it over, in pixels");
     float lensed MEANING("Share of it the opening of that lens shapes");
 
-    static auto rounded(const effect_sprite_shape shape) -> bool { return shape == effect_sprite_shape_disc || shape == effect_sprite_shape_sphere || shape == effect_sprite_shape_gaussian; }
-
     [[gnu::always_inline]] static auto of(effect_sprite sprite, constant effect_sprites& drawing) -> Placed_sprite {
         const shading_camera_lens lens = drawing.view.camera.lens;
         const imaging_lens camera{.projection = lens, .focus = drawing.focus};
@@ -133,7 +129,7 @@ struct Placed_sprite {
         sprite.blur = defocus > 0.0F && sprite.depth > 0.0F ? defocus * metal::abs(camera.sharp(pixel) - inverse_distance(sprite.depth)) : sprite.blur;
         const bool bell = sprite.shape == effect_sprite_shape_gaussian;
         const float support = bell ? drawing.support : 0.0F;
-        const float4 stated = (bell ? support / stated_deviations : 1.0F) * float4(sprite.axes);
+        const float4 stated = (bell ? support / sprite_deviations : 1.0F) * float4(sprite.axes);
         const bool wide = metal::length_squared(stated.xy) >= metal::length_squared(stated.zw);
         const float2 longer = wide ? stated.xy : stated.zw;
         const float2 other = wide ? stated.zw : stated.xy;
@@ -141,9 +137,9 @@ struct Placed_sprite {
         const float2 along = reach > 0.0F ? longer / reach : float2(1.0F, 0.0F);
         const float2 beside(-along.y, along.x);
         const float height = metal::dot(other, beside);
-        const bool ball = rounded(sprite.shape);
+        const bool ball = rounded_sprite(sprite.shape);
         const float soft = ball || sprite.shape == effect_sprite_shape_sheet ? sprite.softness : 0.0F;
-        const float2 added = bell ? support * float2(bell_filter, 0.5F * sprite.blur) : float2(pixel_reach, 0.0F);
+        const float2 added = bell ? support * float2(metal::sqrt(sprite_variance), 0.5F * sprite.blur) : float2(pixel_reach, 0.0F);
         const float2 whole = metal::sqrt(float2(reach * reach, height * height) + metal::length_squared(added));
         const float blur = bell ? 0.0F : sprite.blur;
         const float2 spread = whole + blur;
@@ -182,7 +178,7 @@ struct Placed_sprite {
 
     auto shown() const -> bool { return sprite.shape == effect_sprite_shape_picture || sprite.shape == effect_sprite_shape_outline; }
 
-    auto half_sides() const -> float2 { return 2.0F * pixel_reach + (rounded(sprite.shape) ? metal::sqrt(axes[0] * axes[0] + axes[1] * axes[1]) : metal::abs(axes[0]) + metal::abs(axes[1])); }
+    auto half_sides() const -> float2 { return 2.0F * pixel_reach + (rounded_sprite(sprite.shape) ? metal::sqrt(axes[0] * axes[0] + axes[1] * axes[1]) : metal::abs(axes[0]) + metal::abs(axes[1])); }
 
     auto bounds(const constant effect_bokeh& bokeh) const -> metal::float2x2 {
         const float2 place(sprite.place);
@@ -222,14 +218,14 @@ struct Placed_sprite {
     auto still(const float2 at) const -> float {
         const auto bell = [&] { return metal::max(metal::exp(-0.5F * support * support * metal::length_squared(at)) - tail, 0.0F) / (1.0F - tail * (1.0F + 0.5F * support * support)); };
         const auto flat = [&] { return metal::mix(solid * sheet(at), round > 0.0F ? round_solid * disc(at) : 0.0F, round); };
-        return sprite.shape == effect_sprite_shape_gaussian ? bell() : rounded(sprite.shape) ? solid * disc(at) : flat();
+        return sprite.shape == effect_sprite_shape_gaussian ? bell() : rounded_sprite(sprite.shape) ? solid * disc(at) : flat();
     }
 
     auto swept(const Crossing crossing, const float2 beside) const -> float {
         constexpr metal::array<float, edge_taps> places{{-0.125F, 0.375F, -0.375F, 0.125F}};
         constexpr metal::array<float, edge_taps> rims{{0.22106F, 0.415873F, 0.584127F, 0.77894F}};
-        const float discs = rounded(sprite.shape) ? solid : round * round_solid;
-        const float sheets = rounded(sprite.shape) ? 0.0F : (1.0F - round) * solid;
+        const float discs = rounded_sprite(sprite.shape) ? solid : round * round_solid;
+        const float sheets = rounded_sprite(sprite.shape) ? 0.0F : (1.0F - round) * solid;
         const auto tapped = [&](const uint tap, const float sum) {
             const float2 aside = places[tap] * beside;
             const float inside = 1.0F - rims[tap];
@@ -249,8 +245,6 @@ struct Placed_sprite {
         const float held = sweeps < 1.0F ? fold(taps, 0.0F, stepped) / float(taps.count) : 0.0F;
         return sweeps > 0.0F ? metal::mix(held, swept(crossing, inverse * (float2(-travel.y, travel.x) / length)), sweeps) : held;
     }
-
-    static constexpr constant float stated_deviations = 3.0F;
 };
 
 // --- [LAYERS]
@@ -355,19 +349,17 @@ struct Sprite_painter {
     Surrounding_volumes volumes;
 
     MEANING("Mean of a picture over its piece, or the share of the piece an outline fills") auto averaged(const Placed_sprite& placed) const -> float4 {
-        constexpr metal::sampler sheet(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::linear);
-        constexpr float widest_level = 16.0F;
         constexpr uint area_side = 5U;
         const uint picture = placed.sprite.picture;
         const auto filled = [&] {
             const auto tapped = [&](const uint tap, const float held) {
                 const float2 at = (float2(uint2(tap % area_side, tap / area_side)) + 0.5F) / float(area_side);
-                const float found = pictures.sample(sheet, at, picture, metal::gradient2d(float2(1.0F / float(area_side), 0.0F), float2(0.0F, 1.0F / float(area_side)))).r;
+                const float found = pictures.sample(edge_trilinear, at, picture, metal::gradient2d(float2(1.0F / float(area_side), 0.0F), float2(0.0F, 1.0F / float(area_side)))).r;
                 return held + metal::saturate(0.5F - 0.5F * float(area_side) * found);
             };
             return float4(fold(Steps<area_side * area_side>(), 0.0F, tapped) / float(area_side * area_side));
         };
-        return placed.sprite.shape == effect_sprite_shape_outline ? filled() : pictures.sample(sheet, float2(0.5F), picture, metal::level(widest_level));
+        return placed.sprite.shape == effect_sprite_shape_outline ? filled() : pictures.sample(edge_trilinear, float2(0.5F), picture, metal::level(float(pictures.get_num_mip_levels() - 1U)));
     }
 
     auto pictured(const Placed_sprite& placed, const Crossing crossing, const float2 travel) const -> float4 {
@@ -487,17 +479,8 @@ struct Sprite_pictures {
 };
 
 struct Tile_window {
-    metal::array<uint, effect_sprite_level_limit> taken;
-    uint count;
-    uint next;
-};
-
-struct Tile_scratch {
-    threadgroup metal::array<uint2, effect_sprite_level_limit>& lists;
-    threadgroup metal::array<uint, effect_sprite_level_limit>& numbers;
-    threadgroup metal::array<uint, window_sprites>& sprites;
-    threadgroup metal::array<ulong, window_sprites>& masks;
-    threadgroup metal::atomic_uint& open;
+    metal::array<uint2, effect_sprite_level_limit> lists;
+    uint2 span;
 };
 
 struct Tile_walk {
@@ -506,45 +489,41 @@ struct Tile_walk {
     const device uint2* entries;
     const device uint* starts;
     constant effect_sprite_grid& grid;
-    Tile_scratch scratch;
+    threadgroup Tile_window& window;
+    threadgroup metal::array<uint, window_sprites>& listed;
+    threadgroup metal::array<ulong, window_sprites>& masks;
+    threadgroup metal::atomic_uint& open;
     uint2 tile;
     uint lane;
+    uint wave;
+    uint slot;
 
-    template <typename Value>
-    [[gnu::always_inline]] auto shared_by_list(threadgroup metal::array<Value, effect_sprite_level_limit>& held, const Value value) const -> metal::array<Value, effect_sprite_level_limit> {
-        lane < grid.levels ? void(held[lane] = value) : void();
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        const metal::array<Value, effect_sprite_level_limit> all = held;
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        return all;
-    }
-
-    auto opened(const uint first_rank) const -> metal::array<uint2, effect_sprite_level_limit> {
-        const auto listed = [&] {
-            const uint place = Crossed_tiles::tile_place(tile >> lane, lane, grid);
+    auto opened(const uint first_rank) const -> uint2 {
+        static_assert(effect_sprite_level_limit <= least_lanes);
+        const auto found = [&] {
+            const uint place = Crossed_tiles::tile_place(tile >> slot, slot, grid);
             const uint last = starts[place + 1U];
             return uint2(partition_point(starts[place], last, [&](const uint at) { return entries[at].y < first_rank; }), last);
         };
-        return shared_by_list(scratch.lists, lane < grid.levels ? listed() : uint2(0U));
+        return wave == 0U && slot < grid.levels ? found() : uint2(0U);
     }
 
-    auto window(const metal::array<uint2, effect_sprite_level_limit> lists) const -> Tile_window {
-        const Steps<effect_sprite_level_limit> levels(grid.levels);
-        const uint even = window_sprites / grid.levels;
-        const auto left = [&](const uint level) { return lists[level].y - lists[level].x; };
-        const uint2 short_lists = fold(levels, uint2(0U), [&](const uint level, const uint2 held) { return left(level) > even ? held : held + uint2(1U, left(level)); });
-        const uint crowded = grid.levels - short_lists.x;
-        const uint most = crowded > 0U ? (window_sprites - short_lists.y) / crowded : window_sprites;
-        const bool ends = lane < grid.levels && left(lane) > most;
-        const auto ranks = shared_by_list(scratch.numbers, ends ? entries[lists[lane].x + most - 1U].y : UINT_MAX);
-        const uint last = fold(levels, UINT_MAX, [&](const uint level, const uint held) { return metal::min(held, ranks[level]); });
-        const auto taking = [&] {
-            const uint2 list = lists[lane];
-            return partition_point(list.x, metal::min(list.y, list.x + most), [&](const uint at) { return entries[at].y <= last; }) - list.x;
+    auto advance(const uint2 list) const -> uint2 {
+        const auto take = [&] {
+            const uint left = list.y - list.x;
+            const bool crowded = left > window_sprites / grid.levels;
+            const uint2 demand = metal::simd_sum(crowded ? uint2(1U, 0U) : uint2(0U, left));
+            const uint most = demand.x > 0U ? (window_sprites - demand.y) / demand.x : window_sprites;
+            const uint last = metal::simd_min(left > most ? entries[list.x + most - 1U].y : UINT_MAX);
+            const uint taken = partition_point(list.x, list.x + metal::min(left, most), [&](const uint at) { return entries[at].y <= last; }) - list.x;
+            const uint count = metal::simd_sum(taken);
+            slot < effect_sprite_level_limit ? void(window.lists[slot] = uint2(list.x, taken)) : void();
+            slot == 0U ? void(window.span = uint2(count, last + 1U)) : void();
+            return uint2(list.x + taken, list.y);
         };
-        const auto taken = shared_by_list(scratch.numbers, lane < grid.levels ? taking() : 0U);
-        const uint count = fold(levels, 0U, [&](const uint level, const uint held) { return held + taken[level]; });
-        return {taken, count, last};
+        const uint2 after = wave == 0U ? take() : list;
+        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+        return after;
     }
 
     auto mask(const metal::float2x2 bounds) const -> ulong {
@@ -558,38 +537,38 @@ struct Tile_walk {
         return (across * columns) & rows(last.y) & ~rows(first.y);
     }
 
-    auto merge(const metal::array<uint2, effect_sprite_level_limit> lists, const Tile_window& window, constant effect_sprites& drawing) const -> void {
+    auto merge(const uint count, constant effect_sprites& drawing) const -> void {
         const Steps<effect_sprite_level_limit> levels(grid.levels);
-        each(Steps<window_sprites / tile_threads>((metal::subsat(window.count, lane) + tile_threads - 1U) / tile_threads), [&](const uint turn) {
+        const metal::array<uint2, effect_sprite_level_limit> lists = window.lists;
+        each(Steps<window_sprites / tile_threads>((metal::subsat(count, lane) + tile_threads - 1U) / tile_threads), [&](const uint turn) {
             const uint2 found = fold(levels, uint2(0U, lane + turn * tile_threads), [&](const uint level, const uint2 held) {
-                return held.x == level && held.y >= window.taken[level] ? uint2(level + 1U, held.y - window.taken[level]) : held;
+                return held.x == level && held.y >= lists[level].y ? uint2(level + 1U, held.y - lists[level].y) : held;
             });
             const uint rank = entries[lists[found.x].x + found.y].y;
             const uint place = fold(levels, found.y, [&](const uint level, const uint held) {
                 const uint from = lists[level].x;
                 const auto before = [&](const uint at) { return entries[from + at].y < rank; };
-                return level == found.x ? held : held + partition_point<10U>(0U, window.taken[level], before);
+                return level == found.x ? held : held + partition_point<10U>(0U, lists[level].y, before);
             });
             const uint sprite = ranked[rank].y;
-            scratch.sprites[place] = sprite;
-            scratch.masks[place] = mask(Placed_sprite::of(sprites[sprite], drawing).bounds(drawing.bokeh));
+            listed[place] = sprite;
+            masks[place] = mask(Placed_sprite::of(sprites[sprite], drawing).bounds(drawing.bokeh));
         });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     }
 
-    auto any_open(const bool open) const -> bool {
-        lane == 0U ? metal::atomic_store_explicit(&scratch.open, 0U, metal::memory_order_relaxed) : void();
+    auto any_open(const bool visible) const -> bool {
+        const bool active = metal::simd_any(visible);
+        lane == 0U ? metal::atomic_store_explicit(&open, 0U, metal::memory_order_relaxed) : void();
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        metal::atomic_fetch_or_explicit(&scratch.open, uint(open), metal::memory_order_relaxed);
+        active&& metal::simd_is_first() ? metal::atomic_store_explicit(&open, 1U, metal::memory_order_relaxed) : void();
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        return metal::atomic_load_explicit(&scratch.open, metal::memory_order_relaxed) != 0U;
+        return metal::atomic_load_explicit(&open, metal::memory_order_relaxed) != 0U;
     }
 };
 
 struct Tile_state {
-    metal::array<uint2, effect_sprite_level_limit> lists;
-    bool open;
-    bool left;
+    uint2 list;
     uint next;
 };
 
@@ -607,28 +586,22 @@ inline auto drawn(const thread Tile_walk& walk,
     const float finished = painter.drawing.finished;
     Stack stack{begun, 0U, {}};
     const auto open = [&] { return inside && stack.seen.through > finished; };
-    const auto remaining = [&](const metal::array<uint2, effect_sprite_level_limit> lists) {
-        return fold(Steps<effect_sprite_level_limit>(walk.grid.levels), false, [&](const uint level, const bool held) { return held || lists[level].x < lists[level].y; });
-    };
-    const auto opened = walk.opened(first_rank);
     const Tile_state last = fold(
         Steps<windows_a_round>(),
-        Tile_state{opened, true, remaining(opened), first_rank},
+        Tile_state{walk.opened(first_rank), UINT_MAX},
         [&](const uint, const Tile_state held) {
-            const Tile_window window = walk.window(held.lists);
-            walk.merge(held.lists, window, painter.drawing);
-            each(Steps<window_sprites>(window.count), [&](const uint index) {
-                const bool met = (walk.scratch.masks[index] >> ulong(walk.lane) & 1UL) != 0UL && open();
-                met ? stack.add(painter.painted(walk.sprites[walk.scratch.sprites[index]], sight)) : void();
+            const uint2 after = walk.advance(held.list);
+            const uint2 span = walk.window.span;
+            span.x > 0U ? walk.merge(span.x, painter.drawing) : void();
+            each(Steps<window_sprites>(span.x), [&](const uint index) {
+                const bool met = (walk.masks[index] >> ulong(walk.lane) & 1UL) != 0UL && open();
+                met ? stack.add(painter.painted(walk.sprites[walk.listed[index]], sight)) : void();
             });
-            Tile_state next{held.lists, walk.any_open(open()), false, window.next + 1U};
-            each(Steps<effect_sprite_level_limit>(walk.grid.levels), [&](const uint level) { next.lists[level].x += window.taken[level]; });
-            next.left = remaining(next.lists);
-            return next;
+            return Tile_state{after, span.y != 0U && walk.any_open(open()) ? span.y : 0U};
         },
-        [](const Tile_state held) { return held.open && held.left; });
+        [](const Tile_state held) { return held.next != 0U; });
     stack.finish();
-    const bool waits = last.open && last.left && walk.grid.last == 0U;
+    const bool waits = last.next != 0U && walk.grid.last == 0U;
     const Seen seen = stack.seen;
     const auto stored = [&] {
         const float4 back = read_or(scene, pixel, float4(0.0F));
@@ -741,9 +714,10 @@ inline auto meters_behind(const metal::texture2d<float, metal::access::read> dep
     constant effect_sprite_grid& grid [[buffer(8)]],
     constant effect_sprites& drawing [[buffer(9)]],
     const uint group [[threadgroup_position_in_grid]],
-    const uint thread_index [[thread_index_in_threadgroup]]) {
-    threadgroup metal::array<uint2, effect_sprite_level_limit> lists;
-    threadgroup metal::array<uint, effect_sprite_level_limit> numbers;
+    const uint thread_index [[thread_index_in_threadgroup]],
+    const uint wave [[simdgroup_index_in_threadgroup]],
+    const uint level [[thread_index_in_simdgroup]]) {
+    threadgroup Tile_window window;
     threadgroup metal::array<uint, window_sprites> listed;
     threadgroup metal::array<ulong, window_sprites> masks;
     threadgroup metal::atomic_uint open;
@@ -751,7 +725,7 @@ inline auto meters_behind(const metal::texture2d<float, metal::access::read> dep
     const auto painted = [&] {
         const uint2 work = resumes ? resumed[group] : uint2(group % columns | (group / columns) << 16U, 0U);
         const uint2 tile(work.x & 0xFFFFU, work.x >> 16U);
-        const Tile_walk walk{sprites, ranked, entries, starts, grid, {lists, numbers, listed, masks, open}, tile, thread_index};
+        const Tile_walk walk{sprites, ranked, entries, starts, grid, window, listed, masks, open, tile, thread_index, wave, level};
         const Sprite_pictures pictures{picture, nearest, surface, motion, identity};
         const uint2 pixel = tile * uint(effect_sprite_tile) + uint2(thread_index % effect_sprite_tile, thread_index / effect_sprite_tile);
         const uint2 held = metal::min(pixel, uint2(grid.across, grid.down) - 1U);

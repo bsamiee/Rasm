@@ -63,17 +63,10 @@ public struct RasterSnapshot: Equatable, Sendable {
     // --- [RENDERING]
 
     public func revision(at level: UInt16 = 0) throws(RenderingError) -> RasterRevision {
-        let format: CIFormat =
-            switch pixelFormat.bitmapFormat {
-            case let format?: format
-            case nil: throw .unmet(.pixelFormat(pixelFormat))
-            }
-        let depth: BitmapLayout.Depth =
-            switch format {
-            case .A8, .R8, .RG8, .RGBA8, .BGRA8: .byte
-            case .R16, .RG16, .RGBA16: .short
-            case .Rf, .RGf, .RGBAf: .float
-            default: .half
+        let (format, depth) =
+            switch pixelFormat.bitmap {
+            case let bitmap?: bitmap
+            case nil: throw RenderingError.unmet(.pixelFormat(pixelFormat))
             }
         let size = extent(at: level)
         let bounds = try CGRect(x: 0, y: 0, width: size.width, height: size.height).finitePixelExtent().integral
@@ -136,42 +129,46 @@ public struct RasterSnapshot: Equatable, Sendable {
         case whole: return self
         case _ where area.hasFinitePixels:
             let output = holding([:], width: Int(area.width), height: Int(area.height))
-            let kept = Set(tiles.keys.map(\.level)).flatMap { level -> [(TileCoordinate, Data)] in
-                let (own, size) = (extent(at: level), output.extent(at: level))
-                let (left, top): (Int, Int) = (Int(area.minX) >> level, Int(area.minY) >> level)
-                let corner = (left: min(left, own.width - size.width), top: min(top, own.height - size.height))
-                let (lastRow, lastColumn) = ((size.height - 1) / Self.tileDimension, (size.width - 1) / Self.tileDimension)
-                return product(0...lastRow, 0...lastColumn).compactMap { row, column in
-                    let coordinate = TileCoordinate(x: Int32(column), y: Int32(row), level: level)
-                    return texels(of: coordinate, from: corner, within: size).map { tile in (coordinate, tile) }
+            let side = Self.tileDimension
+            func cells(_ offset: Int, within length: Int) -> Range<Int> {
+                let range = (offset..<(offset + side)).clamped(to: 0..<length)
+                return range.isEmpty ? 0..<0 : (range.lowerBound / side)..<((range.upperBound - 1) / side + 1)
+            }
+            let parts = tiles.lazy.flatMap { source, tile -> [(target: TileCoordinate, left: Int, top: Int, tile: Data)] in
+                let (own, size) = (extent(at: source.level), output.extent(at: source.level))
+                let left = source.left - min(Int(area.minX) >> source.level, own.width - size.width)
+                let top = source.top - min(Int(area.minY) >> source.level, own.height - size.height)
+                return product(cells(left, within: size.width), cells(top, within: size.height)).map { column, row in
+                    (TileCoordinate(x: Int32(column), y: Int32(row), level: source.level), left, top, tile)
                 }
             }
-            return output.holding(Dictionary(uniqueKeysWithValues: kept))
+            return output.holding(Dictionary(grouping: parts, by: \.target).mapValues(output.texels))
         default: return holding([:], width: 0, height: 0)
         }
     }
 
-    private func texels(of coordinate: TileCoordinate, from corner: (left: Int, top: Int), within size: (width: Int, height: Int)) -> Data? {
+    private func texels(_ sources: [(target: TileCoordinate, left: Int, top: Int, tile: Data)]) -> Data {
         let side = Self.tileDimension
-        let (left, top) = (corner.left + coordinate.left, corner.top + coordinate.top)
-        let (right, bottom) = (min(left + side, corner.left + size.width), min(top + side, corner.top + size.height))
-        let (firstRow, lastRow) = (top / side, (bottom - 1) / side)
-        let (firstColumn, lastColumn) = (left / side, (right - 1) / side)
-        let sources = product(firstRow...lastRow, firstColumn...lastColumn).compactMap { row, column in
-            tiles[TileCoordinate(x: Int32(column), y: Int32(row), level: coordinate.level)].map { tile in (left: column * side, top: row * side, tile: tile) }
-        }
-        var texels = Data(count: side * side * bytesPerPixel)
-        var target = texels.mutableBytes
-        sources.forEach { source in
-            let columns = max(left, source.left)..<min(right, source.left + side)
-            let length = columns.count * bytesPerPixel
-            let bytes = source.tile.bytes
-            (max(top, source.top)..<min(bottom, source.top + side)).forEach { line in
-                let from = ((line - source.top) * side + columns.lowerBound - source.left) * bytesPerPixel
-                let to = ((line - top) * side + columns.lowerBound - left) * bytesPerPixel
-                target.updateSubrange(to..<(to + length), copying: bytes.extracting(from..<(from + length)))
+        let first = sources[0]
+        let (left, top) = (first.target.left, first.target.top)
+        let size = extent(at: first.target.level)
+        let (right, bottom) = (min(left + side, size.width), min(top + side, size.height))
+        switch (first.left, first.top, right - left, bottom - top) {
+        case (left, top, side, side): return first.tile
+        default:
+            var texels = Data(count: side * side * bytesPerPixel)
+            var target = texels.mutableBytes
+            sources.forEach { source in
+                let columns = max(left, source.left)..<min(right, source.left + side)
+                let length = columns.count * bytesPerPixel
+                let bytes = source.tile.bytes
+                (max(top, source.top)..<min(bottom, source.top + side)).forEach { line in
+                    let from = ((line - source.top) * side + columns.lowerBound - source.left) * bytesPerPixel
+                    let to = ((line - top) * side + columns.lowerBound - left) * bytesPerPixel
+                    target.updateSubrange(to..<(to + length), copying: bytes.extracting(from..<(from + length)))
+                }
             }
+            return texels
         }
-        return sources.isEmpty ? nil : texels
     }
 }

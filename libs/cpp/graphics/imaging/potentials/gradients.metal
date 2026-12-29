@@ -95,14 +95,13 @@ struct Masked {
 [[kernel]] void imaging_poisson_prepare(metal::texture2d<float, metal::access::write> wanted [[texture(0)]],
     metal::texture2d<float, metal::access::write> faces [[texture(1)]],
     metal::texture2d<float, metal::access::write> drains [[texture(2)]],
-    metal::texture2d<float, metal::access::write> solution [[texture(3)]],
-    metal::texture2d<float, metal::access::read> source [[texture(4)]],
-    metal::texture2d<float, metal::access::read> slopes [[texture(5)]],
-    metal::texture2d<float, metal::access::read> guide [[texture(6)]],
-    metal::texture2d<float, metal::access::read> mask [[texture(7)]],
-    metal::texture2d<float, metal::access::read> held [[texture(8)]],
-    metal::texture2d<float, metal::access::read> joints [[texture(9)]],
-    metal::texture2d<float, metal::access::read> start [[texture(10)]],
+    metal::texture2d<float, metal::access::read> source [[texture(3)]],
+    metal::texture2d<float, metal::access::read> slopes [[texture(4)]],
+    metal::texture2d<float, metal::access::read> guide [[texture(5)]],
+    metal::texture2d<float, metal::access::read> mask [[texture(6)]],
+    metal::texture2d<float, metal::access::read> held [[texture(7)]],
+    metal::texture2d<float, metal::access::read> joints [[texture(8)]],
+    metal::texture2d<float, metal::access::read> start [[texture(9)]],
     constant imaging_poisson_channel& step [[buffer(0)]]) {
     constexpr float half_cell = 2.0F;
     const imaging_poisson_problem problem = step.problem;
@@ -117,27 +116,32 @@ struct Masked {
 
     // --- [BORDERS]
 
-    const auto beside = [&](const uint axis, const int way) {
-        const int2 next = pixels.placed(cell + way * axis_unit(axis).xy);
-        const auto met = [&] {
-            const float slope = 0.5F * float(way) * (read_or(slopes, at, float4(0.0F))[axis] + read_or(slopes, uint2(next), float4(0.0F))[axis]);
-            const float rise = slope + (pixels.channel(guide, next) - pixels.channel(guide, cell)) / pitch[axis];
-            const float share = joint(way > 0 ? next : cell, axis);
-            const bool open = masked.solved(next);
-            const float stood = (open ? begun(next) : pixels.channel(held, next)) - begun(cell);
-            return Border{open ? 0.0F : share * curvature[axis], share * (rise / pitch[axis] - stood * curvature[axis]), open ? share : 0.0F};
-        };
-        const float drain = (axis == 0U ? problem.across : problem.down) == imaging_poisson_edge_open ? half_cell * curvature[axis] : 0.0F;
-        return pixels.holds(next) ? met() : Border{drain, -drain * (pixels.channel(held, cell) - begun(cell)), 0.0F};
-    };
     const auto prepared = [&] {
+        const float2 own_slope = read_or(slopes, at, float4(0.0F)).xy;
+        const float2 own_joint = read_or(joints, at, float4(1.0F)).xy;
+        const float own_guide = pixels.channel(guide, cell);
+        const float own_held = pixels.channel(held, cell);
+        const float own_start = begun(cell);
+        const auto beside = [&](const uint axis, const int way) {
+            const int2 next = pixels.placed(cell + way * axis_unit(axis).xy);
+            const auto met = [&] {
+                const float slope = 0.5F * float(way) * (own_slope[axis] + read_or(slopes, uint2(next), float4(0.0F))[axis]);
+                const float rise = slope + (pixels.channel(guide, next) - own_guide) / pitch[axis];
+                const float share = way > 0 ? joint(next, axis) : own_joint[axis];
+                const bool open = masked.solved(next);
+                const float stood = (open ? begun(next) : pixels.channel(held, next)) - own_start;
+                return Border{open ? 0.0F : share * curvature[axis], share * (rise / pitch[axis] - stood * curvature[axis]), open ? share : 0.0F};
+            };
+            const float drain = (axis == 0U ? problem.across : problem.down) == imaging_poisson_edge_open ? half_cell * curvature[axis] : 0.0F;
+            return pixels.holds(next) ? met() : Border{drain, -drain * (own_held - own_start), 0.0F};
+        };
         const Border left = beside(0U, -1);
         const Border right = beside(0U, 1);
         const Border above = beside(1U, -1);
         const Border below = beside(1U, 1);
         const float covered = masked.covered(cell);
         const float drain = 2.0F * (curvature.x + curvature.y) * (1.0F - covered) / covered + problem.screening;
-        const float asked = problem.load[step.channel] + pixels.channel(source, cell) - drain * (pixels.channel(held, cell) - begun(cell));
+        const float asked = problem.load[step.channel] + pixels.channel(source, cell) - drain * (own_held - own_start);
         return float4(asked + left.asked + right.asked + above.asked + below.asked, drain + left.drain + right.drain + above.drain + below.drain, left.share, above.share);
     };
 
@@ -159,7 +163,6 @@ struct Masked {
     wanted.write(float4(state.x), at);
     write_bound(drains, float4(state.y), at);
     write_bound(faces, float4(shares, float(solved || metal::any(shares > 0.0F)), 1.0F), at);
-    solution.write(float4(0.0F), at);
 }
 
 [[kernel]] void imaging_poisson_compose(metal::texture2d<float, metal::access::write> result [[texture(0)]],

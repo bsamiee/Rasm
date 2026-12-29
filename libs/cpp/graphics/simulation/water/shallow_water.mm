@@ -4,15 +4,11 @@
 
 #include <array>
 #include <cstdint>
-#include <memory>
 
 #include "foam.hxx"
-#include "graphics/scheduling/errors.hxx"
-#include "graphics/scheduling/queue.h"
 #include "graphics/simulation/bodies.hxx"
 #include "graphics/simulation/domain.hxx"
 #include "graphics/simulation/fields.hxx"
-#include "graphics/simulation/world.hxx"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,9 +16,8 @@ namespace graphics::simulation {
 
 namespace {
 
-struct Shallows {
-    static constexpr std::uint32_t velocity = simulation_shallow_role_velocity;
-    static constexpr std::uint32_t openness = simulation_shallow_role_openness;
+struct Shallows : Grid_problem<> {
+    static constexpr std::array walls{simulation_shallow_role_openness, simulation_shallow_role_velocity};
     static constexpr bool keeps_raised = true;
 
     static auto given(const simulation_shallow_scene& scene) -> std::array<Given, 5> {
@@ -44,7 +39,7 @@ struct Shallows {
             {.role = simulation_shallow_role_state, .unit = parameter_unit_meter},
             {.role = simulation_shallow_role_state, .unit = parameter_unit_meter_per_second, .first = 1U, .lanes = 2U},
             {.role = simulation_shallow_role_state, .unit = parameter_unit_meter, .first = 3U},
-            {.role = openness, .first = 3U},
+            {.role = simulation_shallow_role_openness, .first = 3U},
         }};
     }
 };
@@ -53,9 +48,7 @@ struct Shallows {
 
 }
 
-extern "C" struct simulation_shallow {
-    graphics::simulation::Handle<graphics::simulation::Grid_solver<graphics::simulation::Shallows, simulation_shallow_scene, simulation_shallow_plan>> held;
-};
+SIMULATION_GRID(shallow, water, Shallows, simulation_shallow_scene, simulation_shallow_quantity)
 
 namespace graphics::simulation {
 
@@ -64,24 +57,3 @@ auto surface_of(const simulation_shallow& water) -> Foam_input {
 }
 
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-using graphics::scheduling::reported;
-using graphics::simulation::created;
-
-auto simulation_shallow_create(simulation_world* world, const simulation_domain* domain, float cell, const simulation_shallow_scene* scene, simulation_shallow** water, void** error) noexcept
-    -> scheduling_status {
-    return created(*world, *scene, water, error, *domain, cell);
-}
-
-auto simulation_shallow_edit(simulation_shallow* water, const simulation_shallow_scene* scene, void** error) noexcept -> scheduling_status {
-    return reported(error, [&] { return water->held.edit(*scene); });
-}
-
-auto simulation_shallow_field_read(const simulation_shallow* water, const simulation_frame* frame, simulation_shallow_quantity quantity, field_picture* volume, void** error) noexcept
-    -> scheduling_status {
-    return reported(error, [&] { return water->held.read(*frame, quantity, *volume); });
-}
-
-auto simulation_shallow_destroy(simulation_shallow* _Nullable water) noexcept -> void { std::default_delete<simulation_shallow>{}(water); }

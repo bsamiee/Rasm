@@ -171,18 +171,16 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
         let weights = premultiplied && alpha > 0 ? ((1 - t) * self.alpha / alpha, t * other.alpha / alpha) : (1 - t, t)
         let headroom = Self.headroom([(self, weights.0), (other, weights.1)])
         func blend(_ coordinates: (Self) -> SIMD3<Double>) -> SIMD3<Double> { coordinates(self) * weights.0 + coordinates(other) * weights.1 }
-        return switch (t, space) {
-        case (0, _): self
-        case (1, _): other
-        case (_, .linear): Self(xyz: blend(\.xyz), alpha: alpha, headroom: headroom)
-        case (_, .oklab): Self(oklab: blend(\.oklab), alpha: alpha, headroom: headroom)
-        case (_, .encoded(let gamut)): Self(gamut: gamut, encoded: blend { color in color.encoded(gamut) }, alpha: alpha, headroom: headroom)
+        switch (t, space) {
+        case (0, _): return self
+        case (1, _): return other
+        case (_, .linear): return Self(xyz: blend(\.xyz), alpha: alpha, headroom: headroom)
+        case (_, .oklab): return Self(oklab: blend(\.oklab), alpha: alpha, headroom: headroom)
+        case (_, .encoded(let gamut)): return Self(gamut: gamut, encoded: blend { color in color.encoded(gamut) }, alpha: alpha, headroom: headroom)
         case (_, .oklch(let path)):
-            {
-                let (start, end) = (oklch, other.oklch)
-                let channels = SIMD2(start.lightness, start.chroma) * weights.0 + SIMD2(end.lightness, end.chroma) * weights.1
-                return Self(oklch: OKLCH(lightness: channels.x, chroma: channels.y, hue: path.interpolate(start.hue, end.hue, ratio: t), alpha: alpha), headroom: headroom)
-            }()
+            let (start, end) = (oklch, other.oklch)
+            let channels = SIMD2(start.lightness, start.chroma) * weights.0 + SIMD2(end.lightness, end.chroma) * weights.1
+            return Self(oklch: OKLCH(lightness: channels.x, chroma: channels.y, hue: path.interpolate(start.hue, end.hue, ratio: t), alpha: alpha), headroom: headroom)
         }
     }
 
@@ -195,21 +193,20 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
 
 extension PerceptualColor.Interpolation.Hue {
     func interpolate(_ start: Double?, _ end: Double?, ratio: Double) -> Double? {
-        start.flatMap { start in
-            end.map { end in
-                let turn = normalizedAngle(end - start)
-                let travel: Double =
-                    switch self {
-                    case .shorter: (end - start).remainder(dividingBy: 360)
-                    case .longer where turn == 0: 360
-                    case .longer where turn < 180: turn - 360
-                    case .longer: turn
-                    case .increasing: turn
-                    case .decreasing: turn == 0 ? 0 : turn - 360
-                    case .unconstrained: end - start
-                    }
-                return normalizedAngle(start + travel * ratio)
-            }
-        } ?? start ?? end
+        switch (start, end) {
+        case (let start?, let end?):
+            let delta = end - start
+            let turn = normalizedAngle(delta)
+            let travel: Double =
+                switch self {
+                case .shorter: delta.remainder(dividingBy: 360)
+                case .longer where turn == 0: 360
+                case .longer where turn < 180, .decreasing where turn != 0: turn - 360
+                case .longer, .increasing, .decreasing: turn
+                case .unconstrained: delta
+                }
+            return normalizedAngle(start + travel * ratio)
+        default: return start ?? end
+        }
     }
 }

@@ -15,11 +15,10 @@ import { Air } from '#/executors/analyze/air';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const HEADERS = new Set(['.h', '.hh', '.hpp', '.hxx', '.h++', '.hp', '.H', '.def', '.inc', '.inl', '.ipp', '.tpp']);
 const DRIVER = fileURLToPath(import.meta.resolve('@rasm/compilation/metal/compile'));
 const PREAMBLE = /^(?:In (?:file included|module '[^\n']+' imported) from [^\n]*|\d+ (?:error|warning)s? (?:and \d+ errors? )?generated\.)\n?/gmv;
 const LOCATED = /^[^\s:][^\n:]*(?=:\d+:\d+: )/gmv;
-const DIAGNOSTIC = /^(?=[^\n\r:\u{2028}\u{2029}]+:\d+:\d+: (?:fatal )?(?:error|warning): )/mv;
+const DIAGNOSTIC = /^(?=(?:[^\n\r:\u{2028}\u{2029}]+:(?:\d+:\d+:)? )*(?:fatal )?(?:error|warning): )/mv;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -46,7 +45,7 @@ const diagnosed = (root: string, unit: string, ended: { readonly text: string; r
             .split(DIAGNOSTIC)
             .filter(String.isNonEmpty),
         { onEmpty: () => (ended.failed ? [`${unit}:1:1: error: compiler failed without a diagnostic\n`] : []), onNonEmpty: (blocks) => blocks },
-    ).map((text) => ({ key: text.split('\n', 1).join(''), text, headroom: 1 }));
+    ).map((text) => ({ key: text, text, headroom: 1 }));
 
 const gathered = (shaders: readonly { readonly unit: string; readonly findings: typeof Findings.Type }[]) =>
     Record.values(
@@ -122,6 +121,7 @@ const analyzeExecutor = executor.batch(
             });
             const packages = yield* Cache.make({ capacity: Infinity, lookup: packageOptions });
             const deployment = Array.fromNullishOr(process.env['MACOSX_DEPLOYMENT_TARGET']).map((version) => `-mmacosx-version-min=${version}`);
+            const reached = new Includes({ root });
             const native = Effect.fnUntraced(function* ({ tree, preset, units }: NonNullable<(typeof batch)[number]['options']['cmake']>) {
                 const presets = yield* new CMakeTree({ workspaceRoot: root, tree }).presets;
                 const selected = new Set(units);
@@ -130,12 +130,12 @@ const analyzeExecutor = executor.batch(
                 const rows = (yield* decodeCommands(stdout)).flatMap((row) => {
                     const directory = resolve(cwd, row.directory);
                     const file = resolve(directory, row.file);
-                    const unit = relative(root, file);
+                    const unit = reached.located(file);
                     return row.output !== undefined && extname(row.output) === '.air' && selected.has(unit) ? [{ row, directory, file, unit, output: resolve(directory, row.output) }] : [];
                 });
                 const parse = rows.some(({ row }) => row.arguments === undefined && row.command !== undefined) ? yield* parser : undefined;
                 return rows.flatMap(({ row, directory, file, unit, output }) => {
-                    const matches = (path: string | undefined, expected: string) => path !== undefined && path !== '' && resolve(directory, path) === expected;
+                    const matches = (path: string | undefined, expected: string) => path !== undefined && path !== '' && reached.located(resolve(directory, path)) === reached.located(expected);
                     const driver = ([program, script, toolchain, workspace, , source, target]: Array.NonEmptyReadonlyArray<string>) =>
                         basename(program) === 'metal' || (basename(program) === 'node' && matches(script, DRIVER) && toolchain !== '--link' && matches(workspace, root) && matches(source, file) && matches(target, output));
                     const command = row.arguments === undefined ? Option.flatMap(Option.fromUndefinedOr(row.command), (text) => parse?.(text, driver) ?? Option.none()) : Option.liftPredicate(row.arguments, driver);
@@ -145,9 +145,8 @@ const analyzeExecutor = executor.batch(
                         return valid ? options.flatMap(({ word, args }) => (word === '-o' || word === '-c' || matches(word, file) ? [] : args)) : [];
                     };
                     return Option.toArray(command).flatMap((args) => {
-                        const words = basename(args[0]) === 'metal' ? direct(args.slice(1)) : Array.dropWhile(args.slice(7), (word) => word === '-strip-debug' || word === '');
-                        const configured = words[0] === '--config' ? words[1] !== undefined && words[1] !== '' : /^--config=.+/v.test(words[0] ?? '');
-                        return configured ? [{ unit, words }] : [];
+                        const words = basename(args[0]) === 'metal' ? direct(args.slice(1)) : args.slice(7);
+                        return Includes.inputs(words).length > 0 ? [{ unit, words }] : [];
                     });
                 });
             });
@@ -170,19 +169,19 @@ const analyzeExecutor = executor.batch(
                 }),
                 each,
             );
-            const reached = new Includes({ root });
+            const dependencies = new Map<string, readonly string[]>();
             const indexed = (shaders: (typeof sources)[number]['shaders']) => new Map(shaders.map((shader) => [hashObject(shader), shader] as const));
             const reads =
                 (path: string) =>
                 ({ unit, words }: { readonly unit: string; readonly words: readonly string[] }) => {
                     const below = (file: string) => NxWorkspace.isContained(relative(path, file));
-                    return below(unit) || reached.from(unit, words).some(below);
+                    return below(unit) || dependencies.getOrInsertComputed(hashObject([unit, words]), () => reached.from(unit, words)).some(below);
                 };
             const tasks = sources.map(({ id, paths, shaders }) => {
                 const all = indexed(shaders);
                 const found = paths.map((path) => {
                     const chosen = all.values().filter(reads(path)).toArray();
-                    return { path, shaders: [...chosen, ...(HEADERS.has(extname(path)) ? chosen.map((reader) => ({ ...reader, unit: path })) : [])] };
+                    return { path, shaders: [...chosen, ...(Includes.headers.has(extname(path)) ? chosen.map((reader) => ({ ...reader, unit: path })) : [])] };
                 });
                 return { id, total: all.size, found, units: paths.length === 0 ? all : indexed(found.flatMap(Struct.get('shaders'))) };
             });
@@ -219,7 +218,7 @@ const analyzeExecutor = executor.batch(
                     .keys()
                     .flatMap((key) => Array.fromNullishOr(analyzed.get(key)))
                     .toArray();
-                const headers = Array.countBy(covered, ({ unit }) => HEADERS.has(extname(unit)));
+                const headers = Array.countBy(covered, ({ unit }) => Includes.headers.has(extname(unit)));
                 const kept = Array.countBy(covered, Struct.get('reused'));
                 const stopped = covered.filter(({ findings }) => findings.length > 0);
                 return { task: id, result: { success: stopped.length === 0, terminalOutput: `${gathered(stopped).join('')}Shaders ${covered.length - headers}/${total}, header contexts ${headers}. Compiled ${covered.length - kept}, unchanged ${kept}, refused ${stopped.length}\n` } };

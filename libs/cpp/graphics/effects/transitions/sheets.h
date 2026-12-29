@@ -257,7 +257,8 @@ static inline auto pictured(const effect_transition_scene& scene, const Transiti
         return passage.raised() ? lit(scene, color, passage.normal({}), float3(0.0F, 0.0F, 1.0F), 1.0F, 1.0F) : color;
     };
     const effect_transition_dissolve& dissolve = scene.camera.dissolve;
-    const float2 shares = float2((1.0F - share) * (1.0F - faded(dissolve.leaving, at.progress, 0.0F)), 1.0F - (1.0F - share) * (1.0F - faded(dissolve.arriving, at.progress, 0.0F)));
+    const float kept = 1.0F - faded(dissolve.leaving, at.progress, 0.0F);
+    const float2 shares((1.0F - share) * kept, 1.0F - (1.0F - share) * (1.0F - faded(dissolve.arriving, at.progress, 0.0F)));
     const float2 covered = float2(first.covered, second.covered) * (first.met == second.met ? float2(1.0F) : float2(first.met, second.met));
     const float2 lasting = shares * passage.way.trusted * covered;
     const float2 weights = metal::any(lasting > 0.0F) ? lasting : covered;
@@ -266,20 +267,21 @@ static inline auto pictured(const effect_transition_scene& scene, const Transiti
     const float filled = metal::saturate(covered.x + covered.y);
     const auto combined = [&] {
         const float part = weights.y / total;
-        const auto arriving = [&] { return passage.second(second.uv, second.steps); };
+        const float surface = kept * covered.x * passage.way.trusted.x;
+        const bool emitting = surface * passage.opening.light > 0.0F && metal::any(scene.fronts[passage.last].emission != 0.0F);
+        const float4 left = part < 1.0F || emitting ? held() : float4(0.0F);
+        const float4 right = part > 0.0F ? passage.second(second.uv, second.steps) : float4(0.0F);
+        const float4 light = left * (1.0F - part) + right * part;
         const auto developed = [&] {
-            const float4 left = held();
-            const float4 right = arriving();
-            const float4 light = metal::mix(left, right, part);
             const float share_right = safe_div(part * right.a, light.a);
             const auto density = [](const float4 value) { return metal::log2(metal::max(unpremultiply(value).rgb, FLT_MIN)); };
             const float3 exposed = metal::exp2(metal::mix(density(left), density(right), share_right)) * light.a;
             return float4(metal::mix(light.rgb, exposed, dissolve.density), light.a);
         };
-        return dissolve.density > 0.0F && part > 0.0F && part < 1.0F ? developed() : graphics::shading::mixed(part, held, arriving);
+        const float4 mixed = dissolve.density > 0.0F && part > 0.0F && part < 1.0F ? developed() : light;
+        return passage.marked(mixed * (filled * gain), surface * left.a, part * (1.0F - right.a));
     };
-    const float4 mixed = total > 0.0F ? combined() * (filled * gain) : float4(0.0F);
-    const float4 image = passage.marked(mixed) + (1.0F - filled * metal::min(gain, 1.0F)) * scene.frame.surround;
+    const float4 image = (total > 0.0F ? combined() : float4(0.0F)) + (1.0F - filled * metal::min(gain, 1.0F)) * scene.frame.surround;
     const float middle = at.excursion();
     const float veiled = scene.camera.veil.a * middle;
     return float4((image.rgb * (1.0F - veiled) + scene.camera.veil.rgb * (veiled * image.a)) * metal::exp2(scene.camera.exposure * middle), image.a);

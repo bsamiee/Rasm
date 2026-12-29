@@ -9,7 +9,9 @@
 #include <expected>
 #include <functional>
 #include <optional>
+#include <ranges>
 #include <span>
+#include <type_traits>
 #include <vector>
 
 #include "data/parameters/vectors.h"
@@ -54,6 +56,14 @@ struct Pass {
     std::reference_wrapper<const rhino_frame_pass> metadata;
 
     auto projection() const -> std::optional<ON_Xform>;
+
+    auto bind(std::span<const std::byte> bytes, MTLRenderStages stages, NSUInteger index) const -> std::expected<void, values::Rhino_error>;
+
+    template <typename Record>
+        requires std::is_trivially_copyable_v<Record> && (!std::ranges::range<Record>) && (!std::is_pointer_v<Record>) && (!std::is_convertible_v<Record, id>)
+    auto bind(const Record& value, MTLRenderStages stages, NSUInteger index) const -> std::expected<void, values::Rhino_error> {
+        return bind(std::as_bytes(std::span{&value, 1UZ}), stages, index);
+    }
 };
 
 struct Stage {
@@ -81,13 +91,11 @@ private:
         MTLBlendFactor destination{};
         MTLPrimitiveTopologyClass topology{};
         Pass::Format format{};
-
-        auto draws(const Pass::Format& into, const Stage& stage) const -> bool;
     };
 
     auto compiled(const Pass::Format& format, const Stage& stage) const -> Compiled;
 
-    auto find(const Pass::Format& format, const Stage& stage) const -> std::optional<id<MTLRenderPipelineState>>;
+    auto cached(const Pass::Format& format, const Stage& stage) const -> std::optional<id<MTLRenderPipelineState>>;
 
     id<MTLDevice> _Nonnull device_;
     std::array<std::array<id<MTLDepthStencilState>, 2>, magic_enum::enum_count<Depth_test::Shown>()> depths_;
@@ -108,7 +116,5 @@ auto draw_in_pass(CRhinoDisplayPipeline& pipeline, const std::function<std::expe
 auto refusal_of(const graphics::scheduling::Failure& failure) -> values::Rhino_error;
 
 auto library_of(id<MTLDevice> _Nonnull device) -> std::expected<id<MTLLibrary>, values::Rhino_error>;
-
-auto bind_bytes(id<MTLRenderCommandEncoder> _Nonnull encoder, std::span<const std::byte> bytes, MTLRenderStages stages, NSUInteger index) -> std::expected<void, values::Rhino_error>;
 
 }

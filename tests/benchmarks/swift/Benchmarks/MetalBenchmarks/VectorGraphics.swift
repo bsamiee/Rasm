@@ -100,26 +100,25 @@ private func portrait(in medium: vector_medium) throws(RenderingError) -> HandDr
 extension Workload {
     @ListBuilder<Workload> static var vector: [Self] {
         let shapes = 1_024
-        Self.passes(VectorScene.self, "held-\(shapes)-shapes") { stage in
+        Self(passes: VectorScene.self, "held-\(shapes)-shapes") { stage in
             let scene = VectorScene(try VectorDrawing(discs(shapes, in: stage.size)), view: VectorView(extent: SIMD2<UInt32>(clamping: stage.size)))
             return { _ in [.vector(scene, into: stage.output)] }
-        }.with { scene in scene.costs = [.timed, .instructions] }.shows(light: 0.2...2, detail: 0.05...1, changed: 0.9...1)
-        Self.passes(VectorScene.self, "changed-\(shapes)-shapes") { stage in
+        }.shows(moving: [.timed, .instructions], light: 0.2...2, detail: 0.05...1, changed: 0.9...1)
+        Self(passes: VectorScene.self, "changed-\(shapes)-shapes") { stage in
             let view = VectorView(extent: SIMD2<UInt32>(clamping: stage.size))
             let nodes = [Float(0), 0.25].map { phase in discs(shapes, in: stage.size, moved: phase) }
             return { step throws(RenderingError) in [.vector(VectorScene(try VectorDrawing(nodes[step % nodes.count]), view: view), into: stage.output)] }
-        }.with { scene in scene.costs = [.instructions] }.shows(light: 0.2...2, detail: 0.05...1, changed: 0.9...1)
+        }.shows(moving: [.instructions], light: 0.2...2, detail: 0.05...1, changed: 0.9...1)
 
         // --- [LETTERS]
 
         let (tile, columns) = (SIMD2<UInt16>(64, 64), UInt16(8))
+        let width = min(Int(columns), outlines.count)
+        let size = SIMD2(Int(tile.x) * width, Int(tile.y) * ((outlines.count - 1) / width + 1))
         Self(GlyphAtlas.self, "\(outlines.count)-outlines") { stage in
             let built = try GlyphAtlas.build(outlines, tile: tile, columns: columns, distanceRange: 6, on: stage.device)
             return { _, graph throws(RenderingError) in try graph.encode([built.pass, .copy(from: built.atlas.texture, to: stage.output)]) }
-        }.with { atlas in
-            let width = min(Int(columns), outlines.count)
-            atlas.size = SIMD2(Int(tile.x) * width, Int(tile.y) * ((outlines.count - 1) / width + 1))
-        }.shows(light: 0.05...2, detail: 0.01...1, changed: 0.8...1)
+        }.shows(size: size, light: 0.05...2, detail: 0.01...1, changed: 0.8...1)
         Self(GlyphField.self, "512-letters") { stage in
             let placed = (0..<512).map { index in
                 let (column, row) = (Float(index % 16), Float(index / 16))
@@ -128,14 +127,14 @@ extension Workload {
             }
             let field = try GlyphField(placed, color: SIMD4(0.92, 0.94, 0.98, 1), on: stage.device)
             return { _, graph throws(RenderingError) in try graph.encode(field.pass(into: stage.output, load: .clear)) }
-        }.with { field in field.costs = [.timed, .instructions] }.shows(light: 0.05...1.2, detail: 0.01...1.5, changed: 0.8...1)
+        }.shows(moving: [.timed, .instructions], light: 0.05...1.2, detail: 0.01...1.5, changed: 0.8...1)
 
         // --- [STROKES]
 
         Self(VectorLine.self, "256-lines") { stage in
             let extent = SIMD2<Float>(stage.size)
             return { step, graph throws(RenderingError) in try graph.encode(VectorLine.pass(lines(256, at: step % 2, in: extent), into: stage.output, page: page(), load: .clear, graph: &graph)) }
-        }.with { lines in lines.costs = [.timed, .instructions] }.shows(light: 0.05...1.5, detail: 0.05...2, changed: 0.8...1)
+        }.shows(moving: [.timed, .instructions], light: 0.05...1.5, detail: 0.05...2, changed: 0.8...1)
         let papers: KeyValuePairs<String, Float?> = ["felt": nil, "a-picture": 0.02]
         papers.map { name, repeatLength in
             Self(VectorDeposit.self, "charcoal-on-\(name)") { stage in
@@ -150,14 +149,14 @@ extension Workload {
                 }
                 let deposit = VectorDeposit(medium: .charcoal, page: page(repeating: repeatLength ?? 0), heights: heights, color: SIMD4(0.16, 0.14, 0.12, 0.92))
                 return { step, graph throws(RenderingError) in try graph.encode(.plan(deposit.plan(.init(coverage: stage.photograph(at: step)), into: [.picture: stage.output]))) }
-            }.with { deposit in deposit.subject = .cutout }.shows(light: 0.001...1, detail: 0.001...2, changed: 0.3...1)
+            }.shows(.cutout, light: 0.001...1, detail: 0.001...2, changed: 0.3...1)
         }
         let media: KeyValuePairs<String, vector_medium> = ["graphite": .pencil_2b, "chalk": .chalk, "ink": .dipPen]
         media.map { name, medium in
-            Self.passes(HandDrawing.self, name) { stage in
+            Self(passes: HandDrawing.self, name) { stage in
                 let drawing = try portrait(in: medium)
                 return { step in [drawing.pass(of: stage.photograph(at: step), into: stage.output)] }
-            }.with { drawing in drawing.costs = [.timed, .instructions] }.shows(light: 0.001...1, detail: 0.005...3, changed: 0.5...1)
+            }.shows(moving: [.timed, .instructions], light: 0.001...1, detail: 0.005...3, changed: 0.5...1)
         }
     }
 }

@@ -15,18 +15,15 @@
 #include <cstdint>
 #include <expected>
 #include <format>
-#include <functional>
 #include <limits>
 #include <memory>
 #include <mutex>
 #include <numeric>
 #include <optional>
 #include <ranges>
-#include <span>
 #include <string_view>
 #include <tuple>
 #include <utility>
-#include <vector>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
@@ -38,7 +35,6 @@
 
 using data::outcomes::borrowed;
 using data::outcomes::each;
-using data::outcomes::traverse;
 using graphics::scheduling::Cause;
 using graphics::scheduling::contain;
 using graphics::scheduling::Detail;
@@ -59,6 +55,8 @@ namespace {
 
 constexpr auto mebibyte = std::uint64_t{1} << 20U;
 constexpr MTLResourceOptions stage_options = MTLResourceStorageModePrivate | MTLResourceHazardTrackingModeTracked;
+constexpr std::array slot_names{"albedo", "normal", "color", "output"};
+constexpr std::array guide_kinds{denoising_kind_albedo, denoising_kind_normal};
 constexpr std::array converted_formats{
     MTLPixelFormatRGBA8Unorm,
     MTLPixelFormatRGBA8Unorm_sRGB,
@@ -106,12 +104,13 @@ __attribute__((objc_subclassing_restricted, visibility("hidden")))
     const auto run = self.run;
     std::ranges::for_each(filled(commands), [run](id<MTLCommandBuffer> made) {
         dispatch_group_enter(run->parts);
+        __block std::shared_ptr<Run> pending{run.get(), [run](Run*) { dispatch_group_leave(run->parts); }};
         [made addCompletedHandler:^(id<MTLCommandBuffer> done) {
-            const std::scoped_lock held{run->lock};
-            run->outcome = std::move(run->outcome).and_then([&] {
-                return done.status == MTLCommandBufferStatusError ? failure(done.error, "the GPU could not finish the denoising") : std::expected<void, Failure>{};
+            const auto finished = std::move(pending);
+            const std::scoped_lock held{finished->lock};
+            finished->outcome = std::move(finished->outcome).and_then([&] {
+                return contain([&] { return done.status == MTLCommandBufferStatusError ? failure(done.error, "the GPU could not finish the denoising") : std::expected<void, Failure>{}; });
             });
-            dispatch_group_leave(run->parts);
         }];
     });
     return commands;
@@ -151,55 +150,37 @@ constexpr auto plain(MTLPixelFormat format) -> bool { return format == MTLPixelF
 
 constexpr auto pixel_bytes(MTLPixelFormat format) -> std::size_t { return format == MTLPixelFormatRGBA16Float ? 4U * sizeof(_Float16) : 4U * sizeof(float); }
 
-struct Plane {
-    id<MTLBuffer> buffer;
-    std::size_t offset;
-    std::size_t row;
-    MTLPixelFormat format;
-
-    auto channels() const -> oidn::Format { return format == MTLPixelFormatRGBA16Float ? oidn::Format::Half3 : oidn::Format::Float3; }
-
-    auto length(MTLSize extent) const -> std::size_t { return (extent.height - 1U) * row + extent.width * pixel_bytes(format); }
-
-    auto meets(const Plane& other, MTLSize extent) const -> bool {
-        const auto crossed = [&](std::uint64_t mine, std::uint64_t theirs) {
-            return NSIntersectionRange(NSMakeRange(mine + offset, length(extent)), NSMakeRange(theirs + other.offset, other.length(extent))).length != 0U;
-        };
-        return crossed(buffer.gpuAddress, other.buffer.gpuAddress)
-               || (buffer.storageMode == MTLStorageModeShared && other.buffer.storageMode == MTLStorageModeShared
-                   && crossed(std::bit_cast<std::uint64_t>(buffer.contents), std::bit_cast<std::uint64_t>(other.buffer.contents)));
-    }
-};
-
-struct Placed {
-    Plane source;
-    Plane cleaned;
-    id<MTLTexture> _Nullable copied;
-};
-
 struct Copy {
     id<MTLTexture> from;
     id<MTLTexture> into;
+
+    static auto between(id<MTLTexture> _Nullable source, id<MTLTexture> _Nullable target) -> std::optional<Copy> {
+        const id<MTLTexture> from = source;
+        const id<MTLTexture> into = target;
+        return from != nil && into != nil && from != into ? std::optional{Copy{.from = from, .into = into}} : std::nullopt;
+    }
+
+    auto exact() const -> bool { return from.pixelFormat == into.pixelFormat; }
 };
 
 struct Layout {
-    std::vector<std::optional<Placed>> pictures;
-    bool direct;
-    bool narrow;
-    std::uint64_t staged;
+    std::array<id<MTLTexture> _Nullable, guide_kinds.size() + 1U> sources{};
+    std::array<id<MTLTexture> _Nullable, guide_kinds.size() + 1U> cleaned{};
+    std::array<std::optional<Copy>, guide_kinds.size() + 1U> entering{};
+    std::uint64_t staged{};
+    bool narrow{};
 };
 
 // --- [NETWORKS]
 
 struct Setup {
     denoising_kind kind;
-    denoising_quality quality;
+    oidn::Quality quality;
     denoising_encoding encoding;
     bool clean;
     std::optional<int> memory;
-    std::size_t width;
-    std::size_t height;
-    std::array<MTLPixelFormat, 4> formats;
+    Extent extent;
+    std::array<MTLPixelFormat, slot_names.size()> formats;
 
     auto operator==(const Setup&) const -> bool = default;
 };
@@ -207,16 +188,6 @@ struct Setup {
 struct Network {
     Setup setup;
     oidn::FilterRef filter;
-};
-
-struct Pass {
-    denoising_kind kind;
-    bool clean{};
-    float scale{};
-    std::optional<Plane> color{};
-    std::optional<Plane> albedo{};
-    std::optional<Plane> normal{};
-    Plane output;
 };
 
 struct Progress {
@@ -230,38 +201,30 @@ struct Progress {
 
 // --- [IMAGES]
 
-auto extent_of(id<MTLTexture> texture) -> MTLSize { return MTLSizeMake(texture.width, texture.height, 1U); }
-
 auto tracked(id<MTLResource> resource) -> bool {
-    return resource.hazardTrackingMode == MTLHazardTrackingModeTracked || (resource.hazardTrackingMode == MTLHazardTrackingModeDefault && resource.heap == nil);
+    return resource.hazardTrackingMode == MTLHazardTrackingModeTracked
+           || (resource.hazardTrackingMode == MTLHazardTrackingModeDefault && (resource.heap == nil || resource.heap.hazardTrackingMode == MTLHazardTrackingModeTracked));
 }
 
-auto lent(id<MTLTexture> _Nullable texture) -> std::optional<Plane> {
+auto lent(id<MTLTexture> _Nullable texture) -> bool {
     const id<MTLBuffer> buffer = texture.buffer;
-    const bool direct =
-        buffer != nil && texture.parentTexture == nil && plain(texture.pixelFormat) && (buffer.storageMode == MTLStorageModeShared || buffer.storageMode == MTLStorageModePrivate) && tracked(buffer);
-    return direct ? std::optional{Plane{.buffer = buffer, .offset = texture.bufferOffset, .row = texture.bufferBytesPerRow, .format = texture.pixelFormat}} : std::nullopt;
+    return buffer != nil && texture.parentTexture == nil && plain(texture.pixelFormat) && (buffer.storageMode == MTLStorageModeShared || buffer.storageMode == MTLStorageModePrivate)
+           && tracked(buffer);
 }
 
-auto laid(const Plane& plane, MTLSize extent) -> std::expected<id<MTLTexture>, Failure> {
-    MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:plane.format width:extent.width height:extent.height mipmapped:NO];
-    descriptor.resourceOptions = plane.buffer.resourceOptions;
-    descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-    return required([plane.buffer newTextureWithDescriptor:descriptor offset:plane.offset bytesPerRow:plane.row], nil, "Metal laid no texture over the memory of the denoiser");
+auto meets(id<MTLTexture> first, id<MTLTexture> second) -> bool {
+    const id<MTLBuffer> left = first.buffer;
+    const id<MTLBuffer> right = second.buffer;
+    const auto bytes = [](id<MTLTexture> texture) static { return (texture.height - 1U) * texture.bufferBytesPerRow + texture.width * pixel_bytes(texture.pixelFormat); };
+    const auto crossed = [&](std::uint64_t mine, std::uint64_t theirs) {
+        return NSIntersectionRange(NSMakeRange(mine + first.bufferOffset, bytes(first)), NSMakeRange(theirs + second.bufferOffset, bytes(second))).length != 0U;
+    };
+    return crossed(left.gpuAddress, right.gpuAddress)
+           || (left.storageMode == MTLStorageModeShared && right.storageMode == MTLStorageModeShared
+               && crossed(std::bit_cast<std::uint64_t>(left.contents), std::bit_cast<std::uint64_t>(right.contents)));
 }
 
 // --- [OPEN_IMAGE_DENOISE]
-
-constexpr auto quality_of(denoising_quality quality) -> oidn::Quality {
-    switch (quality) {
-    case denoising_quality_fast:
-        return oidn::Quality::Fast;
-    case denoising_quality_balanced:
-        return oidn::Quality::Balanced;
-    case denoising_quality_high:
-        return oidn::Quality::High;
-    }
-}
 
 constexpr auto lightmap(denoising_kind kind) -> bool { return kind == denoising_kind_lightmap || kind == denoising_kind_directional_lightmap; }
 
@@ -307,6 +270,20 @@ constexpr auto advanced = [](void* context, double done) static noexcept -> bool
 };
 
 // --- [REQUESTS]
+
+constexpr auto quality_of(denoising_quality quality) -> oidn::Quality {
+    switch (quality) {
+    case denoising_quality_fast:
+        return oidn::Quality::Fast;
+    case denoising_quality_balanced:
+        return oidn::Quality::Balanced;
+    case denoising_quality_high:
+        return oidn::Quality::High;
+    }
+    std::unreachable();
+}
+
+constexpr auto followed(const denoising_request& request) -> bool { return request.cancelled != nullptr || request.share != nullptr; }
 
 auto accepted(const denoising_request& request, id<MTLDevice> device) -> std::expected<void, Failure> {
     const id<MTLTexture> image = request.image;
@@ -364,23 +341,22 @@ struct denoising_filter {
             const auto run = std::make_shared<Run>();
             const auto recorded = record(request, run);
             const bool notify = recorded && request.finished != nullptr;
-            const bool wait = !notify || request.cancelled != nullptr || request.share != nullptr;
-            const auto finished = request.finished;
-            void* const _Nullable context = request.context;
-            const auto completion = ^{
-                void* _Nullable error = nullptr;
-                const auto status = reported(&error, [&] { return run->outcome; });
-                finished(context, status, error);
-            };
-            const auto tell = [&] -> std::expected<void, Failure> {
-                dispatch_group_notify(run->parts, reports_, completion);
+            const bool wait = !notify || followed(request);
+            const auto tell = [&](std::shared_ptr<Run> ended) -> std::expected<void, Failure> {
+                const auto finished = request.finished;
+                void* const _Nullable context = request.context;
+                dispatch_group_notify(ended->parts, reports_, ^{
+                    void* _Nullable error = nullptr;
+                    const auto status = reported(&error, [&] { return ended->outcome; });
+                    finished(context, status, error);
+                });
                 return {};
             };
             const auto join = [&] {
                 dispatch_group_wait(run->parts, DISPATCH_TIME_FOREVER);
-                return notify ? tell() : drained(recorded, run->outcome);
+                return notify ? tell(run) : drained(recorded, run->outcome);
             };
-            return wait ? join() : tell();
+            return wait ? join() : tell(run);
         });
     }
 
@@ -390,8 +366,8 @@ struct denoising_filter {
             settle();
             const auto pixel = device_.newBuffer(3U * sizeof(float));
             auto widest = device_.newFilter("RT");
-            widest.set("quality", quality_of(denoising_quality_high));
-            std::ranges::for_each(std::array{"albedo", "output"}, [&](const char* name) { widest.setImage(name, pixel, oidn::Format::Float3, 1U, 1U); });
+            widest.set("quality", oidn::Quality::High);
+            std::ranges::for_each(std::array{slot_names.front(), slot_names.back()}, [&](const char* name) { widest.setImage(name, pixel, oidn::Format::Float3, 1U, 1U); });
             widest.commit();
             return answered(device_).transform([&] {
                 return denoising_reach{
@@ -406,7 +382,7 @@ private:
     auto record(const denoising_request& request, const std::shared_ptr<Run>& run) -> std::expected<void, Failure> {
         const std::scoped_lock held{lock_};
         const auto when = [this](bool needed) { return needed ? std::optional<denoising_filter&>{*this} : std::nullopt; };
-        std::ranges::for_each(when(request.cancelled != nullptr || request.share != nullptr), &denoising_filter::settle);
+        std::ranges::for_each(when(followed(request)), &denoising_filter::settle);
         const auto idle = queue_.run;
         queue_.run = run;
         const auto attempted = [&](bool narrow) { return arrange(request, narrow).and_then([&](const Layout& layout) { return encode(request, layout); }); };
@@ -429,160 +405,130 @@ private:
     // --- [ARRANGEMENT]
 
     auto arrange(const denoising_request& request, bool narrow) -> std::expected<Layout, Failure> {
-        const auto extent = extent_of(request.image);
-        const auto place = lent(request.output);
-        const auto crosses = [&](const std::optional<Plane>& other) { return place && other && other->meets(*place, extent); };
-        const bool direct = place && (request.image == request.output || !crosses(lent(request.image)));
-        const auto placed = [&](const auto& entry) -> std::expected<std::optional<Placed>, Failure> {
-            const auto& [index, given] = entry;
-            const id<MTLTexture> texture = given;
-            const bool guide = index < 2;
-            const auto own = guide ? lent(texture) : place;
-            const bool readable = own && (guide ? !(direct && crosses(own)) : direct);
-            const bool cleaned_apart = guide && request.guides == denoising_guides_filtered;
-            const bool half = !plain(texture.pixelFormat) || (guide && narrow && grants(texture, MTLTextureUsageShaderRead));
-            const auto over = [&](const Plane& made) {
-                return std::optional{Placed{.source = readable ? *own : made, .cleaned = made, .copied = readable && (guide || texture == request.output) ? nil : texture}};
+        const id<MTLTexture> image = request.image;
+        const id<MTLTexture> output = request.output;
+        const auto extent = Extent::of(image);
+        const bool direct = lent(output) && (image == output || !(lent(image) ? meets(image, output) : graphics::scheduling::aliases(image, output)));
+        Layout layout{.sources = {request.albedo, request.normal, image}, .narrow = narrow};
+        const auto place = [&](std::size_t at) {
+            const id<MTLTexture> texture = layout.sources[at];
+            const bool guide = at < guide_kinds.size();
+            const bool readable = guide ? lent(texture) && !(direct && meets(texture, output)) : direct;
+            const bool buffered = texture != nil && (!readable || (guide && request.guides == denoising_guides_filtered));
+            const auto allocate = [&] {
+                const bool half = !plain(texture.pixelFormat) || (guide && narrow && grants(texture, MTLTextureUsageShaderRead));
+                return stage(at, extent, half ? MTLPixelFormatRGBA16Float : texture.pixelFormat);
             };
-            const auto memory = [&] {
-                return readable && !cleaned_apart ? std::expected<Plane, Failure>{*own}
-                                                  : stage(stages_[static_cast<std::size_t>(index)], texture, half ? MTLPixelFormatRGBA16Float : texture.pixelFormat);
-            };
-            return texture == nil ? std::expected<std::optional<Placed>, Failure>{} : memory().transform(over);
-        };
-        return traverse(std::views::enumerate(std::array<id<MTLTexture> _Nullable, 3>{request.albedo, request.normal, request.image}), placed)
-            .transform([&](std::vector<std::optional<Placed>> pictures) {
-                std::ranges::for_each(std::views::indices(stages_.size()), [&](std::size_t at) {
-                    const auto& picture = pictures[at];
-                    stages_[at] = picture && picture->cleaned.buffer == stages_[at] ? stages_[at] : nil;
-                });
-                const auto staged = std::ranges::fold_left(stages_, std::uint64_t{}, [](std::uint64_t sum, id<MTLBuffer> _Nullable held) static { return sum + held.length; });
-                return Layout{.pictures = std::move(pictures), .direct = direct, .narrow = narrow, .staged = staged};
+            return (buffered ? allocate() : std::expected<id<MTLTexture>, Failure>{nil}).transform([&](id<MTLTexture> _Nullable staged) {
+                stages_[at] = staged;
+                layout.staged += staged.buffer.length;
+                const id<MTLTexture> target = guide ? texture : output;
+                layout.sources[at] = readable ? target : staged;
+                layout.cleaned[at] = buffered ? staged : target;
+                layout.entering[at] = Copy::between(texture, layout.sources[at]);
             });
+        };
+        return each(std::views::indices(layout.sources.size()), place).transform([&] { return std::move(layout); });
     }
 
-    static auto stage(__strong id<MTLBuffer> _Nullable& held, id<MTLTexture> texture, MTLPixelFormat format) -> std::expected<Plane, Failure> {
-        const auto row = graphics::scheduling::aligned(texture.width * pixel_bytes(format), [texture.device minimumLinearTextureAlignmentForPixelFormat:format]);
-        const auto length = row * texture.height;
-        const bool fits = held.length / 2U <= length && length <= held.length;
-        const auto make = [&] {
-            held = nil;
-            return graphics::scheduling::buffer({.device = texture.device}, length, stage_options);
+    auto stage(std::size_t at, Extent extent, MTLPixelFormat format) -> std::expected<id<MTLTexture>, Failure> {
+        auto& held = stages_[at];
+        const auto build = [&] {
+            const id<MTLDevice> device = queue_.queue.device;
+            const auto row = graphics::scheduling::aligned(extent.width * pixel_bytes(format), [device minimumLinearTextureAlignmentForPixelFormat:format]);
+            const auto length = row * extent.height;
+            const auto existing = held.buffer.length;
+            const auto fresh = [&] {
+                held = nil;
+                return graphics::scheduling::buffer({.device = device}, length, stage_options);
+            };
+            return (existing / 2U <= length && length <= existing ? std::expected<id<MTLBuffer>, Failure>{held.buffer} : fresh()).and_then([&](id<MTLBuffer> made) {
+                MTLTextureDescriptor* const descriptor = graphics::scheduling::describe({.format = format, .extent = MTLSizeMake(extent.width, extent.height, 1U)}, made.resourceOptions);
+                return required([made newTextureWithDescriptor:descriptor offset:0U bytesPerRow:row], "Metal laid no texture over the memory of the denoiser");
+            });
         };
-        return (fits ? std::expected<id<MTLBuffer>, Failure>{held} : make()).transform([&](id<MTLBuffer> made) {
-            held = made;
-            return Plane{.buffer = made, .offset = 0U, .row = row, .format = format};
-        });
+        return Extent::of(held) == extent && held.pixelFormat == format ? std::expected<id<MTLTexture>, Failure>{held} : build();
     }
 
     // --- [ENCODING]
 
-    auto copy(std::span<const Copy> pairs) -> std::expected<void, Failure> {
+    auto copy(std::ranges::forward_range auto&& pairs) -> std::expected<void, Failure> {
         const auto encoded = [&](id<MTLCommandBuffer> commands) {
-            std::ranges::for_each(pairs, [&](const Copy& pair) {
-                const auto exact = [&] {
-                    const id<MTLBlitCommandEncoder> encoder = [commands blitCommandEncoder];
-                    [encoder copyFromTexture:pair.from toTexture:pair.into];
-                    [encoder endEncoding];
+            const auto run = [&](auto group) -> std::expected<void, Failure> {
+                const auto blit = [&] {
+                    return required([commands blitCommandEncoder], "Metal gave the denoiser no blit encoder").transform([&](id<MTLBlitCommandEncoder> encoder) {
+                        std::ranges::for_each(group, [&](const Copy& pair) { [encoder copyFromTexture:pair.from toTexture:pair.into]; });
+                        [encoder endEncoding];
+                    });
                 };
-                const auto converted = [&] { [conversion_ encodeToCommandBuffer:commands sourceTexture:pair.from destinationTexture:pair.into]; };
-                pair.from.pixelFormat == pair.into.pixelFormat ? exact() : converted();
-            });
-            [commands commit];
+                const auto convert = [&] -> std::expected<void, Failure> {
+                    std::ranges::for_each(group, [&](const Copy& pair) { [conversion_ encodeToCommandBuffer:commands sourceTexture:pair.from destinationTexture:pair.into]; });
+                    return {};
+                };
+                return group.front().exact() ? blit() : convert();
+            };
+            return each(pairs | std::views::chunk_by([](const Copy& left, const Copy& right) static { return left.exact() == right.exact(); }), run).transform([&] { [commands commit]; });
         };
-        return pairs.empty() ? std::expected<void, Failure>{} : required([queue_ commandBuffer], nil, "Metal gave the denoiser no command buffer").transform(encoded);
+        return std::ranges::empty(pairs) ? std::expected<void, Failure>{} : required([queue_ commandBuffer], "Metal gave the denoiser no command buffer").and_then(encoded);
     }
 
     auto encode(const denoising_request& request, const Layout& layout) -> std::expected<void, Failure> {
-        const auto extent = extent_of(request.image);
-        const auto& pictures = layout.pictures;
-        const auto cleaned = [](const Placed& placed) static { return placed.cleaned; };
-        const auto assembled = [&](denoising_kind kind, const Placed& picture) -> Pass {
-            switch (kind) {
-            case denoising_kind_beauty:
-                return {
-                    .kind = kind,
-                    .clean = request.guides != denoising_guides_noisy && pictures[0].has_value(),
-                    .scale = request.input_scale,
-                    .color = picture.source,
-                    .albedo = pictures[0].transform(cleaned),
-                    .normal = pictures[1].transform(cleaned),
-                    .output = picture.cleaned
-                };
-            case denoising_kind_lightmap:
-            case denoising_kind_directional_lightmap:
-                return {.kind = kind, .scale = request.input_scale, .color = picture.source, .output = picture.cleaned};
-            case denoising_kind_albedo:
-                return {.kind = kind, .albedo = picture.source, .output = picture.cleaned};
-            case denoising_kind_normal:
-                return {.kind = kind, .normal = picture.source, .output = picture.cleaned};
-            }
-        };
-        const auto first = [&](denoising_kind kind, const std::optional<Placed>& guide) {
-            return request.guides == denoising_guides_filtered ? guide.transform(std::bind_front(assembled, kind)) : std::nullopt;
-        };
-        const std::array guides{first(denoising_kind_albedo, pictures[0]), first(denoising_kind_normal, pictures[1])};
-        const auto count = std::ranges::distance(guides | std::views::join);
+        const auto leaving = Copy::between(layout.cleaned.back(), request.output);
+        const auto guides = std::views::indices(guide_kinds.size()) | std::views::take_while([&](std::size_t at) { return request.guides == denoising_guides_filtered && layout.sources[at] != nil; });
+        const auto count = std::ranges::distance(guides);
         const auto span = 1.0 / static_cast<double>(count + 1);
-        const auto perform = [&](oidn::FilterRef filter, std::ptrdiff_t index) {
+        const auto perform = [&](oidn::FilterRef& filter, auto index) {
             Progress progress{.cancelled = request.cancelled, .share = request.share, .done = static_cast<double>(index) * span, .span = span};
-            const bool followed = progress.cancelled != nullptr || progress.share != nullptr;
-            filter.setProgressMonitorFunction(followed ? static_cast<oidn::ProgressMonitorFunction>(advanced) : nullptr, followed ? &progress : nullptr);
-            followed ? filter.execute() : filter.executeAsync();
+            const bool waited = followed(request);
+            filter.setProgressMonitorFunction(waited ? static_cast<oidn::ProgressMonitorFunction>(advanced) : nullptr, waited ? &progress : nullptr);
+            waited ? filter.execute() : filter.executeAsync();
             return answered(device_);
         };
-        const auto entering = [&](const Placed& placed) {
-            const id<MTLTexture> from = placed.copied;
-            return laid(placed.source, extent).transform([&](id<MTLTexture> into) { return Copy{.from = from, .into = into}; });
-        };
-        const auto leaving = [&] {
-            const id<MTLTexture> into = request.output;
-            return laid(pictures.back()->cleaned, extent).and_then([&](id<MTLTexture> from) { return copy(std::array{Copy{.from = from, .into = into}}); });
-        };
-        const auto prepare = [&](const auto& entry) {
-            const auto& [index, pass] = entry;
-            return committed(request, pass, layout).and_then([&](oidn::FilterRef filter) { return perform(std::move(filter), index); });
-        };
-        return committed(request, assembled(request.kind, *pictures.back()), layout).and_then([&](oidn::FilterRef final) {
-            return traverse(pictures | std::views::join | std::views::filter([](const Placed& placed) static { return placed.copied != nil; }), entering)
-                .and_then([&](const std::vector<Copy>& pairs) { return copy(pairs); })
-                .and_then([&] { return each(std::views::enumerate(guides | std::views::join), prepare); })
-                .and_then([&] { return perform(std::move(final), count); })
-                .and_then([&] { return layout.direct ? std::expected<void, Failure>{} : leaving(); });
+        const auto prepare = [&](std::size_t at) { return committed(request, layout, at).and_then([&](oidn::FilterRef filter) { return perform(filter, at); }); };
+        return committed(request, layout, guide_kinds.size()).and_then([&](oidn::FilterRef final) {
+            return copy(layout.entering | std::views::join).and_then([&] { return each(guides, prepare); }).and_then([&] { return perform(final, count); }).and_then([&] { return copy(leaving); });
         });
     }
 
-    auto committed(const denoising_request& request, const Pass& pass, const Layout& layout) -> std::expected<oidn::FilterRef, Failure> {
-        const id<MTLTexture> image = request.image;
-        constexpr auto format = [](const std::optional<Plane>& plane) static { return plane ? plane->format : MTLPixelFormatInvalid; };
+    auto committed(const denoising_request& request, const Layout& layout, std::size_t at) -> std::expected<oidn::FilterRef, Failure> {
+        const auto kind = at == guide_kinds.size() ? request.kind : guide_kinds[at];
+        const bool beauty = kind == denoising_kind_beauty;
+        const bool colored = beauty || lightmap(kind);
+        const auto guide = [&](std::size_t slot)->id<MTLTexture> _Nullable { return beauty ? layout.cleaned[slot] : kind == guide_kinds[slot] ? layout.sources[at] : nil; };
+        const std::array<id<MTLTexture> _Nullable, slot_names.size()> planes{guide(0U), guide(1U), colored ? layout.sources[at] : nil, layout.cleaned[at]};
+        const auto extent = Extent::of(planes.back());
         const bool bounded = request.memory >= mebibyte;
         const auto left = std::saturating_sub(request.memory, layout.staged) / mebibyte;
-        const bool filled = bounded && left == 0U;
+        const bool full = bounded && left == 0U;
         const Setup setup{
-            .kind = pass.kind,
-            .quality = request.quality,
-            .encoding = pass.kind == denoising_kind_beauty ? request.encoding : denoising_encoding_hdr,
-            .clean = pass.clean,
+            .kind = kind,
+            .quality = quality_of(request.quality),
+            .encoding = beauty ? request.encoding : denoising_encoding_hdr,
+            .clean = beauty && request.guides != denoising_guides_noisy && planes.front() != nil,
             .memory = request.memory != 0U ? std::optional{std::saturating_cast<int>(left)} : std::nullopt,
-            .width = image.width,
-            .height = image.height,
-            .formats = {format(pass.color), format(pass.albedo), format(pass.normal), pass.output.format}
+            .extent = extent,
+            .formats = std::apply([](auto... plane) static { return std::array{plane.pixelFormat...}; }, planes)
         };
         const auto room = [](bool holds) static { return holds ? std::expected<void, Failure>{} : failure(Cause::out_of_memory, "the copies of the textures fill the memory stated"); };
-        return room(!filled || layout.narrow).and_then([&] { return network(setup); }).and_then([&](oidn::FilterRef filter) {
-            const auto bind = [&](const char* name, const Plane& plane) {
-                filter.setImage(name, device_.newBuffer(plane.buffer), plane.channels(), setup.width, setup.height, plane.offset, pixel_bytes(plane.format), plane.row);
-            };
+        return room(!full || layout.narrow).and_then([&] { return network(setup); }).and_then([&](oidn::FilterRef filter) {
+            const id<MTLBuffer> primary = layout.sources[at].buffer;
+            const auto input = device_.newBuffer(primary);
             const auto built = [&] {
                 filter.commit();
                 return answered(device_);
             };
-            std::ranges::for_each(pass.color, std::bind_front(bind, "color"));
-            std::ranges::for_each(pass.albedo, std::bind_front(bind, "albedo"));
-            std::ranges::for_each(pass.normal, std::bind_front(bind, "normal"));
-            bind("output", pass.output);
-            filter.set("inputScale", pass.scale > 0.0F ? pass.scale : std::numeric_limits<float>::quiet_NaN());
-            return room(!filled)
+            std::ranges::for_each(std::views::zip(slot_names, planes), [&](const auto& entry) {
+                const auto& [name, slot] = entry;
+                std::ranges::for_each(filled(slot), [&](id<MTLTexture> plane) {
+                    const auto format = plane.pixelFormat;
+                    const auto channels = format == MTLPixelFormatRGBA16Float ? oidn::Format::Half3 : oidn::Format::Float3;
+                    const id<MTLBuffer> buffer = plane.buffer;
+                    filter.setImage(
+                        name, buffer == primary ? input : device_.newBuffer(buffer), channels, extent.width, extent.height, plane.bufferOffset, pixel_bytes(format), plane.bufferBytesPerRow);
+                });
+            });
+            filter.set("inputScale", colored && request.input_scale > 0.0F ? request.input_scale : std::numeric_limits<float>::quiet_NaN());
+            return room(!full)
                 .and_then(built)
                 .transform_error(
                     [&](const Failure& refused) { return bounded && layout.narrow && refused.cause == Cause::out_of_memory ? exceeding(request.memory, layout.staged, least(filter)) : refused; })
@@ -590,7 +536,7 @@ private:
         });
     }
 
-    auto least(oidn::FilterRef filter) -> std::uint64_t {
+    auto least(oidn::FilterRef& filter) -> std::uint64_t {
         const auto exceeds = [&](int mebibytes) {
             filter.set("maxMemoryMB", mebibytes + 1);
             filter.commit();
@@ -603,11 +549,11 @@ private:
     auto network(const Setup& setup) -> std::expected<oidn::FilterRef, Failure> {
         auto& held = networks_[std::to_underlying(setup.kind)];
         const auto make = [&] {
-            held.reset();
             settle();
+            held.reset();
             auto filter = device_.newFilter(lightmap(setup.kind) ? "RTLightmap" : "RT");
             const auto light = [&](denoising_kind kind) { return setup.kind == kind ? std::optional<oidn::FilterRef&>{filter} : std::nullopt; };
-            filter.set("quality", quality_of(setup.quality));
+            filter.set("quality", setup.quality);
             std::ranges::for_each(setup.memory, [&](int limit) { filter.set("maxMemoryMB", limit); });
             std::ranges::for_each(light(denoising_kind_directional_lightmap), [](oidn::FilterRef& network) static { network.set("directional", true); });
             std::ranges::for_each(light(denoising_kind_beauty), [&](oidn::FilterRef& network) {
@@ -626,7 +572,7 @@ private:
     dispatch_queue_t reports_{dispatch_queue_create("denoising.reports", DISPATCH_QUEUE_SERIAL)};
     std::mutex lock_{};
     std::array<std::optional<Network>, denoising_kind_normal + 1U> networks_{};
-    std::array<id<MTLBuffer> _Nullable, 3> stages_{};
+    std::array<id<MTLTexture> _Nullable, guide_kinds.size() + 1U> stages_{};
 };
 
 // --- [FILTERS]
@@ -638,8 +584,11 @@ auto denoising_filter_create(METAL_OBJECT(MTLCommandQueue) queue, denoising_filt
             DNOWatchedQueue* const watched = [[DNOWatchedQueue alloc] initWithQueue:queue];
             std::ignore = oidn::getError();
             auto device = oidn::newMetalDevice(static_cast<id>(watched));
-            device.commit();
-            return answered(device).transform([&] { *filter = std::make_unique<denoising_filter>(watched, std::move(device)).release(); });
+            const auto ready = [&] {
+                device.commit();
+                return answered(device);
+            };
+            return answered(device).and_then(ready).transform([&] { *filter = std::make_unique<denoising_filter>(watched, std::move(device)).release(); });
         });
     });
 }

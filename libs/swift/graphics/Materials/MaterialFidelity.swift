@@ -1,7 +1,6 @@
 public import MaterialsLayout
 internal import OrderedCollections
 internal import Rendering
-internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -161,38 +160,4 @@ extension MaterialLibrary {
 
 extension MaterialLibrary.Channel { var isStored: Bool { Int(property.rawValue) * MemoryLayout<Float>.size < MemoryLayout<material_texel>.size } }
 
-extension material_texel {
-    private var core: material_highlight { material_highlight_resolved(material_exchange_stated(surface.roughness, surface.anisotropy), slope_variance, slope_covariance) }
-    private var broad: material_highlight { material_highlight_resolved(material_exchange_stated(surface.haze_roughness, surface.haze_anisotropy), slope_variance, slope_covariance) }
-    private var outer: material_highlight { material_highlight_resolved(material_exchange_stated(surface.coat_roughness, surface.coat_anisotropy), coat_slope_variance, coat_slope_covariance) }
-    private var joined: material_highlight { material_highlight_resolved(material_exchange_highlight(surface), slope_variance, slope_covariance) }
-
-    func float(at index: Int) -> Float { withUnsafeBytes(of: self) { bytes in unsafe bytes.load(fromByteOffset: index * MemoryLayout<Float>.stride, as: Float.self) } }
-
-    func values(of property: material_property) -> SIMD4<Float> {
-        func width(_ highlight: material_highlight) -> SIMD4<Float> { SIMD4(highlight.roughness, 0, 0, 0) }
-        func direction(_ highlight: material_highlight) -> SIMD4<Float> {
-            let facts = material_moment_direction(highlight.moment)
-            return SIMD4(facts.x, facts.y, 0, 0)
-        }
-        func normal(_ slope: packed_float2) -> SIMD4<Float> { SIMD4(SIMD3(material_slope_normal(slope)), 0) }
-        switch property {
-        case .color:
-            let color = shading_surface_color(surface.base, surface.conductor, surface.conductor_weight, surface.haze, surface.haze_within)
-            return SIMD4(SIMD3(color), surface.opacity)
-        case .geometry_normal: return normal(slope)
-        case .geometry_coat_normal: return normal(coat_slope)
-        case .resolved_roughness: return width(core)
-        case .haze_resolved_roughness: return width(broad)
-        case .coat_resolved_roughness: return width(outer)
-        case .joined_roughness: return width(joined)
-        case .direction: return direction(core)
-        case .haze_direction: return direction(broad)
-        case .coat_direction: return direction(outer)
-        case .joined_direction: return direction(joined)
-        default:
-            let (first, count) = (Int(property.rawValue), MemoryLayout<material_texel>.size / MemoryLayout<Float>.size)
-            return (0..<max(0, min(4, count - first))).reduce(into: .zero) { held, lane in held[lane] = float(at: first + lane) }
-        }
-    }
-}
+extension material_texel { func float(at index: Int) -> Float { withUnsafeBytes(of: self) { bytes in unsafe bytes.load(fromByteOffset: index * MemoryLayout<Float>.stride, as: Float.self) } } }

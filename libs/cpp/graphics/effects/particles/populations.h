@@ -571,7 +571,7 @@ struct Sprite {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Layer, typename Element>
-[[gnu::always_inline]] static inline auto drawn(const thread effect_population_layer& layer, const Layer_site<Layer> at, const Effect_elements<Element> elements) -> float4 {
+[[gnu::always_inline]] static inline auto drawn(const thread effect_population_layer& layer, const Layer_site<Layer> at, const Element elements) -> float4 {
     struct Average {
         float2 moments;
         float4 color;

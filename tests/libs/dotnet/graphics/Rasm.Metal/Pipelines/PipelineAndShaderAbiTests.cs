@@ -31,7 +31,12 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
     public void EveryKernelTheRendererNamesIsInItsCompiledLibrary() {
         Assembly shaders = KernelRecord.Shaders;
         using UnmanagedMemoryStream stream = Assert.IsType<UnmanagedMemoryStream>(shaders.GetManifestResourceStream($"{shaders.GetName().Name}.metallib"), exactMatch: false);
-        using DispatchData data = DispatchData.FromReadOnlySpan(new ReadOnlySpan<byte>(stream.PositionPointer, checked((int)stream.Length)));
+        ReadOnlySpan<byte> bytes;
+        unsafe {
+            bytes = new(stream.PositionPointer, checked((int)stream.Length));
+        }
+
+        using DispatchData data = DispatchData.FromReadOnlySpan(bytes);
         using IMTLLibrary library = Assert.IsType<IMTLLibrary>(host.Device.CreateLibrary(data, out _), exactMatch: false);
 
         Assert.All(Enum.GetValues<ShaderFunction>(), shader => {
@@ -55,7 +60,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
     [Theory]
     [MemberData(nameof(StitchedColors), DisableDiscoveryEnumeration = true)]
     public void UploadingStitchedColorParametersPreservesTheAnalyticResult(ColorTransform transform, Vector4 expected) {
-        PixelExtent extent = PixelExtent.Validated(1, 1).ThrowIfFail();
+        PixelExtent extent = PixelExtent.Single;
         Picture source = TextureSamples.Pass([new(0.078125f, 0.25f, 0.375f, 1f)], extent);
 
         PixelFrame rendered = TestHost.Renderer.Rendered(new Picture.Transformed(source, transform), extent).Run();
@@ -93,7 +98,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
     public void AcesKeepsANeutralExposureRampNeutralAndIncreasing(double peakNits) {
         PixelExtent extent = PixelExtent.Validated(8, 1).ThrowIfFail();
         float[] exposures = [0f, 0.01f, 0.05f, 0.18f, 0.5f, 1.5f, 4f, 16f];
-        Picture ramp = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, sample => new Vector4(new Vector3(exposures[sample.X]), 1f)), extent);
+        Picture ramp = extent.Sampled(sample => new Vector4(new Vector3(exposures[sample.X]), 1f));
         ColorEncoding target = ColorEncoding.Linear(Gamut.Rec2020);
         ViewTransform view = ToneMapping.AcesOutput.Transform(Gamut.Acescg, new DisplayDevice(target, Luminance.FromNits(peakNits), target.Gamut)).ThrowIfFail();
 
@@ -140,23 +145,19 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, empty);
         using IMTLTexture first = TextureSamples.Texture(host.Device, extent, empty);
         using IMTLTexture second = TextureSamples.Texture(host.Device, extent, empty);
-        using IMTLSharedEvent gate = Assert.IsType<IMTLSharedEvent>(host.Device.CreateSharedEvent(), exactMatch: false);
-        using IMTLCommandBuffer held = TestHost.Held(gate, pending, input);
-        try {
+        using EnvIO scope = EnvIO.New(token: cancellation);
+        await host.HeldAsync(pending, input, async held => {
             Submission[] submitted = await Fixtures.TogetherAsync(() => SubmittedAsync(first, new Vector3(2f, 0.5f, 1f)), () => SubmittedAsync(second, new Vector3(1f, 1.5f, 0.5f)));
-            gate.SignaledValue = 1;
+            held.Release();
             await Task.WhenAll(submitted.Select(submission => submission.Completed.RunAsync(cancellation).AsTask()));
-            toSeq(submitted).Iter(static submission => submission.Dispose());
-        } finally {
-            gate.SignaledValue = 1;
-        }
+        });
 
         Expect.Close(PixelSamples.Create(extent.Width, extent.Height, new Vector4(0.25f, 0.0625f, 0.5625f, 1f)), TextureSamples.Read(first), 1e-5f);
         Expect.Close(PixelSamples.Create(extent.Width, extent.Height, new Vector4(0.0625f, 0.5625f, 0.140625f, 1f)), TextureSamples.Read(second), 1e-5f);
 
         Task<Submission> SubmittedAsync(IMTLTexture output, Vector3 coefficients)
-            => TestHost.Renderer.Submit(new Picture.Transformed(new Picture.Frame(), ColorTransform.Of([
+            => use(TestHost.Renderer.Submit(new Picture.Transformed(new Picture.Frame(), ColorTransform.Of([
                 new ColorTransform.Affine(Matrix4x4.CreateScale(coefficients)), new ColorTransform.Exponent(ExponentStyle.Basic, new(2f)),
-            ])), new FrameTextures(input, output, [])).RunAsync(cancellation).AsTask();
+            ])), new FrameTextures(input, output, []))).RunAsync(scope).AsTask();
     }
 }

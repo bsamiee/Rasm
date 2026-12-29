@@ -14,34 +14,33 @@ namespace Rasm.Metal.Benchmarks;
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Metal", "Shot", CpuCounterDiagnoser.ProcessCounters)]
-public class ShotBenchmarks {
+public class ShotBenchmarks : RendererBenchmarks {
     private const int Frames = 16;
     private const double Rate = 24d;
 
     private static readonly EffectContext s_print = new(PixelExtent.Validated(1280, 720).ThrowIfFail(), Gamut.StandardRgb, DisplayDevice.Srgb);
 
-    private readonly EffectChain _chain = EffectCatalog.Standard.Chain(CodedVideo.PacketLoss with { Clip = new Clip("dancer.mov") }).ThrowIfFail();
+    private static readonly Clip s_clip = new("dancer.mov");
+
+    private readonly EffectChain _chain = EffectCatalog.Standard.Chain(CodedVideo.PacketLoss with { Clip = s_clip }).ThrowIfFail();
     private readonly EffectFiles _files = EffectFiles.Create();
-    private MetalRenderer? _renderer;
     private Seq<Picture> _street;
     private PictureSequence? _dancer;
     private int _rendering = 1;
     private int _next;
 
-    [GlobalSetup]
-    public void Prepare() {
-        _renderer = MetalRenderer.Default.Run();
-        PixelExtent clip = PixelExtent.Validated(640, 360).ThrowIfFail();
-        _street = Plated(s_print.Extent, Frames, seed: 0);
-        Seq<Picture> dancer = Plated(clip, Frames, seed: Frames);
+    protected override void Begin() {
+        PixelExtent clip = s_print.Extent.Reduced(2);
+        _street = Plated(s_print.Extent, seed: 0);
+        Seq<Picture> dancer = Plated(clip, seed: Frames);
         _dancer = new PictureSequence(clip, Rate, index => dancer[index]) { Count = Frames };
         _ = toSeq(Range(0, Frames)).Iter(frame => ignore(Drawn(frame, rendering: 0)));
         MetalGpuDiagnoser.ExpectCommandBuffers(2 * Frames);
         Verify();
     }
 
-    private static Seq<Picture> Plated(PixelExtent extent, int count, int seed)
-        => toSeq(Range(0, count)).Map(frame => Picture.Of(Plates.Hdr(extent, new PixelContent.Colors(AlphaConvention.Associated), seed + frame, static pixel => pixel with { W = 1f }))).Strict();
+    private static Seq<Picture> Plated(PixelExtent extent, int seed)
+        => toSeq(Range(0, Frames)).Map(frame => Picture.Of(Plates.Hdr(extent, new PixelContent.Colors(AlphaConvention.Associated), seed + frame, static pixel => pixel with { W = 1f }))).Strict();
 
     [Benchmark]
     public PixelFrame Forward() {
@@ -56,13 +55,7 @@ public class ShotBenchmarks {
         return Drawn(Frames - 1 - _next++ % Frames, rendering: 0);
     }
 
-    [GlobalCleanup]
-    public void Finish() {
-        Verify();
-        _renderer?.Dispose();
-    }
-
-    private void Verify() {
+    protected override void Verify() {
         int fresh = _rendering + _next / Frames + 1;
         (PixelFrame sought, PixelFrame shown, PixelFrame earlier) = (Drawn(Frames / 2, fresh), Drawn(Frames / 2, rendering: 0), Drawn(Frames / 2 - 1, rendering: 0));
         MetalGpuDiagnoser.ExpectCommandBuffers(Frames / 2 + 1 + 3);
@@ -71,9 +64,9 @@ public class ShotBenchmarks {
     }
 
     private PixelFrame Drawn(int frame, int rendering)
-        => DigestValidator.Required(_renderer).Rendered(_chain.Graph(_street[frame], s_print with {
+        => Resource.Rendered(_chain.Graph(_street[frame], s_print with {
             Time = NodaTime.Duration.FromSeconds(frame / Rate),
             Shot = new Shot(Rate, number => new UInt128((ulong)rendering, (ulong)number), (number, _) => (_street[number], s_print)),
-            Clips = [("dancer.mov", DigestValidator.Required(_dancer))],
+            Clips = [(s_clip.Source, DigestValidator.Required(_dancer))],
         }, _files).Run().Root, s_print.Extent).Run();
 }

@@ -35,9 +35,7 @@ public import ShadingLayout
             wear.hold(in: &holder)
         }
 
-        fileprivate func record(in arena: RecordArena) -> imaging_film_strip {
-            unsafe imaging_film_strip(grain: .init(grain), reel: reel, damage: arena.list([damage].compactMap(\.self)), wear: wear.record(in: arena))
-        }
+        fileprivate func record(in arena: RecordArena) -> imaging_film_strip { unsafe imaging_film_strip(grain: .init(grain), reel: reel, damage: arena.list(damage), wear: wear.record(in: arena)) }
     }
 
     @DefaultedCodable @MemberwiseInit(.public) public struct Passage: RecordGroup, Sendable {
@@ -49,7 +47,7 @@ public import ShadingLayout
             wear.hold(in: &holder)
         }
 
-        fileprivate func record(in arena: RecordArena) -> imaging_film_passage { unsafe imaging_film_passage(gate: arena.list([gate].compactMap(\.self)), wear: wear.record(in: arena)) }
+        fileprivate func record(in arena: RecordArena) -> imaging_film_passage { unsafe imaging_film_passage(gate: arena.list(gate), wear: wear.record(in: arena)) }
     }
 
     public var process: imaging_film_process = .tungsten
@@ -111,7 +109,7 @@ public import ShadingLayout
             let arena = RecordArena()
             let photograph = unsafe imaging_film_photograph(
                 process: process, gauge: gauge, print_gauge: printGauge, exposure: exposure, seconds: seconds, first: first, starting: starting, settling: settling, length: UInt32(clamping: length),
-                ending: ending, slowing: slowing, stop: arena.list([stop].compactMap(\.self)), burn: arena.list([burn].compactMap(\.self)), before: before, origin: origin, straight: straight ? 1 : 0,
+                ending: ending, slowing: slowing, stop: arena.list(stop), burn: arena.list(burn), before: before, origin: origin, straight: straight ? 1 : 0,
                 whole: shading_kernel_origin(x: frame.x, y: frame.y), finish: finish, camera: camera.record(in: arena), print: print.record(in: arena), taking: taking.record(in: arena),
                 showing: showing.record(in: arena), leaks: arena.list(leaks), leak_count: leaks.count)
             return withExtendedLifetime(arena) { withUnsafePointer(to: photograph) { photograph in unsafe imaging_film_plan(photograph, request, storage, bytes, refusal) } }
@@ -150,8 +148,8 @@ public import ShadingLayout
         return Pass.Plan(size: size, reading: stated.merging(reading) { _, given in given }, writing: writing, making: making, stream: nil, library: .imaging) { request, storage, bytes, refusal in
             let arena = RecordArena()
             let wearing = unsafe imaging_film_wearing(
-                frame: frame, stock: arena.list([film.stock]), leaks: arena.list(film.leaks), leak_count: film.leaks.count, damage: arena.list([film.damage].compactMap(\.self)),
-                gate: arena.list([film.gate].compactMap(\.self)), wear: film.wear.record(in: arena))
+                frame: frame, stock: arena.list(film.stock), leaks: arena.list(film.leaks), leak_count: film.leaks.count, damage: arena.list(film.damage), gate: arena.list(film.gate),
+                wear: film.wear.record(in: arena))
             return withExtendedLifetime(arena) { withUnsafePointer(to: wearing) { wearing in unsafe imaging_film_wear_plan(wearing, request, storage, bytes, refusal) } }
         }
     }

@@ -1,4 +1,3 @@
-#import <Metal/Metal.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
@@ -35,8 +34,7 @@ TEST_CASE("A filter weighs each clamped neighbor by the tap at its offset, up to
     };
     const auto weights = std::views::indices(taps) | std::views::transform(weight) | std::ranges::to<std::vector>();
     const auto level = [](std::int32_t x, std::int32_t y) static { return x + (2 * width * y); };
-    @autoreleasepool {
-        const test::metal::Operation_stage stage{std::uint32_t{width}, std::uint32_t{height}};
+    test::metal::with_stage(std::uint32_t{width}, std::uint32_t{height}, [&](const test::metal::Operation_stage& stage) {
         const auto picture = stage.plane([&](std::uint32_t x, std::uint32_t y) {
             const auto value = static_cast<float>(level(static_cast<std::int32_t>(x), static_cast<std::int32_t>(y)));
             return std::array{value, 2 * value, -value, 1.0F};
@@ -52,9 +50,9 @@ TEST_CASE("A filter weighs each clamped neighbor by the tap at its offset, up to
             .down = shading_texture_wrap_clamp
         };
         const auto actual = stage.picture(imaging_correlation_plan, correlation, imaging_correlation_role_answer, {{.role = imaging_correlation_role_picture, .object = picture}});
-        std::ranges::for_each(std::views::indices(std::int32_t{width * height}), [&](std::int32_t at) {
-            const auto x = at % width;
-            const auto y = at / width;
+        stage.each_pixel(actual, [&](std::uint32_t px, std::uint32_t py, const std::array<float, 4>& pixel) {
+            const auto x = static_cast<std::int32_t>(px);
+            const auto y = static_cast<std::int32_t>(py);
             CAPTURE(x, y);
             const auto summed = [&](auto seen) {
                 return 2.0 * std::ranges::fold_left(std::views::indices(static_cast<std::int32_t>(taps)), 0.0, [&](double sum, std::int32_t tap) {
@@ -65,9 +63,9 @@ TEST_CASE("A filter weighs each clamped neighbor by the tap at its offset, up to
             };
             const auto light = summed(level);
             const auto coverage = summed([](std::int32_t, std::int32_t) static { return 1; });
-            CHECK_THAT(actual[static_cast<std::size_t>(at)], Catch::Matchers::RangeEquals(std::array{light, 2 * light, -light, coverage}, test::Tolerance{.absolute = 1e-4, .relative = 1e-5}));
+            CHECK_THAT(pixel, Catch::Matchers::RangeEquals(std::array{light, 2 * light, -light, coverage}, test::Tolerance{.absolute = 1e-4, .relative = 1e-5}));
         });
-    }
+    });
 }
 
 }

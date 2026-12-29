@@ -43,8 +43,9 @@ struct Boolean_model {
     auto sizes() const -> Distribution { return Distribution({{}, law, location, deviation, least, 1.0F, 0U}); }
 
     auto moments() const -> float2 {
-        const auto uniform = [&] { return (1.0F + least) * float2(1.0F, 1.0F + least * least) * float2(1.0F / 3.0F, 0.25F) + float2(least * least / 3.0F, 0.0F); };
-        return law == shading_random_law_uniform ? uniform() : sizes().mean([](const float fraction) { return fraction * fraction * float2(1.0F, fraction); });
+        return law == shading_random_law_fixed || least == 1.0F ? float2(1.0F)
+               : law == shading_random_law_uniform              ? (1.0F + least) * float2(1.0F, 1.0F + least * least) * float2(1.0F / 3.0F, 0.25F) + float2(least * least / 3.0F, 0.0F)
+                                                                : sizes().mean([](const float fraction) { return fraction * fraction * float2(1.0F, fraction); });
     }
 
     MEANING("Side of a square as large as the mean element, over its size, and the variance of the number kept for each that is laid") auto element() const -> float2 {
@@ -55,7 +56,7 @@ struct Boolean_model {
     MEANING("The model with no more over a point than a search of so many visits finds all of") auto within(const uint visits, const Surface_location& at) const -> Boolean_model {
         constexpr float spare = 3.0F;
         const float3 pixel = at.span();
-        const float side = metal::sqrt(float(visits - 2U) / float(boolean_members)) - spare;
+        const float side = metal::fdim(metal::sqrt(float(metal::max(visits, 2U) - 2U) / float(boolean_members)), spare);
         const float crowding = cell_width * side / (1.0F + stray + metal::max(pixel.x, pixel.y) / size);
         return with<&Boolean_model::share>(*this, metal::min(share, float(boolean_members) * disc * moments().x * crowding * crowding));
     }
@@ -79,8 +80,8 @@ struct Boolean_level {
     auto bare(const float area = 1.0F) const -> float { return crossing > 0.0F ? metal::powr(metal::fdim(1.0F, laid(area) / crossing), crossing) : metal::exp(-laid(area)); }
 
     auto covered(const float part = 1.0F) const -> Dual<2> {
-        const float open = bare(part);
-        return {(1.0F - open) * (1.0F - seen), float2(0.0F), metal::float2x2(0.0F), (1.0F - open) * open * hidden()};
+        const float filled = crossing > 0.0F ? 1.0F - bare(part) : -expm1(-laid(part));
+        return {filled * (1.0F - seen), float2(0.0F), metal::float2x2(0.0F), filled * (1.0F - filled) * hidden()};
     }
 
     auto bowls(const float rise) const -> Dual<2> { return {0.5F * share * (1.0F - seen) * rise * radius, float2(0.0F), metal::float2x2(0.0F), 0.0F, 2.0F * share * hidden() * rise * rise * spread}; }
@@ -104,14 +105,16 @@ struct Mark_law {
     float angle = 0.0F;
     float angle_spread MEANING("Deviation of the direction. Past 1 every direction up to it is as likely") = 0.0F;
 
-    auto sized(const float draw) const -> float { return size * metal::exp(size_spread * metal::clamp(normal_quantile(draw), -widest, widest)); }
+    static auto deviate(const float draw) -> float { return metal::clamp(normal_quantile(draw), -widest, widest); }
 
-    auto turned(const float draw) const -> float { return angle + angle_spread * (angle_spread > 1.0F ? 2.0F * draw - 1.0F : metal::clamp(normal_quantile(draw), -widest, widest)); }
+    auto sized(const float draw) const -> float { return size * metal::exp(size_spread * deviate(draw)); }
+
+    auto turned(const float draw) const -> float { return angle + angle_spread * (angle_spread > 1.0F ? 2.0F * draw - 1.0F : deviate(draw)); }
 
     MEANING("Mean of a power of the sizes they are drawn at") auto mean(const float power) const -> float {
         const float shift = power * size_spread;
         const float between = metal::exp(0.5F * shift * shift) * (normal_survival(shift - widest) - normal_survival(shift + widest));
-        const float ends = normal_survival(widest) * (metal::exp(widest * shift) + metal::exp(-widest * shift));
+        const float ends = 2.0F * normal_survival(widest) * metal::cosh(widest * shift);
         return metal::powr(size, power) * (between + ends);
     }
 
@@ -135,8 +138,7 @@ struct Mark_bursts {
 
     auto operator()(const float2 site, const uint field) const -> float {
         constexpr float ramp = 0.25F;
-        const auto level = [&] { return normal_survival(-gradient_noise(site / size, field)); };
-        return clear > 0.0F ? metal::saturate((level() - clear) / (ramp * (1.0F - clear))) * strongest() : 1.0F;
+        return clear > 0.0F ? metal::saturate((normal_survival(-gradient_noise(site / size, field)) - clear) / (ramp * (1.0F - clear))) * strongest() : 1.0F;
     }
 };
 
@@ -177,9 +179,7 @@ struct Poisson_points {
 
     static auto mean_share(const float density, const float area, const float seen) -> float { return -expm1(-density * area) * (1.0F - seen); }
 
-    auto wanted(const float density) const -> float {
-        return unrolled<0, L>(density, [&](const int axis, const float held) { return held * side[axis]; });
-    }
+    auto wanted(const float density) const -> float { return axis_product<L>(side, density); }
 
     auto site(const Poisson_point<L> found) const -> metal::vec<float, L> { return (metal::vec<float, L>(found.cell) + standing(found.draw)) * side; }
 
@@ -210,7 +210,7 @@ private:
 
 template <int L>
 static inline auto disc_moments(const Boolean_element<L>& element) -> Disc_moments {
-    return disc_moments(float2(element.local[0].value, element.local[1].value), float2(element.local[0].slope.x, element.local[1].slope.x), float2(element.local[0].slope.y, element.local[1].slope.y));
+    return disc_moments(element.local[0], element.local[1]);
 }
 
 template <int L, uint Visits = boolean_visits, typename State, typename Paint, typename Merge>
@@ -226,12 +226,12 @@ template <int L, uint Visits = boolean_visits, typename State, typename Paint, t
     const Steps<Boolean_model::most_levels> levels(law.levels);
     const bool spaced = law.spacing > 0.0F;
     const Distribution sizes = law.sizes();
-    const auto [area, volume] = law.moments();
-    const float filled = L > 2 ? Boolean_model::sphere * volume : Boolean_model::disc * area;
+    const float2 moment = law.moments();
+    const float filled = L > 2 ? Boolean_model::sphere * moment.y : Boolean_model::disc * moment.x;
     const float2 finer = metal::log2(float2(law.ratio, law.falloff));
-    const float widest = 0.5F * volume / area;
+    const float widest = 0.5F * moment.y / moment.x;
     const float2 one = law.element();
-    const float whole = law.falloff == 1.0F ? float(levels.count) : (1.0F - metal::powr(law.falloff, float(levels.count))) / (1.0F - law.falloff);
+    const float whole = summed_octaves(law.falloff, float(levels.count));
     const float pixel = footprint_width(steps);
     const float widened = 1.0F + law.stray;
     const float spread = 0.5F * (metal::length_squared(steps[0]) + metal::length_squared(steps[1]));
@@ -256,28 +256,28 @@ template <int L, uint Visits = boolean_visits, typename State, typename Paint, t
     };
 
     const auto margin = 0.5F * (metal::abs(steps[0] * axes) + metal::abs(steps[1] * axes));
-    const auto opened = [&](const Opened above) __attribute__((always_inline)) {
+    const auto opened = [&](const Opened& above) __attribute__((always_inline)) {
         const uint level = levels.count - above.below;
         const uint below = above.below - 1U;
         const float2 shrunk = level > 0U ? metal::exp2(float(level) * finer) : float2(1.0F);
         const float size = law.size * shrunk.x;
         const float room = Boolean_model::cell_width * size;
-        const float share = (spaced ? filled * unrolled<0, L>(1.0F, [&](const int, const float held) { return held * room / law.spacing; }) : law.share / whole) * shrunk.y;
+        const float share = (spaced ? axis_product<L>(metal::vec<float, L>(room / law.spacing), filled) : law.share / whole) * shrunk.y;
         const float crowding = law.staggered ? share / filled : metal::max(share / (filled * float(boolean_members)), 1.0F);
         const float pitch = room * metal::powr(crowding, -1.0F / float(L));
         const Lattice_repeat repeat = Lattice_repeat::fitted(lengths, float2(pitch), float2(1.0F, law.staggered ? 2.0F : 1.0F));
         const auto side = lanes_of<L, float>([&](const int axis) { return axis < 2 ? repeat.pitch[axis] : pitch; });
         const float seen = frequency_clamp(pixel / (law.overlaid ? size * metal::rsqrt(metal::max(share, 1.0F)) : size));
-        const float count = law.staggered ? 1.0F : unrolled<0, L>(share / filled, [&](const int axis, const float held) { return held * side[axis] / room; });
+        const float count = law.staggered ? 1.0F : axis_product<L>(side / room, share / filled);
         const float radius = widest * size;
-        const float crossing = law.staggered ? metal::max(unrolled<0, L>(1.0F, [&](const int axis, const float held) { return held * (law.scatter + 2.0F * radius / side[axis]); }), 1.0F) : 0.0F;
+        const float crossing = law.staggered ? metal::max(axis_product<L>(law.scatter + 2.0F * radius / side), 1.0F) : 0.0F;
         const auto reach = seen > 0.0F ? 0.5F * size * widened + margin : metal::vec<float, L>(0.0F);
-        const auto lattice = Lattice<L>::at(point * axes / side, lanes_of<L, int>([&](const int axis) { return axis < 2 ? repeat.count[axis] : 0.0F; }));
+        const auto lattice = Lattice<L>::at(point * axes / side, lanes_of<L, int>([&](const int axis) { return axis < 2 ? repeat.count[axis] : 0; }));
         const auto points = Poisson_points<L>::around(lattice, side, reach, count * (1.0F - 0x1p-20F), boolean_members, branch(field, level), aside);
         const uint most = Cell_window<L>{metal::vec<int, L>(0), metal::vec<uint, L>(metal::ceil(2.0F * reach / side + aside)) + 1U}.count() * points.slots + 2U;
         const bool drawn = seen > 0.0F && most + 2U * below <= above.left;
         const float left = drawn ? 1.0F - seen : 1.0F;
-        const float variance = one.y / share * safe_div((1.0F - seen) * (1.0F + seen), left * left);
+        const float variance = safe_div(one.y, share) * safe_div((1.0F - seen) * (1.0F + seen), left * left);
         const Shot_noise number = shot_noise(point, steps, metal::float2x2(sides[0].xy, sides[1].xy), metal::vec<float, L>(size * one.x), variance, branch(field, level + Boolean_model::most_levels));
         const Boolean_level sieve{share * number.share, size, drawn ? seen : 0.0F, radius, spread, crossing, share * law.kept * number.variance};
         return Opened{sieve, points, metal::saturate(safe_div(count, float(points.slots))), drawn ? points.count() + 1U : 1U, below, above.left - (drawn ? most : 2U)};
@@ -288,7 +288,7 @@ template <int L, uint Visits = boolean_visits, typename State, typename Paint, t
                 const float odd = float(cell[L - 1] & 1);
                 return lanes_of<L, float>([&](const int axis) { return law.staggered ? 0.5F + law.scatter * (draw[axis] - 0.5F) + odd * aside[axis] : draw[axis]; });
             });
-            const float distance = metal::length_squared(metal::max(metal::abs(found.apart) - margin, 0.0F));
+            const float distance = metal::length_squared(metal::fdim(metal::abs(found.apart), margin));
             const float reach = 0.5F * open.sieve.size * widened;
             const auto reached = [&]() __attribute__((always_inline)) {
                 const float4 own = unit_draws(pcg(found.words));
@@ -297,7 +297,8 @@ template <int L, uint Visits = boolean_visits, typename State, typename Paint, t
                 const auto painted = [&]() __attribute__((always_inline)) {
                     const float inverse = 1.0F / radius;
                     const auto apart = axes * found.apart;
-                    const auto local = Dual_vector<L, 2>::made([&](const int axis) { return Dual<2>(apart[axis] * inverse, float2(steps[0][axis], steps[1][axis]) * inverse); });
+                    const auto local =
+                        Dual_vector<L, 2>::made([&](const int axis) __attribute__((always_inline)) { return Dual<2>(apart[axis] * inverse, float2(steps[0][axis], steps[1][axis]) * inverse); });
                     return Laid{laid.held, paint(laid.drawn, Boolean_element<L>{local, radius, float4(own.x / open.chance, own.yzw), found.words})};
                 };
                 return own.x < open.chance && distance < edge * edge ? painted() : laid;
@@ -306,11 +307,11 @@ template <int L, uint Visits = boolean_visits, typename State, typename Paint, t
         };
         return index + 1U < open.count ? placed() : Laid{merged(laid.held, laid.drawn, open.sieve), empty};
     };
-    return fold_sources(Steps<Visits>(), Opened{.below = spaced || law.share > 0.0F ? levels.count : 0U, .left = Visits}, Laid{empty, empty}, opened, visited).held;
+    return fold_sources(Steps<Visits>(), Opened{.below = (spaced || law.share > 0.0F) && law.size > 0.0F ? levels.count : 0U, .left = Visits}, Laid{empty, empty}, opened, visited).held;
 }
 
 template <int L, uint Visits = boolean_visits, typename State, typename Paint, typename Merge>
-[[gnu::always_inline]] static inline auto boolean_fold(const Boolean_model law, const Surface_location at, const uint field, const State empty, const Paint paint, const Merge merged) -> State {
+[[gnu::always_inline]] static inline auto boolean_fold(const Boolean_model law, const Surface_location& at, const uint field, const State empty, const Paint paint, const Merge merged) -> State {
     const auto kept = [](const float3 held) { return lanes_of<L, float>([&](const int axis) { return held[axis]; }); };
     const auto pair = [&](const float3 first, const float3 second) { return metal::matrix<float, 2, L>(kept(first), kept(second)); };
     return boolean_fold<L, Visits>(law, kept(at.point), pair(at.dx, at.dy), field, empty, paint, merged, pair(at.sides[0], at.sides[1]));

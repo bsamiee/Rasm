@@ -1,28 +1,27 @@
-import type { ProjectGraph } from '@nx/devkit';
 import metal from '@rasm/nx-metal';
 import { analyzeExecutor } from '@rasm/nx-metal/executors/analyze/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, Record } from 'effect';
+import { Formatter, Record, Struct } from 'effect';
 import { expect } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const TARGET = 'check--metal';
+const SHADER = '#include <metal_stdlib>\n';
 const PACKAGE = {
     'package.json': Formatter.formatJson({ name: 'workspace-root' }),
     '.config/metal.cfg': '-ffp-contract=off\n',
     'libs/cpp/graphics/shading/primitives.h': 'struct primitive { int x; };\n',
     'libs/cpp/graphics/vector/module.modulemap': 'module VectorLayout {\n    header "vector.h"\n    export *\n}\n',
     'libs/cpp/graphics/vector/vector.h': 'struct segment { int x; };\n',
-    'libs/cpp/graphics/vector/winding.metal': '#include <metal_stdlib>\n',
-    'tests/shader.metal': '#include <metal_stdlib>\n',
     'libs/swift/graphics/ShaderLayout/include/layout.h': 'struct layout { int x; };\n',
     'libs/swift/graphics/ShaderLayout/layout.c': '#include "layout.h"\n',
     'libs/swift/developer/MetalShaderPlugin/plugin.swift': 'import PackagePlugin\n@main struct MetalShaderPlugin: BuildToolPlugin { func createBuildCommands(context: PluginContext, target: Target) throws -> [Command] { [] } }\n',
     'libs/swift/graphics/Vector/Vector.swift': 'public let digest = shaderInterfaceDigest\n',
     'libs/swift/ui/Effects/Effects.swift': 'public let effects = 1\n',
-    'libs/swift/ui/Effects/Metal/demo.metal': '#include <metal_stdlib>\n',
     'libs/swift/ui/Effects/Metal/surface.h': 'struct surface { int x; };\n',
     'libs/swift/ui/Effects/Metal/README.md': '# Notes\n',
+    ...Struct.Record(['libs/cpp/graphics/vector/winding.metal', 'tests/shader.metal', 'libs/swift/ui/Effects/Metal/demo.metal'], SHADER),
     'Package.swift': `// swift-tools-version: 6.4
 import PackageDescription
 
@@ -41,22 +40,24 @@ let package = Package(
 `,
 };
 
-const test = Workspace.it.extend('graphed', ({ workspace }) => {
-    workspace.install(import.meta.resolve('@rasm/nx-metal/package.json'), import.meta.resolve('@rasm/nx/package.json')).write(PACKAGE);
-    return (): Promise<ProjectGraph> => workspace.graph(metal, { includes: ['libs/cpp'], headers: ['libs/cpp/graphics/shading/**/*.h'], checks: ['tests/**/*.metal', 'libs/swift/**/*.metal'] });
-});
+const prepare = (workspace: Workspace) => workspace.install(import.meta.resolve('@rasm/nx-metal/package.json'), import.meta.resolve('@rasm/nx/package.json')).write(PACKAGE);
+const swift = (workspace: Workspace) => workspace.graph(metal, { includes: ['libs/cpp'], headerRoots: ['libs/cpp/graphics/shading'], checks: ['tests/**/*.metal', 'libs/swift/**/*.metal'] });
+
+const it = Workspace.it
+    .extend('graph', { scope: 'file' }, ({ fileWorkspace }) => swift(prepare(fileWorkspace)))
+    .extend('hashes', { scope: 'file' }, async ({ fileWorkspace, graph }) => {
+        const hashed = (current = graph) => fileWorkspace.hashed({ graph: current, project: 'Effects', target: TARGET });
+        return { before: await hashed(), rehash: async () => hashed(await swift(fileWorkspace)) };
+    });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-test('infers a project for each Swift target that uses MetalShaderPlugin, and gives the shaders no target owns to the project owning .config', async ({ graphed }) => {
-    const { nodes } = await graphed();
-
-    expect(Record.map(nodes, ({ data }) => data.root)).toStrictEqual({ Effects: 'libs/swift/ui/Effects', Vector: 'libs/swift/graphics/Vector', 'workspace-root': '.' });
+it('infers a project for each Swift target that uses MetalShaderPlugin, and gives the shaders no target owns to the project owning .config', ({ graph }) => {
+    expect(Record.map(graph.nodes, ({ data }) => data.root)).toStrictEqual({ Effects: 'libs/swift/ui/Effects', Vector: 'libs/swift/graphics/Vector', 'workspace-root': '.' });
 });
 
-test('assigns linked shaders and their include paths to one analysis group, with loose shaders grouped at the workspace root', async ({ workspace, graphed }) => {
-    const graph = await graphed();
-    const targets = await Promise.all(['Effects', 'Vector', 'workspace-root'].map((project) => workspace.targetOptions(analyzeExecutor.options, { graph, project, target: 'check--metal' })));
+it('assigns linked shaders and their include paths to one analysis group, with loose shaders grouped at the workspace root', async ({ fileWorkspace, graph }) => {
+    const targets = await Promise.all(['Effects', 'Vector', 'workspace-root'].map((project) => fileWorkspace.targetOptions(analyzeExecutor.options, { graph, project, target: TARGET })));
 
     expect(targets.map(({ groups }) => groups.map(({ units, includes }) => ({ units, includes: includes?.toSorted() })))).toStrictEqual([
         [{ units: ['libs/swift/ui/Effects/Metal/demo.metal'], includes: ['libs/cpp', 'libs/cpp/graphics/shading', 'libs/cpp/graphics/vector', 'libs/swift/graphics/ShaderLayout/include', 'libs/swift/ui/Effects/Metal'] }],
@@ -65,8 +66,8 @@ test('assigns linked shaders and their include paths to one analysis group, with
     ]);
 });
 
-test('updates shader compiler options when a Swift package reads a new module declaration', async ({ workspace, graphed }) => {
-    workspace.write({
+it('updates shader compiler options when a Swift package reads a new module declaration', async ({ workspace }) => {
+    prepare(workspace).write({
         'Package.swift': `// swift-tools-version: 6.4
 import Foundation
 import PackageDescription
@@ -84,15 +85,15 @@ let package = Package(name: "MetalSuite", targets: [
     });
     const options = async (name: string) => {
         workspace.write({ 'libs/swift/graphics/ShaderLayout/include/module.modulemap': `module ${name} { header "layout.h" export * }\n` });
-        const { groups } = await workspace.targetOptions(analyzeExecutor.options, { graph: await graphed(), project: 'Effects', target: 'check--metal' });
-        return groups.flatMap((group) => group.options);
+        const { groups } = await workspace.targetOptions(analyzeExecutor.options, { graph: await swift(workspace), project: 'Effects', target: TARGET });
+        return groups.flatMap(Struct.get('options'));
     };
 
     await expect(options('Point')).resolves.toStrictEqual(['-DPoint']);
     await expect(options('Vector')).resolves.toStrictEqual(['-DVector']);
 });
 
-test.for([
+it.for<{ readonly file: keyof typeof PACKAGE; readonly rehashed: boolean }>([
     { file: 'libs/swift/ui/Effects/Metal/demo.metal', rehashed: true },
     { file: 'libs/swift/ui/Effects/Metal/surface.h', rehashed: true },
     { file: 'libs/swift/graphics/ShaderLayout/include/layout.h', rehashed: true },
@@ -100,22 +101,17 @@ test.for([
     { file: 'libs/cpp/graphics/shading/primitives.h', rehashed: true },
     { file: '.config/metal.cfg', rehashed: true },
     { file: 'libs/swift/ui/Effects/Metal/README.md', rehashed: false },
-])('check of a target rehashes when $file changes: $rehashed', async ({ file, rehashed }, { workspace, graphed }) => {
-    const hashed = async () => workspace.hashed({ graph: await graphed(), project: 'Effects', target: 'check--metal' });
-    const before = await hashed();
+])('check of a target rehashes when $file changes: $rehashed', { concurrent: false }, async ({ file, rehashed }, { fileWorkspace, hashes }) => {
+    const after = await fileWorkspace.withEdit(file, '// edited\n', hashes.rehash);
 
-    workspace.write({ [file]: '// edited\n' });
-
-    const after = await hashed();
-
-    expect(after !== before).toBe(rehashed);
+    expect(after !== hashes.before).toBe(rehashed);
 });
 
-test('selects native shaders for the configured Ninja database and rehashes when their CMake inputs change', async ({ workspace }) => {
-    workspace.install(import.meta.resolve('@rasm/nx-metal/package.json'), import.meta.resolve('@rasm/nx/package.json')).write({ ...PACKAGE, 'libs/cpp/materials/CMakeLists.txt': 'target_metallib(mat SOURCES sub/a.metal OPTIONS ${extra_flags})\n', 'libs/cpp/materials/sub/a.metal': '#include <metal_stdlib>\n' });
+it('selects native shaders for the configured Ninja database and rehashes when their CMake inputs change', async ({ workspace }) => {
+    prepare(workspace).write({ 'libs/cpp/materials/CMakeLists.txt': 'target_metallib(mat SOURCES sub/a.metal OPTIONS ${extra_flags})\n', 'libs/cpp/materials/sub/a.metal': SHADER });
     const run = () => workspace.graph(metal, { includes: ['libs/cpp'], checks: ['**/*.metal'], cmakePreset: 'xcode' });
     const graph = await run();
-    const task = { project: 'workspace-root', target: 'check--metal' };
+    const task = { project: 'workspace-root', target: TARGET };
     const { groups, cmake } = await workspace.targetOptions(analyzeExecutor.options, { graph, ...task });
     const before = await workspace.hashed({ graph, ...task });
 

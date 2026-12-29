@@ -20,6 +20,8 @@ struct Image_level {
     std::uint32_t width{};
     std::uint32_t height{};
     std::uint32_t depth{1U};
+
+    constexpr auto bytes() const -> std::size_t { return slice * depth; }
 };
 
 struct Image {

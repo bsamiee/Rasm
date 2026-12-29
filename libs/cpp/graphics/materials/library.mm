@@ -50,12 +50,8 @@ using graphics::scheduling::Schedule;
 
 namespace graphics::materials {
 
-namespace {
-
 auto parts_in(const Library& library, const Node& node) -> std::vector<Part> {
     return library.catalog->record(node.stage).transform([&](const Definition& stage) { return parts_of(stage, node.made, {}, node.place); }).value_or(std::vector<Part>{});
-}
-
 }
 
 // --- [LIBRARIES]
@@ -89,25 +85,22 @@ auto library_of(const material_program& program) -> const Library& { return *pro
 
 auto compile_program(const Library& library, Built made, id<NSObject> _Nullable backing) -> std::expected<std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>, Failure> {
     const auto measured = [](std::shared_ptr<const Program> program) static {
-        const auto& graph = program->surfaces.graph;
-        const auto fields = field_nodes(data::outcomes::borrowed(graph.fields, graph.field_count));
+        const auto fields = field_nodes(program->surfaces.fields);
         const auto uneven = [&](const field_control& control) { return control.offset != offsetof(material_weathering, burnish) && varies(fields, control); };
         const auto even = [&](const Node& node) -> std::expected<void, Failure> {
             return node.stage == glz::name_v<material_weathering> && std::ranges::any_of(node.made.controls, uneven)
                        ? failure(Cause::unsupported, node.place + " follows a field that varies over the surface, and one storm meets all of it. Only burnish can. Shelter a part of it by its rain")
                        : std::expected<void, Failure>{};
         };
-        return each(program->surfaces.nodes, even).transform([&] {
+        return each(program->surfaces.nodes, even).and_then([&] { return program->prepare(); }).transform([&] {
             return std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>{new material_program{std::move(program)}};
         });
-    };
-    const auto compiled = [&](std::vector<float> spans) {
-        return prepare(library, made.nodes, spans).and_then([&] { return measured(std::make_shared<const Program>(library, std::move(made), std::move(spans), backing)); });
     };
     return each(std::views::concat(made.nodes, made.fields), std::bind_front(shows, std::cref(library)))
         .and_then([&] { return each(made.nodes, std::bind_front(states, std::cref(library))); })
         .and_then([&] { return spans_of(library, made.nodes); })
-        .and_then(compiled);
+        .transform([&](std::vector<float> spans) { return std::make_shared<const Program>(library, std::move(made), std::move(spans), backing); })
+        .and_then(measured);
 }
 
 auto asked(const Library& library, std::span<const Question> questions, std::size_t size) -> std::expected<id<MTLBuffer> _Nullable, Failure> {
@@ -159,18 +152,12 @@ auto spans_of(const Library& library, std::span<const Node> nodes) -> std::expec
     });
 }
 
-auto remembers(const Library& library, std::span<const Node> nodes, std::span<const float> spans) -> bool {
-    return std::ranges::any_of(nodes, [&](const Node& node) { return library.loss_of(node.stage) != material_loss_none; }) || std::ranges::any_of(spans, [](float span) static { return span > 0.0F; });
-}
-
-auto prepare(const Library& library, std::span<const Node> nodes, std::span<const float> spans) -> std::expected<void, Failure> {
-    const auto loses = [&](const Node& node) { return library.loss_of(node.stage) != material_loss_none; };
-    const bool losing = remembers(library, nodes, spans);
-    const auto varied = [](const Node& node) static { return !node.made.controls.empty(); };
-    const auto kernel = [&](std::string name, const Node& node) { return stage_kernel(std::move(name), varied(node), losing, stage_parts(library, node)); };
-    auto made = nodes | std::views::transform([&](const Node& node) { return kernel(node.stage, node); }) | std::ranges::to<std::vector>();
-    made.append_range(nodes | std::views::filter(loses) | std::views::transform([&](const Node& node) { return kernel(lost_kernel(node.stage, library.loss_of(node.stage)), node); }));
-    return library.queue->prepare(made);
+auto Program::prepare() const -> std::expected<void, Failure> {
+    const auto stages = std::views::indices(parts.size());
+    const auto loses = [this](std::size_t index) { return parts[index].loss != material_loss_none; };
+    const auto kernels = [this](bool loss) { return std::views::transform([this, loss](std::size_t index) { return kernel(index, !surfaces.nodes[index].made.controls.empty(), loss); }); };
+    const auto made = std::views::concat(stages | kernels(false), stages | std::views::filter(loses) | kernels(true)) | std::ranges::to<std::vector>();
+    return library->queue->prepare(made);
 }
 
 auto stage_parts(const Library& library, const Node& node) -> Stage_parts {
@@ -203,7 +190,7 @@ auto stage_parts(const Library& library, const Node& node) -> Stage_parts {
         };
         return found != stage.parts.end() ? std::optional{mode()} : std::nullopt;
     });
-    return {.absent = absent, .join = join};
+    return {.loss = library.loss_of(node.stage), .absent = absent, .join = join};
 }
 
 // --- [TEXTURES]

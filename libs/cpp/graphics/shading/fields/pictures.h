@@ -140,42 +140,31 @@ struct Texture_picture {
     auto read(const uint2 at, const uint level = 0U) const -> float4 { return texture.read(at, level); }
 };
 
-struct Texture_layers {
-    metal::texture2d_array<float> texture;
-
-    auto count() const -> uint { return metal::is_null_texture(texture) ? 0U : texture.get_array_size(); }
-
-    auto get_width(const uint level = 0U) const -> uint { return metal::is_null_texture(texture) ? 0U : texture.get_width(level); }
-
-    auto get_height(const uint level = 0U) const -> uint { return metal::is_null_texture(texture) ? 0U : texture.get_height(level); }
-
-    auto get_num_mip_levels() const -> uint { return metal::is_null_texture(texture) ? 0U : texture.get_num_mip_levels(); }
-};
-
 template <typename Single>
 struct Bound_picture {
     Single single;
-    Texture_layers layers;
+    metal::texture2d_array<float> layers;
     uint layer;
     bool layered;
 
-    auto get_width(const uint level = 0U) const -> uint { return layered ? layers.get_width(level) : single.get_width(level); }
+    template <typename Measure>
+    auto measured(const Measure measure) const -> uint {
+        return layered ? metal::is_null_texture(layers) ? 0U : measure(layers) : measure(single);
+    }
 
-    auto get_height(const uint level = 0U) const -> uint { return layered ? layers.get_height(level) : single.get_height(level); }
+    auto get_width(const uint level = 0U) const -> uint {
+        return measured([&](const auto& source) { return source.get_width(level); });
+    }
 
-    auto get_num_mip_levels() const -> uint { return layered ? layers.get_num_mip_levels() : single.get_num_mip_levels(); }
+    auto get_height(const uint level = 0U) const -> uint {
+        return measured([&](const auto& source) { return source.get_height(level); });
+    }
 
-    auto read(const uint2 at, const uint level = 0U) const -> float4 { return layered ? layers.texture.read(at, layer, level) : single.read(at, level); }
-};
+    auto get_num_mip_levels() const -> uint {
+        return measured([](const auto& source) { return source.get_num_mip_levels(); });
+    }
 
-struct Texture_volume {
-    metal::texture3d<float> texture;
-
-    auto extent() const -> float3 { return metal::is_null_texture(texture) ? float3(0.0F) : float3(texture.get_width(), texture.get_height(), texture.get_depth()); }
-
-    auto levels() const -> uint { return texture.get_num_mip_levels(); }
-
-    auto read(const int3 at, const uint level) const -> float4 { return texture.read(uint3(at), level); }
+    auto read(const uint2 at, const uint level = 0U) const -> float4 { return layered ? layers.read(at, layer, level) : single.read(at, level); }
 };
 
 template <typename Texture>
@@ -187,7 +176,7 @@ struct Filtered_picture {
     MEANING("Mean of the picture over a pixel, laid by shares of its width and height, with its slope and what the pixel hides") auto operator()(const float2 at, const metal::float2x2 steps) const
         -> Field_sample {
         const float2 size = float2(texture_extent(texture));
-        const float widest = footprint_axes(metal::float2x2(steps[0] * size, steps[1] * size)).x;
+        const float widest = footprint_width(metal::float2x2(steps[0] * size, steps[1] * size));
         const float wanted = sampling == field_sampling_nearest ? 0.0F : metal::log2(metal::max(widest, 1.0F));
         const float level = metal::min(wanted, float(texture.get_num_mip_levels() - 1U));
         const uint lower = uint(level);
@@ -291,7 +280,7 @@ template <typename Host>
     const float2 size = float2(texture_extent(source));
     const Picture_place seen = laid(at, host, size);
     const auto read = [&] {
-        const float widest = footprint_axes(metal::float2x2(seen.steps[0] * size, seen.steps[1] * size)).x;
+        const float widest = footprint_width(metal::float2x2(seen.steps[0] * size, seen.steps[1] * size));
         const uint wanted = uint(metal::log2(metal::max(widest, 1.0F)) + 0.5F);
         const Texture_level nearest{source, metal::min(wanted, source.get_num_mip_levels() - 1U)};
         const float2 whole = float2(texture_extent(nearest));
@@ -321,41 +310,41 @@ template <typename Read>
 template <typename Read>
 [[gnu::always_inline]] inline auto field_picture::deep(const Field_site at, const Read read) const -> Field_sample {
     const auto source = read.volume(picture.slot);
-    const float3 size = source.extent();
+    const float3 size = metal::is_null_texture(source) ? float3(0.0F) : float3(source.get_width(), source.get_height(), source.get_depth());
     const float3 box(extent);
     const Field_site within = place(read.placed(at, place.basis));
-    const metal::float2x3 steps(within.dx / box, within.dy / box);
     const auto sampled = [&] {
+        const metal::float2x3 steps(within.dx / box, within.dy / box);
         const metal::array<shading_texture_wrap, 3> past{{sides[0], sides[1], sides[2]}};
         const float widest = metal::max(metal::length_squared(steps[0] * size), metal::length_squared(steps[1] * size));
-        const uint level = uint(metal::clamp(0.5F * metal::log2(metal::max(widest, 1.0F)) + 0.5F, 0.0F, float(metal::max(source.levels(), 1U) - 1U)));
+        const uint level = uint(metal::clamp(0.5F * metal::log2(metal::max(widest, 1.0F)) + 0.5F, 0.0F, float(metal::subsat(source.get_num_mip_levels(), 1U))));
+        const float3 dimensions = metal::max(metal::floor(size / float(1U << level)), 1.0F);
+        const float3 location = within.point / box * dimensions;
         const auto stood = [&](const float3 middle) __attribute__((always_inline)) {
-            const float3 dimensions = metal::max(metal::floor(size / float(1U << level)), 1.0F);
-            const float3 grid = within.point / box * dimensions - middle;
+            const float3 grid = location - middle;
             const float3 base = metal::floor(grid);
             const float3 share = grid - base;
             const auto reached = [&](const uint axis) { return wrapped_index(past[axis], int(base[axis]) + int2(0, 1), int(dimensions[axis])); };
-            const metal::array<int2, 3> cells{{reached(0U), reached(1U), reached(2U)}};
+            const auto cells = collected<3U>(reached);
             return unrolled<0, 8>(metal::float4x4(0.0F), [&](const int corner, const metal::float4x4 held) {
                 const int3 far(corner & 1, (corner >> 1) & 1, corner >> 2);
                 const int3 cell(cells[0U][far.x], cells[1U][far.y], cells[2U][far.z]);
                 const float3 blend = metal::select(1.0F - share, share, far == 1);
                 const float3 side = dimensions * metal::select(float3(-1.0F), float3(1.0F), far == 1);
-                const float4 stored = metal::all(cell >= 0) ? source.read(cell, level) : float4(0.0F);
+                const float4 stored = metal::all(cell >= 0) ? source.read(uint3(cell), level) : float4(0.0F);
                 const float4 weights(side.x * blend.y * blend.z, blend.x * side.y * blend.z, blend.x * blend.y * side.z, blend.x * blend.y * blend.z);
-                return held + metal::float4x4(stored * weights.x, stored * weights.y, stored * weights.z, stored * weights.w);
+                return held + Dual<4>::outer(stored, weights);
             });
         };
         const auto faced = [&] {
             return unrolled<0, 3>(stood(float3(0.5F)), [&](const int axis, const metal::float4x4 held) {
                 const auto found = stood(metal::select(float3(0.5F), float3(0.0F), int3(0, 1, 2) == axis));
                 const bool4 own = int4(0, 1, 2, 3) == axis;
-                return metal::float4x4(metal::select(held[0], found[0], own), metal::select(held[1], found[1], own), metal::select(held[2], found[2], own), metal::select(held[3], found[3], own));
+                return Dual<4>::columns([&](const int column) { return metal::select(held[column], found[column], own); });
             });
         };
         const auto stored = staggered != 0U ? faced() : stood(float3(0.5F));
-        const auto along = [&](const float3 step) { return stored[0] * step.x + stored[1] * step.y + stored[2] * step.z; };
-        return Field_sample(stored[3], metal::float2x4(along(steps[0]), along(steps[1])));
+        return Field_sample(stored[3], metal::float3x4(stored[0], stored[1], stored[2]) * steps);
     };
     return metal::all(size > 0.0F) && metal::all(box > 0.0F) ? sampled() : Field_sample();
 }

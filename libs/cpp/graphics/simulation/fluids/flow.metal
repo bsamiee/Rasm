@@ -6,6 +6,7 @@
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/textures.h"
 #include "graphics/simulation/domain.h"
 #include "matter.h"
 
@@ -38,7 +39,7 @@ template <typename Read>
 
 inline auto confined(const Moment& moment, const float strength, const metal::texture3d<float> vorticity, const float3 place) -> float3 {
     const Grid grid = moment.flow.grid;
-    const auto spun = [&](const float3 at) { return vorticity.sample(grid_linear, grid.coordinate(at)); };
+    const auto spun = [&](const float3 at) { return vorticity.sample(tile_linear, grid.coordinate(at)); };
     const auto gathered = [&] {
         const float3 rise = volume_slope(grid.spacing, [&](const int3 step) { return spun(place + float3(step)).w; });
         return strength * grid.narrowest() * metal::cross(safe_normalize(rise), spun(place).xyz);
@@ -83,8 +84,6 @@ MEANING("Velocity a source gives at a point: held back along its rim, and carryi
 
 // --- [PLAYBACK]
 
-constexpr constant simulation_air_column still_air{};
-
 [[kernel]] void simulation_fluid_between(metal::texture3d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::write> picture [[texture(1)]],
     const metal::texture3d<float> before [[texture(2)]],
@@ -100,11 +99,11 @@ constexpr constant simulation_air_column still_air{};
     const float3 center = float3(index) + 0.5F;
     const bool staggered = blend.role == simulation_fluid_role_velocity;
     const auto carried = [&](const metal::texture3d<float> state, const metal::texture3d<float> velocity, const metal::texture3d<float> faces, const float interval) {
-        const Flow flow{coarse, velocity, faces, &still_air};
+        const Flow flow{coarse, velocity, faces, &simulation_air_still};
         const auto sampled = [&](const float3 shift) {
             const float3 ratio = float3(coarse.cells) / float3(fine.cells);
             const float3 place = flow.departed((center - shift) * ratio, interval) / ratio + shift;
-            return state.sample(grid_linear, fine.coordinate(place)) * fine.fallen(place);
+            return state.sample(tile_linear, fine.coordinate(place)) * fine.fallen(place);
         };
         const auto face = [&](const uint axis) { return sampled(0.5F * float3(axis_unit(axis)))[axis]; };
         return staggered ? float4(along_axes(face), 0.0F) : sampled(float3(0.0F));
@@ -259,11 +258,11 @@ static inline auto capillary(const Grid grid, const metal::texture3d<float, meta
             return (mean.w * (share - other) / flow.grid.spacing[axis] + mean[axis]) * heaviness.yielding(weight) / step.air.density;
         };
         const float lifted = heaviness.lift(fluid, weight)[axis] + (taut ? tension() : 0.0F);
-        const float driven = metal::fma(step.interval, acceleration.sample(grid_linear, across)[axis] + lifted, settled);
-        const float resistance = metal::is_null_texture(walls) ? 0.0F : walls.sample(grid_linear, across).w;
+        const float driven = metal::fma(step.interval, acceleration.sample(tile_linear, across)[axis] + lifted, settled);
+        const float resistance = metal::is_null_texture(walls) ? 0.0F : walls.sample(tile_linear, across).w;
         const auto screened = [&] {
             const float wall = walls.read(index)[axis];
-            const float speed = metal::length(flow(place) - walls.sample(grid_linear, across).xyz);
+            const float speed = metal::length(flow(place) - walls.sample(tile_linear, across).xyz);
             return wall + (driven - wall) / metal::fma(step.interval * resistance, speed, 1.0F);
         };
         const float strain = mixture.shear > 0.0F || mixture.second_shear > 0.0F ? flow.strain(place) : 0.0F;

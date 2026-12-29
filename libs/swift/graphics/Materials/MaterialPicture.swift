@@ -55,8 +55,7 @@ extension ImagingQueue {
         let isSingle = !isColor && layout.isGray && layout.isOpaque
         let format: MTLPixelFormat = isEncoded ? .rgba8Unorm : isColor ? .rgba16Float : layout.metalFormat
         let space: PixelColorSpace? = isEncoded ? .sRGB : isColor ? .extendedLinearSRGB : nil
-        let filters = device.supports32BitFloatFiltering || ![.r32Float, .rgba32Float].contains(format)
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: bounds.width, height: bounds.height, mipmapped: isMipmapped && filters)
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: bounds.width, height: bounds.height, mipmapped: isMipmapped && format.canFilter(on: device))
         (descriptor.usage, descriptor.storageMode) = ([.shaderRead, .shaderWrite, .renderTarget], .private)
         try admit(descriptor, holding: name)
         let texture = try device.texture(descriptor)

@@ -3,13 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <optional>
 #include <ranges>
-#include <span>
-#include <utility>
 #include <vector>
 
 #include "data/parameters/vectors.h"
@@ -18,43 +15,28 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 
-using graphics::imaging::Nearest_sites;
-using graphics::imaging::texels_above;
-using graphics::scheduling::buffer;
-using graphics::scheduling::each_row;
-using graphics::scheduling::every;
-using graphics::scheduling::greatest_finite;
-using graphics::scheduling::least_normal;
-using graphics::scheduling::Plan;
-using graphics::scheduling::plane;
-using graphics::scheduling::Record;
-using graphics::scheduling::Resource;
-using graphics::scheduling::stated;
-using graphics::scheduling::storage;
-using graphics::scheduling::texture;
-using graphics::scheduling::within;
-using graphics::scheduling::within_limits;
+namespace graphics::imaging {
 
 namespace {
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Tile_side {
-    Resource sites;
-    std::array<Resource, imaging_relief_planes> planes;
-};
+using scheduling::buffer;
+using scheduling::each_row;
+using scheduling::every;
+using scheduling::greatest_finite;
+using scheduling::least_normal;
+using scheduling::Plan;
+using scheduling::plane;
+using scheduling::Record;
+using scheduling::Resource;
+using scheduling::within;
+using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [REFUSALS]
 
-auto laid_out(const imaging_padding& asked, const scheduling_request& request) -> scheduling_resource {
-    return plane(scheduling_format_any, asked.width > 0U ? asked.width : request.width, asked.height > 0U ? asked.height : request.height);
-}
-
-auto accepted(const imaging_padding& asked, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
+auto accepted(const imaging_padding& asked, const scheduling_request& request, const scheduling_resource& whole) -> std::expected<void, scheduling_refusal> {
     constexpr double longest = imaging_relief_side - 1U;
-    const auto whole = laid_out(asked, request);
     const auto scaled = [](const imaging_carried_lane& lane, std::uint32_t row) static {
         return within("lanes.scale", lane.turn < imaging_turn_vector_down ? 1.0 : std::abs(double{lane.scale}), least_normal, greatest_finite, row);
     };
@@ -69,61 +51,55 @@ auto accepted(const imaging_padding& asked, const scheduling_request& request) -
 
 // --- [PASSES]
 
-auto padded(const imaging_padding& asked, const scheduling_request& request) -> Plan {
-    Plan plan{request, imaging_padding_role_padded};
-    const auto whole = laid_out(asked, request);
-    const auto [nearest, continued] = [&] {
-        switch (asked.numbers) {
-        case imaging_padding_numbers_real:
-            return std::array{"chart_padding", "imaging_chart_continuation"};
-        case imaging_padding_numbers_signed:
-            return std::array{"chart_padding_integer", "imaging_chart_continuation_integer"};
-        case imaging_padding_numbers_unsigned:
-            return std::array{"chart_padding_counts", "imaging_chart_continuation_counts"};
-        }
-        __builtin_verbose_trap("imaging", "Unknown padding component type");
-    }();
-    const auto each_plane = [](auto held) static {
-        return [&]<std::uint32_t... Plane>(std::integer_sequence<std::uint32_t, Plane...>) { return std::array{held(Plane)...}; }(std::make_integer_sequence<std::uint32_t, imaging_relief_planes>{});
-    };
-    const auto wanted = [&](std::uint32_t index) { return plan.wants(imaging_padding_role_padded + index); };
-    const auto covered = texels_above(asked.channel, asked.threshold);
-    const auto side = [&](Resource mask, imaging_padding_role first) {
-        const auto held = [&](std::uint32_t index) { return wanted(index) || index == 0U ? plan.required(first + index, whole) : Resource::none; };
-        return Tile_side{.sites = Nearest_sites::of(plan, covered, mask, whole.extent[0], whole.extent[1]).storage, .planes = each_plane(held)};
-    };
-    const auto mask = plan.required(imaging_padding_role_mask, whole);
-    const auto here = side(mask, imaging_padding_role_planes);
-    const auto outputs = each_plane([&](std::uint32_t index) { return wanted(index) ? plan.result(imaging_padding_role_padded + index, plan.picture(scheduling_format_any)) : Resource::none; });
-
-    const auto pass = [&](const char* function, std::array<std::uint32_t, 3> grid, scheduling_access access, const Tile_side& there, const imaging_padding& settings, Resource rows) {
-        const auto bound = [](std::uint32_t first, std::span<const Resource> planes, scheduling_access use) static {
-            return std::views::zip_transform([=](std::uint32_t slot, Resource held) { return texture(slot, held, use); }, std::views::iota(first), planes);
+auto planned(const imaging_padding& asked, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    const auto whole = plane(scheduling_format_any, asked.width > 0U ? asked.width : request.width, asked.height > 0U ? asked.height : request.height);
+    return accepted(asked, request, whole).transform([&] {
+        Plan plan{request, imaging_padding_role_padded};
+        const auto passes = [](imaging_padding_numbers numbers) static {
+            switch (numbers) {
+            case imaging_padding_numbers_real:
+                return std::array{"chart_padding", "imaging_chart_continuation"};
+            case imaging_padding_numbers_signed:
+                return std::array{"chart_padding_integer", "imaging_chart_continuation_integer"};
+            case imaging_padding_numbers_unsigned:
+                return std::array{"chart_padding_counts", "imaging_chart_continuation_counts"};
+            }
+            __builtin_verbose_trap("imaging", "Chart planes contain real, signed or unsigned numbers");
         };
-        const auto far = std::span{there.planes}.first(rows == Resource::none ? 0UZ : there.planes.size());
-        const std::array fixed{texture(2U * imaging_relief_planes, mask), storage(0U, here.sites), storage(2U, rows), storage(3U, there.sites)};
-        const auto arguments = std::views::concat(
-            fixed, bound(0U, outputs, access), bound(imaging_relief_planes, here.planes, scheduling_access_read), bound(2U * imaging_relief_planes + 1U, far, scheduling_access_read));
-        plan.add({.function = function, .grid = {grid[0], grid[1], grid[2]}, .cut = scheduling_axis_flags_all}, arguments | std::ranges::to<std::vector>(), {.records = {Record{settings}}});
-    };
-    pass(nearest, {request.width, request.height, 1U}, scheduling_access_written, {}, asked, Resource::none);
-    const auto links = asked.continuations > 0U ? std::optional{buffer(asked.continuations * sizeof(imaging_continuation))} : std::nullopt;
-    std::ranges::for_each(links, [&](const scheduling_resource& content) {
-        const bool leaves = plan.holds(imaging_padding_role_far_mask);
-        const auto there = leaves ? side(plan.required(imaging_padding_role_far_mask, whole), imaging_padding_role_far_planes) : here;
-        auto carried = asked;
-        carried.beyond = leaves ? asked.beyond : packed_float2{static_cast<float>(asked.corner.x), static_cast<float>(asked.corner.y)};
-        const auto rows = plan.required(imaging_padding_role_continuations, content);
-        pass(continued, {asked.continuations, 1U, 1U}, scheduling_access_updated, there, carried, rows);
+        const auto [nearest, continued] = passes(asked.numbers);
+        const auto planes = [&](auto select) {
+            const auto held = [&](std::uint32_t index) { return plan.wants(imaging_padding_role_padded + index) ? select(index) : Resource::none; };
+            return std::views::indices(std::uint32_t{imaging_relief_planes}) | std::views::transform(held) | std::ranges::to<std::vector>();
+        };
+        const auto sources = [&](imaging_padding_role first) { return planes([&](std::uint32_t index) { return plan.required(first + index, whole); }); };
+        const auto sites = [&](Resource mask) { return Nearest_sites::of(plan, texels_above(asked.channel, asked.threshold), mask, whole.extent[0], whole.extent[1]).storage; };
+        const auto mask = plan.required(imaging_padding_role_mask, whole);
+        const auto here = sites(mask);
+        const auto inputs = sources(imaging_padding_role_planes);
+        const auto outputs = planes([&](std::uint32_t index) { return plan.result(imaging_padding_role_padded + index, plan.picture(scheduling_format_any)); });
+        auto settings = asked;
+        settings.width = whole.extent[0];
+        settings.height = whole.extent[1];
+        plan.update({.function = nearest, .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
+            outputs,
+            {.resources = std::views::concat(inputs, std::array{here}) | std::ranges::to<std::vector>(), .records = {Record{settings}}},
+            scheduling_access_written);
+        const auto rows = asked.continuations > 0U ? std::optional{plan.required(imaging_padding_role_continuations, buffer(asked.continuations * sizeof(imaging_continuation)))} : std::nullopt;
+        std::ranges::for_each(rows, [&](Resource links) {
+            const bool leaves = plan.holds(imaging_padding_role_far_mask);
+            const auto there = leaves ? sites(plan.required(imaging_padding_role_far_mask, whole)) : here;
+            const auto far = leaves ? sources(imaging_padding_role_far_planes) : inputs;
+            settings.beyond = leaves ? asked.beyond : packed_float2{static_cast<float>(asked.corner.x), static_cast<float>(asked.corner.y)};
+            plan.update({.function = continued, .grid = {asked.continuations, 1U, 1U}, .cut = scheduling_axis_flags_all},
+                outputs,
+                {.resources = std::views::concat(inputs, std::array{mask}, far, std::array{here, links, there}) | std::ranges::to<std::vector>(), .records = {Record{settings}}});
+        });
+        return plan;
     });
-    return plan;
 }
 
 }
 
-// --- [INTERFACE]
+SCHEDULING_PLAN(imaging_padding, imaging_padding, padding)
 
-extern "C" auto imaging_padding_plan(const imaging_padding* padding, const scheduling_request* request, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
-    -> std::size_t {
-    return stated([&] { return accepted(*padding, *request).transform([&] { return padded(*padding, *request); }); }, storage, size, refusal);
 }

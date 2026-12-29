@@ -12,7 +12,7 @@ internal sealed unsafe class MaterialSession : IDisposable {
     internal delegate (scheduling_status Status, nint Made) CreateCall(
         material_program* program, material_instance* instance, material_domain* domain, material_environment* environment, void** error);
 
-    internal delegate scheduling_status DesignCall(nint address, material_program* program, material_instance* instance, void** error);
+    internal delegate scheduling_status DesignCall(nint address, material_program* program, material_instance* instance, material_environment* surroundings, void** error);
 
     internal delegate scheduling_status SessionCall(nint address, void** error);
 
@@ -21,44 +21,49 @@ internal sealed unsafe class MaterialSession : IDisposable {
     internal delegate (scheduling_status Status, T Value) SecondCall<T>(
         nint address, material_program* second, material_instance* instance, uint* cancelled, double* share, void** error);
 
-    private delegate T InstanceCall<T>(material_program* program, material_instance* instance);
+    private delegate T InstanceCall<T>(material_program* program, material_instance* instance, PinnedMemory pins);
 
     private readonly AsyncSemaphore _turn = new(1);
     private readonly CancellationTokenSource _dropping = new();
     private readonly CancellationToken _dropped;
     private readonly NativeResource _native;
+    private readonly DesignCall _edit;
     private readonly Ref<Seq<SurfaceTexture>> _given;
     private long _asked;
 
+    private Seq<SurfaceTexture> Atlas { get; }
     internal MaterialProgram Program { get; private set; }
     internal MaterialInstance Instance { get; private set; }
     internal MaterialLibrary Library => Program.Library;
 
-    private MaterialSession(nint address, Action<nint> destroy, MaterialProgram program, MaterialDomain domain) {
-        Ref<Seq<SurfaceTexture>> given = Ref(Kept(domain.Textures));
-        (_dropped, _given, Program, Instance) = (_dropping.Token, given, program, domain.Instance);
+    internal Seq<SurfaceTexture> Textures => Atlas + atomic(() => _given.Value) + Program.Pictures.Textures;
+
+    private MaterialSession(nint address, DesignCall edit, Action<nint> destroy, MaterialProgram program, MaterialDomain domain) {
+        Seq<SurfaceTexture> atlas = domain is MaterialDomain.Object body ? Kept(body.Atlas.Textures) : [];
+        Ref<Seq<SurfaceTexture>> given = Ref(Kept(domain.Surroundings.Textures));
+        (_dropped, _edit, Atlas, _given, Program, Instance) = (_dropping.Token, edit, atlas, given, program, domain.Instance);
         _native = new NativeResource(address, made => {
             destroy(made);
-            ignore(atomic(() => (Held: given.Value, Next: given.Swap(static _ => Seq<SurfaceTexture>())).Held).Iter(static texture => texture.Dispose()));
+            ignore((atlas + atomic(() => (Held: given.Value, Next: given.Swap(static _ => Seq<SurfaceTexture>())).Held)).Iter(static texture => texture.Dispose()));
         }, program.Native);
     }
 
-    internal static Fin<(MaterialSession Session, material_domain Domain)> Of(MaterialProgram program, MaterialDomain domain, CreateCall create, Action<nint> destroy) {
-        using PinnedMemory pins = new();
-        material_domain planned = domain.Parameters(program, pins);
-        material_environment around = domain.Surroundings.Parameters(program.Library, pins);
-        return program.Design.Bound.Bind(design => Instanced(program, design, domain.Instance, (form, instance) => program.Library.Created((_, error) => {
-            (material_domain over, material_environment beside) = (planned, around);
-            return create(form, instance, &over, &beside, error);
-        }, domain, made => (new MaterialSession(made, destroy, program, domain), planned))));
-    }
+    internal static Fin<(MaterialSession Session, material_domain Domain)> Of(MaterialProgram program, MaterialDomain domain, CreateCall create, DesignCall edit, Action<nint> destroy)
+        => program.Design.Bound.Bind(design => Instanced(program, design, domain.Instance, (form, instance, pins) => {
+            material_domain planned = domain.Parameters(program, pins);
+            return program.Library.Created((_, error) => {
+                material_domain over = planned;
+                material_environment around = domain.Surroundings.Parameters(program.Library, pins);
+                return create(form, instance, &over, &around, error);
+            }, domain, made => (new MaterialSession(made, edit, destroy, program, domain), planned));
+        }));
 
     private static Seq<SurfaceTexture> Kept(Seq<SurfaceTexture> textures) => textures.Choose(static texture => texture.Retain()).Strict();
 
     private static T Instanced<T>(MaterialProgram program, MaterialDesign.Held design, MaterialInstance owner, InstanceCall<T> call)
         => design.Retained(() => program.Native.Retained(address => {
             using PinnedMemory pins = new();
-            return call((material_program*)address, owner.Parameters(design, pins));
+            return call((material_program*)address, owner.Parameters(design, pins), pins);
         }));
 
     public void Dispose() {
@@ -81,45 +86,55 @@ internal sealed unsafe class MaterialSession : IDisposable {
 
     internal T Read<T>(Func<nint, T> read) => _native.Retained(read);
 
-    internal Fin<Unit> Called(SessionCall call, object subject) => _native.Retained(address => Library.Called((_, error) => (call(address, error), unit), subject));
+    internal Fin<Unit> Called(SessionCall call, object subject, Func<Unit> done)
+        => _native.Retained(address => Library.Called((_, error) => (call(address, error), unit), subject).Map(_ => done()));
 
-    internal IO<T> Watched<T>(
-        WatchedCall<T> call, object subject, Option<IProgress<double>> progress = default, Seq<SurfaceTexture> targets = default, Option<MaterialProgram> second = default)
+    internal IO<T> Watched<T>(WatchedCall<T> call, object subject, Option<IProgress<double>> progress = default, Seq<SurfaceTexture> targets = default)
         => MaterialLibrary.Apart(env => {
             using CancellationTokenSource either = CancellationTokenSource.CreateLinkedTokenSource(env.Token, _dropped);
-            return NativeCall.Watched(progress.ValueUnsafe(), (cancelled, share) =>
-                _native.Retained(address => Library.Called((_, error) => call(address, cancelled, share, error), subject)), either.Token);
-        }) | @catch(static error => error.HasReason(MaterialReason.Stalled), error => IO.lift(() =>
-            (Program.Cons(second.ToSeq()).Iter(static held => held.Pictures.Detached()), targets.Iter(static texture => ignore(texture.Detached())))).Bind(_ => IO.fail<T>(error)));
+            return NativeCall.Watched(progress.ValueUnsafe(), (cancelled, share) => _native.Retained(address =>
+                Library.Called((_, error) => call(address, cancelled, share, error), subject).MapFail(error => {
+                    if (error.HasReason(MaterialReason.Stalled))
+                        ignore((Textures + targets).Distinct().Iter(static texture => ignore(texture.Detached())));
+                    return error;
+                })), either.Token);
+        });
 
     internal IO<T> Beside<T>(MaterialDesign other, SecondCall<T> call, Seq<SurfaceTexture> targets)
         => (from second in use(IO.lift(() => Program).Bind(shown => shown.With(other)))
             from design in IO.lift(second.Design.Bound)
-            from value in Watched((address, cancelled, share, error) => Instanced(second, design, Instance, (program, instance) =>
-                call(address, program, instance, cancelled, share, error)), nameof(MaterialDesign), None, targets, second)
+            from value in Watched((address, cancelled, share, error) => Instanced(second, design, Instance, (program, instance, _) =>
+                call(address, program, instance, cancelled, share, error)), nameof(MaterialDesign), None, targets + second.Pictures.Textures)
             select value).Bracket();
 
     // --- [EDITING]
 
-    internal IO<bool> Edited(MaterialDesign design, Option<MaterialInstance> instance, DesignCall edit, Option<MaterialSurroundings> surroundings = default)
-        => IO.lift(() => (Program, Owner: instance.IfNone(Instance))).Bind(shown =>
-            surroundings.IsNone && shown.Owner == Instance && shown.Program.Shows(design) ? IO.pure(value: false) : Taken(shown.Program, design, shown.Owner, edit, surroundings));
+    internal IO<Unit> Edited(MaterialDesign design, Option<MaterialSurroundings> surroundings, Option<MaterialInstance> instance, Func<Unit>? changed = null) {
+        Fin<Unit> Apply(MaterialProgram next, MaterialInstance selected)
+            => next.Design.Bound.Bind(held => Instanced(next, held, selected, (program, owner, pins) => {
+                material_environment* around = pins.Of(surroundings.Map(stated => stated.Parameters(Library, pins)).ToNullable());
+                return Called((address, error) => _edit(address, program, owner, around, error), nameof(MaterialDesign), () => {
+                    Replaced(next, selected, surroundings);
+                    return changed?.Invoke() ?? unit;
+                });
+            }));
 
-    private IO<bool> Taken(MaterialProgram shown, MaterialDesign design, MaterialInstance owner, DesignCall edit, Option<MaterialSurroundings> surroundings)
-        => (from next in use(shown.With(design))
-            from taken in IO.lift(() => next.Design.Bound.Bind(held => Instanced(next, held, owner, (program, instance) =>
-                Called((address, error) => edit(address, program, instance, error), nameof(MaterialDesign)))))
-            from replaced in IO.lift(() => Replaced(next, owner, surroundings))
-            select true).BracketFail();
+        return IO.lift(() => (Same: Program.Shows(design), Owner: instance.IfNone(Instance))).Bind(state =>
+            state.Same && state.Owner == Instance && surroundings.IsNone ? unitIO
+                : (state.Same ? IO.pure(Program) : use(Program.With(design))).Bind(next => IO.lift(() => Apply(next, state.Owner))).BracketFail());
+    }
 
-    private Unit Replaced(MaterialProgram next, MaterialInstance owner, Option<MaterialSurroundings> surroundings) {
+    private void Replaced(MaterialProgram next, MaterialInstance owner, Option<MaterialSurroundings> surroundings) {
         ignore(surroundings.Iter(stated => {
             Seq<SurfaceTexture> after = Kept(stated.Textures);
             Seq<SurfaceTexture> before = atomic(() => (Held: _given.Value, Next: _given.Swap(_ => after)).Held);
             ignore(before.Iter(static texture => texture.Dispose()));
         }));
-        _native.Follow(next.Native);
-        next.Dispose();
-        return ignore((Program, Instance) = (next, owner));
+        if (!ReferenceEquals(next, Program)) {
+            _native.Follow(next.Native);
+            next.Dispose();
+        }
+
+        (Program, Instance) = (next, owner);
     }
 }

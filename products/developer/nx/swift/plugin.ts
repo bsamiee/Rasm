@@ -247,7 +247,7 @@ const plugin = Plugin({
                         name: target.name,
                         root: target.path,
                         technology,
-                        host: links.some(({ from, to }) => from === target && 'hasShaders' in to && to.hasShaders) ? 'metal' : target.host,
+                        host: links.some(({ from, to }) => from === target && 'shaders' in to && to.shaders.length > 0) ? 'metal' : target.host,
                         targets: [
                             runTarget(technology, 'build', {
                                 ...compilation,
@@ -269,7 +269,10 @@ const plugin = Plugin({
                     const includeFlags = Array.dedupe(reachableNodes.flatMap((node) => ('headerRoot' in node ? Array.fromNullishOr(node.headerRoot) : []))).map((dir) => `-I${dir}`);
                     const consumers = target.moduleType === 'SystemLibraryTarget' ? importers.get(target.path) : undefined;
                     const sources = Array.groupBy(target.moduleType === 'ClangTarget' ? target.sources.map((source) => posix.join(target.path, source)) : [], extname);
-                    const headers = Array.groupBy(target.headers, extname);
+                    const headers = Array.groupBy(
+                        Array.fromNullishOr(target.headerRoot).flatMap((directory) => target.files.filter((entry) => NxWorkspace.isContained(posix.relative(directory, entry)))),
+                        extname,
+                    );
                     const units = Record.map(SwiftPackage.clang.languages, ({ extensions }) => extensions.flatMap((extension) => sources[extension] ?? []));
                     const objcxx = units['objective-c++'].length > 0;
                     const views = { c: true, 'objective-c': objcxx || units['objective-c'].length > 0, 'c++': !objcxx || units['c++'].length > 0, 'objective-c++': objcxx };

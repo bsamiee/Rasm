@@ -323,7 +323,7 @@ auto rename(Document& document, std::span<const std::string> steps, const std::s
         std::ranges::for_each(values_in(step.record) | std::views::filter([&](const auto& row) { return names(row.parameter); }),
             [&](const auto& row) { std::ranges::for_each(row.value.get().controls | std::views::transform(&Control::name), title); });
     };
-    const auto field = [&](Step& step) { std::ranges::for_each(sources_in(step, {}), [&](const auto& row) { title(row.source.get().name); }); };
+    const auto field = [&](Step& step) { each_source(step, {}, [&](Source& source, const std::string&) { title(source.name); }); };
     const auto surfaces = [&] {
         over(near, [&](Step& step) {
             const auto input = [&](Input& from) { title(from.surface); };
@@ -402,7 +402,7 @@ struct Builder {
         return {
             .field = [this, &laying](const Source& held, const std::string& place) { return source(held, laying, place); },
             .surface = [&laying](const std::string& name, const std::string& place) -> std::expected<std::uint32_t, Refusal> { return surface(name, laying, place); },
-            .fields = [this] { return std::span<const Node>{made.fields}; },
+            .fields = made.fields,
             .seed = document.get().seed,
         };
     }
@@ -614,7 +614,7 @@ struct Builder {
                 return each(document.get().given | std::views::keys,
                     [&](const std::string& name) { return taken.contains(name) ? accepted() : refused(material_refusal_absent, joined("given", name), "was given rows no list of the design holds"); });
             })
-            .transform([&] { return std::move(made); });
+            .and_then([&] -> std::expected<Built, Refusal> { return lowerable(catalog, made.nodes, made.fields).transform([&] { return std::move(made); }); });
     }
 };
 
@@ -674,7 +674,7 @@ auto part_of(const Catalog& catalog, const Document& whole, const std::string& p
         };
         std::ranges::for_each(steps_in(held), [&](const auto& row) {
             const auto laid = whole.chains.find(row.step.get().chain);
-            std::ranges::for_each(sources_in(row.step.get(), {}), [&](const auto& from) { want(from.source.get().name); });
+            each_source(row.step.get(), {}, [&](const Source& from, const std::string&) { want(from.name); });
             next.chains.insert(laid, laid != whole.chains.end() ? std::next(laid) : laid);
         });
         const bool grew = next.fields.size() + next.chains.size() != held.fields.size() + held.chains.size();
@@ -701,7 +701,7 @@ auto part_of(const Catalog& catalog, const Document& whole, const std::string& p
                                std::erase_if(made.given, [&](const auto& row) {
                                    auto alone = made;
                                    alone.given = {row};
-                                   return !built(catalog, alone);
+                                   return !Builder{.catalog = catalog, .document = alone}.build();
                                });
                                return std::move(made);
                            });
@@ -888,13 +888,13 @@ struct Editor {
     auto node(const material_edit& edit, const std::string& place) -> std::expected<void, Refusal> {
         const auto& given = *static_cast<const material_node*>(edit.value);
         const auto held = standing(document, tokens(place));
-        const auto surface = surface_names();
+        const auto reader = importer(borrowed(graph.get().graph.nodes, graph.get().graph.count));
         const auto taken = [&](const char* key, std::uint32_t number) -> std::optional<glz::generic> {
-            const auto name = surface(number);
-            const auto kept = held.and_then([&](const glz::generic& row [[clang::lifetimebound]]) { return member(row, key); }).transform([](const glz::generic& row) static { return row; });
-            return number == 0U ? std::nullopt : name.empty() ? kept : text_json(name);
+            return number == 0U ? std::nullopt : text_json(name_in(reader.surfaces, number)).or_else([&] {
+                return held.and_then([&](const glz::generic& row [[clang::lifetimebound]]) { return member(row, key); }).transform([](const glz::generic& row) static { return row; });
+            });
         };
-        return importer(surface).step(given, place).and_then([&](const Step& step) {
+        return reader.step(given, place).and_then([&](const Step& step) {
             return change({.place = place, .value = json_object(json_of(step), "on", taken("on", given.before), "with", taken("with", given.second))});
         });
     }
@@ -904,13 +904,8 @@ struct Editor {
         return importer({}).source(given.field, joined(place, "field")).and_then([&](const Source& from) { return change({.place = place, .value = json_of(given, from)}); });
     }
 
-    auto surface_names() const -> std::function<std::string(std::uint32_t)> {
-        return [stages = borrowed(graph.get().graph.nodes, graph.get().graph.count)](
-                   std::uint32_t number) { return number > 0U && number <= stages.size() ? name_in(stages[number - 1U]) : std::string{}; };
-    }
-
-    auto importer(std::function<std::string(std::uint32_t)> surface) const -> Importer {
-        return {.surface = std::move(surface), .catalog = catalog, .fields = borrowed(graph.get().graph.fields, graph.get().graph.field_count), .added = added};
+    auto importer(std::span<const material_node> surfaces) const -> Importer {
+        return {.catalog = catalog, .surfaces = surfaces, .fields = borrowed(graph.get().graph.fields, graph.get().graph.field_count), .added = added};
     }
 
     // --- [STAGES]
@@ -1156,18 +1151,12 @@ auto opened(std::shared_ptr<const Catalog> catalog, std::shared_ptr<const void> 
     -> scheduling_status {
     return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
         return std::invoke(read).and_then([&](Document document) {
-            return built(*catalog, document).transform([&](Built made) {
-                *into = std::make_unique<material_design>(std::move(catalog), std::move(host), std::move(document), std::move(made)).release();
-            });
+            return Builder{.catalog = *catalog, .document = document}.build().transform(
+                [&](Built made) { *into = std::make_unique<material_design>(std::move(catalog), std::move(host), std::move(document), std::move(made)).release(); });
         });
     }));
 }
 
-}
-
-auto built(const Catalog& catalog, const Document& document) -> std::expected<Built, Refusal> {
-    return Builder{.catalog = catalog, .document = document}.build().and_then(
-        [&](Built made) -> std::expected<Built, Refusal> { return lowerable(catalog, made.nodes, made.fields).transform([&] { return std::move(made); }); });
 }
 
 auto textured(Built made, const material_instance& instance) -> Built {
@@ -1190,17 +1179,17 @@ auto bound(const material_design& design, const material_instance& instance) -> 
     const auto shows = [](const Node& node) static {
         return each(node.made.pictures, [&](const Picture_slot& held) -> std::expected<void, Refusal> {
             const auto slot = got<field_picture_slot>(node.made.at(held.at));
-            const auto path = text_of(slot.path);
             return slot.texture != nullptr
                        ? accepted()
-                       : refused(material_refusal_absent, held.place, path.empty() ? std::string{"names no picture, and none was given"} : std::format("has no texture for \"{}\"", path));
+                       : refused(material_refusal_absent, held.place, held.path.empty() ? std::string{"names no picture, and none was given"} : std::format("has no texture for \"{}\"", held.path));
         });
     };
-    return count != 0U && (instance.textures == nullptr || count != images.size())
-               ? refused(material_refusal_malformed, {}, std::format("was given {} textures for {} images", count, images.size()))
-               : built(*design.catalog, design.document).transform([&](Built made) { return textured(std::move(made), instance); }).and_then([&](Built made) {
-                     return each(std::views::concat(made.nodes, made.fields), shows).transform([&] { return std::move(made); });
-                 });
+    const auto bind = [&] {
+        auto made = textured(Built::of(design.graph), instance);
+        return each(std::views::concat(made.nodes, made.fields), shows).transform([&] { return std::move(made); });
+    };
+    return count != 0U && (instance.textures == nullptr || count != images.size()) ? refused(material_refusal_malformed, {}, std::format("was given {} textures for {} images", count, images.size()))
+                                                                                   : bind();
 }
 
 auto composed(const Catalog& catalog, const Graph& graph, std::span<const material_node> given) -> std::expected<Built, scheduling::Failure> {
@@ -1217,8 +1206,7 @@ auto composed(const Catalog& catalog, const Graph& graph, std::span<const materi
             return index ? std::expected<std::uint32_t, Refusal>{static_cast<std::uint32_t>(*index) + 1U}
                          : refused(material_refusal_unfit, place, std::format("follows {}, no field of the design", held.name));
         },
-        .surface = [](const std::string&, const std::string&) static { return std::expected<std::uint32_t, Refusal>{0U}; },
-        .fields = [&graph] { return std::span<const Node>{graph.fields}; },
+        .fields = graph.fields,
     };
     const Importer standing{.catalog = catalog, .added = numbers};
     const Importer reader{.catalog = catalog, .added = names, .seed = graph.graph.seed};
@@ -1282,7 +1270,7 @@ auto composed(const Catalog& catalog, const Graph& graph, std::span<const materi
                : node.size % stride != 0U ? refused(material_refusal_malformed, place, std::format("holds {} bytes, no whole number of {}", node.size, node.stage))
                                           : fill();
     };
-    Built made{.nodes = graph.nodes, .fields = graph.fields, .formed = graph.graph.formed, .seed = graph.graph.seed};
+    auto made = Built::of(graph);
     const auto close = [&](const Opened& held) { return node_of(catalog, held.record, held.node.get().place, numbering).transform([&](Node next) { held.node.get().made = std::move(next.made); }); };
     return data::outcomes::traverse(std::views::zip(std::views::concat(made.nodes, made.fields), graph.described) | std::views::filter(concerned), open)
         .and_then([&](std::vector<Opened> opened) { return each(given, [&](const material_node& node) { return give(opened, node); }).and_then([&] { return each(opened, close); }); })

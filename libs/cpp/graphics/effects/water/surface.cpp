@@ -121,26 +121,26 @@ auto over_bed(const effect_water_scene& scene, const shading_camera_view& whole,
     return net;
 }
 
-auto gathered(Plan& plan, const effect_water_scene& scene, const Record& lamps, std::uint32_t lamp, Resource waves, Resource ripples) -> Resource {
+auto gathered(Plan& plan, const effect_water_scene& scene, const Record& lamps, effect_water_beam beam, Resource waves, Resource ripples) -> Resource {
     const auto& [center, size, deepest, cells, depths, dispersion] = scene.gathering;
     const auto content = standing_whole({.kind = scheduling_resource_kind_planes, .format = scheduling_format_rgba16_float, .extent = {cells, cells, depths}});
     const auto made = [&] {
-        const auto colors = dispersion > 0.0F ? 3U : 1U;
-        const auto light = plan.scratch(scheduling::buffer(std::uint64_t{cells} * cells * depths * colors * sizeof(std::uint32_t), true));
+        const auto planes = beam.colors * depths;
+        const auto light = plan.scratch(scheduling::buffer(std::uint64_t{cells} * cells * planes * sizeof(std::uint32_t), true));
         plan.update({.function = "effect_water_gather",
                         .grid = {effect_water_gathered_points * cells, effect_water_gathered_points * cells, 1U},
                         .cut = scheduling_axis_flags_all,
-                        .weight = static_cast<float>(scene.bands.count + (colors * depths))},
+                        .weight = static_cast<float>(scene.bands.count + planes)},
             light,
-            {.resources = {waves, size > 0.0F ? ripples : Resource::none}, .records = {Record{scene}, lamps, Record{effect_water_beam{.lamp = lamp, .axis = 0U}}}});
-        const auto softened = [&](Resource across, std::uint32_t axis, const scheduling_resource& target) {
+            {.resources = {waves, size > 0.0F ? ripples : Resource::none}, .records = {Record{scene}, lamps, Record{beam}}});
+        const auto softened = [&](Resource across, const scheduling_resource& target) {
             return plan.run({.function = "effect_water_soften", .grid = {cells, cells, depths}, .cut = scheduling_axis_flags_all, .weight = 16.0F},
                 target,
-                {.resources = {across, waves, light}, .records = {Record{scene}, lamps, Record{effect_water_beam{.lamp = lamp, .axis = axis}}}});
+                {.resources = {across, waves, light}, .records = {Record{scene}, lamps, Record{beam}}});
         };
-        return softened(softened(Resource::none, 0U, content), 1U, as_role(effect_water_role_gathered, content));
+        return softened(softened(Resource::none, content), as_role(effect_water_role_gathered, content));
     };
-    return lamp == 0U ? Resource::none : plan.holds(effect_water_role_gathered) ? plan.supplied(effect_water_role_gathered, content) : made();
+    return beam.lamp == 0U ? Resource::none : plan.holds(effect_water_role_gathered) ? plan.supplied(effect_water_role_gathered, content) : made();
 }
 
 // --- [PASSES]
@@ -162,17 +162,28 @@ auto planned(const effect_water_scene& scene, const scheduling_request& request)
         const auto waves = layered(effect_water_role_waves, effect_water_band_planes * scene.bands.count);
         const auto ripples = plan.supplied(effect_water_role_ripples, {.kind = scheduling_resource_kind_volume});
         const auto lights = borrowed(scene.lamps, scene.lamp_count);
+        shown.lamp_count = static_cast<std::uint32_t>(lights.size());
         const auto sun = std::ranges::find_if(lights, [](const shading_light& light) static { return light.shape == shading_light_shape_distant && light.center.y > 0.0F; });
         const bool moves = plan.holds(effect_water_role_gathered) || waves != Resource::none || (ripples != Resource::none && (scene.gathering.size > 0.0F || scene.bands.tile <= 0.0F));
         const bool lit = moves && scene.gathering.cells > 0U && sun != lights.end();
-        const auto lamp = lit ? static_cast<std::uint32_t>(std::ranges::distance(lights.begin(), sun)) + 1U : 0U;
+        const auto bands = std::views::zip(scene.bands.heights, scene.bands.slopes) | std::views::take(scene.bands.count);
+        const auto variance = std::ranges::fold_left(bands, simd_float2{}, [](simd_float2 held, auto band) static {
+            const auto& [height, slope] = band;
+            return simd_make_float2(held.x + (height * height), held.y + slope.x + slope.y);
+        });
+        const effect_water_beam beam{
+            .lamp = lit ? static_cast<std::uint32_t>(std::ranges::distance(lights.begin(), sun)) + 1U : 0U,
+            .colors = scene.gathering.dispersion > 0.0F ? 3U : 1U,
+            .tallest = 0.001F + scene.ripples.highest + (4.5F * std::sqrt(variance.x)),
+            .steepness = std::sqrt(variance.y)
+        };
         shown.gathering = lit && std::max(scene.gathering.size, scene.bands.tile) <= 0.0F ? over_bed(scene, seen.whole, *sun) : scene.gathering;
         const auto lamps = scheduling::listed(lights, shading_light{});
-        const auto net = gathered(plan, shown, lamps, lamp, waves, ripples);
+        const auto net = gathered(plan, shown, lamps, beam, waves, ripples);
         plan.output({.function = "effect_water_drawn", .weight = static_cast<float>(scene.steps * scene.bands.count + 1U)},
             as_role(effect_water_role_picture, plan.picture(scheduling_format_any)),
             {.resources = {seen.picture, seen.depth, seen.light, seen.beyond, waves, layered(effect_water_role_foam, scene.window.rings), ripples, plan.supplied(effect_water_role_sunlight), net},
-                .records = {Record{shown}, lamps, Record{effect_water_beam{.lamp = lamp, .axis = 0U}}},
+                .records = {Record{shown}, lamps, Record{beam}},
                 .handles =
                     {{.record = 0U,
                         .offset = offsetof(effect_water_scene, surroundings) + offsetof(shading_light_environment, radiance),
@@ -184,8 +195,6 @@ auto planned(const effect_water_scene& scene, const scheduling_request& request)
 
 }
 
-extern "C" auto effect_water_plan(const effect_water_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*scene, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(effect_water, effect_water_scene, scene)
 
 }

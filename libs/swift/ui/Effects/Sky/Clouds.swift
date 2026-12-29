@@ -25,24 +25,29 @@ struct SkyTextures: Sendable {
         let first: UInt32
     }
 
-    private(set) var bound: [FieldPicture]
+    private(set) var bound: [FieldPicture] = []
+
+    init(bound: [FieldPicture]) throws(RenderingError) { _ = try append(bound) }
+
+    private mutating func append(_ pictures: [FieldPicture]) throws(RenderingError) -> UInt32 {
+        let count = bound.count + pictures.count
+        try RenderingError.require(count <= Int(effect_cloud_most_textures), .capacity(count, limit: Int(effect_cloud_most_textures)))
+        let first = pictures.isEmpty ? 0 : UInt32(bound.count + 1)
+        bound += pictures
+        return first
+    }
 
     mutating func number(of picture: FieldPicture) throws(RenderingError) -> UInt32 {
-        let place = bound.firstIndex(of: picture) ?? bound.count
-        bound += place == bound.count ? [picture] : []
-        try RenderingError.require(bound.count <= Int(effect_cloud_most_textures), .capacity(bound.count, limit: Int(effect_cloud_most_textures)))
-        return UInt32(place + 1)
+        switch bound.firstIndex(of: picture) {
+        case .some(let index): UInt32(index + 1)
+        case .none: try append([picture])
+        }
     }
 
     mutating func followed<Record: BitwiseCopyable>(_ form: Record, _ members: [FieldMember<Record>], at time: Double) throws(RenderingError) -> Followed? {
-        switch members.isEmpty {
-        case true: return nil
-        case false:
+        try members.first.map { _ throws(RenderingError) in
             let record = try AuthoredRecord(form, members).lowered(under: FieldConditions(time: time))
-            let followed = Followed(record: record, first: UInt32(bound.count + 1))
-            bound += record.pictures
-            try RenderingError.require(bound.count <= Int(effect_cloud_most_textures), .capacity(bound.count, limit: Int(effect_cloud_most_textures)))
-            return followed
+            return Followed(record: record, first: try append(record.pictures))
         }
     }
 }
@@ -147,13 +152,11 @@ extension Clouds.Deck: @unsafe FieldFollower {
     }
 
     @unsafe fileprivate func record(in arena: RecordArena) -> effect_cloud_deck {
-        func rows(_ inks: [effect_cloud_ink]) -> effect_cloud_ink_rows {
-            unsafe effect_cloud_ink_rows(first: arena.list(inks).map { first in unsafe UnsafePointer(first) }, count: UInt32(clamping: inks.count), offset: 0)
-        }
+        func rows(_ inks: [effect_cloud_ink]) -> effect_cloud_ink_rows { unsafe effect_cloud_ink_rows(first: UnsafePointer(arena.list(inks)), count: UInt32(clamping: inks.count), offset: 0) }
         var record = unsafe held.record
         unsafe (record.paint.inks, record.paint.glow) = (rows(inks), rows(glow))
         switch unsafe record.body {
-        case .streaks: unsafe record.streaks.path = effect_cloud_station_rows(first: arena.list(path).map { first in unsafe UnsafePointer(first) }, count: UInt32(clamping: path.count), offset: 0)
+        case .streaks: unsafe record.streaks.path = effect_cloud_station_rows(first: UnsafePointer(arena.list(path)), count: UInt32(clamping: path.count), offset: 0)
         case .updrafts, .sheet, .volume, .noise: ()
         }
         return unsafe record.held
@@ -170,28 +173,18 @@ extension Clouds {
         return EffectDriver(decks.map(\.drivers) + [textures.drivers, settles ? .clock : []])
     }
 
-    func bound(at time: Double, among textures: inout SkyTextures) throws(RenderingError) -> [SkyTextures.Followed?] {
-        var held = textures
-        let rows = try decks.map { deck throws(RenderingError) in try unsafe held.followed(deck.form, deck.members, at: time) }
-        textures = held
-        return rows
-    }
-
-    @unsafe func withDrawing<Answer>(_ rows: [SkyTextures.Followed?], at time: Double, after interval: Double, _ read: (UnsafePointer<effect_cloud_drawing>) -> Answer) -> Answer {
-        let arena = RecordArena()
+    @unsafe func record(_ rows: [SkyTextures.Followed?], at time: Double, after interval: Double, in arena: RecordArena) -> effect_cloud_drawing {
         let records = unsafe decks.map { deck in unsafe deck.record(in: arena) }
         let follows = unsafe zip(decks, rows).map { deck, row in
-            unsafe row.map { row in
-                unsafe effect_cloud_following(
-                    fields: UnsafeRawPointer(arena.copy(row.record.chain)), pictures: row.first, moving: row.record.isMoving ? 1 : 0, cells: UInt32(clamping: deck.cells),
-                    geographic: deck.isGeographic ? 1 : 0)
-            } ?? effect_cloud_following(fields: nil, pictures: 0, moving: 0, cells: UInt32(clamping: deck.cells), geographic: deck.isGeographic ? 1 : 0)
+            unsafe effect_cloud_following(
+                fields: row.map { row in unsafe UnsafeRawPointer(arena.copy(row.record.chain)) }, pictures: row?.first ?? 0, moving: row?.record.isMoving == true ? 1 : 0,
+                cells: UInt32(clamping: deck.cells), geographic: deck.isGeographic ? 1 : 0)
         }
         let steps = Int64(exactly: (240 * time).rounded()) ?? 0
         var stated = unsafe held.record
-        unsafe (stated.decks, stated.following) = (arena.list(records).map { first in unsafe UnsafePointer(first) }, arena.list(follows).map { first in unsafe UnsafePointer(first) })
+        unsafe (stated.decks, stated.following) = (UnsafePointer(arena.list(records)), UnsafePointer(arena.list(follows)))
         unsafe (stated.count, stated.frame, stated.interval) = (UInt32(clamping: decks.count), stated.frame &+ UInt32(truncatingIfNeeded: steps), Float(interval))
-        unsafe (stated.lamps, stated.lamp_count) = (arena.list(lamps).map { first in unsafe UnsafePointer(first) }, UInt32(clamping: lamps.count))
-        return withExtendedLifetime(arena) { unsafe withUnsafePointer(to: stated.held, read) }
+        unsafe (stated.lamps, stated.lamp_count) = (UnsafePointer(arena.list(lamps)), UInt32(clamping: lamps.count))
+        return unsafe stated.held
     }
 }

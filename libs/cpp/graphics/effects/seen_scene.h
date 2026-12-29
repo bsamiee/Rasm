@@ -10,10 +10,6 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr constant metal::sampler scene_light(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::linear);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto seen_wide(const metal::texture2d<float> picture, const metal::sampler by, const float2 place, const float texels, const uint reads = 32U) -> float4 {
@@ -42,11 +38,6 @@ struct Scene_picture {
     // --- [SURFACES]
 
     auto ray(const float2 position) const -> Ray { return world_ray(view, position); }
-
-    auto pixel(const float2 position) const -> float {
-        const float3 ahead = ray(position).direction;
-        return metal::max(metal::distance(ray(position + float2(1.0F, 0.0F)).direction, ahead), metal::distance(ray(position + float2(0.0F, 1.0F)).direction, ahead));
-    }
 
     auto distance(const Ray sight, const float2 position) const -> float {
         const float fallen = level - sight.origin.y;
@@ -79,10 +70,11 @@ struct Scene_picture {
 
     static auto holds(const float2 place) -> bool { return present(place) && metal::all(place > 0.0F && place < 1.0F); }
 
-    auto shown(const float2 place, const float angle, const float pixel) const -> float4 {
+    auto shown(const float2 place, const float width, const float pixel) const -> float4 {
         const auto blurred = [&] {
             const float texel = pixel * (seen.camera.lens.size.x / float(light.get_width())) / (view.camera.lens.size.x / float(view.camera.lens.width));
-            return seen_wide(light, scene_light, place, angle / metal::max(texel, FLT_MIN));
+            const float widest = float(metal::max(light.get_width(), light.get_height()));
+            return seen_wide(light, edge_trilinear, place, safe_div(width, texel, width > 0.0F ? widest : 0.0F));
         };
         return metal::is_null_texture(light) ? float4(0.0F) : blurred();
     }
@@ -95,7 +87,7 @@ static inline auto reflected(const Scene_picture& picture,
     const float3 point,
     const float3 heading,
     const float cone,
-    const float pixel,
+    const float2 spread,
     const float footprint,
     const uint steps) -> float3 {
     constexpr uint most_steps = 128U;
@@ -107,9 +99,12 @@ static inline auto reflected(const Scene_picture& picture,
     const auto before = [&](const float travelled, const float) {
         const Projected reached = placed(travelled);
         const float2 place = picture.place(reached);
-        const float behind = reached.depth - picture.standing(place);
-        const float stride = travelled > first ? travelled * (1.0F - 1.0F / growth) : travelled;
-        return !Scene_picture::holds(place) ? NAN : behind < metal::max(1.5F * stride, 0.05F) ? -behind : INFINITY;
+        const auto gap = [&] {
+            const float behind = reached.depth - picture.standing(place);
+            const float stride = travelled > first ? travelled * (1.0F - 1.0F / growth) : travelled;
+            return behind < metal::max(1.5F * stride, 0.05F) ? -behind : INFINITY;
+        };
+        return Scene_picture::holds(place) ? gap() : NAN;
     };
     const Crossing<float> walk = first_crossing<halvings>(
         Steps<most_steps>(metal::is_null_texture(picture.beyond) ? 0U : steps),
@@ -119,17 +114,17 @@ static inline auto reflected(const Scene_picture& picture,
         [](const Crossing<float> held) { return !metal::isnan(held.read); });
     const auto struck = [&] {
         const Projected reached = placed(walk.at);
-        return picture.shown(picture.place(reached), cone * walk.at / reached.depth, pixel).rgb;
+        return picture.shown(picture.place(reached), cone * walk.at, metal::fma(spread.y, reached.depth, spread.x)).rgb;
     };
     const auto missed = [&] {
         const float2 place = picture.place(camera_pixel(picture.seen, float4(heading, 0.0F)));
         const bool open = Scene_picture::holds(place) && (metal::is_null_texture(picture.beyond) || !metal::isfinite(picture.standing(place)));
         const auto past = [&] {
             constexpr float unknown = 32.0F;
-            return metal::is_null_texture(around.radiance) ? picture.shown(present(place) ? place : float2(0.5F, 0.0F), metal::max(cone, unknown * pixel), pixel).rgb
+            return metal::is_null_texture(around.radiance) ? picture.shown(present(place) ? place : float2(0.5F, 0.0F), metal::max(cone, unknown * spread.y), spread.y).rgb
                                                            : graphics::shading::Environment{around}.radiance(heading, M_PI_F * cone * cone);
         };
-        return open ? picture.shown(place, cone, pixel).rgb : past();
+        return open ? picture.shown(place, cone, spread.y).rgb : past();
     };
     return walk.met ? struck() : missed();
 }

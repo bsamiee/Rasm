@@ -23,47 +23,28 @@ inline thread_local constinit Bound_thread bound{};
 
 // --- [UNIT_VARIABLES]
 
-enum class Unit_kind { function_constant, buffer, thread_position_in_grid };
-
 namespace {
 
 struct Registered_variable;
 
-constinit const Registered_variable* unit_variables = nullptr;
+namespace Unit_kind {
+
+constinit const Registered_variable* function_constant = nullptr;
+constinit const Registered_variable* buffer = nullptr;
+constinit const Registered_variable* thread_position_in_grid = nullptr;
+
+}
 
 struct Registered_variable {
-    Unit_kind kind;
     uint slot;
     std::size_t size;
     void* (*address)();
     const Registered_variable* next;
 
-    Registered_variable(const Unit_kind held, const uint number, const std::size_t bytes, void* (*const place)())
-        : kind(held), slot(number), size(bytes), address(place), next(std::exchange(unit_variables, this)) {}
+    Registered_variable(const Registered_variable*& first, const uint number, const std::size_t bytes, void* (*const place)())
+        : slot(number), size(bytes), address(place), next(std::exchange(first, this)) {}
 
     Registered_variable(Registered_variable&&) = delete;
-
-    auto stated(const graphics::emulation::Bindings& bindings) const -> bool { return kind != Unit_kind::function_constant || (bindings.stated >> slot & 1U) != 0U; }
-
-    auto load(const graphics::emulation::Bindings& bindings) const -> void {
-        const auto value = [&] {
-            const bool whole = size == sizeof(bool);
-            const bool held = bindings.constants[slot] != 0U;
-            __builtin_memcpy(address(), whole ? static_cast<const void*>(&held) : &bindings.constants[slot], size);
-        };
-        const auto pointer = [&] {
-            const void* const held = slot == graphics::emulation::Bindings::origin_slot ? bindings.origin.data() : bindings.buffers[slot];
-            __builtin_memcpy(address(), &held, size);
-        };
-        switch (kind) {
-        case Unit_kind::function_constant:
-            return value();
-        case Unit_kind::buffer:
-            return pointer();
-        case Unit_kind::thread_position_in_grid:
-            return;
-        }
-    }
 };
 
 struct Registered_value;
@@ -83,10 +64,18 @@ struct Registered_value {
     Registered_value(Registered_value&&) = delete;
 };
 
-template <typename Visit>
-auto each_variable(const Visit visit) -> void {
-    for (const Registered_variable* held = unit_variables; held != nullptr; held = held->next) {
-        visit(*held);
+auto load(const graphics::emulation::Bindings& bindings) -> void {
+    for (auto* value = Unit_kind::function_constant; value != nullptr; value = value->next) {
+        const auto& stored = bindings.constants[value->slot];
+        const bool flag = stored != 0U;
+        __builtin_memcpy(value->address(), value->size == sizeof(flag) ? static_cast<const void*>(&flag) : &stored, value->size);
+    }
+    for (auto* buffer = Unit_kind::buffer; buffer != nullptr; buffer = buffer->next) {
+        const void* const held = buffer->slot == graphics::emulation::Bindings::origin_slot ? bindings.origin.data() : bindings.buffers[buffer->slot];
+        __builtin_memcpy(buffer->address(), &held, buffer->size);
+    }
+    for (auto* value = unit_values; value != nullptr; value = value->next) {
+        value->evaluate();
     }
 }
 
@@ -142,13 +131,7 @@ struct Bound_index {
     template <Lanes T>
     operator T() const {
         const vec<uint, 3> held = Read();
-        if constexpr (lanes_v<T> == 1) {
-            return T(held.x);
-        } else if constexpr (lanes_v<T> == 2) {
-            return T(element_t<T>(held.x), element_t<T>(held.y));
-        } else {
-            return T(element_t<T>(held.x), element_t<T>(held.y), element_t<T>(held.z));
-        }
+        return generated<lanes_v<T>, T>([&](const int at) { return element_t<T>(held[at]); });
     }
 };
 
@@ -156,11 +139,7 @@ template <std::size_t Length>
 struct Host_name {
     char text[Length]{};
 
-    consteval Host_name(const char (&held)[Length]) {
-        for (std::size_t at = 0U; at < Length; ++at) {
-            text[at] = held[at];
-        }
-    }
+    consteval Host_name(const char (&held)[Length]) { std::ranges::copy(held, text); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -186,11 +165,7 @@ inline auto threads_per_threadgroup() -> vec<uint, 3> {
     return min(size, threads_per_grid() - threadgroup_position_in_grid() * size);
 }
 
-inline auto thread_index_in_threadgroup() -> vec<uint, 3> {
-    const vec<uint, 3> at = thread_position_in_threadgroup();
-    const vec<uint, 3> size = threads_per_threadgroup();
-    return {(at.z * size.y + at.y) * size.x + at.x, 0U, 0U};
-}
+inline auto thread_index_in_threadgroup() -> vec<uint, 3> { return {emulation_lane_current()->index, 0U, 0U}; }
 
 inline auto thread_index_in_simdgroup() -> vec<uint, 3> { return vec<uint, 3>(emulation_lane_current()->lane); }
 
@@ -217,29 +192,18 @@ inline auto quadgroup_index_in_threadgroup() -> vec<uint, 3> { return vec<uint, 
 
 template <auto Call, Host_name Name, bool Grouped, uint Width = 0U, uint Height = 1U, uint Depth = 1U>
 struct Registered_kernel {
-    static auto run(const graphics::emulation::Bindings& bindings, const graphics::emulation::Threads& threads) -> void {
-        Bound_thread& own = bound;
-        own.held = &bindings;
-        vec<uint, 3>* position = nullptr;
-        each_variable([&](const Registered_variable& variable) {
-            variable.load(bindings);
-            position = variable.kind == Unit_kind::thread_position_in_grid ? static_cast<vec<uint, 3>*>(variable.address()) : position;
-        });
-        vec<uint, 3> unread;
-        vec<uint, 3>& stated = position != nullptr ? *position : unread;
-        const vec<uint, 3> first = counts_of(threads.first);
-        const vec<uint, 3> size = counts_of(threads.size);
-        for (const Registered_value* value = unit_values; value != nullptr; value = value->next) {
-            value->evaluate();
-        }
-        for (uint z = 0U; z < size.z; ++z) {
-            for (uint y = 0U; y < size.y; ++y) {
-                for (uint x = 0U; x < size.x; ++x) {
-                    stated = own.position = first + vec<uint, 3>(x, y, z);
-                    Call();
-                }
+    static auto run(const graphics::emulation::Bindings& bindings, const std::array<uint, 3> origin, const uint count) -> void {
+        const auto previous = std::exchange(bound, Bound_thread{.held = &bindings});
+        load(bindings);
+        const auto first = counts_of(origin);
+        for (uint x = 0U; x < count; ++x) {
+            bound.position = first + vec<uint, 3>(x, 0U, 0U);
+            for (auto* position = Unit_kind::thread_position_in_grid; position != nullptr; position = position->next) {
+                __builtin_memcpy(position->address(), &bound.position, position->size);
             }
+            Call();
         }
+        bound = previous;
     }
 
     static inline const graphics::emulation::Registration row{Name.text, Grouped, {Width, Height, Depth}, run};
@@ -251,12 +215,12 @@ struct Registered_kernel {
 
 template <typename T>
 static auto is_function_constant_defined(const T& named) -> bool {
-    bool stated = true;
-    metal::emulation::each_variable([&](const metal::emulation::Registered_variable& variable) {
-        const bool own = variable.kind == metal::emulation::Unit_kind::function_constant && variable.address() == static_cast<const void*>(&named);
-        stated = own && metal::emulation::bound.held != nullptr ? variable.stated(*metal::emulation::bound.held) : stated;
-    });
-    return stated;
+    const auto* const bindings = metal::emulation::bound.held;
+    auto* value = metal::emulation::Unit_kind::function_constant;
+    while (value != nullptr && value->address() != static_cast<const void*>(&named)) {
+        value = value->next;
+    }
+    return value == nullptr || bindings == nullptr || (bindings->stated >> value->slot & 1U) != 0U;
 }
 
 namespace metal {

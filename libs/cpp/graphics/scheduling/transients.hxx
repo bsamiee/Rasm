@@ -32,12 +32,18 @@
 #include <variant>
 #include <vector>
 
+#include "data/outcomes/borrowed.hxx"
+#include "data/parameters/vectors.h"
 #include "errors.hxx"
 #include "queue.h"
 
 #pragma clang assume_nonnull begin
 
 namespace graphics::scheduling {
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+inline constexpr auto minimum_buffer_length = sizeof(simd_uint4);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -89,26 +95,24 @@ public:
     }
 
     template <typename Object>
-    auto allocate(std::uint64_t length, std::invocable auto make) const -> std::expected<Object, Failure> {
-        const auto attempt = [&] { return length <= room(length) ? make() : nil; };
+    auto allocate(std::uint64_t length, std::invocable auto make, bool feasible = true) const -> std::expected<Object, Failure> {
+        const auto attempt = [&] { return filled<Object>(length <= room(length) ? make() : nil); };
         const auto retry = [&] {
             trim();
             return attempt();
         };
-        const Object _Nullable made = length > 0U ? attempt() : nil;
-        return required<Object>(made != nil || length == 0U ? made : retry(), std::format("{} bytes do not fit in memory", length), Cause::out_of_memory);
+        auto made = feasible && length > 0U ? attempt().or_else(retry) : std::nullopt;
+        return made ? std::expected<Object, Failure>{*std::move(made)} : failure(Cause::out_of_memory, std::format("{} bytes do not fit in memory", length));
     }
 
 private:
     struct Sweep {
-        bool busy{};
-
-        auto acquire() -> std::optional<Sweep&> { return std::exchange(busy, true) ? std::nullopt : std::optional<Sweep&>{*this}; }
+        std::optional<std::monostate> available{std::in_place};
 
         auto run(auto visit) -> void {
-            std::ranges::for_each(acquire(), [&](Sweep& active) {
+            available = std::exchange(available, std::nullopt).transform([&](std::monostate turn) {
                 visit();
-                active.busy = false;
+                return turn;
             });
         }
     };
@@ -144,23 +148,21 @@ struct Placement {
     IOSurfaceID surface{};
 
     static auto of(id<MTLAllocation> resource) -> Placement {
-        const auto root = data::outcomes::iterate(resource, [](id<MTLAllocation> held) static -> std::optional<id<MTLAllocation>> {
+        const auto root = data::outcomes::iterate(resource, [](id<MTLAllocation> held) static {
             const id<MTLTexture> texture = [held respondsToSelector:@selector(parentTexture)] ? static_cast<id<MTLTexture>>(held) : nil;
             const id<MTLResource> parent = texture.parentTexture;
-            const id<MTLResource> backing = parent != nil ? parent : texture.buffer;
-            return backing != nil ? std::optional<id<MTLAllocation>>{backing} : std::nullopt;
+            return filled<id<MTLAllocation>>(parent != nil ? parent : texture.buffer);
         });
         const id<MTLResource> placed = [root respondsToSelector:@selector(heap)] ? static_cast<id<MTLResource>>(root) : nil;
         const id<MTLHeap> heap = placed.heap;
-        const id<MTLBuffer> buffer = [root conformsToProtocol:@protocol(MTLBuffer)] ? static_cast<id<MTLBuffer>>(root) : nil;
+        const id<MTLBuffer> backing = [root conformsToProtocol:@protocol(MTLBuffer)] ? static_cast<id<MTLBuffer>>(root) : nil;
         const id<MTLTexture> texture = [root respondsToSelector:@selector(iosurface)] ? static_cast<id<MTLTexture>>(root) : nil;
-        const auto surface = (__bridge IOSurface*)texture.iosurface;
         return {
             .allocation = heap != nil ? static_cast<id<MTLAllocation>>(heap) : root,
             .root = root,
             .heaped = heap != nil && heap.type == MTLHeapTypePlacement ? NSMakeRange(placed.heapOffset, placed.allocatedSize) : NSRange{},
-            .mapped = buffer != nil && buffer.storageMode == MTLStorageModeShared ? NSMakeRange(std::bit_cast<std::uintptr_t>(buffer.contents), buffer.length) : NSRange{},
-            .surface = surface.surfaceID
+            .mapped = backing != nil && backing.storageMode == MTLStorageModeShared ? NSMakeRange(std::bit_cast<std::uintptr_t>(backing.contents), backing.length) : NSRange{},
+            .surface = ((__bridge IOSurface*)texture.iosurface).surfaceID
         };
     }
 
@@ -180,6 +182,8 @@ struct Shape {
     std::size_t slices{};
     MTLTextureUsage usage{MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite};
     std::optional<MTLTextureType> type{};
+
+    constexpr auto texture_type() const -> MTLTextureType { return type.value_or(extent.depth > 1U ? MTLTextureType3D : slices > 0U ? MTLTextureType2DArray : MTLTextureType2D); }
 };
 
 struct Lifetime {
@@ -210,7 +214,12 @@ auto texture(const Memory& memory, const Shape& shape, MTLResourceOptions option
 
 auto buffer(const Memory& memory, std::size_t length, MTLResourceOptions options = MTLResourceStorageModePrivate) -> std::expected<id<MTLBuffer>, Failure>;
 
-auto buffer(const Memory& memory, std::span<const std::byte> contents) -> std::expected<id<MTLBuffer>, Failure>;
+inline auto buffer(const Memory& memory, std::span<const std::byte> contents) -> std::expected<id<MTLBuffer>, Failure> {
+    return buffer(memory, contents.size(), MTLResourceStorageModeShared).transform([&](id<MTLBuffer> made) {
+        std::ranges::copy(contents, data::outcomes::borrowed(static_cast<std::byte*>(made.contents), made.length).begin());
+        return made;
+    });
+}
 
 auto texture_of(id<MTLResource> _Nullable resource) -> id<MTLTexture> _Nullable;
 
@@ -234,8 +243,8 @@ struct Storing {
         return resource;
     }
 
-    auto image(const Shape& shape) -> id<MTLTexture> {
-        return kept([&] { return texture(memory, shape); });
+    auto image(const Shape& shape, MTLResourceOptions options = MTLResourceStorageModePrivate) -> id<MTLTexture> {
+        return kept([&] { return texture(memory, shape, options); });
     }
 
     template <typename Item>
@@ -254,8 +263,7 @@ struct Storing {
 #ifdef __OBJC__
 inline auto describe(const Shape& shape, MTLResourceOptions options) -> MTLTextureDescriptor* {
     MTLTextureDescriptor* const made = [MTLTextureDescriptor new];
-    const auto flat = shape.slices > 0U ? MTLTextureType2DArray : MTLTextureType2D;
-    made.textureType = shape.type.value_or(shape.extent.depth > 1U ? MTLTextureType3D : flat);
+    made.textureType = shape.texture_type();
     made.pixelFormat = shape.format;
     made.width = shape.extent.width;
     made.height = shape.extent.height;
@@ -268,17 +276,16 @@ inline auto describe(const Shape& shape, MTLResourceOptions options) -> MTLTextu
 }
 
 inline auto texture(const Memory& memory, const Shape& shape, MTLResourceOptions options) -> std::expected<id<MTLTexture>, Failure> {
-    const auto device = memory.device;
     MTLTextureDescriptor* const descriptor = describe(shape, options);
-    return memory.allocate<id<MTLTexture>>([device heapTextureSizeAndAlignWithDescriptor:descriptor].size, [&] { return [device newTextureWithDescriptor:descriptor]; });
+    return memory.allocate<id<MTLTexture>>([memory.device heapTextureSizeAndAlignWithDescriptor:descriptor].size, [&] { return [memory.device newTextureWithDescriptor:descriptor]; });
 }
 
 inline auto grants(id<MTLTexture> texture, MTLTextureUsage usage) -> bool { return texture.usage == MTLTextureUsageUnknown || (texture.usage & usage) == usage; }
 
 inline auto aliases(id<MTLAllocation> _Nullable first, id<MTLAllocation> _Nullable second) -> bool {
-    const auto left = filled(first).transform(Placement::of);
-    const auto right = filled(second).transform(Placement::of);
-    return left && right && left->overlaps(*right);
+    const auto left = filled(first);
+    const auto right = filled(second);
+    return left && right && (first == second || Placement::of(*left).overlaps(Placement::of(*right)));
 }
 #endif
 

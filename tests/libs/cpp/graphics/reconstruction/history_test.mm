@@ -15,10 +15,12 @@
 #include <limits>
 #include <random>
 #include <ranges>
+#include <utility>
 #include <vector>
 
 #include "graphics/reconstruction/history.h"
 #include "graphics/session/session.h"
+#include "metal/buffer.hxx"
 #include "metal/operation.hxx"
 #include "testing/tolerance.hxx"
 
@@ -38,8 +40,9 @@ constexpr auto level(float light) -> std::array<float, 4> { return {light, light
 
 struct View {
     Operation_stage stage;
-    id<MTLTexture> picture = stage.plane(stage.size);
-    reconstruction_frame_history history = [] {
+    id<MTLTexture> picture;
+    Supplied depth;
+    reconstruction_frame_history history = [] static {
         auto unlimited = reconstruction_frame_history_still;
         unlimited.accumulation = {.interval = 1.0F, .half_life = endless, .response = 0.0F, .clip = endless, .certainty = endless, .separation = 0.1F, .turn = 0.5F, .exposure = 1.0F};
         unlimited.view.current.depth = {.scale = 1.0F, .empty = endless};
@@ -47,23 +50,31 @@ struct View {
         return unlimited;
     }();
 
-    explicit View(std::uint32_t width = side)
-        : stage{width, width} {
-        stage.stream.reset(graphics_stream_create());
-    }
+    explicit View(Operation_stage&& source)
+        : stage{std::move(source)}, picture{stage.target()}, depth{.role = reconstruction_history_role_depth, .object = stage.solid(level(2.0F))} {}
 
-    auto plane(reconstruction_history_role role, std::invocable<std::uint32_t, std::uint32_t> auto texel) const -> Supplied { return {.role = role, .object = stage.plane(texel)}; }
+    auto plane(reconstruction_history_role role, std::invocable<std::uint32_t, std::uint32_t> auto texel) const -> Supplied { return {.role = role, .object = stage.plane(std::move(texel))}; }
 
-    auto plane(reconstruction_history_role role, std::array<float, 4> texel) const -> Supplied {
-        return plane(role, [texel](std::uint32_t, std::uint32_t) { return texel; });
-    }
+    auto plane(reconstruction_history_role role, std::array<float, 4> texel) const -> Supplied { return {.role = role, .object = stage.solid(texel)}; }
 
     auto draw(std::initializer_list<Supplied> supplied) const -> void { stage.run(reconstruction_history_plan, history, {.role = reconstruction_history_role_picture, .object = picture}, supplied); }
 
-    auto draw(const auto& light, float meters = 2.0F) const -> void { draw({plane(reconstruction_history_role_light, light), plane(reconstruction_history_role_depth, level(meters))}); }
+    auto draw(const auto& light, int frames = 1) const -> void {
+        const auto given = plane(reconstruction_history_role_light, light);
+        std::ranges::for_each(std::views::repeat(given, frames), [&](const Supplied& source) { draw({source, depth}); });
+    }
 
-    auto shown() const -> std::vector<std::array<float, 4>> { return test::metal::Operation_stage::texels(picture); }
+    auto shown() const -> std::vector<std::array<float, 4>> { return test::metal::texels(picture); }
 };
+
+template <std::uint32_t Width = side>
+auto with_view(std::invocable<View> auto run) -> void {
+    test::metal::with_stage(Width, Width, [&](Operation_stage stage) {
+        stage.stream.reset(graphics_stream_create());
+        REQUIRE(stage.stream != nullptr);
+        run(View{std::move(stage)});
+    });
+}
 
 }
 
@@ -72,29 +83,23 @@ struct View {
 TEST_CASE("Accumulation without a half life is the mean of every frame, and a surface that comes into view starts from its own light", "[gpu][reconstruction]") {
     const auto [meters, want] = GENERATE(table<float, std::array<float, 4>>({{2.0F, {0.5F, 0.625F, 0.5F, 1.0F}}, {5.0F, {0.5F, 1.0F, 1.0F, 1.0F}}}));
     CAPTURE(meters);
-    @autoreleasepool {
-        const View view;
+    with_view([&](const View& view) {
         std::ranges::for_each(std::array<std::array<float, 4>, 3>{{{0.0F, 1.0F, 0.5F, 1.0F}, {1.0F, 0.0F, 0.5F, 1.0F}, {0.5F, 0.5F, 0.0F, 1.0F}}}, [&](const auto& light) { view.draw(light); });
-        view.draw(std::array{0.5F, 1.0F, 1.0F, 1.0F}, meters);
+        view.draw({view.plane(reconstruction_history_role_light, {0.5F, 1.0F, 1.0F, 1.0F}), view.plane(reconstruction_history_role_depth, level(meters))});
         std::ranges::for_each(view.shown(), [&](const auto& texel) { CHECK_THAT(texel, Catch::Matchers::RangeEquals(want, test::Tolerance{1.0e-4})); });
-    }
+    });
 }
 
 TEST_CASE("A frame loses half its weight in one half life at any frame rate", "[gpu][reconstruction]") {
     const auto rate = GENERATE(4, 16, 60);
     CAPTURE(rate);
-    @autoreleasepool {
-        View view;
+    with_view([&](View view) {
         view.history.accumulation.interval = 1.0F / static_cast<float>(rate);
         view.history.accumulation.half_life = 1.0F;
-        const auto depth = view.plane(reconstruction_history_role_depth, level(2.0F));
-        const auto lit = view.plane(reconstruction_history_role_light, level(1.0F));
-        const auto dark = view.plane(reconstruction_history_role_light, level(0.0F));
-        const auto frame = [&](const Supplied& light) { view.draw({light, depth}); };
-        std::ranges::for_each(std::views::repeat(lit, 12 * rate), frame);
-        std::ranges::for_each(std::views::repeat(dark, rate), frame);
+        view.draw(level(1.0F), 12 * rate);
+        view.draw(level(0.0F), rate);
         CHECK_THAT(view.shown().front()[0], Catch::Matchers::WithinAbs(0.5, 2e-3));
-    }
+    });
 }
 
 TEST_CASE("Noisy layers of light converge to their means while the albedo keeps every edge", "[gpu][reconstruction]") {
@@ -103,10 +108,9 @@ TEST_CASE("Noisy layers of light converge to their means while the albedo keeps 
     constexpr std::array light{2.0F, 1.0F, 0.5F};
     const bool paired = GENERATE(false, true);
     CAPTURE(paired);
-    @autoreleasepool {
-        View view{wide};
+    with_view<wide>([&](View view) {
         view.history.rounds = 4U;
-        view.history.settled = static_cast<float>(frames * wide * wide);
+        view.history.settled = static_cast<float>(frames * view.stage.size.pixels());
         const auto reflected = [](std::uint32_t x, std::uint32_t y) static { return (x / 4U + y / 4U) % 2U == 0U ? 0.1F : 0.8F; };
         const auto noise = [](std::uint32_t x, std::uint32_t y, std::size_t draw) static {
             const auto hashed = ((std::size_t{y} * wide + x) * 2'654'435'761U ^ draw * 40'503U) * 2'246'822'519U;
@@ -119,47 +123,42 @@ TEST_CASE("Noisy layers of light converge to their means while the albedo keeps 
         const auto frame = [&](std::size_t at) {
             const auto mirrored = [&](std::uint32_t x, std::uint32_t y) { return paired ? noise(x, y, at + frames) : 0.0F; };
             const auto total = view.plane(reconstruction_history_role_light, [&](std::uint32_t x, std::uint32_t y) { return lit(reflected(x, y) * noise(x, y, at) + mirrored(x, y)); });
-            const auto specular = view.plane(reconstruction_history_role_reflected, [&](std::uint32_t x, std::uint32_t y) { return lit(mirrored(x, y)); });
-            paired ? view.draw({total, albedo, depth, normal, specular}) : view.draw({total, albedo, depth, normal});
+            paired ? view.draw({total, albedo, depth, normal, view.plane(reconstruction_history_role_reflected, [&](std::uint32_t x, std::uint32_t y) { return lit(mirrored(x, y)); })})
+                   : view.draw({total, albedo, depth, normal});
         };
         std::ranges::for_each(std::views::indices(frames), frame);
-        const auto result = view.shown();
-        std::ranges::for_each(std::views::indices(result.size()), [&](std::size_t at) {
-            const auto x = static_cast<std::uint32_t>(at % wide);
-            const auto y = static_cast<std::uint32_t>(at / wide);
+        view.stage.each_pixel(view.shown(), [&](std::uint32_t x, std::uint32_t y, const std::array<float, 4>& texel) {
             CAPTURE(x, y);
-            CHECK(std::abs(result[at][3] - 1.0F) < 1.0e-3F);
-            std::ranges::for_each(
-                std::views::indices(light.size()), [&](std::size_t channel) { CHECK(std::abs(result[at][channel] / ((reflected(x, y) + (paired ? 1.0F : 0.0F)) * light[channel]) - 1.0F) < 0.2F); });
+            const float share = reflected(x, y) + static_cast<float>(paired);
+            CHECK(std::abs(texel[3] - 1.0F) < 1.0e-3F);
+            std::ranges::for_each(std::views::indices(light.size()), [&](std::size_t channel) { CHECK(std::abs(texel[channel] / (share * light[channel]) - 1.0F) < 0.2F); });
         });
-    }
+    });
 }
 
 TEST_CASE("A steady point of light keeps its brightness on a dark wall", "[gpu][reconstruction]") {
-    @autoreleasepool {
-        View view;
+    with_view([](View view) static {
         view.history.rounds = 1U;
         view.history.accumulation.clip = 1.25F;
         view.history.accumulation.certainty = 3.0F;
-        const auto wall = [](std::uint32_t x, std::uint32_t y) static { return level(x == 1U && y == 1U ? 4.0F : 0.3F); };
-        std::ranges::for_each(std::views::repeat(wall, 8), [&](const auto& light) { view.draw(light); });
+        view.draw([](std::uint32_t x, std::uint32_t y) static { return level(x == 1U && y == 1U ? 4.0F : 0.3F); }, 8);
         CHECK_THAT(view.shown()[side + 1U][0], Catch::Matchers::WithinAbs(4.0, 1.0e-4));
-    }
+    });
 }
 
 TEST_CASE("A dimmed lamp leaves no old light behind, though one sample a pixel hides the change", "[gpu][reconstruction]") {
-    @autoreleasepool {
-        View view;
+    with_view([](View view) static {
         view.history.accumulation.response = 3.0F;
         view.history.accumulation.certainty = 3.0F;
         std::mt19937 random{7};
-        const auto sampled = [&](float light) { view.draw([&](std::uint32_t, std::uint32_t) { return level(std::bernoulli_distribution{}(random) ? 2.0F * light : 0.0F); }); };
+        std::bernoulli_distribution lit{};
+        const auto sampled = [&](float light) { view.draw([&](std::uint32_t, std::uint32_t) { return level(lit(random) ? 2.0F * light : 0.0F); }); };
         std::ranges::for_each(std::views::repeat(1.0F, 60), sampled);
         std::ranges::for_each(std::views::repeat(0.3F, 16), sampled);
         const auto shown = view.shown();
         const auto light = std::ranges::fold_left(shown, 0.0F, [](float sum, const auto& texel) static { return sum + texel[0]; }) / static_cast<float>(shown.size());
         CHECK_THAT(light, Catch::Matchers::WithinAbs(0.3, 0.15));
-    }
+    });
 }
 
 }

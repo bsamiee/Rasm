@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -27,13 +26,7 @@
 namespace imaging {
 namespace {
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr float endless = std::numeric_limits<float>::infinity();
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-constexpr auto sigmoid = [](imaging_tone_curve display) static { return imaging_tone_curve_sigmoid{.tone_curve = display, .exponent = 1.5F, .skew = 1, .shown_gray = 0.18F}; };
 
 constexpr auto rational = [](imaging_tone_curve_rational curve, imaging_tone_curve display, float white) static {
     curve.tone_curve = display;
@@ -41,9 +34,7 @@ constexpr auto rational = [](imaging_tone_curve_rational curve, imaging_tone_cur
     return curve;
 };
 
-constexpr auto reinhard = [](imaging_tone_curve display) static { return rational(imaging_tone_curve_rational_reinhard, display, endless); };
-
-constexpr auto neutral = [](imaging_tone_curve display) static { return display; };
+constexpr auto reinhard = [](imaging_tone_curve display) static { return rational(imaging_tone_curve_rational_reinhard, display, std::numeric_limits<float>::infinity()); };
 
 }
 
@@ -101,7 +92,7 @@ TEST_CASE("The ACES 2 rendering for 100 nits shows neutral light on its publishe
         const Image atlas{.gpu = image.gpu, .extent = MTLSizeMake(imaging_aces_table_width, imaging_aces_table_rows, 1)};
         const auto tables = image.plane(atlas.pass("imaging_aces_table", {}, {image.uniform(rendering)}), imaging_aces_table_width);
         const auto rendered = [&](std::uint32_t inverted, std::span<const std::array<float, 4>> from) {
-            const imaging_aces settings{.tables = std::bit_cast<shading_texture_table>(tables.gpuResourceID), .rendering = rendering, .inverted = inverted};
+            const imaging_aces settings{.tables = texture_table(tables), .rendering = rendering, .inverted = inverted};
             return image.color_program("imaging_aces", settings, from, {tables});
         };
         const auto display = rendered(0U, scene);
@@ -141,13 +132,13 @@ TEST_CASE("A picture edited in display space returns to the light that shows it,
             CHECK_THAT(along(0U, restored) | std::views::join, Catch::Matchers::RangeEquals(shown | std::views::join, test::Tolerance{2e-5 * double{peak}, 0}));
             CHECK_THAT(restored | std::views::take(dark) | std::views::join, Catch::Matchers::RangeEquals(scene | std::views::take(dark) | std::views::join, test::Tolerance{1e-6, 1e-2}));
         };
-        returns("imaging_tone_curve_sigmoid", sigmoid);
+        returns("imaging_tone_curve_sigmoid", [](imaging_tone_curve display) static { return imaging_tone_curve_sigmoid{.tone_curve = display, .exponent = 1.5F, .skew = 1, .shown_gray = 0.18F}; });
         returns("imaging_tone_curve_sigmoid", [](imaging_tone_curve display) static { return imaging_tone_curve_sigmoid{.tone_curve = display, .exponent = 0.9F, .skew = 3, .shown_gray = 0.1F}; });
         returns("imaging_tone_curve_rational", reinhard);
         returns("imaging_tone_curve_rational", [](imaging_tone_curve display) static { return rational(imaging_tone_curve_rational_reinhard, display, 16); });
         returns("imaging_tone_curve_rational", [](imaging_tone_curve display) static { return imaging_tone_curve_hable(display, 0.22F, 0.3F, 0.1F, 0.2F, 0.01F, 0.3F, 11.2F); });
         returns("imaging_tone_curve_logarithmic", [](imaging_tone_curve display) static { return imaging_tone_curve_logarithmic{.tone_curve = display, .white = 11.2F, .bias = 0.85F}; });
-        returns("imaging_tone_curve_neutral", neutral);
+        returns("imaging_tone_curve_neutral", std::identity{});
     });
 }
 

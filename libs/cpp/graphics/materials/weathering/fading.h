@@ -65,7 +65,7 @@ static inline float material_fading_dose(const float lightfastness, const float 
     constexpr float behind_glass = 1.585F;
     constexpr float absorption_tail = 0.05F;
     const float duration = metal::min(years, held.age);
-    const float sky = metal::saturate(held.surroundings.visibility.value * held.local_visibility);
+    const float sky = metal::saturate(held.sky_visibility().value);
     const auto illuminated = [&] {
         constexpr float path = 0.4F;
         const float3 toward = held.toward(lean, heading);
@@ -76,11 +76,8 @@ static inline float material_fading_dose(const float lightfastness, const float 
     const float light = duration * brightness * (1.0F - hidden) * metal::mix(sun > 0.0F ? illuminated() : sky, 1.0F, even)
                         * (sizes.rate(held) * uneven(sizes.field(held.stock, seed, patch_wavelength), unevenness)).value;
     const float crown = metal::saturate(held.shape(crest).convexity.x * crest);
-    const auto kept = [&](const float lasting) __attribute__((always_inline)) {
-        const float dose = lasting > 0.0F ? light * daylight_year * noticed / material_fading_dose(lasting, filtered) : 0.0F;
-        return metal::exp(-dose - rubbing * crown);
-    };
-    const float3 left(kept(lightfastness.x), kept(lightfastness.y), kept(lightfastness.z));
+    const auto lost = [&](const float lasting) __attribute__((always_inline)) { return lasting > 0.0F ? (light * daylight_year * noticed) / material_fading_dose(lasting, filtered) : 0.0F; };
+    const float3 left = metal::exp(-rubbing * crown - float3(lost(lightfastness.x), lost(lightfastness.y), lost(lightfastness.z)));
     const float struck = light * metal::powr(1.0F - filtered, behind_glass);
     const float open = metal::max(struck - holding, 0.0F);
     const float loosened = safe_div(open, chalking);

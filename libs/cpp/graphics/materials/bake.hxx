@@ -7,7 +7,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -115,7 +114,7 @@ private:
     auto measuring_tasks(const Window& window, std::optional<std::size_t> reader = std::nullopt) -> std::vector<Task>;
 
     MEANING("Forms the last surface over a window, or the one a survey is taken of, part by part") auto window_tasks(
-        const Window& window, std::optional<std::size_t> survey, const std::function<Output()>& into, bool keeps) -> std::vector<Task>;
+        const Window& window, std::shared_ptr<const Output> output, std::optional<std::size_t> survey = std::nullopt) -> std::vector<Task>;
 
     auto plan_overview(bool surrounded) -> void;
     auto close(const std::array<Tile_seam, 2U>& cuts) -> void;

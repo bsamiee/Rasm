@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "graphics/effects/water/surface.h"
+#include "metal/buffer.hxx"
 #include "metal/operation.hxx"
 
 namespace effects {
@@ -42,27 +43,18 @@ struct Pond : test::metal::Operation_stage {
     Pond()
         : Operation_stage{1U, 1U} {}
 
-    auto even(float light) const -> id<MTLTexture> _Nonnull {
-        return plane({.width = 16U, .height = 16U}, [light](std::uint32_t, std::uint32_t) { return std::array{light, light, light, 1.0F}; });
-    }
-
-    auto half_lit(std::uint32_t levels) const -> id<MTLTexture> _Nonnull {
-        constexpr auto side = 64U;
+    auto half_lit(std::uint32_t side, bool mipmapped) const -> id<MTLTexture> _Nonnull {
         constexpr auto dark = 36U;
-        MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:side height:side mipmapped:NO];
-        descriptor.mipmapLevelCount = levels;
-        descriptor.storageMode = MTLStorageModeShared;
-        const id<MTLTexture> made = [device newTextureWithDescriptor:descriptor];
-        REQUIRE(made != nil);
-        std::ranges::for_each(std::views::indices(levels), [&](std::uint32_t level) {
+        const auto made = target({.width = side, .height = side}, MTLPixelFormatRGBA32Float, mipmapped);
+        std::ranges::for_each(std::views::indices(made.mipmapLevelCount), [&](NSUInteger level) {
             const auto span = 1U << level;
             const auto across = side / span;
-            const auto texels = std::views::indices(across * across) | std::views::transform([&](std::uint32_t at) {
-                const auto end = (at % across + 1U) * span;
-                const auto lit = 100.0F * static_cast<float>(std::min(end > dark ? end - dark : 0U, span)) / static_cast<float>(span);
+            const auto texels = test::metal::sampled(across, across, [&](std::uint32_t column, std::uint32_t) {
+                const auto end = (column + 1U) * span;
+                const auto lit = 100.0F * static_cast<float>(end - std::clamp(dark, end - span, end)) / static_cast<float>(span);
                 return std::array{lit, lit, lit, 1.0F};
-            }) | std::ranges::to<std::vector>();
-            [made replaceRegion:MTLRegionMake2D(0U, 0U, across, across) mipmapLevel:level withBytes:texels.data() bytesPerRow:across * sizeof(texels.front())];
+            });
+            test::metal::write_texels(made, texels, level);
         });
         return made;
     }
@@ -82,10 +74,13 @@ TEST_CASE_METHOD(Pond, "Rough water mirrors as wide a part of the whole picture 
         scene.look.roughness = 0.3F;
         scene.whole = straight_down;
         scene.whole.camera.lens = {.kind = shading_camera_projection_rectilinear, .width = 64U, .height = 64U, .size = {1.0F, 1.0F}};
-        const auto shown = [&](std::uint32_t levels) { return light(scene, {{.role = effect_water_role_scene, .object = even(0.0F)}, {.role = effect_water_role_whole, .object = half_lit(levels)}}); };
-        const auto leveled = shown(7U);
+        const auto black = solid({.width = 16U, .height = 16U}, {0, 0, 0, 1});
+        const auto shown = [&](bool mipmapped) {
+            return light(scene, {{.role = effect_water_role_scene, .object = black}, {.role = effect_water_role_whole, .object = half_lit(scene.whole.camera.lens.width, mipmapped)}});
+        };
+        const auto leveled = shown(true);
         REQUIRE(leveled > 0.1);
-        CHECK_THAT(shown(1U), WithinRel(leveled, 0.25));
+        CHECK_THAT(shown(false), WithinRel(leveled, 0.25));
     }
 }
 
@@ -100,7 +95,8 @@ TEST_CASE_METHOD(Pond, "Ripples too small to draw spread the sun as Cox and Munk
         const shading_light sun{.shape = shading_light_shape_distant, .center = {.x = 0.0F, .y = 1.0F, .z = 0.0F}, .angular_radius = radius, .radiance = {.x = radiance, .y = radiance, .z = radiance}};
         scene.lamps = &sun;
         scene.lamp_count = 1U;
-        CHECK_THAT(light(scene, {{effect_water_role_surroundings, even(0.0F)}}), WithinRel(facing / (8.0 * std::numbers::pi * variance), 0.1));
+        CHECK_THAT(
+            light(scene, {{.role = effect_water_role_surroundings, .object = solid({.width = 16U, .height = 16U}, {0, 0, 0, 1})}}), WithinRel(facing / (8.0 * std::numbers::pi * variance), 0.1));
     }
 }
 

@@ -1,7 +1,6 @@
 #include <metal_stdlib>
 
 #include "graphics/imaging/analysis/structure_tensor.h"
-#include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/kernel.h"
@@ -14,13 +13,24 @@
 #include "sites.hxx"
 #include "stippling.h"
 
-namespace {
-
 // --- [VALUES] --------------------------------------------------------------------------
+
+constant bool stipple_stretches [[function_constant(imaging_stipple_constant_stretches)]];
+
+namespace {
 
 constexpr constant uint most_levels = 15U;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+inline auto quad_masses(const metal::texture2d<float, metal::access::read> level, const uint2 corner) -> float4 {
+    const uint2 extent = texture_extent(level);
+    const bool2 inside = corner < extent;
+    const bool2 next = corner + 1U < extent;
+    const auto [top_left, top_right] = clamped_pair<2, 1>(level, int2(corner));
+    const auto [bottom_left, bottom_right] = clamped_pair<2, 1>(level, int2(corner), int2(0, 1));
+    return metal::select(float4(0.0F), float4(top_left.r, top_right.r, bottom_left.r, bottom_right.r), bool4(inside.x, next.x, inside.x, next.x) && bool4(inside.y, inside.y, next.y, next.y));
+}
 
 inline auto split(const float share, const float2 masses) -> float2 {
     const float whole = masses.x + masses.y;
@@ -29,6 +39,10 @@ inline auto split(const float share, const float2 masses) -> float2 {
 }
 
 inline auto pixel_under(const float2 place, const uint2 extent) -> uint2 { return metal::min(uint2(metal::max(place, 0.0F)), extent - 1U); }
+
+inline auto dot_at(const metal::texture2d<float, metal::access::read> sites, const Site_table table, const uint2 at, const uint count) -> float4 {
+    return table.index(at) < count ? sites.read(at) : float4(-1.0F, -1.0F, 0.0F, 0.0F);
+}
 
 template <typename State, typename Visit, typename Continue>
 inline auto gathered(const device uint* const links, const Site_table table, const float2 middle, const float reach, const State start, const Visit visit, const Continue continuing) -> State {
@@ -45,7 +59,7 @@ inline auto gathered(const device uint* const links, const Site_table table, con
     const auto advanced = [&](const uint, const Walk held) {
         const auto opened = [&] {
             const uint2 cell = first + uint2(held.bin % span.x, held.bin / span.x);
-            return Walk{held.bin + 1U, links[count + table.number(cell) - 1U], held.value};
+            return Walk{held.bin + 1U, links[count + table.index(cell)], held.value};
         };
         return held.number != 0U ? Walk{held.bin, links[held.number - 1U], visit(held.number, held.value)} : opened();
     };
@@ -69,12 +83,8 @@ inline auto gathered(const device uint* const links, const Site_table table, con
 
 [[kernel]] void imaging_stipple_total(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> finer [[texture(1)]]) {
     const uint2 at = grid_position();
-    const uint2 extent = texture_extent(finer);
-    const float sum = fold(Steps<4U>(), 0.0F, [&](const uint index, const float held) {
-        const uint2 child = 2U * at + uint2(index % 2U, index / 2U);
-        return metal::all(child < extent) ? held + finer.read(child).r : held;
-    });
-    output.write(float4(sum), at);
+    const float4 mass = quad_masses(finer, 2U * at);
+    output.write(float4(mass.x + mass.y + mass.z + mass.w), at);
 }
 
 // --- [SITES]
@@ -92,25 +102,20 @@ inline auto gathered(const device uint* const links, const Site_table table, con
     const uint2 at = grid_position();
     const uint2 extent = texture_extent(totals[0]);
     const Site_table table{texture_extent(sites), float2(extent)};
-    const uint dot = table.number(at) - 1U;
+    const uint dot = table.index(at);
     const auto started = [&] {
         const uint levels = sequence_depth(metal::max(extent.x, extent.y));
         const float2 even = sample_sequence(uint2(0U), 0U, stipple.seed, stipple.dots)(dot).square;
         const float2 share = metal::fract(even + stipple.jitter * unit_draws(int2(at), stipple.seed).xy);
         const float whole = totals[levels].read(uint2(0U)).r;
         const Descent found = fold(Steps<most_levels>(levels), Descent{uint2(0U), share}, [&](const uint step, const Descent held) {
-            const uint level = levels - 1U - step;
             const uint2 corner = 2U * held.cell;
-            const auto mass = [&](const uint2 offset) {
-                const uint2 child = corner + offset;
-                return metal::all(child < texture_extent(totals[level])) ? totals[level].read(child).r : 0.0F;
-            };
-            const float4 masses(mass(uint2(0U)), mass(uint2(1U, 0U)), mass(uint2(0U, 1U)), mass(uint2(1U)));
+            const float4 masses = quad_masses(totals[levels - 1U - step], corner);
             const float2 across = split(held.share.x, masses.xy + masses.zw);
             const float2 down = split(held.share.y, across.x > 0.0F ? masses.yw : masses.xz);
             return Descent{corner + uint2(float2(across.x, down.x)), float2(across.y, down.y)};
         });
-        return dot < stipple.dots && whole > 0.0F ? float4(float2(found.cell) + found.share, 0.0F, 1.0F) : float4(-1.0F, -1.0F, 0.0F, 0.0F);
+        return whole > 0.0F ? float4(float2(found.cell) + found.share, 0.0F, 1.0F) : float4(-1.0F, -1.0F, 0.0F, 0.0F);
     };
     const auto carried = [&] {
         const float4 held = before.read(at);
@@ -122,28 +127,24 @@ inline auto gathered(const device uint* const links, const Site_table table, con
         const bool stays = held.x >= 0.0F && moved.confidence > 0.5F && graphics::shading::inside_extent(place, extent) && !movement.cut(place, -elapsed);
         return stays ? float4(place, held.zw) : started();
     };
-    sites.write(metal::is_null_texture(before) ? started() : carried(), at);
+    sites.write(dot < stipple.dots ? (metal::is_null_texture(before) ? started() : carried()) : float4(-1.0F, -1.0F, 0.0F, 0.0F), at);
 }
 
-[[kernel]] void imaging_stipple_claim(
-    metal::texture2d<float, metal::access::read> sites [[texture(0)]], metal::texture2d<float, metal::access::read> darkness [[texture(1)]], device metal::atomic_uint* const owners [[buffer(0)]]) {
+[[kernel]] void imaging_stipple_claim(metal::texture2d<float, metal::access::read> sites [[texture(0)]],
+    metal::texture2d<float, metal::access::read> darkness [[texture(1)]],
+    device metal::atomic_uint* const owners [[buffer(0)]],
+    const constant uint& dots [[buffer(1)]]) {
     const uint2 at = grid_position();
-    const Site_table table{texture_extent(sites), float2(texture_extent(darkness))};
-    const float2 place = sites.read(at).xy;
-    const uint2 pixel = pixel_under(place, texture_extent(darkness));
-    static_cast<void>(place.x >= 0.0F ? metal::atomic_fetch_max_explicit(owners + pixel.x + darkness.get_width() * pixel.y, table.number(at), metal::memory_order_relaxed) : 0U);
+    const uint2 extent = texture_extent(darkness);
+    const Site_table table{texture_extent(sites), float2(extent)};
+    const float2 place = dot_at(sites, table, at, dots).xy;
+    const uint2 pixel = pixel_under(place, extent);
+    static_cast<void>(place.x >= 0.0F ? metal::atomic_fetch_max_explicit(owners + pixel.x + extent.x * pixel.y, table.number(at), metal::memory_order_relaxed) : 0U);
 }
 
 [[kernel]] void imaging_stipple_mask(metal::texture2d<float, metal::access::write> mask [[texture(0)]], const device uint* const owners [[buffer(0)]]) {
     const uint2 at = grid_position();
     mask.write(float4(owners[at.x + mask.get_width() * at.y] != 0U), at);
-}
-
-[[kernel]] void imaging_stipple_ground(
-    metal::texture2d<uint, metal::access::write> numbers [[texture(0)]], metal::texture2d<float, metal::access::read> nearest [[texture(1)]], const device uint* const owners [[buffer(0)]]) {
-    const uint2 at = grid_position();
-    const int2 site = labeled_sites(nearest.read(at)).xy;
-    numbers.write(uint4(site.x >= 0 ? owners[uint(site.x) + numbers.get_width() * uint(site.y)] : 0U), at);
 }
 
 [[kernel]] void imaging_stipple_index(metal::texture2d<float, metal::access::write> axes [[texture(0)]],
@@ -155,10 +156,10 @@ inline auto gathered(const device uint* const links, const Site_table table, con
     const uint2 at = grid_position();
     const uint2 extent = texture_extent(darkness);
     const Site_table table{texture_extent(sites), float2(extent)};
-    const float2 center = sites.read(at).xy;
+    const float2 center = dot_at(sites, table, at, stipple.dots).xy;
     const float2 uv = center / table.whole;
     const uint number = table.number(at);
-    const uint head = table.texels.x * table.texels.y + table.number(texel_under(uv, table.texels)) - 1U;
+    const uint head = table.texels.x * table.texels.y + table.index(texel_under(uv, table.texels));
     const uint next = center.x >= 0.0F ? metal::atomic_exchange_explicit(links + head, number, metal::memory_order_relaxed) : 0U;
     metal::atomic_store_explicit(links + number - 1U, next, metal::memory_order_relaxed);
     const Orientation direction = Orientation::of(sampled_or(form, uv, float4(0.0F)).xyz);
@@ -170,24 +171,25 @@ inline auto gathered(const device uint* const links, const Site_table table, con
 }
 
 [[kernel]] void imaging_stipple_cells(metal::texture2d<uint, metal::access::write> numbers [[texture(0)]],
-    metal::texture2d<float, metal::access::read> nearest [[texture(1)]],
-    metal::texture2d<float, metal::access::read> sites [[texture(2)]],
-    metal::texture2d<float, metal::access::read> axes [[texture(3)]],
-    metal::texture2d<float, metal::access::read> darkness [[texture(4)]],
-    const device uint* const owners [[buffer(0)]],
-    const device uint* const links [[buffer(1)]],
-    const constant imaging_stipple& stipple [[buffer(2)]]) {
+    metal::texture2d<float, metal::access::read> sites [[texture(1), function_constant(stipple_stretches)]],
+    metal::texture2d<float, metal::access::read> axes [[texture(2), function_constant(stipple_stretches)]],
+    metal::texture2d<float, metal::access::read> darkness [[texture(3), function_constant(stipple_stretches)]],
+    const device packed_ushort2* const nearest [[buffer(0)]],
+    const device uint* const owners [[buffer(1)]],
+    const device uint* const links [[buffer(2), function_constant(stipple_stretches)]],
+    const constant imaging_stipple& stipple [[buffer(3), function_constant(stipple_stretches)]]) {
     struct Nearest {
         float distance;
         uint number;
     };
 
     const uint2 at = grid_position();
-    const float2 middle = graphics::shading::sample_position(at);
-    const int2 site = labeled_sites(nearest.read(at)).xy;
-    const uint first = site.x >= 0 ? owners[uint(site.x) + numbers.get_width() * uint(site.y)] : 0U;
-    const Site_table table{texture_extent(sites), float2(texture_extent(numbers))};
+    const uint width = numbers.get_width();
+    const ushort2 site = nearest[at.y * width + at.x];
+    const uint first = site.x != USHRT_MAX ? owners[uint(site.x) + width * uint(site.y)] : 0U;
     const auto closest = [&] {
+        const float2 middle = graphics::shading::sample_position(at);
+        const Site_table table{texture_extent(sites), float2(texture_extent(numbers))};
         const auto measured = [&](const uint number) {
             const uint2 cell = table.texel(number);
             const float4 axis = axes.read(cell);
@@ -198,12 +200,12 @@ inline auto gathered(const device uint* const links, const Site_table table, con
         const float farthest = metal::powr(metal::sqrt(metal::max(stipple.stretch, stipple.dark_stretch)), 1.0F - stipple.joining);
         const float reach = metal::sqrt(start.distance) * farthest;
         const auto nearer = [&](const uint number, const Nearest held) {
-            const Nearest other = measured(number);
-            return other.distance < held.distance || (other.distance <= held.distance && number > held.number) ? other : held;
+            const Nearest other = number == first ? start : measured(number);
+            return other.distance < held.distance || (other.distance == held.distance && number > held.number) ? other : held;
         };
         return gathered(links, table, middle, reach, start, nearer, [](const Nearest) { return true; }).number;
     };
-    numbers.write(uint4(first != 0U && darkness.read(at).g > 0.0F ? closest() : first), at);
+    numbers.write(uint4(stipple_stretches && first != 0U && darkness.read(at).g > 0.0F ? closest() : first), at);
 }
 
 [[kernel]] void imaging_stipple_move(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -216,7 +218,7 @@ inline auto gathered(const device uint* const links, const Site_table table, con
     const uint2 extent = texture_extent(numbers);
     const Site_table table{texture_extent(sites), float2(extent)};
     const uint number = table.number(at);
-    const float4 held = sites.read(at);
+    const float4 held = dot_at(sites, table, at, stipple.dots);
     const auto moved = [&] {
         const uint2 pixel = pixel_under(held.xy, extent);
         const float4 total = sums[number - 1U].total();
@@ -251,8 +253,8 @@ inline auto gathered(const device uint* const links, const Site_table table, con
     const uint2 extent = texture_extent(darkness);
     const Site_table table{texture_extent(sites), float2(extent)};
     const float2 limits = table.side() * float2(stipple.least_radius, stipple.greatest_radius);
-    const float carried = sums[table.number(at) - 1U].total().w;
-    const float tone = darkness.read(pixel_under(sites.read(at).xy, extent)).g;
+    const float carried = sums[table.index(at)].total().w;
+    const float tone = darkness.read(pixel_under(dot_at(sites, table, at, stipple.dots).xy, extent)).g;
     const float stated = metal::mix(limits.x, limits.y, metal::sqrt(tone));
     const float radius = metal::clamp(metal::mix(stated, metal::sqrt(carried * M_1_PI_F), stipple.carrying), limits.x, limits.y);
     marks.write(float4(axes.read(at).xyz, carried > 0.0F ? radius : 0.0F), at);
@@ -271,7 +273,8 @@ inline auto gathered(const device uint* const links, const Site_table table, con
     const float radius = table.side() * stipple.greatest_radius;
     const float longest = metal::sqrt(metal::max(stipple.stretch, stipple.dark_stretch));
     const bool disc = metal::is_null_texture(stamp);
-    const float reach = disc ? (stipple.dark_stretch > 0.0F ? radius * longest + M_SQRT1_2_F : (radius + 0.5F * longest) * longest) : radius * metal::length(float2(longest, 1.0F / longest));
+    const bool elongated = stipple.dark_stretch > 0.0F;
+    const float reach = disc ? (elongated ? radius * longest + M_SQRT1_2_F : (radius + 0.5F * longest) * longest) : radius * metal::length(float2(longest, 1.0F / longest));
     const auto covered = [&](const uint number, const float held) {
         const uint2 cell = table.texel(number);
         const float4 mark = marks.read(cell);
@@ -279,14 +282,16 @@ inline auto gathered(const device uint* const links, const Site_table table, con
         const float2 scale(1.0F / mark.z, mark.z);
         const metal::float2x2 axes = rotation(mark.xy);
         const float2 local = (offset * axes) * scale;
-        const auto stamped = [&] { return sampled_or(stamp, 0.5F + 0.5F * local / mark.w, float4(0.0F)).r; };
-        const auto dotted = [&] {
-            const metal::float2x2 turned = metal::transpose(axes);
-            return stipple.dark_stretch > 0.0F ? disc_moments(local / mark.w, turned[0] * scale / mark.w, turned[1] * scale / mark.w).covered().value
-                                               : metal::saturate((mark.w - metal::length(local)) / mark.z + 0.5F);
+        const float2 margin = !disc ? float2(0.0F) : elongated ? M_SQRT1_2_F * scale : float2(0.5F * mark.z);
+        const auto hit = [&] {
+            const float2 unit = local / mark.w;
+            const auto elliptical = [&] {
+                const metal::float2x2 turned = metal::transpose(axes);
+                return disc_moments(unit, turned[0] * scale / mark.w, turned[1] * scale / mark.w).covered().value;
+            };
+            return !disc ? stamp.sample(unit_linear, 0.5F + 0.5F * unit, metal::level(0.0F)).r : elongated ? elliptical() : metal::saturate((mark.w - metal::length(local)) / mark.z + 0.5F);
         };
-        const float2 margin = !disc ? float2(0.0F) : stipple.dark_stretch > 0.0F ? M_SQRT1_2_F * scale : float2(0.5F * mark.z);
-        return mark.w > 0.0F && metal::all(metal::abs(local) <= mark.w + margin) ? metal::max(held, disc ? dotted() : stamped()) : held;
+        return mark.w > 0.0F && metal::all(metal::abs(local) <= mark.w + margin) ? metal::max(held, hit()) : held;
     };
     const float coverage = gathered(links, table, middle, reach, 0.0F, covered, [](const float held) { return held < 1.0F; });
     output.write(metal::mix(associated(float4(float3(stipple.paper), stipple.covering)), associated(float4(float3(stipple.ink), stipple.inking)), coverage) * picture.read(at).a, at);

@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 #include "data/outcomes/borrowed.hxx"
@@ -34,42 +35,24 @@ namespace {
 
 constexpr auto usual_cycles = 2U;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Segment {
-    std::int64_t first;
-    std::int64_t size;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [WINDOWS]
 
-auto remainder_of(std::int64_t value, std::int64_t divisor) -> std::int64_t { return (value % divisor + divisor) % divisor; }
+auto segments_of(std::int64_t first, std::int64_t last, std::int64_t length, std::int64_t step) {
+    struct Segment {
+        std::int64_t lattice;
+        std::uint32_t offset;
+        std::uint32_t size;
+    };
 
-auto segments_of(std::int64_t first, std::int64_t size, std::int64_t length, std::int64_t step) -> std::vector<Segment> {
-    const auto start = floor_of(first, length);
-    return std::views::indices(static_cast<std::size_t>((first + size - start + length - 1) / length))
-           | std::views::transform([=](std::size_t repeat) {
-                 const auto near = std::max(first, start + static_cast<std::int64_t>(repeat) * length);
-                 const auto far = std::min(first + size, start + (static_cast<std::int64_t>(repeat) + 1) * length);
-                 return std::views::indices(static_cast<std::size_t>((far - near + step - 1) / step)) | std::views::transform([=](std::size_t index) {
-                     const auto from = near + static_cast<std::int64_t>(index) * step;
-                     return Segment{.first = from, .size = std::min(step, far - from)};
-                 });
-             })
-           | std::views::join
-           | std::ranges::to<std::vector>();
-}
-
-auto blocks_in(const Window& window, Texels extent, Texels step) -> std::vector<Window> {
-    const auto columns = segments_of(window.first.x, window.size.x, extent.x, step.x);
-    const auto rows = segments_of(window.first.y, window.size.y, extent.y, step.y);
-    return std::views::indices(columns.size() * rows.size()) | std::views::transform([&](std::size_t index) {
-        const auto [left, width] = columns[index % columns.size()];
-        const auto [top, height] = rows[index / columns.size()];
-        return Window{.first = {.x = left, .y = top}, .size = {.x = width, .y = height}};
-    }) | std::ranges::to<std::vector>();
+    const auto within = [=](std::int64_t start) {
+        const auto end = std::min(last, start + length);
+        return std::views::iota(std::max(first, start), end) | std::views::stride(step) | std::views::transform([=](std::int64_t from) {
+            return Segment{.lattice = from, .offset = static_cast<std::uint32_t>(from - start), .size = static_cast<std::uint32_t>(std::min(step, end - from))};
+        });
+    };
+    return std::views::iota(floor_of(first, length), last) | std::views::stride(length) | std::views::transform(within) | std::views::join | std::ranges::to<std::vector>();
 }
 
 // --- [START]
@@ -127,7 +110,9 @@ auto shaded_by(const Domain& domain, id<MTLTexture> normals) -> std::map<std::ui
 
 // --- [SUPPLIES]
 
-auto holds(const material_supply& supply, material_property property) -> bool { return std::ranges::contains(lanes_of(supply.lanes, supply.lane_count, 1U), property, &material_lane::property); }
+auto holds(const material_supply& supply, material_property property) -> bool {
+    return std::ranges::contains(std::span{supply.lanes} | std::views::take(std::max(1U, supply.lane_count)), property, &material_lane::property);
+}
 
 auto lay_lane(material_supply_row& row, std::uint32_t place, std::uint32_t channel, const material_lane& lane) -> void {
     const bool ranged = std::is_neq(lane.least <=> lane.most);
@@ -136,15 +121,14 @@ auto lay_lane(material_supply_row& row, std::uint32_t place, std::uint32_t chann
     row.channels |= channel << (4U * place);
 }
 
-auto rows_of(const material_supply& supply, id<MTLTexture> _Nullable relief) -> std::vector<material_supply_row> {
+auto rows_of(const material_supply& supply) -> std::vector<material_supply_row> {
     const auto unformed = std::bit_cast<std::array<float, material_texel_lanes>>(material_texel_unformed());
     const auto first = std::span{supply.lanes}.front().property;
     const bool normals = first == material_property_geometry_normal;
-    const auto stated = normals ? std::vector{material_lane{.property = material_property_height}}
-                                : lanes_of(supply.lanes, supply.lane_count, material_property_is_identity(first) ? 1U : material_property_lanes(first));
-    const id<MTLTexture> map = normals ? relief : id<MTLTexture>{supply.texture};
-    const auto handle = map != nil ? std::bit_cast<std::uint64_t>(map.gpuResourceID) : 0U;
     const bool names = material_property_is_identity(first);
+    const auto stated = normals ? std::vector{material_lane{.property = material_property_height}} : lanes_of(supply.lanes, supply.lane_count, names ? 1U : material_property_lanes(first));
+    const id<MTLTexture> texture = id<MTLTexture>{supply.texture};
+    const auto handle = normals ? 0U : std::bit_cast<std::uint64_t>(texture.gpuResourceID);
     const material_supply_row bare{
         .map = {.handle = names ? 0U : handle}, .names = {.handle = names ? handle : 0U}, .finished = supply.basis == material_supply_basis_finished ? 1U : 0U, .radius = supply.radius
     };
@@ -179,19 +163,16 @@ auto Tile::placed(scheduling::Pass pass) const -> scheduling::Pass {
     return pass;
 }
 
-auto floor_of(std::int64_t value, std::int64_t step) -> std::int64_t { return value - remainder_of(value, step); }
+auto floor_of(std::int64_t value, std::int64_t step) -> std::int64_t { return value - (value % step + step) % step; }
 
 auto tiles_in(const Window& window, Texels extent, std::int64_t step) -> std::vector<Tile> {
-    return blocks_in(window, extent, {.x = step, .y = step}) | std::views::transform([&](const Window& block) {
-        const auto wrapped = [&](int axis) { return static_cast<std::uint32_t>(remainder_of(block.first[axis], extent[axis])); };
-        return Tile{.first = {.x = wrapped(0), .y = wrapped(1)}, .width = static_cast<std::uint32_t>(block.size.x), .height = static_cast<std::uint32_t>(block.size.y), .lattice = block.first};
+    const auto rows = segments_of(window.first.y, window.end().y, extent.y, step);
+    const auto columns = segments_of(window.first.x, window.end().x, extent.x, step);
+    return std::views::indices(rows.size() * columns.size()) | std::views::transform([&](std::size_t index) {
+        const auto& row = rows[index / columns.size()];
+        const auto& column = columns[index % columns.size()];
+        return Tile{.first = {.x = column.offset, .y = row.offset}, .width = column.size, .height = row.size, .lattice = {.x = column.lattice, .y = row.lattice}};
     }) | std::ranges::to<std::vector>();
-}
-
-auto parts_of(const Window& window, Texels side) -> std::vector<Window> {
-    return blocks_in({.size = window.size}, window.size, side)
-           | std::views::transform([&](const Window& block) { return Window{.first = window.first + block.first, .size = block.size}; })
-           | std::ranges::to<std::vector>();
 }
 
 // --- [DOMAIN]
@@ -258,7 +239,7 @@ auto Domain::region(const Tile& tile, std::uint32_t stride, shading_kernel_origi
 
 auto lanes_of(std::span<const material_lane> lanes, std::uint32_t count, std::uint32_t whole) -> std::vector<material_lane> {
     const auto& first = lanes.front();
-    return count > 0U ? lanes.first(count) | std::ranges::to<std::vector>() : std::views::indices(whole) | std::views::transform([&](std::uint32_t lane) {
+    return count > 0U ? lanes | std::views::take(count) | std::ranges::to<std::vector>() : std::views::indices(whole) | std::views::transform([&](std::uint32_t lane) {
         return material_lane{.property = first.property, .lane = lane, .least = first.least, .most = first.most};
     }) | std::ranges::to<std::vector>();
 }
@@ -294,13 +275,13 @@ auto states_supply(const Library& library, std::size_t index, const material_sup
 
 Environment::Environment(const material_environment& stated)
     : supplies{std::from_range, data::outcomes::borrowed(stated.supplies, stated.supply_count)},
+      outline{data::outcomes::borrowed(stated.passes.outline)},
+      finest{stated.passes.finest},
       cycles{data::outcomes::borrowed(stated.passes.cycles)},
       exposure{data::outcomes::borrowed(stated.passes.exposure)},
-      weathering{data::outcomes::borrowed(stated.passes.weathering)},
-      wash{data::outcomes::borrowed(stated.passes.wash)},
       grouping{data::outcomes::borrowed(stated.passes.grouping)},
-      outline{data::outcomes::borrowed(stated.passes.outline)},
-      finest{stated.passes.finest} {
+      wash{data::outcomes::borrowed(stated.passes.wash)},
+      weathering{data::outcomes::borrowed(stated.passes.weathering)} {
     std::ranges::stable_sort(supplies, {}, &material_supply::radius);
 }
 
@@ -314,43 +295,29 @@ auto Environment::finishes(material_property property) const -> bool {
         supplies, [=](const material_supply& supply) { return supply.basis == material_supply_basis_finished && holds(supply, property) && !holds(supply, material_property_coverage); });
 }
 
-auto Environment::maps() const -> std::vector<id<MTLTexture>> {
-    return supplies | std::views::transform([](const material_supply& supply) static { return id<MTLTexture>{supply.texture}; }) | std::ranges::to<std::vector<id<MTLTexture>>>();
-}
-
-auto Environment::known(id<MTLTexture> _Nullable relief) const -> std::vector<material_supply_row> {
-    const bool raises = supplied(material_property_height) != nil;
-    auto rows = supplies
-                | std::views::filter([=](const material_supply& supply) { return !raises || !holds(supply, material_property_geometry_normal); })
-                | std::views::transform([=](const material_supply& supply) { return rows_of(supply, relief); })
-                | std::views::join
-                | std::ranges::to<std::vector>();
-    std::ranges::stable_sort(rows, {}, &material_supply_row::property);
-    return rows;
-}
-
-auto Environment::supply(scheduling::Kernel kernel) const -> scheduling::Kernel {
-    const auto count = known(nil).size();
-    kernel.constants.insert(kernel.constants.end(), count > 0U ? 1U : 0U, {.index = material_supplies_constant, .value = static_cast<std::uint32_t>(count), .type = scheduling_constant_type_uint});
-    return kernel;
-}
-
 auto Environment::supply(scheduling::Pass pass, id<MTLTexture> _Nullable relief) const -> scheduling::Pass {
-    const auto rows = known(relief);
-    pass.kernel = supply(std::move(pass.kernel));
-    std::ranges::for_each(std::views::indices(rows.empty() ? 0 : 1), [&](int) {
+    const auto bind = [&](const std::vector<material_supply_row>& rows) {
+        pass.kernel.constants.push_back({.index = material_supplies_constant, .value = static_cast<std::uint32_t>(rows.size()), .type = scheduling_constant_type_uint});
         pass.arguments.push_back({.slot = material_supplies_buffer, .value = std::as_bytes(std::span{rows}) | std::ranges::to<std::vector>()});
         pass.reached.append_range(maps());
-        pass.reached.insert(pass.reached.end(), relief != nil ? 1U : 0U, relief);
-    });
+    };
+    const auto risen = [&] {
+        auto rows = channels;
+        const auto handle = std::bit_cast<std::uint64_t>(relief.gpuResourceID);
+        std::ranges::for_each(std::ranges::equal_range(rows, std::uint32_t{material_property_height}, {}, &material_supply_row::property), [=](material_supply_row& row) { row.map.handle = handle; });
+        pass.reached.push_back(relief);
+        bind(rows);
+    };
+    std::ranges::for_each(std::views::indices(channels.empty() ? 0 : 1), [&](int) { relief != nil ? risen() : bind(channels); });
     return pass;
 }
 
-auto Environment::restates() const -> bool {
-    return std::ranges::any_of(known(nil), [](const material_supply_row& row) static { return row.finished != 0U && !material_property_is_measured(row.property); });
-}
-
 auto Environment::hold(scheduling::Storing& storing) -> void {
+    const bool raises = supplied(material_property_height) != nil;
+    const auto needed = [=](const material_supply& supply) { return !raises || !holds(supply, material_property_geometry_normal); };
+    channels.assign_range(supplies | std::views::filter(needed) | std::views::transform(rows_of) | std::views::join);
+    std::ranges::stable_sort(channels, {}, &material_supply_row::property);
+    restates = std::ranges::any_of(channels, [](const material_supply_row& row) static { return row.finished != 0U && !material_property_is_measured(row.property); });
     const auto* const drawn = outline ? std::exchange(outline->drawing, nullptr) : nullptr;
     std::ranges::for_each(data::outcomes::borrowed(drawn), [&](const material_drawing& drawing) {
         const auto count = drawing.paths->path_count;

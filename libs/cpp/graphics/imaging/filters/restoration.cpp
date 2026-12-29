@@ -1,13 +1,14 @@
 #include "restoration.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <limits>
+#include <optional>
 #include <ranges>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "downsampling.hxx"
@@ -26,6 +27,7 @@ using scheduling::any_size;
 using scheduling::around;
 using scheduling::as_role;
 using scheduling::every;
+using scheduling::everywhere;
 using scheduling::inside_whole;
 using scheduling::Plan;
 using scheduling::plane;
@@ -41,31 +43,33 @@ using scheduling::within_limits;
 
 // --- [NOISE]
 
-auto over_cells(std::span<const char> function) -> scheduling_pass { return {.function = function.data(), .grid = {1U, 1U, 1U}, .unit = scheduling_unit_groups, .group = {32U, 32U, 1U}}; }
+auto over_cells(std::span<const char> function) -> scheduling_pass {
+    return {.function = function.data(), .grid = {1U, 1U, 1U}, .unit = scheduling_unit_groups, .group = {imaging_noise_side, imaging_noise_side, 1U}};
+}
 
 auto quieted(Plan& plan, const imaging_noise_reduction& reduction, const Noise_seen& seen, Resource strength) -> Resource {
-    constexpr Reach beside{.across = 1U, .down = 1U};
-    constexpr Reach patches{.across = 3U, .down = 3U};
-    const auto& levels = seen.contents;
-    const auto smoothed = [&](std::uint32_t grain, Resource noisy, const scheduling_resource& level) {
+    const auto content = plan.picture(scheduling_format_rgba32_float);
+    const auto smoothed = [&](std::uint32_t grain) {
         return plan.run({.function = "imaging_noise_filtered", .weight = 49.0F},
-            level,
-            {.resources = {noisy, seen.profile, strength}, .records = {Record{reduction}, Record{grain}}, .reach = {patches, Reach{}, beside}});
+            level_of(content, grain),
+            {.resources = {seen.levels[grain], seen.profile, strength}, .records = {Record{reduction}, Record{grain}}, .reach = {around(3U), Reach{}, around(1U)}});
     };
-    const auto filtered = std::views::zip_transform(smoothed, std::views::iota(0U), seen.levels, levels) | std::ranges::to<std::vector>();
-    return std::ranges::fold_left(std::views::iota(1UZ, levels.size()) | std::views::reverse, filtered.back(), [&](Resource quieter, std::size_t coarse) {
-        const auto finer = filtered[coarse - 1U];
+    const auto last = static_cast<std::uint32_t>(seen.levels.size()) - 1U;
+    return std::ranges::fold_left(std::views::indices(last) | std::views::reverse, smoothed(last), [&](Resource quieter, std::uint32_t grain) {
+        const auto finer = smoothed(grain);
+        const auto level = level_of(content, grain);
         return plan.run({.function = "imaging_noise_merged"},
-            levels[coarse - 1U],
-            {.resources = {finer, quieter, reduced(plan, finer, levels[coarse - 1U], 1U, {.reduction = imaging_pyramid_reduction_mean})}, .reach = {Reach{}, beside, beside}});
+            level,
+            {.resources = {finer, quieter, reduced(plan, finer, level, 1U, {.reduction = imaging_pyramid_reduction_mean})}, .reach = {Reach{}, around(1U), around(1U)}});
     });
 }
 
 auto planned(const imaging_noise& settings, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& [reduction, measurement, levels] = settings;
     const bool unknown = reduction.measured != 0U;
-    return every(
-        within_limits(settings, reduction.luminance, reduction.chroma, measurement, levels), unknown ? std::expected<void, scheduling_refusal>{} : within_limits(settings, reduction.noise.shot))
+    return every(scheduling::sized(request),
+        within_limits(settings, reduction.luminance, reduction.chroma, measurement, levels),
+        unknown ? std::expected<void, scheduling_refusal>{} : within_limits(settings, reduction.noise.shot))
         .transform([&] {
             Plan plan{request, imaging_noise_role_quiet};
             const auto any = plan.picture(scheduling_format_any);
@@ -90,7 +94,7 @@ auto planned(const imaging_defects& settings, const scheduling_request& request)
         const auto marks = plan.picture(scheduling_format_rgba16_float);
         const auto picture = plan.required(imaging_defects_role_picture, any);
         const auto unspotted = [&] {
-            return std::ranges::fold_left(std::vector{settings.spots, -2.0F * settings.spots, settings.spots}, picture, [&](Resource held, float radius) {
+            return std::ranges::fold_left(std::array{settings.spots, -2.0F * settings.spots, settings.spots}, picture, [&](Resource held, float radius) {
                 return extremum_within(plan, held, light, {.across = radius, .down = radius});
             });
         };
@@ -98,24 +102,20 @@ auto planned(const imaging_defects& settings, const scheduling_request& request)
         const bool moving = plan.holds(imaging_defects_role_before_motion) || plan.holds(imaging_defects_role_after_motion);
         const auto still = !framed || moving ? unspotted() : Resource::none;
         const auto beside = [&](imaging_defects_role frame, imaging_defects_role motion) {
-            constexpr auto farthest = std::numeric_limits<std::uint16_t>::max();
             const auto shown = plan.required(frame, any);
             const auto way = plan.supplied(motion, plane(scheduling_format_any, 0U, 0U));
-            const std::vector reach{Reach{.across = farthest, .down = farthest}, Reach{.across = 1U, .down = 1U}, Reach{}};
-            return way == Resource::none ? shown : plan.run({.function = "imaging_defects_moved"}, light, {.resources = {shown, way, still}, .reach = reach});
+            return way == Resource::none ? shown : plan.run({.function = "imaging_defects_moved"}, light, {.resources = {shown, way, still}, .reach = {everywhere, around(1U), Reach{}}});
         };
         const auto before = framed ? beside(imaging_defects_role_before, imaging_defects_role_before_motion) : still;
         const auto after = framed ? beside(imaging_defects_role_after, imaging_defects_role_after_motion) : still;
         const auto kept = plan.supplied(imaging_defects_role_kept, plane(scheduling_format_any, 0U, 0U));
         const auto texture = around(texels(search.reach));
-        const bool grows = settings.growth > 0.0F;
-        const bool spares = grows && kept != Resource::none;
-        const auto finished = as_role(imaging_defects_role_marks, marks);
         const auto found = plan.run({.function = "imaging_defects_found", .weight = 96.0F},
-            grows ? marks : finished,
+            marks,
             {.resources = {picture, before, after, kept}, .records = {Record{search}}, .reach = {texture, texture, texture, around(1U)}});
-        const auto grown = extremum_within(plan, found, marks, {.across = settings.growth, .down = settings.growth}, spares ? marks : finished);
-        plan.deliver(imaging_defects_role_marks, spares ? plan.run({.function = "imaging_defects_kept"}, finished, {.resources = {grown, kept}, .reach = {Reach{}, around(1U)}}) : grown);
+        const auto grown = extremum_within(plan, found, marks, {.across = settings.growth, .down = settings.growth});
+        const auto spared = [&] { return plan.run({.function = "imaging_defects_kept"}, marks, {.resources = {grown, kept}, .reach = {Reach{}, around(1U)}}); };
+        plan.deliver(imaging_defects_role_marks, grown != found && kept != Resource::none ? spared() : grown);
         return plan;
     });
 }
@@ -128,13 +128,11 @@ auto planned(const imaging_antialias& edges, const scheduling_request& request) 
         const auto picture = plan.supplied(imaging_antialiasing_role_picture);
         const auto kept = plan.supplied(imaging_antialiasing_role_kept, plane(scheduling_format_any, 0U, 0U));
         const Record record{edges};
-        constexpr Reach beside{.across = 1U, .down = 1U};
         const auto walked = static_cast<std::uint16_t>(std::max(edges.search, 1U) + 1U);
-        const auto signal = plan.run(
-            {.function = "imaging_antialias_signal", .cut = scheduling_axis_flags_all}, plan.picture(scheduling_format_rg16_float), {.resources = {picture}, .records = {record}, .reach = {Reach{}}});
-        plan.output({.function = "imaging_antialias_picture", .cut = scheduling_axis_flags_all},
+        const auto signal = plan.run({.function = "imaging_antialias_signal"}, plan.picture(scheduling_format_rg16_float), {.resources = {picture}, .records = {record}, .reach = {Reach{}}});
+        plan.output({.function = "imaging_antialias_picture"},
             as_role(imaging_antialiasing_role_smooth, plan.picture(scheduling_format_any)),
-            {.resources = {picture, signal, kept}, .records = {record}, .reach = {beside, Reach{.across = walked, .down = walked}, beside}});
+            {.resources = {picture, signal, kept}, .records = {record}, .reach = {around(1U), around(walked), around(1U)}});
         return plan;
     });
 }
@@ -191,50 +189,31 @@ auto noise_seen(Plan& plan, const imaging_noise& settings, Resource picture, std
     const auto& [reduction, measurement, sizes] = settings;
     const auto content = plan.picture(scheduling_format_rgba32_float);
     const auto count = std::min(sizes, most_levels(content));
-    const auto measured = plan.scratch(standing_whole(plane(scheduling_format_rgba32_float, 1U + sizes, 1U)));
-    const auto row = plan.delivered(profile, measured);
-    std::ranges::for_each(std::views::repeat(Record{measurement}, reduction.measured != 0U ? 1 : 0),
-        [&](const Record& asked) { plan.update(over_cells("imaging_noise_measurement"), measured, {.resources = {picture}, .records = {asked}}); });
+    const auto sheet = standing_whole(plane(scheduling_format_rgba32_float, 1U + sizes, 1U));
+    const bool given = plan.holds(profile);
+    const auto row = given                      ? plan.required(profile, sheet)
+                     : reduction.measured != 0U ? plan.run(over_cells("imaging_noise_measurement"), as_role(profile, sheet), {.resources = {picture}, .records = {Record{measurement}}})
+                                                : plan.result(profile, sheet);
     const auto noisy = plan.run({.function = "imaging_noise_stabilized"}, content, {.resources = {picture, row}, .records = {Record{reduction}}, .reach = {Reach{}, Reach{}}});
-    const auto levels = std::views::indices(count) | std::views::transform([&](std::uint32_t level) { return level_of(content, level); }) | std::ranges::to<std::vector>();
-    const auto coarser = std::views::iota(1U, count)
-                         | std::views::transform([&](std::uint32_t halvings) { return Pyramid_level{.halvings = halvings, .target = plan.scratch(levels[halvings]), .mip = 0U}; })
-                         | std::ranges::to<std::vector>();
-    fill_levels(plan, noisy, content, coarser, {.reduction = imaging_pyramid_reduction_mean});
-    std::vector noisier{noisy};
-    noisier.append_range(coarser | std::views::transform(&Pyramid_level::target));
-    std::ranges::for_each(std::views::zip(std::views::iota(0U), noisier), [&](const auto& level) {
-        const auto& [grain, seen] = level;
-        plan.update(over_cells("imaging_noise_deviations"), measured, {.resources = {seen}, .records = {Record{measurement}, Record{grain}}});
+    const auto made = [&](std::uint32_t grain) { return grain == 0U ? noisy : plan.scratch(level_of(content, grain)); };
+    auto levels = std::views::indices(count) | std::views::transform(made) | std::ranges::to<std::vector>();
+    const auto coarser = count > 1U ? std::optional{std::views::iota(1U, count)} : std::nullopt;
+    std::ranges::for_each(coarser, [&](const auto& grains) {
+        const auto target = [&](std::uint32_t grain) { return Pyramid_level{.halvings = grain, .target = levels[grain], .mip = 0U}; };
+        fill_levels(plan, noisy, content, grains | std::views::transform(target), {.reduction = imaging_pyramid_reduction_mean});
     });
-    return {.contents = levels, .levels = noisier, .profile = row};
+    std::ranges::for_each(std::views::indices(given ? 0U : count),
+        [&](std::uint32_t grain) { plan.update(over_cells("imaging_noise_deviations"), row, {.resources = {levels[grain]}, .records = {Record{settings}, Record{grain}}}); });
+    return {.levels = std::move(levels), .profile = row};
 }
 
 // --- [INTERFACE]
 
-extern "C" auto imaging_noise_plan(const imaging_noise* noise, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*noise, *request); }, storage, size, refusal);
-}
-
-extern "C" auto imaging_defects_plan(const imaging_defects* defects, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*defects, *request); }, storage, size, refusal);
-}
-
-extern "C" auto imaging_antialiasing_plan(const imaging_antialias* edges, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*edges, *request); }, storage, size, refusal);
-}
-
-extern "C" auto imaging_debanding_plan(const imaging_debanding* debanding, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*debanding, *request); }, storage, size, refusal);
-}
-
-extern "C" auto imaging_fringe_removal_plan(const imaging_fringe_removal* fringes, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
-    -> std::size_t {
-    return scheduling::stated([&] { return planned(*fringes, *request); }, storage, size, refusal);
-}
-
-extern "C" auto imaging_flicker_plan(const imaging_flicker_removal* flicker, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*flicker, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_noise, imaging_noise, noise)
+SCHEDULING_PLAN(imaging_defects, imaging_defects, defects)
+SCHEDULING_PLAN(imaging_antialiasing, imaging_antialias, edges)
+SCHEDULING_PLAN(imaging_debanding, imaging_debanding, debanding)
+SCHEDULING_PLAN(imaging_fringe_removal, imaging_fringe_removal, fringes)
+SCHEDULING_PLAN(imaging_flicker, imaging_flicker_removal, flicker)
 
 }

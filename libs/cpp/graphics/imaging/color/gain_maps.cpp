@@ -1,6 +1,5 @@
 #include "gain_maps.h"
 
-#include <cstddef>
 #include <expected>
 #include <vector>
 
@@ -43,8 +42,6 @@ auto planned(const imaging_gain_map& map, const scheduling_request& request) -> 
 
 // --- [INTERFACE]
 
-extern "C" auto imaging_gain_map_plan(const imaging_gain_map* map, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*map, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_gain_map, imaging_gain_map, map)
 
 }

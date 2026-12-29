@@ -15,11 +15,11 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -85,18 +85,11 @@ struct Closing {
     double finest;
 };
 
-struct Solved {
-    double value;
-    float change;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [LINES]
 
 auto turned(const shading_pattern_steps& steps) -> shading_pattern_turned { return shading_pattern_steps_turned(steps, std::cos(steps.angle), std::sin(steps.angle)); }
-
-auto fitted(const shading_pattern_steps& steps, const material_tile& tile, float stretch) -> shading_pattern_fit { return shading_pattern_fitted(turned(steps), tile.width, tile.height, stretch); }
 
 auto offset(const packed_float2& step, Side side) -> Offset {
     return side == Side::across ? Offset{.ahead = double{step.x}, .aside = double{step.y}} : Offset{.ahead = double{step.y}, .aside = double{step.x}};
@@ -185,8 +178,7 @@ auto moved(const shading_pattern_steps& steps, const shading_pattern_steps& rate
     return {.along = {at(steps.along.x, rate.along.x), at(steps.along.y, rate.along.y)}, .up = {at(steps.up.x, rate.up.x), at(steps.up.y, rate.up.y)}, .angle = at(steps.angle, rate.angle)};
 }
 
-auto missed(const shading_pattern_steps& steps, const shading_pattern_fit& fit, const material_tile& tile) -> std::array<double, 4U> {
-    const auto lines = turned(steps);
+auto missed(const shading_pattern_turned& lines, const shading_pattern_fit& fit, const material_tile& tile) -> std::array<double, 4U> {
     const auto across = shading_pattern_reached(lines, tile.width, 0.0F, fit.across.along, fit.across.up);
     const auto down = shading_pattern_reached(lines, 0.0F, tile.height, fit.down.along, fit.down.up);
     const auto left = [&](shading_pattern_side_flags side, double length, double reached) { return (fit.closes & side) != 0U ? length * reached : 0.0; };
@@ -198,29 +190,30 @@ auto missed(const shading_pattern_steps& steps, const shading_pattern_fit& fit, 
     };
 }
 
-auto solved(const shading_pattern_steps& steps, const material_spacing_number& number, const material_tile& tile) -> Solved {
+auto solved(const shading_pattern_steps& steps, const material_spacing_number& number, const material_tile& tile) -> material_spacing_value {
     constexpr auto rounds = 8UZ;
     const auto stated = double{number.value};
-    const auto change_at = [&](double value) { return fitted(moved(steps, number.rate, value - stated), tile, 1.0F).change; };
-    const auto step = [&](const Solved& held) {
-        const auto by = held.value - stated;
+    const auto fit = [&](const shading_pattern_turned& lines) { return shading_pattern_fitted(lines, tile.width, tile.height, 1.0F); };
+    const auto lines_at = [&](double value) { return turned(moved(steps, number.rate, value - stated)); };
+    const auto answer = [&](double value) { return material_spacing_value{.value = value, .change = fit(lines_at(value)).change}; };
+    const auto step = [&](const material_spacing_value& held) {
         const auto nudge = std::max(std::abs(held.value), 0x1p-10) * 0x1p-8;
-        const auto fit = fitted(moved(steps, number.rate, by), tile, 1.0F);
-        const auto here = missed(moved(steps, number.rate, by), fit, tile);
-        const auto beside = missed(moved(steps, number.rate, by + nudge), fit, tile);
-        const auto rates = std::views::zip_transform([nudge](double next, double now) { return (next - now) / nudge; }, beside, here) | std::ranges::to<std::vector>();
-        const auto sum = [](const auto& one, const auto& other) static { return std::ranges::fold_left(std::views::zip_transform(std::multiplies{}, one, other), 0.0, std::plus{}); };
-        const auto square = sum(rates, rates);
-        const auto value = std::clamp(square > 0.0 ? held.value - sum(here, rates) / square : held.value, double{number.least}, double{number.most});
-        return Solved{.value = value, .change = change_at(value)};
+        const auto lines = lines_at(held.value);
+        const auto needed = fit(lines);
+        const auto here = missed(lines, needed, tile);
+        const auto beside = missed(turned(moved(steps, number.rate, held.value - stated + nudge)), needed, tile);
+        const auto rates = std::views::zip_transform([nudge](double next, double now) { return (next - now) / nudge; }, beside, here);
+        const auto dot = [&](const auto& values) { return std::inner_product(rates.begin(), rates.end(), values.begin(), 0.0); };
+        const auto square = dot(rates);
+        return answer(std::clamp(square > 0.0 ? held.value - dot(here) / square : held.value, double{number.least}, double{number.most}));
     };
 
     struct Search {
-        Solved at;
-        Solved best;
+        material_spacing_value at;
+        material_spacing_value best;
     };
 
-    const auto start = Solved{.value = stated, .change = change_at(stated)};
+    const auto start = answer(stated);
     const auto closer = [&](const Search& held, std::size_t) {
         const auto next = step(held.at);
         return Search{.at = next, .best = next.change < held.best.change ? next : held.best};
@@ -228,10 +221,9 @@ auto solved(const shading_pattern_steps& steps, const material_spacing_number& n
     const auto exact = std::ranges::fold_left(std::views::indices(rounds), Search{.at = start, .best = start}, closer).best;
     const auto rounded = [&](int digits) {
         const auto scale = std::pow(10.0, digits - 1.0 - std::floor(std::log10(std::abs(exact.value))));
-        const auto value = std::rint(exact.value * scale) / scale;
-        return Solved{.value = value, .change = change_at(value)};
+        return answer(std::rint(exact.value * scale) / scale);
     };
-    const auto serves = [&](const Solved& held) {
+    const auto serves = [&](const material_spacing_value& held) {
         return held.value >= double{number.least} && held.value <= double{number.most} && held.change <= std::max(exact.change, shading_pattern_most_change(0.0F));
     };
     const auto plain = std::views::iota(2, std::numeric_limits<float>::max_digits10 + 1) | std::views::transform(rounded);
@@ -245,28 +237,23 @@ auto numbers_of(const Part& part, const Record_bytes& record) -> std::vector<Nud
     const auto moves = [](const material_parameter& parameter) static {
         return parameter.kind == material_parameter_kind_number && parameter.scalar == parameter_scalar_float32 && (parameter.unit == parameter_unit_meter || parameter.unit == parameter_unit_radian);
     };
-    const auto lanes_at = [&](const material_parameter& parameter, std::uint32_t entry) {
-        const Address first{.list = part.at.list, .offset = part.at.offset + parameter.offset + std::size_t{entry} * parameter.lanes * sizeof(float)};
-        const auto place_of = [&](std::uint32_t lane) { return Address{.list = first.list, .offset = first.offset + lane * sizeof(float)}; };
-        const auto name = joined(part.place, parameter.name);
-        const auto own = parameter.count > 0U ? indexed(name, entry) : name;
-        return std::views::indices(parameter.lanes) | std::views::transform([&](std::uint32_t lane) {
-            const auto stated = got<float>(record.at(place_of(lane)));
+    const auto lanes_of = [&](const material_parameter& parameter) {
+        const auto count = std::size_t{std::max(1U, parameter.count)} * parameter.lanes;
+        return std::views::indices(count) | std::views::transform([&, name = joined(part.place, parameter.name)](std::size_t index) {
+            const Address at{.list = part.at.list, .offset = part.at.offset + parameter.offset + index * sizeof(float)};
+            const auto own = parameter.count > 0U ? indexed(name, index / parameter.lanes) : name;
+            const auto stated = got<float>(record.at(at));
             const auto by = std::max(std::abs(stated), 0x1p-10F) * 0x1p-6F;
             return Nudged_number{
-                .place = parameter.lanes > 1U ? indexed(own, lane) : own,
+                .place = parameter.lanes > 1U ? indexed(own, index % parameter.lanes) : own,
                 .parameter = &parameter,
-                .at = place_of(lane),
+                .at = at,
                 .stated = stated,
                 .nudged = double{stated} + double{by} <= parameter.most ? stated + by : stated - by
             };
-        }) | std::ranges::to<std::vector>();
+        });
     };
-    std::vector<Nudged_number> numbers{};
-    std::ranges::for_each(part.definition->parameters | std::views::filter(moves), [&](const material_parameter& parameter) {
-        std::ranges::for_each(std::views::indices(std::max(parameter.count, 1U)), [&](std::uint32_t entry) { numbers.append_range(lanes_at(parameter, entry)); });
-    });
-    return numbers;
+    return part.definition->parameters | std::views::filter(moves) | std::views::transform(lanes_of) | std::views::join | std::ranges::to<std::vector>();
 }
 
 auto rate_of(const shading_pattern_steps& stated, const shading_pattern_steps& moved, double by) -> shading_pattern_steps {
@@ -282,26 +269,32 @@ auto Pattern_record::written(Record_bytes made, std::size_t variant) const -> Re
     return made;
 }
 
-auto pattern_records(const Graph& graph, const Catalog& catalog, const std::function<bool(std::string_view)>& published) -> std::vector<Pattern_record> {
+auto pattern_records(const Program& program) -> std::vector<Pattern_record> {
     std::vector<Pattern_record> records{};
-    std::ranges::for_each(std::views::enumerate(graph.nodes), [&](const auto& entry) {
+    std::ranges::for_each(std::views::enumerate(program.surfaces.nodes), [&](const auto& entry) {
         const auto& [index, node] = entry;
-        const auto& bytes = node.made;
-        const auto stated = catalog.record(node.stage).transform([&](const Definition& stage) { return parts_of(stage, bytes, {}, node.place); }).value_or(std::vector<Part>{});
-        const auto kernel_of = [](const Part& part) static { return part.definition->name + "_spacings"; };
-        std::ranges::for_each(stated | std::views::filter([&](const Part& part) { return std::invoke(published, kernel_of(part)); }), [&](const Part& part) {
-            auto numbers = parts_of(*part.definition, bytes, part.at, part.place) | std::views::transform([&](const Part& inner) { return numbers_of(inner, bytes); }) | std::views::join;
-            records.push_back({.kernel = kernel_of(part), .place = part.place, .node = static_cast<std::size_t>(index), .at = part.at, .numbers = numbers | std::ranges::to<std::vector>()});
-        });
+        const auto record = [&](const Part& part) -> std::optional<Pattern_record> {
+            auto kernel = part.definition->name + "_spacings";
+            const auto numbers = [&] {
+                return parts_of(*part.definition, node.made, part.at, part.place)
+                       | std::views::transform([&](const Part& inner) { return numbers_of(inner, node.made); })
+                       | std::views::join
+                       | std::ranges::to<std::vector>();
+            };
+            return program.library->queue->library(kernel) != nil ? std::optional<Pattern_record>{std::in_place, std::move(kernel), part.place, static_cast<std::size_t>(index), part.at, numbers()}
+                                                                  : std::nullopt;
+        };
+        records.append_range(parts_in(*program.library, node) | std::views::transform(record) | std::views::join | std::views::as_rvalue);
     });
     return records;
 }
 
-auto spacing_rows(std::vector<Pattern_record> records, std::span<const std::span<const shading_pattern_steps>> measured) -> Spacing_rows {
+auto spacing_rows(std::vector<Pattern_record> records, std::span<const shading_pattern_steps> measured) -> Spacing_rows {
     constexpr std::size_t stride = material_stated_steps_limit;
     Spacing_rows made{.records = std::move(records)};
-    std::ranges::for_each(std::views::zip(made.records, measured), [&](const auto& pair) {
-        const auto& [record, steps] = pair;
+    std::ranges::for_each(made.records, [&](const Pattern_record& record) {
+        const auto steps = measured.first(record.variants() * stride);
+        measured = measured.subspan(steps.size());
         const auto laid = [&](std::size_t pattern) { return std::hypot(steps[pattern].along.x, steps[pattern].along.y) > 0.0F; };
         std::ranges::for_each(std::views::indices(stride) | std::views::filter(laid), [&](std::size_t pattern) {
             const auto control = [&](std::size_t index) -> std::optional<material_spacing_control> {
@@ -327,7 +320,7 @@ auto spacing_rows(std::vector<Pattern_record> records, std::span<const std::span
 
 auto measured(const Program& program) -> std::expected<Spacing_rows, Failure> {
     const auto& library = *program.library;
-    auto records = pattern_records(program.surfaces, *library.catalog, [&](std::string_view kernel) { return library.queue->library(std::string{kernel}) != nil; });
+    auto records = pattern_records(program);
     std::deque<Record_bytes> variants{};
     std::vector<Question> questions{};
     const auto vary = [&](const Pattern_record& record) {
@@ -339,13 +332,7 @@ auto measured(const Program& program) -> std::expected<Spacing_rows, Failure> {
         });
     };
     const auto read = [&](id<MTLBuffer> _Nullable found) {
-        auto left = data::outcomes::borrowed(static_cast<const shading_pattern_steps*>(found.contents), questions.size() * material_stated_steps_limit);
-        std::vector<std::span<const shading_pattern_steps>> steps{};
-        std::ranges::for_each(records, [&](const Pattern_record& record) {
-            const auto own = steps.emplace_back(left.first(record.variants() * material_stated_steps_limit));
-            left = left.subspan(own.size());
-        });
-        return spacing_rows(std::move(records), steps);
+        return spacing_rows(std::move(records), data::outcomes::borrowed(static_cast<const shading_pattern_steps*>(found.contents), questions.size() * material_stated_steps_limit));
     };
     return each(records, vary).and_then([&] { return asked(library, questions, material_stated_steps_limit * sizeof(shading_pattern_steps)); }).transform(read);
 }
@@ -353,7 +340,6 @@ auto measured(const Program& program) -> std::expected<Spacing_rows, Failure> {
 }
 }
 
-using graphics::materials::fitted;
 using graphics::materials::Side;
 using graphics::materials::sizes_near;
 using graphics::materials::solved;
@@ -364,7 +350,7 @@ using graphics::materials::turned;
 
 auto material_spacing_fit_read(shading_pattern_steps steps, material_tile tile) noexcept -> material_spacing_fit {
     const auto lines = turned(steps);
-    const auto needed = fitted(steps, tile, 1.0F);
+    const auto needed = shading_pattern_fitted(lines, tile.width, tile.height, 1.0F);
 
     struct Line {
         float spacing;
@@ -383,7 +369,7 @@ auto material_spacing_fit_read(shading_pattern_steps steps, material_tile tile) 
         .spacing = {apart.spacing, over.spacing},
         .lean = {apart.lean, over.lean},
         .change = needed.change,
-        .cuts = static_cast<shading_pattern_side_flags>(asked & ~fitted(steps, tile, tile.stretch).closes),
+        .cuts = static_cast<shading_pattern_side_flags>(asked & ~shading_pattern_fitted(lines, tile.width, tile.height, tile.stretch).closes),
     };
 }
 
@@ -395,10 +381,7 @@ auto material_spacings_down_read(const shading_pattern_steps* _Nullable patterns
     return sizes_near(data::outcomes::borrowed(patterns, count), Side::down, tile.height, tile.stretch);
 }
 
-auto material_spacing_value_read(shading_pattern_steps steps, material_spacing_number number, material_tile tile) noexcept -> material_spacing_value {
-    const auto found = solved(steps, number, tile);
-    return {.value = found.value, .change = found.change};
-}
+auto material_spacing_value_read(shading_pattern_steps steps, material_spacing_number number, material_tile tile) noexcept -> material_spacing_value { return solved(steps, number, tile); }
 
 auto material_program_spacings_read(material_program* program, const material_spacing* _Nullable* _Nonnull spacings, size_t* count, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return graphics::materials::answered(data::outcomes::borrowed(error), contain([&] {

@@ -13,6 +13,7 @@
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
@@ -20,8 +21,8 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constant bool edge_down [[function_constant(imaging_edge_constant_down)]];
+constant bool edge_final [[function_constant(imaging_edge_constant_final)]];
 
-constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
 constexpr constant float line_response_gain = 1.0F / 0.177F;
 constexpr constant float bilinear_variance = 1.0F / 6.0F;
 constexpr constant float farthest_partner = 1.5F;
@@ -30,6 +31,8 @@ constexpr constant float step_gain = 2.50662827F;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {
+
+inline auto edge_color(const float strength) -> float4 { return float4(float3(edge_final ? float(strength > 0.75F) : strength), 1.0F); }
 
 template <typename ID>
 inline auto parted(const metal::texture2d<ID, metal::access::read> names, const uint2 position) {
@@ -85,8 +88,7 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
     const float level = measured(source.measure, source.light, color);
     const auto turned = [&] {
         const auto strength = source.measure == imaging_measure_hue ? imaging_measure_saturation : imaging_measure_perceived_chroma;
-        const float2 point(metal::cospi(2.0F * level), metal::sinpi(2.0F * level));
-        return float3(measured(strength, source.light, color) / math_tau * point, 0.0F);
+        return float3(measured(strength, source.light, color) / math_tau * bearing_pi(2.0F * level), 0.0F);
     };
     return float4(!present(level) ? float3(0.0F) : circular(source.measure) ? turned() : float3(level), color.a);
 }
@@ -120,7 +122,7 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
         return metal::mix(tall(side), tall(corner), turn);
     };
     const bool crest = height > beside(1) && height >= beside(-1) && height >= record.low;
-    output.write(float4(!crest ? 0.0F : height >= record.high ? 1.0F : 0.5F), position);
+    output.write(edge_color(crest ? 0.5F + 0.5F * float(height >= record.high) : 0.0F), position);
 }
 
 [[kernel, required_threads_per_threadgroup(imaging_edge_trace_tile, imaging_edge_trace_tile, 1)]] void imaging_edge_links(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -135,15 +137,11 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
     threadgroup uchar held[2U][side * side];
     const uint2 extent = texture_extent(crests);
     const uint2 first = tile * grid_group(group, uint2(tile));
-    each(Steps<(side * side - 1U) / (tile * tile) + 1U>(), [&](const uint turn) {
-        const uint cell = lane + turn * tile * tile;
-        const auto taken = [&] {
-            const uint2 at = first + uint2(cell % side, cell / side) - 1U;
-            const uchar state = metal::all(at < extent) ? uchar(metal::rint(float(sure) * crests.read(at).r)) : uchar(0U);
-            held[0][cell] = state;
-            held[1][cell] = state;
-        };
-        cell < side* side ? taken() : static_cast<void>(0);
+    each_share<side * side>(side * side, {lane, tile * tile}, [&](const uint cell) {
+        const uint2 at = first + uint2(cell % side, cell / side) - 1U;
+        const uchar state = metal::all(at < extent) ? uchar(metal::rint(float(sure) * crests.read(at).r)) : uchar(0U);
+        held[0][cell] = state;
+        held[1][cell] = state;
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     const uint own = (local.y + 1U) * side + local.x + 1U;
@@ -154,18 +152,13 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     });
     const uint2 position = first + local;
-    metal::all(position < extent) ? output.write(float4(float(held[tile % 2U][own]) / float(sure)), position) : static_cast<void>(0);
-}
-
-[[kernel]] void imaging_edge_traced(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> crests [[texture(1)]]) {
-    const uint2 position = grid_position();
-    output.write(float4(float3(crests.read(position).r > 0.75F), 1.0F), position);
+    metal::all(position < extent) ? output.write(edge_color(float(held[tile % 2U][own]) / float(sure)), position) : void();
 }
 
 [[host_name("imaging_edge_matte_picture")]] [[kernel]] void edge_matte(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float> source [[texture(1)]], constant imaging_edge_matte& edge [[buffer(0)]]) {
     const uint2 position = grid_position();
-    output.write(edge_matted([&](const float2 at) { return source.sample(linear_clamp, at); }, graphics::shading::sample_position(position), edge), position);
+    output.write(edge_matted([&](const float2 at) { return source.sample(edge_linear, at); }, graphics::shading::sample_position(position), edge), position);
 }
 
 [[kernel]] void imaging_line_response(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -175,7 +168,7 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
     const uint2 position = grid_position();
     const float2 center = graphics::shading::sample_position(position);
     const float2 share = (float2(uint2(lines.origin.x, lines.origin.y)) + center) / float2(uint2(lines.whole.x, lines.whole.y));
-    const float2 form = Orientation::doubled(tensor.sample(linear_clamp, share * float2(texture_extent(tensor))).xyz);
+    const float2 form = Orientation::doubled(tensor.sample(edge_linear, share * float2(texture_extent(tensor))).xyz);
     const float2 along = Orientation::of(form).along;
     const imaging_light_weights channels = lines.light;
     const float reach = imaging_line_surround_reach * lines.width;
@@ -184,7 +177,7 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
     const float2 variance = metal::max(stated - bilinear_variance, 0.25F * stated);
     const auto weights = [&](const float distance) { return metal::exp(-0.5F * distance * distance / variance).xyxy; };
     const auto profile = [&](const float distance) {
-        const float4 texel = source.sample(linear_clamp, center + distance * float2(-along.y, along.x));
+        const float4 texel = source.sample(edge_linear, center + distance * float2(-along.y, along.x));
         return float2(metal::clamp(channels(texel.rgb), 0.0F, texel.a), texel.a).xxyy;
     };
     const float4 sum = fold(Steps<imaging_line_profile_taps>(metal::ceil(reach / spacing)), weights(0.0F) * profile(0.0F), [&](const uint tap, const float4 held) {
@@ -214,7 +207,7 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
     const auto traced = [&](const float side, const float2 start) {
         const float spacing = reach / float(metal::max(taps.count, 1U));
         return fold(taps, Trace{{graphics::shading::sample_position(position), side * form.along}, start}, [&](const uint tap, const Trace held) {
-            const float3 found = response.sample(linear_clamp, held.path.ahead(spacing)).xyz;
+            const float3 found = response.sample(edge_linear, held.path.ahead(spacing)).xyz;
             const float distance = float(tap + 1U) * spacing;
             return Trace{held.path.turned(spacing, Orientation::of(found.yz)), held.sum + gaussian_weight(distance * distance, 0.5F * reach) * float2(found.x, 1.0F)};
         }).sum;
@@ -335,5 +328,5 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
 [[kernel]] void imaging_sharpen(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> input [[texture(1)]], constant imaging_adaptive_sharpen& record [[buffer(0)]]) {
     const uint2 position = grid_position();
-    output.write(sharpened_detail(input.read(position), record, [&](const float2 offset) { return input.sample(linear_clamp, graphics::shading::sample_position(position) + offset); }), position);
+    output.write(sharpened_detail(input.read(position), record, [&](const float2 offset) { return input.sample(edge_linear, graphics::shading::sample_position(position) + offset); }), position);
 }

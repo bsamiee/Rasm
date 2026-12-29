@@ -27,15 +27,6 @@ struct Potential {
     auto accepted() const -> std::expected<void, scheduling_refusal>;
 
     auto solved(scheduling::Plan& plan, const scheduling_resource& result) const -> scheduling::Resource;
-
-private:
-    auto rises() const -> bool;
-
-    auto stated(std::uint32_t channel) const -> scheduling::Record;
-
-    auto raised(scheduling::Plan& plan, const scheduling_resource& result) const -> scheduling::Resource;
-
-    auto settled(scheduling::Plan& plan, const scheduling_resource& result) const -> scheduling::Resource;
 };
 
 }

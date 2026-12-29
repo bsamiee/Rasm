@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -29,7 +28,7 @@ internal sealed record PictureCopies(Seq<Picture> Pictures) {
     internal static PictureCopies WithMipmaps(Option<Picture> picture) => new(picture.ToSeq()) { Mipmapped = true };
 }
 
-internal sealed record PlannedResource(uint Role, Option<IMTLResource> Object, bool Filled) {
+internal readonly record struct PlannedResource(uint Role, Option<IMTLResource> Object) {
     internal ulong Offset { get; init; }
     internal ulong Version { get; init; }
 }
@@ -86,7 +85,6 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
     private static Option<KernelResource> Resource(PlannedSource source)
         => source switch {
             Option<Picture> picture => picture.Map(static held => (KernelResource)held),
-            Picture picture => picture,
             KernelResource resource => resource,
             PictureCopies { Pictures: [var only], Layer.IsNone: true } => only,
             PictureCopies or MPSImage or Option<IMTLTexture> or BufferRange or IMTLResource => None,
@@ -100,9 +98,11 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
 
     internal Fin<PixelExtent> Made(PixelExtent whole) => Resizes ? Asked(Size.IfNone(whole)).Bind(window => window.Size.ToFin(Fault.Of(MetalReason.Missing, Written))) : whole;
 
-    internal static scheduling_request Request(PixelExtent size, Seq<(uint Role, bool Filled)> roles, ulong kept = 0UL)
-        => roles.Fold(new scheduling_request { width = (uint)size.Width, height = (uint)size.Height, kept = kept }, static (request, role) => role.Filled
-            ? request with { held = request.held | (1UL << (int)role.Role) } : request with { wanted = request.wanted | (1UL << (int)role.Role) });
+    internal scheduling_request Request(PixelExtent size, Seq<uint> filled, ulong kept = 0UL) {
+        return new() { width = (uint)size.Width, height = (uint)size.Height, kept = kept, held = Mask(filled), wanted = Mask(Written) };
+
+        static ulong Mask(Seq<uint> roles) => roles.Fold(0UL, static (mask, role) => role < sizeof(ulong) * 8 ? mask | (1UL << (int)role) : mask);
+    }
 
     internal unsafe Fin<PlannedWindow> Asked(PixelExtent size, ulong kept = 0UL) {
         delegate* unmanaged[Cdecl]<void*, scheduling_request*, void*, nuint, scheduling_refusal*, nuint> plan
@@ -110,7 +110,7 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
         using PinnedMemory pins = new();
         void* record = (void*)Record(pins);
         Seq<uint> filled = Read.Filter(row => row.Source is not (Option<Picture> { IsNone: true } or Option<IMTLTexture> { IsNone: true } or PictureCopies { Pictures.IsEmpty: true }) && !Beside.Exists(role => role == row.Role)).Map(static row => row.Role) + Prepared;
-        scheduling_request request = Request(size, filled.Map(static role => (role, true)) + Written.Map(static role => (role, false)), kept);
+        scheduling_request request = Request(size, filled, kept);
         scheduling_refusal refusal = default;
         nuint bytes = plan(record, &request, null, 0, &refusal);
         void* storage = NativeMemory.AlignedAlloc(bytes, alignment: 16);
@@ -124,53 +124,10 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
     }
 
     private unsafe PlannedWindow Stated(scheduling_plan* plan) {
-        Option<scheduling_resource> written = toSeq(new ReadOnlySpan<scheduling_resource>(plan->resources, (int)plan->resource_count).ToArray())
+        Option<scheduling_resource> written = toSeq(Range(0, (int)plan->resource_count)).Map(index => plan->resources[index])
             .Find(resource => resource.source is scheduling_source.caller && Written.Exists(role => role == resource.role));
         return new(SchedulingOutcome.Counted(plan->reach[0]), SchedulingOutcome.Counted(plan->reach[1]), (int)plan->step, plan->earlier, plan->carried,
             written.Bind(static resource => PixelExtent.Validated((int)resource.extent[0], (int)resource.extent[1]).ToOption()), written.Map(static resource => resource.bytes).IfNone(0UL));
-    }
-}
-
-internal sealed unsafe class PlannedCall(PlannedOperation operation, PixelExtent size, Seq<PlannedResource> resources) : IDisposable {
-    private readonly PinnedMemory _pins = new();
-    private readonly List<NativeResource> _held = [];
-    private readonly graphics_resource[] _roles = new graphics_resource[resources.Map(static resource => (int)resource.Role + 1).Max(0)];
-
-    internal Seq<IMTLResource> Reached { get; init; }
-    internal Option<GraphicsStream> Stream { get; init; }
-    internal Option<GraphicsShaders> Shaders { get; init; }
-
-    internal graphics_operation* Stated(bool dated = true) {
-        ignore(resources.Iter(resource => _roles[resource.Role] = new graphics_resource {
-            @object = (void*)resource.Object.Map(static held => (nint)held.Handle).IfNone(0), offset = resource.Offset, version = dated ? resource.Version : 0UL,
-        }));
-        return _pins.Of<graphics_operation>(new graphics_operation {
-            planner = (delegate* unmanaged[Cdecl]<void*, scheduling_request*, void*, nuint, scheduling_refusal*, nuint>)operation.Planner,
-            record = (void*)operation.Record(_pins),
-            shaders = (graphics_shaders*)Held(Shaders.Map(static shaders => shaders.Native)),
-            request = PlannedOperation.Request(size, resources.Map(static resource => (resource.Role, resource.Filled))),
-            resources = _pins.Of<graphics_resource>(_roles), resource_count = (nuint)_roles.Length,
-            reached = (void**)_pins.Of<nint>(Reached.Map(static held => (nint)held.Handle).ToArray()), reached_count = (nuint)Reached.Count,
-            stream = (graphics_stream*)Held(Stream.Map(static stream => stream.Native)),
-        });
-    }
-
-    private nint Held(Option<NativeResource> part)
-        => part.Map(handle => {
-            bool added = false;
-            handle.DangerousAddRef(ref added);
-            _held.Add(handle);
-            return handle.DangerousGetHandle();
-        }).IfNone(0);
-
-    internal HashMap<uint, IMTLResource> Made()
-        => toHashMap(resources.Filter(static resource => resource is { Object.IsNone: true, Filled: false })
-            .Choose(resource => Optional(Runtime.GetINativeObject<IMTLResource>((nint)_roles[resource.Role].@object, owns: true)).Map(made => (resource.Role, made))));
-
-    public void Dispose() {
-        _held.ForEach(static handle => handle.DangerousRelease());
-        _pins.Dispose();
-        GC.KeepAlive(resources);
     }
 }
 

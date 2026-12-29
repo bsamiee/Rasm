@@ -10,8 +10,6 @@
 #include <memory>
 #include <optional>
 #include <span>
-#include <string>
-#include <unordered_map>
 #include <vector>
 
 #include "domain.hxx"
@@ -48,6 +46,16 @@ struct Cut_place {
 };
 
 struct Stages {
+    struct Scratch {
+        std::vector<std::array<id<MTLBuffer> _Nullable, 4U>> states{};
+        decltype(Kept_tile::history) history{};
+        id<MTLBuffer> _Nullable worn{};
+        id<MTLBuffer> _Nullable reached{};
+        id<MTLBuffer> _Nullable exposure{};
+        id<MTLBuffer> _Nullable points{};
+        id<MTLBuffer> _Nullable partials{};
+    };
+
     struct Pending_tile {
         std::size_t steps;
         decltype(Surface_cut::tiles)::key_type key;
@@ -67,13 +75,9 @@ struct Stages {
     std::optional<Placement_maps> placement{};
     std::uint32_t side{};
     std::uint32_t parts MEANING("Times smaller a tile beside a cut is, whose surface is formed four times"){1U};
-    bool keeping MEANING("Forms the finished surface, which the next call can go on from"){};
     bool bare MEANING("Forms it for the search of a cut, which reads nothing measured of its relief"){};
-    bool pricing MEANING("States passes alone, without room for what they write"){};
-    bool sampling{};
     bool identifying{};
     bool sampled{};
-    bool losing{};
 
     // --- [PLANS]
 
@@ -82,12 +86,13 @@ struct Stages {
     std::vector<id<MTLBuffer> _Nullable> reading_rows{};
     std::vector<std::uint64_t> workloads{};
     std::vector<std::uint64_t> field_workloads{};
-    std::size_t place_size{};
     std::vector<float> sunken MEANING("Depth every texel of a stage is known to lose, 0 where they differ"){};
 
     // --- [STORAGE]
 
-    std::unordered_map<std::string, id<MTLBuffer>> scratched{};
+    Scratch scratch{};
+    std::array<std::size_t, 3U> history_sizes{};
+    std::size_t worn_rows{};
     std::vector<Surface_cut> cuts MEANING("Steps after which tiles are kept, the fewest first"){};
     Cut_place cut_place MEANING("What those tiles are of, by the tiles it is formed in"){};
     std::vector<Pending_tile> unsettled MEANING("Tiles kept by passes the GPU has not ended"){};
@@ -108,9 +113,10 @@ struct Stages {
 
     MEANING("Side of the largest tile that takes no more than these bytes, a multiple of reduction") auto fitting_side(double bytes, std::uint32_t reduction) const -> std::uint32_t;
 
-    auto scratch_buffer(const std::string& name, std::size_t size) -> id<MTLBuffer>;
+    auto scratch_buffer(auto& held, std::size_t size) -> id<MTLBuffer> _Nullable { return size == 0U ? nil : held.length >= size ? held : (held = recorder.storing.room<std::byte>(size)); }
 
-    MEANING("One surface of the program over a tile, or over the same tile a repeat further on") auto form(const Tile& tile, shading_kernel_origin continued, std::size_t count) -> id<MTLBuffer>;
+    MEANING("One surface of the program over a tile, or over the same tile a repeat further on") auto form(const Tile& tile, shading_kernel_origin continued, std::optional<std::size_t> surface)
+        -> id<MTLBuffer> _Nullable;
 
     MEANING("Passes that form a surface over a window, to be priced and not run") auto passes_over(const Window& window, std::size_t count) -> std::vector<scheduling::Step>;
 
@@ -143,7 +149,6 @@ private:
     struct Tile_run;
 
     auto supplied(scheduling::Pass pass) const -> scheduling::Pass;
-    auto restates(const Forming_step& step) const -> bool;
     auto region_within(const Tile& tile, shading_kernel_origin continued, const Relief_survey& survey) const -> material_region;
     auto most(std::size_t Forming_plan::* part) const -> std::size_t;
     auto history_bytes(std::size_t depths, std::size_t losses, std::size_t places) const -> std::array<std::size_t, 3U>;

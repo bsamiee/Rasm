@@ -11,17 +11,12 @@
 
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/dispatch.hxx"
-#include "graphics/shading/probes.h"
 #include "graphics/shading/surfaces/substances.h"
 #include "testing/tolerance.hxx"
 
 namespace {
 
 using Catch::Matchers::WithinAbs;
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr std::array spectral_cases{shading_spectral_case_indices, shading_spectral_case_colored, shading_spectral_case_neutral};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -40,9 +35,10 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Visible wavelengths disperse in ref
         Spectrum{.curve = shading_dielectric_water.index, .indices = {1.33712, 1.33300, 1.33115}}
     };
     const auto curves = published | std::views::transform(&Spectrum::curve) | std::ranges::to<std::vector>();
-    const auto result = probe<std::array<float, 4>, spectral_cases>("spectral_probe", curves.size(), curves);
-    std::ranges::for_each(result.zip(published), [](const auto& observation) static {
-        const auto& [sample, indices, colored, neutral] = observation;
+    const auto result = probe<std::array<std::array<float, 4>, 3>>("spectral_probe", curves);
+    std::ranges::for_each(std::views::zip(published, result), [](const auto& observation) static {
+        const auto& [sample, measured] = observation;
+        const auto& [indices, colored, neutral] = measured;
         const auto& [curve, expected] = sample;
         CAPTURE(expected);
         CHECK_THAT(std::span{indices}.first(expected.size()), Catch::Matchers::RangeEquals(expected, test::Tolerance{5e-4}));

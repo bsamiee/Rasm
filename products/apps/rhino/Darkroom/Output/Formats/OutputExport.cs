@@ -19,7 +19,6 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;
-using Rasm.Metal;
 using Rasm.Metal.Textures;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Display.Cameras;
@@ -58,7 +57,8 @@ internal sealed record LegendChoice([property: Range(-24f, 0f)] float Low = -16f
         => from range in IO.lift(Fault.Unless(float.IsFinite(Low) && float.IsFinite(High) && Low < High, RhinoReason.OutOfRange, (Low, High)))
            from transform in IO.lift(view.Transform(run.Working, formation.Shown(run.Display)))
            from samples in IO.lift(PixelExtent.Validated(Samples, 1))
-           from rendered in MetalRenderer.Default.Bind(renderer => renderer.Rendered(transform.Legend(ColorEncoding.Linear(run.Working), Low, High, samples), samples))
+           from renderer in run.Renderer.Match(Some: IO.pure, None: static () => GradeEffect.Renderer)
+           from rendered in renderer.Rendered(transform.Legend(ColorEncoding.Linear(run.Working), Low, High, samples), samples)
            select rendered;
 }
 
@@ -88,7 +88,7 @@ internal closed record OutputExport {
     internal sealed record StMap : OutputExport;
     internal sealed record Reference(string Name, LightingSetup Setup) : OutputExport {
         internal IO<PixelFrame> Rendered(PixelExtent extent)
-            => MetalRenderer.Default.Bind(renderer => renderer.Rendered(new Picture.Generated(extent, new ReferencePicture(Setup)), extent))
+            => GradeEffect.Renderer.Bind(renderer => renderer.Rendered(new Picture.Generated(extent, new ReferencePicture(Setup)), extent))
                 .Map(static frame => frame.As(frame.Content.Encoded(ColorEncoding.LinearSrgb)));
 
         internal FileMetadata Described(FileMetadata metadata)
@@ -166,7 +166,7 @@ internal closed record OutputExport {
                 from graph in stack.Graph(new Picture.Frame(), context, run.Files)
                 let omitted = graph.Omitted.Map(static effect => effect.Kind.Name).Distinct().Strict()
                 from reported in report.Filter(_ => !omitted.IsEmpty).Traverse(tell => tell(omitted)).As()
-                from renderer in MetalRenderer.Default
+                from renderer in GradeEffect.Renderer
                 from baked in table.Baked(graph, renderer)
                 from metadata in OutputTarget.Metadata(doc)
                 from encode in IO.lift(table.Format.Encode(baked, metadata.Software.IfNone(nameof(DarkroomPlugIn)), metadata))
@@ -234,7 +234,8 @@ internal closed record OutputExport {
            let local = output == grid ? pass : new Picture.Transformed(new Picture.Filtered(pass, new ImageFilter.Crop(cropped)), new ColorTransform.Affine(
                Matrix4x4.CreateScale((float)grid.Width / output.Width, (float)grid.Height / output.Height, 1f)
                * Matrix4x4.CreateTranslation(-(float)left / output.Width, -(float)(grid.Height - cropped.Bottom) / output.Height, 0f)))
-           from coordinates in MetalRenderer.Default.Bind(renderer => renderer.Rendered(local, output))
+           from renderer in GradeEffect.Renderer
+           from coordinates in renderer.Rendered(local, output)
            select coordinates;
 
     private static IO<Unit> Printed(RhinoDoc doc, EffectChain stack, LegendChoice choice)

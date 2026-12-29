@@ -5,16 +5,12 @@
 
 #include <array>
 #include <cstdint>
-#include <memory>
 #include <vector>
 
 #include "foam.hxx"
-#include "graphics/scheduling/errors.hxx"
-#include "graphics/scheduling/queue.h"
 #include "graphics/simulation/bodies.hxx"
 #include "graphics/simulation/domain.hxx"
 #include "graphics/simulation/fields.hxx"
-#include "graphics/simulation/world.hxx"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -22,9 +18,8 @@ namespace graphics::simulation {
 
 namespace {
 
-struct Liquid {
-    static constexpr std::uint32_t velocity = simulation_liquid_role_velocity;
-    static constexpr std::uint32_t openness = simulation_liquid_role_openness;
+struct Liquid : Grid_problem<&simulation_liquid_scene::sources> {
+    static constexpr std::array walls{simulation_liquid_role_openness, simulation_liquid_role_velocity};
 
     static auto given(const simulation_liquid_scene& scene) -> std::array<Given, 1> { return {{{.texture = scene.sea, .member = "sea", .role = simulation_liquid_role_sea}}}; }
 
@@ -64,9 +59,7 @@ struct Liquid {
 
 }
 
-extern "C" struct simulation_liquid {
-    graphics::simulation::Handle<graphics::simulation::Grid_solver<graphics::simulation::Liquid, simulation_liquid_scene, simulation_liquid_plan>> held;
-};
+SIMULATION_GRID(liquid, liquid, Liquid, simulation_liquid_scene, simulation_liquid_quantity)
 
 namespace graphics::simulation {
 
@@ -75,24 +68,3 @@ auto surface_of(const simulation_liquid& water) -> Foam_input {
 }
 
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-using graphics::scheduling::reported;
-using graphics::simulation::created;
-
-auto simulation_liquid_create(simulation_world* world, const simulation_domain* domain, float cell, const simulation_liquid_scene* scene, simulation_liquid** liquid, void** error) noexcept
-    -> scheduling_status {
-    return created(*world, *scene, liquid, error, *domain, cell);
-}
-
-auto simulation_liquid_edit(simulation_liquid* liquid, const simulation_liquid_scene* scene, void** error) noexcept -> scheduling_status {
-    return reported(error, [&] { return liquid->held.edit(*scene); });
-}
-
-auto simulation_liquid_field_read(const simulation_liquid* liquid, const simulation_frame* frame, simulation_liquid_quantity quantity, field_picture* volume, void** error) noexcept
-    -> scheduling_status {
-    return reported(error, [&] { return liquid->held.read(*frame, quantity, *volume); });
-}
-
-auto simulation_liquid_destroy(simulation_liquid* _Nullable liquid) noexcept -> void { std::default_delete<simulation_liquid>{}(liquid); }

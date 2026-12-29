@@ -43,8 +43,7 @@ TEST_CASE("Rows of any width are sorted by one lane or within the spans their ke
         return pattern[(x + y * 3U) % pattern.size()];
     };
     const auto texel = [](std::uint32_t x, std::uint32_t y) static { return std::array{static_cast<float>(x), static_cast<float>(y), 0.25F, 1.0F}; };
-    @autoreleasepool {
-        const test::metal::Operation_stage stage{width, rows};
+    test::metal::with_stage(width, rows, [&](const test::metal::Operation_stage& stage) {
         const auto actual = stage.picture(imaging_row_sort_plan,
             imaging_row_sort{.channel = channel},
             imaging_row_sort_role_sorted,
@@ -61,7 +60,7 @@ TEST_CASE("Rows of any width are sorted by one lane or within the spans their ke
             std::ranges::for_each(order | std::views::chunk_by(follows), [&](auto span) { std::ranges::stable_sort(span, {}, rank); });
             CHECK_THAT(std::span{actual}.subspan(std::size_t{y} * width, width), Catch::Matchers::RangeEquals(order | std::views::transform([&](std::uint32_t x) { return texel(x, y); })));
         });
-    }
+    });
 }
 
 }

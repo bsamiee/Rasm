@@ -25,7 +25,7 @@ public sealed class MetalTextureTests : IDisposable {
     public async Task ARasterKeepsTheHeightsItWasGivenOnceTheirOwnerLetsGoAndLeasesAgain() {
         CancellationToken token = TestContext.Current.CancellationToken;
         using MaterialProgram program = await _library.Compile(MaterialDesign.Of(MaterialEdit.Empty, _library).ThrowIfFail()).RunAsync(token);
-        SurfaceTexture heights = await _library.Texture(s_extent, lanes: 1).RunAsync(token);
+        using SurfaceTexture heights = await _library.Texture(s_extent, lanes: 1).RunAsync(token);
         heights.Texels<float>().Fill(0.002f);
         using MaterialRaster raster = await program.Raster(s_panel with { Surroundings = new() { Supplies = [new(heights, MaterialProperty.Height)] } }).RunAsync(token);
 

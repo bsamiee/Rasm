@@ -106,6 +106,11 @@ typedef struct scheduling_commands {
 
 static_assert(sizeof(scheduling_opening) == 48U && sizeof(scheduling_attachments) == 44U && sizeof(scheduling_commands) == 48U && alignof(scheduling_commands) == 8U);
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::nothrow]] MEANING("Placement heap backing a sparse texture mapped by the scheduler, or null. Keep the texture alive and include this heap in the residency set of commands that use "
+                         "it") void* _Nullable scheduling_placement_heap(const void* texture);
+
 #pragma clang assume_nonnull end
 
 #ifdef __cplusplus

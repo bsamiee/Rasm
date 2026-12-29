@@ -40,19 +40,23 @@ public struct TextureProfile: Equatable, Sendable {
 
         var packing: [Lane] { lanes + (lanes.count == 2 ? [lanes[1]] : []) }
 
-        var reading: @Sendable (material_texel) -> SIMD4<Float> {
+        func reading(in library: MaterialLibrary) -> @Sendable (material_texel) -> SIMD4<Float> {
             let parts = Array(OrderedDictionary(grouping: packing.enumerated()) { row in row.element.property })
             return { texel in
-                parts.reduce(into: SIMD4<Float>.zero) { held, part in
-                    let seen = texel.values(of: part.key)
-                    part.value.forEach { place, lane in held[place] = seen[lane.index] }
+                withUnsafePointer(to: texel) { pointer in
+                    parts.reduce(into: SIMD4<Float>.zero) { held, part in
+                        var value = SIMD4<Float>.zero
+                        unsafe library.runtime.texel_value(pointer, part.key, &value)
+                        part.value.forEach { place, lane in held[place] = value[lane.index] }
+                    }
                 }
             }
         }
 
         func stored(as name: String, in ranges: [ClosedRange<Float>], stating text: [(String, String)] = []) -> PictureFile {
-            let file = PictureFile(name: name, lanes: packing.count, isDeep: depth == .sixteen, isColor: isColor, text: OrderedDictionary(text) { first, _ in first })
-            return zip(packing, ranges).enumerated().reduce(into: file) { file, row in
+            let packed = packing
+            let file = PictureFile(name: name, lanes: packed.count, isDeep: depth == .sixteen, isColor: isColor, text: OrderedDictionary(text) { first, _ in first })
+            return zip(packed, ranges).enumerated().reduce(into: file) { file, row in
                 let (lane, range) = row.element
                 let span = range.upperBound - range.lowerBound
                 file.gain[row.offset] = span > 0 ? (lane.isInverted ? -1 : 1) / span : 0
@@ -78,7 +82,7 @@ extension TextureProfile {
         private let library: MaterialLibrary
         private let isRaised: Bool
         private let isJoined: Bool
-        private let taken: SIMD3<Float>
+        private let taken: SIMD4<Float>
 
         init(_ profile: TextureProfile, of found: MaterialFindings) {
             library = found.library
@@ -92,7 +96,7 @@ extension TextureProfile {
             white = holds(.emission) && !holds(.emission, lane: 3) ? found.range(.emission, lane: 3).upperBound : nil
             isRaised = holds(.height) && !holds(.coat_height)
             isJoined = properties.contains(.joined_roughness) || properties.contains(.joined_direction)
-            taken = SIMD3(bare.contains(.coat) ? 1 : 0, bare.contains(.subsurface) ? 1 : 0, bare.contains(.transmission) ? 1 : 0)
+            taken = SIMD4(layers.map { layer in bare.contains(layer) ? 1 : 0 })
         }
 
         func sources(of property: material_property) -> [material_property] {
@@ -117,7 +121,7 @@ extension TextureProfile {
             held.surface.emission *= SIMD4(light, light, light, 1)
             var layers = held.surface
             (layers.coat.w, layers.subsurface.w, layers.transmission.w) = (layers.coat.w * taken.x, layers.subsurface.w * taken.y, layers.transmission.w * taken.z)
-            layers.fluorescence.w = sunk.contains(.fluorescence) ? layers.fluorescence.w : 0
+            layers.fluorescence.w *= taken.w
             return sunk.isEmpty ? held : material_layers_taken(held, layers, isJoined, library.daylight(layers))
         }
     }

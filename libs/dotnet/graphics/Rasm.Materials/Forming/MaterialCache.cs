@@ -56,6 +56,8 @@ public sealed record MaterialCache(string Folder) {
             .Optional(tile.Stretch, static (held, share) => held.Single(share)).Integer((int)tile.Edges.Across).Integer((int)tile.Edges.Down)
             .Vector(tile.OriginMeters).Matrix(Matrix4x4.CreateFromQuaternion(tile.Turn))
             .Integer(tile.Instance.Identity.Object).Integer(tile.Instance.Identity.Instance).Integer(tile.Instance.Identity.Face)
+            .Rows(tile.Instance.Marks, static (rows, mark) => rows.Integer(mark))
+            .Rows(tile.Instance.Lots, static (rows, lot) => rows.Integer(lot.Kind.Map(static kind => kind.Number).IfNone(0u)).Integer(lot.Lot.Number).Number(lot.Weight))
             .Rows(properties, static (rows, property) => rows.Integer((int)property)));
 
     private Unit Swept() => Share.Iter(share => {

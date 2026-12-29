@@ -282,7 +282,7 @@ typedef struct SUBJECT(pattern) field_ornament {
     auto operator()(Field_site at, Read read) const -> Field_sample;
 
 private:
-    static auto answered(const thread field_ornament& ornament, const thread Dual_vector<2, 2>& at, float2 period, const device void* block) -> Field_sample;
+    static auto answered(const field_ornament& ornament, const Dual_vector<2, 2>& at, float2 period, const device void* block) -> Field_sample;
 #endif
 } field_ornament;
 
@@ -388,6 +388,12 @@ struct Ornament_sample {
 };
 
 struct Ornament {
+    struct Readings {
+        bool strap;
+        bool piece;
+        bool address;
+    };
+
     const device uchar* block;
     shading_ornament_rows rows;
 
@@ -395,7 +401,7 @@ struct Ornament {
         return {static_cast<const device uchar*>(block), block != nullptr ? *static_cast<const device shading_ornament_rows*>(block) : shading_ornament_rows{}};
     }
 
-    [[gnu::always_inline]] auto operator()(const shading_ornament_strap strap, const Ornament_place place) const -> Ornament_sample {
+    [[gnu::always_inline]] auto operator()(const shading_ornament_strap& strap, const Ornament_place& place, const Readings need = {true, true, true}) const -> Ornament_sample {
         const bool2 open((rows.open & 1U) != 0U, (rows.open & 2U) != 0U);
         const metal::float2x2 cell(float2(rows.along), float2(rows.up));
         const Repeating_pattern pattern = repeating(shading_symmetry{.turns = 1U}, metal::float2x2(open.x ? float2(0.0F) : cell[0], open.y ? float2(0.0F) : cell[1]), place.period);
@@ -418,22 +424,21 @@ struct Ornament {
         const auto spanned = [&](const int axis) { return open[axis] ? outline_coverage(within[axis] - 0.5F * float(rows.side), float(rows.side)) : Dual<2>(1.0F); };
         const auto copied = [&](const int2 step, const shading_ornament_piece piece) {
             const bool closed = piece.area >= 0.0F;
-            const int2 address = closed ? pattern.lattice.wrapped(site + place.part + step) : int2(0);
-            return Laid_piece{closed ? laid.placed(tiled + moved + cell * float2(step) + float2(piece.middle)) : float2(0.0F), address};
+            return Laid_piece{closed ? laid.placed(tiled + moved + cell * float2(step) + float2(piece.middle)) : float2(0.0F), closed ? pattern.lattice.wrapped(site + place.part + step) : int2(0)};
         };
         const Found found = fold(Steps<2U>(held ? strap.stray > 0.0F ? 2U : 1U : 0U), Found{}, [&](const uint index, const Found before) {
             const float2 shift = index > 0U && before.met.near_distance < INFINITY ? view.strap.stray * told_by(before.met, before.met.left, strap.seed, copied).strayed : float2(0.0F);
             return Found{walked(pattern, view, drawn.value() - moved - shift, site + place.part, uint2(bucket)), shift};
         });
-        const Dual<2> area = rows.radius > 0.0F ? shape_coverage(length(drawn) - 0.5F * rows.span.x) : spanned(0) * spanned(1);
-        return seen(view, drawn - moved - found.shift, found.met, strap.wander > 0.0F ? wandered() : 0.0F, laid.axes, area, copied);
+        const Dual<2> area = need.strap || need.address ? (rows.radius > 0.0F ? shape_coverage(length(drawn) - 0.5F * rows.span.x) : spanned(0) * spanned(1)) : Dual<2>(1.0F);
+        return seen(view, drawn - moved - found.shift, found.met, strap.wander > 0.0F ? wandered() : 0.0F, laid.axes, area, copied, need);
     }
 
 private:
     struct Line {
         float2 from;
         float2 to;
-        float length;
+        float bulge;
         float share MEANING("Share of its length passed beside the point, below 0 before its start");
         Outline_side side;
 
@@ -441,14 +446,14 @@ private:
             const float3 from(shift + float2(shading_ornament_place(band.from, contact)), band.bulge);
             const float2 to = shift + float2(shading_ornament_place(band.to, contact));
             const Outline_side side = outline_side(from, to, point, 0U);
-            const float length = curve_side_length(to - from.xy, band.bulge);
-            return {from.xy, to, length, safe_div(curve_side_along(side, from, to, point), length, -1.0F), side};
+            return {from.xy, to, band.bulge, curve_side_share(side, from, to, point), side};
         }
 
-        auto heading() const -> float2 { return float2(-side.normal.y, side.normal.x); }
+        auto heading() const -> float2 { return side.tangent(); }
 
-        auto away(const float bulge, const bool last) const -> float2 {
-            return rotation(float2(1.0F - bulge * bulge, -2.0F * bulge) / (1.0F + bulge * bulge)) * safe_normalize(last ? from - to : to - from);
+        auto away(const bool last) const -> float2 {
+            const float bend = last ? -bulge : bulge;
+            return rotation(float2(1.0F - bend * bend, -2.0F * bend) / (1.0F + bend * bend)) * safe_normalize(last ? from - to : to - from);
         }
     };
 
@@ -465,14 +470,19 @@ private:
         int2 step;
     };
 
-    struct Met {
-        Entry top;
-        Entry under;
-        Entry near;
-        float top_rank = -INFINITY;
-        float under_rank = -INFINITY;
-        float near_distance = INFINITY;
+    struct Layer {
+        Entry entry{};
+        float rank = -INFINITY;
         float level = 0.0F;
+
+        auto present() const -> bool { return rank > -INFINITY; }
+    };
+
+    struct Met {
+        Layer top;
+        Layer under;
+        Entry near;
+        float near_distance = INFINITY;
         uint strand = 0U;
         bool left = false;
     };
@@ -492,11 +502,6 @@ private:
         uint strand;
     };
 
-    struct Edges {
-        Dual<2> left;
-        Dual<2> right;
-    };
-
     struct Laid_piece {
         float2 middle;
         int2 address;
@@ -514,22 +519,20 @@ private:
         return reinterpret_cast<const device Row*>(block + offset)[index];
     }
 
-    auto line_at(const Entry entry, const View view, const float2 point) const -> Line {
+    auto line_at(const Entry entry, const View& view, const float2 point) const -> Line {
         return Line::of(row<shading_ornament_band>(rows.bands, entry.band), view.contact, metal::float2x2(float2(rows.along), float2(rows.up)) * float2(entry.step), point);
     }
 
-    static auto scaled(const shading_ornament_strap strap, const float scale) -> shading_ornament_strap {
-        shading_ornament_strap own = strap;
-        own.width *= scale;
-        own.gap *= scale;
-        own.inner *= scale;
-        own.outer *= scale;
-        own.wander *= scale;
-        own.stray *= scale;
-        return own;
+    static auto scaled(const shading_ornament_strap& strap, const float scale) -> shading_ornament_strap {
+        return with<&shading_ornament_strap::width,
+            &shading_ornament_strap::gap,
+            &shading_ornament_strap::inner,
+            &shading_ornament_strap::outer,
+            &shading_ornament_strap::wander,
+            &shading_ornament_strap::stray>(strap, strap.width * scale, strap.gap * scale, strap.inner * scale, strap.outer * scale, strap.wander * scale, strap.stray * scale);
     }
 
-    static auto pixel(const Dual_vector<2, 2> at) -> float {
+    static auto pixel(const Dual_vector<2, 2>& at) -> float {
         return metal::sqrt(metal::max(metal::length_squared(float2(at[0].slope.x, at[1].slope.x)), metal::length_squared(float2(at[0].slope.y, at[1].slope.y))));
     }
 
@@ -539,8 +542,8 @@ private:
     auto told_by(const Met& met, const bool left, const uint seed, const Copied& copied) const -> Told {
         const device shading_ornament_band& band = row<shading_ornament_band>(rows.bands, met.near.band);
         const Entry side = unpacked(left ? band.left : band.right);
-        const auto listed = [&] { return shading_ornament_piece(row<shading_ornament_piece>(rows.pieces, side.band)); };
-        const shading_ornament_piece piece = side.band != shading_ornament_no_piece ? listed() : shading_ornament_piece{.area = -1.0F};
+        const shading_ornament_piece piece =
+            side.band != shading_ornament_no_piece ? shading_ornament_piece(row<shading_ornament_piece>(rows.pieces, side.band)) : shading_ornament_piece{.area = -1.0F};
         const Laid_piece own = copied(met.near.step + side.step, piece);
         const float4 draws = unit_draws(pcg(uint4(as_type<uint2>(own.address), side.band, seed)));
         const float farthest = float(shading_ornament_farthest_stray);
@@ -549,7 +552,7 @@ private:
         return {own.middle, float2(float(piece.kind), draws.x), side.band != shading_ornament_no_piece ? uint2(element, side.band) : uint2(0U), piece.area >= 0.0F ? strayed : float2(0.0F)};
     }
 
-    auto chosen(const int2 address, const shading_ornament_strap strap) const -> uint {
+    auto chosen(const int2 address, const shading_ornament_strap& strap) const -> uint {
         const float4 draw = unit_draws(pcg(uint4(as_type<uint2>(address), strap.seed, 1U)));
         const bool second = rows.second > 0U && draw.x < strap.second;
         const uint first = second ? rows.second : 0U;
@@ -561,13 +564,13 @@ private:
         return first + (rows.choosing == shading_ornament_choosing_courses ? coursed() : metal::min(uint(draw.y * float(count)), count - 1U));
     }
 
-    auto half_width_at(const device shading_ornament_band& band, const shading_ornament_strap strap, const float share) const -> float {
+    auto half_width_at(const device shading_ornament_band& band, const shading_ornament_strap& strap, const float share) const -> float {
         const float at = metal::saturate(share);
         const float swollen = 1.0F + strap.swell * metal::smoothstep(0.0F, 1.0F, metal::mix(band.from.freedom, band.to.freedom, at));
         return metal::min(0.5F * strap.width * metal::mix(band.from.width, band.to.width, at) * swollen, rows.farthest);
     }
 
-    static auto level_at(const device shading_ornament_band& band, const View view, const float share) -> float {
+    static auto level_at(const device shading_ornament_band& band, const View& view, const float share) -> float {
         const float2 ends = metal::asin(metal::clamp(float2(band.from.level, band.to.level), -1.0F, 1.0F));
         return view.reversed * metal::sin(metal::mix(ends.x, ends.y, metal::saturate(share)));
     }
@@ -579,66 +582,65 @@ private:
     auto walked(const Repeating_pattern& pattern, const View& view, const float2 point, const int2 site, const uint2 place) const -> Met {
         constexpr float overlap = 0x1p-14F;
         constexpr float nearness = 0.125F;
-        const shading_ornament_strap strap = view.strap;
+        const shading_ornament_strap& strap = view.strap;
         const shading_ornament_bucket named = row<shading_ornament_bucket>(sizeof(shading_ornament_rows), place.y * rows.side + place.x);
         const auto visited = [&](const uint index, const Met held) {
             const Entry entry = unpacked(row<uint>(rows.entries, named.first + index));
             const device shading_ornament_band& band = row<shading_ornament_band>(rows.bands, entry.band);
             const auto measured = [&]() {
                 const Line line = line_at(entry, view, point);
-                const auto owned = [&](const shading_ornament_end end, const float2 joint, const float2 away, const float inside) {
+                const auto owned = [&](const shading_ornament_end end, const bool last) {
                     const float2 inward(end.inward);
-                    return end.joint == shading_ornament_joint_round || (end.joint == shading_ornament_joint_mitered ? wedge(inward, point - joint) * wedge(inward, away) : inside) >= -overlap;
+                    const float2 joint = last ? line.to : line.from;
+                    const float margin = end.joint == shading_ornament_joint_mitered ? wedge(inward, point - joint) * wedge(inward, line.away(last)) : last ? 1.0F - line.share : line.share;
+                    return end.joint == shading_ornament_joint_round || margin >= -overlap;
                 };
-                const bool own = owned(band.from, line.from, line.away(band.bulge, false), line.share) && owned(band.to, line.to, line.away(-band.bulge, true), 1.0F - line.share);
+                const bool own = owned(band.from, false) && owned(band.to, true);
                 const float reach = line.share < 0.0F ? metal::distance(point, line.from) : line.share > 1.0F ? metal::distance(point, line.to) : metal::abs(line.side.level);
                 const float distance = beyond(band, line.share) ? reach : metal::abs(line.side.level);
                 const float near = own ? reach : metal::fma(reach, 1.0F + 1e-5F, 1e-6F);
                 const float level = level_at(band, view, line.share);
                 const float rank = level - nearness * distance;
                 const bool hit = own && distance < half_width_at(band, strap, line.share) + strap.gap + strap.inner + 4.0F * strap.wander + view.footprint;
-                const bool joined = held.top_rank > -INFINITY && band.strand == held.strand && metal::abs(level - held.level) < 0.3F;
-                const bool over = hit && rank > held.top_rank;
-                const bool under = hit && !over && !joined && rank > held.under_rank;
-                const bool lowered = over && !joined;
+                const bool joined = held.top.present() && band.strand == held.strand && metal::abs(level - held.top.level) < 0.3F;
+                const bool over = hit && rank > held.top.rank;
+                const bool under = hit && !over && !joined && rank > held.under.rank;
                 const bool nearer = near < held.near_distance;
+                const Layer reached{entry, rank, level};
                 return Met{
-                    over ? entry : held.top,
-                    lowered ? held.top
-                    : under ? entry
-                            : held.under,
+                    over ? reached : held.top,
+                    over && !joined ? held.top
+                    : under         ? reached
+                                    : held.under,
                     nearer ? entry : held.near,
-                    over ? rank : held.top_rank,
-                    lowered ? held.top_rank
-                    : under ? rank
-                            : held.under_rank,
                     nearer ? near : held.near_distance,
-                    over ? level : held.level,
                     over ? band.strand : held.strand,
                     nearer ? line.side.level < 0.0F : held.left
                 };
             };
-            const bool drawn = rows.choices <= 1U || chosen(pattern.lattice.wrapped(site + entry.step), strap) == band.choice;
-            return drawn ? measured() : held;
+            return rows.choices <= 1U || chosen(pattern.lattice.wrapped(site + entry.step), strap) == band.choice ? measured() : held;
         };
         return fold(Steps<shading_ornament_no_piece>(named.count), Met{}, visited);
     }
 
-    [[gnu::always_inline]] auto laid_at(const Entry entry, const View view, const Dual_vector<2, 2> at, const float shift) const -> Laid {
+    [[gnu::always_inline]] auto laid_at(const Entry entry, const View& view, const Dual_vector<2, 2>& at, const float shift) const -> Laid {
         constexpr float sharpest = 0x1p-6F;
-        const shading_ornament_strap strap = view.strap;
+        const shading_ornament_strap& strap = view.strap;
         const device shading_ornament_band& band = row<shading_ornament_band>(rows.bands, entry.band);
         const float2 point = at.value();
         const Line line = line_at(entry, view, point);
+        const float len = curve_side_length(line.to - line.from, line.bulge);
         const float half_width = half_width_at(band, strap, line.share) + shift;
-        const Dual<2> across = line.length > 0.0F ? -line.side.measured(at) : Dual<2>();
-        const auto turned = [&](const Edges& held, const shading_ornament_end end, const float2 joint, const float2 away, const bool last) {
-            const auto rounded = [&]() {
+        const Dual<2> across = len > 0.0F ? -line.side.measured(at) : Dual<2>();
+        const auto turned = [&](const Dual_vector<2, 2>& held, const shading_ornament_end end, const bool last) -> Dual_vector<2, 2> {
+            const auto rounded = [&]() -> Dual_vector<2, 2> {
+                const float2 joint = last ? line.to : line.from;
+                const float2 away = line.away(last);
                 const float2 inward(end.inward);
                 const float2 into = metal::dot(away, inward) < 0.0F ? -inward : inward;
                 const float turn = wedge(away, into);
                 const float slope = metal::max(metal::abs(turn), sharpest);
-                const float most = line.length * slope / metal::max(metal::dot(away, into), sharpest);
+                const float most = len * slope / metal::max(metal::dot(away, into), sharpest);
                 const float inner = metal::min(strap.inner, metal::max(most - half_width, 0.0F));
                 const float outer = metal::min(strap.outer, most + half_width);
                 const bool left = (turn > 0.0F) != last;
@@ -646,18 +648,17 @@ private:
                     const float2 center = joint + into * (inset / slope);
                     return radius > 0.0F && metal::dot(point - center, away) < 0.0F ? (length(at - center) - radius) * side : edge;
                 };
-                const Dual<2> inside = arced(left ? held.left : held.right, half_width + inner, inner, -1.0F);
-                const Dual<2> outside = arced(left ? held.right : held.left, outer - half_width, outer, 1.0F);
-                return Edges{left ? inside : outside, left ? outside : inside};
+                const Dual<2> inside = arced(left ? held[0] : held[1], half_width + inner, inner, -1.0F);
+                const Dual<2> outside = arced(left ? held[1] : held[0], outer - half_width, outer, 1.0F);
+                return {{{left ? inside : outside, left ? outside : inside}}};
             };
             return end.joint == shading_ornament_joint_mitered && strap.inner + strap.outer > 0.0F ? rounded() : held;
         };
-        const Edges first = turned({across - half_width, -across - half_width}, band.from, line.from, line.away(band.bulge, false), false);
-        const Edges both = turned(first, band.to, line.to, line.away(-band.bulge, true), true);
-        const float pace = safe_div(band.to.passed - band.from.passed, line.length);
+        const Dual_vector<2, 2> both = turned(turned({{{across - half_width, -across - half_width}}}, band.from, false), band.to, true);
+        const float pace = safe_div(band.to.passed - band.from.passed, len);
         return {
             across,
-            beyond(band, line.share) ? length(at - (line.share < 0.0F ? line.from : line.to)) - half_width : max(both.left, both.right),
+            beyond(band, line.share) ? length(at - (line.share < 0.0F ? line.from : line.to)) - half_width : max(both[0], both[1]),
             composed<2>(Dual<2>(metal::mix(band.from.passed, band.to.passed, line.share), line.heading() * pace), at),
             half_width,
             level_at(band, view, line.share),
@@ -666,8 +667,10 @@ private:
         };
     }
 
-    static auto raised(const Laid& strand, const View view) -> Dual<2> {
-        const shading_ornament_strap strap = view.strap;
+    static auto section_mean(const shading_ornament_strap& strap) -> float { return 1.0F - strap.rim / (strap.crown + 1.0F); }
+
+    static auto raised(const Laid& strand, const View& view) -> Dual<2> {
+        const shading_ornament_strap& strap = view.strap;
         const float inverse = safe_div(1.0F, strand.half_width);
         const auto rolled = [&] {
             const Dual<2> turns = (strand.across * inverse + 1.0F) * (0.5F * float(strap.cords));
@@ -685,12 +688,11 @@ private:
         return strap.beads > 0U && strap.contrast > 0.0F ? section * beaded() : section;
     }
 
-    static auto section_mean(const shading_ornament_strap strap) -> float { return 1.0F - strap.rim / (strap.crown + 1.0F); }
-
     template <typename Copied>
-    [[gnu::always_inline]] auto seen(const View view, const Dual_vector<2, 2> at, const Met met, const float shift, const metal::float2x2 axes, const Dual<2> area, const Copied copied) const
+    [[gnu::always_inline]] auto seen(
+        const View& view, const Dual_vector<2, 2>& at, const Met& met, const float shift, const metal::float2x2 axes, const Dual<2> area, const Copied& copied, const Readings need) const
         -> Ornament_sample {
-        const shading_ornament_strap strap = view.strap;
+        const shading_ornament_strap& strap = view.strap;
         const float spacing = safe_div(view.scale, rows.length);
         const float resolved = 1.0F - metal::smoothstep(1.0F, 2.0F, safe_div(view.footprint, spacing));
         const float stated = strap.width / view.scale;
@@ -698,43 +700,45 @@ private:
         const float inked = metal::fdim(rows.length + strap.swell * rows.freed, 2.0F * strap.gap / view.scale * strap.weave * rows.crossings);
         const float widest = rows.overlap > 0.0F ? metal::min(stated, 0.5F * inked / rows.overlap) : stated;
         const float mean = metal::saturate(widest * (inked - widest * rows.overlap));
-        const bool topped = met.top_rank > -INFINITY;
-        const bool crossed = met.under_rank > -INFINITY;
-        const Laid top = topped ? laid_at(met.top, view, at, shift) : Laid{};
-        const Laid under = crossed ? laid_at(met.under, view, at, shift) : Laid{};
-        const float apart = metal::saturate(top.level - under.level);
+        const bool band = need.strap || need.address;
+        const bool topped = met.top.present();
+        const bool crossed = met.under.present();
+        const float apart = topped && crossed ? metal::saturate(met.top.level - met.under.level) : 0.0F;
+        const Laid top = band && topped ? laid_at(met.top.entry, view, at, shift) : Laid{};
+        const Laid under = band && crossed ? laid_at(met.under.entry, view, at, shift) : Laid{};
         const auto filled = [&](const Dual<2> edge, const float width) __attribute__((always_inline)) { return shape_coverage(edge) - shape_coverage(edge + width); };
-        const auto lined = [&](const Laid strand) __attribute__((always_inline)) { return filled(abs(strand.across) - strand.half_width * strap.inlay, 2.0F * strand.half_width * strap.inlay); };
-        const Dual<2> upper = topped ? filled(top.edge, 2.0F * top.half_width) : Dual<2>();
-        const Dual<2> cut = crossed ? filled(top.edge - strap.gap, 2.0F * (top.half_width + strap.gap)) * (strap.weave * apart) : Dual<2>();
-        const Dual<2> lower = crossed ? filled(under.edge, 2.0F * under.half_width) * (1.0F - cut) * (1.0F - upper) : Dual<2>();
-        const Dual<2> height = (topped ? upper * raised(top, view) : Dual<2>()) + (crossed ? lower * raised(under, view) : Dual<2>());
-        const Dual<2> inlay = (topped ? lined(top) : Dual<2>()) + (crossed ? lined(under) * lower : Dual<2>());
-        const float beads = strap.beads > 0U ? 1.0F - 0.5F * strap.contrast : 1.0F;
-        const float level_mean = mean * section_mean(strap) * (1.0F - 0.5F * strap.dip) * beads;
-
+        const auto lined = [&](const Laid& strand) __attribute__((always_inline)) { return filled(abs(strand.across) - strand.half_width * strap.inlay, 2.0F * strand.half_width * strap.inlay); };
+        const Dual<2> upper = band && topped ? filled(top.edge, 2.0F * top.half_width) : Dual<2>();
+        const Dual<2> cut = band && crossed ? filled(top.edge - strap.gap, 2.0F * (top.half_width + strap.gap)) * (strap.weave * apart) : Dual<2>();
+        const Dual<2> lower = band && crossed ? filled(under.edge, 2.0F * under.half_width) * (1.0F - cut) * (1.0F - upper) : Dual<2>();
+        const Dual<2> height = need.strap ? (topped ? upper * raised(top, view) : Dual<2>()) + (crossed ? lower * raised(under, view) : Dual<2>()) : Dual<2>();
+        const Dual<2> inlay = need.strap && strap.inlay > 0.0F ? (topped ? lined(top) : Dual<2>()) + (crossed ? lined(under) * lower : Dual<2>()) : Dual<2>();
+        const float level_mean = mean * section_mean(strap) * (1.0F - 0.5F * strap.dip) * (strap.beads > 0U ? 1.0F - 0.5F * strap.contrast : 1.0F);
         const bool reached = met.near_distance < INFINITY;
-        const Laid beside = reached ? laid_at(met.near, view, at, shift) : Laid{};
-        const Told here = reached ? told_by(met, met.left, strap.seed, copied) : Told{};
-        const Told beyond = reached ? told_by(met, !met.left, strap.seed, copied) : Told{};
-        const Dual<2> kept = reached ? shape_coverage(-abs(beside.across)) : Dual<2>(1.0F);
+        const auto same = [](const Entry a, const Entry b) { return a.band == b.band && metal::all(a.step == b.step); };
+        const Laid beside = !need.piece || !reached                              ? Laid{}
+                            : band && topped && same(met.near, met.top.entry)    ? top
+                            : band && crossed && same(met.near, met.under.entry) ? under
+                                                                                 : laid_at(met.near, view, at, shift);
+        const Told here = reached && (need.address || need.piece) ? told_by(met, met.left, strap.seed, copied) : Told{};
+        const Told beyond = need.piece && reached ? told_by(met, !met.left, strap.seed, copied) : Told{};
+        const Dual<2> kept = need.piece && reached ? shape_coverage(-abs(beside.across)) : Dual<2>(1.0F);
         const auto afar = [&](const Dual<2> near, const float middle, const float spread) {
             const float drift = near.value - middle;
             return with<&Dual<2>::variance>(mix(Dual<2>(middle), near, resolved), metal::mix(spread, near.variance, resolved) + resolved * (1.0F - resolved) * drift * drift);
         };
         const auto told = [&](const int lane, const float middle, const float spread) {
             const float change = here.kind_and_draw[lane] - beyond.kind_and_draw[lane];
-            const Dual<2> near = with<&Dual<2>::variance>(kept * change + beyond.kind_and_draw[lane], kept.value * (1.0F - kept.value) * change * change);
-            return afar(beyond_slope(near), middle, spread);
+            return afar(beyond_slope(with<&Dual<2>::variance>(kept * change + beyond.kind_and_draw[lane], kept.value * (1.0F - kept.value) * change * change)), middle, spread);
         };
         return {
-            .band = mix(area * mean, upper + lower, resolved),
-            .height = mix(area * level_mean, height, resolved),
-            .inlay = mix(area * (mean * strap.inlay), strap.inlay > 0.0F ? inlay : Dual<2>(), resolved),
-            .edge = reached ? afar(beside.edge, 0.25F * spacing * (1.0F - 2.0F * mean), spacing * spacing / 48.0F) : Dual<2>(INFINITY),
-            .kind = told(0, rows.kinds.x, metal::fdim(rows.kinds.y, rows.kinds.x * rows.kinds.x)),
-            .draw = told(1, 0.5F, 1.0F / 12.0F),
-            .over = afar(Dual<2>(float(crossed && apart > 0.0F)), crossing, crossing * (1.0F - crossing)),
+            .band = band ? mix(area * mean, upper + lower, resolved) : Dual<2>(),
+            .height = need.strap ? mix(area * level_mean, height, resolved) : Dual<2>(),
+            .inlay = need.strap ? mix(area * (mean * strap.inlay), inlay, resolved) : Dual<2>(),
+            .edge = need.piece && reached ? afar(beside.edge, 0.25F * spacing * (1.0F - 2.0F * mean), spacing * spacing / 48.0F) : Dual<2>(INFINITY),
+            .kind = need.piece ? told(0, rows.kinds.x, metal::fdim(rows.kinds.y, rows.kinds.x * rows.kinds.x)) : Dual<2>(),
+            .draw = need.piece ? told(1, 0.5F, 1.0F / 12.0F) : Dual<2>(),
+            .over = need.piece ? afar(Dual<2>(float(crossed && apart > 0.0F)), crossing, crossing * (1.0F - crossing)) : Dual<2>(),
             .across = topped ? top.across.value * safe_div(1.0F, top.half_width) : 0.0F,
             .along = top.along.value,
             .heading = safe_normalize(axes * top.heading),
@@ -748,74 +752,78 @@ private:
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto shading_border::operator()(const Dual_vector<2, 2> at, const float period) const -> Border_place {
-    struct Side {
-        Dual<2> depth;
-        Dual<2> along MEANING("Way from its middle, clockwise");
-        uint number;
-    };
-
     const float2 half_size(half_extent);
     const float2 place = at.value();
-    const bool boxed = sides == 4U;
-    const float angle = math_tau / float(metal::max(sides, 3U));
-    const float2 bend = bearing(angle);
-    const float lean = bend.y / (1.0F + bend.x);
-    const auto length_of = [&](const uint side) { return 2.0F * (boxed ? half_size[side & 1U] : half_size.x * lean); };
     const auto whole = [&](const float length) { return metal::max(Lattice_repeat::fitted(float2(length, 0.0F), float2(period)).count.x, 1.0F); };
-    const auto rectangular = [&] {
-        const int lane = int(half_size.y - metal::abs(place.y) < half_size.x - metal::abs(place.x));
-        const float outward = place[lane] < 0.0F ? -1.0F : 1.0F;
-        return Side{half_size[lane] - at[lane] * outward, at[1 - lane] * (lane == 1 ? outward : -outward), uint(lane == 0) + 2U * uint(outward < 0.0F)};
-    };
-    const auto equal = [&] {
-        const float number = metal::rint(metal::any(place != 0.0F) ? metal::precise::atan2(place.y, place.x) / angle : 0.0F);
-        const float2 heading = bearing(number * angle);
-        return Side{half_size.x - dot(at, heading), dot(at, float2(heading.y, -heading.x)), uint(int(sides) - int(number)) % sides};
-    };
-    const auto mirrored_run = [&](const Side side) {
-        const bool squared = corner == shading_border_corner_squared;
-        const float reach = width * lean;
-        const float length = length_of(side.number);
-        const float run = length - 2.0F * reach;
-        const Dual<2> passed = 0.5F * length - abs(side.along);
-        const float count = whole(squared ? run : length);
-        const float pace = run > 0.0F ? (squared ? count : count - 2.0F * safe_div(reach, period)) / run : safe_div(1.0F, period);
-        const bool near = passed.value < reach;
-        const Dual<2> along = near ? (squared ? passed / reach : passed * safe_div(1.0F, period)) : (passed - reach) * pace + (squared ? 0.0F : safe_div(reach, period));
-        return Border_place{along, side.depth / width, side.along.value > 0.0F ? -1.0F : 1.0F, side.number, 0.0F, squared && near};
-    };
-    const auto one_run = [&](const Side side) {
-        const bool rounded = corner == shading_border_corner_round;
-        const float reach = metal::clamp(radius, 0.0F, boxed ? metal::min(half_size.x, half_size.y) : half_size.x);
-        const Dual<2> ahead = 0.5F * length_of(side.number) - side.along;
-        const auto bent = [&] {
-            const float straight = 0.5F * length_of(side.number) - reach * lean;
-            const Dual<2> past = abs(side.along) - straight;
-            const Dual<2> inner = reach - side.depth;
-            const Dual<2> run = straight + turn(inner, past) * (math_tau * reach);
-            return past.value > 0.0F ? Side{reach - length(inner, past), side.along.value < 0.0F ? -run : run, side.number} : side;
-        };
-        const auto butted = [&] {
-            const uint next = (side.number + 1U) % sides;
-            const Side beyond{ahead * bend.y + side.depth * bend.x, side.depth * bend.y - ahead * bend.x - 0.5F * length_of(next), next};
-            return side.depth.value >= 0.0F && beyond.depth.value < width ? beyond : side;
-        };
-        const Side own = rounded ? bent() : butted();
-        const float lost = rounded ? reach * (2.0F * lean - angle) : width * lean;
-        const float pace = 0.5F * (length_of(0U) + length_of(1U)) - lost;
-        const float count = whole(float(sides) * pace);
-        const Dual<2> run = own.along + (float(own.number) * pace + 0.5F * (length_of(0U) - lost) + (rounded ? 0.0F : 0.5F * width / bend.y));
-        return Border_place{run * safe_div(count, float(sides) * pace), own.depth / width, 1.0F, 0U, count};
-    };
     const auto ringed = [&] {
         const float count = whole(math_tau * (half_size.x - 0.5F * width));
         return Border_place{metal::any(place != 0.0F) ? turn(at[1], at[0]) * count : Dual<2>(0.0F), (half_size.x - length(at)) / width, 1.0F, 0U, count};
     };
-    const auto sided = [&](const Side side) { return corner == shading_border_corner_mitered || corner == shading_border_corner_squared ? mirrored_run(side) : one_run(side); };
-    return sides < 3U ? ringed() : sided(boxed ? rectangular() : equal());
+    const auto sided = [&] {
+        struct Side {
+            Dual<2> depth;
+            Dual<2> along MEANING("Way from its middle, clockwise");
+            uint number;
+        };
+        const bool boxed = sides == 4U;
+        const float angle = math_tau / float(sides);
+        const float2 bend = bearing(angle);
+        const float lean = bend.y / (1.0F + bend.x);
+        const auto length_of = [&](const uint side) { return 2.0F * (boxed ? half_size[side & 1U] : half_size.x * lean); };
+        const auto rectangular = [&] {
+            const int lane = int(half_size.y - metal::abs(place.y) < half_size.x - metal::abs(place.x));
+            const float outward = place[lane] < 0.0F ? -1.0F : 1.0F;
+            return Side{half_size[lane] - at[lane] * outward, at[1 - lane] * (lane == 1 ? outward : -outward), uint(lane == 0) + 2U * uint(outward < 0.0F)};
+        };
+        const auto equal = [&] {
+            const float number = metal::rint(metal::any(place != 0.0F) ? metal::precise::atan2(place.y, place.x) / angle : 0.0F);
+            const float2 heading = bearing(number * angle);
+            return Side{half_size.x - dot(at, heading), dot(at, float2(heading.y, -heading.x)), uint(int(sides) - int(number)) % sides};
+        };
+        const Side side = boxed ? rectangular() : equal();
+        const auto mirrored_run = [&] {
+            const bool squared = corner == shading_border_corner_squared;
+            const float reach = width * lean;
+            const float length = length_of(side.number);
+            const float run = length - 2.0F * reach;
+            const Dual<2> passed = 0.5F * length - abs(side.along);
+            const float per = safe_div(1.0F, period);
+            const float count = whole(squared ? run : length);
+            const float base = squared ? 0.0F : reach * per;
+            const float pace = run > 0.0F ? (count - 2.0F * base) / run : per;
+            const bool near = passed.value < reach;
+            const Dual<2> along = near ? passed * (squared ? 1.0F / reach : per) : (passed - reach) * pace + base;
+            return Border_place{along, side.depth / width, side.along.value > 0.0F ? -1.0F : 1.0F, side.number, 0.0F, squared && near};
+        };
+        const auto one_run = [&] {
+            const bool rounded = corner == shading_border_corner_round;
+            const float reach = metal::clamp(radius, 0.0F, boxed ? metal::min(half_size.x, half_size.y) : half_size.x);
+            const Dual<2> ahead = 0.5F * length_of(side.number) - side.along;
+            const auto bent = [&] {
+                const float straight = 0.5F * length_of(side.number) - reach * lean;
+                const Dual<2> past = abs(side.along) - straight;
+                const Dual<2> inner = reach - side.depth;
+                const Dual<2> run = straight + turn(inner, past) * (math_tau * reach);
+                return past.value > 0.0F ? Side{reach - length(inner, past), side.along.value < 0.0F ? -run : run, side.number} : side;
+            };
+            const auto butted = [&] {
+                const uint next = (side.number + 1U) % sides;
+                const Side beyond{ahead * bend.y + side.depth * bend.x, side.depth * bend.y - ahead * bend.x - 0.5F * length_of(next), next};
+                return side.depth.value >= 0.0F && beyond.depth.value < width ? beyond : side;
+            };
+            const Side own = rounded ? bent() : butted();
+            const float lost = rounded ? reach * (2.0F * lean - angle) : width * lean;
+            const float pace = 0.5F * (length_of(0U) + length_of(1U)) - lost;
+            const float count = whole(float(sides) * pace);
+            const Dual<2> run = own.along + (float(own.number) * pace + 0.5F * (length_of(0U) - lost) + (rounded ? 0.0F : 0.5F * width / bend.y));
+            return Border_place{run * safe_div(count, float(sides) * pace), own.depth / width, 1.0F, 0U, count};
+        };
+        return corner == shading_border_corner_mitered || corner == shading_border_corner_squared ? mirrored_run() : one_run();
+    };
+    return sides < 3U ? ringed() : sided();
 }
 
-[[gnu::noinline]] inline auto field_ornament::answered(const thread field_ornament& ornament, const thread Dual_vector<2, 2>& at, const float2 period, const device void* const block) -> Field_sample {
+[[gnu::noinline]] inline auto field_ornament::answered(const field_ornament& ornament, const Dual_vector<2, 2>& at, const float2 period, const device void* const block) -> Field_sample {
     constexpr float nowhere = 0x1p20F;
     const Ornament drawn = Ornament::in(block);
     const shading_ornament_rows rows = drawn.rows;
@@ -831,8 +839,10 @@ inline auto shading_border::operator()(const Dual_vector<2, 2> at, const float p
         const Pattern_period round(float2(metal::abs(rows.along.y) <= 0.0F ? run.count * step : 0.0F, 0.0F));
         return Ornament_place{axes * own, round, run.mirrored, int2(0, int(2U * run.side) + int(run.mirrored < 0.0F))};
     };
-    const auto spread = [&]() __attribute__((always_inline)) { return Ornament_place{at * inverse, Pattern_period(period * inverse)}; };
-    const Ornament_sample found = drawn(ornament.strap, framed ? bordered() : spread());
+    const Ornament::Readings need{
+        .strap = ornament.reading == shading_ornament_reading_strap, .piece = ornament.reading == shading_ornament_reading_piece, .address = ornament.reading == shading_ornament_reading_address
+    };
+    const Ornament_sample found = drawn(ornament.strap, framed ? bordered() : Ornament_place{at * inverse, Pattern_period(period * inverse)}, need);
     const Dual<2> kept = framed ? outline_coverage(beside, float(ornament.border.width)) : Dual<2>(1.0F);
     const Dual<2> edge = found.edge * ornament.size;
     switch (ornament.reading) {
@@ -840,21 +850,20 @@ inline auto shading_border::operator()(const Dual_vector<2, 2> at, const float p
         return {found.band * kept, found.height * kept, found.inlay * kept, Dual<2>(found.along)};
     case shading_ornament_reading_piece:
         return {framed ? min(edge, 0.5F * ornament.border.width - abs(beside)) : edge, found.kind, found.draw, found.over};
-    case shading_ornament_reading_address:
+    case shading_ornament_reading_address: {
         const float3 address = float3(found.address) * float(kept.value > 0.0F);
         return {Dual<2>(address.x), Dual<2>(address.y), Dual<2>(address.z), found.band * kept};
+    }
     }
 }
 
 template <typename Read>
 [[gnu::always_inline]] inline auto field_ornament::operator()(const Field_site at, const Read read) const -> Field_sample {
-    const field_ornament own = *this;
     const Field_site laid = place(read.placed(at, place.basis));
     const Dual_vector<3, 2> offset = place_duals(laid);
-    const auto flattened = [&] { return safe_div(Dual<2>(2.0F * own.dome), length(offset) + offset[2]); };
-    const Dual<2> scale = own.dome > 0.0F ? flattened() : Dual<2>(1.0F);
+    const Dual<2> scale = dome > 0.0F ? safe_div(Dual<2>(2.0F * dome), length(offset) + offset[2]) : Dual<2>(1.0F);
     const auto block = read.rows(made);
-    return size > 0.0F && block != nullptr ? answered(own, Dual_vector<2, 2>{{{offset[0] * scale, -offset[1] * scale}}}, own.dome > 0.0F ? float2(0.0F) : laid.period().xy, block)
+    return size > 0.0F && block != nullptr ? answered(*this, Dual_vector<2, 2>{{{offset[0] * scale, -offset[1] * scale}}}, dome > 0.0F ? float2(0.0F) : laid.period().xy, block)
                                            : Field_sample(float4(reading == shading_ornament_reading_piece ? INFINITY : 0.0F, 0.0F, 0.0F, 0.0F));
 }
 

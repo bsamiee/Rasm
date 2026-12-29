@@ -18,7 +18,7 @@ import msgspec
 
 from rasm.mahak.rendering.workers import run_command
 from rasm.records.faults import combined, Fault, Outcome, Reason
-from rasm.records.iterables import reachable
+from rasm.records.iterables import grouped, reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -50,14 +50,13 @@ class PressSource(msgspec.Struct, frozen=True, kw_only=True):
 
         def listing(out: Path, *headers: Path | str) -> Outcome[bytes]:
             command = ("bash", folder / "data/parameters/listing/listing.sh", out, ".", *headers)
-            return run_command(*enter, *command, folder=place).map_error(lambda faults: Fault.of(Reason.INVALID, "design", faults[0].cause))
+            return run_command(*enter, *command, folder=place).map(lambda _: out.read_bytes()).map_error(lambda faults: Fault.of(Reason.INVALID, "design", faults[0].cause))
 
         def stage(_: object, /) -> "Outcome[PressSource]":
             files = _dependencies(folder)
             headers = (name for name in files if name.endswith(".h") and not Path(name).is_relative_to(_EMULATION))
-            unit = folder / _LIMITS
-            channels = listing(Path("/dev/stdout"), folder / "graphics/materials/texel.h", folder / "graphics/shading")
-            limits = listing(unit, ";".join(headers)).map(lambda _: unit.read_bytes())
+            channels = listing(folder / "listing.json", folder / "graphics/materials/texel.h", folder / "graphics/shading")
+            limits = listing(folder / _LIMITS, ";".join(headers))
 
             def package(properties: bytes, ranges: bytes, /) -> "PressSource":
                 units = (*(host.name for host in _HOSTS), *files, _LIMITS)
@@ -84,19 +83,16 @@ class PressSource(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def _dependencies(root: Path, /) -> Mapping[str, bytes]:
-    named_kernel = re.compile(r'(?:INSTANTIATE|host_name)\("(\w+)"|kernel[^\]]*\]\]\s*(?:void|auto)\s+(\w+)')
-    kernels = {hit[1] or hit[2]: file for file in sorted(root.rglob("*.metal")) for hit in named_kernel.finditer(file.read_text())}
+    named_kernel = re.compile(r'(?:INSTANTIATE|host_name)\("(\w+)"|\bkernel(?:[^]]*\]\]\s*(?:\[\[[^]]*\]\]\s*)*|\s+)(?:void|auto)\s+(\w+)')
+    kernels = {hit[1] or hit[2]: file for file in sorted(root.rglob("*.metal")) for hit in named_kernel.finditer(file.read_text(encoding="utf-8"))}
+    platforms = grouped((file.parent, file) for file in root.rglob("*.cpp") if file.stem.rsplit("_", 1)[-1] in {"darwin", "linux", "windows"})
 
     def reached(file: Path, /) -> Iterator[Path]:
         text, planned = file.read_text(encoding="utf-8"), file.suffix not in {".h", ".metal"}
         included = (folder / hit[1] for hit in re.finditer(r'^\s*#\s*(?:include|import)\s+["<]([^">]+)[">]', text, re.MULTILINE) for folder in (file.parent, root, root / _EMULATION))
         shaded = (kernels[hit[1]] for hit in re.finditer(r'"(\w+)"', text) if planned and hit[1] in kernels)
-        behind = (file.with_name(f"{unit}.cpp") for unit in (file.stem, "darwin", "linux", "windows"))
-        return map(Path.resolve, filter(Path.is_file, chain(included, shaded, behind)))
+        return map(Path.resolve, filter(Path.is_file, chain(included, shaded, (file.with_suffix(".cpp"),), platforms.get(file.parent, ()))))
 
-    tools = tuple(file for file in (root / _EMULATION).iterdir() if file.suffix in {".sh", ".awk", ".sed", ".rsp"})
-
-    def sources(host: Path, /) -> Iterator[Path]:
-        return (file for file in chain(tools, reachable((host.resolve(),), reached)) if file.is_relative_to(root))
-
-    return {str(file.relative_to(root)): file.read_bytes() for host in _HOSTS for file in sorted(sources(host))}
+    tools = (file for file in (root / _EMULATION).iterdir() if file.suffix in {".sh", ".awk", ".sed", ".rsp"})
+    files = reachable(map(Path.resolve, _HOSTS), reached)
+    return {str(file.relative_to(root)): file.read_bytes() for file in sorted(chain(tools, files)) if file.is_relative_to(root)}

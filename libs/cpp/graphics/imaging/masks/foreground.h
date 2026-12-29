@@ -23,7 +23,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_foreground_role
     imaging_foreground_role_subject MEANING("Colors of the subject everywhere, without what lay behind it"),
     imaging_foreground_role_backdrop MEANING("Colors of what lay behind it"),
     imaging_foreground_role_cutout MEANING("The subject under its coverage, premultiplied. A caller that lights it again hands it back, with the backdrop, for the composed picture"),
-    imaging_foreground_role_coverage MEANING("The matte down to single hairs. With a half life the stream of the run keeps it for the next frame"),
+    imaging_foreground_role_coverage MEANING("The fitted matte, supplied for a window or the whole picture. With a half life the stream keeps it for the next frame"),
     imaging_foreground_role_motion MEANING("Motion that carries the coverage of the frame before. Without it a clip stands still"),
     imaging_foreground_role_scene MEANING("Picture that takes the place of the backdrop, premultiplied, at any size"),
     imaging_foreground_role_composed MEANING("The subject before that scene"),

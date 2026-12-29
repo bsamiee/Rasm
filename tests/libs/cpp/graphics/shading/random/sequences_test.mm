@@ -26,12 +26,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Every aligned block of pixels fills
     const auto frame = GENERATE(0U, 1U, take(3, random(0U, 1U << 20U)));
     const auto key = GENERATE(take(3, random(0U, UINT32_MAX)));
     const auto corner = GENERATE(0U, 7U, 200U);
-    const auto inputs = std::views::indices(points) | std::views::transform([corner](std::uint32_t index) {
-        const std::uint32_t pixel = index / samples;
-        return std::array{side * corner + (pixel % side), side * corner + (pixel / side), index % samples, samples};
-    }) | std::ranges::to<std::vector>();
-    const std::vector places(points, std::array{frame, key});
-    const auto drawn = probe<std::array<float, 2>>("sequence_probe", inputs.size(), inputs, places) | std::ranges::to<std::vector>();
+    const auto drawn = probe<std::array<float, 2>>("sequence_probe", MTLSizeMake(samples, side, side), std::array{corner, frame, key});
     std::ranges::for_each(std::views::indices(std::bit_width(points)), [&](int split) {
         const auto columns = 1U << unsigned(split);
         const auto rows = points / columns;
@@ -47,7 +42,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Dithering keeps the mean light of a
     const auto bits = GENERATE(2U, 6U, 8U, 10U, 12U);
     const auto levels = float((1U << bits) - 1U);
     const auto inputs = std::views::indices(97U) | std::views::transform([levels](std::uint32_t index) { return std::array{float(index) / 96.0F, levels}; }) | std::ranges::to<std::vector>();
-    std::ranges::for_each(probe<std::array<float, 2>>("quantized_probe", inputs.size(), inputs), [&](const std::array<float, 2>& observed) {
+    std::ranges::for_each(probe<std::array<float, 2>>("quantized_probe", inputs), [&](const std::array<float, 2>& observed) {
         const auto light = double(observed[0]);
         CAPTURE(bits, light);
         CHECK_THAT(double(observed[1]), Catch::Matchers::WithinAbs(0, (3.0 / 4096.0 / double(levels)) + 4e-6));

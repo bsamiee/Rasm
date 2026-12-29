@@ -122,31 +122,21 @@ struct State {
     Resource mixture{};
 };
 
-struct Pair {
-    simulation_fluid_role role;
-    Resource State::* part;
-    bool wanted{true};
-};
-
 auto stored(simulation_fluid_role role, const std::array<std::uint32_t, 3>& coarse, const std::array<std::uint32_t, 3>& fine) -> scheduling_resource {
-    const bool finer = std::ranges::contains(
-        std::array{
-            simulation_fluid_role_matter,
-            simulation_fluid_role_color,
-            simulation_fluid_role_age,
-            simulation_fluid_role_origin,
-            simulation_fluid_role_alternate,
-            simulation_fluid_role_burning,
-            simulation_fluid_role_mixture
-        },
-        role);
+    constexpr auto refined = scheduling::role_mask(simulation_fluid_role_matter,
+        simulation_fluid_role_color,
+        simulation_fluid_role_age,
+        simulation_fluid_role_origin,
+        simulation_fluid_role_alternate,
+        simulation_fluid_role_burning,
+        simulation_fluid_role_mixture);
     const bool plane = role == simulation_fluid_role_picture;
     const bool alone = role == simulation_fluid_role_air;
     const auto format = role == simulation_fluid_role_mixture                                                 ? scheduling_format_rg32_float
                         : alone || role == simulation_fluid_role_pressure                                     ? scheduling_format_r32_float
                         : plane || role == simulation_fluid_role_age || role == simulation_fluid_role_burning ? scheduling_format_rg16_float
                                                                                                               : scheduling_format_rgba16_float;
-    return grid_of(format, alone ? std::array{1U, 1U, 1U} : finer ? fine : coarse, plane ? scheduling_resource_kind_plane : scheduling_resource_kind_volume);
+    return grid_of(format, alone ? std::array{1U, 1U, 1U} : includes(refined, role) ? fine : coarse, plane ? scheduling_resource_kind_plane : scheduling_resource_kind_volume);
 }
 
 auto refined(std::array<std::uint32_t, 3> cells, std::uint32_t refinement) -> std::array<std::uint32_t, 3> {
@@ -158,6 +148,7 @@ struct Stage {
     simulation_domain domain{};
     std::array<std::uint32_t, 3> coarse{};
     std::array<std::uint32_t, 3> fine{};
+    double cells_per_block{};
     Bound_pictures pictures;
     Resource faces{Resource::none};
     Resource walls{Resource::none};
@@ -167,13 +158,6 @@ struct Stage {
     bool reflects{};
     bool curled{};
     bool varying_viscosity{};
-};
-
-struct Filled {
-    Resource target;
-    std::array<std::uint32_t, 3> cells;
-    bool wanted;
-    float value{};
 };
 
 struct Driven {
@@ -235,10 +219,9 @@ auto seals(const simulation_fluid_step& step) -> bool {
 auto refused(const field_lowered& lowered) -> scheduling_refusal { return refusal_of("scene.follows.fields", lowered); }
 
 auto divides(const simulation_fluid_step& step) -> std::expected<void, scheduling_refusal> {
-    const simulation_domain counted{.size = {.x = static_cast<float>(step.cells[0]), .y = static_cast<float>(step.cells[1]), .z = static_cast<float>(step.cells[2])}};
     const auto longest = std::ranges::max(step.cells);
-    return each_row(std::views::zip(step.cells, resolved(counted, 1.0F)), [](const auto& axis, std::uint32_t row) static {
-        const auto& [count, fit] = axis;
+    return each_row(step.cells, [](std::uint32_t count, std::uint32_t row) static {
+        const auto fit = divisible_side(count);
         return within("cells", count, fit, fit, row);
     }).and_then([&] { return every(within_limits(step), within("refinement", step.refinement, 1U, std::uint32_t{simulation_most_side} / longest)); });
 }
@@ -307,8 +290,7 @@ auto gives(const simulation_fluid_source& source, std::span<const field_control>
     constexpr Part rates{.first = offsetof(simulation_fluid_source, rates), .last = offsetof(simulation_fluid_source, supply)};
     const auto stated = std::bit_cast<std::array<float, sizeof(simulation_matter_rates) / sizeof(float)>>(source.rates);
     constexpr Part replacing{.first = offsetof(simulation_fluid_source, replacement), .last = sizeof(simulation_fluid_source)};
-    return source.replacement > 0.0F || std::ranges::any_of(controls, meeting(replacing)) || std::ranges::any_of(stated, [](float rate) static { return rate > 0.0F; })
-           || std::ranges::any_of(controls, meeting(rates));
+    return source.replacement > 0.0F || std::ranges::any_of(stated, [](float rate) static { return rate > 0.0F; }) || std::ranges::any_of(controls, meeting(replacing, rates));
 }
 
 auto pushes(const simulation_fluid_source& source, std::span<const field_control> controls) -> bool {
@@ -572,7 +554,6 @@ auto divided(Plan& plan, const Stage& stage, const Lowered& given, const simulat
     const auto& fine = stage.fine;
     const auto made = [&](scheduling_format format, const std::array<std::uint32_t, 3>& cells, bool wanted = true) { return wanted ? plan.scratch(grid_of(format, cells)) : Resource::none; };
     const auto alone = [&](std::vector<Resource> resources) { return Reads{.resources = std::move(resources), .records = {Record{frame}}}; };
-    const auto count_of = [](const std::array<std::uint32_t, 3>& cells) static { return static_cast<double>(cells[0]) * cells[1] * cells[2]; };
     const auto& [matter_rows, totals] = given.matter;
     const auto& force_rows = given.forces.rows;
     const auto balance = plan.scratch(buffer(sizeof(simulation_balance), true));
@@ -610,9 +591,8 @@ auto divided(Plan& plan, const Stage& stage, const Lowered& given, const simulat
     const bool layered = climb.x != 0.0F || climb.y != 0.0F || climb.z != 0.0F;
     const auto loads = made(mixed ? scheduling_format_rgba32_float : layered ? scheduling_format_rgba16_float : scheduling_format_rg16_float, coarse);
     constexpr std::array curve{volume_steam_steps + 1U, 1U, 1U};
-    const auto heat = made(scheduling_format_r32_float, curve, frame.vapor.temperature > 0.0F);
-    std::ranges::for_each(std::views::repeat(heat, heat == Resource::none ? 0 : 1), [&](Resource output) { run(plan, "simulation_condensation", curve, {output}, alone({})); });
-    run(plan, "simulation_matter_weigh", coarse, {loads}, alone({draft.matter, stage.burning, heat, draft.mixture}), count_of(fine) / count_of(coarse));
+    const auto heat = frame.vapor.temperature > 0.0F ? plan.run({.function = "simulation_condensation"}, grid_of(scheduling_format_r32_float, curve), alone({})) : Resource::none;
+    run(plan, "simulation_matter_weigh", coarse, {loads}, alone({draft.matter, stage.burning, heat, draft.mixture}), stage.cells_per_block);
 
     // --- [FORCES]
 
@@ -695,7 +675,7 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
         const auto& scene = *step.scene;
         const auto coarse = std::to_array(step.cells);
         const auto fine = refined(coarse, step.refinement);
-        request.wanted |= std::uint64_t{1} << static_cast<unsigned>(simulation_fluid_role_matter);
+        request.wanted |= scheduling::role_mask(simulation_fluid_role_matter);
         Plan plan{request, simulation_fluid_role_matter};
         const auto blocks = blocks_of(coarse);
         const auto block_count = step.sleep > 0.0F ? std::ranges::fold_left(blocks, 1UZ, std::multiplies{}) : 0UZ;
@@ -711,31 +691,32 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
             tracks(scene, simulation_quantity_origin, simulation_quantity_alternate) || includes(request.kept, simulation_fluid_role_origin) || includes(request.kept, simulation_fluid_role_alternate);
         const bool moves = tracks(scene, simulation_quantity_motion, simulation_quantity_divergence);
         const bool burning = burns(scene) || tracks(scene, simulation_quantity_burning, simulation_quantity_heat);
+        const auto keep = [&](simulation_fluid_role role, Resource State::* part, bool wanted = true) {
+            return std::pair{part, wanted || includes(request.kept, role) ? plan.kept(role, scheduling::as_role(role, stored(role, coarse, fine))) : scheduling::Kept{}};
+        };
         const std::array pairs{
-            Pair{.role = simulation_fluid_role_velocity, .part = &State::velocity},
-            Pair{.role = simulation_fluid_role_pressure, .part = &State::pressure},
-            Pair{.role = simulation_fluid_role_matter, .part = &State::matter},
-            Pair{.role = simulation_fluid_role_air, .part = &State::air},
-            Pair{.role = simulation_fluid_role_color, .part = &State::color, .wanted = dyes(scene)},
-            Pair{.role = simulation_fluid_role_age, .part = &State::age, .wanted = tracks(scene, simulation_quantity_age)},
-            Pair{.role = simulation_fluid_role_origin, .part = &State::origin, .wanted = travels},
-            Pair{.role = simulation_fluid_role_alternate, .part = &State::alternate, .wanted = travels},
-            Pair{.role = simulation_fluid_role_faces, .part = &State::faces, .wanted = walled},
-            Pair{.role = simulation_fluid_role_walls, .part = &State::walls, .wanted = walled || includes(request.kept, simulation_fluid_role_faces)},
-            Pair{.role = simulation_fluid_role_burning, .part = &State::burning, .wanted = burning},
-            Pair{.role = simulation_fluid_role_motion, .part = &State::motion, .wanted = moves},
-            Pair{.role = simulation_fluid_role_picture, .part = &State::picture, .wanted = moves && coarse[2] == 1U},
-            Pair{.role = simulation_fluid_role_mixture, .part = &State::mixture, .wanted = scene.mixture.density > 0.0F || tracks(scene, simulation_quantity_mixture, simulation_quantity_skin)},
-            Pair{.role = simulation_fluid_role_vorticity, .part = &State::vorticity, .wanted = tracks(scene, simulation_quantity_vorticity)}
+            keep(simulation_fluid_role_velocity, &State::velocity),
+            keep(simulation_fluid_role_pressure, &State::pressure),
+            keep(simulation_fluid_role_matter, &State::matter),
+            keep(simulation_fluid_role_air, &State::air),
+            keep(simulation_fluid_role_color, &State::color, dyes(scene)),
+            keep(simulation_fluid_role_age, &State::age, tracks(scene, simulation_quantity_age)),
+            keep(simulation_fluid_role_origin, &State::origin, travels),
+            keep(simulation_fluid_role_alternate, &State::alternate, travels),
+            keep(simulation_fluid_role_faces, &State::faces, walled),
+            keep(simulation_fluid_role_walls, &State::walls, walled || includes(request.kept, simulation_fluid_role_faces)),
+            keep(simulation_fluid_role_burning, &State::burning, burning),
+            keep(simulation_fluid_role_motion, &State::motion, moves),
+            keep(simulation_fluid_role_picture, &State::picture, moves && coarse[2] == 1U),
+            keep(simulation_fluid_role_mixture, &State::mixture, scene.mixture.density > 0.0F || tracks(scene, simulation_quantity_mixture, simulation_quantity_skin)),
+            keep(simulation_fluid_role_vorticity, &State::vorticity, tracks(scene, simulation_quantity_vorticity))
         };
         State held{};
         State next{};
-        std::ranges::for_each(pairs | std::views::filter([&](const Pair& pair) { return pair.wanted || includes(request.kept, pair.role); }), [&](const Pair& pair) {
-            auto content = stored(pair.role, coarse, fine);
-            content.role = pair.role;
-            const auto [before, after] = plan.kept(pair.role, content);
-            held.*pair.part = before;
-            next.*pair.part = after;
+        std::ranges::for_each(pairs, [&](const auto& entry) {
+            const auto& [part, pair] = entry;
+            held.*part = pair.previous;
+            next.*part = pair.next;
         });
         const bool empty = course.steps.empty();
         const bool starts = empty || std::ranges::contains(std::array{held.velocity, held.pressure, held.matter}, Resource::none);
@@ -780,6 +761,7 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
             .domain = step.domain,
             .coarse = coarse,
             .fine = fine,
+            .cells_per_block = std::ranges::fold_left(std::views::zip_transform(std::divides{}, fine, coarse), 1.0, std::multiplies{}),
             .pictures = {plan, simulation_fluid_role_pictures, course.pictures},
             .faces = next.faces,
             .walls = next.walls,
@@ -795,19 +777,14 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
             {.domain = step.domain, .cells = coarse, .moment = {.time = step.time, .interval = step.interval}, .bodies = course.bodies},
             stage.pictures,
             {.faces = stage.faces, .moving = stage.walls, .skins = stage.skins});
-        const std::array filled{
-            Filled{.target = next.velocity, .cells = coarse, .wanted = starts},
-            Filled{.target = next.pressure, .cells = coarse, .wanted = starts},
-            Filled{.target = next.air, .cells = single, .wanted = true, .value = end.air.temperature},
-            Filled{.target = next.color, .cells = fine, .wanted = empty},
-            Filled{.target = next.age, .cells = fine, .wanted = empty},
-            Filled{.target = next.origin, .cells = fine, .wanted = empty},
-            Filled{.target = next.alternate, .cells = fine, .wanted = empty},
-            Filled{.target = next.mixture, .cells = fine, .wanted = empty},
-            Filled{.target = stage.burning, .cells = fine, .wanted = empty}
+        const auto fill = [&](const auto& cells, Resource target, float value = 0.0F) { run(plan, "simulation_fill", cells, {target}, {.records = {Record{packed_float4{value, 0.0F, 0.0F, 0.0F}}}}); };
+        const auto clear = [&](const auto& cells, const auto& targets, bool needed) {
+            const auto written = [&](Resource target) { return needed && target != Resource::none; };
+            std::ranges::for_each(targets | std::views::filter(written), [&](Resource target) { fill(cells, target); });
         };
-        std::ranges::for_each(filled | std::views::filter(&Filled::wanted),
-            [&](const Filled& entry) { run(plan, "simulation_fill", entry.cells, {entry.target}, {.records = {Record{packed_float4{entry.value, 0.0F, 0.0F, 0.0F}}}}); });
+        clear(coarse, std::array{next.velocity, next.pressure}, starts);
+        fill(single, next.air, end.air.temperature);
+        clear(fine, std::array{next.color, next.age, next.origin, next.alternate, next.mixture, stage.burning}, empty);
 
         // --- [STEPS]
 
@@ -827,14 +804,13 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
 
         const Record reading{stated(end, step.time + step.interval, step.interval)};
         run(plan, "simulation_motion", coarse, {next.motion, next.picture, next.vorticity}, {.resources = {next.velocity, stage.faces}, .records = {reading}});
-        const auto finer = std::pow(static_cast<double>(step.refinement), static_cast<double>(std::ranges::count_if(coarse, [](std::uint32_t count) static { return count > 1U; })));
         std::ranges::for_each(std::views::repeat(last, empty ? 0 : 1), [&](const Driven& driven) {
             run(plan,
                 "simulation_measured",
                 coarse,
                 {plan.result(simulation_fluid_role_measures, buffer((simulation_measure_count + block_count) * sizeof(float), true))},
                 {.resources = {next.velocity, driven.acceleration, driven.loads, next.matter, next.pressure, next.mixture}, .records = {reading}},
-                finer);
+                stage.cells_per_block);
         });
         return plan;
     });
@@ -931,48 +907,44 @@ extern "C" auto simulation_play_at(const simulation_play* play, double shot) noe
     return keys.empty() ? simulation_play_time{.time = shot, .rate = 1.0} : played();
 }
 
-extern "C" auto simulation_fluid_blend_plan(const simulation_fluid_blend* blend, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
-    -> std::size_t {
-    return scheduling::stated(
-        [&] {
-            const auto cells = std::to_array(blend->cells);
-            return every(bounded(blend->domain, cells),
-                within("refinement", blend->refinement, 1U, simulation_most_refinement),
-                within("share", blend->share, 0.0, 1.0),
-                within("role", blend->role == simulation_fluid_role_picture ? +simulation_fluid_role_measures : +blend->role, +simulation_fluid_role_velocity, +simulation_fluid_role_mixture))
-                .transform([&] {
-                    Plan plan{*request, simulation_blend_role_result};
-                    const auto content = [&](simulation_fluid_role role) { return stored(role, cells, refined(cells, blend->refinement)); };
-                    const auto state = content(blend->role);
-                    const auto velocity = content(simulation_fluid_role_velocity);
-                    const auto faces = content(simulation_fluid_role_faces);
-                    const auto picture =
-                        blend->role == simulation_fluid_role_motion && cells[2] == 1U ? plan.result(simulation_blend_role_picture, content(simulation_fluid_role_picture)) : Resource::none;
-                    run(plan,
-                        "simulation_fluid_between",
-                        std::to_array(state.extent),
-                        {plan.result(simulation_blend_role_result, state), picture},
-                        {.resources =
-                                {plan.required(simulation_blend_role_before, state),
-                                    plan.required(simulation_blend_role_after, state),
-                                    plan.required(simulation_blend_role_forward, velocity),
-                                    plan.required(simulation_blend_role_backward, velocity),
-                                    plan.supplied(simulation_blend_role_earlier_faces, faces),
-                                    plan.supplied(simulation_blend_role_later_faces, faces)},
-                            .records = {Record{*blend}}});
-                    return plan;
-                });
-        },
-        storage,
-        size,
-        refusal);
+namespace {
+
+auto planned(const simulation_fluid_blend& blend, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    const auto cells = std::to_array(blend.cells);
+    return every(bounded(blend.domain, cells),
+        within("refinement", blend.refinement, 1U, simulation_most_refinement),
+        within("share", blend.share, 0.0, 1.0),
+        within("role", blend.role == simulation_fluid_role_picture ? +simulation_fluid_role_measures : +blend.role, +simulation_fluid_role_velocity, +simulation_fluid_role_mixture))
+        .transform([&] {
+            Plan plan{request, simulation_blend_role_result};
+            const auto fine = refined(cells, blend.refinement);
+            const auto state = stored(blend.role, cells, fine);
+            const auto velocity = stored(simulation_fluid_role_velocity, cells, fine);
+            const auto faces = stored(simulation_fluid_role_faces, cells, fine);
+            const auto picture =
+                blend.role == simulation_fluid_role_motion && cells[2] == 1U ? plan.result(simulation_blend_role_picture, stored(simulation_fluid_role_picture, cells, fine)) : Resource::none;
+            run(plan,
+                "simulation_fluid_between",
+                std::to_array(state.extent),
+                {plan.result(simulation_blend_role_result, state), picture},
+                {.resources =
+                        {plan.required(simulation_blend_role_before, state),
+                            plan.required(simulation_blend_role_after, state),
+                            plan.required(simulation_blend_role_forward, velocity),
+                            plan.required(simulation_blend_role_backward, velocity),
+                            plan.supplied(simulation_blend_role_earlier_faces, faces),
+                            plan.supplied(simulation_blend_role_later_faces, faces)},
+                    .records = {Record{blend}}});
+            return plan;
+        });
+}
+
 }
 
 // --- [PASS_ORDER]
 
-extern "C" auto simulation_fluid_plan(const simulation_fluid_step* step, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*step, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(simulation_fluid, simulation_fluid_step, step)
+SCHEDULING_PLAN(simulation_fluid_blend, simulation_fluid_blend, blend)
 
 extern "C" auto simulation_fluid_pictures_read(const simulation_fluid_step* step, field_picture_slot* slots, std::size_t count) noexcept -> std::size_t {
     return named([&] { return checked(*step).and_then([&] { return course_of(*step); }).transform([](const Course& course) static { return course.pictures; }); }, slots, count);

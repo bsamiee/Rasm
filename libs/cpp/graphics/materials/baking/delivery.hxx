@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -24,18 +25,12 @@ namespace graphics::materials {
 struct Plane {
     Plane(const Library& library, id<MTLTexture> into, std::span<const material_lane> held, std::optional<const shading_viewing_lamp&> lamp = std::nullopt);
 
-    static auto of(const Library& library, const material_plane& stated) -> Plane;
-
     id<MTLTexture> texture;
     material_delivery_lanes lanes{};
 
     auto channels() const -> std::span<const material_delivery_lane> { return std::span{lanes.each}.first(lanes.count); }
 
     auto rows() const -> std::uint64_t;
-
-    auto kept() const -> std::uint32_t;
-
-    auto writable(const Library& library, MTLSize size) const -> bool;
 
     auto operator==(const Plane& other) const -> bool { return texture == other.texture && std::ranges::equal(std::as_bytes(std::span{&lanes, 1UZ}), std::as_bytes(std::span{&other.lanes, 1UZ})); }
 };
@@ -49,11 +44,17 @@ struct Output {
     std::uint32_t reduction{1U};
     bool ranged MEANING("Finds between which values every lane lies"){};
 
-    static auto over(const Library& library, const material_window& stated) -> Output;
+    static auto over(const Library& library, const material_window& stated) -> std::expected<Output, scheduling::Failure>;
+
+    auto textures() const [[clang::lifetimebound]] { return std::views::concat(std::views::single(rows), planes | std::views::transform(&Plane::texture)); }
 
     auto size() const -> MTLSize;
 
-    auto read() const -> std::uint64_t;
+    auto writable(const Library& library, MTLSize size) const -> bool;
+
+    auto plane_rows() const -> std::uint64_t;
+
+    auto read() const -> std::uint64_t { return row_mask | plane_rows(); }
 
     auto measures() const -> Wanted_measures;
 
@@ -62,7 +63,6 @@ struct Output {
 
 struct Padded_output {
     Output formed;
-    Plane coverage;
     std::vector<Window> borders{};
 };
 
@@ -98,10 +98,6 @@ private:
     auto widened(const Output& output) const -> Window;
     auto row_tile(std::uint64_t mask, std::uint32_t step) -> id<MTLTexture> _Nullable;
 };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto states_lanes(const Library& library, const material_plane& plane) -> bool;
 
 }
 

@@ -44,20 +44,20 @@ struct Plate_fields {
             const device field_follower* const following = read.followers() + read.step().own;
             return fold(Steps<field_controls_limit>(uint(read.step().followers)), held, [&](const uint item, const Value previous) __attribute__((always_inline)) {
                 const device field_follower& row = following[item];
-                const uint offset = row.offset - start;
+                const field_control control = row.control(start);
                 const auto chosen = [&](const uint last, const uint fallback) {
                     const auto sample = read.step().type == field_kind_picture ? read.template sampled<Object_map>(read.step().reach == field_reach_texel ? site : pictures.whole(site)) : found;
-                    const float number = sample.routed(row.lane).value.x;
-                    const device field_knot* const knots = reinterpret_cast<const device field_knot*>(reinterpret_cast<const device uchar*>(&row) + row.first);
-                    const uint past = partition_point(0U, row.knots, [&](const uint knot) { return knots[knot].at <= number; });
-                    const float rounded = metal::rint(row.knots > 0U ? knots[metal::subsat(past, 1U)].value.x : number);
+                    const float number = sample.routed(control.lane).value.x;
+                    const field_knot_rows knots = control.response.knots;
+                    const uint past = partition_point(0U, knots.count, [&](const uint knot) { return knots.first[knot].at <= number; });
+                    const float rounded = metal::rint(knots.count > 0U ? knots.first[metal::subsat(past, 1U)].value.x : number);
                     return rounded >= 0.0F && rounded <= float(last) ? uint(rounded) : fallback;
                 };
                 const auto pair = [&](const uint first, const float2 before) {
-                    const float2 answer = row.answer(found).xy;
-                    return offset > first ? float2(before.x, answer.x) : row.lanes > 1U ? answer : float2(answer.x, before.y);
+                    const float2 answer = control(found).xy;
+                    return control.offset > first ? float2(before.x, answer.x) : control.lanes > 1U ? answer : float2(answer.x, before.y);
                 };
-                return take(previous, offset, chosen, pair, [&] { return row.answer(found).x; });
+                return take(previous, control.offset, chosen, pair, [&] { return control(found).x; });
             });
         });
     }
@@ -87,7 +87,7 @@ struct Plate_fields {
         });
     }
 
-    template <typename Fields, typename Tone>
+    template <typename Tone>
     [[gnu::always_inline]] auto edge(const uint index,
         const float2 point,
         const float pitch,
@@ -95,10 +95,7 @@ struct Plate_fields {
         const metal::texture2d<float, metal::access::read> thresholds,
         const metal::texture2d<float, metal::access::read> mark,
         const metal::texture2d<float, metal::access::sample> bends,
-        const Fields stripes,
-        const Fields waves,
-        const Fields swells,
-        const Fields swell_waves) const -> float {
+        const thread metal::array<shading_texture_table, 4 * imaging_screen_tile_fields>& guides) const -> float {
         const Plate_setting setting = at(index, point, pitch);
         const uint which = screen_index(process, index, setting.choice);
         const imaging_print_screen selected = screen_at(process, which);
@@ -109,10 +106,16 @@ struct Plate_fields {
         const float2 origin(process.place);
         const float2 turn = bearing(angle - selected.angle);
         const uint draw = branch(seeded(process.screen), index);
+        const uint field = 4U * metal::min(screen.field, uint(imaging_screen_tile_fields) - 1U);
+        const bool follows = screen.layout == imaging_screen_layout_form && !metal::is_null_texture(guides[field]);
+        const bool swings = follows && screen.wave.amplitude > 0.0F && !metal::is_null_texture(guides[field + 2U]);
+        const float2 pixel = 1.0F / size;
         const auto located = [&](const float2 site) __attribute__((always_inline)) {
             const Screen_bend bend = screen_bend(bends, size, site - origin);
-            const float2 local = (site - center) * rotation(turn);
-            return followed_bend(screen, bend, stripes, waves, swells, swell_waves, size, local - origin, turn);
+            const float2 uv = ((site - center) * rotation(turn) - origin) / size + 0.5F;
+            const Solved_rows rows = follows ? solved_rows(guides[field], guides[field + 1U], uv, pixel, screen.lattice.stagger) : Solved_rows{};
+            const Ruled_place swell = swings ? solved_rows(guides[field + 2U], guides[field + 3U], uv, pixel, 0.0F).place : Ruled_place{};
+            return Screen_bend{bend.shift * screen.bend, bend.rates * screen.bend, rows, {guides[field], guides[field + 1U], rows.place, float2(0.0F), uv, pixel, screen.lattice.stagger}, swell, turn};
         };
         const Screen_bend bent = located(point);
         const bool varied = fields_form != field_chain_form_none && (mark_plates & (1U << index)) != 0U;

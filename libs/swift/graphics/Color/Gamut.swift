@@ -60,46 +60,36 @@ extension Gamut {
     private static let a98RGBBasis = Basis(red: SIMD2(0.64, 0.33), green: SIMD2(0.21, 0.71), blue: SIMD2(0.15, 0.06))
     private static let proPhotoBasis = Basis(red: SIMD2(0.734699, 0.265301), green: SIMD2(0.159597, 0.840403), blue: SIMD2(0.036598, 0.000105), white: d50)
 
-    private var basis: Basis {
-        switch self {
-        case .sRGB: Self.sRGBBasis
-        case .displayP3: Self.displayP3Basis
-        case .rec2020: Self.rec2020Basis
-        case .a98RGB: Self.a98RGBBasis
-        case .proPhoto: Self.proPhotoBasis
+    private var profile: (name: CFString, basis: () -> Basis, transfer: (gamma: Double, offset: Double, slope: Double, threshold: Double)) {
+        let standard = (2.4, 0.055, 12.92, 0.04045)
+        return switch self {
+        case .sRGB: (CGColorSpace.sRGB, { Self.sRGBBasis }, standard)
+        case .displayP3: (CGColorSpace.displayP3, { Self.displayP3Basis }, standard)
+        case .rec2020: (CGColorSpace.itur_2020, { Self.rec2020Basis }, (1 / 0.45, 0.09929682680944, 4.5, 0.081242858298635))
+        case .a98RGB: (CGColorSpace.adobeRGB1998, { Self.a98RGBBasis }, (563.0 / 256, 0, 1, 0))
+        case .proPhoto: (CGColorSpace.rommrgb, { Self.proPhotoBasis }, (1.8, 0, 16, 1.0 / 32))
         }
     }
 
-    private var transfer: (gamma: Double, offset: Double, slope: Double, threshold: Double) {
-        switch self {
-        case .sRGB, .displayP3: (2.4, 0.055, 12.92, 0.04045)
-        case .rec2020: (1 / 0.45, 0.09929682680944, 4.5, 0.081242858298635)
-        case .a98RGB: (563.0 / 256, 0, 1, 0)
-        case .proPhoto: (1.8, 0, 16, 1.0 / 32)
-        }
-    }
+    public var toXYZ: simd_double3x3 { profile.basis().toXYZ }
+    public var fromXYZ: simd_double3x3 { profile.basis().fromXYZ }
 
-    public var toXYZ: simd_double3x3 { basis.toXYZ }
-    public var fromXYZ: simd_double3x3 { basis.fromXYZ }
-
-    public var luminanceWeights: SIMD3<Float> { SIMD3(basis.toXYZ.transpose[1]) }
+    public var luminanceWeights: SIMD3<Float> { SIMD3(toXYZ.transpose[1]) }
 
     // --- [CONVERSIONS]
 
     public func decode(_ encoded: SIMD3<Double>, mirrored: Bool = true) -> SIMD3<Double> {
-        let (gamma, offset, slope, threshold) = transfer
+        let (gamma, offset, slope, threshold) = profile.transfer
         let magnitude = abs(encoded)
-        let curve = pow((magnitude + offset) / (1 + offset), SIMD3(repeating: gamma))
-        let light = sign(encoded) * curve.replacing(with: magnitude / slope, where: magnitude .<= threshold)
-        return mirrored ? light : light.replacing(with: encoded / slope, where: encoded .< 0)
+        let curve = sign(encoded) * pow((magnitude + offset) / (1 + offset), SIMD3(repeating: gamma))
+        return curve.replacing(with: encoded / slope, where: (mirrored ? magnitude : encoded) .<= threshold)
     }
 
     public func encode(_ linear: SIMD3<Double>, mirrored: Bool = true) -> SIMD3<Double> {
-        let (gamma, offset, slope, threshold) = transfer
-        let magnitude = abs(linear)
-        let curve = pow(magnitude, SIMD3(repeating: 1 / gamma)) * (1 + offset) - offset
-        let codes = sign(linear) * curve.replacing(with: magnitude * slope, where: magnitude * slope .<= threshold)
-        return mirrored ? codes : codes.replacing(with: linear * slope, where: linear .< 0)
+        let (gamma, offset, slope, threshold) = profile.transfer
+        let straight = linear * slope
+        let curve = sign(linear) * (pow(abs(linear), SIMD3(repeating: 1 / gamma)) * (1 + offset) - offset)
+        return curve.replacing(with: straight, where: (mirrored ? abs(straight) : straight) .<= threshold)
     }
 
     public func conversion(to destination: Self) -> simd_double3x3 { self == destination ? matrix_identity_double3x3 : destination.fromXYZ * toXYZ }
@@ -107,16 +97,6 @@ extension Gamut {
     public func convert(_ linear: SIMD3<Double>, to destination: Self) -> SIMD3<Double> { self == destination ? linear : destination.fromXYZ * (toXYZ * linear) }
 
     // --- [COLOR_SPACES]
-
-    private var name: CFString {
-        switch self {
-        case .sRGB: CGColorSpace.sRGB
-        case .displayP3: CGColorSpace.displayP3
-        case .rec2020: CGColorSpace.itur_2020
-        case .a98RGB: CGColorSpace.adobeRGB1998
-        case .proPhoto: CGColorSpace.rommrgb
-        }
-    }
 
     public init?(_ space: CGColorSpace) {
         let matched = Self.allCases.first { gamut in product([false, true], [false, true]).contains { linear, extended in gamut.colorSpace(linear: linear, extended: extended) == space } }
@@ -127,7 +107,7 @@ extension Gamut {
     }
 
     public func colorSpace(linear: Bool = false, extended: Bool = false) -> CGColorSpace? {
-        CGColorSpace(name: name).flatMap { space in
+        CGColorSpace(name: profile.name).flatMap { space in
             switch (linear, extended) {
             case (false, false): space
             case (true, false): CGColorSpaceCreateLinearized(space)
@@ -139,13 +119,13 @@ extension Gamut {
 
     // --- [BOUNDARY]
 
-    public var maximumChroma: Double { basis.maximumChroma }
+    public var maximumChroma: Double { profile.basis().maximumChroma }
 
     public func maximumChroma(lightness: Double, hue: Double, upTo limit: Double = .infinity) -> Double {
         let radians = normalizedAngle(hue) * .pi / 180
         let origin = oklabToRoots * SIMD3(lightness, 0, 0)
         let direction = oklabToRoots * SIMD3(0, cos(radians), sin(radians))
-        let basis = basis
+        let basis = profile.basis()
         let exit = basis.rootBounds.least.replacing(with: basis.rootBounds.most, where: direction .> 0)
         let rayLimits = (exit - origin) / direction
         let upper = max(0, min(limit, rayLimits.replacing(with: .infinity, where: direction .== 0).min()))
@@ -157,10 +137,7 @@ extension Gamut {
         func contained(_ chroma: Double) -> Double? {
             let channels = rgb(chroma)
             let roundoff = basis.roundoff * min(1, abs(channels).max())
-            return switch channels.min() >= -roundoff && channels.max() <= 1 + roundoff {
-            case true: chroma
-            case false: nil
-            }
+            return channels.min() >= -roundoff && channels.max() <= 1 + roundoff ? chroma : nil
         }
 
         func boundary() -> Double? {
@@ -185,7 +162,7 @@ extension Gamut {
     }
 
     public func cusp(hue: Double) -> PerceptualColor.OKLCH {
-        let basis = basis
+        let basis = profile.basis()
         let hue = normalizedAngle(hue)
         func offset(_ color: PerceptualColor.OKLCH) -> Double { ((color.hue ?? hue) - hue).remainder(dividingBy: 360) }
         func color(_ rgb: SIMD3<Double>) -> PerceptualColor.OKLCH { PerceptualColor(xyz: basis.toXYZ * rgb).oklch }

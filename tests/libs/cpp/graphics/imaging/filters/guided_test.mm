@@ -14,12 +14,11 @@ namespace imaging {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("A guided average evens a ripple and keeps the edge between two colors of equal light", "[gpu][filters]") {
-    constexpr std::uint32_t side = 64;
-    constexpr packed_float3 weights{.x = 0.2126F, .y = 0.7152F, .z = 0.0722F};
-    constexpr float green = weights.x / weights.y;
-    constexpr float ripple = 0.05F;
-    @autoreleasepool {
-        const test::metal::Operation_stage stage{side, side};
+    constexpr std::uint32_t side = 64U;
+    test::metal::with_stage(side, side, [](const test::metal::Operation_stage& stage) static {
+        constexpr packed_float3 weights{.x = 0.2126F, .y = 0.7152F, .z = 0.0722F};
+        constexpr float green = weights.x / weights.y;
+        constexpr float ripple = 0.05F;
         const auto source = stage.plane([](std::uint32_t x, std::uint32_t) static {
             const float level = x % 2U == 0U ? 1.0F + ripple : 1.0F - ripple;
             return x < side / 2U ? std::array{level, 0.0F, 0.0F, 1.0F} : std::array{0.0F, green * level, 0.0F, 1.0F};
@@ -34,7 +33,7 @@ TEST_CASE("A guided average evens a ripple and keeps the edge between two colors
         CHECK_THAT(first_green[0], Catch::Matchers::WithinAbs(0.0, 0.05));
         CHECK_THAT(first_green[1], Catch::Matchers::WithinRel(green, 0.1F));
         CHECK(std::abs(at(16U)[0] - at(17U)[0]) < 0.5F * ripple);
-    }
+    });
 }
 
 }

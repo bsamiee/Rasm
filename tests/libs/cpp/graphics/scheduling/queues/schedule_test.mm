@@ -3,13 +3,16 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
 #include <format>
 #include <span>
-#include <string>
+#include <string_view>
+#include <utility>
 
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/pace.h"
@@ -42,22 +45,17 @@ namespace graphics::scheduling {
 
 TEST_CASE("a shader library built from headers with a moved field is refused and serves no kernel", "[scheduling]") {
     @autoreleasepool {
-        struct Build {
-            const char* layout;
-            std::uint64_t digest;
-        };
-
-        const std::array builds{Build{.layout = "current", .digest = current_digest}, Build{.layout = "moved", .digest = moved_digest}};
-        const auto host = GENERATE(0UZ, 1UZ);
-        const auto shaders = GENERATE(0UZ, 1UZ);
+        constexpr auto builds = std::to_array<std::pair<std::string_view, std::uint64_t>>({{"current", current_digest}, {"moved", moved_digest}});
+        const auto [host, digest] = GENERATE_COPY(from_range(builds));
+        const auto shaders = GENERATE_COPY(from_range(builds)).first;
         CAPTURE(host, shaders);
-        const auto path = std::format("{}-{}.metallib", text(NSBundle.mainBundle.executablePath), builds[shaders].layout);
+        const auto path = std::format("{}-{}.metallib", text(NSBundle.mainBundle.executablePath), shaders);
         const scheduling_shaders built{.path = path.c_str(), .bytes = nullptr, .size = 0U};
         const auto commands = required([MTLCreateSystemDefaultDevice() newMTL4CommandQueue], "Metal command queue");
         REQUIRE(commands.has_value());
-        const auto opened = Queue::open(*commands, {.shaders = std::span{&built, 1UZ}, .layout = builds[host].digest});
+        const auto opened = Queue::open(*commands, {.shaders = std::span{&built, 1UZ}, .layout = digest});
         CHECK(opened.has_value() == (host == shaders));
-        CHECK((opened ? Cause::unsupported : opened.error().cause) == Cause::unsupported);
+        CHECK((opened.has_value() || opened.error().cause == Cause::unsupported));
     }
 }
 
@@ -69,16 +67,13 @@ TEST_CASE("a queue that never answers is reported within its patience and gets n
         const id<NSObject> silenced = silent;
         const auto queue = Queue::open(static_cast<id<MTL4CommandQueue>>(silenced), {});
         REQUIRE(queue.has_value());
-        const auto refusal = [&] {
+        const auto start = std::chrono::steady_clock::now();
+        std::ranges::for_each(std::array{Cause::timed_out, Cause::interrupted}, [&](Cause refusal) {
             const auto outcome = (*queue)->submit([](Schedule& schedule) { return schedule.run(Command{.touched = {}, .encode = [](id<MTL4ComputeCommandEncoder>) static {}}); }, {.pace = hurried});
             REQUIRE_FALSE(outcome.has_value());
-            return outcome.error().cause;
-        };
-        const auto start = std::chrono::steady_clock::now();
-        CHECK(refusal() == Cause::timed_out);
-        CHECK(silent.committed == 1U);
-        CHECK(refusal() == Cause::interrupted);
-        CHECK(silent.committed == 1U);
+            CHECK(outcome.error().cause == refusal);
+            CHECK(silent.committed == 1U);
+        });
         CHECK(std::chrono::steady_clock::now() - start < bound);
     }
 }

@@ -26,16 +26,16 @@ constant uint probe_case [[function_constant(0)]];
 [[kernel]] void csg_probe(
     device packed_float2* output [[buffer(0)]], const device packed_float4* fields [[buffer(1)]], const device float* amount [[buffer(2)]], uint index [[thread_position_in_grid]]) {
     const float4 field(fields[index]);
-    const bool alone = probe_case == shading_distance_field_inverted;
+    const float2 other = probe_case == shading_distance_field_inverted ? field.xy : field.zw;
     const field_instruction step{.operation = shading_distance_field(probe_case), .first = packed_float4(amount[index], 0.0F, 0.0F, 0.0F)};
-    const Shape_sample<float> made = shape_composed(step, 0.0F, 0.0F, {alone ? field.x : field.z, alone ? field.y : field.w}, {field.x, field.y});
+    const Shape_sample<float> made = shape_composed(step, 0.0F, 0.0F, {other.x, other.y}, {field.x, field.y});
     output[index] = packed_float2(made.distance, made.width);
 }
 
 [[kernel]] void field_vm_probe(device packed_float3* output [[buffer(0)]],
-    const device uchar* records [[buffer(1)]],
-    constant field_program& program [[buffer(2)]],
-    const device packed_float2* points [[buffer(3)]],
+    const device packed_float2* points [[buffer(1)]],
+    const device uchar* records [[buffer(2)]],
+    constant field_program& program [[buffer(3)]],
     uint index [[thread_position_in_grid]]) {
     const Shape_sample<float> drawn = Shape_program{records, program}(points[index].x, points[index].y);
     output[index] = packed_float3(drawn.distance, drawn.width, shape_coverage(drawn, 0.0F, 1.0F));
@@ -60,8 +60,8 @@ struct Limb_picture {
 };
 
 [[kernel]] void traced_probe(device packed_float2* output [[buffer(0)]],
-    const device field_instruction* steps [[buffer(1)]],
-    const device packed_float2* rows [[buffer(2)]],
+    const device packed_float2* rows [[buffer(1)]],
+    const device field_instruction* steps [[buffer(2)]],
     constant float& width [[buffer(3)]],
     uint index [[thread_position_in_grid]]) {
     const Limb_picture limb{256U, width};
@@ -79,7 +79,7 @@ struct Limb_picture {
 }
 
 [[kernel]] void outline_probe(
-    device packed_float4* output [[buffer(0)]], constant packed_float4& rectangle [[buffer(1)]], const device packed_float2* points [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    device packed_float4* output [[buffer(0)]], const device packed_float2* points [[buffer(1)]], constant packed_float4& rectangle [[buffer(2)]], uint index [[thread_position_in_grid]]) {
     const float4 held(rectangle);
     const float2 point(points[index]);
     const Rounded_rectangle shape{held.xy, float4(held.z), held.w};
@@ -88,7 +88,7 @@ struct Limb_picture {
 }
 
 [[kernel]] void figure_probe(
-    device float* output [[buffer(0)]], constant shading_figure_input& figure [[buffer(1)]], const device packed_float2* points [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    device float* output [[buffer(0)]], const device packed_float2* points [[buffer(1)]], constant shading_figure_input& figure [[buffer(2)]], uint index [[thread_position_in_grid]]) {
     const float2 point(points[index]);
     const float2 extent(figure.extent);
     const float band = figure.band * figure.extent;
@@ -120,55 +120,41 @@ struct Limb_picture {
 
 // --- [CAMERAS]
 
-[[kernel]] void distortion_probe(device packed_float4* output [[buffer(0)]],
+[[kernel]] void distortion_probe(device metal::float4x4* output [[buffer(0)]],
     const device shading_camera_distortion* lenses [[buffer(1)]],
     const device packed_float2* points [[buffer(2)]],
     uint index [[thread_position_in_grid]]) {
     const auto lens = lenses[index];
     const packed_float2 point = points[index];
-    const float2 mapped = float2([&]() -> packed_float2 {
-        switch (shading_distortion_case(probe_case)) {
-        case shading_distortion_case_distorted:
-            return shading_camera_distorted(lens, point);
-        case shading_distortion_case_undistorted:
-            return shading_camera_undistorted(lens, point);
-        case shading_distortion_case_round_trip:
-            return shading_camera_undistorted(lens, shading_camera_distorted(lens, point));
-        case shading_distortion_case_inverse_round_trip:
-            return shading_camera_distorted(lens, shading_camera_undistorted(lens, point));
-        }
-    }());
-    output[index] = packed_float4(mapped, float(present(mapped)), 0.0F);
+    const auto warped = shading_camera_distorted(lens, point);
+    const auto restored = shading_camera_undistorted(lens, point);
+    const auto observed = [](const packed_float2 result) {
+        const float2 mapped(result);
+        return float4(mapped, float(present(mapped)), 0.0F);
+    };
+    output[index] = metal::float4x4(observed(warped), observed(restored), observed(shading_camera_undistorted(lens, warped)), observed(shading_camera_distorted(lens, restored)));
+}
+
+static inline auto projected(const shading_camera_lens lens, const float3 view) -> float4 {
+    const float2 onto = image_point(lens, view);
+    return float4(onto, view_depth(lens, view), float(present(onto)));
 }
 
 [[kernel]] void projection_probe(
-    device packed_float4* output [[buffer(0)]], const device shading_camera_lens* lenses [[buffer(1)]], const device packed_float2* points [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    device metal::float2x4* output [[buffer(0)]], const device shading_camera_lens* lenses [[buffer(1)]], const device packed_float2* points [[buffer(2)]], uint index [[thread_position_in_grid]]) {
     const auto lens = lenses[index];
     const float2 pixel = float2(points[index]);
-    output[index] = packed_float4([&]() -> float4 {
-        switch (shading_projection_case(probe_case)) {
-        case shading_projection_case_traced: {
-            const float3 heading = direction(lens, pixel);
-            return float4(heading, float(present(heading)));
-        }
-        case shading_projection_case_placed: {
-            const float3 view = view_point(lens, pixel, 2.5F);
-            const float2 onto = image_point(lens, view);
-            return float4(onto, view_depth(lens, view), float(present(onto)));
-        }
-        }
-    }());
+    const float3 heading = direction(lens, pixel);
+    output[index] = metal::float2x4(float4(heading, float(present(heading))), projected(lens, view_point(lens, pixel, 2.5F)));
 }
 
 [[kernel]] void projected_probe(
-    device packed_float4* output [[buffer(0)]], constant shading_camera_lens& lens [[buffer(1)]], const device packed_float4* views [[buffer(2)]], uint index [[thread_position_in_grid]]) {
-    const float3 view = float4(views[index]).xyz;
-    const float2 onto = image_point(lens, view);
-    output[index] = packed_float4(onto, view_depth(lens, view), float(present(onto)));
+    device packed_float4* output [[buffer(0)]], const device packed_float4* views [[buffer(1)]], constant shading_camera_lens& lens [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    output[index] = packed_float4(projected(lens, float4(views[index]).xyz));
 }
 
 [[kernel]] void rotate_probe(
-    device packed_float4* output [[buffer(0)]], constant packed_quaternion& turn [[buffer(1)]], const device packed_float4* points [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    device packed_float4* output [[buffer(0)]], const device packed_float4* points [[buffer(1)]], constant packed_quaternion& turn [[buffer(2)]], uint index [[thread_position_in_grid]]) {
     output[index] = packed_float4(rotated(float4(turn), float4(points[index]).xyz), 0.0F);
 }
 
@@ -183,19 +169,10 @@ struct Limb_picture {
     output[index] = packed_float4(sampled(image, float2(item.point), filter));
 }
 
-[[kernel]] void association_probe(device packed_float4* output [[buffer(0)]], const device packed_float4* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+[[kernel]] void association_probe(device metal::float3x4* output [[buffer(0)]], const device packed_float4* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     const float4 stored = float4(inputs[index]);
-    const half4 color = half4(stored);
-    output[index] = packed_float4([&]() -> float4 {
-        switch (shading_association_case(probe_case)) {
-        case shading_association_case_unpremultiplied:
-            return float4(unpremultiply(color));
-        case shading_association_case_premultiplied:
-            return float4(premultiply(unpremultiply(color)));
-        case shading_association_case_associated:
-            return associated(unpremultiply(stored));
-        }
-    }());
+    const half4 straight = unpremultiply(half4(stored));
+    output[index] = metal::float3x4(float4(straight), float4(premultiply(straight)), associated(unpremultiply(stored)));
 }
 
 [[kernel]] void perceptual_probe(device packed_float4* output [[buffer(0)]], const device shading_mix_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
@@ -203,13 +180,12 @@ struct Limb_picture {
     output[index] = packed_float4(oklch_mix(float4(item.from), float4(item.to), item.amount));
 }
 
-[[kernel]] void neighbor_probe(device packed_float4* output [[buffer(0)]],
+[[kernel]] void neighbor_probe(device metal::array<float4, 9>* output [[buffer(0)]],
     const device packed_int2* places [[buffer(1)]],
     metal::texture2d<float, metal::access::read> image [[texture(0)]],
     uint index [[thread_position_in_grid]]) {
-    constexpr uint taps = 9U;
-    const int2 place(places[index / taps]);
-    output[index] = packed_float4(clamped_window(image, place, clamped(image, place))[index % taps]);
+    const int2 place(places[index]);
+    output[index] = clamped_window(image, place, clamped(image, place));
 }
 
 [[kernel]] void area_probe(device packed_float4* output [[buffer(0)]],
@@ -222,9 +198,8 @@ struct Limb_picture {
 
 // --- [NOISE]
 
-[[kernel]] void hash_probe(device packed_float4* output [[buffer(0)]], constant uint& side [[buffer(1)]], constant uint& seed [[buffer(2)]], uint index [[thread_position_in_grid]]) {
-    const uint2 cell(index % side, index / side);
-    output[index] = packed_float4(unit_draws([&]() -> uint4 {
+[[kernel]] void hash_probe(device packed_float4* output [[buffer(0)]], constant uint& seed [[buffer(1)]], uint2 grid [[threads_per_grid]], uint2 cell [[thread_position_in_grid]]) {
+    output[cell.y * grid.x + cell.x] = packed_float4(unit_draws([&]() -> uint4 {
         switch (shading_hash_case(probe_case)) {
         case shading_hash_case_three_words:
             return uint4(pcg(uint3(cell, seed)), pcg(uint3(cell, seed + 1U)).x);
@@ -249,11 +224,9 @@ struct Limb_picture {
     output[index] = unit_draws(uint2(words[index], 0U)).x;
 }
 
-[[kernel]] void sequence_probe(
-    device packed_float2* output [[buffer(0)]], const device packed_uint4* inputs [[buffer(1)]], const device packed_uint2* places [[buffer(2)]], uint index [[thread_position_in_grid]]) {
-    const uint4 item = uint4(inputs[index]);
-    const uint4 fields = uint4(places[index].xyxy);
-    output[index] = packed_float2(sample_sequence(item.xy, fields.x, fields.y, item.w)(item.z).square);
+[[kernel]] void sequence_probe(device packed_float2* output [[buffer(0)]], constant packed_uint3& block [[buffer(1)]], uint3 grid [[threads_per_grid]], uint3 at [[thread_position_in_grid]]) {
+    const auto sequence = sample_sequence(grid.yz * block.x + at.yz, block.y, block.z, grid.x);
+    output[(at.z * grid.y + at.y) * grid.x + at.x] = packed_float2(sequence(at.x).square);
 }
 
 [[kernel]] void quantized_probe(device packed_float2* output [[buffer(0)]], const device packed_float2* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
@@ -278,19 +251,19 @@ struct Limb_picture {
 
 [[kernel]] void phase_probe(device packed_float4* output [[buffer(0)]],
     const device shading_medium_settings* media [[buffer(1)]],
-    constant uint& samples [[buffer(2)]],
-    constant float& depth [[buffer(3)]],
-    uint index [[thread_position_in_grid]]) {
-    const shading_medium_settings medium = media[index / samples];
+    constant float& depth [[buffer(2)]],
+    uint2 grid [[threads_per_grid]],
+    uint2 at [[thread_position_in_grid]]) {
+    const shading_medium_settings medium = media[at.y];
     const auto phase = graphics::shading::phase_of(medium);
     const auto diffusion = graphics::shading::diffusion_of(graphics::shading::medium_of(medium), phase.asymmetry());
-    const float cosine = metal::cospi((float(index % samples) + 0.5F) / float(samples));
+    const float cosine = metal::cospi((float(at.x) + 0.5F) / float(grid.x));
     const float3 spread = graphics::shading::scattered_toward(phase, diffusion, {float3(depth), float3(0.0F), 1.0F, 1.0F}, cosine, 4U, [] { return float3(0.0F); });
-    output[index] = packed_float4(phase(cosine), phase.asymmetry(), spread.x, diffusion.transport.x);
+    output[at.y * grid.x + at.x] = packed_float4(phase(cosine), phase.asymmetry(), spread.x, diffusion.transport.x);
 }
 
 [[kernel]] void tabulated_phase_probe(
-    device packed_float2* output [[buffer(0)]], const metal::texture2d<float, metal::access::read> table [[texture(0)]], constant uint& samples [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    device packed_float2* output [[buffer(0)]], const metal::texture2d<float, metal::access::read> table [[texture(0)]], uint samples [[threads_per_grid]], uint index [[thread_position_in_grid]]) {
     const graphics::shading::Tabulated_phase phase{table};
     const float draw = (float(index) + 0.5F) / float(samples);
     output[index] = packed_float2(phase(metal::cospi(draw)).x, phase.cosine(draw));
@@ -317,7 +290,7 @@ struct Limb_picture {
 [[kernel]] void lamp_scattering_probe(device float* output [[buffer(0)]],
     constant shading_light& light [[buffer(1)]],
     constant shading_segment_input& input [[buffer(2)]],
-    constant uint& draws [[buffer(3)]],
+    uint draws [[threads_per_grid]],
     uint index [[thread_position_in_grid]]) {
     const graphics::shading::Medium medium{float3(0.0F), float3(input.extinction), float3(0.0F)};
     const auto open = [](const float3, const float3, const float) { return graphics::shading::Optical_depths{float3(0.0F), float3(0.0F), 1.0F, 1.0F}; };
@@ -331,20 +304,13 @@ struct Limb_picture {
 
 // --- [OPTICS]
 
-[[kernel]] void spectral_probe(device packed_float4* output [[buffer(0)]], const device shading_optical_index* curves [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+[[kernel]] void spectral_probe(device metal::float3x4* output [[buffer(0)]], const device shading_optical_index* curves [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     const shading_optical_index curve = curves[index];
     const float middle = curve({float4(fraunhofer_wavelengths.y), 0.0F}).x;
     const auto ramp = [&](const float length) { return metal::saturate(0.75F + 5.0F * (middle - curve({float4(length), 0.0F}).x)); };
-    output[index] = packed_float4([&]() -> float4 {
-        switch (shading_spectral_case(probe_case)) {
-        case shading_spectral_case_indices:
-            return curve({fraunhofer_wavelengths.zyxx, 0.0F});
-        case shading_spectral_case_colored:
-            return dispersed(shading_spectrum_samples_visible.count, [&](const float length) { return float4(0.25F, 0.5F, 0.75F, 1.0F) * ramp(length); });
-        case shading_spectral_case_neutral:
-            return dispersed(shading_spectrum_samples_visible.count, [&](const float length) { return float4(float3(ramp(length)), 1.0F); });
-        }
-    }());
+    const auto colored = dispersed(shading_spectrum_samples_visible.count, [&](const float length) { return float4(0.25F, 0.5F, 0.75F, 1.0F) * ramp(length); });
+    const auto neutral = dispersed(shading_spectrum_samples_visible.count, [&](const float length) { return float4(float3(ramp(length)), 1.0F); });
+    output[index] = metal::float3x4(curve({fraunhofer_wavelengths.zyxx, 0.0F}), colored, neutral);
 }
 
 [[kernel]] void two_flux_probe(device packed_float2* output [[buffer(0)]], const device packed_float3* films [[buffer(1)]], uint index [[thread_position_in_grid]]) {

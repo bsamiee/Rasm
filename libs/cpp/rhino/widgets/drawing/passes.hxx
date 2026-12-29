@@ -5,10 +5,12 @@
 #include <simd/vector_types.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -46,11 +48,11 @@ struct Stroke_buffers {
     std::vector<rhino_widget_dash_gap> dashes;
 };
 
-class Shaders {
+class Shaders final : private viewport::Pass_pipelines {
 public:
-    static auto open(id<MTLDevice> _Nonnull device) -> std::expected<std::shared_ptr<Shaders>, values::Rhino_error>;
+    static auto on(Scene& scene, const viewport::Pass& pass) -> std::expected<std::shared_ptr<Shaders>, values::Rhino_error>;
 
-    auto pipelines() -> viewport::Pass_pipelines& { return pipelines_; }
+    using viewport::Pass_pipelines::bind;
 
     auto strokes() -> Stroke_buffers& { return strokes_; }
 
@@ -86,18 +88,18 @@ private:
 
     auto at(Entry entry) const -> id<MTLFunction> _Nonnull;
 
-    std::array<id<MTLFunction>, magic_enum::enum_count<Entry>()> functions_;
-    viewport::Pass_pipelines pipelines_;
     Stroke_buffers strokes_{};
+    std::array<id<MTLFunction>, magic_enum::enum_count<Entry>()> functions_;
+    std::optional<viewport::Pass::Format> prepared_{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto draw_shaded(const Draw_pass& target, const std::function<std::expected<void, values::Rhino_error>(Shaders&, const viewport::Pass&)>& draw) -> std::expected<void, values::Rhino_error>;
 
-auto shared_texture(id<MTLDevice> _Nonnull device, MTLPixelFormat format, NSUInteger width, NSUInteger height) -> id<MTLTexture> _Nullable;
+auto shared_texture(id<MTLDevice> _Nonnull device, MTLPixelFormat format, NSUInteger width, NSUInteger height, NSUInteger stride, std::span<const std::byte> bytes) -> id<MTLTexture> _Nullable;
 
-auto draw_surface(id<MTLRenderCommandEncoder> _Nonnull encoder, MTLPrimitiveType type, std::span<const rhino_widget_surface_corner> vertices) -> std::expected<void, values::Rhino_error>;
+auto draw_surface(const viewport::Pass& pass, MTLPrimitiveType type, std::span<const rhino_widget_surface_corner> vertices) -> std::expected<void, values::Rhino_error>;
 
 auto rgba(const ON_Color& color) -> simd_float4;
 

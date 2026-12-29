@@ -55,7 +55,7 @@ struct Nearest_points {
         const auto inserted = [&]() __attribute__((always_inline)) {
             Nearest_points next = *this;
             const uint last = metal::min(count, wanted - 1U);
-            const uint rank = fold(Steps<Most>(last), 0U, [&](const uint index, const uint held) { return held + uint(squared[index] <= distance); });
+            const uint rank = partition_point(0U, last, [&](const uint index) { return squared[index] <= distance; });
             each(Steps<Most>(last - rank), [&](const uint back) {
                 next.squared[last - back] = squared[last - back - 1U];
                 next.places[last - back] = places[last - back - 1U];
@@ -132,10 +132,11 @@ struct Neighbor_cells {
                     const int2 beside = center.yz + offset;
                     const bool rim = metal::any(metal::abs(offset) == out);
                     return fold(Steps<2U>(rim ? 1U : 2U), held, [&](const uint side, const Nearest_points<Most> kept) __attribute__((always_inline)) {
-                        const int low = metal::max(center.x + (side == 0U ? -out : out), rim ? 0 : -1);
-                        const int high = metal::min(center.x + (side == 0U && !rim ? -out : out), beyond.x);
-                        const bool inside = metal::all(beside >= 0 && beside <= beyond.yz) && low >= 0 && low <= high;
-                        const uint first = bucket(uint3(int3(metal::max(low, 0), metal::clamp(beside, 0, beyond.yz))));
+                        const int2 span = center.x + (rim ? int2(-out, out) : int2((2 * int(side) - 1) * out));
+                        const int low = metal::max(span.x, 0);
+                        const int high = metal::min(span.y, beyond.x);
+                        const bool inside = metal::all(beside >= 0 && beside <= beyond.yz) && low <= high;
+                        const uint first = bucket(uint3(int3(low, beside)));
                         const auto met = [&](const uint place, const float, const Nearest_points<Most> known) __attribute__((always_inline)) { return known.joined(place, squared(place), wanted); };
                         return inside ? drawn(offsets[first], offsets[first + uint(high - low) + 1U], branch(draw, first), kept, met) : kept;
                     });

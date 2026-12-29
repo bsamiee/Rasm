@@ -4,10 +4,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <iterator>
 #include <limits>
 #include <ranges>
 #include <span>
-#include <vector>
 
 #include "data/outcomes/borrowed.hxx"
 #include "graphics/scheduling/plan.h"
@@ -69,14 +69,13 @@ auto brushed(const imaging_warp_brushing& brushing, const scheduling_request& re
     };
     const auto strokes = strokes_of(brushing);
     const auto together = [](const imaging_warp_stroke& before, const imaging_warp_stroke& after) static { return !(freezes(before) && moves(after)); };
-    const auto held = strokes | std::views::chunk_by(together) | std::views::transform([](const auto& epoch) static { return std::span{epoch}; }) | std::ranges::to<std::vector>();
-    const auto epochs = held.empty() ? std::vector{strokes} : held;
     const Laid begun{.offsets = plan.supplied(imaging_warp_strokes_role_earlier, any), .frozen = plan.supplied(imaging_warp_strokes_role_shield, any)};
-    const auto finished = std::ranges::fold_left(std::views::indices(epochs.size()), begun, [&](const Laid& before, std::size_t index) {
-        const auto epoch = epochs[index];
-        const auto holding = epoch.subspan(static_cast<std::size_t>(std::ranges::find_if(epoch, freezes) - epoch.begin()));
-        return Laid{.offsets = laid(epoch, index == 0UZ ? brushing.work.kept : 1.0F, false, way, before), .frozen = laid(holding, 1.0F, true, still, before)};
-    });
+    const auto applied = [&](const Laid& before, std::span<const imaging_warp_stroke> epoch) {
+        const auto holding = epoch.last(static_cast<std::size_t>(std::ranges::distance(std::ranges::find_if(epoch, freezes), epoch.end())));
+        const auto kept = epoch.data() == strokes.data() ? brushing.work.kept : 1.0F;
+        return Laid{.offsets = laid(epoch, kept, false, way, before), .frozen = laid(holding, 1.0F, true, still, before)};
+    };
+    const auto finished = strokes.empty() ? applied(begun, strokes) : std::ranges::fold_left(strokes | std::views::chunk_by(together), begun, applied);
     plan.deliver(imaging_warp_strokes_role_offsets, finished.offsets);
     plan.deliver(imaging_warp_strokes_role_frozen, finished.frozen);
     return plan;

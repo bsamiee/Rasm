@@ -73,10 +73,8 @@ struct Response {
 
     template <int N>
     [[gnu::always_inline]] auto applied(const Dual<N>& field, const metal::vec<float, N> widening = 0.0F) const -> Dual<N> {
-        const Dual<N> kept = field.mapped(level, rate, bend);
-        return {
-            kept.value, kept.slope + widening, kept.curvature, variance, field.slope_covariance * metal::fma(rate, rate, slope_variance) + Dual<N>::outer(field.slope, field.slope * slope_variance)
-        };
+        const auto hidden = field.scaled_covariance(rate, slope_variance) + Dual<N>::outer(field.slope, field.slope * slope_variance);
+        return {level, field.slope * rate + widening, field.curvature * rate + Dual<N>::outer(field.slope, field.slope * bend), variance, hidden};
     }
 };
 
@@ -241,7 +239,7 @@ struct Place {
 
     [[gnu::always_inline]] auto magnitude(const Dual<N>& level) const -> Dual<N> {
         return by_reference([&]() __attribute__((always_inline)) -> Dual<N> {
-            const float variance = Filtered ? metal::max(level.variance, metal::length_squared(across(level)) / 12.0F) : 0.0F;
+            const float variance = Filtered ? metal::max(level.variance, resolved_variance(across(level))) : 0.0F;
             const auto folded = [&]() __attribute__((always_inline)) {
                 const Normal_excess above = Normal_excess::of(level.value, metal::sqrt(variance));
                 const float side = 2.0F * above.share - 1.0F;
@@ -640,7 +638,7 @@ struct Sigmoid_profile {
         const float3 center = sharpness * x;
         const auto blur = Blur::of(across[0], across[1], float3(0.0F));
         const float3 width = sharpness * blur.width;
-        const float3 variance = (across[0] * across[0] + across[1] * across[1]) / 12.0F;
+        const float3 variance = resolved_variance(across);
         const bool3 resolved = width > metal::max(0x1p8F * FLT_EPSILON * metal::abs(center), 0x1p-8F);
         const auto sharp = [&] {
             const float3 inverse = metal::rsqrt(1.0F + center * center);
@@ -690,7 +688,9 @@ template <typename Body>
 struct Field;
 
 template <typename Body>
-static inline auto field_of(const Body body) -> Field<Body>;
+[[gnu::always_inline]] static inline auto field_of(const Body body) -> Field<Body> {
+    return {body};
+}
 
 template <typename Body>
 struct Field {
@@ -701,14 +701,9 @@ struct Field {
         return body(at);
     }
 
-    template <typename Point>
-    [[gnu::always_inline]] auto operator()(const Point at) const {
-        return body(placed(at));
-    }
-
-    template <typename Point, typename Pixel>
-    [[gnu::always_inline]] auto operator()(const Point at, const Pixel pixel) const {
-        return body(placed(at, pixel));
+    template <typename Point, typename... Pixel>
+    [[gnu::always_inline]] auto operator()(const Point at, const Pixel... pixel) const {
+        return body(placed(at, pixel...));
     }
 
     template <typename Step>
@@ -765,7 +760,7 @@ struct Field {
 
     template <typename Profile>
     auto shaped(const Profile profile) const {
-        return then([=](const auto level, const auto at) { return at.averaged(profile, level); });
+        return then([=](const auto& level, const auto& at) { return at.averaged(profile, level); });
     }
 
     template <typename Other, typename Mask>
@@ -773,13 +768,13 @@ struct Field {
         const bool same_field = same_instance(*this, other);
         const bool mask_is_left = same_instance(*this, mask);
         const bool mask_is_right = same_instance(other, mask);
-        return then([=](const auto level, const auto at) {
-            const auto joined = [&] {
+        return then([=](const auto& level, const auto& at) __attribute__((always_inline)) {
+            const auto combined = [&]() __attribute__((always_inline)) {
                 const auto next = other(at);
                 const auto& shared_mask = mask_is_left ? level : next;
                 return mask_is_left || mask_is_right ? mix(level, next, shared_mask) : mix(level, next, mask(at), carried);
             };
-            return same_field ? level : joined();
+            return same_field ? level : combined();
         });
     }
 
@@ -792,78 +787,73 @@ struct Field {
         return field_of([held = *this, amount](const auto at) __attribute__((always_inline)) { return at.vector(held) * amount; });
     }
 
-    template <typename Same>
-    static auto same_instance(const Field<Same>& a, const Field<Same>& b) -> bool {
-        return &a == &b;
-    }
-
-    template <typename Left, typename Right>
-    [[gnu::always_inline]] static auto same_instance(const Left, const Right) -> bool {
-        return false;
+    template <typename Other>
+    [[gnu::always_inline]] friend auto operator+(const Field& a, const Other& b) {
+        return a.joined(b, [](const auto& x, const auto& y) __attribute__((always_inline)) { return x + y; });
     }
 
     template <typename Other>
-    friend auto operator+(const Field& a, const Other& b) {
-        return a.then([b, same = same_instance(a, b)](const auto level, const auto at) { return same ? level + level : level + valued(b, at); });
+    [[gnu::always_inline]] friend auto operator-(const Field& a, const Other& b) {
+        return a.joined(b, [](const auto& x, const auto& y) __attribute__((always_inline)) { return x - y; });
     }
 
-    template <typename Other>
-    friend auto operator-(const Field a, const Other b) {
-        return a.then([=](const auto level, const auto at) { return level - valued(b, at); });
-    }
-
-    friend auto operator-(const Field& a, const Field& b) {
+    [[gnu::always_inline]] friend auto operator-(const Field& a, const Field& b) {
         return field_of([a, b, same = &a == &b](const auto at) __attribute__((always_inline)) { return same ? decltype(a(at)){} : a(at) - b(at); });
     }
 
-    friend auto operator*(const Field& a, const Field& b) {
-        return a.then([b, same = &a == &b](const auto level, const auto at) { return same ? level * level : level * b(at); });
+    template <typename Other>
+    [[gnu::always_inline]] friend auto operator*(const Field& a, const Other& b) {
+        return a.joined(b, [](const auto& x, const auto& y) __attribute__((always_inline)) { return x * y; });
     }
 
     template <typename Other>
-    friend auto operator*(const Field a, const Other b) {
-        return a.then([=](const auto level, const auto at) { return level * valued(b, at); });
+    [[gnu::always_inline]] friend auto added(const Field& a, const Other& b, const float correlation) {
+        return a.then([=](const auto& level, const auto& at) __attribute__((always_inline)) { return added(level, b(at), correlation); });
     }
 
     template <typename Other>
-    friend auto added(const Field a, const Other b, const float correlation) {
-        return a.then([=](const auto level, const auto at) { return added(level, b(at), correlation); });
+    [[gnu::always_inline]] friend auto multiplied(const Field& a, const Other& b, const float correlation) {
+        return a.then([=](const auto& level, const auto& at) __attribute__((always_inline)) { return multiplied(level, b(at), correlation); });
     }
 
     template <typename Other>
-    friend auto multiplied(const Field a, const Other b, const float correlation) {
-        return a.then([=](const auto level, const auto at) { return multiplied(level, b(at), correlation); });
+    [[gnu::always_inline]] friend auto min(const Field& a, const Other& b) {
+        return a.joined(b, [](const auto& x, const auto& y) __attribute__((always_inline)) { return min(x, y); });
     }
 
     template <typename Other>
-    friend auto min(const Field a, const Other b) {
-        return a.then([=](const auto level, const auto at) { return min(level, valued(b, at)); });
+    [[gnu::always_inline]] friend auto max(const Field& a, const Other& b) {
+        return a.joined(b, [](const auto& x, const auto& y) __attribute__((always_inline)) { return max(x, y); });
     }
 
-    template <typename Other>
-    friend auto max(const Field a, const Other b) {
-        return a.then([=](const auto level, const auto at) { return max(level, valued(b, at)); });
+private:
+    template <typename Left, typename Right>
+    static auto same_instance(const Left& a, const Right& b) -> bool {
+        if constexpr (metal::is_same_v<Left, Right>) {
+            return &a == &b;
+        } else {
+            return false;
+        }
+    }
+
+    template <typename Join>
+    [[gnu::always_inline]] auto joined(const float level, const Join join) const {
+        return then([=](const auto& held, const auto&) __attribute__((always_inline)) { return join(held, level); });
+    }
+
+    template <typename Other, typename Join>
+    [[gnu::always_inline]] auto joined(const Field<Other>& other, const Join join) const {
+        if constexpr (metal::is_same_v<Other, Body>) {
+            return then([other, join, same = this == &other](const auto& held, const auto& at) __attribute__((always_inline)) { return same ? join(held, held) : join(held, other(at)); });
+        } else {
+            return then([=](const auto& held, const auto& at) __attribute__((always_inline)) { return join(held, other(at)); });
+        }
     }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [FIELDS]
-
-template <typename Body>
-static inline auto field_of(const Body body) -> Field<Body> {
-    return {body};
-}
-
-template <typename At>
-static inline auto valued(const float level, const At) -> float {
-    return level;
-}
-
-template <typename Body, typename At>
-static inline auto valued(const Field<Body> field, const At at) {
-    return field(at);
-}
 
 static inline auto smooth_step(const float low, const float high) -> Profile<Step_shape> { return {{low, high}}; }
 
@@ -900,13 +890,13 @@ static inline auto curl(const Field<Body> potential) {
 // --- [LEVELS_OF_A_NORMAL_FIELD]
 
 static inline auto positive_share(const Dual<2> field, const float blend = 0.0F) -> Dual<2> {
-    const float power = field.variance + (metal::length_squared(field.slope) + blend * blend) / 12.0F + FLT_MIN;
+    const float power = field.pixel_variance() + blend * blend / 12.0F + FLT_MIN;
     const Normal_excess above = Normal_excess::of(field.value, metal::sqrt(power));
     return above.bend > 0.0F ? field.mapped(above.share, above.bend, -field.value * above.bend / power) : Dual<2>(above.share);
 }
 
 static inline auto positive_part(const Dual<2> field) -> Dual<2> {
-    const float resolved = metal::length_squared(field.slope) / 12.0F;
+    const float resolved = resolved_variance(field.slope);
     const float power = field.variance + resolved;
     const auto averaged = [&]() -> Dual<2> {
         const auto [share, mean, bend] = Normal_excess::of(field.value, metal::sqrt(power));
@@ -948,7 +938,7 @@ template <int N>
     const float seen = metal::saturate(1.0F - field.variance);
     const float level = metal::exp(deviation * (field.value - 0.5F * deviation * seen));
     const float hidden = expm1(deviation * deviation * field.variance);
-    return with<&Dual<N>::variance>(field.mapped(level, deviation * level, deviation * deviation * level), level * level * hidden);
+    return with<&Dual<N>::variance>(field.mapped(level, deviation * level, deviation * deviation * level), hidden * level * level);
 }
 
 template <int N>

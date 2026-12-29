@@ -50,7 +50,7 @@ internal static class SolvedMatter {
     private static readonly Atom<long> s_returns = Atom(0L);
     private static readonly Ref<bool> s_trying = Ref(value: false);
     private static readonly Lazy<Fin<SceneCache>> s_scenes = new(static () => GradeEffect.Renderer
-        .Map(static renderer => new SceneCache(renderer, capacity: 6, history: renderer.Device.RecommendedMaxWorkingSetSize / 32)).RunSafe());
+        .Map(static renderer => new SceneCache(renderer, capacity: 6, history: (ulong)renderer.Textures.Budget / 32)).RunSafe());
 
     // --- [SUPPLY]
 

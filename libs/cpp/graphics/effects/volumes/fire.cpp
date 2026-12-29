@@ -39,8 +39,6 @@ auto planned(const effect_flame_picture& flame, const scheduling_request& reques
 
 // --- [INTERFACE]
 
-extern "C" auto effect_flame_picture_plan(const effect_flame_picture* flame, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*flame, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(effect_flame_picture, effect_flame_picture, flame)
 
 }

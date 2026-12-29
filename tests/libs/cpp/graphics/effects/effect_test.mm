@@ -12,7 +12,7 @@
 #include <ranges>
 #include <span>
 #include <string>
-#include <string_view>
+#include <utility>
 #include <vector>
 
 #include "client.h"
@@ -43,19 +43,8 @@ constexpr effect_placement everywhere{
     .down = shading_texture_wrap_clamp
 };
 
-auto drawn(const Image& image, std::string_view effect, const auto& record, id<MTLTexture> picture, const effect_placement& placement, id<MTLBuffer> colors) -> std::vector<std::array<float, 4>> {
-    return image.pass(
-        {.entry = std::string{effect},
-            .buffers =
-                {{.index = 0, .buffer = image.uniform(placement)},
-                    {.index = 1, .buffer = image.uniform(record)},
-                    {.index = 2, .buffer = colors},
-                    {.index = 3, .buffer = image.uniform(MTLResourceID{})}},
-            .textures = {{.index = 1, .texture = picture}}});
-}
-
-auto drawn(const Image& image, std::string_view effect, const auto& record, id<MTLTexture> picture, const effect_placement& placement) -> std::vector<std::array<float, 4>> {
-    return drawn(image, effect, record, picture, placement, image.uniform(std::uint64_t{}));
+auto drawn(const Image& image, std::string effect, const auto& record, id<MTLTexture> picture, const effect_placement& placement, id<MTLBuffer> colors) {
+    return image.pass(std::move(effect), {picture}, {image.uniform(placement), image.uniform(record), colors, image.uniform(MTLResourceID{})});
 }
 
 }
@@ -80,9 +69,10 @@ TEST_CASE("Half of a multiplied light is the same light on every screen", "[gpu]
         auto placement = shown;
         placement.mix = 0.5F;
         placement.blending.mode = shading_blend_mode_multiply;
-        const auto backdrop = drawn(image, "Client_flood", light(under), image.solid({0.0F, 0.0F, 0.0F, 1.0F}, 2, 2), shown);
-        const auto multiplied = drawn(image, "Client_flood", light(over), image.plane(backdrop, 2), placement);
-        const auto read = drawn(image, "Client_reading", Client_reading{.exposure = 1.0F}, image.plane(multiplied, 2), shown);
+        const auto colors = image.uniform(std::uint64_t{});
+        const auto backdrop = drawn(image, "Client_flood", light(under), image.solid({0.0F, 0.0F, 0.0F, 1.0F}, 2, 2), shown, colors);
+        const auto multiplied = drawn(image, "Client_flood", light(over), image.plane(backdrop, 2), placement, colors);
+        const auto read = drawn(image, "Client_reading", Client_reading{.exposure = 1.0F}, image.plane(multiplied, 2), shown, colors);
         std::ranges::for_each(std::views::zip(std::span{read.front()}.first(3), under, over), [&](const auto& channel) {
             const auto [found, below, above] = channel;
             CHECK_THAT(found, Catch::Matchers::WithinAbs(0.5 * double{below} + 0.5 * decoded(encoded(double{below}) * encoded(double{above})), 1e-4));

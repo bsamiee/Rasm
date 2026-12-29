@@ -17,12 +17,10 @@ internal import VectorLayout
     private func drawn(_ colors: ColorScale, on frame: ChartFrame = unit) async throws -> Raster<SIMD4<Float>> {
         let device = try GPU.current.device
         let place = try ChartColumn([Float](repeating: 0.5, count: 4), on: device)
-        let (output, session) = (try device.output(.rgba32, 64, 64), ComputeEffectSession(device: device))
-        _ = try await FrameRing(device: device, depth: .double).submit { graph throws(RenderingError) in
+        return try await device.drawn(.rgba32, 64, 64) { output, graph throws(RenderingError) in
             let cells = MarkLayer(ChartRows(across: place, up: place), shapes: [], cells: ChartCells(colors: colors))
-            try frame.encode([cells], into: output, size: CGSize(width: 64, height: 64), in: .idle, session: session, graph: &graph)
-        }.completion()
-        return try output.raster(.rgba32)
+            try frame.encode([cells], into: output, size: CGSize(width: output.width, height: output.height), in: .idle, session: ComputeEffectSession(device: device), graph: &graph)
+        }
     }
 
     @Test(arguments: [-.infinity...0, 0...(.infinity), -.greatestFiniteMagnitude...(.greatestFiniteMagnitude)] as [ClosedRange<Float>]) func aSpanWithoutMeaningIsRefused(

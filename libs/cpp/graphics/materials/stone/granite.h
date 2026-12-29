@@ -116,8 +116,8 @@ struct Crystal_section {
     const auto mottled = [&]() __attribute__((always_inline)) {
         constexpr float deviation = 0.5F;
         const auto axes = metal::transpose(metal::float3x3(crystal.frame[0] * stretch.x, crystal.frame[1], crystal.frame[2]));
-        const Surface_location within{crystal.local * stretch, axes * at.dx, axes * at.dy};
-        return rough_volume<tone_octaves>(within, patch_wavelength * grain.pitch, grain.hurst, crystal.key).without_unresolved_variance().pulled_back(axes) * deviation;
+        const auto within = placed(crystal.local * stretch, metal::float2x3(axes * at.dx, axes * at.dy));
+        return rough_volume<tone_octaves>(within, metal::float2x2(0.0F), patch_wavelength * grain.pitch, grain.hurst, crystal.key).without_unresolved_variance().pulled_back(axes) * deviation;
     };
     const Dual<3> mottle = grain.pitch > 0.0F && distinct ? mottled() : Dual<3>();
     const auto strings = [&] {
@@ -183,28 +183,26 @@ struct Crystal_section {
     const auto beneath = [&]() __attribute__((always_inline)) {
         const Surface_location& at = place.stock;
         const auto banded = [&]() __attribute__((always_inline)) {
-            const Strata_point restored = layering.restored(at);
+            const Strata_point block = Strata_point::framed(layering.attitude, at);
+            const Strata_point restored = layering.restored(block);
             const Layer deposit = layering.graded_layer(restored, foliation);
-            const auto cloud = [&](const material_cloud patch, const uint stream) {
-                const Surface_location local = restored.location();
-                const float3 span = patch.size * float3(patch.stretch, 1.0F, patch.stretch);
-                return self_affine<shading_octaves_limit_count>(restored.place(), local.tile(), span, patch.hurst, finest_relief, 0.0F, gradient_steepness, gradient_noise(branch(growth.seed, stream)))
-                    .height;
+            const auto bands = [&]() __attribute__((always_inline)) {
+                const Dual<3> strength = zones.active() ? uneven(zones.volume(restored, branch(growth.seed, 1U)), zones.contrast) : Dual<3>(1.0F);
+                return strength * banding * log(max(deposit.grade[0], FLT_EPSILON));
             };
-            const Dual<3> strength = zones.size * zones.contrast > 0.0F ? uneven(cloud(zones, 1U), zones.contrast) : Dual<3>(1.0F);
-            const Dual<3> drift = mottle.size * mottle.contrast > 0.0F ? cloud(mottle, 2U) * mottle.contrast : Dual<3>();
-            return Crystal_setting{deposit.normal, drift + strength * banding * log(max(deposit.grade[0], FLT_EPSILON)), layering.attitude()[0]};
+            const Dual<3> drift = mottle.active() ? mottle.volume(restored, branch(growth.seed, 2U)) * mottle.contrast : Dual<3>();
+            return Crystal_setting{deposit.normal, banding > 0.0F ? drift + bands() : drift, block.depth.slope};
         };
         const Crystal_section bare{.surface = sawn.surface, .hardness = sawn.hardness.value * float2(1.0F, sawn.hardness.value), .phase = sawn.constituent, .key = 0U};
         const Crystal_section rock = grown<3, material_crystal_phases>(
             growth,
             [&](const uint index) { return phases[index].growth; },
             at,
-            banding > 0.0F || mottle.size * mottle.contrast > 0.0F ? banded() : growth.setting(),
+            banding > 0.0F || mottle.active() ? banded() : growth.setting(),
             bare,
-            [&](const Crystal_section before, const Crystallite crystal, const Dual<2> share) __attribute__((always_inline)) {
+            [&](const Crystal_section& before, const Crystallite& crystal, const Dual<2> share) __attribute__((always_inline)) {
                 const Crystal_section next = sample_crystal_section(phases[crystal.phase], crystal, at, sawn);
-                const Crystal_section most = share.value > 0.5F ? next : before;
+                const Crystal_section& most = share.value > 0.5F ? next : before;
                 return share.value < 1.0F
                            ? with<&Crystal_section::surface, &Crystal_section::hardness, &Crystal_section::flakes>(
                                  most, phase_mixed(before.surface, next.surface, share.value), metal::mix(before.hardness, next.hardness, share.value), before.flakes.mixed(next.flakes, share.value))
@@ -213,7 +211,7 @@ struct Crystal_section {
 
         const Constituent_stack& above = place.above;
         const Dual<2> shown = above.exposed;
-        const float veiled = 1.0F - above.shown();
+        const float veiled = above.light.share;
         const auto walls = metal::any(above.stain != 1.0F) ? recolored(rock.surface, rock.surface.base.rgb * above.stain) : rock.surface;
         const auto surface = veiled > 0.0F ? phase_mixed(walls, above.constituent().surface(sawn.surface), veiled) : walls;
         const bool vein = veiled > 0.5F;

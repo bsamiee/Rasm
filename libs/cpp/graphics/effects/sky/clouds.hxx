@@ -516,7 +516,6 @@ static inline auto streaks(const float3 point, const device Cloud_row& row) -> C
 }
 
 static inline auto gridded(const float3 point, const device Cloud_row& row) -> Cloud_surface {
-    constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const auto body = row.deck.formed<effect_cloud_volume>();
     const Cloud_place here = Cloud_place::of(row, point.xz);
     const Cloud_age age = Cloud_age::of(row, 0.0F);
@@ -525,7 +524,7 @@ static inline auto gridded(const float3 point, const device Cloud_row& row) -> C
     const float3 local(across.x, point.y - here.base - 0.5F * here.depth, across.y);
     const float3 share = local / size;
     const shading_texture_volume grid = row.grid;
-    const float held = (body.scale > 0.0F ? body.scale : 1.0F) * grid.sample(bounded, 0.5F + (body.z_up != 0U ? float3(share.x, -share.z, share.y) : share), metal::level(0.0F))[body.lane];
+    const float held = (body.scale > 0.0F ? body.scale : 1.0F) * grid.sample(unit_linear, 0.5F + (body.z_up != 0U ? float3(share.x, -share.z, share.y) : share), metal::level(0.0F))[body.lane];
     const float inside = body.kind == effect_cloud_grid_distance ? held : body.softness * (1.0F - held / body.threshold);
     const float outside = metal::length(metal::max(metal::abs(local) - 0.5F * size, 0.0F));
     const Cloud_traits traits = Cloud_traits::of(with<&Cloud_place::water>(here, here.coverage * here.share * here.water), age, here.base, point);
@@ -910,14 +909,13 @@ struct Cloud_shades {
     const thread metal::array<metal::texture3d<float>, effect_cloud_most_decks>& volumes;
 
     auto stored(const uint deck, const uint body, const float3 level) const -> float4 {
-        constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
         const device Cloud_row& row = rows[deck];
         const metal::texture3d<float> volume = volumes[deck];
         const float2 heights(row.heights);
         const float slices = float(volume.get_height() / bodies);
         const float2 across = Cloud_grid::of(row).share(level.xz - float2(row.travel) - float2(row.shaded));
         const float rise = metal::clamp(slices * (level.y - heights.x) / (heights.y - heights.x), 0.5F, slices - 0.5F);
-        return volume.sample(bounded, float3(across.x, (slices * float(body) + rise) / float(volume.get_height()), across.y), metal::level(0.0F));
+        return volume.sample(unit_linear, float3(across.x, (slices * float(body) + rise) / float(volume.get_height()), across.y), metal::level(0.0F));
     }
 
     auto pitch(const uint deck, const float3 level) const -> float {

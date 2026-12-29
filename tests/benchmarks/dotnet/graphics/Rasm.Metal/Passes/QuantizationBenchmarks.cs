@@ -5,7 +5,6 @@ using Rasm.Graphics.Benchmarks;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Frames;
 
 namespace Rasm.Metal.Benchmarks.Passes;
 
@@ -18,10 +17,10 @@ public class QuantizationBenchmarks : FramePassBenchmarks {
     [Params(false, true)]
     public bool DiffusesError { get; init; }
 
-    private protected override int ExpectedStages => DiffusesError ? 2 : 3;
-
-    private protected override Picture PassAt(int slot)
-        => new Picture.Quantized(new Picture.Frame(), new QuantizationScheme.Uniform(s_uint8, DiffusesError ? Dither.FloydSteinberg : Dither.BlueNoise, 1f));
+    private protected override Pass PassAt(int slot) {
+        (Dither dither, int stages) = DiffusesError ? (Dither.FloydSteinberg, 2) : (Dither.BlueNoise, 3);
+        return new(new Picture.Quantized(new Picture.Frame(), new QuantizationScheme.Uniform(s_uint8, dither, 1f)), stages);
+    }
 
     private protected override FramePixels Source(int seed)
         => Plates.Hdr(Extent, new PixelContent.Colors(AlphaConvention.Associated), seed,
@@ -30,8 +29,7 @@ public class QuantizationBenchmarks : FramePassBenchmarks {
     [Benchmark]
     public Unit Quantize() => SubmitNextFrame();
 
-    private protected override void RequireResult(FrameTextures frame, Vector4[] pixels) {
-        Vector4[] source = ReadPixels(frame.Read);
+    private protected override void RequireResult(Vector4[] source, Vector4[] pixels) {
         float maxCode = s_uint8.MaxCode;
         float lift = DiffusesError ? 0.5f : 1f;
         DigestValidator.Require(nameof(Quantize), pixels.All(static pixel => pixel.W is 1f)

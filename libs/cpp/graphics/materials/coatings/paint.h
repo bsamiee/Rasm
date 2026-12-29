@@ -120,14 +120,14 @@ typedef struct SUBJECT(form) material_coating {
     material_detachment loss;
     uint32_t seed SEED("Draw of the film");
 #ifdef __METAL_VERSION__
-    auto flowing(const float doublings) const -> material_coating;
+    auto flowing(const float fluidity) const -> material_coating;
     auto worked(const Surface_location at, const Pattern_period period, const Application_ground ground) const -> Application_sample;
 
     template <typename Body>
-    auto filmed(const Surface_state& ground, const Application_sample hand, const Layer_section section, const Dual<2> lifted, const Body body, const float fused = 0.0F) const -> Surface_state;
+    auto filmed(const Surface_state& ground, const Application_sample& hand, const Layer_section& section, const Dual<2> lifted, const Body& body, const float fused = 0.0F) const -> Surface_state;
 
     template <typename Body, typename Top>
-    auto applied(const Surface_state& bare, const struct Film_laying laying, const Body body, const Top top, const Layer_loss torn = {}) const -> struct Coating_sample;
+    auto applied(const Surface_state& bare, const struct Film_laying& laying, const Body& body, const Top& top, const Layer_loss& torn = {}) const -> struct Coating_sample;
 #endif
 } material_coating;
 
@@ -222,8 +222,7 @@ struct Coating_sample {
 
 // --- [TOOL]
 
-[[gnu::always_inline]] inline auto material_coating::flowing(const float doublings) const -> material_coating {
-    const float fluidity = metal::exp2(doublings);
+[[gnu::always_inline]] inline auto material_coating::flowing(const float fluidity) const -> material_coating {
     const float eased = metal::sqrt(fluidity);
     const auto melted =
         with<&material_film::leveling, &material_film::drainage, &material_film::roughness>(film, film.leveling * fluidity, film.drainage * eased, metal::saturate(film.roughness / eased));
@@ -361,7 +360,7 @@ inline auto material_pigmentation::dissolved(const float reduction) const -> Pig
 
 template <typename Body>
 [[gnu::always_inline]] inline auto material_coating::filmed(
-    const Surface_state& ground, const Application_sample hand, const Layer_section section, const Dual<2> lifted, const Body body, const float fused) const -> Surface_state {
+    const Surface_state& ground, const Application_sample& hand, const Layer_section& section, const Dual<2> lifted, const Body& body, const float fused) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         constexpr float hidden = 1.0F / 256.0F;
         const Dual<2> area = section.area;
@@ -370,7 +369,7 @@ template <typename Body>
         const float pixels = 2.0F * ground.site.footprint();
         const float hidden_width = ground.coat.variance > 0.0F ? metal::min(math_tau * metal::sqrt(safe_div(ground.coat.variance, steep)), pixels) : pixels;
         const float response = 1.0F - film.leveled() * (1.0F - leveling_response(film.leveling, hidden_width));
-        const auto chalk = [&] { return metal::saturate(pigments.chalking * ground.surroundings.visibility.value * ground.local_visibility * pigments.weather.loading(ground, seed)); };
+        const auto chalk = [&] { return metal::saturate(pigments.chalking * ground.sky_visibility().value * pigments.weather.loading(ground, seed)); };
         const float chalked = pigments.chalking > 0.0F ? chalk() : 0.0F;
 
         const Film_mixture layer = body(depth);
@@ -425,7 +424,7 @@ template <typename Body>
 }
 
 template <typename Body, typename Top>
-[[gnu::always_inline]] inline auto material_coating::applied(const Surface_state& bare, const Film_laying laying, const Body body, const Top top, const Layer_loss torn) const -> Coating_sample {
+[[gnu::always_inline]] inline auto material_coating::applied(const Surface_state& bare, const Film_laying& laying, const Body& body, const Top& top, const Layer_loss& torn) const -> Coating_sample {
     return by_reference([&]() __attribute__((always_inline)) -> Coating_sample {
         constexpr float uneven_hand = 0.15F;
         constexpr float thinnest = 0x1p-4F;

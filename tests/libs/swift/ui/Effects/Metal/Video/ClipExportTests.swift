@@ -95,15 +95,28 @@ private func heard(_ url: URL) throws -> [Float] {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu, .temporaryFolder) struct ClipExportTests {
+    private let folder: URL
+    private let queue: ImagingQueue
+
+    init() throws {
+        folder = try TemporaryFolder.current.url
+        queue = try ImagingQueue(device: GPU.current.device)
+    }
+
+    private func export(
+        _ name: String, as encoding: ClipEncoding, over timeline: ImageTimeline = .still(), sounds: [ClipSound] = [], draw: (ImageFrame) async throws(RenderingError) -> GPUSubmission?
+    ) async throws(RenderingError) -> URL {
+        let url = folder.appending(path: name)
+        try await queue.export(to: url, as: encoding, over: timeline, width: width, height: height, sounds: sounds, draw: draw)
+        return url
+    }
+
     // --- [FRAMES]
 
     @Test(arguments: [(.h264, "mp4"), (.hevc10, "mp4"), (.hevc422, "mov"), (.proRes422HQ, "mov"), (.proRes4444, "mov")] as [(ClipEncoding.Codec, String)]) func aFileHoldsEachFrameOnceAtItsOwnTime(
         codec: ClipEncoding.Codec, type: String
     ) async throws {
-        let queue = try ImagingQueue(device: GPU.current.device)
-        let url = try TemporaryFolder.current.url.appending(path: "clip.\(type)")
-        try await queue.export(to: url, as: ClipEncoding(codec: codec), over: .range(.seconds(2)..<(.seconds(2.3)), framesPerSecond: 29.97), width: width, height: height) {
-            frame async throws(RenderingError) in
+        let url = try await export("clip.\(type)", as: .init(codec: codec), over: .range(.seconds(2)..<(.seconds(2.3)), framesPerSecond: 29.97)) { frame async throws(RenderingError) in
             let bottom = CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: width, height: height / 2))
             let level = CGFloat(frame.index + 1) / 10
             let picture = CIImage(color: CIColor(red: level, green: level, blue: level)).cropped(to: CGRect(x: 0, y: 0, width: width, height: height))
@@ -124,7 +137,7 @@ private func heard(_ url: URL) throws -> [Float] {
             (.sdr, 940, ["ITU_R_709_2", "ITU_R_709_2", "ITU_R_709_2"], nil), (.displayP3, 940, ["P3_D65", "ITU_R_709_2", "ITU_R_709_2"], nil),
             (.hdr10(peak: 1_000, average: 400), 573, ["ITU_R_2020", "SMPTE_ST_2084_PQ", "ITU_R_2020"], [3, 232, 1, 144]),
             (.hlg(peak: 1_000, average: 400), 721, ["ITU_R_2020", "ITU_R_2100_HLG", "ITU_R_2020"], [3, 232, 1, 144])
-        ] as [(ClipEncoding.Range, Int, [String], [UInt8]?)]) func whiteHasTheCodeItsStandardGivesAndTheFileSaysWhich(
+        ] as [(ClipEncoding.Range, Int, [String], [UInt8]?)]) static func whiteHasTheCodeItsStandardGivesAndTheFileSaysWhich(
             range: ClipEncoding.Range, code: Int, tags: [String], levels: [UInt8]?
         ) async throws
     {
@@ -142,23 +155,16 @@ private func heard(_ url: URL) throws -> [Float] {
     }
 
     @Test(arguments: [.hevc10, .proRes422HQ] as [ClipEncoding.Codec]) func aRampKeepsMoreThanTheStepsOfEightBits(codec: ClipEncoding.Codec) async throws {
-        let queue = try ImagingQueue(device: GPU.current.device)
-        let url = try TemporaryFolder.current.url.appending(path: "ramp.mov")
-        let ramp = try queue.device.texture(.rgba16, width, height) { x, _ in SIMD4(Float16(x) / Float16(width - 1), Float16(x) / Float16(width - 1), Float16(x) / Float16(width - 1), 1) }
+        let ramp = try queue.device.texture(.rgba16, width, height) { x, _ in SIMD4(SIMD3(repeating: Float16(x) / Float16(width - 1)), 1) }
         let picture = try queue.picture(rendered: ramp)
-        try await queue.export(to: url, as: ClipEncoding(codec: codec, quality: 1), over: .still(), width: width, height: height) { frame async throws(RenderingError) in try await frame.draw(picture)
-        }
+        let url = try await export("ramp.mov", as: .init(codec: codec, quality: 1)) { frame async throws(RenderingError) in try await frame.draw(picture) }
         let codes = try #require(try await Written(url).codes.first)
         #expect(Set((0..<width).map { x in codes[x, height / 2] }).count > 320)
     }
 
     @Test(arguments: [.hevc, .proRes4444] as [ClipEncoding.Codec]) func whatIsClearInAFrameIsClearInTheFile(codec: ClipEncoding.Codec) async throws {
-        let queue = try ImagingQueue(device: GPU.current.device)
-        let url = try TemporaryFolder.current.url.appending(path: "clear.mov")
         let glass = try gray(0.5, alpha: 0.5)
-        try await queue.export(to: url, as: ClipEncoding(codec: codec, alpha: .premultiplied), over: .still(), width: width, height: height) { frame async throws(RenderingError) in
-            try await frame.draw(glass)
-        }
+        let url = try await export("clear.mov", as: .init(codec: codec, alpha: .premultiplied)) { frame async throws(RenderingError) in try await frame.draw(glass) }
         let shown = try await AVAssetImageGenerator(asset: AVURLAsset(url: url)).image(at: .zero).image
         let alpha = try Raster(shown)[width / 2, height / 2].w
         #expect(abs(Int(alpha) - 128) <= 2)
@@ -167,14 +173,10 @@ private func heard(_ url: URL) throws -> [Float] {
     // --- [SOUND]
 
     @Test func aFileHoldsTheSoundOfTheRangeItShows() async throws {
-        let queue = try ImagingQueue(device: GPU.current.device)
-        let folder = try TemporaryFolder.current.url
         let (source, samples) = try tone(in: folder, seconds: 1)
-        let url = folder.appending(path: "sound.mov")
         let black = try gray(0)
-        try await queue.export(
-            to: url, as: ClipEncoding(sound: .lossless), over: .range(.seconds(0.25)..<(.seconds(0.75)), framesPerSecond: 24), width: width, height: height, sounds: [ClipSound(source)]
-        ) { frame async throws(RenderingError) in try await frame.draw(black) }
+        let timeline = ImageTimeline.range(.seconds(0.25)..<(.seconds(0.75)), framesPerSecond: 24)
+        let url = try await export("sound.mov", as: .init(sound: .lossless), over: timeline, sounds: [ClipSound(source)]) { frame async throws(RenderingError) in try await frame.draw(black) }
         let written = try heard(url)
         expectNoDifference(written.count, samples.count / 2)
         let farthest = zip(written, samples[(samples.count / 4)...]).lazy.map { written, given in abs(written - given) }.max()
@@ -189,13 +191,9 @@ private func heard(_ url: URL) throws -> [Float] {
             (.frames(at: [.zero, .seconds(0.1), .seconds(0.15), .seconds(0.4)], until: .seconds(0.5)), [0, 100, 150, 400, 500].map { place in CMTime(value: place, timescale: 1_000) })
         ] as [(ImageTimeline, [CMTime])]) func anEffectReadsTheExactFrameOfAClipAtEachTime(timeline: ImageTimeline, marks: [CMTime]) async throws
     {
-        let queue = try ImagingQueue(device: GPU.current.device)
-        let folder = try TemporaryFolder.current.url
-        let (first, second) = (folder.appending(path: "first.mov"), folder.appending(path: "second.mov"))
+        let encoding = ClipEncoding(codec: .proRes4444)
         let levels = try (0..<timeline.count).map { index in try gray(Double(index + 1) / 16) }
-        try await queue.export(to: first, as: ClipEncoding(codec: .proRes4444), over: timeline, width: width, height: height) { frame async throws(RenderingError) in
-            try await frame.draw(levels[frame.index])
-        }
+        let first = try await export("first.mov", as: encoding, over: timeline) { frame async throws(RenderingError) in try await frame.draw(levels[frame.index]) }
         let clip = try await ClipDecoder(first, using: queue)
         expectNoDifference([clip.width, clip.height, clip.timeline.count], [width, height, timeline.count])
         let before = try await ClipEdit(clip).picture(at: .seconds(-1.0 / 48))
@@ -204,9 +202,7 @@ private func heard(_ url: URL) throws -> [Float] {
         let source = ClipSource(clip)
         let session = ComputeEffectSession(ring: queue.ring)
         let shown = FieldPreview(Following(source.reading(.picture)))
-        try await queue.export(to: second, as: ClipEncoding(codec: .proRes4444), over: clip.timeline, width: width, height: height) { frame async throws(RenderingError) in
-            try await session.draw(shown, into: frame)
-        }
+        let second = try await export("second.mov", as: encoding, over: clip.timeline) { frame async throws(RenderingError) in try await session.draw(shown, into: frame) }
         let written = try await Written(second)
         expectNoDifference(written.times + [written.duration], marks)
         let read = written.codes.map { codes in codes[width / 2, height / 2] }
@@ -222,11 +218,9 @@ private func heard(_ url: URL) throws -> [Float] {
             (ClipEncoding(codec: .proRes422, bitsPerSecond: 1_000_000), "codec", "clip.mov"), (ClipEncoding(), "type", "clip.png")
         ] as [(ClipEncoding, String, String)]) func whatAFileCannotHoldIsRefusedByNameBeforeAFrameIsDrawn(encoding: ClipEncoding, control: String, name: String) async throws
     {
-        let queue = try ImagingQueue(device: GPU.current.device)
-        let folder = try TemporaryFolder.current.url
         let drawn = Mutex(0)
         let error = await #expect(throws: RenderingError.self) {
-            try await queue.export(to: folder.appending(path: name), as: encoding, over: .still(), width: width, height: height) { _ in
+            try await export(name, as: encoding) { _ in
                 drawn.withLock { count in count += 1 }
                 return nil
             }

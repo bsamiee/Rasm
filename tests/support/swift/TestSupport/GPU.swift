@@ -1,8 +1,8 @@
+internal import Concurrency
 internal import Darwin
 internal import Foundation
 internal import MemberwiseInit
 public import Metal
-internal import Synchronization
 public import Testing
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -27,7 +27,6 @@ public struct GPU: CaseResource {
 
     private static let shared = Result {
         let device = try #require(MTLCreateSystemDefaultDevice(), "This host has no Metal device")
-        device.shouldMaximizeConcurrentCompilation = true
         return Self(device: device, queue: try #require(device.makeMTL4CommandQueue(), "\(device.name) has no Metal 4 queue"))
     }
 
@@ -54,10 +53,10 @@ public struct GPU: CaseResource {
         try await provide(.metal4, to: body)
     }
 
-    package func recoverAfterChildExit() async throws { try await Self.turn.recoverBorrower { try await submit(resident: []) { _ in } } }
+    package func recoverAfterChildExit() async throws { try await Self.turn.recoverBorrower { try await submit() } }
 
     private func expectAnswer(after holder: String) async throws {
-        try await Self.commands.run("The recovery command after \(holder)") { try await send(resident: []) { _ in } }
+        try await submit("The recovery command after \(holder)")
         Issue.record("\(holder) held the GPU and ended unfinished, and the GPU answers again", severity: .warning)
     }
 }
@@ -65,32 +64,32 @@ public struct GPU: CaseResource {
 // --- [SUBMISSION]
 
 extension GPU {
-    public func submit(resident allocations: [any MTLAllocation], sourceLocation: SourceLocation = #Testing::sourceLocation, _ encode: (any MTL4CommandBuffer) throws -> Void) async throws {
-        try await Self.commands.run("A GPU command", sourceLocation: sourceLocation) { try await send(resident: allocations, encode) }
-    }
-
-    private func send(resident allocations: [any MTLAllocation], _ encode: (any MTL4CommandBuffer) throws -> Void) async throws {
-        try Task.checkCancellation()
-        let allocator = try #require(device.makeCommandAllocator())
-        let commands = try #require(device.makeCommandBuffer())
-        let residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
-        residency.addAllocations(allocations)
-        residency.commit()
-        defer { withExtendedLifetime((allocator, commands, residency, allocations)) {} }
-        commands.beginCommandBuffer(allocator: allocator)
-        commands.useResidencySet(residency)
-        do {
-            defer { commands.endCommandBuffer() }
-            try encode(commands)
-        }
-        let options = MTL4CommitOptions()
-        try Task.checkCancellation()
-        try await withCheckedThrowingContinuation { (completed: CheckedContinuation<Void, any Error>) in
-            let pending = Mutex<CheckedContinuation<Void, any Error>?>(completed)
-            options.addFeedbackHandler { feedback in pending.withLock { $0.take() }?.resume(with: feedback.error.map(Result.failure) ?? .success(())) }
+    public func submit(
+        _ work: String = "A GPU command", resident allocations: [any MTLAllocation] = [], sourceLocation: SourceLocation = #Testing::sourceLocation,
+        _ encode: (any MTL4CommandBuffer) throws -> Void = { _ in }
+    ) async throws {
+        try await Self.commands.run(work, sourceLocation: sourceLocation) {
+            try Task.checkCancellation()
+            let allocator = try #require(device.makeCommandAllocator())
+            let commands = try #require(device.makeCommandBuffer())
+            let residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
+            residency.addAllocations(allocations)
+            residency.commit()
+            defer { withExtendedLifetime((allocator, commands, residency, allocations)) {} }
+            commands.beginCommandBuffer(allocator: allocator)
+            commands.useResidencySet(residency)
+            do {
+                defer { commands.endCommandBuffer() }
+                try encode(commands)
+            }
+            let options = MTL4CommitOptions()
+            let completed = Deferred<Void, any Error>()
+            options.addFeedbackHandler { feedback in completed.resolve(with: feedback.error.map(Result.failure) ?? .success(())) }
+            try Task.checkCancellation()
             queue.commit([commands], options: options)
+            try await completed.wait().get()
+            try Task.checkCancellation()
         }
-        try Task.checkCancellation()
     }
 
     public func dispatch(

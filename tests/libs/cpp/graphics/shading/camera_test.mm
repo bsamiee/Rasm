@@ -6,24 +6,17 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstddef>
 #include <ranges>
 #include <span>
 #include <vector>
 
 #include "dispatch.hxx"
 #include "graphics/shading/camera.h"
-#include "probes.h"
 #include "testing/tolerance.hxx"
 
 namespace {
 
 using Catch::Matchers::WithinAbs;
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr auto distortion_cases = magic_enum::enum_values<shading_distortion_case>();
-constexpr auto projection_cases = magic_enum::enum_values<shading_projection_case>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -94,13 +87,13 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Brown-Conrady distortion matches th
         shading_camera_distortion{.k1 = 0.05F, .k2 = 0.02F, .p1 = 0.015F, .p2 = -0.025F, .k3 = -0.002F, .k4 = 0, .fold = 2}
     };
     constexpr std::array points{std::array<float, 2>{0, 0}, std::array<float, 2>{0.4F, -0.3F}, std::array<float, 2>{-0.6F, 0.25F}, std::array<float, 2>{0.2F, 0.7F}};
-    const auto cases = graphics::shading::crossed([](const shading_camera_distortion& lens, std::array<float, 2>) static { return lens; }, lenses, points);
-    const auto places = graphics::shading::crossed([](const shading_camera_distortion&, std::array<float, 2> point) static { return point; }, lenses, points);
-    const auto actual = probe<std::array<float, 4>, distortion_cases>("distortion_probe", cases.size(), cases, places);
-    std::ranges::for_each(actual.zip(cases, places), [](const auto& observation) static {
-        const auto& [lens, point, warped, restored, round_trip, inverse_round_trip] = observation;
+    const auto [cases, places] = graphics::shading::pairs(lenses, points);
+    const auto actual = probe<std::array<std::array<float, 4>, 4>>("distortion_probe", cases, places);
+    std::ranges::for_each(std::views::zip(cases, places, actual), [](const auto& observation) static {
+        const auto& [lens, point, mapped] = observation;
+        const auto& [warped, restored, round_trip, inverse_round_trip] = mapped;
         CAPTURE(lens.k1, lens.k2, lens.p1, lens.p2, lens.k3, point);
-        REQUIRE(std::ranges::all_of(std::array{warped[2], restored[2], round_trip[2], inverse_round_trip[2]}, [](double present) static { return WithinAbs(1, 0).match(present); }));
+        REQUIRE(std::ranges::all_of(mapped, [](const auto& result) static { return WithinAbs(1, 0).match(double{result[2]}); }));
         CHECK_THAT(std::span{warped}.first(point.size()), Catch::Matchers::RangeEquals(brown_conrady(lens, point), test::Tolerance{2e-6}));
         CHECK_THAT(std::span{round_trip}.first(point.size()), Catch::Matchers::RangeEquals(point, test::Tolerance{2e-6}));
         CHECK_THAT(std::span{inverse_round_trip}.first(point.size()), Catch::Matchers::RangeEquals(point, test::Tolerance{2e-6}));
@@ -113,25 +106,25 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Distortion refuses points beyond a 
         shading_camera_distortion{.k1 = 0, .k2 = 0, .p1 = 0, .p2 = -1.0F / 6.0F, .k3 = 0, .k4 = 0, .fold = 0}
     };
     const std::array points{std::array<float, 2>{0.9F, 0}, std::array<float, 2>{1, 0}};
-    const auto result = probe<std::array<float, 4>, distortion_cases>("distortion_probe", lenses.size(), lenses, points);
-    const auto distorted = result.values<shading_distortion_case_distorted>();
-    const auto undistorted = result.values<shading_distortion_case_undistorted>();
-    CHECK_THAT(distorted[0][2], WithinAbs(0, 0));
-    CHECK_THAT(undistorted[0][2], WithinAbs(0, 0));
-    CHECK_THAT(distorted[1][2], WithinAbs(1, 0));
-    CHECK_THAT(distorted[1][0], WithinAbs(0.5, 1e-6));
-    CHECK_THAT(undistorted[1][2], WithinAbs(0, 0));
+    const auto result = probe<std::array<std::array<float, 4>, 4>>("distortion_probe", lenses, points);
+    const auto& [folded, inverse_folded, _, _] = result[0];
+    const auto& [singular, inverse_singular, _, _] = result[1];
+    CHECK_THAT(folded[2], WithinAbs(0, 0));
+    CHECK_THAT(inverse_folded[2], WithinAbs(0, 0));
+    CHECK_THAT(singular[2], WithinAbs(1, 0));
+    CHECK_THAT(singular[0], WithinAbs(0.5, 1e-6));
+    CHECK_THAT(inverse_singular[2], WithinAbs(0, 0));
 }
 
 TEST_CASE_METHOD(graphics::shading::Probes, "Every camera projection matches independent double-precision ray directions and recovers pixels and depths", "[gpu][shading][projection]") {
     auto lenses = magic_enum::enum_values<shading_camera_projection>() | std::views::transform([](shading_camera_projection kind) static { return lens_of(kind); }) | std::ranges::to<std::vector>();
     lenses.append_range(std::array{lens_of(shading_camera_projection_fisheye, 0.5F), lens_of(shading_camera_projection_fisheye, -0.5F), lens_of(shading_camera_projection_panini, 0.0F, 0.4F)});
     constexpr std::array pixels{std::array<float, 2>{400, 300}, std::array<float, 2>{512.5F, 225.5F}, std::array<float, 2>{270.5F, 390.5F}};
-    const auto cases = graphics::shading::crossed([](const shading_camera_lens& lens, std::array<float, 2>) static { return lens; }, lenses, pixels);
-    const auto points = graphics::shading::crossed([](const shading_camera_lens&, std::array<float, 2> pixel) static { return pixel; }, lenses, pixels);
-    const auto actual = probe<std::array<float, 4>, projection_cases>("projection_probe", cases.size(), cases, points);
-    std::ranges::for_each(actual.zip(cases, points), [](const auto& observation) static {
-        const auto& [lens, pixel, heading, projected] = observation;
+    const auto [cases, points] = graphics::shading::pairs(lenses, pixels);
+    const auto actual = probe<std::array<std::array<float, 4>, 2>>("projection_probe", cases, points);
+    std::ranges::for_each(std::views::zip(cases, points, actual), [](const auto& observation) static {
+        const auto& [lens, pixel, result] = observation;
+        const auto& [heading, projected] = result;
         const auto want_dir = expected_direction(lens, pixel);
         CAPTURE(lens.kind, lens.factor, lens.panini.y, pixel);
         REQUIRE_THAT(heading[3], WithinAbs(1, 0));
@@ -145,14 +138,15 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Every camera projection matches ind
 TEST_CASE_METHOD(graphics::shading::Probes, "Projections refuse points behind the camera and pixels past the sweep of the lens", "[gpu][shading][projection]") {
     constexpr std::array lens{lens_of(shading_camera_projection_rectilinear)};
     constexpr std::array views{std::array<float, 4>{1, 2, -3, 0}, std::array<float, 4>{1, 2, 3, 0}, std::array<float, 4>{0, 0, 0, 0}};
-    const auto result = probe<std::array<float, 4>>("projected_probe", views.size(), lens, views);
+    const auto result = probe<std::array<float, 4>>("projected_probe", views, lens);
     CHECK_THAT(result[0], Catch::Matchers::RangeEquals(std::array<float, 4>{400 + (500 * ((1 / 3.0F) - 0.125F)), 300 - (500 * ((2 / 3.0F) + 0.0625F)), 3, 1}, test::Tolerance{2e-4}));
     CHECK_THAT((std::array{result[1][3], result[2][3]}), Catch::Matchers::RangeEquals(std::array{0.0F, 0.0F}));
     constexpr std::array lenses{lens_of(shading_camera_projection_fisheye), lens_of(shading_camera_projection_fisheye, -0.5F)};
     constexpr std::array points{std::array<float, 2>{900, 300}, std::array<float, 2>{1000, 300}};
-    const auto rays = probe<std::array<float, 4>, projection_cases>("projection_probe", points.size(), lenses, points);
-    std::ranges::for_each(rays.zip(lenses), [](const auto& observation) static {
-        const auto& [past, traced, placed] = observation;
+    const auto rays = probe<std::array<std::array<float, 4>, 2>>("projection_probe", lenses, points);
+    std::ranges::for_each(std::views::zip(lenses, rays), [](const auto& observation) static {
+        const auto& [past, ray] = observation;
+        const auto& [traced, placed] = ray;
         CAPTURE(past.factor);
         CHECK_THAT((std::array{traced[3], placed[3]}), Catch::Matchers::RangeEquals(std::array{0.0F, 0.0F}));
     });
@@ -161,11 +155,8 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Projections refuse points behind th
 TEST_CASE_METHOD(graphics::shading::Probes, "A third of a turn about the body diagonal cycles all three coordinates", "[gpu][shading][projection]") {
     constexpr std::array<std::array<float, 4>, 1> turn{{{0.5F, 0.5F, 0.5F, 0.5F}}};
     constexpr std::array axis{-3.5F, 0.0F, 0.25F, 7.0F};
-    constexpr auto plane = axis.size() * axis.size();
-    const auto points = std::views::indices(axis.size() * plane)
-                        | std::views::transform([&axis](std::size_t index) { return std::array{axis[index / plane], axis[index / axis.size() % axis.size()], axis[index % axis.size()], 0.0F}; })
-                        | std::ranges::to<std::vector>();
-    const auto output = probe<std::array<float, 4>>("rotate_probe", points.size(), turn, points);
+    const auto points = graphics::shading::crossed([](float x, float y, float z) static { return std::array{x, y, z, 0.0F}; }, axis, axis, axis);
+    const auto output = probe<std::array<float, 4>>("rotate_probe", points, turn);
     std::ranges::for_each(std::views::zip(points, output), [](const auto& entry) static {
         const auto [point, actual] = entry;
         const auto [x, y, z, _] = point;

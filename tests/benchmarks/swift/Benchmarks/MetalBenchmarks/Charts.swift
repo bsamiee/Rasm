@@ -20,10 +20,10 @@ private let linear = EffectContext(destination: .extendedLinearSRGB)
 private let unit = ChartFrame(across: ChartAxis(from: 0, to: 1), up: ChartAxis(from: 0, to: 1))
 let heat: [SIMD4<Float>] = [SIMD4(0.08, 0.14, 0.36, 1), SIMD4(0.18, 0.62, 0.72, 1), SIMD4(0.95, 0.84, 0.32, 1), SIMD4(0.94, 0.26, 0.18, 1)]
 
-private func scattered(_ count: Int, on device: any MTLDevice) throws(RenderingError) -> (across: ChartColumn, up: ChartColumn) {
+private func scattered(_ count: Int, on device: any MTLDevice) throws(RenderingError) -> ChartRows {
     var random = SeededGenerator(seed: UInt64(count))
-    let places = (0..<(2 * count)).map { _ in Float.random(in: 0..<1, using: &random) }
-    return (try ChartColumn(Array(places.prefix(count)), on: device), try ChartColumn(Array(places.suffix(count)), on: device))
+    func column() throws(RenderingError) -> ChartColumn { try ChartColumn((0..<count).map { _ in Float.random(in: 0..<1, using: &random) }, on: device) }
+    return try ChartRows(across: column(), up: column())
 }
 
 private func treemap(_ leaves: Int, on device: any MTLDevice) throws(RenderingError) -> BarLayer {
@@ -55,16 +55,17 @@ extension Workload {
         let (samples, lineCount, batch) = (131_072, 40, 512)
         let running = ChartFrame(across: ChartAxis(from: 0, to: Double(samples)), up: ChartAxis(from: -1, to: 1))
         chart("\(lineCount)-lines-of-\(samples)", in: running) { stage in
+            let wave = (0..<samples).map { index -> Float in
+                let place = Float(index)
+                return 0.6 * sin(0.01 * place) + 0.2 * cos(0.037 * place)
+            }
             let lines = try (0..<lineCount).map { line throws(RenderingError) in
-                let level = Float(line) / Float(lineCount)
-                let values = (0..<samples).map { index -> Float in
-                    let place = Float(index)
-                    return 0.6 * sin(0.01 * place) + 0.2 * cos(0.037 * place) + 0.2 * level
-                }
+                let offset: Float = 0.2 * (Float(line) / Float(lineCount))
+                let values = wave.map { $0 + offset }
                 return SeriesLayer.Line(try ChartColumn(values, on: stage.device), width: 2.5, color: .light(SIMD4(0.2, 0.78, 1, 1)))
             }
             return SeriesLayer(lines, bands: [SeriesLayer.Band(upper: 0, colors: ColorScale(-1...1, colors: heat))])
-        }.with { series in series.costs = [.timed, .instructions] }
+        }.shows(moving: [.timed, .instructions])
         chart("bars-of-\(samples)", in: running) { stage in
             let values = (0..<samples).map { index -> Float in
                 let place = Float(index)
@@ -88,26 +89,23 @@ extension Workload {
                 let shown = ChartFrame(across: ChartAxis(from: start, to: start + Double(samples)), up: ChartAxis(from: -1.1, to: 1.1))
                 try shown.encode([SeriesLayer([live] + still)], into: stage.output, size: stage.canvas, in: linear, session: session, graph: &graph)
             }
-        }.with { chalk in chalk.costs = [.timed, .instructions] }.shows(light: 0.002...2.5, detail: 1e-4...3, changed: 0.8...1)
+        }.shows(moving: [.timed, .instructions], light: 0.002...2.5, detail: 1e-4...3, changed: 0.8...1)
 
         // --- [MARKS]
 
-        chart("\(samples)-points") { stage in
-            let places = try scattered(samples, on: stage.device)
-            return MarkLayer(ChartRows(across: places.across, up: places.up), shapes: [], cells: ChartCells(colors: ColorScale(0...16, colors: heat)))
-        }
+        chart("\(samples)-points") { stage in try MarkLayer(scattered(samples, on: stage.device), shapes: [], cells: ChartCells(colors: ColorScale(0...16, colors: heat))) }
         let marks = 16_384
         chart("\(marks)-marks") { stage in
-            let places = try scattered(marks, on: stage.device)
+            var rows = try scattered(marks, on: stage.device)
             let kinds = try ChartColumn((0..<marks).map { index in UInt8(index % heat.count) }, on: stage.device)
-            let rows = ChartRows(across: places.across, up: places.up, radius: .number(4), color: .colors(kinds, of: heat.map(EffectColor.light)))
+            (rows.radius, rows.color) = (.number(4), .colors(kinds, of: heat.map(EffectColor.light)))
             return MarkLayer(rows, cells: ChartCells(size: 16), crowding: chart_crowding(handover: .zero, thinning: 0.5))
-        }.with { marks in marks.costs = [.timed, .instructions] }
+        }.shows(moving: [.timed, .instructions])
         let spans: KeyValuePairs<String, Double> = ["cells": 1, "marks": 0.002]
         spans.map { name, span in
             chart("10-million-as-\(name)", in: ChartFrame(across: ChartAxis(from: 0.3, to: 0.3 + span), up: ChartAxis(from: 0.3, to: 0.3 + span))) { stage in
-                let places = try scattered(10_000_000, on: stage.device)
-                let rows = ChartRows(across: places.across, up: places.up, radius: .number(2), color: .color(.light(SIMD4(0.2, 0.78, 1, 1))))
+                var rows = try scattered(10_000_000, on: stage.device)
+                (rows.radius, rows.color) = (.number(2), .color(.light(SIMD4(0.2, 0.78, 1, 1))))
                 return MarkLayer(rows, cells: ChartCells(colors: ColorScale(0...4_000, colors: heat)), crowding: chart_crowding(handover: SIMD2(8, 64), thinning: 0))
             }
         }
@@ -118,7 +116,7 @@ extension Workload {
                 ticks: .init(count: 24, length: 0.05, color: .white), glow: .init(radius: 24, strength: 0.5), margin: 0.05)
             let session = ComputeEffectSession(device: stage.device)
             return { _, graph throws(RenderingError) in try gauge.frame.encode(gauge.layers, into: stage.output, size: stage.canvas, in: linear, session: session, graph: &graph) }
-        }.with { gauge in gauge.costs = [.timed, .instructions] }.shows(light: 0.005...1, detail: 1e-3...1, changed: 0.9...1)
+        }.shows(moving: [.timed, .instructions], light: 0.005...1, detail: 1e-3...1, changed: 0.9...1)
 
         // --- [PICTURES]
 

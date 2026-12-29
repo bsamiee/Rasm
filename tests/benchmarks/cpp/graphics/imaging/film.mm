@@ -3,10 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <format>
 #include <functional>
-#include <memory>
 #include <span>
-#include <vector>
+#include <string_view>
 
 #include "data/parameters/vectors.h"
 #include "graphics/imaging/film/damage.h"
@@ -25,30 +25,27 @@ constexpr std::array<std::int64_t, 3> moments{4, 11, 20};
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-auto photographed(const benchmark::State&, float wear, const std::vector<imaging_film_marks>& marks) -> Work {
-    struct Shot {
-        std::vector<imaging_film_marks> marks;
-        std::array<imaging_film_marks, 2> dirt{imaging_film_marks_gate_hair, imaging_film_marks_gate_dust};
-        imaging_film_damage damage{imaging_film_damage_print};
-        imaging_film_photograph photograph;
-    };
-
-    const auto shot = std::make_shared<Shot>(Shot{.marks = marks});
-    const bool old = wear > 0.0F;
-    constexpr packed_float3 grain{.x = 1.0F, .y = 1.0F, .z = 1.0F};
-    shot->damage.marking.amount = wear;
-    shot->photograph = {
-        .process = imaging_film_process_daylight,
-        .gauge = imaging_film_gauge_super35,
-        .camera = {.grain = grain},
-        .print = {.grain = grain, .damage = old ? &shot->damage : nullptr, .wear = {.marks = shot->marks.data(), .mark_count = shot->marks.size()}},
-        .showing = old ? imaging_film_passage{.gate = &imaging_film_gate_projector, .wear = {.marks = shot->dirt.data(), .mark_count = shot->dirt.size()}} : imaging_film_passage{},
-        .leaks = &imaging_light_leak_camera_back,
-        .leak_count = old ? 1U : 0U
-    };
+auto photographed(const benchmark::State&, float wear, std::span<const imaging_film_marks> marks, std::span<const imaging_film_marks> dirt) -> Work {
+    auto damage = imaging_film_damage_print;
+    damage.marking.amount = wear;
     return {
-        .plan = {imaging_film_plan, std::shared_ptr<const imaging_film_photograph>{shot, &shot->photograph}},
-        .given = {{.role = imaging_film_role_scene, .content = evenly(Texel::of(0.18F, 0.18F, 0.18F))}},
+        .plan =
+            {imaging_film_plan,
+                damage,
+                [marks, dirt](const imaging_film_damage& held) {
+                    constexpr packed_float3 grain{.x = 1.0F, .y = 1.0F, .z = 1.0F};
+                    const bool worn = held.marking.amount > 0.0F;
+                    return imaging_film_photograph{
+                        .process = imaging_film_process_daylight,
+                        .gauge = imaging_film_gauge_super35,
+                        .camera = {.grain = grain},
+                        .print = {.grain = grain, .damage = worn ? &held : nullptr, .wear = {.marks = marks.data(), .mark_count = marks.size()}},
+                        .showing = worn ? imaging_film_passage{.gate = &imaging_film_gate_projector, .wear = {.marks = dirt.data(), .mark_count = dirt.size()}} : imaging_film_passage{},
+                        .leaks = &imaging_light_leak_camera_back,
+                        .leak_count = worn
+                    };
+                }},
+        .given = {{.role = imaging_film_role_scene, .content = evenly(0.18F)}},
         .wanted = imaging_film_role_picture,
         .expected = [](std::span<const Texel> texels) static {
             const auto light = mean_of(texels);
@@ -73,13 +70,14 @@ auto burnt(const benchmark::State& state) -> Work {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto register_film() -> void {
-    const auto frame = std::span{frames}.first(1U);
-    const std::vector scattered{imaging_film_marks_dust, imaging_film_marks_lint, imaging_film_marks_scratches, imaging_film_marks_abrasion};
-    const auto add = [frame](const char* name, float wear, const std::vector<imaging_film_marks>& marks) { register_plan(name, std::bind_back(photographed, wear, marks), frame); };
-    add("imaging/film/clean", 0.0F, {});
-    add("imaging/film/worn", 1.0F, scattered);
-    add("imaging/film/crowded", 10.0F, scattered);
-    add("imaging/film/moldy", 4.0F, {imaging_film_marks_mold});
+    const std::array scattered{imaging_film_marks_dust, imaging_film_marks_lint, imaging_film_marks_scratches, imaging_film_marks_abrasion};
+    const auto add = [](std::string_view name, float wear, const auto& marks) static {
+        register_plan(std::format("imaging/film/{}", name), std::bind_back(photographed, wear, marks, std::array{imaging_film_marks_gate_hair, imaging_film_marks_gate_dust}), frame);
+    };
+    add("clean", 0.0F, std::array<imaging_film_marks, 0>{});
+    add("worn", 1.0F, scattered);
+    add("crowded", 10.0F, scattered);
+    add("moldy", 4.0F, std::array{imaging_film_marks_mold});
     register_plan("imaging/film/burn", burnt, frame, Parameter{.name = "seconds", .values = moments});
 }
 

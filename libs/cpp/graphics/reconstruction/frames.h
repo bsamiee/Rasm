@@ -123,12 +123,12 @@ MEANING("Builds what a frame like this needs and waits for its shaders, on any t
 reconstruction_scaler_prepare(
     reconstruction_scaler* scaler, const reconstruction_frame* frame MEANING("Only sizes, formats and the parts present are read"), reconstruction_commands commands, void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Checks the whole frame before it records any of it. A refusal leaves commands and history as they were, and names the field at fault as the failure reason and under "
-                         "SCHEDULING_ERROR_CONTROL_KEY") scheduling_status
+[[gnu::nothrow]] MEANING("Checks the whole frame before it records any of it. A refused field leaves commands and history as they were and is named under SCHEDULING_ERROR_CONTROL_KEY. "
+                         "Discard the command buffer after a failure during encoding") scheduling_status
 reconstruction_scaler_encode(reconstruction_scaler* scaler,
     const reconstruction_frame* frame,
     METAL_OBJECT(NSObject) commands MEANING("MTLCommandBuffer or MTL4CommandBuffer open for encoding. The call neither commits nor waits"),
-    void* _Nullable* _Nullable resources MEANING("Receives one retained object to release once the commands have ended. Null is for a Metal 3 command buffer, which then keeps it itself"),
+    void* _Nullable* _Nullable resources MEANING("On success receives one retained object to release after the commands have ended. Metal 3 also keeps it, so the pointer may be null"),
     void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] void reconstruction_scaler_destroy(reconstruction_scaler* _Nullable scaler);

@@ -47,6 +47,14 @@ internal import ShadingLayout
         }
     }
 
+    @unsafe package func list<Element: BitwiseCopyable>(_ value: Element?) -> UnsafeMutablePointer<Element>? {
+        unsafe value.map { value in
+            let first = unsafe room(MemoryLayout<Element>.stride).bindMemory(to: Element.self, capacity: 1)
+            unsafe first.initialize(to: value)
+            return unsafe first
+        }
+    }
+
     deinit {
         releases.reversed().forEach { release in release() }
         unsafe held.forEach { block in unsafe block.deallocate() }

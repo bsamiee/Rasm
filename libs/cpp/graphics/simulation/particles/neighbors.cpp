@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <limits>
@@ -59,9 +58,6 @@ auto planned(const simulation_neighbors& neighbors, const scheduling_request& re
 
 }
 
-extern "C" auto simulation_neighbors_plan(const simulation_neighbors* neighbors, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
-    -> std::size_t {
-    return scheduling::stated([&] { return planned(*neighbors, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(simulation_neighbors, simulation_neighbors, neighbors)
 
 }

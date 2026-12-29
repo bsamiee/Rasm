@@ -34,7 +34,6 @@ package final class TextureExchange: Sendable {
 
 struct FrameSlot: ~Copyable, Sendable {
     let allocator: any MTL4CommandAllocator
-    let commandBuffer: any MTL4CommandBuffer
     var scratch: ScratchArena
     var argumentTables: ArgumentTablePool
     var transients: TransientPool
@@ -42,20 +41,13 @@ struct FrameSlot: ~Copyable, Sendable {
     init(device: any MTLDevice, index: Int, label: String, scratch configuration: ScratchArena.Configuration) throws(RenderingError) {
         let descriptor = MTL4CommandAllocatorDescriptor()
         descriptor.label = "\(label).Allocator.\(index)"
-        let allocator = try RenderingError.bridging(as: { error in .creationFailed(.commandAllocator(index), error) }, { try device.makeCommandAllocator(descriptor: descriptor) })
-        let commandBuffer =
-            switch device.makeCommandBuffer() {
-            case let buffer?: buffer
-            case nil: throw RenderingError.unavailable(.commandBuffer(index))
-            }
-        self.allocator = allocator
-        self.commandBuffer = commandBuffer
+        allocator = try RenderingError.bridging(as: { error in .creationFailed(.commandAllocator(index), error) }, { try device.makeCommandAllocator(descriptor: descriptor) })
         scratch = ScratchArena(device: device, configuration: configuration)
         argumentTables = ArgumentTablePool(device: device, idleFrames: configuration.idleFrameRetention)
         transients = TransientPool(device: device, idleFrames: configuration.idleFrameRetention)
     }
 
-    mutating func begin(label: String?, options: MTL4CommandBufferOptions) {
+    mutating func begin(_ commandBuffer: any MTL4CommandBuffer, label: String?, options: MTL4CommandBufferOptions) {
         allocator.reset()
         scratch.reset()
         argumentTables.reset()
@@ -78,6 +70,7 @@ struct FrameSlot: ~Copyable, Sendable {
 
 public struct PassGraph: ~Copyable, ~Sendable {
     public let commandQueue: any MTL4CommandQueue
+    public let commandBuffer: any MTL4CommandBuffer
     let history: FrameHistory
     private let fence: any MTLFence
     private let passLimit: Int
@@ -93,16 +86,15 @@ public struct PassGraph: ~Copyable, ~Sendable {
     private var exchanges: [ObjectIdentifier: Int] = [:]
     private var passCount = 0
 
-    init(commandQueue: any MTL4CommandQueue, slot: consuming FrameSlot, tracker: BarrierTracker, history: FrameHistory, fence: any MTLFence, passLimit: Int) {
+    init(commandQueue: any MTL4CommandQueue, commandBuffer: any MTL4CommandBuffer, slot: consuming FrameSlot, tracker: BarrierTracker, history: FrameHistory, fence: any MTLFence, passLimit: Int) {
         self.commandQueue = commandQueue
+        self.commandBuffer = commandBuffer
         self.slot = slot
         self.tracker = tracker
         self.history = history
         self.fence = fence
         self.passLimit = passLimit
     }
-
-    public var commandBuffer: any MTL4CommandBuffer { slot.commandBuffer }
 
     public var scratch: ScratchArena {
         borrow { slot.scratch }
@@ -170,11 +162,12 @@ public struct PassGraph: ~Copyable, ~Sendable {
         _ body: (inout RenderPassScope) throws(RenderingError) -> Value
     ) throws(RenderingError) -> Value {
         let outputs = try RenderAttachments(descriptor, device: commandQueue.device, stages: attachmentStages).usages
-        return try renderPass(descriptor: descriptor, label: label, outputs: outputs, usages: usages, body)
+        return try renderPass(descriptor: descriptor, label: label, outputs: outputs, usages: usages) { scope, _ throws(RenderingError) in try body(&scope) }
     }
 
     mutating func renderPass<Value>(
-        descriptor: MTL4RenderPassDescriptor, label: String?, outputs: [PassResourceUsage], usages: [PassResourceUsage] = [], _ body: (inout RenderPassScope) throws(RenderingError) -> Value
+        descriptor: MTL4RenderPassDescriptor, label: String?, outputs: [PassResourceUsage], usages: [PassResourceUsage] = [],
+        _ body: (inout RenderPassScope, inout FrameSlot) throws(RenderingError) -> Value
     ) throws(RenderingError) -> Value {
         let attachments = outputs.flatMap(\.storageRegions)
         try RenderingError.require(!StorageIdentity.overlaps(attachments, usages.flatMap(\.storageRegions)), .disjointStorage)
@@ -186,6 +179,10 @@ public struct PassGraph: ~Copyable, ~Sendable {
     }
 
     public mutating func computePass<Value>(label: String? = nil, usages: [PassResourceUsage] = [], _ body: (inout ComputePassScope) throws(RenderingError) -> Value) throws(RenderingError) -> Value {
+        try computePass(label: label, usages: usages) { scope, _ throws(RenderingError) in try body(&scope) }
+    }
+
+    mutating func computePass<Value>(label: String?, usages: [PassResourceUsage], _ body: (inout ComputePassScope, inout FrameSlot) throws(RenderingError) -> Value) throws(RenderingError) -> Value {
         let accesses = try admit(usages, stages: ComputePassScope.stages)
         return try run(commandBuffer.makeComputeCommandEncoder(), or: .computeEncoder, label: label, accesses: accesses, ComputePassScope.init, body)
     }
@@ -194,7 +191,9 @@ public struct PassGraph: ~Copyable, ~Sendable {
         label: String? = nil, usages: [PassResourceUsage] = [], _ body: (inout MachineLearningPassScope) throws(RenderingError) -> Value
     ) throws(RenderingError) -> Value {
         let accesses = try admit(usages, stages: MachineLearningPassScope.stages)
-        return try run(commandBuffer.makeMachineLearningCommandEncoder(), or: .machineLearningEncoder, label: label, accesses: accesses, MachineLearningPassScope.init, body)
+        return try run(commandBuffer.makeMachineLearningCommandEncoder(), or: .machineLearningEncoder, label: label, accesses: accesses, MachineLearningPassScope.init) {
+            scope, _ throws(RenderingError) in try body(&scope)
+        }
     }
 
     public mutating func frameworkPass<Value>(usages: [PassResourceUsage], _ encode: (any MTL4CommandBuffer, any MTLFence) throws(RenderingError) -> Value) throws(RenderingError) -> Value {
@@ -222,7 +221,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
 
     private mutating func run<Scope: RecordingScope & ~Copyable, Value>(
         _ made: Scope.Encoder?, or missing: RenderingError.Resource, label: String?, accesses: BarrierTracker.Accesses, _ open: (Scope.Encoder, consuming PassRecording) -> Scope,
-        _ body: (inout Scope) throws(RenderingError) -> Value
+        _ body: (inout Scope, inout FrameSlot) throws(RenderingError) -> Value
     ) throws(RenderingError) -> Value {
         switch made {
         case nil: throw .unavailable(missing)
@@ -239,7 +238,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
                 swap(&residency, &scope.recording.residency)
                 tracker.record(scope.recording.accesses)
             }
-            let value = try body(&scope)
+            let value = try body(&scope, &slot)
             switch scope.recording.failure {
             case let failure?: throw failure
             case nil: return value

@@ -78,6 +78,9 @@ static inline auto share_below(const float share, const float level, const float
 
 // --- [MARKS]
 
+constexpr constant uint mark_crowd = 64U;
+constexpr constant float frayed_reach = 2.5F;
+
 struct Dried_rim {
     float width;
     float inset;
@@ -93,11 +96,16 @@ private:
     }
 };
 
+static inline auto ragged_radius(const float radius, const float2 outward, const float roughness, const float texel, const uint field) -> float {
+    const float ragged = roughness > 0.0F ? roughness * roughened(radius * outward, 0.8F * radius, texel, field) : 0.0F;
+    return radius * metal::max(1.0F + ragged, 0.1F);
+}
+
 struct Mark_cover {
-    float covered;
-    float rim MEANING("Share of a line where the mark dried, thickest at its edge");
-    float level MEANING("Height of the mark over its highest place");
-    float2 slope;
+    float covered = 0.0F;
+    float rim MEANING("Share of a line where the mark dried, thickest at its edge") = 0.0F;
+    float level MEANING("Height of the mark over its highest place") = 0.0F;
+    float2 slope = float2(0.0F);
 
     static auto disc_area(const float radius, const float fade) -> float {
         const float edge = radius / fade + 0.5F;
@@ -119,7 +127,7 @@ struct Mark_cover {
     }
 };
 
-static inline auto marked(const thread imaging_scattered_marks& marks, const float size, const float4 draw, const uint key, const float2 local, const Dried_rim rim, const float texel) -> Mark_cover {
+static inline auto marked(const imaging_scattered_marks& marks, const float size, const float4 draw, const uint key, const float2 local, const Dried_rim rim, const float texel) -> Mark_cover {
     const float reach = 0.5F * size;
     const float share = local.x / reach;
     const float side = draw.y < 0.5F ? 1.0F : -1.0F;
@@ -131,11 +139,10 @@ static inline auto marked(const thread imaging_scattered_marks& marks, const flo
     const auto spotted = [&] {
         const float radius = metal::length(local);
         const float2 outward = safe_div(local, float2(radius), float2(1.0F, 0.0F));
-        const float ragged = marks.roughness > 0.0F ? marks.roughness * roughened(reach * outward, 0.8F * reach, texel, key) : 0.0F;
         const float own = marks.softness * reach;
         const float fade = metal::max(own, texel);
         const float sunk = 0.5F * marks.softness * own;
-        return Mark_cover::spread(reach * metal::max(1.0F + ragged, 0.1F) - radius, outward, fade, sunk, rim, texel)
+        return Mark_cover::spread(ragged_radius(reach, outward, marks.roughness, texel, key) - radius, outward, fade, sunk, rim, texel)
             .scaled(Mark_cover::disc_area(reach - sunk, own) / Mark_cover::disc_area(reach - sunk, fade));
     };
     const auto lined = [&] {
@@ -187,24 +194,20 @@ MEANING("Distance outside the nearest of the drops that make a tone, below 0 ins
 [[gnu::always_inline]] static inline auto thrown(const Mark_law law, const Mark_bursts bursts, const float roughness, const float2 point, const float texel, const uint field, const Tone tone)
     -> float {
     constexpr uint most_steps = 4096U;
-    constexpr uint crowd = 64U;
-    constexpr float frayed = 2.5F;
     constexpr float densest = 5.0F;
     constexpr float crowded = 16.0F;
-    const float reach = 0.5F * law.longest() * (1.0F + frayed * roughness);
+    const float reach = 0.5F * law.longest() * (1.0F + frayed_reach * roughness);
     const float filled = M_PI_4_F * law.mean(2.0F) * (1.0F + roughness * roughness);
     const float2 cell(metal::sqrt(crowded * filled / (densest * bursts.strongest())));
-    const auto search = Poisson_points<2>::around(lattice_at(point / cell), cell, reach + texel, crowded, crowd, field);
+    const auto search = Poisson_points<2>::around(lattice_at(point / cell), cell, reach + texel, crowded, mark_crowd, field);
     return fold(Steps<most_steps>(search.count()), reach, [&](const uint step, const float held) {
         const Poisson_point<2> drop = search(step);
         const auto met = [&] {
             const uint4 words = pcg(uint4(drop.words.w, 0U, 0U, 1U));
             const float radius = 0.5F * law.sized(unit_draws(words).x);
             const float away = metal::length(drop.apart);
-            const float ragged = roughness > 0.0F && away < radius * (1.0F + frayed * roughness) + texel
-                                     ? roughness * roughened(safe_div(drop.apart, float2(away), float2(1.0F, 0.0F)) * radius, 0.8F * radius, texel, words.w)
-                                     : 0.0F;
-            return away - radius * metal::max(1.0F + ragged, 0.1F);
+            const bool rough = roughness > 0.0F && away < radius * (1.0F + frayed_reach * roughness) + texel;
+            return away - ragged_radius(radius, safe_div(drop.apart, float2(away), float2(1.0F, 0.0F)), rough ? roughness : 0.0F, texel, words.w);
         };
         const auto wanted = [&] {
             const float density = metal::min(-log1p(-metal::min(tone(point - drop.apart), 1.0F - FLT_EPSILON)), densest) / filled;
@@ -217,8 +220,6 @@ MEANING("Distance outside the nearest of the drops that make a tone, below 0 ins
 
 static inline auto scattered(const imaging_scattered_marks marks, const float2 point, const float texel, const uint field, const Dried_rim rim = {0.0F, 0.0F}) -> Mark_cover {
     constexpr uint most_steps = 1024U;
-    constexpr uint crowd = 64U;
-    constexpr float frayed = 2.5F;
     const uint own = branch(field, marks.seed);
     const auto found = [&] {
         const bool round = marks.shape == imaging_mark_shape_spot;
@@ -227,16 +228,16 @@ static inline auto scattered(const imaging_scattered_marks marks, const float2 p
         const metal::float2x2 frame = rotation(marks.angle);
         const float2 laid = point * frame;
         const float length = law.longest();
-        const float reach = 0.5F * length * (round ? 1.0F + frayed * marks.roughness : 1.0F);
+        const float reach = 0.5F * length * (round ? 1.0F + frayed_reach * marks.roughness : 1.0F);
         const float leaning = round ? 1.0F : law.leaning(marks.fork);
-        const float2 box = float2(reach, reach * leaning + (round ? 0.0F : 0.125F * marks.curl * length + (2.0F + frayed * marks.roughness) * marks.width));
+        const float2 box = float2(reach, reach * leaning + (round ? 0.0F : 0.125F * marks.curl * length + (2.0F + frayed_reach * marks.roughness) * marks.width));
         const float density = 1.0F / (marks.spacing * marks.spacing);
         const float filled = round ? 0.25F * law.mean(2.0F) * (1.0F + marks.roughness * marks.roughness) * Mark_cover::disc_area(1.0F - 0.5F * marks.softness * marks.softness, marks.softness)
                                    : M_PI_4_F * marks.width * law.mean(1.0F);
         const float seen = frequency_clamp(texel / law.carrying(round ? 2.0F : 1.0F));
         const float2 cell = Poisson_points<2>::cell_of(box, marks.spacing);
-        const auto search = Poisson_points<2>::around(lattice_at(laid / cell), cell, box + texel, density * bursts.strongest() * cell.x * cell.y, crowd, own);
-        const Mark_cover near = fold(Steps<most_steps>(seen > 0.0F ? search.count() : 0U), Mark_cover{0.0F, 0.0F, 0.0F, float2(0.0F)}, [&](const uint step, const Mark_cover held) {
+        const auto search = Poisson_points<2>::around(lattice_at(laid / cell), cell, box + texel, density * bursts.strongest() * cell.x * cell.y, mark_crowd, own);
+        const Mark_cover near = fold(Steps<most_steps>(seen > 0.0F ? search.count() : 0U), Mark_cover{}, [&](const uint step, const Mark_cover held) {
             const Poisson_point<2> mark = search(step);
             const auto met = [&] {
                 const uint4 words = pcg(uint4(mark.words.w, 0U, 0U, 1U));
@@ -259,7 +260,7 @@ static inline auto scattered(const imaging_scattered_marks marks, const float2 p
         const float mean = seen < 1.0F && filled > 0.0F ? unseen() : 0.0F;
         return Mark_cover{mean + seen * near.covered, seen * near.rim, seen * near.level, seen * (frame * near.slope)};
     };
-    return marks.spacing > 0.0F && marks.size > 0.0F ? found() : Mark_cover{0.0F, 0.0F, 0.0F, float2(0.0F)};
+    return marks.spacing > 0.0F && marks.size > 0.0F ? found() : Mark_cover{};
 }
 
 #endif

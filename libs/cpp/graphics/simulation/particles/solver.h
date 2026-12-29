@@ -18,10 +18,10 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct simulation_instant {
-    uint32_t seconds MEANING("Whole seconds");
-    float rest PARAMETER(parameter_unit_second, 0.0F, 1.0F, "Time past them");
+    float seconds MEANING("Whole seconds at the nearest representable value");
+    float rest PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time relative to those seconds");
 #ifdef __METAL_VERSION__
-    auto since(const float moment) const -> float { return moment - float(seconds); }
+    auto since(const float moment) const -> float { return moment - seconds; }
 
     auto follows(const float moment) const -> bool { return since(moment) < rest; }
 #endif

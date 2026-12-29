@@ -10,7 +10,6 @@
 
 namespace {
 
-constexpr metal::sampler shares_linear(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
 constexpr metal::sampler opening_linear(metal::coord::normalized, metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_zero);
 
 }
@@ -33,11 +32,8 @@ static inline auto blur_site(const uint2 position, const uint2 size, const Blur_
 }
 
 static inline auto blur_share(const metal::texture2d<float> shares, const graphics::imaging::Site site) -> float {
-    const auto read = [&] {
-        const float share = shares.sample(shares_linear, site.position / site.bounds.zw).r;
-        return metal::isfinite(share) ? metal::saturate(share) : 0.0F;
-    };
-    return metal::is_null_texture(shares) ? 1.0F : read();
+    const float share = sampled_or(shares, site.position / site.bounds.zw, float4(1.0F)).r;
+    return metal::isfinite(share) ? metal::saturate(share) : 0.0F;
 }
 
 static inline auto blur_ended(const Blur_pass pass, const float4 mean, const metal::texture2d<float> layer, const uint2 position) -> float4 {

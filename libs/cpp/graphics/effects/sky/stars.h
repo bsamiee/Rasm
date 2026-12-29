@@ -175,7 +175,11 @@ MEANING("Farthest a star shows from its middle before its light falls to the flo
     const float light = effect_star_light(size, gain) / spread.floor;
     const float squared = size * size + pixel * pixel;
     const float core = __builtin_sqrtf(squared * 2.0F * __builtin_logf(__builtin_fmaxf(light * shares.core / (6.2831853F * squared), 1.0F))) + pixel;
+#ifdef __METAL_VERSION__
+    const float halo = shares.halo > 0.0F ? spread.halo_radius * metal::sqrt(metal::precise::powr(metal::max(light * shares.halo_height, 1.0F), 1.0F / spread.halo_falloff) - 1.0F) : 0.0F;
+#else
     const float halo = shares.halo > 0.0F ? spread.halo_radius * __builtin_sqrtf(__builtin_powf(__builtin_fmaxf(light * shares.halo_height, 1.0F), 1.0F / spread.halo_falloff) - 1.0F) : 0.0F;
+#endif
     const float spikes = spread.spike_length * __builtin_sqrtf(__builtin_fmaxf(light * shares.spike_height, 1.0F) - 1.0F);
     return __builtin_fmaxf(core, __builtin_fmaxf(halo, spikes));
 }
@@ -310,10 +314,7 @@ struct Star_picture {
 
     auto wide(const float pixel) const -> float2 { return metal::max(pixel - texel, 0.0F) / texel; }
 
-    auto mass(const float2 at) const -> float3 {
-        constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
-        return metal::all(at > 0.0F && at < extent) ? instrument.sample(linear, at).rgb : float3(0.0F);
-    }
+    auto mass(const float2 at) const -> float3 { return metal::all(at > 0.0F && at < extent) ? instrument.sample(edge_linear, at).rgb : float3(0.0F); }
 
     auto still(const float2 offset, const float pixel) const -> float3 {
         constexpr uint side = 4U;
@@ -478,7 +479,7 @@ struct Star_walk {
 // --- [DRAWING]
 
 template <typename Layer, typename Element>
-[[gnu::always_inline]] static inline auto drawn(const thread effect_star_field& record, const Layer_site<Layer> at, const Effect_elements<Element> elements) -> float4 {
+[[gnu::always_inline]] static inline auto drawn(const thread effect_star_field& record, const Layer_site<Layer> at, const Element elements) -> float4 {
     const Site site = at;
     const float side = site.side();
     const metal::float2x2 turn = rotation(record.turn);

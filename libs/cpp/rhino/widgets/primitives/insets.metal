@@ -5,7 +5,6 @@
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/bezier.h"
 #include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "rhino/widgets/drawing/uniforms.hxx"
 
@@ -19,7 +18,7 @@
     const float diameter = 2.0F * uniforms.radius;
     const float rim_width = uniforms.width + 2.0F * uniforms.spread;
     const auto inset_distance = [&] {
-        const float2 step = float2(diameter) / float(metal::numeric_limits<short>::max());
+        const float step = diameter / float(metal::numeric_limits<short>::max());
         return Quadratic_curve::signed_distance(Steps<rhino_widget_inset_most_arcs>(uniforms.clip_count), sample.plane + uniforms.radius, rim_width + 1.0F, [&](const uint index) {
             const auto point = [&](const uint corner) { return float2(as_type<ushort2>(outline[3U * index + corner])) * step; };
             return Quadratic_curve{point(0U), point(1U), point(2U)};
@@ -30,22 +29,21 @@
     const float aa = metal::max(metal::fwidth(edge), 1.0F);
     const float fill = shape_coverage(edge, aa);
     const auto interior = [&] {
-        constexpr metal::sampler linear(metal::filter::linear, metal::address::clamp_to_zero);
         constexpr metal::sampler nearest(metal::filter::nearest, metal::address::clamp_to_zero);
         constexpr shading_texture_wrap outside = shading_texture_wrap_transparent_black;
-        const auto associated = [&](const metal::texture2d<float> texture, const float2 uv) {
-            return bilinear(texture, uv * float2(texture_extent(texture)), outside, outside, float2(0.0F), [](const float4 color) { return premultiply(color); });
+        const auto associated = [&](const metal::texture2d<float> texture, const float2 at) {
+            return bilinear(texture, at * float2(texture_extent(texture)), outside, outside, float2(0.0F), [](const float4 color) { return premultiply(color); });
         };
         const float2 uv = uniforms.center + sample.plane * uniforms.texel;
         const bool point_sample = uniforms.nearest != 0U;
-        const bool straight = uniforms.opaque == 0U && uniforms.associated_alpha == 0U;
-        const float4 color = point_sample ? image.sample(nearest, uv) : straight ? associated(image, uv) : image.sample(linear, uv);
+        const bool straight = uniforms.alpha == shading_color_alpha_straight;
+        const float4 color = point_sample ? image.sample(nearest, uv, metal::level(0.0F)) : straight ? associated(image, uv) : image.sample(zero_linear, uv, metal::level(0.0F));
         const auto opaque = [&] {
             const float2 border = metal::saturate(metal::min(uv, 1.0F - uv) * float2(texture_extent(image)) + 0.5F);
             const float alpha = point_sample ? float(metal::all(uv >= 0.0F && uv < 1.0F)) : border.x * border.y;
             return float4(point_sample ? color.rgb * alpha : color.rgb, alpha);
         };
-        const float4 picture = uniforms.opaque != 0U ? opaque() : straight && point_sample ? premultiply(color) : color;
+        const float4 picture = uniforms.alpha == shading_color_alpha_opaque ? opaque() : straight && point_sample ? premultiply(color) : color;
         const float4 tinted = source_over(picture, uniforms.wash);
         const auto lettered = [&] {
             const float2 direction = float2(1.0F, uniforms.annotations == rhino_widget_inset_annotations_bottom_up ? -1.0F : 1.0F);

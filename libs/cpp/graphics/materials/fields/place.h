@@ -6,7 +6,9 @@
 #include "graphics/shading/climate.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
+#ifdef __cplusplus
 #include "graphics/shading/weather.h"
+#endif
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/surfaces/location.h"
@@ -64,6 +66,10 @@ typedef struct ROLE(field, 1.0F) SUBJECT(age) material_setting {
     float season PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Time of the year the air and the drying are read at: 1 midsummer, -1 midwinter, 0 their mean");
     float relief PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of the relief that turns a face to its light, 0 for all of it. A cover as wide as this looks one way") USUAL(0.0F, 0.1F);
     uint32_t surface SURFACE("Surface that stands there");
+#ifdef __cplusplus
+    template <typename Year>
+    auto on(const material_place& place, packed_float3 normal, Year annual) const -> packed_float4;
+#endif
 #ifdef __METAL_VERSION__
     template <typename Read>
     auto operator()(Field_site at, Read read) const -> Field_sample;
@@ -81,29 +87,40 @@ static inline float material_place_years(const float since, const float until, c
     return end > start ? end - start : 0.0F;
 }
 
-static inline packed_float4 material_standing_light(const shading_climate_year year, const float filtered, const packed_float3 normal) {
-    const float daylight_year = 2.95e9F;
-    const float summer = shading_climate_light_on(shading_climate_light_in(year, 1.0F), normal);
-    const float winter = shading_climate_light_on(shading_climate_light_in(year, -1.0F), normal);
-    const float whole = summer + winter;
-    const packed_float4 lit = {shading_climate_light_on(year.light, normal) / daylight_year, filtered, whole > 0.0F ? (summer - winter) / whole : 0.0F, 0.0F};
-    return lit;
+#ifdef __cplusplus
+template <typename Year>
+inline auto material_setting::on(const material_place& place, const packed_float3 normal, const Year annual) const -> packed_float4 {
+    const auto& climate = place.climate;
+    switch (quantity) {
+    case material_setting_quantity_light: {
+        const auto year = annual();
+        const float daylight_year = 2.95e9F;
+        const float summer = shading_climate_light_on(shading_climate_light_in(year, 1.0F), normal);
+        const float winter = shading_climate_light_on(shading_climate_light_in(year, -1.0F), normal);
+        const float whole = summer + winter;
+        return {shading_climate_light_on(year.light, normal) / daylight_year, climate.filtered, whole > 0.0F ? (summer - winter) / whole : 0.0F, 0.0F};
+    }
+    case material_setting_quantity_drying: {
+        const auto year = annual();
+        const float swing = 1.0F + season * year.drying_season;
+        const packed_float3 behind = {-normal.x, -normal.y, -normal.z};
+        const float rate = shading_climate_drying_on(year, normal);
+        return {rate * swing, shading_climate_drying_on(year, behind) * swing, year.drying_season, rate};
+    }
+    case material_setting_quantity_rain: {
+        const float days = climate.rain_days;
+        const float fallen = shading_climate_rain_on(climate, normal, shading_weather_wind_height).depth * (1.0F - place.shelter);
+        return {fallen, days, days > 0.0F ? 1.0F - __builtin_expf(-693.1472F * fallen / days) : 0.0F, climate.rain_season};
+    }
+    case material_setting_quantity_years:
+    case material_setting_quantity_storm:
+    case material_setting_quantity_frost:
+    case material_setting_quantity_air:
+    case material_setting_quantity_fallout:
+        return {};
+    }
 }
-
-static inline packed_float4 material_standing_drying(const shading_climate_year year, const packed_float3 normal, const float season) {
-    const float swing = 1.0F + season * year.drying_season;
-    const packed_float3 behind = {-normal.x, -normal.y, -normal.z};
-    const float annual = shading_climate_drying_on(year, normal);
-    const packed_float4 drying = {annual * swing, shading_climate_drying_on(year, behind) * swing, year.drying_season, annual};
-    return drying;
-}
-
-static inline packed_float4 material_standing_rain(const shading_climate climate, const float shelter, const packed_float3 normal) {
-    const float days = climate.rain_days;
-    const float fallen = shading_climate_rain_on(climate, normal, shading_weather_wind_height).depth * (1.0F - shelter);
-    const packed_float4 rain = {fallen, days, days > 0.0F ? 1.0F - __builtin_expf(-693.1472F * fallen / days) : 0.0F, climate.rain_season};
-    return rain;
-}
+#endif
 
 MEANING("What each lane of an answer is a share of, 1 for an amount. Years at several places add up amounts, and shares times these") static inline packed_float4 material_setting_weights(
     const material_setting_quantity quantity, const packed_float4 answer) {
@@ -139,59 +156,34 @@ material_setting_constant(const void* _Nonnull setting, const packed_float4* _Nu
 
 #else
 
-struct Face_bearings {
-    float3 north;
-    float3 up;
-    float3 east;
-
-    static auto of(const Surface_state& held, const material_place& place) -> Face_bearings {
-        const metal::float3x3 level = held.upright();
-        const float3 up = level[1];
+template <typename Read>
+[[gnu::always_inline]] inline auto material_setting::operator()(const Field_site, const Read read) const -> Field_sample {
+    const device material_standing* const rows = read.rows(standings);
+    const Surface_state held = read.surface(surface);
+    const float3 normal = quantity == material_setting_quantity_light ? slope_normal(relief > 0.0F ? held.shape(relief).slope : metric_relief(held.site, held.height).slope) : float3(0.0F, 0.0F, 1.0F);
+    const metal::float3x3 level = held.upright();
+    const float3 up = level[1];
+    const auto facing = [&](const material_place& place) {
         const auto drawn = [&] {
-            const float3 ahead = level * float3(bearing(place.bearing).y, 0.0F, bearing(place.bearing).x);
-            return Face_bearings{ahead, up, metal::cross(up, ahead) * held.surroundings.rightward};
+            const float2 turn = bearing(place.bearing);
+            const float3 ahead = level * float3(turn.y, 0.0F, turn.x);
+            return metal::float3x3(ahead, up, metal::cross(up, ahead) * held.surroundings.rightward);
         };
         const auto stood = [&] {
             const metal::float3x3 axes = surface_axes(held.site);
             const float3 above = axes * up;
             const float side = -held.surroundings.rightward * held.site.outward;
             const float3 aside = side * safe_normalize(metal::cross(float3(place.north), above));
-            return Face_bearings{(side * metal::cross(above, aside)) * axes, up, aside * axes};
+            return metal::float3x3((side * metal::cross(above, aside)) * axes, up, aside * axes);
         };
-        return metal::any(float3(place.north) != 0.0F) ? stood() : drawn();
-    }
-
-    auto looking(const float3 way) const -> packed_float3 { return packed_float3(metal::dot(way, north), metal::dot(way, up), metal::dot(way, east)); }
-};
-
-template <typename Read>
-[[gnu::always_inline]] inline auto material_setting::operator()(const Field_site, const Read read) const -> Field_sample {
-    const device material_standing* const rows = read.rows(standings);
-    const Surface_state held = read.surface(surface);
-    const float3 normal = quantity == material_setting_quantity_light ? slope_normal(relief > 0.0F ? held.shape(relief).slope : metric_relief(held.site, held.height).slope) : float3(0.0F, 0.0F, 1.0F);
+        return packed_float3(normal * (metal::any(float3(place.north) != 0.0F) ? stood() : drawn()));
+    };
     const auto counted = fold(Steps<field_rows_limit>(standings.count), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 sum) {
-        const material_standing standing = rows[index];
-        const float years = material_place_years(standing.place.since, standing.place.until, span);
-        const auto brought = [&]() -> float4 {
-            const packed_float3 face = Face_bearings::of(held, standing.place).looking(normal);
-            switch (quantity) {
-            case material_setting_quantity_light:
-                return float4(material_standing_light(standing.year, standing.place.climate.filtered, face));
-            case material_setting_quantity_drying:
-                return float4(material_standing_drying(standing.year, face, season));
-            case material_setting_quantity_rain:
-                return float4(material_standing_rain(standing.place.climate, standing.place.shelter, face));
-            case material_setting_quantity_years:
-            case material_setting_quantity_storm:
-            case material_setting_quantity_frost:
-            case material_setting_quantity_air:
-            case material_setting_quantity_fallout:
-                return float4(0.0F);
-            }
-        };
+        const auto& place = rows[index].place;
+        const float years = material_place_years(place.since, place.until, span);
         const auto weighed = [&] {
-            const float4 answer = brought();
-            return answer * float4(material_setting_weights(quantity, packed_float4(answer)));
+            const auto answer = on(place, facing(place), [&] { return rows[index].year; });
+            return float4(answer) * float4(material_setting_weights(quantity, answer));
         };
         return years > 0.0F ? metal::float2x4(sum[0] + years * weighed(), sum[1] + years) : sum;
     });

@@ -271,6 +271,14 @@ extension EffectChain: Codable {
     }
 }
 
+extension EffectTextures {
+    func path(from source: any MTLTexture, passes: Int, allocating make: (Int) throws(RenderingError) -> [any MTLTexture]) throws(RenderingError) -> [any MTLTexture] {
+        let count = passes - 1
+        let links = try count > 0 ? make(min(count, 2)) : []
+        return [source] + links.cycled().prefix(count) + [destination]
+    }
+}
+
 public struct ImageEffectChain: ComputeEffect, EffectGroup {
     private struct Stage: Sendable {
         let offset: Int
@@ -315,52 +323,39 @@ public struct ImageEffectChain: ComputeEffect, EffectGroup {
         let workingColor = shading_color_pixel(space: frame.context.destination.linear)
         let input = sourceColor.stored(in: source.pixelFormat)
         let output = finalColor.stored(in: textures.destination.pixelFormat)
+        let direct = input.encoding == output.encoding && input.alpha == output.alpha && highlights == nil
         let aliases = StorageIdentity.overlaps(source, textures.destination)
         let renderOnly = textures.destination.isFramebufferOnly || textures.destination.usage.contains(.renderTarget) && !textures.destination.usage.contains(.shaderWrite)
         try RenderingError.require(source.device === graph.commandQueue.device && textures.destination.device === source.device && textures.session.device === source.device, .sameDevice)
         try textures.destination.requireExtent(of: [source])
 
         switch active.first {
-        case nil where source === textures.destination && input.encoding == output.encoding && input.alpha == output.alpha && highlights == nil: return
-        case nil where source.canCopy(to: textures.destination) && input.encoding == output.encoding && input.alpha == output.alpha && highlights == nil:
-            try graph.encode(.copy(from: source, to: textures.destination))
+        case nil where direct && source === textures.destination: return
+        case nil where direct && source.canCopy(to: textures.destination): try graph.encode(.copy(from: source, to: textures.destination))
         case nil where !aliases:
             let mapping = ImagePresentation.ColorMapping(from: sourceColor, to: finalColor, highlights: highlights)
             try graph.encode(Self.transfer(source, into: textures.destination, color: mapping, renderOnly: renderOnly))
         default:
             let prepare = active.isEmpty || input.encoding != workingColor.encoding || input.alpha != workingColor.alpha
             let finish = active.isEmpty || output.encoding != workingColor.encoding || highlights != nil || renderOnly || aliases && !prepare && active.count == 1
-            let count = min(active.count + (prepare ? 1 : 0) + (finish ? 1 : 0) - 1, 2)
-            let width = textures.destination.width
-            let height = textures.destination.height
-            let format = textures.destination.device.supports32BitFloatFiltering ? textures.destination.pixelFormat.working : .rgba16Float
-            let links: [any MTLTexture] =
-                switch count {
-                case 0: []
-                default:
-                    try textures.session.resources(of: Self.self, for: .init(width, height, format, count), in: graph) { allocator throws(RenderingError) in
-                        try (0..<count).map { index throws(RenderingError) in
-                            try allocator.texture(width: width, height: height, pixelFormat: format, label: "Effects.Chain.\(index)", usage: [.shaderRead, .shaderWrite, .renderTarget])
-                        }
+            let first = prepare ? 1 : 0
+            let last = first + active.count
+            let pictures = try textures.path(from: source, passes: last + (finish ? 1 : 0)) { count throws(RenderingError) in
+                let (width, height) = (textures.destination.width, textures.destination.height)
+                let format = textures.destination.device.supports32BitFloatFiltering ? textures.destination.pixelFormat.working : .rgba16Float
+                return try textures.session.resources(of: Self.self, for: .init(width, height, format, count), in: graph) { allocator throws(RenderingError) in
+                    try (0..<count).map { index throws(RenderingError) in
+                        try allocator.texture(width: width, height: height, pixelFormat: format, label: "Effects.Chain.\(index)", usage: [.shaderRead, .shaderWrite, .renderTarget])
                     }
                 }
+            }
             let working = frame.with { working in working.context.destination = frame.context.destination.linear }
-            let firstEffect = prepare ? 1 : 0
-            let lastEffect = firstEffect + active.count - 1
-            try graph.encode(prepare ? ImagePresentation.copy(source, into: links[0], color: ImagePresentation.ColorMapping(from: sourceColor, to: workingColor)) : [])
-            _ = try active.enumerated().map { index, stage throws(RenderingError) in
-                let step = firstEffect + index
-                let from = step == 0 ? source : links[(step - 1) % count]
-                let to = step == lastEffect && !finish ? textures.destination : links[step % count]
-                let held = textures.with { held in (held.source, held.destination, held.session) = (from, to, stage.session(textures.session)) }
+            try graph.encode(prepare ? ImagePresentation.copy(source, into: pictures[first], color: .init(from: sourceColor, to: workingColor)) : [])
+            _ = try zip(active, pictures[first...last].adjacentPairs()).map { stage, ends throws(RenderingError) in
+                let held = textures.with { held in (held.source, held.destination, held.session) = (ends.0, ends.1, stage.session(textures.session)) }
                 try graph.encode(stage.effect, held, in: stage.frame(working))
             }
-            let completion =
-                finish
-                ? try Self.transfer(
-                    links[max(0, lastEffect) % count], into: textures.destination, color: ImagePresentation.ColorMapping(from: workingColor, to: finalColor, highlights: highlights),
-                    renderOnly: renderOnly) : []
-            try graph.encode(completion)
+            try graph.encode(finish ? Self.transfer(pictures[last], into: textures.destination, color: .init(from: workingColor, to: finalColor, highlights: highlights), renderOnly: renderOnly) : [])
         }
     }
 

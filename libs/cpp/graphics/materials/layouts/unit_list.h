@@ -8,11 +8,14 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/fields/field.h"
+#include "graphics/shading/primitives.h"
 #include "zones.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { material_corner_trimming = 0x8000 };
+
+CONSTANT float material_flat_bulge = 0.002F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -193,6 +196,17 @@ static_assert(sizeof(material_set_unit) == 128U && alignof(material_set_unit) ==
 static_assert(sizeof(material_wall_line) == 32U && sizeof(material_wall_end) == 16U && sizeof(material_unit_object) == 136U && alignof(material_unit_object) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __cplusplus
+static inline auto material_segment_area(const float chord_squared, const float bulge) -> float {
+    const auto curved = [&] {
+        const float turn = 4.0F * SCALAR(atan)(bulge);
+        const float radius = (1.0F + bulge * bulge) / (4.0F * bulge);
+        return 0.5F * chord_squared * radius * radius * (turn - PRECISE(sin)(turn));
+    };
+    return SCALAR(fabs)(bulge) > material_flat_bulge ? curved() : chord_squared * bulge / 3.0F;
+}
+#endif
 
 #ifndef __METAL_VERSION__
 #pragma clang assume_nonnull begin

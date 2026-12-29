@@ -17,7 +17,8 @@
     const imaging_relief_domain own = domain_at(domain, positions, charts, pixel);
     const float height = heights.read(pixel).r;
     const auto sampled = [&](const float2 offset, const float level) { return domain_sample(heights, own, graphics::shading::sample_position(pixel) + offset, level).r; };
-    const float4 sky = sky_view(
-        surface_slope(heights, own, pixel), settings.slices, [&](const float2 along, const float tangent) { return horizon_slope(sampled, float2(own.texel_size), settings, height, along, tangent); });
+    const float4 sky = sky_view(surface_slope(heights, own, pixel, height), settings.slices, [&](const float2 along, const float tangent) {
+        return horizon_slope(sampled, float2(own.texel_size), settings, height, along, tangent);
+    });
     output.write(float4(raster_up(sky.xyz), sky.w), pixel);
 }

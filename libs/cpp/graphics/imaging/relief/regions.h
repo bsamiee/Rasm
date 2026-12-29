@@ -19,9 +19,9 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { imaging_region_link_words = 3, imaging_region_piece_words = 5, imaging_region_middle_sums = 8, imaging_region_spread_sums = 6, imaging_region_seam_lines = 6 };
+enum { imaging_region_link_words = 3, imaging_region_piece_words = 6, imaging_region_middle_sums = 8, imaging_region_spread_sums = 6 };
 
-enum { imaging_region_constant_meshed, imaging_region_constant_repeats, imaging_region_constant_measured, imaging_region_constant_sites };
+enum { imaging_region_constant_meshed, imaging_region_constant_repeats, imaging_region_constant_searched, imaging_region_constant_sites };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -169,14 +169,6 @@ shading_climate_drying_on(const shading_climate_year year, const packed_float3 n
     return year.drying + (warmed > 0.0F ? warmed : 0.0F);
 }
 
-static inline float shading_climate_arc(const float cosine) {
-#ifdef __METAL_VERSION__
-    return metal::acos(cosine);
-#else
-    return __builtin_acosf(cosine);
-#endif
-}
-
 MEANING("Driving rain on a face, whose normal is stated to the north, up and to the east, from winds spread around their bearing as a cosine, but for a share that "
         "blows straight from it, the square of how far they keep to it") MEMBER(shading_climate, driven(self:toward:at:)) static inline shading_climate_rain
 shading_climate_rain_on(const shading_climate climate, const packed_float3 normal, const float height) {
@@ -189,25 +181,23 @@ shading_climate_rain_on(const shading_climate climate, const packed_float3 norma
     const float reach = slant * level;
     const float inside = reach > 0.0F ? normal.y / reach : normal.y > 0.0F ? 1.0F : -1.0F;
     const float cosine = inside < 1.0F ? (inside > -1.0F ? -inside : 1.0F) : -1.0F;
-    const float turned = shading_climate_arc(cosine);
+    const float turned = SCALAR(acos)(cosine);
     const float sine = __builtin_sqrtf((1.0F - cosine) * (1.0F + cosine));
     const float sine_cosine = sine * cosine;
     const float cube = 0.6666667F * sine * sine * sine;
     const float straight = climate.rain_constancy * climate.rain_constancy;
     const float swing = 2.0F * climate.rain_constancy / (1.0F + climate.rain_constancy);
-#ifdef __METAL_VERSION__
-    const float2 direction = bearing(climate.rain_bearing);
-#else
-    const packed_float2 direction = {__builtin_cosf(climate.rain_bearing), __builtin_sinf(climate.rain_bearing)};
-#endif
+    const packed_float2 direction = {SCALAR(cos)(climate.rain_bearing), SCALAR(sin)(climate.rain_bearing)};
     const float facing = north * direction.x + east * direction.y;
     const float across = north * direction.y - east * direction.x;
     const float ahead = swing * facing;
     const float struck = normal.y + reach * facing;
     const float steady = struck > 0.0F ? 6.2831853F * straight * struck : 0.0F;
-    const float met = steady + (1.0F - straight) * (2.0F * normal.y * (turned + ahead * sine) + reach * (2.0F * sine + ahead * (turned + sine_cosine)));
+    const float sweep = turned + sine_cosine;
+    const float radial = 2.0F * sine + ahead * sweep;
+    const float met = steady + (1.0F - straight) * (2.0F * normal.y * (turned + ahead * sine) + reach * radial);
     const float arriving = met > least ? met : least;
-    const float closing = normal.y * (2.0F * sine + ahead * (turned + sine_cosine)) + reach * (turned + sine_cosine + ahead * (2.0F * sine - cube));
+    const float closing = normal.y * radial + reach * (sweep + ahead * (2.0F * sine - cube));
     const float toward = -slant * (steady * facing + (1.0F - straight) * closing) / arriving;
     const float beside = -slant * across * (steady + (1.0F - straight) * swing * (normal.y * (turned - sine_cosine) + reach * cube)) / arriving;
     const float grazing = 0.01F;

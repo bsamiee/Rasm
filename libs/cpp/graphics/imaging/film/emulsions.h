@@ -10,6 +10,7 @@
 #ifdef __METAL_VERSION__
 #include "frame.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/textures.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -166,8 +167,8 @@ MEANING("Most image a layer forms in the published development") static inline f
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr constant uint film_values_row = 3U;
-constexpr constant uint film_response_row = 4U;
+constexpr constant uint film_response_row = uint(imaging_film_table_rows) - 1U;
+constexpr constant uint film_values_row = film_response_row - 1U;
 constexpr constant uint film_curve_width = 960U;
 constexpr constant float film_lattice_margin = 0.15F;
 constexpr constant float decades_per_stop = 0.30103F;
@@ -267,22 +268,14 @@ struct Film_table {
 
     // --- [LATTICES]
 
-    auto lattice(const uint first, const float3 at) const -> float4 {
+    auto interpolated(const uint first, const imaging_film_stage_kind stage, const float3 dye) const -> float4 {
+        const float3 at = (safe_div(dye, developing(stage).fullest) + film_lattice_margin) / (1.0F + 2.0F * film_lattice_margin);
         const float3 place = metal::saturate(at) * float(imaging_film_lattice_points - 1);
         const uint3 low = metal::min(uint3(place), uint(imaging_film_lattice_points - 2));
-        const float3 part = place - float3(low);
-        const float3 rank = float3(part.yzx < part) + float3(part.zxy <= part);
-        const auto read = [&](const uint3 node) {
+        return tetrahedral(place - float3(low), [&](const uint3 offset) {
+            const uint3 node = low + offset;
             return texels.read(uint2(node.x + node.z * uint(imaging_film_lattice_points), uint(imaging_film_table_rows) + first * uint(imaging_film_lattice_points) + node.y));
-        };
-        const float most = metal::max3(part.x, part.y, part.z);
-        const float least = metal::min3(part.x, part.y, part.z);
-        const float middle = part.x + part.y + part.z - most - least;
-        return (1.0F - most) * read(low) + (most - middle) * read(low + uint3(rank > 1.5F)) + (middle - least) * read(low + uint3(rank > 0.5F)) + least * read(low + 1U);
-    }
-
-    auto interpolated(const uint first, const imaging_film_stage_kind stage, const float3 dye) const -> float4 {
-        return lattice(first, (safe_div(dye, developing(stage).fullest) + film_lattice_margin) / (1.0F + 2.0F * film_lattice_margin));
+        });
     }
 
     auto printed(const float4 dye, const float4 burn = 0.0F) const -> float4 {

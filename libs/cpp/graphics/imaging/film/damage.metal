@@ -79,16 +79,16 @@ template <typename Record, imaging_film_place Place>
     metal::texture2d<float, metal::access::sample> film [[texture(1)]],
     metal::texture2d_array<float, metal::access::sample> drawings [[texture(2)]],
     metal::texture2d<float, metal::access::sample> guide [[texture(3)]],
-    const device Record& settings [[buffer(0)]],
+    const device Record* const settings [[buffer(0)]],
     const uint lane [[thread_index_in_threadgroup]],
     const uint2 within [[thread_position_in_threadgroup]],
     const uint2 group [[threads_per_threadgroup]]) {
     threadgroup metal::atomic_uint count;
     threadgroup Film_found found[imaging_film_damage_limit_listed];
     const uint2 at = grid_position();
-    const Record record = settings;
+    const Record record = *settings;
     const imaging_film_frame frame = record.marking.frame;
-    const Film_marked marked{record.marking, Place, Film_rows::after(&settings + 1, record.marking), {drawings, guide}, rolled(record)};
+    const Film_marked marked{record.marking, Place, Film_rows::after(settings + 1, record.marking), {drawings, guide}, rolled(record)};
     const float2 half_box = 0.5F * float2(group);
     const float2 middle = float2(at - within) + half_box;
     const auto drawn = [&](const auto& marks) { return drawn_film(record, graphics::shading::sample_position(at), film, marked.rows, marks); };
@@ -96,7 +96,7 @@ template <typename Record, imaging_film_place Place>
         const float2 center = Place == imaging_film_place_gate ? frame.passing(middle) : frame.point(middle);
         return drawn(listed_marks(marked, center, half_box * frame.pixel, {lane, group.x * group.y}, count, found));
     };
-    const bool clean = Place == imaging_film_place_gate && is_function_constant_defined(gate_marked_stated) && !gate_marked_stated;
+    const bool clean = Place == imaging_film_place_gate && is_function_constant_defined(gate_marked_stated) ? !gate_marked_stated : record.marking.marks == 0U;
     output.write(clean ? drawn([](const float2, const auto) { return float4(0.0F); }) : worn(), at);
 }
 

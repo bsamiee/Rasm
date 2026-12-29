@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <utility>
@@ -31,14 +30,10 @@ using scheduling::plane;
 using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
-using scheduling::standing_whole;
+using scheduling::role_mask;
 using scheduling::supplies;
 using scheduling::within;
 using scheduling::within_limits;
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr auto any_table = standing_whole(plane(scheduling_format_any, 0U, 0U));
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -52,10 +47,14 @@ struct Celled {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+constexpr auto whole_plane(scheduling_format format = scheduling_format_any, std::uint32_t width = 0U, std::uint32_t height = 0U) -> scheduling_resource {
+    return scheduling::standing_whole(plane(format, width, height));
+}
+
 auto stands_on_rows(const imaging_glyph_page& page, const scheduling_request& request) -> bool {
-    const auto guided = [&](imaging_guide guide) { return includes(request.held, std::uint32_t{imaging_glyph_role_guides} + guide); };
-    return page.course.following > 0.0F || page.rows.finest > 1.0F || page.course.contrast > 0.0F || guided(imaging_guide_outlines) || guided(imaging_guide_motion)
-           || includes(request.wanted, imaging_glyph_role_cells) || includes(request.wanted, imaging_glyph_role_rows) || includes(request.wanted, imaging_glyph_role_places);
+    return page.course.following > 0.0F || page.rows.finest > 1.0F || page.course.contrast > 0.0F
+           || (request.held & role_mask(std::uint32_t{imaging_glyph_role_guides} + imaging_guide_outlines, std::uint32_t{imaging_glyph_role_guides} + imaging_guide_motion)) != 0U
+           || (request.wanted & role_mask(imaging_glyph_role_cells, imaging_glyph_role_rows, imaging_glyph_role_places)) != 0U;
 }
 
 auto lined(Plan& plan, const imaging_glyph_page& page, Resource picture, float height) -> Celled {
@@ -71,20 +70,21 @@ auto lined(Plan& plan, const imaging_glyph_page& page, Resource picture, float h
     };
     const auto held = [&] {
         const auto table = table_of(page.texels.x, page.texels.y);
-        return Laid_sites{.content = table, .table = plan.supplied(imaging_glyph_role_cells, table), .contours = plan.supplied(imaging_glyph_role_contours, any_table)};
+        return Laid_sites{.content = table, .table = plan.supplied(imaging_glyph_role_cells, table), .contours = plan.supplied(imaging_glyph_role_contours, whole_plane())};
     };
     const auto laid = [&] { return sites_along_rows(plan, work, lead_of(plan, work, picture), plan.supplied(imaging_glyph_role_detail, work.whole), true); };
     const auto sites = plan.holds(imaging_glyph_role_cells) ? held() : laid();
-    return {.columns = sites.content.extent[0], .rows = sites.content.extent[1], .sites = sites, .owners = owners_of(plan, work, sites), .ground = work.ground()};
+    const auto ground = work.ground();
+    return {.columns = sites.content.extent[0], .rows = sites.content.extent[1], .sites = sites, .owners = owners_of(plan, ground, work.farthest(), sites), .ground = ground};
 }
 
 auto places_along(Plan& plan, const imaging_glyph_page& page, const Celled& celled) -> Resource {
-    const auto table = [&](scheduling_format format) { return standing_whole(plane(format, celled.columns, celled.rows)); };
+    const auto table = [&](scheduling_format format) { return whole_plane(format, celled.columns, celled.rows); };
     const auto kept = plan.kept(2U, as_role(imaging_glyph_role_places, table(scheduling_format_rg32_uint)));
     const auto cells = celled.columns * celled.rows;
     const auto links = plan.run({.function = "imaging_glyph_links"},
         std::array{table(scheduling_format_rg32_uint), scheduling::ranks(cells)},
-        {.resources = {celled.sites.table, celled.owners, celled.sites.contours, kept.previous, plan.supplied(std::uint32_t{imaging_glyph_role_guides} + imaging_guide_motion, any_table)},
+        {.resources = {celled.sites.table, celled.owners, celled.sites.contours, kept.previous, plan.supplied(std::uint32_t{imaging_glyph_role_guides} + imaging_guide_motion, whole_plane())},
             .records = {Record{page}, Record{celled.ground}}});
     const auto ranked = scheduling::ranked(plan, links[1], cells, scheduling::grouped(plan, cells, scheduling_group_threads, Resource::none));
     const auto numbers = cells + 1U;
@@ -99,7 +99,7 @@ auto places_along(Plan& plan, const imaging_glyph_page& page, const Celled& cell
     return kept.next;
 }
 
-auto carried(const imaging_glyph_page& page, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
+auto carried(const imaging_glyph_page& page, const scheduling_request& request, bool on_rows) -> std::expected<void, scheduling_refusal> {
     const bool part = page.whole.x != request.width || page.whole.y != request.height;
     const bool stood = includes(request.held, imaging_glyph_role_cells);
     const bool reads = includes(request.held, imaging_glyph_role_text);
@@ -109,51 +109,51 @@ auto carried(const imaging_glyph_page& page, const scheduling_request& request) 
         supplies(request, imaging_glyph_role_sheet, "sheet"),
         supplies(request, imaging_glyph_role_choices, "choices", part),
         supplies(request, imaging_glyph_role_inks, "inks", part),
-        supplies(request, imaging_glyph_role_cells, "cells", part && stands_on_rows(page, request)),
-        within("texels", std::min(page.texels.x, page.texels.y), stood ? 1.0 : 0.0, shading_grid_longest_side),
+        supplies(request, imaging_glyph_role_cells, "cells", part && on_rows),
+        within("texels.x", page.texels.x, stood ? 1.0 : 0.0, shading_grid_longest_side),
+        within("texels.y", page.texels.y, stood ? 1.0 : 0.0, shading_grid_longest_side),
         within("size", page.size, pixel, scheduling::greatest_finite),
         within("side", page.side, 1.0, imaging_glyph_side),
         within("count", page.count, 1.0, shading_grid_longest_side),
         within("weights", page.weights, 0.0, page.count),
         within("letters", page.letters, reads ? 1.0 : 0.0, double{shading_grid_longest_side} * double{shading_grid_longest_side}),
         within_limits(page, page.size, page.aspect, page.areas),
-        !stood && (stands_on_rows(page, request) || page.rows.stagger != 0.0F || page.rows.turn != 0.0F) ? within_limits(page, page.rows) : std::expected<void, scheduling_refusal>{});
+        !stood && (on_rows || page.rows.stagger != 0.0F || page.rows.turn != 0.0F) ? within_limits(page, page.rows) : std::expected<void, scheduling_refusal>{});
 }
 
-auto planned(const imaging_glyph_page& page, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+auto planned(const imaging_glyph_page& stated, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    const auto page = placed(stated, request);
+    const bool on_rows = stands_on_rows(page, request);
     Plan plan{request, imaging_glyph_role_shown};
-    return carried(page, request).transform([&] {
+    return carried(page, request, on_rows).transform([&] {
         const Record record{page};
         const auto image = plan.picture(scheduling_format_any);
         const auto picture = plan.supplied(imaging_glyph_role_picture, image);
-        const auto sheet = plan.supplied(imaging_glyph_role_sheet, any_table);
-        const auto text = plan.supplied(imaging_glyph_role_text, any_table);
+        const auto sheet = plan.supplied(imaging_glyph_role_sheet, whole_plane());
+        const auto text = plan.supplied(imaging_glyph_role_text, whole_plane());
         const auto height = static_cast<float>(std::min(page.whole.x, page.whole.y)) * page.size;
-        const bool lines = stands_on_rows(page, request) || plan.holds(imaging_glyph_role_cells);
+        const bool lines = on_rows || plan.holds(imaging_glyph_role_cells);
         const auto [columns, rows] = counted_cells(lines || page.course.hand + page.rows.turn != 0.0F ? shading_kernel_origin{} : page.texels, page.whole, height * page.aspect, height);
         const auto closer = lines ? std::pow(page.rows.finest, std::max(page.rows.crowding.x, page.rows.crowding.y)) : 1.0F;
         const auto divided = [&](std::uint32_t cells, std::uint32_t pixels) {
-            const auto stated = cells * page.areas;
-            return std::max(stated, std::min(static_cast<std::uint32_t>(std::ceil(closer * static_cast<float>(stated))), pixels));
+            const auto stated_cells = cells * page.areas;
+            return std::max(stated_cells, std::min(static_cast<std::uint32_t>(std::ceil(closer * static_cast<float>(stated_cells))), pixels));
         };
-        const auto parts = resized(plan, picture, image, standing_whole(plane(scheduling_format_rgba16_float, divided(columns, page.whole.x), divided(rows, page.whole.y))));
+        const auto parts = resized(plan, picture, image, whole_plane(scheduling_format_rgba16_float, divided(columns, page.whole.x), divided(rows, page.whole.y)));
         const auto covered = static_cast<float>(page.side * page.side) / static_cast<float>(page.areas * page.areas);
         const auto shapes = plan.run({.function = "imaging_glyph_shapes", .weight = covered},
-            standing_whole(plane(scheduling_format_rgba16_float, page.count, ((page.areas * page.areas) + 3U) / 4U)),
+            whole_plane(scheduling_format_rgba16_float, page.count, ((page.areas * page.areas) + 3U) / 4U),
             {.resources = {sheet}, .records = {record}});
         const auto compared = static_cast<float>(page.count);
-        const auto tones =
-            plan.run({.function = "imaging_glyph_ranks", .weight = compared}, standing_whole(plane(scheduling_format_rg32_float, page.count, 1U)), {.resources = {shapes}, .records = {record}});
+        const auto tones = plan.run({.function = "imaging_glyph_ranks", .weight = compared}, whole_plane(scheduling_format_rg32_float, page.count, 1U), {.resources = {shapes}, .records = {record}});
         const auto grid = imaging_glyph_grid(page, page.whole.x, page.whole.y);
         const auto celled = lines ? lined(plan, page, picture, height) : Celled{.columns = grid.x, .rows = grid.y};
-        const bool follows = text != Resource::none && celled.owners != Resource::none && !plan.holds(imaging_glyph_role_choices);
-        const auto places = follows ? places_along(plan, page, celled) : Resource::none;
-        const std::array outputs{
-            as_role(imaging_glyph_role_choices, standing_whole(plane(scheduling_format_rgba32_float, celled.columns, celled.rows))),
-            as_role(imaging_glyph_role_inks, standing_whole(plane(scheduling_format_rgba16_float, celled.columns, celled.rows)))
-        };
+        const auto places = text != Resource::none && celled.owners != Resource::none && !plan.holds(imaging_glyph_role_choices) ? places_along(plan, page, celled) : Resource::none;
         const auto chosen = plan.run({.function = "imaging_glyph_choices", .weight = page.shaping > 0.0F ? compared : 1.0F},
-            outputs,
+            std::array{
+                as_role(imaging_glyph_role_choices, whole_plane(scheduling_format_rgba32_float, celled.columns, celled.rows)),
+                as_role(imaging_glyph_role_inks, whole_plane(scheduling_format_rgba16_float, celled.columns, celled.rows))
+            },
             {.resources = {parts, shapes, tones, celled.sites.table, text, places}, .records = {record}});
         std::vector drawn{picture, sheet, chosen[0], chosen[1], celled.sites.table, celled.owners, celled.sites.contours};
         const std::vector reach(drawn.size(), Reach{});
@@ -164,8 +164,8 @@ auto planned(const imaging_glyph_page& page, const scheduling_request& request) 
 
 }
 
-extern "C" auto imaging_glyph_plan(const imaging_glyph_page* page, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(placed(*page, *request), *request); }, storage, size, refusal);
-}
+// --- [INTERFACE]
+
+SCHEDULING_PLAN(imaging_glyph, imaging_glyph_page, page)
 
 }

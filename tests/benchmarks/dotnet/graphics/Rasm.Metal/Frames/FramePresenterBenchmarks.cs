@@ -6,19 +6,18 @@ using Rasm.Benchmarking;
 using Rasm.Graphics.Benchmarks;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Frames;
+using Rasm.Testing;
 
 namespace Rasm.Metal.Benchmarks.Frames;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("FramePresenter", "Metal", CpuCounterDiagnoser.ProcessCounters)]
-public class FramePresenterBenchmarks {
+public class FramePresenterBenchmarks : RendererBenchmarks {
     private static readonly Meter s_metrics = new(nameof(FramePresenterBenchmarks));
     private static readonly Histogram<double> s_gpuDuration = s_metrics.CreateHistogram<double>("metal.gpu.duration", "s");
     private static readonly Histogram<double> s_scheduleDuration = s_metrics.CreateHistogram<double>("metal.schedule.duration", "s");
 
-    private EnvIO? _scope;
-    private MetalRenderer? _renderer;
     private IMTLTexture? _picture;
     private IMTLTexture? _target;
     private Half[] _source = [];
@@ -28,32 +27,31 @@ public class FramePresenterBenchmarks {
 
     // --- [LIFECYCLE]
 
-    [GlobalSetup]
-    public void Prepare() {
+    protected override void Begin() {
         PixelExtent extent = Plates.Extent(PictureSize.Delivery4K);
-        EnvIO scope = EnvIO.New(token: CancellationToken.None);
-        _scope = scope;
-        IMTLDevice device = MTLDevice.SystemDefault ?? throw new PlatformNotSupportedException(nameof(MTLDevice.SystemDefault));
-        _renderer = use(MetalRenderer.For(device)).Run(scope);
-        _source = [.. Enumerable.Range(0, extent.Width * extent.Height).SelectMany(at => Shaded(at % extent.Width, at / extent.Width))];
-        IMTLTexture picture = Allocated(Format, MTLTextureUsage.ShaderRead);
-        Fill(picture);
-        (_picture, _target) = (picture, Allocated(MTLPixelFormat.RGBA16Float, MTLTextureUsage.RenderTarget));
-        _ = Draw();
-        RequireShown();
+        _source = GC.AllocateUninitializedArray<Half>(extent.Width * extent.Height * PixelSamples.Channels);
+        for (int at = 0; at < extent.Width * extent.Height; at++) {
+            (int y, int x) = int.DivRem(at, extent.Width);
+            int offset = at * PixelSamples.Channels;
+            (_source[offset], _source[offset + 1], _source[offset + 2], _source[offset + 3]) = ((Half)(x % 256 / 256f), (Half)(y % 256 / 256f), (Half)0.25f, Half.One);
+        }
 
-        static Half[] Shaded(int x, int y) => [(Half)(x % 256 / 256f), (Half)(y % 256 / 256f), (Half)0.25f, Half.One];
+        _picture = Allocated(Format, MTLTextureUsage.ShaderRead);
+        Fill(_picture);
+        _target = Allocated(MTLPixelFormat.RGBA16Float, MTLTextureUsage.RenderTarget);
+        _ = Draw();
+        Verify();
 
         IMTLTexture Allocated(MTLPixelFormat format, MTLTextureUsage usage) {
             using MTLTextureDescriptor descriptor = MTLTextureDescriptor.CreateTexture2DDescriptor(format, (nuint)extent.Width, (nuint)extent.Height, mipmapped: false);
             (descriptor.StorageMode, descriptor.Usage) = (MTLStorageMode.Shared, usage);
-            return device.CreateTexture(descriptor) ?? throw new InvalidOperationException(nameof(IMTLDevice.CreateTexture));
+            return use(() => Resource.Device.CreateTexture(descriptor) ?? throw new InvalidOperationException(nameof(IMTLDevice.CreateTexture))).Run(Scope);
         }
     }
 
     [Benchmark]
     public Unit Draw() {
-        MetalRenderer renderer = DigestValidator.Required(_renderer);
+        MetalRenderer renderer = Resource;
         using MTLRenderPassDescriptor pass = new();
         MTLRenderPassColorAttachmentDescriptor color = pass.ColorAttachments[0];
         (color.Texture, color.LoadAction, color.StoreAction) = (DigestValidator.Required(_target), MTLLoadAction.Clear, MTLStoreAction.Store);
@@ -70,14 +68,6 @@ public class FramePresenterBenchmarks {
         return unit;
     }
 
-    [GlobalCleanup]
-    public void Verify() {
-        using EnvIO released = DigestValidator.Required(_scope);
-        using IMTLTexture picture = DigestValidator.Required(_picture);
-        using IMTLTexture target = DigestValidator.Required(_target);
-        RequireShown();
-    }
-
     // --- [VERIFICATION]
 
     private void Fill(IMTLTexture picture) {
@@ -91,14 +81,9 @@ public class FramePresenterBenchmarks {
         }
     }
 
-    private void RequireShown() {
-        IMTLTexture target = DigestValidator.Required(_target);
-        Half[] shown = new Half[_source.Length];
-        unsafe {
-            fixed (Half* start = shown)
-                target.GetBytes((nint)start, (nuint)shown.Length * (nuint)sizeof(Half) / target.Height, MTLRegion.Create2D(0, 0, (int)target.Width, (int)target.Height), 0);
-        }
-
+    protected override void Verify() {
+        _ = DigestValidator.Required(_picture);
+        Half[] shown = ReadPixels<Half>(DigestValidator.Required(_target), PixelSamples.Channels);
         DigestValidator.Require(nameof(Draw), _source.Zip(shown).All(static pair => float.Abs((float)pair.First - (float)pair.Second) < 0.01f));
     }
 }

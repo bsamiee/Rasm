@@ -47,7 +47,7 @@ typedef struct effect_layer_group {
     float opening PARAMETER(parameter_unit_drawing, -1.0F, INFINITY, "Points in from its sides to the empty middle, which is left out. Below 0 to draw all of it");
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the group in the result");
     uint32_t body MEANING("Bytes from the first body to that of the group, whose rows follow it");
-    uint32_t first_color MEANING("First of its colors");
+    uint32_t colors MEANING("Bytes from the first body to the first of this group's premultiplied half4 colors, 0 for none");
     shading_texture_wrap across MEANING("What its body shows to the left and right of its picture");
     shading_texture_wrap down MEANING("The same above and below it");
     uint32_t reserved;

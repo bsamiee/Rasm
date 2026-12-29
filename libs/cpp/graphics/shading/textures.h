@@ -95,6 +95,12 @@ MEANING("Shares of a picture that a shape so large spans across and down, 1 wher
 
 constexpr constant metal::sampler edge_texels(metal::coord::pixel, metal::address::clamp_to_edge);
 constexpr constant metal::sampler edge_linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
+constexpr constant metal::sampler unit_nearest(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::nearest);
+constexpr constant metal::sampler unit_linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+constexpr constant metal::sampler zero_linear(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
+constexpr constant metal::sampler tile_linear(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
+constexpr constant metal::sampler panorama_linear(metal::coord::normalized, metal::s_address::repeat, metal::t_address::clamp_to_edge, metal::filter::linear);
+constexpr constant metal::sampler edge_trilinear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::linear);
 constexpr constant float2 catmull_rom_bend(0.0F, 0.5F);
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -102,6 +108,19 @@ constexpr constant float2 catmull_rom_bend(0.0F, 0.5F);
 struct Sample_identity {
     auto operator()(const float4 stored) const -> float4 { return stored; }
 };
+
+template <typename Read>
+struct Sample_grid {
+    uint2 extent;
+    Read read;
+
+    auto get_width() const -> uint { return extent.x; }
+
+    auto get_height() const -> uint { return extent.y; }
+};
+
+template <typename Read>
+Sample_grid(uint2, Read) -> Sample_grid<Read>;
 
 template <typename Texture>
 struct Texture_level {
@@ -242,8 +261,7 @@ static inline auto read_or(const Texture texture, const uint2 at, const decltype
 }
 
 static inline auto sampled_or(const metal::texture2d<float> texture, const float2 uv, const float4 absent) -> float4 {
-    constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    return metal::is_null_texture(texture) ? absent : texture.sample(linear, uv, metal::level(0.0F));
+    return metal::is_null_texture(texture) ? absent : texture.sample(unit_linear, uv, metal::level(0.0F));
 }
 
 static inline auto texel_under(const float2 uv, const uint2 extent) -> uint2 { return metal::min(uint2(metal::saturate(uv) * float2(extent)), metal::subsat(extent, uint2(1U))); }
@@ -274,11 +292,14 @@ template <typename T>
 
 static inline auto sampled_normal(const metal::texture2d<float, metal::access::read> normals, const uint2 at) -> float3 { return safe_normalize(read_or(normals, at, float4(0.0F)).xyz, 1e-6F); }
 
-template <typename T>
-static inline auto same_chart(const metal::texture2d<T, metal::access::read> charts, const uint2 pixel) {
-    const bool mapped = !metal::is_null_texture(charts);
-    const T chart = mapped ? charts.read(pixel).x : T(0);
-    return [=](const uint2 neighbor) { return !mapped || chart == charts.read(neighbor).x; };
+template <typename... T>
+static inline auto same_chart(const uint2 pixel, const metal::texture2d<T, metal::access::read>... charts) {
+    const auto matching = [&](const auto map) {
+        const bool mapped = !metal::is_null_texture(map);
+        const auto label = read_or(map, pixel, decltype(map.read(pixel))(0)).x;
+        return [=](const uint2 neighbor) { return !mapped || label == map.read(neighbor).x; };
+    };
+    return [](const auto... match) { return [=](const uint2 neighbor) { return (... && match(neighbor)); }; }(matching(charts)...);
 }
 
 // --- [TABLES]
@@ -288,9 +309,8 @@ static inline auto table_size(const shading_texture_table table) -> uint { retur
 static inline auto table_entry(const shading_texture_table table, const uint index) -> float4 { return table.read(uint2(index % table.get_width(), index / table.get_width())); }
 
 static inline auto table_sample(const metal::texture2d<float> table, const float2 uv) -> float4 {
-    constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const float2 extent = float2(texture_extent(table));
-    return table.sample(linear, (metal::saturate(uv) * (extent - 1.0F) + 0.5F) / extent, metal::level(0.0F));
+    return table.sample(unit_linear, (metal::saturate(uv) * (extent - 1.0F) + 0.5F) / extent, metal::level(0.0F));
 }
 
 template <typename Table>

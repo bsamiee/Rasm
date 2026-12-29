@@ -39,8 +39,10 @@ public:
 
     ~Turn();
 
-    auto enter() -> std::expected<void, Failure>;
-    auto commit() -> std::expected<void, Failure>;
+    auto enter() -> std::expected<void, Failure> { return acquire(false); }
+
+    auto commit() -> std::expected<void, Failure> { return acquire(true); }
+
     auto land(double measured = 0.0) -> Taken;
     auto left() const -> double;
 
@@ -65,17 +67,17 @@ public:
     auto read(bool direct = false) const -> scheduling_cost;
 
     auto measured() const -> scheduling_cost {
-        const std::unique_lock held{lock_};
+        const std::scoped_lock held{lock_};
         return cost_;
     }
 
     auto tried() const -> scheduling_cost {
-        const std::unique_lock held{lock_};
+        const std::scoped_lock held{lock_};
         return trial_;
     }
 
     auto update(bool trial, std::invocable<scheduling_cost> auto learn) -> void {
-        const std::unique_lock held{lock_};
+        const std::scoped_lock held{lock_};
         auto& learned = trial ? trial_ : cost_;
         learned = std::invoke(std::move(learn), learned);
     }

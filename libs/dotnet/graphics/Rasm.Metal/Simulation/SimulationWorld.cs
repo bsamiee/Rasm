@@ -374,17 +374,11 @@ internal sealed unsafe class SimulationLibrary : IDisposable {
         using PinnedMemory pins = new();
         scheduling_shaders[] sources = [new() { bytes = own.PositionPointer, size = (nuint)own.Length }, .. shaders.Map(path => new scheduling_shaders { path = pins.Text(path) })];
         scheduling_shaders* first = pins.Of<scheduling_shaders>(sources);
-        (nint function, nint context) = renderer.Textures.NativeRoom;
-        scheduling_opening opening = new() {
-            archives = Named(pipelines.Folder), shipped = Named(pipelines.Shipped), script = Named(pipelines.Script),
-            memory = new scheduling_memory { room = (delegate* unmanaged[Cdecl]<void*, ulong, ulong>)function, context = (void*)context },
-        };
+        scheduling_opening opening = pipelines.Opening(path => (nint)pins.Text(path), renderer.Textures);
         scheduling_opening* stated = &opening;
         return SimulationNative.simulation_interface_verify(SimulationNative.InterfaceDigest).Answered(error: null, typeof(SimulationNative))
             .Bind(_ => Made((library, error) => SimulationNative.simulation_library_open(Pointer(queue), first, (nuint)sources.Length, stated, (simulation_library**)library, error), renderer.Device.Name))
             .Map(library => new SimulationLibrary((simulation_library*)library, renderer.Pace.Parameters));
-
-        sbyte* Named(Option<string> path) => (sbyte*)path.Map(held => (nint)pins.Text(held)).IfNone(0);
     }
 
     // --- [CALLS]

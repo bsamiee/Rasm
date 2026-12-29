@@ -20,7 +20,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { imaging_difference_most_reach = 8U, imaging_difference_most_density = 1024U };
+enum : uint32_t { imaging_difference_most_reach = 8U, imaging_difference_most_density = 1024U, imaging_difference_constant_down = 0U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -101,7 +101,7 @@ template <typename First, typename Second>
             };
             return shift.x * shift.x + shift.y * shift.y <= reach * reach ? closer() : held;
         };
-        return fold(Steps<widest * widest>(side * side), start, nearer, [&](const float4 held) { return metal::length_squared(held) > unseen; });
+        return fold(Steps<widest * widest>(reach > 0 ? side * side : 0U), start, nearer, [&](const float4 held) { return metal::length_squared(held) > unseen; });
     };
     const float4 forward = matched(own_first, second, own_second - own_first);
     const float4 backward = -matched(own_second, first, own_first - own_second);

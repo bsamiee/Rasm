@@ -69,12 +69,9 @@ using graphics::shading::wavelength_lanes;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr constant uint shaded_rows = __builtin_offsetof(material_texel, pores) / sizeof(float4);
-constexpr constant uint covariance_row = material_property_slope_covariance / 4U;
-constexpr constant uint opacity_row = material_property_geometry_opacity / 4U;
-constexpr constant uint opacity_lane = material_property_geometry_opacity % 4U;
-constexpr constant uint relief_row = material_property_coat_height / 4U;
-constexpr constant uint sheet_row = material_property_sheet_height / 4U;
+constexpr constant ulong visible_rows = material_surface_rows | material_stored_rows(material_property_sky, material_property_spread_slope);
+constexpr constant uint relief_row = material_row(material_property_coat_height);
+constexpr constant uint sheet_row = material_row(material_property_sheet_height);
 
 enum : uint { support, sheet_face = 4U, sheet_back, sheet_rim };
 
@@ -385,9 +382,9 @@ struct Shell {
 
 auto relief_pitch(const device material_part& part) -> float2 { return float2(texture_extent(part.rows)) / float2(part.extent); }
 
-auto relief_cell(const device material_part& part, const float2 cell, const uint layer) -> float4 {
-    constexpr metal::sampler tiled(metal::filter::linear, metal::address::repeat);
-    return part.rows.gather(tiled, (cell + 1.0F) / float2(texture_extent(part.rows)), material_row_slice(part.varying, layer == support ? relief_row : sheet_row), int2(0), metal::component::x);
+template <auto Channel>
+[[gnu::always_inline]] auto gather_row(const device material_part& part, const float2 uv, const uint row) -> float4 {
+    return part.rows.gather(tile_linear, uv, material_row_slice(part.varying, row), int2(0), Channel);
 }
 
 MEANING("Height between four texels, then its rise per texel right and down") auto relief_sample(const float4 values, const float2 share) -> float3 {
@@ -396,17 +393,14 @@ MEANING("Height between four texels, then its rise per texel right and down") au
 }
 
 auto relief_at(const device material_part& part, const float2 at, const uint layer) -> float3 {
-    constexpr metal::sampler tiled(metal::filter::linear, metal::address::repeat);
     const float2 cell = metal::floor(at);
     const float2 middle = (cell + 1.0F) / float2(texture_extent(part.rows));
-    const uint slice = material_row_slice(part.varying, sheet_row);
-    const auto front = [&] { return relief_cell(part, cell, layer); };
     const auto sampled = [&](const float4 values) { return relief_sample(values, at - cell); };
     const auto covered = [&] {
-        const float4 areas = part.rows.gather(tiled, middle, slice, int2(0), metal::component::z);
+        const float4 areas = gather_row<metal::component::z>(part, middle, sheet_row);
         const float3 total = sampled(areas);
         const auto surface = [&] {
-            const float4 held = layer == sheet_back ? part.rows.gather(tiled, middle, slice, int2(0), metal::component::y) : front();
+            const float4 held = layer == sheet_back ? gather_row<metal::component::y>(part, middle, sheet_row) : gather_row<metal::component::x>(part, middle, sheet_row);
             const float3 sum = sampled(areas * held);
             const float inverse = safe_div(1.0F, total.x);
             const float height = sum.x * inverse;
@@ -414,7 +408,7 @@ auto relief_at(const device material_part& part, const float2 at, const uint lay
         };
         return layer == sheet_rim ? total : surface();
     };
-    return layer == support ? sampled(front()) : covered();
+    return layer == support ? sampled(gather_row<metal::component::x>(part, middle, relief_row)) : covered();
 }
 
 auto relief_gap(const device material_part& part, const float4 point, const uint layer) -> float {
@@ -448,9 +442,9 @@ auto shell_path(const thread Shell& shell, const float2 heights, const float3 or
         const float2 risen = metal::select(float2(1.0F), along, deeper < 0.0F);
         const float aside = metal::max3(entered.x, entered.y, entered.z);
         const float opens = metal::max3(aside, sunk.x, sunk.y);
-        const float ends = metal::min3(metal::min3(left.x, left.y, left.z), risen.x, risen.y);
-        const bool crosses = opens <= ends && !metal::any(entry < 0.0F && exit < 0.0F) && !metal::any(deep < 0.0F && deeper < 0.0F);
         const float beside = metal::min3(left.x, left.y, left.z);
+        const float ends = metal::min3(beside, risen.x, risen.y);
+        const bool crosses = opens <= ends && !metal::any(entry < 0.0F && exit < 0.0F) && !metal::any(deep < 0.0F && deeper < 0.0F);
         const uint in = opens <= 0.0F ? held.sides.x : aside < opens ? 0U : uint(highest_lane(entered)) + 1U;
         const uint out = ends >= 1.0F ? held.sides.y : beside > ends ? 0U : uint(highest_lane(-left)) + 1U;
         const float length = held.span.last - held.span.first;
@@ -507,7 +501,7 @@ auto relief_crossing(const device material_part& part, const uint layer, const f
         const float2 last = start.xy + found.at * way.xy;
         const float2 cell = metal::floor(metal::min(first, last));
         const bool local = layer == support && metal::all(metal::max(first, last) <= cell + 1.0F);
-        const float4 heights = local ? relief_cell(part, cell, support) : float4(0.0F);
+        const float4 heights = local ? gather_row<metal::component::x>(part, (cell + 1.0F) / float2(size), relief_row) : float4(0.0F);
         const auto before = [&](const float distance) {
             const float4 point = start + distance * way;
             const float left = local ? point.z - point.w * relief_sample(heights, point.xy - cell).x : relief_gap(part, point, layer);
@@ -692,23 +686,20 @@ auto strand_patch(const device material_shape_instance& shape, const device mate
 // --- [ROWS]
 
 auto row_at(const device material_part& part, const float2 place, const uint row) -> float4 {
-    constexpr metal::sampler tiled(metal::filter::linear, metal::address::repeat);
     const uint slice = material_row_slice(part.varying, row);
     const uint4 properties = row * 4U + uint4(0U, 1U, 2U, 3U);
-    return (part.varying >> row & 1UL) != 0UL ? sampled_properties(part.rows, tiled, place / float2(part.extent), properties, slice) : reinterpret_cast<const device float4*>(&part.uniform_texel)[row];
+    return (part.varying >> row & 1UL) != 0UL ? sampled_properties(part.rows, tile_linear, place / float2(part.extent), properties, slice)
+                                              : reinterpret_cast<const device float4*>(&part.uniform_texel)[row];
 }
 
 auto filter_slope_covariance(const device material_part& part, const float2 place, const uint row, const float2 mean) -> float3 {
-    constexpr metal::sampler tiled(metal::filter::linear, metal::address::repeat);
     const auto gathered = [&] {
-        const uint slice = material_row_slice(part.varying, row);
         const float2 uv = place / float2(part.extent);
         const float4 weight = texel_weights(part.rows, uv);
-        const float4 x = part.rows.gather(tiled, uv, slice, int2(0), metal::component::y) - mean.x;
-        const float4 y = part.rows.gather(tiled, uv, slice, int2(0), metal::component::z) - mean.y;
-        const float xx = metal::dot(weight, x * x);
-        const float yy = metal::dot(weight, y * y);
-        return float3(xx + yy, xx - yy, 2.0F * metal::dot(weight, x * y));
+        const float4 x = gather_row<metal::component::y>(part, uv, row) - mean.x;
+        const float4 y = gather_row<metal::component::z>(part, uv, row) - mean.y;
+        const float3 moments = weight * metal::float3x4(x * x, y * y, x * y);
+        return float3(moments.x + moments.y, moments.x - moments.y, 2.0F * moments.z);
     };
     return (part.varying >> row & 1UL) != 0UL ? gathered() : float3(0.0F);
 }
@@ -726,38 +717,30 @@ auto filter_slope_covariance(const device material_part& part, const float2 plac
 }
 
 auto flakes_at(const device material_part& part, const float2 place) -> Flakes {
-    const float4 fine = row_at(part, place, material_property_glint_density / 4U);
-    const float4 coarse = row_at(part, place, material_property_coarse_glint_density / 4U);
+    const float4 fine = row_at(part, place, material_row(material_property_glint_density));
+    const float4 coarse = row_at(part, place, material_row(material_property_coarse_glint_density));
     return {float2(fine.x, coarse.x), float2(fine.y, coarse.y), coarse.z};
 }
 
-template <uint... Property>
-constexpr auto rows_of(const metal::integer_sequence<uint, Property...>) -> ulong {
-    return (... | (1UL << (Property / 4U)));
-}
-
-constexpr constant ulong top_rows = rows_of(metal::integer_sequence<uint,
-    material_property_coat,
-    material_property_coat_roughness,
-    material_property_coat_darkening,
-    material_property_fuzz,
-    material_property_fuzz_lean,
-    material_property_coat_height>{});
-
-template <uint... Row>
-[[gnu::always_inline]] auto texel_at(const device material_part& part, const float2 body, const float2 top, metal::integer_sequence<uint, Row...>) -> material_texel {
-    const metal::array<float4, material_texel_rows> rows{{row_at(part, (top_rows >> Row & 1UL) != 0UL ? top : body, Row)...}};
+template <ulong Rows>
+[[gnu::always_inline]] auto texel_at(const device material_part& part, const float2 body, const float2 top) -> material_texel {
+    constexpr ulong coat_rows = material_stored_rows(
+        material_property_coat, material_property_coat_roughness, material_property_coat_darkening, material_property_fuzz, material_property_fuzz_lean, material_property_coat_height);
+    const auto rows = collected<material_texel_rows>([&](const uint row) {
+        const float2 place = (coat_rows >> row & 1UL) != 0UL ? top : body;
+        return (Rows >> row & 1UL) != 0UL ? row_at(part, place, row) : float4(0.0F);
+    });
     const auto& texel = reinterpret_cast<const thread material_texel&>(rows);
-    const float3 base = filter_slope_covariance(part, body, material_property_slope / 4U, texel.slope);
-    const float3 coat = filter_slope_covariance(part, top, material_property_coat_slope / 4U, texel.coat_slope);
-    const auto covariance = [&](const float2 place) { return row_at(part, place, material_property_slope_covariance / 4U); };
+    const float3 base = filter_slope_covariance(part, body, material_row(material_property_slope), texel.slope);
+    const float3 coat = filter_slope_covariance(part, top, material_row(material_property_coat_slope), texel.coat_slope);
+    const auto covariance = [&](const float2 place) { return row_at(part, place, material_row(material_property_slope_covariance)); };
     return with<&material_texel::slope_variance, &material_texel::coat_slope_variance, &material_texel::slope_covariance, &material_texel::coat_slope_covariance>(
         texel, texel.slope_variance + base.x, texel.coat_slope_variance + coat.x, covariance(body).xy + base.yz, covariance(top).zw + coat.yz);
 }
 
 auto body_place(const device material_part& part, const Tangent_plane plane, const float3 toward, const float2 place) -> float2 {
-    const auto row = [&](const float2 at, const uint property) { return row_at(part, at, property / 4U); };
-    const auto value = [&](const float2 at, const uint property) { return row(at, property)[property % 4U]; };
+    const auto row = [&](const float2 at, const material_property property) { return row_at(part, at, material_row(property)); };
+    const auto value = [&](const float2 at, const material_property property) { return row(at, property)[property % 4U]; };
     const float covered = part.varying != 0UL && metal::any(toward != 0.0F) ? row(place, material_property_coat).a : 0.0F;
     const auto refracted = [&] {
         const float4 top = row(place, material_property_coat_height);
@@ -783,95 +766,76 @@ struct Relief_wall {
 [[gnu::noinline]] auto relief_wall(const device material_part& part, const float2 place, const float share) -> Relief_wall {
     const float2 pitch = relief_pitch(part);
     const auto height = [&](const int2 step) { return row_at(part, place + float2(step) / pitch, relief_row).x; };
-    const float2 rise = height_slope([&](const int2 step) {
-        const int2 along(-step.y, step.x);
-        return 0.25F * (height(step - along) + 2.0F * height(step) + height(step + along));
-    });
+    const auto softened = [](const auto read, const auto at, const auto along) { return 0.25F * (read(at - along) + 2.0F * read(at) + read(at + along)); };
+    const float2 rise = height_slope(height(int2(0)), [&](const int2 step) { return softened(height, step, int2(-step.y, step.x)); });
     const float2 uphill = safe_normalize(rise);
     const float2 along = float2(-uphill.y, uphill.x) / pitch;
-    const auto sky = [&](const float2 at) { return row_at(part, at, material_property_sky / 4U); };
-    return {place + share * uphill / pitch, pitch * rise, 0.25F * (sky(place - along) + 2.0F * sky(place) + sky(place + along))};
+    const auto sky = [&](const float2 at) { return row_at(part, at, material_row(material_property_sky)); };
+    return {place + share * uphill / pitch, pitch * rise, softened(sky, place, along)};
 }
 
-template <uint Rows = shaded_rows>
+template <ulong Rows = material_surface_rows>
 [[gnu::always_inline]] auto make_shading_point(const device material_part& part, const Patch patch, const float3 toward, const bool traced = true) -> Shading_point {
-    const float share = patch.wall();
-    const Relief_wall wall = share > 0.0F ? relief_wall(part, patch.place, share) : Relief_wall{patch.place, {}, {}};
-    const float2 body = body_place(part, patch.plane, toward, wall.place);
-    const material_texel read = texel_at(part, body, wall.place, metal::make_integer_sequence<uint, Rows>{});
-    const auto side = [&]() __attribute__((always_inline)) {
-        const auto slope = [&](const float2 held) { return metal::mix(held, wall.slope, share); };
-        return with<&material_texel::slope, &material_texel::coat_slope, &material_texel::spread_slope, &material_texel::sky, &material_texel::visibility>(
-            read, slope(read.slope), slope(read.coat_slope), slope(read.spread_slope), metal::mix(float3(read.sky), wall.sky.xyz, share), metal::mix(read.visibility, wall.sky.w, share));
-    };
-    const material_texel texel = share > 0.0F ? side() : read;
-    const auto parted = [&]() __attribute__((always_inline)) {
-        const float4 met = row_at(part, patch.place, material_property_wall / 4U);
-        const float4 reach = row_at(part, patch.place, material_property_wall_depth / 4U);
-        const float4 other = row_at(part, patch.place, material_property_second_wall / 4U);
-        const float4 extent = row_at(part, patch.place, material_property_second_wall_depth / 4U);
-        const float4 gap = row_at(part, patch.place, material_property_drop_slope / 4U);
-        const auto liquid = [&] {
-            const Tangent_plane plane = patch.plane.turned(toward);
-            const bool behind = patch.plane.is_behind(toward);
-            const float glass = behind ? metal::fdim(texel.surface.thickness, extent.w + gap.z) : gap.z;
-            const float2 shift = glass * plane.shift(0.0F, toward, texel.surface.ior) + (behind ? 0.0F : extent.w) * plane.shift(0.0F, toward, 1.0F);
-            return row_at(part, patch.place + shift, material_property_drop_slope / 4U);
+    const auto grounded = [&]() __attribute__((always_inline)) -> Shading_point {
+        const float share = patch.wall();
+        const Relief_wall wall = share > 0.0F ? relief_wall(part, patch.place, share) : Relief_wall{patch.place, {}, {}};
+        const float2 body = body_place(part, patch.plane, toward, wall.place);
+        const material_texel read = texel_at<Rows>(part, body, wall.place);
+        const auto side = [&]() __attribute__((always_inline)) {
+            const auto slope = [&](const float2 held) { return metal::mix(held, wall.slope, share); };
+            return with<&material_texel::slope, &material_texel::coat_slope, &material_texel::spread_slope, &material_texel::sky, &material_texel::visibility>(
+                read, slope(read.slope), slope(read.coat_slope), slope(read.spread_slope), metal::mix(float3(read.sky), wall.sky.xyz, share), metal::mix(read.visibility, wall.sky.w, share));
         };
-        const float4 wet = extent.w > 0.0F && metal::any(toward != 0.0F) ? liquid() : gap;
-        const material_texel inside = with<&material_texel::second_wall,
-            &material_texel::second_wall_lean,
-            &material_texel::second_wall_roughness,
-            &material_texel::second_wall_depth,
-            &material_texel::second_wall_share,
-            &material_texel::second_wall_from,
-            &material_texel::cavity,
-            &material_texel::drop_slope,
-            &material_texel::front_glass,
-            &material_texel::drop_index>(texel, packed_float2(other.xy), other.z, other.w, extent.x, extent.y, extent.z, extent.w, packed_float2(wet.xy), gap.z, wet.w);
-        return with<&material_texel::wall, &material_texel::wall_lean, &material_texel::wall_roughness, &material_texel::wall_depth, &material_texel::wall_share, &material_texel::wall_from>(inside,
-            packed_float2(met.xy),
-            met[material_property_wall_lean % 4U],
-            met[material_property_wall_roughness % 4U],
-            reach[material_property_wall_depth % 4U],
-            reach[material_property_wall_share % 4U],
-            reach[material_property_wall_from % 4U]);
-    };
-    const bool walks = traced && ((part.flags & material_part_flags_sheet) == 0U || texel.surface.thickness <= 0.0F);
-    const auto suspended = [&]() __attribute__((always_inline)) -> Shading_point {
-        constexpr metal::sampler tiled(metal::filter::linear, metal::address::repeat);
-        const float2 uv = patch.place / float2(part.extent);
-        const float4 areas = texel_weights(part.rows, uv) * part.rows.gather(tiled, uv, material_row_slice(part.varying, sheet_row), int2(0), metal::component::z);
-        const float4 weight = areas * safe_div(1.0F, metal::dot(areas, float4(1.0F)));
-        const auto colored = [&](const uint row) {
-            const uint slice = material_row_slice(part.varying, row);
-            const auto gathered = [&] {
-                return float4(metal::dot(weight, part.rows.gather(tiled, uv, slice, int2(0), metal::component::x)),
-                    metal::dot(weight, part.rows.gather(tiled, uv, slice, int2(0), metal::component::y)),
-                    metal::dot(weight, part.rows.gather(tiled, uv, slice, int2(0), metal::component::z)),
-                    metal::dot(weight, part.rows.gather(tiled, uv, slice, int2(0), metal::component::w)));
+        const material_texel texel = share > 0.0F ? side() : read;
+        const auto parted = [&]() __attribute__((always_inline)) -> material_texel {
+            const auto rows = collected<material_texel_rows>(
+                [&](const uint row) { return (material_wall_rows >> row & 1UL) != 0UL ? row_at(part, patch.place, row) : reinterpret_cast<const thread float4*>(&texel)[row]; });
+            const auto& glass = reinterpret_cast<const thread material_texel&>(rows);
+            const auto liquid = [&]() __attribute__((always_inline)) {
+                const Tangent_plane plane = patch.plane.turned(toward);
+                const bool behind = patch.plane.is_behind(toward);
+                const float depth = behind ? metal::fdim(glass.surface.thickness, glass.cavity + glass.front_glass) : glass.front_glass;
+                const float2 shift = depth * plane.shift(0.0F, toward, glass.surface.ior) + (behind ? 0.0F : glass.cavity) * plane.shift(0.0F, toward, 1.0F);
+                const float4 wet = row_at(part, patch.place + shift, material_row(material_property_drop_slope));
+                return with<&material_texel::drop_slope, &material_texel::drop_index>(glass, packed_float2(wet.xy), wet.w);
             };
-            return (part.varying >> row & 1UL) != 0UL ? gathered() : row_at(part, patch.place, row);
+            return glass.cavity > 0.0F && metal::any(toward != 0.0F) ? liquid() : glass;
+        };
+        const bool walks = traced && ((part.flags & material_part_flags_sheet) == 0U || texel.surface.thickness <= 0.0F);
+        return {lit_surface(texel.surface.transmission.a > 0.0F ? parted() : texel, patch.plane, toward, {}, walks, part.depth), with<&Patch::place>(patch, share > 0.0F ? patch.place : body)};
+    };
+    const auto suspended = [&]() __attribute__((always_inline)) -> Shading_point {
+        const float2 uv = patch.place / float2(part.extent);
+        const float4 areas = texel_weights(part.rows, uv) * gather_row<metal::component::z>(part, uv, sheet_row);
+        const float4 weight = areas * safe_div(1.0F, metal::dot(areas, float4(1.0F)));
+        const auto colored = [&](const material_property property) {
+            const uint row = material_row(property);
+            const auto gathered = [&] {
+                return weight
+                       * metal::float4x4(gather_row<metal::component::x>(part, uv, row),
+                           gather_row<metal::component::y>(part, uv, row),
+                           gather_row<metal::component::z>(part, uv, row),
+                           gather_row<metal::component::w>(part, uv, row));
+            };
+            return (part.varying >> row & 1UL) != 0UL ? gathered() : reinterpret_cast<const device float4*>(&part.uniform_texel)[row];
         };
         const bool front = patch.sheet == sheet_face;
-        const float4 tint = colored((front ? material_property_sheet_color : material_property_reverse_color) / 4U);
-        const float4 optics = colored(material_property_sheet_ior / 4U);
-        const float rough = front ? colored(sheet_row).w : optics.w;
+        const float4 tint = colored(front ? material_property_sheet_color : material_property_reverse_color);
+        const float4 optics = colored(material_property_sheet_ior);
+        const float rough = front ? colored(material_property_sheet_height).w : optics.w;
         const auto face = with<&shading_surface_properties::conductor, &shading_surface_properties::ior>(dielectric_surface(tint.rgb, rough), tint, optics.z);
-        const auto sheet = with<&material_texel::surface>(material_texel_unformed(), face);
-        return {lit_surface(sheet, patch.plane, toward, {}, false, part.depth), patch};
+        return {Lit_surface::facing(face, {}, patch.plane, toward), patch};
     };
-    return patch.sheet != support
-               ? suspended()
-               : Shading_point{
-                     lit_surface(texel.surface.transmission.a > 0.0F ? parted() : texel, patch.plane, toward, {}, walks, part.depth), with<&Patch::place>(patch, share > 0.0F ? patch.place : body)
-                 };
+    return patch.sheet == support ? grounded() : suspended();
 }
 
 auto opening_at(const device material_tables& tables, const thread Hit& hit, const float3 direction, const float3 passed, const float exterior_ior, const uint draw, const bool shadows) -> Opening {
     const device material_shape_instance& shape = tables.instances[hit.instance];
     const device material_part& part = tables.parts[hit.part];
-    const auto opacity = [&] { return row_at(part, triangle_place(part, hit.primitive, hit.at.xy), opacity_row)[opacity_lane]; };
+    const auto opacity = [&] {
+        constexpr auto property = material_property_geometry_opacity;
+        return row_at(part, triangle_place(part, hit.primitive, hit.at.xy), material_row(property))[property % 4U];
+    };
     const auto pane = [&] {
         const float3 heading = safe_normalize(shape.frame.turned(direction));
         const Lit_surface at = make_shading_point(part, triangle_patch(shape, part, hit), -heading).texel;
@@ -898,10 +862,10 @@ auto opening_at(const device material_tables& tables, const thread Hit& hit, con
         return flashing(flakes_of(texel), camera, sample_position(pixel), {lit_surface(texel, plane, toward, {}, false, part.depth), patch});
     };
     const auto mapped = [&]() __attribute__((always_inline)) {
-        const Shading_point met = make_shading_point<covariance_row>(part, patch, toward, false);
-        return flashing(flakes_at(part, met.patch.place), camera, sample_position(pixel), met);
+        const Shading_point met = make_shading_point<visible_rows>(part, patch, toward, false);
+        return patch.sheet == support ? flashing(flakes_at(part, met.patch.place), camera, sample_position(pixel), met) : met;
     };
-    return patch.sheet != support ? make_shading_point(part, patch, toward, false) : formed.shows(pixel, index) && patch.wall() <= 0.0F ? here() : mapped();
+    return patch.sheet == support && formed.shows(pixel, index) && patch.wall() <= 0.0F ? here() : mapped();
 }
 
 // --- [SCATTERING]
@@ -937,12 +901,13 @@ auto draws(constant material_path_view& view, const uint2 pixel) {
 }
 
 auto camera_ray(constant material_path_view& view, const uint2 pixel) -> Ray {
-    const float2 spread = view.centered != 0U ? float2(0.0F) : draws(view, pixel)(0U).xy - 0.5F;
+    const auto draw = draws(view, pixel);
+    const float2 spread = view.centered != 0U ? float2(0.0F) : draw(0U).xy - 0.5F;
     const float2 at = sample_position(pixel) + spread;
     const imaging_lens_focus focus = view.focus;
     const auto opened = [&] {
         const imaging_lens lens{.projection = view.view.camera.lens, .focus = focus};
-        const float2 place = Sample_point{draws(view, pixel)(lens_draw).xy}.disc();
+        const float2 place = Sample_point{draw(lens_draw).xy}.disc();
         return world_ray(view.view, at, 0.5F * focus.focal_length / focus.f_number * place, lens.sharp(at - float2(view.view.jitter)));
     };
     return focus.f_number > 0.0F ? opened() : world_ray(view.view, at);
@@ -1032,21 +997,13 @@ struct Scene {
         return Traces && hit.strand ? strand_patch(shape, part, hit.primitive, hit.at.x, origin + hit.distance * direction) : triangle_patch(shape, part, hit);
     }
 
-    template <uint Rows = shaded_rows>
-    [[gnu::always_inline]] auto surface(const Hit hit, const float3 origin, const float3 direction, const float3 toward) const -> Shading_point {
-        return make_shading_point<Rows>(tables->parts[hit.part], patch(hit, origin, direction), toward);
-    }
-
-    [[gnu::always_inline]] auto seen(const Hit hit, const float3 origin, const float3 direction) const -> Shading_point {
-        return hit.missed() ? Shading_point{} : surface<covariance_row>(hit, origin, direction, -direction);
-    }
-
     [[gnu::always_inline]] auto shown(const Ray ray, const Hit first, const thread Shading_point& front, const uint key) const -> Shown_surface {
         const auto beyond = [&](const uint, const thread Shown_surface& pane) __attribute__((always_inline)) {
             const float3 origin = pane.at.lifted(ray.direction);
             const Hit next = met(origin, ray.direction, INFINITY, key, pane.at.is_beneath(ray.direction));
+            const auto seen = [&]() __attribute__((always_inline)) { return make_shading_point<visible_rows>(tables->parts[next.part], patch(next, origin, ray.direction), -ray.direction); };
             return Shown_surface{
-                seen(next, origin, ray.direction), with<&Hit::distance>(next, pane.hit.distance + next.distance), pane.passed * pane.at.texel.passed(ray.direction, view->exterior_ior)
+                next.missed() ? Shading_point{} : seen(), with<&Hit::distance>(next, pane.hit.distance + next.distance), pane.passed * pane.at.texel.passed(ray.direction, view->exterior_ior)
             };
         };
         return fold(Steps<clear_panes>(), Shown_surface{front, first, float3(1.0F)}, beyond, [](const thread Shown_surface& held) { return !held.hit.missed() && held.at.texel.is_clear_pane(); });
@@ -1254,7 +1211,8 @@ struct Scene {
     [[gnu::always_inline]] auto shaded(const uint2 pixel, const material_path path, const Hit hit, const Draws draws) const -> material_path {
         const bool emerging = has_state(path, material_path_state_buried);
         const device material_part& part = tables->parts[hit.part];
-        const Shading_point met = surface(hit, float3(path.origin), float3(path.direction), float(!emerging) * -float3(path.direction));
+        const float3 direction(path.direction);
+        const Shading_point met = make_shading_point(part, patch(hit, path.origin, direction), float(!emerging) * -direction);
         const auto continued = [&]() __attribute__((always_inline)) {
             return emerging ? with<&Shading_point::texel>(met,
                                   with<&Lit_surface::surface, &Lit_surface::base_slope_covariance, &Lit_surface::coat_slope_covariance>(met.texel, diffuse_exit_surface(), float3(0.0F), float3(0.0F)))
@@ -1263,7 +1221,7 @@ struct Scene {
         const Shading_point at = path.bounce == 0U && met.patch.sheet == support ? flashing(flakes_at(part, met.patch.place), view->view, sample_position(pixel), met) : continued();
         const uint first = 3U * path.bounce + 1U;
         const metal::float3x4 random(draws(first), draws(first + 1U), draws(first + 2U));
-        const Shading_context context = at.texel.context(emerging ? at.texel.frame[2] : -float3(path.direction), view->exterior_ior);
+        const Shading_context context = at.texel.context(emerging ? at.texel.frame[2] : -direction, view->exterior_ior);
         const auto strand = [&]() __attribute__((always_inline)) { return left(Scattering_response{bsdf(fiber_at(part.fiber, at), fiber_passage(at, context))}, path, at, hit.distance, random); };
         const auto layers = [&]() __attribute__((always_inline)) {
             const auto& material = at.texel.surface;
@@ -1390,7 +1348,10 @@ struct Chart {
     }
 };
 
-auto sphere(const material_grid grid, const float2 place, const Dual<2>& x, const Dual<2> y) -> Chart {
+auto sphere(const material_grid grid, const float2 place) -> Chart {
+    const float2 centered = place - 0.5F * float2(grid.size);
+    const Dual<2> x = Dual<2>::variable(centered.x, 0);
+    const Dual<2> y = -Dual<2>::variable(centered.y, 1);
     const float radius = metal::min(grid.size.x, grid.size.y) / math_tau;
     const Dual<2> squared = min((x * x + y * y) * (1.0F / (radius * radius)), M_PI_F * M_PI_F);
     const float angle = metal::sqrt(squared.value);
@@ -1401,24 +1362,26 @@ auto sphere(const material_grid grid, const float2 place, const Dual<2>& x, cons
 }
 
 auto cube(const material_grid grid, const uint2 face, const float2 local, const float width) -> Chart {
-    const uint side = face.y * 3U + face.x;
+    const uint side = face.y * material_cube_columns + face.x;
     const float half_width = 0.5F * width;
     const float radius = grid.rounding * half_width;
     const auto bent = [&](const Dual<2> flat) { return flat - min(max(flat, radius - half_width), half_width - radius); };
     const Dual<2> x = Dual<2>::variable(local.x - half_width, 0);
     const Dual<2> y = -Dual<2>::variable(local.y - half_width, 1);
     const Dual<2> z = radius;
-    const Dual<2> scale = Dual<2>(radius) / sqrt(bent(x) * bent(x) + bent(y) * bent(y) + z * z);
-    const auto rounded = [&](const Dual<2> flat) { return flat - bent(flat) + bent(flat) * scale; };
+    const Dual<2> dx = bent(x);
+    const Dual<2> dy = bent(y);
+    const Dual<2> scale = z / sqrt(dx * dx + dy * dy + z * z);
+    const Dual<2> east = x - dx + dx * scale;
+    const Dual<2> north = y - dy + dy * scale;
     const Dual<2> outer = z * scale + (half_width - radius);
     const float sense = 1.0F - 2.0F * float(side & 1U);
     const float edge = half_width - metal::max(metal::abs(x.value), metal::abs(y.value));
     const float2 place = float2(face) * width + local;
     const float share = metal::smoothstep(0.0F, radius, edge);
-    const auto turned = [&](const Dual<2>& east, const Dual<2> north, const Dual<2> up) { return Chart::mapped(place, share, east, north, up); };
-    return side < 2U   ? turned(rounded(x) * sense, rounded(y), outer * sense)
-           : side < 4U ? turned(outer * sense, rounded(x) * sense, rounded(y))
-                       : turned(rounded(x) * -sense, outer * sense, rounded(y));
+    return side < 2U   ? Chart::mapped(place, share, east * sense, north, outer * sense)
+           : side < 4U ? Chart::mapped(place, share, outer * sense, east * sense, north)
+                       : Chart::mapped(place, share, east * -sense, outer * sense, north);
 }
 
 auto position_chart(const material_grid grid, const metal::texture2d<float, metal::access::read> positions, const float2 place) -> Chart {
@@ -1432,23 +1395,6 @@ auto position_chart(const material_grid grid, const metal::texture2d<float, meta
         place,
         1.0F,
     };
-}
-
-auto sample_chart(const material_grid grid, const metal::texture2d<float, metal::access::read> positions, const uint2 node, const uint2 nodes, const uint2 face, const uint2 cells) -> Chart {
-    const float width = metal::min(grid.size.x / 3.0F, 0.5F * grid.size.y);
-    const float2 place = float2(node) / float2(nodes - 1U) * float2(grid.size);
-    const float2 centered = place - 0.5F * float2(grid.size);
-    switch (grid.form) {
-    case material_form_sphere:
-        return sphere(grid, place, Dual<2>::variable(centered.x, 0), -Dual<2>::variable(centered.y, 1));
-    case material_form_cube:
-        return cube(grid, face, float2(metal::min(node - face * cells, cells - 1U)) / float2(cells - 1U) * width, width);
-    case material_form_plane:
-    case material_form_positions:
-    case material_form_mesh:
-    case material_form_strands:
-        return position_chart(grid, positions, place);
-    }
 }
 
 // --- [ENVIRONMENT]
@@ -1474,19 +1420,24 @@ auto panorama_radiance(const metal::texture2d<float, metal::access::sample> pano
     device material_vertex* vertices [[buffer(0)]],
     device uint* indices [[buffer(1)]],
     constant material_grid& grid [[buffer(2)]]) {
-    constexpr uint2 faces(3U, 2U);
+    constexpr uint2 faces(material_cube_columns, material_cube_rows);
     const uint2 node = grid_position();
     const uint2 nodes(grid.columns, grid.rows);
     const bool cubic = grid.form == material_form_cube;
     const uint2 cells = cubic ? nodes / faces : nodes;
-    const auto face_of = [&](const uint2 at) { return metal::min(at / cells, faces - 1U); };
-    const Chart chart = sample_chart(grid, positions, node, nodes, face_of(node), cells);
+    const auto folded = [&] {
+        const float2 sides = float2(grid.size) / float2(faces);
+        const float width = metal::min(sides.x, sides.y);
+        return cube(grid, node / cells, float2(node % cells) / float2(cells - 1U) * width, width);
+    };
+    const float2 place = float2(node) / float2(nodes - 1U) * float2(grid.size);
+    const Chart chart = cubic ? folded() : grid.form == material_form_sphere ? sphere(grid, place) : position_chart(grid, positions, place);
     const float3 facing = safe_normalize(metal::cross(chart.down, chart.across));
     const float3 outward = metal::any(facing != 0.0F) ? facing : safe_normalize(chart.position);
     const uint at = node.y * nodes.x + node.x;
     vertices[at] = {chart.position + grid.height * chart.rise * outward, outward, float2(grid.origin) + chart.place, chart.rise};
 
-    const bool torn = cubic && metal::any(face_of(node) != face_of(node + 1U));
+    const bool torn = cubic && metal::any(node % cells == cells - 1U);
     const metal::array<uint, 6> quad{{at, at + nodes.x, at + 1U, at + 1U, at + nodes.x, at + nodes.x + 1U}};
     const uint first = 6U * (node.y * (nodes.x - 1U) + node.x);
     each(Steps<6U>(metal::all(node + 1U < nodes) ? 6U : 0U), [&](const uint corner) { indices[first + corner] = torn ? at : quad[corner]; });
@@ -1747,7 +1698,8 @@ template <bool Traces>
     constant uint& faces [[buffer(6)]]) {
     const uint2 pixel = grid_position();
     const uint2 target = pixel + uint2(view.corner.x, view.corner.y);
-    const Ray ray = metal::is_null_texture(picture) ? world_ray(view.view, sample_position(pixel)) : camera_ray(view, pixel);
+    const bool guiding = metal::is_null_texture(picture);
+    const Ray ray = guiding ? world_ray(view.view, sample_position(pixel)) : camera_ray(view, pixel);
     const uint key = pixel_key(view, pixel);
     const Formed_rows formed{formed_rows, formed_parts, view.formed};
     const Scene<Traces> scene{&view, &tables, lights, shapes, &openings, &faces};
@@ -1782,16 +1734,18 @@ template <bool Traces>
         (seen && corner.z < 0.0F) ? body() : plane();
         parts.write(seen ? hit.part : ~0U, pixel);
     };
-    const auto surfaced = [&] {
-        const Shown_surface seen = scene.shown(ray, hit, scene.seen(hit, ray.origin, ray.direction), key);
-        const float3 color = metal::min(seen.reflectance(0) + seen.reflectance(1), 1.0F);
-        Gathered_light{picture, reflected}.gather(view.frame, true, target, {color, seen.hit.missed() ? float3(0.0F) : seen.at.texel.frame[2]}, float(!seen.hit.missed()));
-    };
-    const auto guided = [&] {
-        const Shading_point front = scene.seen(hit, ray.origin, ray.direction);
-        const Shown_surface mapped = scene.shown(ray, hit, front, key);
-        const bool direct = mapped.hit.distance == hit.distance && formed.shows(pixel, hit.part);
-        scene.guide(guides, identities, target, ray, hit, front, direct ? with<&Shown_surface::at>(mapped, shown()) : mapped, key);
+    const auto surfaces = [&] {
+        const Shading_point front = hit.missed() ? Shading_point{} : make_shading_point<visible_rows>(tables.parts[hit.part], patch, -ray.direction);
+        const Shown_surface seen = scene.shown(ray, hit, front, key);
+        const auto guided = [&] {
+            const bool direct = seen.hit.distance == hit.distance && formed.shows(pixel, hit.part);
+            scene.guide(guides, identities, target, ray, hit, front, direct ? with<&Shown_surface::at>(seen, shown()) : seen, key);
+        };
+        const auto gathered = [&] {
+            const float3 color = metal::min(seen.reflectance(0) + seen.reflectance(1), 1.0F);
+            Gathered_light{picture, reflected}.gather(view.frame, true, target, {color, seen.hit.missed() ? float3(0.0F) : seen.at.texel.frame[2]}, float(!seen.hit.missed()));
+        };
+        guiding ? guided() : gathered();
     };
     const auto lit = [&] {
         const Shading_point at = shown();
@@ -1799,7 +1753,7 @@ template <bool Traces>
         const bool opens = view.round == 0U;
         Gathered_light{picture, reflected}.gather(view.frame, opens, target, scene.lit(ray, at, hit, covered), covered * float(opens));
     };
-    !metal::is_null_texture(places) ? pointed() : metal::is_null_texture(picture) ? guided() : view.surfaces != 0U ? surfaced() : lit();
+    !metal::is_null_texture(places) ? pointed() : guiding || view.surfaces != 0U ? surfaces() : lit();
 }
 
 INSTANTIATE("material_traced", kernel, traced, true);

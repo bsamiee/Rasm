@@ -186,7 +186,7 @@ struct Tow_lay {
     const float standing = sample.half_length > 0.0F ? metal::sqrt(metal::saturate(1.0F - metal::length_squared(run))) : 0.0F;
     const float3 axis = safe_normalize(float3(way, metal::dot(way, lean) + standing));
     const float3 dyed = float3(color) * lognormal(shade * resolved, draw.y) * metal::exp(safe_div(sample.texture.tone, cover));
-    const Cloth_sample laid = Cloth_sample::lying(fiber, dyed, axis, metal::normalize(float3(-lean, 1.0F)), 0.0F, 0.5F * fiber.roundness * fiber.roundness, sample.element);
+    const Cloth_sample laid = Cloth_sample::lying(fiber, dyed, axis, slope_normal(lean), 0.0F, fiber.packing(), sample.element);
     const auto surface = with<&shading_surface_properties::opacity>(laid.lit(held.surface), 1.0F);
     return {
         held.raised(rise + unresolved_slopes(sample.texture.spread) + held.stock.unresolved_slopes(tilt * tilt * cover, resolved))
@@ -340,12 +340,13 @@ inline auto material_composite::spacings() const -> metal::array<shading_pattern
                 const material_fiber fiber = ply.ply.body == material_ply_body_mat ? chopped.fiber : spun && tows.weft_shows(cloth, seat.point.xy) ? cloth.weft.yarn.fiber : cloth.warp.yarn.fiber;
                 const auto bare = with<&shading_surface_properties::opacity, &shading_surface_properties::thin_wall>(layer.state.surface, 1.0F, 0.0F);
                 const auto wet = share > 0.0F ? soaked(bare, fiber, fiber_volume * ply.ply.depth(), 0.0F) : matrix;
-                const auto drowned = resin.over(phase_mixed(matrix, wet, share), metal::max(depth.value, 0.0F), molded ? roughness : torn);
+                const auto soaked_face = phase_mixed(matrix, wet, share);
+                const auto drowned = resin.over(soaked_face, metal::max(depth.value, 0.0F), molded ? roughness : torn);
                 const bool fibrous = share > 0.5F;
                 return layer.state
                     .with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat>(before.stock, before.height - cut, before.height - cut * (1.0F - filled * (1.0F - shrinkage)))
                     .with<&Surface_state::surface, &Surface_state::pores>(
-                        phase_mixed(phase_mixed(matrix, molded ? bare : wet, share), drowned, filled.value), max(before.pores, molded ? 1.0F - filled : Dual<2>()))
+                        phase_mixed(molded ? phase_mixed(matrix, bare, share) : soaked_face, drowned, filled.value), max(before.pores, molded ? 1.0F - filled : Dual<2>()))
                     .with<&Surface_state::constituent, &Surface_state::element, &Surface_state::local_visibility>(
                         uint(fibrous ? material_composite_constituent_fiber : material_composite_constituent_resin),
                         fibrous ? layer.state.element : before.element,
@@ -357,7 +358,7 @@ inline auto material_composite::spacings() const -> metal::array<shading_pattern
             return fold(Steps<2U>(spun ? 2U : 0U), body, [&](const uint side, const Surface_state& around) __attribute__((always_inline)) {
                 const material_yarn yarn = side == 0U ? cloth.warp.yarn : cloth.weft.yarn;
                 const Tow_section found = tows.section(cloth, seat, rise, ply.ply.thickness, int(side));
-                const float tight = 0.5F * yarn.fiber.roundness * yarn.fiber.roundness;
+                const float tight = yarn.fiber.packing();
                 const auto ends = Cloth_sample::lying(yarn.fiber, float3(yarn.color), found.axis * surface_axes(seat), outward, 0.0F, tight, 0U).lit(dielectric_surface());
                 return around.replaced(soaked(ends, yarn.fiber, fiber_volume * stack.depth, torn), found.area, uint(material_composite_constituent_fiber))
                     .with<&Surface_state::element>(found.area.value > 0.5F ? branch(body.element, found.number) : around.element);

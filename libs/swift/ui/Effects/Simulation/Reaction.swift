@@ -107,19 +107,18 @@ public import SimulationLayout
     private func grown(from textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Grown {
         let grid = try grid(in: frame)
         let begun = raised ?? scattered(over: grid)
-        let content = try textures.content(for: [begun] + followed, in: frame, into: &graph)
         let solver = with { solver in (solver.opacity, solver.primaryColor, solver.secondaryColor) = (1, .theme(\.accent), .theme(\.accent)) }
-        let run = try textures.session.solver(Self.self, as: id, of: .init(solver), in: graph).evolve(
-            Self.self, for: .init(space.sides), over: grid.extent, clock: clock, to: frame.context.time, into: &graph,
-            make: { allocator throws(RenderingError) in try allocator.stream { stream in plan(of: .first, on: stream, over: grid) } },
-            step: { stream, step, graph throws(RenderingError) in
-                let begins = begins(at: frame.context.looped(step), every: frame.context.loop ?? 0)
-                let supplied = try grid.volumes(
-                    [
-                        (simulation_reaction_role_raised, begins ? begun.beside(quieted) : nil, .rg16Float), (simulation_reaction_role_rates, rates, .rg16Float),
-                        (simulation_reaction_role_pace, pace, .r8Unorm), (simulation_reaction_role_grain, grain, .rg16Float), (simulation_reaction_role_openness, walls?.inverted, .rgba8Unorm)
-                    ], at: step, showing: content, of: textures, in: frame, into: &graph)
-                return [.plan(plan(of: step, on: stream, over: grid, reading: supplied, begins: begins))]
+        var parameters = parameters
+        parameters.period = 0
+        let run = try grid.evolve(
+            solver, as: id, of: textures, in: frame, into: &graph, raising: (simulation_reaction_role_raised, begun.beside(quieted), .rg16Float),
+            reading: [
+                (simulation_reaction_role_rates, rates, .rg16Float), (simulation_reaction_role_pace, pace, .r8Unorm), (simulation_reaction_role_grain, grain, .rg16Float),
+                (simulation_reaction_role_openness, walls?.inverted, .rgba8Unorm)
+            ], begins: { step in begins(at: frame.context.looped(step), every: frame.context.loop ?? 0) },
+            plan: { step, stream, supplied, start in
+                let record = simulation_reaction_step(domain: grid.domain, cells: grid.counts, parameters: parameters, time: Float(step.time), interval: Float(step.seconds), begins: start ? 1 : 0)
+                return Pass.Plan(unsafe simulation_reaction_plan, record, reading: supplied, stream: stream, step: step.index, library: .bundle(EffectLibrary.bundle))
             })
         let states = try run.state.recorded(in: graph).textures(of: simulation_reaction_role_state, at: run.last)
         return Grown(grid: grid, states: states, heights: states, share: run.share, time: run.last.time - (1 - run.share) * run.last.seconds)
@@ -137,15 +136,6 @@ public import SimulationLayout
         (spots.spacing, spots.attraction) = (spots.spacing * meters, spots.attraction * meters)
         spots.size = spots.size.scaled(by: meters)
         return spots.covered(at: field_placement(basis: .site, origin: .init(x: 0.5 * grid.size.x, y: 0.5 * grid.size.y, z: 0), turn: .init()), softness: 0.25, stream: "reaction")
-    }
-
-    private func plan(
-        of step: SimulationStep, on stream: Pass.Plan.Stream, over grid: SimulationSpace.Grid, reading supplied: [simulation_reaction_role: Pass.Plan.Resource?] = [:], begins: Bool = true
-    ) -> Pass.Plan {
-        var parameters = parameters
-        parameters.period = 0
-        let record = simulation_reaction_step(domain: grid.domain, cells: grid.counts, parameters: parameters, time: Float(step.time), interval: Float(step.seconds), begins: begins ? 1 : 0)
-        return Pass.Plan(unsafe simulation_reaction_plan, record, reading: supplied, stream: stream, step: step.index, library: .bundle(EffectLibrary.bundle))
     }
 
     private func grid(in frame: EffectFrame) throws(RenderingError) -> SimulationSpace.Grid {

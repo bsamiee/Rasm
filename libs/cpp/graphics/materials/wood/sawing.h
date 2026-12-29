@@ -6,7 +6,6 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"
@@ -108,22 +107,22 @@ struct Wood_cut {
         const auto bowed = [&]() __attribute__((always_inline)) {
             const float span = 2.0F * half_extent.x * drawn;
             const float waves = pieced ? metal::max(metal::rint(span / bow_length), 1.0F) / span : 1.0F / bow_length;
-            return own[1] - (0.5F * bow * radius) * cospi(2.0F * (own[0] * waves + unit_draws(held.element, seed).x) - 0.5F);
+            return own[1] - (0.5F * bow * radius) * bearing_pi(2.0F * (own[0] * waves + unit_draws(held.element, seed).x))[1];
         };
 
         // --- [PLACE_IN_THE_ROW]
 
         const float2 run = float3(held.unit.along).xy;
         const float2 middle = float3(held.unit.center).xy;
-        const Dual_vector<2, 2> face{{{own[0], round ? bowed() : own[1]}}};
+        const Dual_vector<2, 2> face{{{own[0], round && bow != 0.0F ? bowed() : own[1]}}};
         const auto laid = whole ? rotation(run) * face + middle : face + float2(scattered || boxed ? 0.0F : metal::dot(middle, run), 0.0F);
         const Pattern_period tile = held.period.on(whole ? held.site : within);
         const bool leafed = metal::any(joints());
-        const Lattice_repeat leaves = Lattice_repeat::fitted(tile, float2(leaf), Matched_piece::period(match));
+        const Lattice_repeat leaves = leafed ? Lattice_repeat::fitted(tile, float2(leaf), Matched_piece::period(match)) : Lattice_repeat{};
         const float2 index = leafed ? metal::floor(safe_div(laid.value(), leaves.pitch)) : whole ? float2(0.0F) : float2(int3(held.unit.address).xy);
-        const float2 cell = leafed ? leaves.wrapped(index) : index;
+        const float2 cell = leaves.wrapped(index);
         const Matched_piece piece = Matched_piece::of(match, cell, flitch);
-        const float2 seat = leafed ? (index - cell + piece.seat + 0.5F) * leaves.pitch : float2(0.0F);
+        const float2 seat = (index - cell + piece.seat + 0.5F) * leaves.pitch;
 
         // --- [PLACE_IN_THE_LOG]
 
@@ -166,7 +165,7 @@ struct Wood_cut {
 
         // --- [PATH_OF_THE_KNIFE]
 
-        const Lattice_repeat turns = Lattice_repeat::fitted(tile, girth());
+        const Lattice_repeat turns = arc != 0.0F ? Lattice_repeat::fitted(tile, girth()) : Lattice_repeat{};
         const bool closed = metal::any(turns.count > 0.0F);
         const float curve = closed ? math_tau / metal::max(turns.pitch.x, turns.pitch.y) : arc;
         const float wider = safe_div(1.0F, curve) - safe_div(1.0F, arc);
@@ -176,19 +175,22 @@ struct Wood_cut {
         const Dual<2> along = local[1] + (place.y + (rolled ? piece.order * clipped : 0.0F));
         const Dual<2> depth =
             (own[2] + extent.surface + level.without_unresolved_variance()) * side - (rolled ? 0.0F : piece.depth(feed, kerf, side)) - along * (closed ? 0.0F : feed * arc / math_tau);
-        const float turned = along.value * curve;
-        const float2 onward = bearing(-turned);
-        const float2 outward(-onward.y, onward.x);
-        const float2 track = along.value * sinc(turned / math_tau) * bearing(-0.5F * turned) + float2(0.0F, wider);
-        const auto path = Dual_vector<2, 2>::made([&](const int axis) {
-            const Dual<2> travel = along.mapped(track[axis], onward[axis], -curve * outward[axis]);
-            return travel + depth * along.mapped(outward[axis], curve * onward[axis], -curve * curve * outward[axis]);
-        });
+        const auto curved = [&]() __attribute__((always_inline)) {
+            const float turned = along.value * curve;
+            const float2 onward = bearing(-turned);
+            const float2 outward(-onward.y, onward.x);
+            const float2 track = along.value * sinc(turned / math_tau) * bearing(-0.5F * turned) + float2(0.0F, wider);
+            return Dual_vector<2, 2>::made([&](const int axis) {
+                const Dual<2> travel = along.mapped(track[axis], onward[axis], -curve * outward[axis]);
+                return travel + depth * along.mapped(outward[axis], curve * onward[axis], -curve * curve * outward[axis]);
+            });
+        };
+        const Dual_vector<2, 2> path = curve != 0.0F ? curved() : Dual_vector<2, 2>{{{along, depth}}};
 
         const float4 sawing = unit_draws(int4(as_type<int>(lot), 1, 0, 0), seed);
         const float2 stray = sawing.xy - 0.5F;
-        const float2 lean = bearing(dip + dip_scatter * stray.y + M_PI_2_F * float(draw.x < crossing));
         const float opened = sawing.z < rift_share ? M_PI_2_F * (0.5F + 0.5F * sawing.w) : angle + angle_scatter * stray.x;
+        const float2 lean = bearing(dip + dip_scatter * stray.y + M_PI_2_F * float(draw.x < crossing));
         const Dual_vector<2, 2> section{{{path[0], local[0] * lean.y + path[1] * lean.x}}};
         const auto seated = rotation(place.w) * (rotation(opened) * section + float2(0.0F, place.z));
         const Wood_cut flat{{{{local[0] * lean.x - path[1] * lean.y + place.x, seated[0], seated[1]}}}, log, within.outward};

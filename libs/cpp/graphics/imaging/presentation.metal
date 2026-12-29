@@ -75,7 +75,7 @@ auto cell_depths(const metal::texture2d<float, metal::access::read> depth, const
 
 auto quad_slot(const uint id) -> uint {
     const uint turn = id % 6U;
-    return turn < 3U ? turn : 6U - turn;
+    return metal::min(turn, 6U - turn);
 }
 
 auto slot_corner(const uint slot) -> bool2 { return bool2((uint2(slot) >> uint2(0U, 1U)) & 1U); }
@@ -85,8 +85,6 @@ auto sectioned(const float4 position, constant float4* const planes, const uint 
 }
 
 // --- [COLOR]
-
-auto transfer_only(const shading_color_pixel stored) -> shading_color_pixel { return {{shading_color_primaries_rec709, stored.encoding.transfer}, stored.alpha}; }
 
 auto rolled_off(const float3 light, const float source, const float peak) -> float3 {
 #pragma METAL fp math_mode(safe)
@@ -106,8 +104,6 @@ auto signal_of(const float3 light, const imaging_present_color color) -> float3 
     return transfer_encoded(shown, color.destination.encoding);
 }
 
-auto target_alpha(const imaging_present_color color) -> shading_color_alpha { return is_function_constant_defined(stated_alpha) ? shading_color_alpha(stated_alpha) : color.destination.alpha; }
-
 auto mapped_color(const float4 light, const imaging_present_color color, const shading_color_alpha alpha, const float opacity, const uint2 at, const bool straight = false) -> float4 {
     const bool opaque = alpha == shading_color_alpha_opaque;
     const bool apart = alpha == shading_color_alpha_straight;
@@ -119,56 +115,45 @@ auto mapped_color(const float4 light, const imaging_present_color color, const s
     const float4 code(weight * signal_of(light.rgb * (opaque ? opacity : 1.0F / held), color), apart ? 1.0F : covered);
     const auto decode = [&](const float3 stored) { return encoded ? srgb_decoded(stored / weight) : stored; };
     const float4 shown = color.levels > 0.0F ? quantized(code, color.levels, sample_sequence(at, color.frame, 0U).triple(0U) - 0.5F, decode) : code;
-    return float4(shown.rgb, apart ? covered : shown.a);
+    return float4(shown.rgb, covered);
 }
 
 auto converted(const float4 stored, const imaging_present_color color, const uint2 at) -> float4 {
-    const auto transfer = transfer_only(color.source);
     const auto alpha = color.destination.alpha;
-    const bool straight = transfer.alpha == shading_color_alpha_straight && alpha == shading_color_alpha_straight;
-    const bool unchanged = color.source.encoding == color.destination.encoding && transfer.alpha == alpha && color.peak() <= 0.0F;
-    const auto light = [&] { return straight ? float4(display_decoded(stored.rgb, transfer.encoding), stored.a) : display_decoded(stored, transfer); };
-    return unchanged ? float4(stored.rgb, transfer.alpha == shading_color_alpha_opaque ? 1.0F : stored.a) : mapped_color(light(), color, alpha, 1.0F, at, straight);
+    const bool straight = color.source.alpha == shading_color_alpha_straight && alpha == shading_color_alpha_straight;
+    const bool unchanged = color.source.encoding == color.destination.encoding && color.source.alpha == alpha && color.peak() <= 0.0F;
+    const auto light = [&] { return transfer_decoded(stored, color.source, straight ? shading_color_alpha_straight : shading_color_alpha_premultiplied); };
+    return unchanged ? float4(stored.rgb, alpha == shading_color_alpha_opaque ? 1.0F : stored.a) : mapped_color(light(), color, alpha, 1.0F, at, straight);
 }
 
 // --- [TEXTURE_ACCESS]
 
-auto sample_image(const metal::texture2d<float> source, const float2 at, const metal::float2x2 steps, constant imaging_present_uniforms& uniforms, const uint2 pixel) -> float4 {
-    constexpr metal::sampler linear(metal::filter::linear, metal::address::clamp_to_edge);
+auto sample_image(const metal::texture2d<float> source, const float2 at, const metal::float2x2 steps, constant imaging_present_uniforms& uniforms) -> float4 {
     constexpr float same_size = 1.01F;
     const imaging_present_color color = uniforms.color;
-    const auto shown = [&] {
-        const auto transfer = transfer_only(color.source);
-        const auto decode = [&](const float4 stored) { return display_decoded(stored, transfer); };
-        const bool texels = uniforms.software_linear != 0U || transfer.encoding.transfer != shading_color_transfer_linear || transfer.alpha == shading_color_alpha_straight;
-        const float2 extent = float2(texture_extent(source));
-        const metal::float2x2 spans(steps[0] * extent, steps[1] * extent);
-        const auto averaged = [&] { return anisotropic(source, at * extent, spans, shading_texture_wrap_clamp, shading_texture_wrap_clamp, decode); };
-        const auto read = [&] { return texels ? bilinear(source, at * extent, decode) : decode(source.sample(linear, at, metal::level(0.0F))); };
-        const float4 light = footprint_axes(spans).x > same_size ? averaged() : read();
-        return mapped_color(light, color, target_alpha(color), uniforms.opacity, pixel);
-    };
-    return uniforms.opacity > 0.0F ? shown() : float4(0.0F, 0.0F, 0.0F, float(target_alpha(color) == shading_color_alpha_opaque));
+    const auto decode = [&](const float4 stored) { return transfer_decoded(stored, color.source); };
+    const bool texels = uniforms.software_linear != 0U || color.source.encoding.transfer != shading_color_transfer_linear || color.source.alpha == shading_color_alpha_straight;
+    const float2 extent = float2(texture_extent(source));
+    const float2 point = at * extent;
+    const metal::float2x2 spans(steps[0] * extent, steps[1] * extent);
+    const auto read = [&] { return texels ? bilinear(source, point, decode) : decode(source.sample(unit_linear, at, metal::level(0.0F))); };
+    return footprint_width(spans) > same_size ? anisotropic(source, point, spans, shading_texture_wrap_clamp, shading_texture_wrap_clamp, decode) : read();
 }
 
 template <typename... Held>
 auto presented(const thread Present_sheet& sheet, const metal::texture2d<float> source, constant imaging_present_uniforms& uniforms, const Held... held) -> Present_pixel {
     const Present_crop crop(uniforms);
-    const uint coverage = fold(Steps<imaging_present_most_samples>(metal::get_num_samples()), 0U, [&](const uint index, const uint mask) {
+    const bool full = sizeof...(Held) == 0U && metal::all(crop.normal == 0.0F && crop.bounds.xy <= 0.0F && crop.bounds.zw >= 1.0F);
+    const uint coverage = full ? ~0U : fold(Steps<imaging_present_most_samples>(metal::get_num_samples()), 0U, [&](const uint index, const uint mask) {
         return mask | (uint(crop.contains(sheet.point.interpolate_at_sample(index)) && (... && held(index))) << index);
     });
     const float2 point = sheet.point.interpolate_at_center();
     const float2 at(point.x, uniforms.flipped != 0U ? 1.0F - point.y : point.y);
     const metal::float2x2 steps(metal::dfdx(at), metal::dfdy(at));
-    const auto shaded = [&] { return sample_image(source, at, steps, uniforms, uint2(sheet.position.xy)); };
-    return {coverage != 0U ? shaded() : float4(0.0F), coverage};
-}
-
-template <typename Map>
-void transfer_pixel(const metal::texture2d<float, metal::access::write> output, const metal::texture2d<float, metal::access::read> source, const Map map) {
-    const uint2 at = grid_position();
-    const bool covered = metal::all(at < metal::min(texture_extent(output), texture_extent(source)));
-    each(Steps<1U>(uint(covered)), [&](const uint) { output.write(map(source.read(at), at), at); });
+    const auto alpha = is_function_constant_defined(stated_alpha) ? shading_color_alpha(stated_alpha) : uniforms.color.destination.alpha;
+    const auto shaded = [&] { return mapped_color(sample_image(source, at, steps, uniforms), uniforms.color, alpha, uniforms.opacity, uint2(sheet.position.xy)); };
+    const float4 clear(0.0F, 0.0F, 0.0F, float(coverage != 0U && alpha == shading_color_alpha_opaque));
+    return {coverage != 0U && uniforms.opacity > 0.0F ? shaded() : clear, coverage};
 }
 
 }
@@ -191,7 +176,7 @@ void transfer_pixel(const metal::texture2d<float, metal::access::write> output, 
 
 [[vertex]] Present_vertex imaging_present_projected_vertex(
     constant imaging_present_projected_uniforms& uniforms [[buffer(0)]], metal::texture2d<float, metal::access::read> depth [[texture(0)]], const uint id [[vertex_id]]) {
-    const bool conformed = uniforms.worn != 0U;
+    const bool conformed = uniforms.worn != 0U && !metal::is_null_texture(depth);
     const uint2 grid = conformed ? metal::max(uint2(uniforms.columns, uniforms.rows), 1U) : uint2(1U);
     const uint cell = id / 6U;
     const uint2 origin = uint2(cell % grid.x, cell / grid.x);
@@ -215,8 +200,9 @@ void transfer_pixel(const metal::texture2d<float, metal::access::write> output, 
             const auto project = [&](const uint slot) { return to_clip * float4(world_point(uniforms.camera, corner(slot) * extent_of(lens), distances[slot]), 1.0F); };
             const float4 clip = project(index);
             const bool bounded = shading_camera_bends(lens.distortion) || lens.kind == shading_camera_projection_fisheye || lens.kind == shading_camera_projection_panini;
-            const auto whole = [&] { return present(project(id % 6U < 3U ? 0U : 3U)) && present(project(1U)) && present(project(2U)); };
-            return (bounded ? whole() : present(clip)) ? clip : outside;
+            const uint first = id - id % 3U;
+            const auto visible = [&](const uint next) { return present(project(quad_slot(first + (id + next) % 3U))); };
+            return present(clip) && (!bounded || (visible(1U) && visible(2U))) ? clip : outside;
         };
         return (conformed ? connected() : uniforms.sheet_depth > 0.0F && metal::isfinite(uniforms.sheet_depth)) ? placed() : outside;
     };
@@ -236,13 +222,10 @@ void transfer_pixel(const metal::texture2d<float, metal::access::write> output, 
 
 // --- [PIXEL_TRANSFER]
 
-[[kernel]] void imaging_present_copy(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> source [[texture(1)]]) {
-    transfer_pixel(output, source, [](const float4 pixel, const uint2) { return pixel; });
-}
-
 [[kernel]] void imaging_present_convert(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> source [[texture(1)]], constant imaging_present_color& color [[buffer(0)]]) {
-    transfer_pixel(output, source, [&](const float4 pixel, const uint2 at) { return converted(pixel, color, at); });
+    const uint2 at = grid_position();
+    metal::all(at < metal::min(texture_extent(output), texture_extent(source))) ? output.write(converted(source.read(at), color, at), at) : void();
 }
 
 [[stitchable]] auto imaging_present_step(const float4 color, const uint2 position, const uint4 part, const device uchar* const step) -> float4 {

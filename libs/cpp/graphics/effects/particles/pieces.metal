@@ -4,6 +4,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
+#include "graphics/shading/textures.h"
 #include "pieces.h"
 #include "ribbons.h"
 #include "sprites.h"
@@ -18,9 +19,8 @@ struct Piece_end {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto piece_light(const metal::texture2d<float> picture, const float2 place, const uint2 lattice) -> float4 {
-    constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const float2 quarter = 0.25F / float2(lattice);
-    const auto tap = [&](const float2 corner) { return picture.sample(linear, place + quarter * corner); };
+    const auto tap = [&](const float2 corner) { return picture.sample(unit_linear, place + quarter * corner); };
     return 0.25F * (tap(float2(-1.0F)) + tap(float2(1.0F, -1.0F)) + tap(float2(-1.0F, 1.0F)) + tap(float2(1.0F)));
 }
 

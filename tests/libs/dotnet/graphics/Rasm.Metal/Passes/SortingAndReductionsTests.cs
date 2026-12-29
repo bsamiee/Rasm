@@ -39,7 +39,7 @@ public sealed class SortingAndReductionsTests {
     public void VerticalSortKeepsOutOfRangeBarriersFixedAndOnlyReordersEachSpan(double heading, float[] expected) {
         float[] levels = [0.9f, 0.6f, 0.3f, 0.1f, 0.2f, 0.5f];
         PixelExtent extent = PixelExtent.Validated(2, levels.Length).ThrowIfFail();
-        Picture source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, p => new Vector4(new Vector3(p.X is 0 ? levels[p.Y] : 1f), 1f)), extent);
+        Picture source = extent.Sampled(p => new Vector4(new Vector3(p.X is 0 ? levels[p.Y] : 1f), 1f));
         SortOrder order = new SortOrder.Spans(PixelMeasure.Light, ColorEncoding.Linear(Gamut.StandardRgb), 0.15f, 0.75f) { Heading = Angle.FromDegrees(heading) };
 
         PixelFrame result = TestHost.Renderer.Rendered(new Picture.Sorted(source, order), extent).Run();
@@ -60,8 +60,7 @@ public sealed class SortingAndReductionsTests {
     [MemberData(nameof(PrefixSums))]
     public void PrefixSumsRestartOnTheSelectedAxisAndExcludeTheCurrentSampleOnRequest(int axis, bool exclusive, float[] expected) {
         PixelExtent extent = PixelExtent.Validated(3, 2).ThrowIfFail();
-        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.Index + 1f, 0f, 0f, 1f));
-        Picture source = TextureSamples.Pass(pixels, extent);
+        Picture source = extent.Sampled(static p => new Vector4(p.Index + 1f, 0f, 0f, 1f));
 
         PixelFrame result = TestHost.Renderer.Rendered(new Picture.Filtered(source, new ImageFilter.CumulativeSum(axis, exclusive)), extent).Run();
 

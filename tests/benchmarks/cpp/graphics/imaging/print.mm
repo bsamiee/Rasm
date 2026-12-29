@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <memory>
 #include <ranges>
 #include <span>
 #include <vector>
@@ -37,19 +36,18 @@ auto offset(Extent extent) -> imaging_print_proof {
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 auto crumpled(const benchmark::State& state) -> Work {
-    struct Sheet {
-        std::vector<shading_sheet_crease> folds;
-        imaging_print_proof proof;
-    };
-
-    const auto count = static_cast<std::uint32_t>(state.range(2));
-    const shading_sheet_crease crease{.from = {-0.5F, 0.0F}, .to = {0.5F, 0.02F}, .angle = 0.22F, .radius = 1.8e-4F, .wear = 0.55F, .band = 7.0e-4F, .crossing = shading_sheet_crossing_turning};
-    const auto sheet = std::make_shared<Sheet>(Sheet{.folds = std::vector(count, crease), .proof = offset(extent_of(state))});
-    sheet->proof.sheet.folds = {.first = sheet->folds.data(), .count = count};
-    sheet->proof.sheet.paper.crushing = {.size = 0.055F, .ratio = 0.62F, .count = 6U, .slope = 0.085F, .evenness = 0.15F, .patch = 0.1F, .width = 2.0e-4F, .wear = 0.35F, .seed = 5U};
+    constexpr shading_sheet_crease crease{.from = {-0.5F, 0.0F}, .to = {0.5F, 0.02F}, .angle = 0.22F, .radius = 1.8e-4F, .wear = 0.55F, .band = 7.0e-4F, .crossing = shading_sheet_crossing_turning};
     return {
-        .plan = {imaging_print_plan, std::shared_ptr<const imaging_print_proof>{sheet, &sheet->proof}},
-        .given = {{.role = imaging_print_role_picture, .content = evenly(Texel::of(0.4F, 0.4F, 0.4F))}},
+        .plan =
+            {imaging_print_plan,
+                std::vector(static_cast<std::uint32_t>(state.range(2)), crease),
+                [extent = extent_of(state)](const std::vector<shading_sheet_crease>& folds) {
+                    auto proof = offset(extent);
+                    proof.sheet.folds = {.first = folds.data(), .count = static_cast<std::uint32_t>(folds.size())};
+                    proof.sheet.paper.crushing = {.size = 0.055F, .ratio = 0.62F, .count = 6U, .slope = 0.085F, .evenness = 0.15F, .patch = 0.1F, .width = 2.0e-4F, .wear = 0.35F, .seed = 5U};
+                    return proof;
+                }},
+        .given = {{.role = imaging_print_role_picture, .content = evenly(0.4F)}},
         .wanted = imaging_print_role_sheet,
         .expected = [](std::span<const Texel> texels) static {
             const auto light = mean_of(texels);
@@ -59,19 +57,17 @@ auto crumpled(const benchmark::State& state) -> Work {
 }
 
 auto separated(const benchmark::State& state) -> Work {
-    struct Job {
-        std::vector<imaging_print_plate> plates;
-        imaging_print_proof proof;
-    };
-
-    const auto count = static_cast<std::uint32_t>(state.range(2));
     const auto proof = offset(extent_of(state));
     const auto inks = data::outcomes::borrowed(proof.plates.first, proof.plates.count);
-    const auto plate = [inks](std::uint32_t at) { return inks[at % inks.size()]; };
-    const auto job = std::make_shared<Job>(Job{.plates = std::views::indices(count) | std::views::transform(plate) | std::ranges::to<std::vector>(), .proof = proof});
-    job->proof.plates = {.first = job->plates.data(), .count = count};
     return {
-        .plan = {imaging_print_plan, std::shared_ptr<const imaging_print_proof>{job, &job->proof}},
+        .plan =
+            {imaging_print_plan,
+                std::views::indices(static_cast<std::uint32_t>(state.range(2))) | std::views::transform([inks](std::uint32_t at) { return inks[at % inks.size()]; }) | std::ranges::to<std::vector>(),
+                [proof](const std::vector<imaging_print_plate>& plates) {
+                    auto held = proof;
+                    held.plates = {.first = plates.data(), .count = static_cast<std::uint32_t>(plates.size())};
+                    return held;
+                }},
         .given = {{.role = imaging_print_role_picture, .content = shaded}},
         .wanted = imaging_print_role_sheet,
         .expected =

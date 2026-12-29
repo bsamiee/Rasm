@@ -104,11 +104,9 @@ inline auto evaluated(const thread imaging_neural_pass& pass, device half* const
     const uint fours = pass.inputs / 4U;
     const float2 place = graphics::shading::sample_position(at) / float2(extent);
     const auto near = [&](const uint picture, const uint tap) {
-        constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
-        constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
         const float2 beside = (float2(uint2(tap % settings.side, tap / settings.side)) - float(settings.side / 2U)) * settings.spacing;
         const bool aligned = metal::all(texture_extent(pictures[picture]) == extent) && metal::fract(settings.spacing) == 0.0F;
-        return aligned ? pictures[picture].read(edge, int2(at) + int2(beside)) : pictures[picture].sample(smooth, place + beside / float2(extent), metal::level(0.0F));
+        return aligned ? pictures[picture].read(edge_texels, int2(at) + int2(beside)) : pictures[picture].sample(unit_linear, place + beside / float2(extent), metal::level(0.0F));
     };
     const auto feature = [&](const uint index) {
         const uint picture = index % planes;
@@ -133,8 +131,8 @@ inline auto evaluated(const thread imaging_neural_pass& pass, device half* const
             const float share = metal::exp(score(tap) - peak);
             return present(color) && present(share) ? held + metal::float2x4(share * color, float4(share)) : held;
         }).columns;
-        const float4 mean = sum / total;
-        targets[0].write(settings.kept < 1.0F && total.x > 0.0F ? present(center) ? metal::mix(mean, center, settings.kept) : mean : center, at);
+        const auto filtered = [&](const float4 mean) { return present(center) ? metal::mix(mean, center, settings.kept) : mean; };
+        targets[0].write(settings.kept < 1.0F && total.x > 0.0F ? filtered(sum / total) : center, at);
     };
     const auto written = [&] {
         const float4 carried = settings.kept * narrowed(center, settings.narrowing);
@@ -150,7 +148,6 @@ inline auto evaluated(const thread imaging_neural_pass& pass, device half* const
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d_array<float, metal::access::sample> grid [[texture(2)]],
     constant imaging_neural_grade& parameters [[buffer(0)]]) {
-    constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const uint2 at = grid_position();
     const float4 color = source.read(at);
     const auto graded = [&] {
@@ -161,7 +158,7 @@ inline auto evaluated(const thread imaging_neural_pass& pass, device half* const
         const float depth = last * metal::saturate(safe_div(light - parameters.range.x, parameters.range.y - parameters.range.x));
         const float lower = metal::floor(depth);
         const auto coefficient = [&](const uint part) {
-            const auto slice = [&](const float level) { return grid.sample(smooth, place, 2U * uint(level) + part).rgb; };
+            const auto slice = [&](const float level) { return grid.sample(unit_linear, place, 2U * uint(level) + part).rgb; };
             return metal::mix(slice(lower), slice(metal::min(lower + 1.0F, last)), depth - lower);
         };
         const float3 gain = metal::exp2(metal::clamp(coefficient(0U), parameters.stops.x, parameters.stops.y));

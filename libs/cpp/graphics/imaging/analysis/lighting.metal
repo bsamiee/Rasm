@@ -8,7 +8,6 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr constant float slope_reference_side = 96.0F;
 constexpr constant float steepest_shading = 0.35F;
 constexpr constant float outline_softness = 1.0F / 12.0F;
 constexpr constant float facing_lobe = 60.0F;
@@ -35,7 +34,7 @@ constexpr constant float facing_lobe = 60.0F;
     const Place right = beside(int2(1, 0));
     const Place above = beside(int2(0, -1));
     const Place below = beside(int2(0, 1));
-    const float2 rise = 0.5F * float(metal::max(extent.x, extent.y)) / slope_reference_side * float2(right.stops - left.stops, above.stops - below.stops);
+    const float2 rise = 0.5F * float(metal::max(extent.x, extent.y)) / imaging_light_slope_side * float2(right.stops - left.stops, above.stops - below.stops);
     const float steepness = metal::length(rise);
     const bool within = metal::all(position > 0U && position + 1U < extent) && left.covered && right.covered && above.covered && below.covered;
     const float alike = metal::min(same_substance(left.substance, right.substance, settings.likeness), same_substance(above.substance, below.substance, settings.likeness));
@@ -58,13 +57,11 @@ constexpr constant float facing_lobe = 60.0F;
     const metal::float4x4 axes = transform(view.camera.view_to_world);
     const bool turned = metal::length_squared(axes[0].xyz) > 0.0F;
     const auto toward = [&](const float3 way) { return turned ? float3(metal::dot(axes[0].xyz, way), metal::dot(axes[1].xyz, way), metal::dot(axes[2].xyz, way)) : way; };
-    const auto placed = [&](const uint2 size) { return metal::min(uint2(uv * float2(size)), size - 1U); };
-    const auto stated = [&] { return toward(sampled_normal(normals, placed(texture_extent(normals)))); };
+    const auto stated = [&] { return toward(sampled_normal(normals, texel_under(uv, texture_extent(normals)))); };
     const auto found = [&] {
-        const uint2 size = texture_extent(depth);
-        const uint2 at = placed(size);
+        const uint2 at = texel_under(uv, texture_extent(depth));
         const float3 facing = -world_ray(view.camera, graphics::shading::sample_position(at) - float2(view.jitter)).direction;
-        return toward(depth_normal([&](const uint2 pixel) { return view.depth(depth.read(pixel).r); }, view, at, size, facing));
+        return toward(Depth_neighbors::of(depth, view.depth, at).normal(view, at, view.depth(depth.read(at).r), facing));
     };
     const auto rounded = [&] {
         constexpr uint side = 15U;
@@ -80,7 +77,7 @@ constexpr constant float facing_lobe = 60.0F;
     };
     const float3 way = !metal::is_null_texture(normals) ? stated() : !metal::is_null_texture(depth) ? found() : rounded();
     const float3 normal = way.z < 0.0F ? -way : way;
-    const float share = (picture.read(position).a > 0.0F ? 1.0F : 0.0F) * (metal::is_null_texture(subject) ? 1.0F : metal::saturate(subject.read(position).r));
+    const float share = float(picture.read(position).a > 0.0F) * metal::saturate(read_or(subject, position, float4(1.0F)).r);
     output.write(present(normal) && metal::length_squared(normal) > 0.0F ? float4(normal, share * (1.001F - normal.z * normal.z)) : float4(0.0F), position);
 }
 

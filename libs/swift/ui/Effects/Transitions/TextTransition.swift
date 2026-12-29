@@ -202,17 +202,11 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
         var record = posed.record
         record.scene.frame.side = side.map { side in side * extent.min() / max(height, .leastNormalMagnitude) } ?? extent.min()
         let reach = withUnsafePointer(to: record) { transition in unsafe effect_transition_reach(transition, extent) }
-        let fields = TransitionFieldGrid.arguments(transition.motion) + TransitionFieldGrid.arguments(transition.guide?.grid)
-        let guide: [Shader.Argument] = [.image(posed.field ?? EffectDraw.blank), .float2(posed.field == nil ? .zero : size)]
-        let parts: [[Shader.Argument]] = [[record.scene.data], fields, Self.probes, guide]
-        return Played(side: side, reach: SIMD2(reach.x, reach.y), arguments: Array(parts.joined()))
+        let fields = TransitionFieldGrid.arguments(transition.motion, transition.guide?.input.grid, image: posed.field ?? EffectDraw.blank, layout: .float2(posed.field == nil ? .zero : size))
+        return Played(side: side, reach: SIMD2(reach.x, reach.y), arguments: [.data(RecordRows([record.scene]).bytes)] + fields)
     }
 
-    private static let probes = EffectDraw.destinationColorProbes.map(Shader.Argument.color)
-    private static let still: [Shader.Argument] = {
-        let parts: [[Shader.Argument]] = [[.data(Data())], TransitionFieldGrid.arguments(nil), TransitionFieldGrid.arguments(nil), probes, [.image(EffectDraw.blank), .float2(CGSize.zero)]]
-        return Array(parts.joined())
-    }()
+    private static let still: [Shader.Argument] = [.data(Data())] + TransitionFieldGrid.arguments(nil, nil, image: EffectDraw.blank, layout: .float2(CGSize.zero))
 
     private func shader(of lines: [Line], alone: Bool, look: Profile, played: Played?, from origin: Shader.Argument, pixel: Float) -> (shader: Shader, reach: CGSize) {
         var record = record(of: look, pixel: pixel).held
@@ -223,9 +217,10 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
         }
         let slots = lines.flatMap(\.slots).map { slot in effect_text_slot(start: slot.span.lowerBound, end: slot.span.upperBound, rank: Float(slot.rank)) }
         let reach = (abs(record.rise) + record.blur) * across + (played?.reach ?? .zero)
-        let stated: [Shader.Argument] = [origin, .data(RecordRows([record]).bytes), .data(RecordRows(rows).bytes), .data(RecordRows(slots).bytes)]
+        let text = RecordRows([record]) + RecordRows(rows) + RecordRows(slots)
         let function = ShaderFunction(library: EffectLibrary.shaderLibrary, name: "effect_text_transition_view")
-        return (Shader(function: function, arguments: stated + (played?.arguments ?? Self.still)), CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y)))
+        let shader = Shader(function: function, arguments: [origin, .data(text.bytes)] + (played?.arguments ?? Self.still))
+        return (shader, CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y)))
     }
 }
 

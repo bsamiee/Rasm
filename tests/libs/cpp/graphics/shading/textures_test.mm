@@ -68,18 +68,16 @@ auto wrapped(shading_texture_wrap wrap, int index, int size) -> std::optional<in
     }
 }
 
-auto filtered(std::span<const float> row, float place, const shading_sample_input& item) -> double {
+auto filtered(std::span<const float> row, float place, const shading_sample_input& item) -> std::array<double, 2> {
     const double middle = double(place) - 0.5;
     const auto nearest = static_cast<int>(std::floor(middle));
-    const auto summed = [&](auto value) {
-        const auto tapped = [&](int tap) { return weight(item, middle - tap) * value(tap); };
-        return std::ranges::fold_left(std::views::iota(nearest + 1 - item.reach, nearest + 1 + item.reach) | std::views::transform(tapped), 0.0, std::plus{});
-    };
-    const auto held = [&](int tap) {
+    const auto taps = std::views::iota(nearest + 1 - item.reach, nearest + 1 + item.reach);
+    const auto [value, covered, total] = std::ranges::fold_left(taps, std::array<double, 3>{}, [&](const auto& held, int tap) {
         const auto at = wrapped(item.wrap, tap, static_cast<int>(row.size()));
-        return at ? double(row[static_cast<std::size_t>(*at)]) : 0.0;
-    };
-    return summed(held) / summed([](int) static { return 1.0; });
+        const double share = weight(item, middle - tap);
+        return std::array{held[0] + (at ? share * double(row[static_cast<std::size_t>(*at)]) : 0.0), held[1] + (at ? share : 0.0), held[2] + share};
+    });
+    return {value / total, covered / total};
 }
 
 auto sampled_at(std::array<float, 2> point, shading_texture_wrap wrap, Filter filter) -> shading_sample_input {
@@ -91,7 +89,6 @@ auto sampled_at(std::array<float, 2> point, shading_texture_wrap wrap, Filter fi
 TEST_CASE_METHOD(graphics::shading::Probes, "Linear, cubic and Lanczos reads weigh the texels of both axes as their kernels state, past every border", "[gpu][shading][sampling]") {
     constexpr std::array across{0.2F, 0.9F, 0.1F, 0.6F, 1.0F};
     constexpr std::array down{1.0F, 0.3F, 0.7F, 0.2F};
-    constexpr std::array ones{1.0F, 1.0F, 1.0F, 1.0F, 1.0F};
     const auto image = graphics::shading::crossed([](float up, float along) static { return std::array{along * up, along, up, 1.0F}; }, down, across);
     const auto inputs = graphics::shading::crossed(sampled_at,
         std::array{std::array{2.35F, 1.7F}, std::array{-0.6F, 4.3F}, std::array{4.9F, -0.7F}, std::array{0.25F, 0.4F}},
@@ -102,14 +99,13 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Linear, cubic and Lanczos reads wei
             Filter{.sampling = shading_texture_filter_lanczos, .reach = 2},
             Filter{.sampling = shading_texture_filter_lanczos, .reach = 3}
         });
-    const auto result = texture_probe<std::array<float, 4>, std::array{shading_sample_case_straight}>("sample_probe", inputs.size(), MTLSizeMake(across.size(), down.size(), 1), image, inputs);
+    const auto result =
+        texture_probe<std::array<float, 4>, std::array{shading_sample_case_straight}>("sample_probe", MTLSizeMake(inputs.size(), 1, 1), MTLSizeMake(across.size(), down.size(), 1), image, inputs);
     std::ranges::for_each(std::views::zip(inputs, result), [&](const auto& row) {
         const auto& [item, actual] = row;
         CAPTURE(item.point.x, item.point.y, item.wrap, item.sampling, item.reach);
-        const double along = filtered(across, item.point.x, item);
-        const double up = filtered(down, item.point.y, item);
-        const double wide = filtered(ones, item.point.x, item);
-        const double high = filtered(std::span{ones}.first(down.size()), item.point.y, item);
+        const auto [along, wide] = filtered(across, item.point.x, item);
+        const auto [up, high] = filtered(down, item.point.y, item);
         CHECK_THAT(actual, RangeEquals(std::array{along * up, along * high, wide * up, wide * high}, Tolerance{2e-6}));
     });
 }
@@ -120,7 +116,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Nearest sampling selects the texel 
     const auto places = std::views::iota(-8, 10) | std::views::transform([](int x) static { return std::array{float(x) + 0.5F, 0.5F}; });
     const auto inputs =
         graphics::shading::crossed(sampled_at, std::views::concat(places, lost) | std::ranges::to<std::vector>(), borders, std::array{Filter{.sampling = shading_texture_filter_nearest, .reach = 1}});
-    const auto result = texture_probe<std::array<float, 4>, std::array{shading_sample_case_straight}>("sample_probe", inputs.size(), MTLSizeMake(image.size(), 1, 1), image, inputs);
+    const auto result = texture_probe<std::array<float, 4>, std::array{shading_sample_case_straight}>("sample_probe", MTLSizeMake(inputs.size(), 1, 1), MTLSizeMake(image.size(), 1, 1), image, inputs);
     std::ranges::for_each(std::views::zip(inputs, result), [&](const auto& row) {
         const auto [input, pixel] = row;
         CAPTURE(input.point.x, input.point.y, input.wrap);
@@ -138,32 +134,37 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Windows and box averages read the t
     };
     const auto image = graphics::shading::crossed([edged](int y, int x) { return edged(x, y); }, std::views::indices(height), std::views::indices(width));
     const auto places = graphics::shading::crossed([](int x, int y) static { return std::array{x, y}; }, std::views::iota(-3, width + 3), std::views::iota(-3, height + 3));
-    const auto windows = texture_probe<std::array<float, 4>>("neighbor_probe", places.size() * 9U, MTLSizeMake(width, height, 1), image, places);
-    std::ranges::for_each(std::views::indices(windows.size()), [&](std::size_t at) {
-        const auto [x, y] = places[at / 9U];
-        const auto tap = static_cast<int>(at % 9U);
-        CAPTURE(x, y, tap);
-        CHECK(windows[at] == edged(x + (tap % 3) - 1, y + (tap / 3) - 1));
+    const auto windows = texture_probe<std::array<std::array<float, 4>, 9>>("neighbor_probe", MTLSizeMake(places.size(), 1, 1), MTLSizeMake(width, height, 1), image, places);
+    std::ranges::for_each(std::views::zip(places, windows), [&](const auto& row) {
+        const auto& [place, window] = row;
+        const auto [x, y] = place;
+        std::ranges::for_each(std::views::enumerate(window), [&](const auto& entry) {
+            const auto& [index, pixel] = entry;
+            const auto tap = static_cast<int>(index);
+            CAPTURE(x, y, tap);
+            CHECK(pixel == edged(x + (tap % 3) - 1, y + (tap / 3) - 1));
+        });
     });
     const auto boxes = graphics::shading::crossed([](float x, float y, float across, float down) static { return std::array{x, y, across, down}; },
         std::array{0.0F, 0.75F, 2.5F, 4.875F},
         std::array{0.5F, 3.625F},
         std::array{0.5F, 1.0F, 3.25F},
         std::array{1.0F, 2.75F});
-    const auto averages = texture_probe<std::array<float, 4>>("area_probe", boxes.size(), MTLSizeMake(width, height, 1), image, boxes);
+    const auto averages = texture_probe<std::array<float, 4>>("area_probe", MTLSizeMake(boxes.size(), 1, 1), MTLSizeMake(width, height, 1), image, boxes);
     std::ranges::for_each(std::views::zip(boxes, averages), [&](const auto& entry) {
         const auto& [box, average] = entry;
         CAPTURE(box);
         const auto share = [](double center, double span, int texel) static { return std::max(std::min(center + (span / 2), texel + 1.0) - std::max(center - (span / 2), double(texel)), 0.0) / span; };
         const auto reached = std::views::iota(-3, width + 3);
-        const auto summed = [&](std::size_t channel) {
-            return std::ranges::fold_left(
-                graphics::shading::crossed(
-                    [&](int x, int y) { return share(double(box[0]), double(box[2]), x) * share(double(box[1]), double(box[3]), y) * double(edged(x, y)[channel]); }, reached, reached),
-                0.0,
-                std::plus{});
-        };
-        CHECK_THAT(average, RangeEquals(std::array{summed(0), summed(1), summed(2), 1.0}, Tolerance{0, 5e-6}));
+        const auto expected = std::ranges::fold_left(reached, std::array<double, 3>{}, [&](const auto& held, int x) {
+            const auto across = share(double(box[0]), double(box[2]), x);
+            return std::ranges::fold_left(reached, held, [&](const auto& sum, int y) {
+                const auto amount = across * share(double(box[1]), double(box[3]), y);
+                const auto [first, second, third, _] = edged(x, y);
+                return std::array{sum[0] + amount * double(first), sum[1] + amount * double(second), sum[2] + amount * double(third)};
+            });
+        });
+        CHECK_THAT(average, RangeEquals(std::array{expected[0], expected[1], expected[2], 1.0}, Tolerance{0, 5e-6}));
     });
 }
 
@@ -178,7 +179,8 @@ TEST_CASE_METHOD(graphics::shading::Probes, "A box past the texels one read walk
         },
         std::views::indices(height),
         std::views::indices(width));
-    const auto averages = texture_probe<std::array<float, 4>>("area_probe", 1, MTLSizeMake(width, height, 1), image, std::array{std::array<float, 4>{0.5F * width, 0.5F * height, width, height}});
+    const auto averages =
+        texture_probe<std::array<float, 4>>("area_probe", MTLSizeMake(1, 1, 1), MTLSizeMake(width, height, 1), image, std::array{std::array<float, 4>{0.5F * width, 0.5F * height, width, height}});
     CHECK_THAT(averages.front(), RangeEquals(std::array{1.0 / 3, 1.0 / 3, 0.25, 1.0}, Tolerance{2e-3}));
 }
 
@@ -189,7 +191,8 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Signed-lobe reconstruction clears n
     const auto inputs = graphics::shading::crossed([](Filter filter, float x) static { return sampled_at({x, 0.5F}, shading_texture_wrap_clamp, filter); },
         std::array{Filter{.sampling = shading_texture_filter_cubic, .reach = 2}, Filter{.sampling = shading_texture_filter_lanczos, .reach = 3}},
         std::array{2.0F, 4.0F});
-    const auto result = texture_probe<std::array<float, 4>, magic_enum::enum_values<shading_sample_case>()>("sample_probe", inputs.size(), MTLSizeMake(image.size(), 1, 1), image, inputs);
+    const auto result =
+        texture_probe<std::array<float, 4>, magic_enum::enum_values<shading_sample_case>()>("sample_probe", MTLSizeMake(inputs.size(), 1, 1), MTLSizeMake(image.size(), 1, 1), image, inputs);
     std::ranges::for_each(result.zip(inputs), [&](const auto& row) {
         const auto& [input, straight, associated] = row;
         CAPTURE(input.sampling, input.point.x);

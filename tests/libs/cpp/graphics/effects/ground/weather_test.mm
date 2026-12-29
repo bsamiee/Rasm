@@ -45,14 +45,6 @@ auto asphalt_from_above(const shading_weather_storm& storm, double hours) -> eff
     };
 }
 
-auto settled(const test::metal::Operation_stage& stage, const effect_ground_weather_scene& scene, std::initializer_list<test::metal::Supplied> supplied = {}) -> std::vector<std::array<float, 4>> {
-    return stage.picture(effect_ground_weather_plan, scene, effect_ground_weather_role_settled, supplied);
-}
-
-auto facing(const test::metal::Operation_stage& stage, float slope) -> test::metal::Supplied {
-    return {.role = effect_ground_weather_role_normals, .object = stage.plane([slope](std::uint32_t, std::uint32_t) { return std::array{std::sin(slope), std::cos(slope), 0.0F, 0.0F}; })};
-}
-
 auto mean_of(const std::vector<std::array<float, 4>>& pixels, std::size_t lane) -> double {
     return std::ranges::fold_left(pixels, 0.0, [lane](double sum, const std::array<float, 4>& texel) { return sum + double{texel[lane]}; }) / static_cast<double>(pixels.size());
 }
@@ -62,8 +54,7 @@ auto mean_of(const std::vector<std::array<float, 4>>& pixels, std::size_t lane) 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Snow lies as deep as its water over its density, leaves a wall bare and thaws by the rates of Pellicciotti et al. 2005", "[gpu][ground]") {
-    @autoreleasepool {
-        const test::metal::Operation_stage stage{side, side};
+    test::metal::with_stage(side, side, [](const test::metal::Operation_stage& stage) static {
         auto snow = dry;
         snow.fall.rate = 2;
         snow.fall.frozen = 1;
@@ -72,13 +63,16 @@ TEST_CASE("Snow lies as deep as its water over its density, leaves a wall bare a
         auto thaw = dry;
         thaw.air = 278.15F;
         thaw.sunshine = 500;
-        const auto after = [&](double hours) { return asphalt_from_above({.spells = {snow, thaw}, .count = 2}, hours); };
-        const auto thawed = settled(stage, after(10));
-        CHECK_THAT(mean_of(settled(stage, after(5)), 3U), WithinRel(100.0, 0.02));
-        CHECK_THAT(mean_of(settled(stage, after(5), {facing(stage, 1.5707963F)}), 3U), WithinAbs(0.0, 1e-3));
+        const auto after = [&](double hours, std::initializer_list<test::metal::Supplied> supplied = {}) {
+            return stage.picture(effect_ground_weather_plan, asphalt_from_above({.spells = {snow, thaw}, .count = 2}, hours), effect_ground_weather_role_settled, supplied);
+        };
+        constexpr float slope = 1.5707963F;
+        const auto thawed = after(10);
+        CHECK_THAT(mean_of(after(5), 3U), WithinRel(100.0, 0.02));
+        CHECK_THAT(mean_of(after(5, {{.role = effect_ground_weather_role_normals, .object = stage.solid({std::sin(slope), std::cos(slope), 0, 0})}}), 3U), WithinAbs(0.0, 1e-3));
         CHECK_THAT(mean_of(thawed, 3U), WithinRel(10 * (10 - 5 * (0.05 * 5 + 0.0094 * 0.1 * 500)), 0.02));
         CHECK_THAT(mean_of(thawed, 0U), WithinAbs(1.0, 1e-3));
-    }
+    });
 }
 
 }

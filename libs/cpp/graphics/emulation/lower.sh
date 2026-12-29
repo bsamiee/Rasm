@@ -12,17 +12,8 @@ trap 'rm -r -- "$work"' EXIT
 compiler=${SHADER_COMPILER:-clang++}
 metal=("@${folder}/language.rsp")
 placed=(-fPIC)
-runtime=()
 case ${OSTYPE} in
     msys* | cygwin*) placed=() ;;
-    linux*)
-        library=$("${compiler}" -print-file-name=libc++.a)
-        support=$("${compiler}" -print-file-name=libc++abi.a)
-        case ${library} in
-            */*) runtime=(-nostdlib++ -static-libgcc "-Wl,--exclude-libs,ALL" "${library}" "${support}") ;;
-            *) runtime=(-static-libstdc++ -static-libgcc "-Wl,--exclude-libs,ALL") ;;
-        esac
-        ;;
 esac
 
 # --- [OUTPUT] ---------------------------------------------------------------------------
@@ -45,12 +36,27 @@ case ${output} in
         "${launcher[@]}" "${compiler}" "${language[@]}" "${placed[@]}" "$@" -c "${source}" -o "${work}/output"
         ;;
     *)
-        own=("${work}"/{groups,kernel}.o)
-        case " $* " in
-            *kernel.o*) own=() ;;
-            *) (cd "${work}" && "${compiler}" -std=c++2d "${placed[@]}" "-I${folder}/../.." -O2 -c "${folder}"/{groups,kernel}.cpp) ;;
+        runtime=()
+        case ${OSTYPE} in
+            linux*)
+                library=$("${compiler}" -print-file-name=libc++.a)
+                runtime=(-static-libgcc "-Wl,--exclude-libs,ALL")
+                case ${library} in
+                    */*) runtime+=(-nostdlib++ "${library}" "$("${compiler}" -print-file-name=libc++abi.a)") ;;
+                    *) runtime+=(-static-libstdc++) ;;
+                esac
+                ;;
         esac
-        "${compiler}" "${metal[@]}" "${placed[@]}" -shared "$@" "${own[@]}" "${runtime[@]}" -o "${work}/output"
+        shopt -s lastpipe
+        objects=("${@##*/}")
+        printf '%s\n' "${objects[@]}" | sed -nE 's/\.(o|obj)$//p' | sort -u | comm -23 <(printf '%s\n' groups kernel) - | mapfile -t missing
+        sources=("${missing[@]/#/"${folder}"/}")
+        support=("${missing[@]/#/"${work}"/}")
+        case ${#missing[@]} in
+            0) ;;
+            *) (cd "${work}" && "${compiler}" -std=c++2d "${placed[@]}" "-I${folder}/../.." -O2 -c "${sources[@]/%/.cpp}") ;;
+        esac
+        "${compiler}" "${metal[@]}" "${placed[@]}" -shared "$@" "${support[@]/%/.o}" "${runtime[@]}" -o "${work}/output"
         ;;
 esac
 mv -- "${work}/output" "${output}"

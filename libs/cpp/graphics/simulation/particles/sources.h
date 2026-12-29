@@ -178,10 +178,8 @@ struct Particle_origin {
 
 struct Particle_births {
     simulation_particle_birth birth;
-    uint number;
+    uint seed;
     bool flat;
-
-    auto halvings(const float spread, const float draw) const -> float { return metal::exp2(spread * draw); }
 
     auto heading(const float3 axis, const float2 aim) const -> float3 {
         const float2 middle = metal::any(axis.xy != 0.0F) ? safe_normalize(axis.xy) : float2(1.0F, 0.0F);
@@ -194,21 +192,21 @@ struct Particle_births {
         return {packed_float3(origin.position), packed_float4(metal::any(own != 0.0F) ? own : origin.color)};
     }
 
-    auto born(const Particle_origin origin, const uint source) const -> simulation_particle {
-        const float4 sizes = normal_draws(int4(1, 0, 0, 0), number);
-        const float4 push = normal_draws(int4(2, 0, 0, 0), number);
-        const float4 aim = unit_draws(int4(3, 0, 0, 0), number);
+    auto born(const Particle_origin origin, const uint source, const uint number) const -> simulation_particle {
+        const float3 spread(birth.life_spread, birth.radius_spread, birth.speed_spread);
+        const float3 sizes = float3(birth.life, birth.radius, birth.speed) * metal::exp2(spread * normal_draws(int4(1, 0, 0, 0), seed).xyz);
+        const float4 push = normal_draws(int4(2, 0, 0, 0), seed);
+        const float2 aim = unit_draws(int4(3, 0, 0, 0), seed).xy;
         const float3 stated(birth.direction);
         const float3 axis = metal::any(stated != 0.0F) ? stated : origin.outward;
         const float3 scattered(push.xy, flat ? 0.0F : push.z);
-        const float3 velocity = origin.carried + float3(birth.velocity) + birth.scatter * scattered + birth.speed * halvings(birth.speed_spread, sizes.z) * heading(axis, aim.xy);
         return {
             .position = origin.position,
-            .radius = birth.radius * halvings(birth.radius_spread, sizes.y),
-            .velocity = velocity,
+            .radius = sizes.y,
+            .velocity = origin.carried + float3(birth.velocity) + birth.scatter * scattered + sizes.z * heading(axis, aim),
             .age = 0.0F,
             .before = origin.position,
-            .life = birth.life * halvings(birth.life_spread, sizes.x),
+            .life = sizes.x,
             .density = birth.density,
             .temperature = birth.temperature,
             .number = number,
@@ -254,17 +252,16 @@ struct Occasions {
     simulation_particle_child_source source;
     float interval;
 
-    auto heeds() const -> bool { return parent.life >= 0.0F && (source.parents >> parent.source & 1U) != 0U; }
-
     auto turns(const float age) const -> float {
         constexpr float early = 0x1p-10F;
-        return metal::floor(age / source.every + early);
+        return metal::floor(safe_div(age, source.every) + early);
     }
 
     auto count() const -> uint {
-        const float passed = turns(metal::min(parent.age, parent.life)) - turns(parent.began(interval));
-        const uint times = source.occasion == simulation_particle_occasion_death ? uint(parent.ended()) : source.every > 0.0F ? uint(metal::clamp(passed, 0.0F, 65535.0F)) : 0U;
-        return heeds() ? times * source.count : 0U;
+        const bool heeds = parent.life >= 0.0F && (source.parents >> parent.source & 1U) != 0U;
+        const auto passed = [&] { return uint(metal::clamp(turns(metal::min(parent.age, parent.life)) - turns(parent.began(interval)), 0.0F, float(USHRT_MAX))); };
+        const uint times = source.occasion == simulation_particle_occasion_death ? uint(parent.ended()) : passed();
+        return heeds ? times * source.count : 0U;
     }
 
     auto moment(const uint child) const -> float {

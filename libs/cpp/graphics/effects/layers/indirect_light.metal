@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -12,7 +13,7 @@ namespace {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant uint tile_halvings = effect_indirect_light_tile_halvings;
-constexpr constant uint most_tiles = 3U;
+constexpr constant uint most_tiles = imaging_pyramid_tile_levels / tile_halvings;
 constexpr constant uint most_cells = 2U * shading_grid_longest_side;
 constexpr constant float least_open = 1e-4F;
 constexpr constant float4 clear_way(0.0F, 0.0F, 0.0F, 1.0F);
@@ -67,12 +68,11 @@ struct Flat_scene {
             const float2 boundary = held.next + float2(remaining) / speed;
             const float end = metal::min3(boundary.x, boundary.y, last);
             const bool inside = held.inside && here.a > 0.0F;
-            const float4 passed = indirect_light_crossed(here, end - held.at, falloff);
-            const float4 light = indirect_light_behind(held.light, float4(passed.rgb * metal::exp(-falloff * (travelled + held.at)), passed.a));
+            const auto lit = [&] { return indirect_light_crossed(held.light, here, end - held.at, falloff, falloff * (travelled + held.at)); };
             const bool2 crosses(boundary.x <= boundary.y, boundary.y < boundary.x);
             const int2 within = int2(metal::clamp(metal::floor((end - held.next) * speed) + 1.0F, 0.0F, float2(remaining)));
             const int2 advance = metal::select(int2(0), metal::select(within, remaining + 1, crosses), moving);
-            return Walk{held.cell + metal::select(-advance, advance, positive), held.next + float2(advance) / speed, end, inside, inside ? held.light : light};
+            return Walk{held.cell + metal::select(-advance, advance, positive), held.next + float2(advance) / speed, end, inside, inside || metal::all(here == 0.0F) ? held.light : lit()};
         };
         const auto going = [&](const Walk held) { return held.at < last && held.light.a > least_open && metal::all(held.cell >= 0 && held.cell < int2(size)); };
         const Walk opened{cell, metal::select(float2(FLT_MAX), edge, moving), first, leaves_matter, clear_way};
@@ -151,7 +151,7 @@ auto rays_of(const metal::texture2d<float, metal::access::read> level, const uin
     const uint2 position = grid_position();
     const effect_indirect_light light = parameters;
     const Flat_scene flat{matter, {}, 0.0F};
-    const float spacing = float(light.spacing);
+    const float spacing = float(metal::max(light.spacing, 1U));
     const float2 at = graphics::shading::sample_position(position);
     const auto facing = [&] {
         const float3 normal = normals.read(position).xyz;
@@ -160,14 +160,14 @@ auto rays_of(const metal::texture2d<float, metal::access::read> level, const uin
         return metal::max(normal.z + (normal.x * across + normal.y * down) / metal::tan(light.elevation), 0.0F);
     };
     const float4 faced = metal::is_null_texture(normals) ? float4(1.0F) : facing();
-    const metal::float3x4 gathered = between_probes(at / spacing, texture_extent(rays) / 2U, metal::float3x4(0.0F), [&](const uint2 probe, const float weight) {
+    const auto gathered = between_probes(at / spacing, texture_extent(rays) / 2U, metal::float2x4(0.0F), [&](const uint2 probe, const float weight) {
         const float seen = weight * flat.crossed(at, graphics::shading::sample_position(probe) * spacing, 0.0F, true).a;
         const metal::float4x4 four = rays_of(rays, 2U, 0U, probe);
-        return metal::float3x4(seen * (four * (0.25F * faced)), seen * (four * float4(0.25F)), float4(seen));
+        const float4 arriving = float4((four * (0.25F * faced)).rgb, (four * float4(0.25F)).a);
+        return metal::float2x4(seen * arriving, float4(seen));
     });
-    const float4 arriving = safe_div(gathered[0], gathered[2]);
-    const float open = safe_div(gathered[1].a, gathered[2].a);
-    output.write(float4(arriving.rgb + open * float3(light.surroundings), 1.0F - open), position);
+    const float4 arriving = safe_div(gathered[0], gathered[1]);
+    output.write(float4(arriving.rgb + arriving.a * float3(light.surroundings), 1.0F - arriving.a), position);
 }
 
 [[kernel]] void effect_indirect_light_join(metal::texture2d<float, metal::access::write> output [[texture(0)]],

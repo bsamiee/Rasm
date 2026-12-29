@@ -13,8 +13,6 @@ namespace Rasm.Metal.Tests.Commands;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class HostCommandsTests(TestHost host) {
-    private static readonly PixelExtent s_extent = PixelExtent.Validated(1, 1).ThrowIfFail();
-
     private static IMTLCommandBuffer Opened() => Assert.IsType<IMTLCommandBuffer>(TestHost.Renderer.Queue.CommandBuffer(), exactMatch: false);
 
     private static IO<Unit> Ended(IMTLCommandBuffer commands) => use(Submission.Of(commands)).Bind(static submission => submission.Completed).Bracket();
@@ -24,8 +22,8 @@ public sealed class HostCommandsTests(TestHost host) {
         CancellationToken token = TestContext.Current.CancellationToken;
         Picture source = new Picture.Frame();
         Picture picture = Range(0, 5).Fold(source, static (held, _) => held.Exposed(1f));
-        using IMTLTexture input = TextureSamples.Texture(host.Device, s_extent, [new(0.25f, 0.5f, 1f, 1f)]);
-        using IMTLTexture output = TextureSamples.Texture(host.Device, s_extent, [Vector4.UnitW]);
+        using IMTLTexture input = TextureSamples.Texture(host.Device, PixelExtent.Single, [new(0.25f, 0.5f, 1f, 1f)]);
+        using IMTLTexture output = TextureSamples.Texture(host.Device, PixelExtent.Single, [Vector4.UnitW]);
         FrameTextures frame = new(input, output, []);
         using IMTLCommandBuffer unprepared = Opened();
         using IMTLCommandBuffer prepared = Opened();

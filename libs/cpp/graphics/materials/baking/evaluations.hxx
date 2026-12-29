@@ -37,6 +37,8 @@ struct Field_maps {
 };
 
 struct Evaluations {
+    static constexpr auto longest_plane = 2048.0F;
+
     Evaluations(Recorder& into, const Domain& over)
         : recorder_{into}, domain_{over} {}
 
@@ -59,15 +61,15 @@ struct Evaluations {
     auto supply(std::size_t evaluation, std::map<std::uint32_t, Field_maps> maps) -> void;
 
     auto texel_bytes() const -> std::size_t {
-        return std::ranges::fold_left(
-            plan_.evaluations, 0UZ, [this](std::size_t held, const Field_evaluation& stated) { return held + (stated.reach == field_reach_surface ? 0UZ : sample_size_ * stated.results.size()); });
+        const auto count = [](std::size_t held, const Field_evaluation& stated) static { return held + (stated.reach == field_reach_surface ? 0UZ : stated.results.size()); };
+        return program_->library->layouts.sample * std::ranges::fold_left(plan_.evaluations, 0UZ, count);
     }
 
     MEANING("Bytes of its guides, and of the planes it measures shares on") auto held_bytes() const -> Held_bytes;
 
-    auto evaluating(bool losing, const Tile& tile, const material_region& region, std::size_t evaluation, const std::function<id<MTLBuffer>(std::size_t)>& state) const -> scheduling::Pass;
+    auto evaluating(bool losing, const Tile& tile, const material_region& region, std::size_t evaluation, const std::function<id<MTLBuffer> _Nullable(std::size_t)>& state) const -> scheduling::Pass;
 
-    auto needed(std::size_t stage) const -> std::vector<std::size_t>;
+    auto needed(std::size_t stage) const -> std::span<const std::size_t> { return stage < stages_.size() ? std::span{stages_[stage].needed} : std::span<const std::size_t>{}; }
 
     auto bind(scheduling::Pass& pass, std::size_t stage) const -> void;
 
@@ -90,6 +92,7 @@ private:
 
     struct Stage {
         id<MTLBuffer> record;
+        std::vector<std::size_t> needed;
         std::vector<id<MTLAllocation>> textures{};
         id<MTLBuffer> _Nullable following{};
         std::map<std::size_t, std::vector<std::size_t>> guides MEANING("Each guide and its byte offsets in the uploaded record, including lists"){};
@@ -140,7 +143,6 @@ private:
     std::vector<Stage> stages_{};
     std::vector<Guide> guides_{};
     std::vector<std::unique_ptr<field_distribution>> shares_{};
-    std::size_t sample_size_{};
     std::size_t texels_{};
     bool prepared_{};
 };

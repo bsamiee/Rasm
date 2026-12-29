@@ -3,13 +3,12 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <functional>
 #include <limits>
 #include <numeric>
 #include <ranges>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -59,11 +58,10 @@ struct Tiles {
             const auto across = std::uint32_t{effect_sprite_tile} << level;
             return ((request.width + across - 1U) / across) * ((request.height + across - 1U) / across);
         };
-        Tiles tiles{.grid = {.across = request.width, .down = request.height, .tiles = drawing.tiles, .levels = levels, .last = 0U, .first = {}}, .finest = held(0U), .every = 0U};
+        effect_sprite_grid grid{.across = request.width, .down = request.height, .tiles = drawing.tiles, .levels = levels};
         const auto sizes = std::views::indices(levels) | std::views::transform(held);
-        std::exclusive_scan(sizes.begin(), sizes.end(), std::ranges::begin(tiles.grid.first), 0U);
-        tiles.every = std::ranges::fold_left(sizes, 0U, std::plus{});
-        return tiles;
+        std::exclusive_scan(sizes.begin(), sizes.end(), std::ranges::begin(grid.first), 0U);
+        return {.grid = grid, .finest = held(0U), .every = std::span{grid.first}[levels - 1U] + 1U};
     }
 };
 
@@ -105,14 +103,14 @@ auto draw(Plan& plan, const effect_sprites& settings, const scheduling_request& 
     iris.circumradius = iris.blades >= 3 && iris.squeeze > 0.0F ? imaging_iris_circumradius(iris.blades, iris.roundness) : 0.0F;
     const auto tiles = Tiles::of(drawing, request);
     const auto listing = listed(plan, drawing, tiles, reads);
-    const auto go_on = [&](this const auto& self, std::uint32_t round, const scheduling::Groups& groups, Resource resumed, Resource waits) -> void {
+    std::array queued{Resource::none, Resource::none};
+    std::ranges::for_each(std::views::indices(drawing.rounds), [&](std::uint32_t round) {
+        const bool last = round + 1U == drawing.rounds;
+        const auto previous = std::exchange(queued, std::array{plan.scratch(pairs(last ? 1U : tiles.finest)), plan.scratch(buffer(sizeof(std::uint32_t), true))});
+        const bool resumes = previous.back() != Resource::none;
+        const auto groups = resumes ? grouped(plan, tiles.finest, 1U, previous.back()) : scheduling::Groups{.most = tiles.finest, .counted = Resource::none};
         auto grid = tiles.grid;
-        grid.last = round + 1U == drawing.rounds ? 1U : 0U;
-        const auto resumes = resumed != Resource::none;
-        const auto waiting = plan.scratch(pairs(tiles.finest));
-        const auto next = plan.scratch(buffer(sizeof(std::uint32_t), true));
-        const auto held = std::views::repeat(resumed, resumes ? 1 : 0);
-        const auto counted = std::views::repeat(waits, resumes ? 1 : 0);
+        grid.last = static_cast<std::uint32_t>(last);
         std::vector<scheduling_argument> arguments{};
         const auto bind = [&](scheduling_access access) {
             return [&, access](Resource resource) {
@@ -123,19 +121,17 @@ auto draw(Plan& plan, const effect_sprites& settings, const scheduling_request& 
         };
         std::ranges::for_each(std::array{into.picture, into.nearest, into.surface, into.motion, into.identity}, bind(resumes ? scheduling_access_updated : scheduling_access_written));
         std::ranges::for_each(std::array{reads.scene, reads.depth, reads.pictures, reads.light, reads.transmission, reads.froxel_light, reads.froxel_transmission}, bind(scheduling_access_read));
-        bind(scheduling_access_written)(waiting);
-        bind(scheduling_access_updated)(next);
+        bind(scheduling_access_written)(queued.front());
+        bind(scheduling_access_updated)(queued.back());
         std::ranges::for_each(std::array{reads.sprites, listing.ranked, listing.entries, listing.starts}, bind(scheduling_access_read));
-        std::ranges::for_each(held, bind(scheduling_access_read));
-        std::ranges::for_each(counted, bind(scheduling_access_read));
-        const std::vector begun{Record{}, Record{tiles.finest}, Record{grid}, Record{drawing}};
-        const std::vector gone_on{Record{grid}, Record{drawing}};
+        std::ranges::for_each(std::span{previous}.first(resumes ? previous.size() : 0UZ), bind(scheduling_access_read));
+        auto records = resumes ? std::vector<Record>{} : std::vector{Record{}, Record{tiles.finest}};
+        records.emplace_back(grid);
+        records.emplace_back(drawing);
         plan.add(groups.over({.function = "effect_sprites_draw"}),
             std::move(arguments),
-            {.records = resumes ? gone_on : begun, .constants = {constant(effect_sprites_constant_order, drawing.order), constant(effect_sprites_constant_resumes, resumes)}});
-        std::ranges::for_each(std::views::iota(round + 1U, std::min(round + 2U, drawing.rounds)), [&](std::uint32_t later) { self(later, grouped(plan, tiles.finest, 1U, next), waiting, next); });
-    };
-    go_on(0U, {.most = tiles.finest, .counted = Resource::none}, Resource::none, Resource::none);
+            {.records = std::move(records), .constants = {constant(effect_sprites_constant_order, drawing.order), constant(effect_sprites_constant_resumes, resumes)}});
+    });
 }
 
 }
@@ -186,8 +182,6 @@ auto planned(const effect_sprites& drawing, const scheduling_request& request) -
 
 }
 
-extern "C" auto effect_sprites_plan(const effect_sprites* sprites, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*sprites, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(effect_sprites, effect_sprites, sprites)
 
 }

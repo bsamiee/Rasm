@@ -165,8 +165,7 @@ inline auto material_wafer::reflected(const float coating, const float etching, 
     const bool2 inside = within(float3(bare.unit.center));
     const bool present = metal::all(inside) && place.y == down && metal::abs(middle.point.y) >= 0.5F * parting;
     const float2 extent = 2.0F * float3(bare.unit.half_extent).xy;
-    const Dual<2> x = plane_axis(at, float2(1.0F, 0.0F));
-    const Dual<2> y = plane_axis(at, float2(0.0F, 1.0F));
+    const auto coords = in_plane(at);
     const bool neighbored = bare.gap.value > 0.0F && metal::all(within(float3(bare.unit.neighbor_center)));
     const Dual<2> beside = neighbored ? unit_coverage(bare.gap - max(bare.edge, 0.0F)) : Dual<2>();
     const Dual<2> on_cell = present ? min(unit_coverage(bare.edge) + beside, 1.0F) : Dual<2>();
@@ -184,7 +183,7 @@ inline auto material_wafer::reflected(const float coating, const float etching, 
 
     const float aged = present ? wear.browning * smootherstep(0.0F, wear.bleached, sheltered) : 0.0F;
     const float3 passed = metal::mix(float3(1.0F), float3(wear.browned) * float3(wear.browned), aged);
-    const auto strung = [&](const Surface_state before, const material_electrode ribbon, const Dual<2> cover, const float3 stained) __attribute__((always_inline)) {
+    const auto strung = [&](const Surface_state& before, const material_electrode& ribbon, const Dual<2> cover, const float3 stained) __attribute__((always_inline)) -> Surface_state {
         const auto conductor = material_constituent{.color = float3(ribbon.color) * passed * stained, .metalness = 1.0F, .roughness = ribbon.roughness}.surface();
         return before.replaced(conductor, cover, material_photovoltaic_constituent_metal).raised(cover * ribbon.rise);
     };
@@ -197,7 +196,7 @@ inline auto material_wafer::reflected(const float coating, const float etching, 
             uint(material_photovoltaic_constituent_cell),
             cell);
         const float turned = wear.trail > 0.0F ? wear.trailed * (1.0F - smootherstep(0.6F * wear.trail, wear.trail, sheltered)) : 0.0F;
-        const Surface_state gathered = strung(sound, fingers, fingers.line(y, x, extent.yx), metal::mix(float3(1.0F), float3(wear.stain), turned));
+        const Surface_state gathered = strung(sound, fingers, fingers.line(coords[1], coords[0], extent.yx), metal::mix(float3(1.0F), float3(wear.stain), turned));
         const Dual<2> split = cracked ? outline_coverage(crack, wear.opening) : Dual<2>();
         return gathered.replaced(dielectric_surface(float3(0.0F), 1.0F), split, material_photovoltaic_constituent_cell);
     };
@@ -211,7 +210,7 @@ inline auto material_wafer::reflected(const float coating, const float etching, 
     const Dual<2> from_middle = abs(plane_axis(middle, float2(0.0F, 1.0F)));
     const Dual<2> from_last = from_middle - (field.y + 0.5F * parting + collectors.overhang);
     const Dual<2> reaching = mounted && rows > 0U ? shape_coverage(from_last) : Dual<2>(1.0F);
-    const Surface_state ribboned = metal::all(inside) ? strung(joined, busbars, busbars.line(x, y, extent) * reaching, 1.0F) : joined;
+    const Surface_state ribboned = metal::all(inside) ? strung(joined, busbars, busbars.line(coords[0], coords[1], extent) * reaching, 1.0F) : joined;
     const auto collected = [&]() __attribute__((always_inline)) {
         const Dual<2> end = outline_coverage(from_last, collectors.width);
         const Dual<2> center = parting > collectors.width ? outline_coverage(from_middle, collectors.width) : Dual<2>();

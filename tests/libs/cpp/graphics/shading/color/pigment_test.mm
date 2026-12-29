@@ -47,7 +47,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "A film turns back and passes the tw
         std::array{0.0F, 1.0e-6F, 1.0e-3F, 0.3F, 8.0F},
         std::array{0.0F, 1.0e-6F, 1.0e-3F, 1.0F, 30.0F},
         std::array{0.0F, 0.5F, 1.0F});
-    const auto result = probe<std::array<float, 2>>("two_flux_probe", films.size(), films);
+    const auto result = probe<std::array<float, 2>>("two_flux_probe", films);
     std::ranges::for_each(std::views::zip(films, result), [](const auto& entry) static {
         const auto& [film, actual] = entry;
         CAPTURE(film);
@@ -68,7 +68,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "A mix leaves from and arrives at it
         shading_mix_input{.from = chrome, .to = gold, .amount = 1.0F}
     };
     const std::array ends{gold, gold, chrome, gold};
-    const auto result = probe<std::array<float, 4>>("pigment_mix_probe", mixes.size(), mixes);
+    const auto result = probe<std::array<float, 4>>("pigment_mix_probe", mixes);
     std::ranges::for_each(std::views::zip(ends, result), [](const auto& entry) static {
         const auto& [end, actual] = entry;
         CHECK_THAT(actual, Catch::Matchers::RangeEquals(std::bit_cast<std::array<float, 4>>(end), test::Tolerance{3e-3}));

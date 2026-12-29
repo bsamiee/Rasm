@@ -49,12 +49,11 @@ auto proof_of(std::span<const imaging_print_plate> plates) -> imaging_print_proo
 // --- [PLATES]
 
 TEST_CASE("A plate image holds the first dot of a row in the highest bit", "[gpu][print]") {
-    @autoreleasepool {
+    test::metal::with_stage(side, side, [](const Operation_stage& stage) static {
         const std::array plates{imaging_print_plate{.ink = imaging_print_proof_dry_brush.plates.first->ink, .press = {.film = 2.0e-5F}, .neutral = 1.0F}};
         const imaging_plate_setter setter{.resolution = 25.4F};
         auto proof = proof_of(plates);
         proof.setter = &setter;
-        const Operation_stage stage{side, side};
         const auto picture = stage.plane([](std::uint32_t x, std::uint32_t) static { return x < 3U || x == 7U ? std::array{0.0F, 0.0F, 0.0F, 1.0F} : std::array{1.0F, 1.0F, 1.0F, 1.0F}; });
         MTLTextureDescriptor* const exposed = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:1U height:side mipmapped:NO];
         exposed.textureType = MTLTextureType2DArray;
@@ -65,7 +64,7 @@ TEST_CASE("A plate image holds the first dot of a row in the highest bit", "[gpu
         std::vector<std::byte> bytes(side);
         [plate getBytes:bytes.data() bytesPerRow:1U bytesPerImage:side fromRegion:MTLRegionMake2D(0U, 0U, 1U, side) mipmapLevel:0U slice:0U];
         CHECK(bytes == std::vector(side, std::byte{0b1110'0001}));
-    }
+    });
 }
 
 // --- [SCREENS]
@@ -92,8 +91,8 @@ TEST_CASE("A view one millimeter across takes no picture wider than itself, what
 // --- [COPIES]
 
 TEST_CASE("A photocopier spreads a dot evenly in every direction", "[gpu][print]") {
-    @autoreleasepool {
-        constexpr std::uint32_t width = 64U;
+    constexpr std::uint32_t width = 64U;
+    test::metal::with_stage(width, width, [](const Operation_stage& stage) static {
         constexpr float texel = 5.0e-5F;
         const imaging_photocopier copier{.blur = 4.0F * texel, .exposure = 0.5F, .contrast = 1.0F, .drum_length = 0.1F, .supply = 1.0F};
         const imaging_scanned_picture scanned{
@@ -103,7 +102,6 @@ TEST_CASE("A photocopier spreads a dot evenly in every direction", "[gpu][print]
             .columns = width,
             .rows = width
         };
-        const Operation_stage stage{width, width};
         const auto dot = stage.plane([](std::uint32_t column, std::uint32_t row) static {
             const float light = std::hypot(static_cast<float>(column) - 31.5F, static_cast<float>(row) - 31.5F) > 4.0F ? 1.0F : 0.0F;
             return std::array{light, light, light, 1.0F};
@@ -114,7 +112,7 @@ TEST_CASE("A photocopier spreads a dot evenly in every direction", "[gpu][print]
         CHECK(at(4U, 3U) < at(12U, 12U));
         CHECK_THAT(at(5U, 1U), Catch::Matchers::WithinAbs(at(4U, 3U), 0.02));
         CHECK_THAT(at(3U, 4U), Catch::Matchers::WithinAbs(at(4U, 3U), 0.02));
-    }
+    });
 }
 
 }

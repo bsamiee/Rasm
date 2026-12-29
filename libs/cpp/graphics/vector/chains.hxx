@@ -3,7 +3,9 @@
 #include "data/parameters/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "paths.h"
-#ifndef __METAL_VERSION__
+#ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/reduction.h"
+#else
 #include <array>
 #include <cstdint>
 #include <utility>
@@ -33,68 +35,81 @@ struct Chain_place {
     uint32_t place MEANING("Twice the place among all pieces in the order of their contours, and 1 more for a piece passed from its end to its start");
 };
 
-static_assert(sizeof(Chain_link) == 8U && sizeof(Chain_place) == 8U);
+struct Chain_count {
+    uint32_t held MEANING("Rows to dispatch, 0 when the whole result does not fit");
+    uint32_t needed;
+};
 
-#ifndef __METAL_VERSION__
+static_assert(sizeof(Chain_link) == 8U && sizeof(Chain_place) == 8U && sizeof(Chain_count) == 8U);
+
+#ifdef __METAL_VERSION__
+
+MEANING("Each stride adds at most UINT32_MAX, so every wrap decreases the sum across one stride") static inline auto wrapped_sum(const device uint* const sums, const uint count, const uint stride)
+    -> bool {
+    const auto wrapped = [&](const uint interval, const bool found) {
+        const uint first = (interval + 1U) * stride;
+        return found || sums[first] > sums[metal::min(count, metal::addsat(first, stride))];
+    };
+    return count > stride && metal::simd_any(fold_share<0x7FFFFFFFU>((count - 1U) / stride, Worker::active(), false, wrapped));
+}
+
+#else
 
 namespace graphics::vector {
 
-struct Loose_pieces {
-    scheduling::Resource links;
+struct Rows {
+    std::uint32_t most;
     scheduling::Resource count;
-    std::uint32_t capacity;
-    std::uint32_t contours;
-    std::uint32_t least_loop;
-    bool undirected;
+    scheduling::Resource starts;
+    scheduling::Groups groups;
+
+    Rows(scheduling::Plan& plan, std::uint32_t capacity, scheduling::Resource used = scheduling::Resource::none, scheduling::Resource offsets = scheduling::Resource::none)
+        : most{capacity}, count{used}, starts{offsets}, groups{scheduling::grouped(plan, most, scheduling_group_threads, count)} {}
+
+    auto reads(std::vector<scheduling::Resource> resources, std::vector<scheduling::Record> records = {}) const -> scheduling::Reads {
+        return scheduling::counting({.resources = std::move(resources), .records = std::move(records)}, most, count);
+    }
+
+    auto summed(scheduling::Plan& plan, scheduling::Resource values, std::uint32_t room, std::uint32_t per_row, std::uint32_t parts = 1U) const -> Rows {
+        const auto sums = scheduling::summed(plan, values, most, count);
+        const auto used = plan.run({.function = "vector_chain_count", .grid = {1U, 1U, 1U}, .unit = scheduling_unit_simdgroups},
+            scheduling::buffer(sizeof(Chain_count)),
+            reads({sums}, {scheduling::Record{room}, scheduling::Record{parts}, scheduling::Record{UINT32_MAX / per_row}}));
+        return {plan, room, used, sums};
+    }
 };
 
 struct Chains {
+    Rows rows;
     scheduling::Resource places;
     scheduling::Resource contours;
-    scheduling::Resource count;
-    scheduling::Resource starts;
     scheduling::Resource firsts;
-};
-
-struct Joined_paths {
-    scheduling::Resource joints;
-    scheduling::Resource paths;
-    scheduling::Resource joint_count;
-    scheduling::Resource path_count;
-    std::uint32_t joint_capacity;
-    std::uint32_t path_capacity;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto chained(scheduling::Plan& plan, const Loose_pieces& pieces) -> Chains {
-    const auto groups = scheduling::grouped(plan, pieces.capacity, scheduling_group_threads, pieces.count);
-    const auto over = [&](const char* function) { return groups.over({.function = function}); };
-    const auto reads = [&](std::vector<scheduling::Resource> resources, std::vector<scheduling::Record> records = {}) {
-        return scheduling::counting({.resources = std::move(resources), .records = std::move(records)}, pieces.capacity, pieces.count);
-    };
+inline auto chained(scheduling::Plan& plan, const Rows& pieces, scheduling::Resource links, std::uint32_t capacity, bool both, std::uint32_t least_loop = 0U) -> Chains {
+    const auto over = [&](const char* function) { return pieces.groups.over({.function = function}); };
     const auto marks = [&] {
-        auto content = scheduling::counts(pieces.capacity);
+        auto content = scheduling::counts(pieces.most);
         content.zeroed = 1U;
         return plan.scratch(content);
     };
-    const auto undirected = pieces.undirected ? 1U : 0U;
+    const auto undirected = std::uint32_t{both};
     const scheduling::Record ways{undirected};
 
-    const auto initial = plan.run(over("vector_chain_starts"), scheduling::ranks(pieces.capacity, undirected + 1U), reads({pieces.links}, {ways}));
-    const auto walked = scheduling::ranked(plan, initial, pieces.capacity, groups, undirected + 1U, pieces.count);
+    const auto initial = plan.run(over("vector_chain_starts"), scheduling::ranks(pieces.most, undirected + 1U), pieces.reads({links}, {ways}));
+    const auto walked = scheduling::ranked(plan, initial, pieces.most, pieces.groups, undirected + 1U, pieces.count);
 
     const auto ends = marks();
     const auto flags = marks();
-    plan.update(over("vector_chain_ends"), std::array{ends, flags}, reads({walked, pieces.links}, {ways, scheduling::Record{pieces.least_loop}}));
-    const auto starts = scheduling::summed(plan, flags, pieces.capacity, pieces.count);
-    const auto count = plan.run({.function = "vector_chain_count", .grid = {1U, 1U, 1U}}, scheduling::buffer(sizeof(std::uint32_t)), reads({starts}, {scheduling::Record{pieces.contours}}));
-
-    const auto sizes = plan.run(over("vector_chain_sizes"), scheduling::counts(pieces.contours), reads({ends, starts, count}));
-    const auto firsts = scheduling::summed(plan, sizes, pieces.contours, count);
-    const std::array rows{scheduling::buffer(std::uint64_t{pieces.capacity} * sizeof(Chain_place)), scheduling::buffer(std::uint64_t{pieces.contours} * sizeof(vector_contour))};
-    const auto placed = plan.run(over("vector_chain_places"), rows, reads({walked, ends, starts, firsts, count}, {ways}));
-    return {.places = placed[0], .contours = placed[1], .count = count, .starts = starts, .firsts = firsts};
+    plan.update(over("vector_chain_ends"), std::array{ends, flags}, pieces.reads({walked, links}, {ways, scheduling::Record{least_loop}}));
+    const auto rows = pieces.summed(plan, flags, capacity, 1U);
+    const auto sizes = plan.run(over("vector_chain_sizes"), scheduling::counts(capacity), pieces.reads({ends, rows.starts, rows.count}));
+    const auto firsts = scheduling::summed(plan, sizes, capacity, rows.count);
+    const std::array outputs{scheduling::buffer(std::uint64_t{pieces.most} * sizeof(Chain_place)), scheduling::buffer(std::uint64_t{capacity} * sizeof(vector_contour))};
+    const auto placed = plan.run(over("vector_chain_places"), outputs, pieces.reads({walked, ends, rows.starts, firsts, rows.count}, {ways}));
+    return {.rows = rows, .places = placed[0], .contours = placed[1], .firsts = firsts};
 }
 
 inline auto restarting_sums(scheduling::Plan& plan, scheduling::Resource steps, std::uint32_t capacity, scheduling::Resource count, const scheduling_resource& room) -> scheduling::Resource {
@@ -107,17 +122,6 @@ inline auto restarting_sums(scheduling::Plan& plan, scheduling::Resource steps, 
     };
     const auto carries = blocks.most > 1U ? carried() : plan.scratch(scheduling::buffer(sizeof(float), true));
     return plan.run(groups.over({.function = "vector_length_sums"}), room, scheduling::counting({.resources = {steps, carries}}, capacity, count));
-}
-
-inline auto measured(scheduling::Plan& plan, const Joined_paths& lines, const scheduling_resource& room) -> scheduling::Resource {
-    const auto over = [&](const char* function, std::uint32_t capacity, scheduling::Resource count) {
-        return scheduling::grouped(plan, capacity, scheduling_group_threads, count).over({.function = function});
-    };
-    const auto steps = plan.run(over("vector_length_steps", lines.joint_capacity, lines.joint_count),
-        scheduling::counts(lines.joint_capacity),
-        scheduling::counting({.resources = {lines.joints}}, lines.joint_capacity, lines.joint_count));
-    plan.update(over("vector_length_starts", lines.path_capacity, lines.path_count), steps, scheduling::counting({.resources = {lines.paths}}, lines.path_capacity, lines.path_count));
-    return restarting_sums(plan, steps, lines.joint_capacity, lines.joint_count, room);
 }
 
 }

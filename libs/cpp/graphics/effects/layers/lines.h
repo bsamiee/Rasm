@@ -191,12 +191,12 @@ struct Outlined_line {
     Outline_run around;
     float pixel;
 
-    auto local(const float2 point) const -> float2 { return point - region_middle(around.region); }
+    auto local(const float2 point) const -> float2 { return point - region_middle(around.rectangle); }
 
     auto turns(const float2 point, const float through) const -> float3 {
         const effect_layer_wave wave = line.wave;
         const float4 stated(line.across);
-        const float4 swept = metal::all(stated.zw > 0.0F) ? stated : around.region.rectangle;
+        const float4 swept = metal::all(stated.zw > 0.0F) ? stated : around.rectangle;
         const float2 inverse = 1.0F / metal::max(swept.zw, pixel);
         const float2 at = local(point);
         const float waves = wave.period > 0.0F ? around.place.count(metal::max(wave.period * line.width.y, pixel)) : wave.turns.y;
@@ -205,7 +205,7 @@ struct Outlined_line {
         const float3 sweep(metal::dot((point - swept.xy) * inverse - 0.5F, heading), heading * inverse);
         const metal::float4x3 places(turn / math_tau, around.place.turns(), sweep, float3(through, around.contour.slope) / metal::max(line.width.y, FLT_EPSILON));
         const auto bent = [&] {
-            const float rate = wave.grain / metal::max(metal::min(around.region.rectangle.z, around.region.rectangle.w), pixel);
+            const float rate = wave.grain / metal::max(metal::min(around.rectangle.z, around.rectangle.w), pixel);
             const float4 noise = perlin_noise<float4>(at * rate + bearing(math_tau * line.phase), 0U);
             return wave.bend * float3(noise.w, noise.xy * rate);
         };
@@ -228,11 +228,11 @@ struct Outlined_line {
     }
 
     auto level(const float2 point, const float3 crested, const float span) const -> float3 {
-        const float2 half_size = 0.5F * around.region.rectangle.zw;
+        const float2 half_size = 0.5F * around.rectangle.zw;
         const float2 at = local(point);
         const float3 raised = metal::mix(float3(line.wave.trough), float3(1.0F), crested);
         const auto cornered = [&] {
-            const float2 kept = metal::min(half_size, metal::max(half_size * line.corner.x, corner_radius(around.region.radii, at) + line.corner.y * line.width.y));
+            const float2 kept = metal::min(half_size, metal::max(half_size * line.corner.x, corner_radius(around.radii, at) + line.corner.y * line.width.y));
             const float2 beyond = half_size - metal::abs(at) - kept;
             return raised * shape_coverage(metal::max(beyond.x, beyond.y), span);
         };
@@ -281,7 +281,7 @@ MEANING("Mean way of the rays of a band through a round tube, over that through 
     return width > 0.0F ? 0.5F * (ends.y - ends.x) * width / band * metal::dot(depths, weights) : 0.0F;
 }
 
-[[gnu::always_inline]] static inline auto drawn(const thread effect_layer_line& line, const Site at, const Outline_run around, const float4 plain) -> Lit_layer {
+[[gnu::noinline]] static inline auto drawn(const thread effect_layer_line& line, const Site& at, const Outline_run& around, const float4 plain) -> Lit_layer {
     const float pixel = at.pixel;
     const float2 point = at.local();
     const float radius = line.glow.z > 0.0F ? line.glow.x * line.width.y : 0.0F;

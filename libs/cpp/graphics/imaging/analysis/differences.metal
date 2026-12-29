@@ -7,6 +7,8 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 
+constant bool difference_down [[function_constant(imaging_difference_constant_down)]];
+
 struct Response {
     float4 color;
     float4 features;
@@ -24,15 +26,6 @@ inline auto perceived(const float4 color, const float coverage) -> float4 {
     const float3 white = transform(shading_color_gamut_rec709.to_xyz) * float3(1.0F);
     const float3 xyz = color.x + float3(color.y, 0.0F, -color.z - color.w);
     return graphics::imaging::seen(float4(transform(shading_color_gamut_rec709.from_xyz) * (white * xyz), coverage));
-}
-
-template <typename Sample>
-inline auto filtered(constant Response* const taps, const uint radius, const Sample sample) -> Response {
-    return fold(Steps<imaging_difference_most_density>(2U * radius + 1U), Response{}, [&](const uint index, const Response held) {
-        const Response tap = taps[index];
-        const Response value = sample(int(index) - int(radius), tap.features.xyz);
-        return Response{held.color + tap.color * value.color, held.features + value.features};
-    });
 }
 
 }
@@ -58,21 +51,7 @@ inline auto filtered(constant Response* const taps, const uint radius, const Sam
     output.write(Pixel_bounds::of(settings.region, extent).holds(pixel) && compared > 0.0F ? read() : float4(0.0F), pixel);
 }
 
-[[kernel]] void imaging_difference_across(const metal::texture2d<float, metal::access::write> colors [[texture(0)]],
-    const metal::texture2d<float, metal::access::write> features [[texture(1)]],
-    const metal::texture2d<float, metal::access::read> source [[texture(2)]],
-    constant Response* const taps [[buffer(0)]],
-    const constant uint& radius [[buffer(1)]]) {
-    const uint2 pixel = grid_position();
-    const Response line = filtered(taps, radius, [&](const int shift, const float3 weights) {
-        const float4 light = clamped(source, int2(pixel) + int2(shift, 0));
-        return Response{light.xyzz, float4(weights * light.x, 0.0F)};
-    });
-    colors.write(line.color, pixel);
-    features.write(line.features, pixel);
-}
-
-[[kernel]] void imaging_difference_down(const metal::texture2d<float, metal::access::write> colors [[texture(0)]],
+[[kernel]] void imaging_difference_filtered(const metal::texture2d<float, metal::access::write> colors [[texture(0)]],
     const metal::texture2d<float, metal::access::write> features [[texture(1)]],
     const metal::texture2d<float, metal::access::read> lines [[texture(2)]],
     const metal::texture2d<float, metal::access::read> details [[texture(3)]],
@@ -80,14 +59,23 @@ inline auto filtered(constant Response* const taps, const uint radius, const Sam
     constant Response* const taps [[buffer(0)]],
     const constant uint& radius [[buffer(1)]]) {
     const uint2 pixel = grid_position();
-    const Response column = filtered(taps, radius, [&](const int shift, const float3 weights) {
-        const int2 at = int2(pixel) + int2(0, shift);
-        const float3 line = clamped(details, at).xyz;
-        return Response{clamped(lines, at), float4(line.yz * weights.x, weights.yz * line.x)};
+    const int2 axis(!difference_down, difference_down);
+    const Response sum = fold(Steps<imaging_difference_most_density>(2U * radius + 1U), Response{}, [&](const uint index, const Response held) {
+        const int2 at = int2(pixel) + axis * (int(index) - int(radius));
+        const float4 light = clamped(lines, at);
+        const Response tap = taps[index];
+        const auto vertical = [&] {
+            const float3 line = clamped(details, at).xyz;
+            return float4(line.yz * tap.features.x, tap.features.yz * line.x);
+        };
+        return Response{held.color + tap.color * (difference_down ? light : light.xyzz), held.features + (difference_down ? vertical() : float4(tap.features.xyz * light.x, 0.0F))};
     });
-    const float alpha = source.read(pixel).a;
-    colors.write(alpha > 0.0F ? perceived(column.color, alpha) : float4(0.0F), pixel);
-    features.write(float4(metal::length(column.features.xz), metal::length(column.features.yw), 0.0F, 0.0F), pixel);
+    const auto seen = [&] {
+        const float alpha = source.read(pixel).a;
+        return alpha > 0.0F ? perceived(sum.color, alpha) : float4(0.0F);
+    };
+    colors.write(difference_down ? seen() : sum.color, pixel);
+    features.write(difference_down ? float4(metal::length(sum.features.xz), metal::length(sum.features.yw), 0.0F, 0.0F) : sum.features, pixel);
 }
 
 [[host_name("imaging_difference")]] [[kernel]] void difference(const metal::texture2d<float, metal::access::write> output [[texture(0)]],

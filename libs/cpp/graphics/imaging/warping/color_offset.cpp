@@ -1,7 +1,6 @@
 #include "color_offset.h"
 
 #include <algorithm>
-#include <cstddef>
 #include <expected>
 
 #include "data/parameters/vectors.h"
@@ -65,8 +64,6 @@ auto planned(const imaging_color_offset& offset, const scheduling_request& reque
 
 // --- [INTERFACE]
 
-extern "C" auto imaging_color_offset_plan(const imaging_color_offset* offset, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*offset, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_color_offset, imaging_color_offset, offset)
 
 }

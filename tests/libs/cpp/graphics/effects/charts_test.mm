@@ -96,12 +96,15 @@ TEST_CASE("Each bucket holds the ends and extremes of its own samples", "[gpu][c
 TEST_CASE("A missing value shows its own color and leaves its neighbors as they are", "[gpu][charts]") {
     constexpr std::array gray{field_knot{.at = 0, .value = {0, 0, 0, 1}}, field_knot{.at = 1, .value = {1, 1, 1, 1}}};
     const Operation_stage stage{9U, 3U};
-    const auto cells = stage.plane({.width = 3U, .height = 1U}, [](std::uint32_t x, std::uint32_t) static { return std::array{x == 1U ? missing : 1.0F, 0.0F, 0.0F, 1.0F}; });
-    auto scaled = chart_scaled_over(shading_value_scale_between(0, 1), 3U, 1U, 9, 3);
+    constexpr std::array present{1.0F, 0.0F, 0.0F, 1.0F};
+    constexpr std::array cells{present, std::array{missing, 0.0F, 0.0F, 1.0F}, present};
+    auto scaled = chart_scaled_over(shading_value_scale_between(0, 1), cells.size(), 1U, static_cast<float>(stage.size.width), static_cast<float>(stage.size.height));
     scaled.missing = {0, 0, 1, 1};
     scaled.colors = {.knots = {.count = gray.size()}, .blend = field_blend_linear};
-    const auto pixels = stage.picture(
-        chart_scaled_plan, chart_scaled_drawing{.scaled = scaled, .knots = gray.data(), .knot_count = gray.size()}, chart_scaled_role_picture, {{.role = chart_scaled_role_values, .object = cells}});
+    const auto pixels = stage.picture(chart_scaled_plan,
+        chart_scaled_drawing{.scaled = scaled, .knots = gray.data(), .knot_count = gray.size()},
+        chart_scaled_role_picture,
+        {{.role = chart_scaled_role_values, .object = stage.row(cells)}});
     constexpr std::array opaque_white{1.0F, 1.0F, 1.0F, 1.0F};
     const auto white = Catch::Matchers::RangeEquals(opaque_white, test::Tolerance{.relative = double{std::numeric_limits<float>::epsilon()}});
     CHECK_THAT(pixels[10], white);

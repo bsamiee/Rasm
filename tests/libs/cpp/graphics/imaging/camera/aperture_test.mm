@@ -32,8 +32,8 @@ TEST_CASE("Points drawn over an opening fall in each box inside it by the area o
     const double half_chord = bend * std::sin(std::numbers::pi / iris.blades);
     const double segment = bend > 0.0 ? (std::asin(half_chord) - half_chord * std::sqrt(1.0 - half_chord * half_chord)) / (bend * bend) : 0.0;
     const double unobstructed = iris.blades * (0.5 * std::sin(2.0 * std::numbers::pi / iris.blades) + segment);
-    const double area = unobstructed * radius * radius * (1.0 - std::pow(double{iris.obstruction}, 2.0)) / double{iris.squeeze};
-    std::vector<double> drawn(boxes * boxes);
+    const double area = unobstructed * radius * radius * (1.0 - double{iris.obstruction} * double{iris.obstruction}) / double{iris.squeeze};
+    std::array<double, boxes * boxes> drawn{};
     std::ranges::for_each(points, [&](const std::array<float, 4>& point) {
         const auto cell = [](float at) static { return static_cast<std::size_t>(std::clamp(std::floor(double{at} * radius / box) + boxes / 2.0, 0.0, boxes - 1.0)); };
         drawn[cell(point[0]) * boxes + cell(point[1])] += area / static_cast<double>(points.size());

@@ -146,88 +146,74 @@ struct Section_part {
     static auto end(const float2 met) -> float3 { return Section_span::end(met.x, met.y * metal::rsqrt(metal::max(1.0F - met.y * met.y, FLT_EPSILON))); }
 };
 
-struct Section_flat {
+struct Section_piece {
     float start;
     float width;
     float level MEANING("Height at its left end");
     float rise;
-    float2 heading MEANING("Cosine and sine of its slope");
+    float bent MEANING("Change of the sine of its slope along the way, one over its radius, 0 for a flat");
+    float2 heading MEANING("Cosine and sine of its slope at its left end");
 
-    static constexpr auto flat() -> bool { return true; }
-
-    auto climb() const -> float { return metal::abs(rise); }
-
-    auto length(const float along) const -> float { return along / heading.x; }
-
-    auto at(const float along) const -> float { return level + along * (rise / width); }
-
-    auto met(const float along, const float lost) const -> Section_moments { return Section_moments::at(at(along), rise / width, 0.0F, lost); }
-
-    auto extremes() const -> float2 { return float2(level, level + rise); }
-
-    auto over(const float near, const float far) const -> Section_part {
-        const float slope = rise / width;
-        const float run = far - near;
-        const float risen = slope * run;
-        const float first = level + slope * near;
-        const float middle = first + 0.5F * risen;
-        return {run * float3(middle, middle * middle + risen * risen / 12.0F, Section_part::hidden(slope * slope)), float2(first, heading.y), float2(first + risen, heading.y)};
-    }
-};
-
-struct Section_arc {
-    float start;
-    float width;
-    float level MEANING("Height at its left end");
-    float bent MEANING("Change of the sine of its slope along the way, one over its radius");
-    float2 heading MEANING("Cosine and sine of its slope at that end");
-
-    static constexpr auto flat() -> bool { return false; }
+    auto flat() const -> bool { return bent == 0.0F; }
 
     auto sine(const float along) const -> float { return heading.y + bent * along; }
 
-    auto climb() const -> float { return metal::abs(at(width) - level); }
+    auto at(const float along) const -> float { return flat() ? level + along * (rise / width) : level + along * (heading.y + sine(along)) / (heading.x + Section_part::cosine(sine(along))); }
+
+    auto climb() const -> float { return metal::abs(flat() ? rise : at(width) - level); }
 
     auto length(const float along) const -> float {
-        const float chord = metal::length(float2(along, at(along) - level));
-        const float turned = metal::min(0.5F * metal::abs(bent) * chord, 1.0F);
-        return chord * safe_div(metal::asin(turned), turned, 1.0F);
+        const auto arced = [&] {
+            const float chord = metal::length(float2(along, at(along) - level));
+            const float turned = metal::min(0.5F * metal::abs(bent) * chord, 1.0F);
+            return chord * safe_div(metal::asin(turned), turned, 1.0F);
+        };
+        return flat() ? along / heading.x : arced();
     }
-
-    auto at(const float along) const -> float { return level + along * (heading.y + sine(along)) / (heading.x + Section_part::cosine(sine(along))); }
 
     auto met(const float along, const float lost) const -> Section_moments {
         const float upright = Section_part::cosine(sine(along));
-        return Section_moments::at(at(along), sine(along) / upright, bent / (upright * upright * upright), lost);
+        return flat() ? Section_moments::at(at(along), rise / width, 0.0F, lost) : Section_moments::at(at(along), sine(along) / upright, bent / (upright * upright * upright), lost);
     }
 
     auto extremes() const -> float2 {
-        const float last = at(width);
-        const float turning = heading.y * sine(width) < 0.0F ? at(-heading.y / bent) : level;
+        const float last = flat() ? level + rise : at(width);
+        const float turning = !flat() && heading.y * sine(width) < 0.0F ? at(-heading.y / bent) : level;
         return float2(metal::min3(level, last, turning), metal::max3(level, last, turning));
     }
 
     auto over(const float near, const float far) const -> Section_part {
-        const float2 sines(sine(near), sine(far));
-        const float2 cosines(Section_part::cosine(sines.x), Section_part::cosine(sines.y));
-        const float2 chord(cosines.x + cosines.y, sines.x + sines.y);
-        const float whole = metal::length(chord);
-        const float inverse = 1.0F / chord.x;
-        const float slope = chord.y * inverse;
-        const float leaning = 1.0F + slope * slope;
-        const float lost = 1.0F - 0.5F * whole;
-        const float run = far - near;
-        const float risen = slope * run;
-        const float turned = bent * run;
-        const float share = 1.0F / 3.0F + lost * (0.2203F + 0.2264F * lost * lost);
-        const float spread = 1.0F / 15.0F + lost * (0.0821F + 0.171F * lost * lost);
-        const float sag = 0.25F * turned * run * leaning * whole * inverse * share;
-        const float first = level + near * (heading.y + sines.x) / (heading.x + cosines.x);
-        const float middle = first + 0.5F * risen - sag;
-        const float bow = turned * run * leaning;
-        const float variance = metal::fdim(risen * risen / 12.0F + 0.125F * bow * bow * spread, sag * sag);
-        const float steep = (metal::dot(sines, sines) + sines.x * sines.y) / 3.0F;
-        return {run * float3(middle, middle * middle + variance, Section_part::hidden(steep / metal::max(1.0F - steep, FLT_EPSILON))), float2(first, sines.x), float2(first + risen, sines.y)};
+        const auto straight = [&]() -> Section_part {
+            const float slope = rise / width;
+            const float run = far - near;
+            const float risen = slope * run;
+            const float first = level + slope * near;
+            const float middle = first + 0.5F * risen;
+            return {run * float3(middle, middle * middle + risen * risen / 12.0F, Section_part::hidden(slope * slope)), float2(first, heading.y), float2(first + risen, heading.y)};
+        };
+        const auto arced = [&]() -> Section_part {
+            const float2 sines(sine(near), sine(far));
+            const float2 cosines(Section_part::cosine(sines.x), Section_part::cosine(sines.y));
+            const float2 chord(cosines.x + cosines.y, sines.x + sines.y);
+            const float whole = metal::length(chord);
+            const float inverse = 1.0F / chord.x;
+            const float slope = chord.y * inverse;
+            const float leaning = 1.0F + slope * slope;
+            const float lost = 1.0F - 0.5F * whole;
+            const float run = far - near;
+            const float risen = slope * run;
+            const float turned = bent * run;
+            const float share = 1.0F / 3.0F + lost * (0.2203F + 0.2264F * lost * lost);
+            const float spread = 1.0F / 15.0F + lost * (0.0821F + 0.171F * lost * lost);
+            const float sag = 0.25F * turned * run * leaning * whole * inverse * share;
+            const float first = level + near * (heading.y + sines.x) / (heading.x + cosines.x);
+            const float middle = first + 0.5F * risen - sag;
+            const float bow = turned * run * leaning;
+            const float variance = metal::fdim(risen * risen / 12.0F + 0.125F * bow * bow * spread, sag * sag);
+            const float steep = (metal::dot(sines, sines) + sines.x * sines.y) / 3.0F;
+            return {run * float3(middle, middle * middle + variance, Section_part::hidden(steep / metal::max(1.0F - steep, FLT_EPSILON))), float2(first, sines.x), float2(first + risen, sines.y)};
+        };
+        return flat() ? straight() : arced();
     }
 };
 
@@ -254,7 +240,7 @@ struct Drawn_section {
         float2 after;
         float bent MEANING("One over its radius, below 0 where it turns down, 0 for a sharp corner");
 
-        auto level(const float place) const -> float { return bent != 0.0F ? Section_arc{entry.x, exit.x - entry.x, entry.y, bent, before}.at(place - entry.x) : entry.y; }
+        auto level(const float place) const -> float { return bent != 0.0F ? Section_piece{entry.x, exit.x - entry.x, entry.y, 0.0F, bent, before}.at(place - entry.x) : entry.y; }
     };
 
     struct Run {
@@ -345,79 +331,68 @@ struct Drawn_section {
         return {point - reach * before, point + reach * after, before, after, safe_div(turn, reach)};
     }
 
+    struct Cursor {
+        field_section_corner own;
+        field_section_corner next;
+        Flank ahead;
+        float2 before;
+        float turn;
+        float left;
+        Bend made{float2(0.0F), float2(-INFINITY, 0.0F), float2(0.0F), float2(0.0F), 0.0F};
+    };
+
+    [[gnu::always_inline]] auto step(const Cursor& held, const int far_index) const -> Cursor {
+        const field_section_corner far = corner(far_index);
+        const Flank beyond = flank(held.next, far, held.ahead.heading);
+        const float turning = turned(held.ahead.heading, beyond.heading);
+        const float reach = held.own.radius * metal::abs(held.turn);
+        const float shared = room(held.ahead, reach, held.next.radius * metal::abs(turning));
+        return {held.next, far, beyond, held.ahead.heading, turning, shared, bend(held.own, held.before, held.ahead.heading, held.turn, reach * metal::min(held.left, shared))};
+    }
+
+    [[gnu::always_inline]] auto cursor(const int first) const -> Cursor {
+        const field_section_corner start = corner(first - 2);
+        const field_section_corner back = corner(first - 1);
+        const Cursor seeded{start, back, flank(start, back, float2(0.0F)), float2(0.0F), 0.0F, 1.0F};
+        return with<&Cursor::made>(step(step(seeded, first), first + 1), seeded.made);
+    }
+
     MEANING("Height it is drawn at over its first corner") auto seam() const -> float {
         const field_section_corner own = corner(0);
         return own.radius > 0.0F ? opening().level(own.place) : own.height;
     }
 
-    MEANING("Bend at the first corner, where the outline starts") auto opening() const -> Bend {
-        const field_section_corner last = corner(-1);
-        const field_section_corner own = corner(0);
-        const field_section_corner next = corner(1);
-        const Flank far = flank(corner(-2), last, float2(0.0F));
-        const Flank back = flank(last, own, far.heading);
-        const Flank ahead = flank(own, next, back.heading);
-        const float turn = turned(back.heading, ahead.heading);
-        const float reach = own.radius * metal::abs(turn);
-        const float near = last.radius * metal::abs(turned(far.heading, back.heading));
-        const float beyond = next.radius * metal::abs(turned(ahead.heading, flank(next, corner(2), ahead.heading).heading));
-        return bend(own, back.heading, ahead.heading, turn, reach * metal::min(room(back, near, reach), room(ahead, reach, beyond)));
-    }
+    MEANING("Bend at the first corner, where the outline starts") auto opening() const -> Bend { return step(cursor(0), 2).made; }
 
     template <typename State, typename Step>
-    [[gnu::always_inline]] auto walked(const State held, const Step step, const float end = INFINITY) const -> State {
+    [[gnu::always_inline]] auto walked(const State held, const Step visit, const float end = INFINITY) const -> State {
         struct Walk {
             State state;
-            field_section_corner own;
-            field_section_corner next;
-            Flank ahead;
-            float2 before;
-            float2 from;
-            float turn MEANING("Tangent of half the turn at its own corner");
-            float left MEANING("Share of its bend the flank behind has room for");
+            Cursor at;
         };
 
         const int first = wraps() ? 0 : -1;
         const int last = used + reflected - first;
-        const auto flat = [&](const State state, const float2 from, const float2 to, const float2 heading) __attribute__((always_inline)) {
+        const auto emit = [&](const State state, const float2 from, const float2 to, const float2 leaving, const float2 arriving, const float bent) __attribute__((always_inline)) {
             const bool ahead = Rising || to.x > from.x;
-            const Section_flat piece = ahead ? Section_flat{from.x, to.x - from.x, from.y, to.y - from.y, heading} : Section_flat{to.x, from.x - to.x, to.y, from.y - to.y, -heading};
-            return step(state, piece, ahead ? 1.0F : -1.0F);
+            const Section_piece piece = ahead ? Section_piece{from.x, to.x - from.x, from.y, to.y - from.y, bent, leaving} : Section_piece{to.x, from.x - to.x, to.y, from.y - to.y, -bent, -arriving};
+            return visit(state, piece, ahead ? 1.0F : -1.0F);
         };
-        const auto arc = [&](const State state, const float2 from, const float2 to, const float2 leaving, const float2 arriving, const float bent) __attribute__((always_inline)) {
-            const bool ahead = Rising || to.x > from.x;
-            const Section_arc piece = ahead ? Section_arc{from.x, to.x - from.x, from.y, bent, leaving} : Section_arc{to.x, from.x - to.x, to.y, -bent, -arriving};
-            return step(state, piece, ahead ? 1.0F : -1.0F);
-        };
-        const auto begun = [&]() __attribute__((always_inline)) -> Walk {
-            const field_section_corner back = corner(first - 1);
-            const field_section_corner own = corner(first);
-            const field_section_corner next = corner(first + 1);
-            const Flank far = flank(corner(first - 2), back, float2(0.0F));
-            const Flank behind = flank(back, own, far.heading);
-            const Flank ahead = flank(own, next, behind.heading);
-            const float turn = turned(behind.heading, ahead.heading);
-            const float left = room(behind, back.radius * metal::abs(turned(far.heading, behind.heading)), own.radius * metal::abs(turn));
-            return {held, own, next, ahead, behind.heading, float2(-INFINITY, 0.0F), turn, left};
-        };
-        const auto reached = [&](const thread Walk& walk) { return !Rising || walk.from.x <= end; };
-        const auto advanced = [&](const uint index, const thread Walk& walk) __attribute__((always_inline)) -> Walk {
-            const field_section_corner far = corner(first + int(index) + 2);
-            const Flank beyond = flank(walk.next, far, walk.ahead.heading);
-            const float turning = turned(walk.ahead.heading, beyond.heading);
-            const float reach = walk.own.radius * metal::abs(walk.turn);
-            const float shared = room(walk.ahead, reach, walk.next.radius * metal::abs(turning));
-            const Bend made = bend(walk.own, walk.before, walk.ahead.heading, walk.turn, reach * metal::min(walk.left, shared));
-            const State led = index > 0U ? flat(walk.state, walk.from, made.entry, made.before) : walk.state;
+        const auto reached = [&](const Walk& walk) { return !Rising || walk.at.made.exit.x <= end; };
+        const auto advanced = [&](const uint index, const Walk& walk) __attribute__((always_inline)) -> Walk {
+            const Cursor next = step(walk.at, first + int(index) + 2);
+            const Bend made = next.made;
+            const State led = index > 0U ? emit(walk.state, walk.at.made.exit, made.entry, made.before, made.before, 0.0F) : walk.state;
             const auto rounded = [&]() __attribute__((always_inline)) {
                 const bool folded = !Rising && made.before.x * made.after.x < 0.0F;
                 const float2 upright(0.0F, made.before.y + made.after.y < 0.0F ? -1.0F : 1.0F);
                 const float2 widest = made.entry + float2(upright.y - made.before.y, made.before.x) / made.bent;
-                const State leading = arc(led, made.entry, folded ? widest : made.exit, made.before, folded ? upright : made.after, made.bent);
-                return folded ? arc(leading, widest, made.exit, upright, made.after, made.bent) : leading;
+                const State leading = emit(led, made.entry, folded ? widest : made.exit, made.before, folded ? upright : made.after, made.bent);
+                return folded ? emit(leading, widest, made.exit, upright, made.after, made.bent) : leading;
             };
-            return {made.bent != 0.0F && (Rising || int(index) < last) ? rounded() : led, walk.next, far, beyond, walk.ahead.heading, made.exit, turning, shared};
+            return {made.bent != 0.0F && (Rising || int(index) < last) ? rounded() : led, next};
         };
+        const auto begun = [&]() __attribute__((always_inline)) -> Walk { return {held, cursor(first)}; };
         return fold(Steps<2U * field_rows_limit>(uint(last + 1)), by_reference(begun), advanced, reached).state;
     }
 
@@ -431,11 +406,9 @@ struct Drawn_section {
 
         return walked(
             Highest{},
-            [&](const Highest held, const auto piece, const float) __attribute__((always_inline)) -> Highest {
-                const float along = metal::clamp(x - piece.start, 0.0F, piece.width);
-                const bool inside = piece.width > narrowest() && metal::abs(x - piece.start - along) <= metal::max(narrowest(), FLT_EPSILON * piece.width);
-                const float level = inside ? piece.at(along) : -INFINITY;
-                return level > held.crest ? Highest{piece.met(along, lost), level} : held;
+            [&](const Highest held, const Section_piece piece, const float) __attribute__((always_inline)) -> Highest {
+                const float2 met = hit(piece, x);
+                return met.y > held.crest ? Highest{piece.met(met.x, lost), met.y} : held;
             },
             x)
             .met;
@@ -447,10 +420,10 @@ struct Drawn_section {
     }
 
     MEANING("Lowest and highest it is drawn, 0 among them") auto levels() const -> float2 {
-        return walked(float2(0.0F), [&](const float2 held, const auto piece, const float) __attribute__((always_inline)) {
+        return walked(float2(0.0F), [&](const float2 held, const Section_piece piece, const float) __attribute__((always_inline)) {
             const auto widened = [&] {
                 const float2 own = piece.extremes();
-                return float2(metal::min3(held.x, own.x, own.y), metal::max3(held.y, own.x, own.y));
+                return float2(metal::min(held.x, own.x), metal::max(held.y, own.y));
             };
             return piece.width > narrowest() ? widened() : held;
         });
@@ -468,60 +441,70 @@ struct Drawn_section {
     MEANING("Where a place lies along the outline laid out flat, in the unit of a size it is formed at") auto developed(const Dual<2> across, const float size) const -> Developed_section {
         struct Passed {
             Developed_section seen;
-            float crest = -INFINITY;
+            float3 crest = float3(-INFINITY);
+            float2 side_girth = float2(0.0F);
             float travelled = 0.0F;
             uint pieces = 0U;
         };
 
         const Dual<2> place = across / size;
         const auto each = laps();
-        const auto met = [&](const float x) -> Developed_section {
-            const float lap = each.lap(x);
-            const Passed walk = walked(Passed{}, [&](const Passed held, const auto piece, const float way) __attribute__((always_inline)) -> Passed {
-                const auto passed = [&]() -> Passed {
-                    const float beyond = x - lap * period - piece.start;
-                    const float along = metal::clamp(beyond, 0.0F, piece.width);
-                    const float length = piece.length(piece.width);
-                    const auto shown = [&]() -> Developed_section {
-                        const float slope = piece.met(along, 0.0F).slope;
-                        const float gone = piece.length(along);
-                        return {
-                            .girth = held.travelled + (way > 0.0F ? gone : length - gone),
-                            .stretch = metal::sqrt(1.0F + slope * slope),
-                            .place = piece.flat() ? along / piece.width : 0.0F,
-                            .flat = piece.flat() ? piece.width : 0.0F,
-                            .piece = held.pieces
-                        };
-                    };
-                    const float level = metal::abs(beyond - along) <= metal::max(narrowest(), FLT_EPSILON * piece.width) ? piece.at(along) : -INFINITY;
-                    return {level > held.crest ? shown() : held.seen, metal::max(level, held.crest), held.travelled + length, held.pieces + 1U};
-                };
-                return piece.width > narrowest() ? passed() : with<&Passed::travelled>(held, held.travelled + piece.climb());
-            });
-            return with<&Developed_section::girth, &Developed_section::whole>(walk.seen, walk.seen.girth + lap * walk.travelled, walk.travelled);
-        };
-        const Developed_section shown = met(place.value);
         const float width = metal::sqrt(12.0F * Blur::of(place.slope, place.variance).variance());
-        const float stretch = width < 32.0F * finest() ? shown.stretch : (met(place.value + 0.5F * width).girth - met(place.value - 0.5F * width).girth) / width;
-        return {size * shown.girth, size * shown.whole, stretch, shown.place, size * shown.flat, shown.piece};
+        const bool blurred = width >= 32.0F * finest();
+        const float3 xs(place.value, place.value - 0.5F * width, place.value + 0.5F * width);
+        const float3 lap(each.lap(xs.x), blurred ? each.lap(xs.y) : 0.0F, blurred ? each.lap(xs.z) : 0.0F);
+        const float3 locals = xs - lap * period;
+        const Passed walk = walked(Passed{}, [&](const Passed held, const Section_piece piece, const float way) __attribute__((always_inline)) -> Passed {
+            const auto passed = [&]() -> Passed {
+                const float length = piece.length(piece.width);
+                const auto along_at = [&](const float x) { return held.travelled + (way > 0.0F ? piece.length(x) : length - piece.length(x)); };
+                const float2 found = hit(piece, locals.x);
+                const auto shown = [&]() -> Developed_section {
+                    const float slope = piece.met(found.x, 0.0F).slope;
+                    return {along_at(found.x), 0.0F, metal::sqrt(1.0F + slope * slope), piece.flat() ? found.x / piece.width : 0.0F, piece.flat() ? piece.width : 0.0F, held.pieces};
+                };
+                const auto side = [&](const float x, const float crest, const float prev) {
+                    const float2 h = blurred ? hit(piece, x) : float2(0.0F, -INFINITY);
+                    return h.y > crest ? float2(h.y, along_at(h.x)) : float2(crest, prev);
+                };
+                const float2 low = side(locals.y, held.crest.y, held.side_girth.x);
+                const float2 high = side(locals.z, held.crest.z, held.side_girth.y);
+                return {found.y > held.crest.x ? shown() : held.seen, float3(metal::max(found.y, held.crest.x), low.x, high.x), float2(low.y, high.y), held.travelled + length, held.pieces + 1U};
+            };
+            return piece.width > narrowest() ? passed() : with<&Passed::travelled>(held, held.travelled + piece.climb());
+        });
+        const float girth = walk.seen.girth + lap.x * walk.travelled;
+        const float stretch = blurred ? ((walk.side_girth.y + lap.z * walk.travelled) - (walk.side_girth.x + lap.y * walk.travelled)) / width : walk.seen.stretch;
+        return {size * girth, size * walk.travelled, stretch, walk.seen.place, size * walk.seen.flat, walk.seen.piece};
     }
 
 private:
+    auto hit(const Section_piece piece, const float x) const -> float2 {
+        const float beyond = x - piece.start;
+        const float along = metal::clamp(beyond, 0.0F, piece.width);
+        return float2(along, piece.width > narrowest() && metal::abs(beyond - along) <= metal::max(narrowest(), FLT_EPSILON * piece.width) ? piece.at(along) : -INFINITY);
+    }
+
+    static auto overlap(const Section_piece piece, const Section_window window) -> float4 {
+        const float ahead = piece.start - window.x;
+        const float2 reach(metal::max(window.from, ahead), metal::min(window.to, ahead + piece.width));
+        return float4(reach, reach - ahead);
+    }
+
     template <size_t Count>
     MEANING("Several windows over an outline of one height at each place, in one walk") [[gnu::always_inline]] auto swept(const metal::array<Section_window, Count> windows) const
         -> metal::array<Section_span, Count> {
         const float end = fold(Steps<Count>(), -INFINITY, [&](const uint index, const float held) { return metal::max(held, windows[index].x + windows[index].to); });
         const auto parts = walked(
             metal::array<Section_part, Count>{},
-            [&](const metal::array<Section_part, Count> held, const auto piece, const float) __attribute__((always_inline)) -> metal::array<Section_part, Count> {
+            [&](const metal::array<Section_part, Count> held, const Section_piece piece, const float) __attribute__((always_inline)) -> metal::array<Section_part, Count> {
                 const auto passed = [&](const Section_part before, const Section_window window) -> Section_part {
-                    const float ahead = piece.start - window.x;
-                    const float2 reach(metal::max(window.from, ahead), metal::min(window.to, ahead + piece.width));
+                    const float4 met = overlap(piece, window);
                     const auto entered = [&]() -> Section_part {
-                        const Section_part next = piece.over(reach.x - ahead, reach.y - ahead);
-                        return {before.sum + next.sum, reach.x - window.from > narrowest() ? before.left : next.left, next.right};
+                        const Section_part next = piece.over(met.z, met.w);
+                        return {before.sum + next.sum, met.x - window.from > narrowest() ? before.left : next.left, next.right};
                     };
-                    return reach.y > reach.x ? entered() : before;
+                    return met.y > met.x ? entered() : before;
                 };
                 return piece.width > narrowest() ? collected<Count>([&](const uint index) { return passed(held[index], windows[index]); }) : held;
             },
@@ -536,13 +519,12 @@ private:
             float way = 0.0F;
         };
 
-        const Walk walk = walked(Walk{}, [&](const Walk held, const auto piece, const float way) __attribute__((always_inline)) -> Walk {
+        const Walk walk = walked(Walk{}, [&](const Walk held, const Section_piece piece, const float way) __attribute__((always_inline)) -> Walk {
             const auto passed = [&]() -> Walk {
                 const bool returned = held.way * way < 0.0F;
                 const Run run = returned ? Run{} : held.run;
-                const float ahead = piece.start - window.x;
-                const float2 reach(metal::max(window.from, ahead), metal::min(window.to, ahead + piece.width));
-                return {reach.y > reach.x ? run.joined(reach, piece.over(reach.x - ahead, reach.y - ahead)) : run, returned ? held.top.over(held.run) : held.top, way};
+                const float4 met = overlap(piece, window);
+                return {met.y > met.x ? run.joined(met.xy, piece.over(met.z, met.w)) : run, returned ? held.top.over(held.run) : held.top, way};
             };
             return piece.width > narrowest() ? passed() : held;
         });
@@ -611,7 +593,7 @@ struct Pressed_face {
     float twist;
     float shared MEANING("Covariance of the two slopes");
 
-    static auto swelled(const Pressed_axis& x, const Pressed_axis y, const float crossing, const float alternation) -> Pressed_face {
+    static auto swelled(const Pressed_axis& x, const Pressed_axis& y, const float crossing, const float alternation) -> Pressed_face {
         const auto summed = [](const metal::float3x3 a, const metal::float3x3 b) __attribute__((always_inline)) { return metal::dot(a[0], b[0]) + metal::dot(a[1], b[1]) + metal::dot(a[2], b[2]); };
         const float both = 1.0F - crossing;
         const metal::float3x3 joined(float3(-both, both, 0.0F), float3(both, crossing - alternation, 0.0F), float3(0.0F, 0.0F, alternation));
@@ -636,7 +618,7 @@ struct Pressed_face {
         };
     }
 
-    static auto mitred(const Pressed_axis& x, const Pressed_axis y, const float2 levels, const float alternation) -> Pressed_face {
+    static auto mitred(const Pressed_axis& x, const Pressed_axis& y, const float2 levels, const float alternation) -> Pressed_face {
         constexpr float finest = 0x1p-20F;
         constexpr float level_seam = 0x1p-6F;
         const Section_moments a = x.rib.even;
@@ -735,14 +717,14 @@ inline auto field_pressing::pressed(const Dual<2> across, const Dual<2> along, c
     const auto figured = [&] {
         constexpr Section_moments even{.height = 1.0F, .square = 1.0F};
         const auto rib = [&](const float distance) { return Pressed_rib::of(drawn, corners.count, metal::abs(depth) / distance, fillet / distance); };
-        const auto cut = [&](const Dual<2>& way, const float distance) __attribute__((always_inline)) { return Pressed_axis::of(way, distance, rib(distance)); };
         const float2 lean = bearing(skew);
         const bool blocks = pitch.y > 0.0F;
         const float flat = blocks ? metal::saturate(crossing - 1.0F) : 0.0F;
-        const Pressed_axis x = cut(across, pitch.x);
-        const Pressed_axis y = blocks ? cut(along * lean.x - across * lean.y, pitch.y) : Pressed_axis{Dual<2>(), {even, even}};
+        const auto across_rib = rib(pitch.x);
+        const Pressed_axis x = Pressed_axis::of(across, pitch.x, across_rib);
+        const Pressed_axis y = blocks ? Pressed_axis::of(along * lean.x - across * lean.y, pitch.y, pitch.y == pitch.x ? across_rib : rib(pitch.y)) : Pressed_axis{Dual<2>(), {even, even}};
         const auto swelled = [&] { return Pressed_face::swelled(x, y, metal::min(crossing, 1.0F), alternation); };
-        const auto mitred = [&] { return Pressed_face::mitred(x, y, levels(drawn), alternation); };
+        const auto mitred = [&] { return Pressed_face::mitred(x, y, across_rib.levels() / across_rib.corners.rise, alternation); };
         const auto sheared = Dual<2>::outer(x.place.slope, y.place.slope);
         const auto paired = sheared + metal::transpose(sheared);
         const auto along_each = [&](const float2 rate) { return Dual<2>::outer(x.place.slope, x.place.slope * rate.x) + Dual<2>::outer(y.place.slope, y.place.slope * rate.y); };
@@ -762,14 +744,14 @@ inline auto field_pressing::pressed(const Dual<2> across, const Dual<2> along, c
 }
 
 inline auto field_pressing::operator()(const Dual<2> x, const Dual<2> y, const device field_section_corner* const drawn) const -> Dual<2> {
-    const float2 heading = bearing(turn);
-    return pressed(x * heading.x + y * heading.y - metal::dot(float2(origin), heading), y * heading.x - x * heading.y - wedge(heading, float2(origin)), drawn);
+    const Dual_vector<2, 2> place = metal::transpose(rotation(turn)) * (Dual_vector<2, 2>{{{x, y}}} - float2(origin));
+    return pressed(place[0], place[1], drawn);
 }
 
 inline auto field_pressing::operator()(const Surface_location& at, const Pattern_period period, const device field_section_corner* const drawn) const -> Dual<2> {
-    const float2 heading = bearing(turn);
+    const float2 shift = metal::transpose(rotation(turn)) * float2(origin);
     const metal::float2x2 axes = metal::transpose(repeating(steps(), period.on(at)).stated);
-    return pressed(plane_axis(at, axes[0]) - metal::dot(float2(origin), heading), plane_axis(at, axes[1]) - wedge(heading, float2(origin)), drawn);
+    return pressed(plane_axis(at, axes[0]) - shift.x, plane_axis(at, axes[1]) - shift.y, drawn);
 }
 
 template <typename Read>
@@ -778,7 +760,7 @@ template <typename Read>
         const Field_sample course = read.before(path);
         const auto way = [&](const field_lane lane) {
             const Dual<2> own = course.lane(lane);
-            return with<&Dual<2>::variance>(own, own.variance + metal::length_squared(own.slope) / 12.0F);
+            return with<&Dual<2>::variance>(own, own.pixel_variance());
         };
         return (*this)(way(field_lane_x), way(field_lane_y), read.rows(corners));
     };

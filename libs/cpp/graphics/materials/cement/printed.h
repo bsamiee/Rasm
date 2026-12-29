@@ -71,7 +71,7 @@ inline auto material_printed_wall::spacings() const -> metal::array<shading_patt
         const Dual<2> profile = mix(mean, seen.value > 0.0F ? crowned(fullness)(across + sag * (1.0F - squared(across))) : Dual<2>(), seen);
         const auto beat = [&](const float span, const float phase) __attribute__((always_inline)) {
             const Dual<2> turns = travel * (1.0F / span) + phase;
-            return cospi(2.0F * turns) * frequency_clamp(length(gradient(turns.without_unresolved_variance())));
+            return cospi(2.0F * turns) * frequency_clamp(turns.resolved_span());
         };
         const auto restarted = [&] {
             const float length = closed(run).pitch.x;

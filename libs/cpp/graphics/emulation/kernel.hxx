@@ -5,11 +5,13 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
-#include <functional>
+#include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 
+#include "groups.h"
 #include "image.hxx"
 
 #ifdef _WIN32
@@ -28,8 +30,8 @@ struct Bindings {
     static constexpr std::size_t texture_slots = 128U;
     static constexpr std::size_t buffer_slots = 31U;
     static constexpr std::size_t memory_slots = 8U;
-    static constexpr std::size_t constant_slots = 64U;
-    static constexpr std::size_t origin_slot = 30U;
+    static constexpr std::size_t constant_slots = std::numeric_limits<std::uint64_t>::digits;
+    static constexpr std::size_t origin_slot = buffer_slots - 1U;
 
     std::array<const Image*, texture_slots> textures{};
     std::array<void*, buffer_slots> buffers{};
@@ -47,21 +49,15 @@ struct Bindings {
     }
 };
 
-struct Threads {
-    std::array<std::uint32_t, 3U> first{};
-    std::array<std::uint32_t, 3U> size{1U, 1U, 1U};
-};
-
 struct Kernel {
     std::string_view name;
-    bool grouped;
     std::array<std::uint32_t, 3U> group;
-    void (*_Nonnull run)(const Bindings& bindings, const Threads& threads);
-    bool (*_Nonnull dispatch)(const Kernel& kernel, const Bindings& bindings, std::uint32_t workers);
+    void (*_Nonnull run)(const Bindings& bindings, std::array<std::uint32_t, 3U> first, std::uint32_t width);
+    emulation_dispatch (*_Nonnull dispatch)(const Kernel& kernel, const Bindings& bindings, std::uint32_t workers);
     const Kernel* _Nullable next;
 };
 
-constexpr std::uint64_t kernel_layout = sizeof(Kernel) | sizeof(Threads) << 16U | sizeof(Bindings) << 32U | sizeof(Image) << 48U;
+constexpr std::uint64_t kernel_layout = sizeof(Kernel) | sizeof(emulation_dispatch) << 8U | sizeof(Kernel::group) << 16U | std::uint64_t{sizeof(Bindings)} << 32U | std::uint64_t{sizeof(Image)} << 48U;
 
 class Kernel_list {
 public:
@@ -82,7 +78,7 @@ EMULATION_EXPORTED extern const Kernel_list emulation_kernels;
 #undef EMULATION_EXPORTED
 
 struct Registration {
-    Registration(std::string_view name, bool grouped, std::array<std::uint32_t, 3U> group, void (*_Nonnull run)(const Bindings& bindings, const Threads& threads));
+    Registration(std::string_view name, bool grouped, std::array<std::uint32_t, 3U> group, void (*_Nonnull run)(const Bindings& bindings, std::array<std::uint32_t, 3U> first, std::uint32_t width));
 
     Registration(Registration&&) = delete;
 
@@ -91,13 +87,10 @@ struct Registration {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto kernels_in(const std::filesystem::path& library) -> std::expected<std::reference_wrapper<const Kernel>, std::string>;
+auto kernels_in(const std::filesystem::path& library) -> std::expected<std::shared_ptr<const Kernel_list>, std::string>;
 
-auto kernel_named(std::string_view name) -> std::optional<const Kernel&>;
-auto kernel_named(std::string_view name, std::optional<const Kernel&> first) -> std::optional<const Kernel&>;
+auto kernel_named(std::string_view name, const Kernel_list& kernels [[clang::lifetimebound]] = emulation_kernels) -> std::optional<const Kernel&>;
 
-auto run(const Kernel& kernel, const Bindings& bindings) -> bool;
-
-auto dispatch(const Kernel& kernel, const Bindings& bindings, std::uint32_t workers = 0U) -> bool;
+auto dispatch(const Kernel& kernel, const Bindings& bindings, std::uint32_t workers = 0U) -> std::expected<void, std::string>;
 
 }

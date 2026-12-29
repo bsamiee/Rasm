@@ -79,21 +79,21 @@ inline auto material_engraving::running_out(const Drawn_stroke& way, const Surfa
 
 [[gnu::always_inline]] inline auto material_engraving::cut(const Surface_state& held) const -> Engraved {
     return by_reference([&]() __attribute__((always_inline)) -> Engraved {
-        constexpr float2 yielding(0.15F, 0.3F);
-        const Steps<field_rows_limit> passes(tools.count);
-        const Surface_location at = held.site;
-        const bool figured = figure.stated(held);
-        const bool drawn = !figured && lay.path.waypoints.count > 0U;
-        const float body = held.body_hardness > 0.0F ? held.body_hardness : held.hardness.value;
-        const float brittle = (1.0F - held.surface.conductor.a) * metal::smoothstep(yielding.x, yielding.y, body);
-        const bool chipping = brittle > 0.0F && chips.active();
-        const auto led = [&](const uint index) __attribute__((always_inline)) -> material_tool_marks {
-            const material_tool_marks stated = tools.first[index];
-            return with<&material_tool_marks::lay, &material_tool_marks::cut>(stated, lay, with<&material_cut::burr>(stated.cut, stated.cut.burr * (1.0F - brittle)));
-        };
-        const float lip = fold(passes, 0.0F, [&](const uint index, const float widest) { return metal::max(widest, 2.0F * tools.first[index].cut.burr_width); });
-        const float beside = metal::max(chipping ? chips.reach() + breakout : 0.0F, lip) + at.footprint();
+        const bool figured = tools.count > 0U && figure.stated(held);
+        const bool drawn = tools.count > 0U && !figured && lay.path.waypoints.count > 0U;
         const auto cutting = [&]() __attribute__((always_inline)) -> Engraved {
+            constexpr float2 yielding(0.15F, 0.3F);
+            const Steps<field_rows_limit> passes(tools.count);
+            const Surface_location at = held.site;
+            const float body = held.body_hardness > 0.0F ? held.body_hardness : held.hardness.value;
+            const float brittle = (1.0F - held.surface.conductor.a) * metal::smoothstep(yielding.x, yielding.y, body);
+            const bool chipping = brittle > 0.0F && chips.active();
+            const auto led = [&](const uint index) __attribute__((always_inline)) -> material_tool_marks {
+                const material_tool_marks stated = tools.first[index];
+                return with<&material_tool_marks::lay, &material_tool_marks::cut>(stated, lay, with<&material_cut::burr>(stated.cut, stated.cut.burr * (1.0F - brittle)));
+            };
+            const float lip = fold(passes, 0.0F, [&](const uint index, const float widest) { return metal::max(widest, 2.0F * tools.first[index].cut.burr_width); });
+            const float beside = metal::max(chipping ? chips.reach() + breakout : 0.0F, lip) + at.footprint();
             const float front = drawn ? 0.0F : metal::saturate(figure.located(held).normal().z);
             const Drawn_stroke way = drawn ? led(0U).drawn(at, beside) : front > 0.0F ? Drawn_stroke{.edge = figure.nearest(held).outside, .upright = front} : Drawn_stroke{};
             const auto engraved = [&]() __attribute__((always_inline)) -> Engraved {
@@ -119,7 +119,7 @@ inline auto material_engraving::running_out(const Drawn_stroke& way, const Surfa
             };
             return way.edge.value < beside ? engraved() : Engraved{};
         };
-        return tools.count > 0U && (drawn || figured) ? cutting() : Engraved{};
+        return drawn || figured ? cutting() : Engraved{};
     });
 }
 

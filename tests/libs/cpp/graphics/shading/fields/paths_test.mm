@@ -78,8 +78,8 @@ auto tree_of(std::span<const std::vector<Edge>> outlines, double seam) -> std::v
 TEST_CASE_METHOD(graphics::shading::Probes, "A point beside the border two units share lies inside its own", "[gpu][shading][paths]") {
     const std::vector outlines{outline(rectangle({0, 0}, {1, 1})), outline(rectangle({1, 0}, {2, 1}))};
     const std::vector points{packed_float3{.x = 0.9F, .y = 0.5F, .z = 0}, packed_float3{.x = 1.1F, .y = 0.5F, .z = 0}};
-    const auto found = probe<field_nearest>("nearest_probe", points.size(), tree_of(outlines, 1e-6), points);
-    std::ranges::for_each(std::views::zip(std::views::indices(2U), found), [](const auto& pair) static {
+    const auto found = probe<field_nearest>("nearest_probe", points, tree_of(outlines, 1e-6));
+    std::ranges::for_each(std::views::zip(std::views::indices(points.size()), found), [](const auto& pair) static {
         const auto& [unit, answer] = pair;
         CAPTURE(unit);
         CHECK(answer.source == unit);
@@ -121,7 +121,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "A point outside a shape stays outsi
         {notch, {0.1F, 0, 0}, -0.1},
     }));
     CAPTURE(point.x, point.y);
-    const auto found = probe<field_nearest>("nearest_probe", 1, tree_of(std::array{shape}, seam), std::vector{point}).front();
+    const auto found = probe<field_nearest>("nearest_probe", std::array{point}, tree_of(std::array{shape}, seam)).front();
     CHECK(Tolerance{.absolute = 1e-5}(static_cast<double>(found.distance), distance));
 }
 

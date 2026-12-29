@@ -86,11 +86,7 @@ struct Mirror_lobe {
 
     auto slope() const -> float { return metal::sqrt(rise() * along * across * upright()); }
 
-    auto breadth(const float3 way) const -> float {
-        const float3 beside = basis(normal, axis)[1];
-        const float2 reach = float2(metal::dot(way, metal::cross(beside, axis)), metal::dot(way, beside)) * float2(rise() * along, across);
-        return metal::sqrt(metal::max(metal::length_squared(reach) + 2.0F * correlation * reach.x * reach.y, 0.0F));
-    }
+    auto breadth(const float3 way) const -> float { return breadth_in(way, basis(normal, axis)[1], rise() * along); }
 
     auto alpha() const -> float {
         const float width = slope();
@@ -117,8 +113,10 @@ struct Mirror_lobe {
             constexpr float steepest = 0x1p-12F;
             const metal::float3x3 surface = basis(outward, axis);
             const float3 ahead = metal::cross(surface[1], axis);
-            const float2 widths(breadth(ahead), breadth(surface[1]));
-            const float joined = breadth(ahead + surface[1]);
+            const float3 frame_side = basis(normal, axis)[1];
+            const float along_scale = rise() * along;
+            const float2 widths(breadth_in(ahead, frame_side, along_scale), breadth_in(surface[1], frame_side, along_scale));
+            const float joined = breadth_in(ahead + surface[1], frame_side, along_scale);
             const float rising = metal::max(metal::dot(axis, outward), narrowest);
             const float critical = 1.0F / metal::max((index - 1.0F) * (index + 1.0F), narrowest * narrowest);
             const auto slope_at = [&](const float share, const float center, const float width, const float squared) {
@@ -167,7 +165,6 @@ struct Mirror_lobe {
 
     template <typename Room>
     auto reflected(const Room& room) const -> float3 {
-        const metal::float3x3 surface = basis(normal, axis);
         const float2 widths(rise() * along, across);
         const float2 power = widths * widths;
         const float2 lean(0.5F * (power.x - power.y), correlation * widths.x * widths.y);
@@ -177,6 +174,7 @@ struct Mirror_lobe {
         const float minor = metal::sqrt(metal::max(mean - reach, narrowest * narrowest));
         const Steps<8U> looks(metal::max(metal::rint(major / minor), 1.0F));
         const auto streaked = [&] {
+            const metal::float3x3 surface = basis(normal, axis);
             const float2 turned = safe_normalize(lean.x < 0.0F ? float2(lean.y, reach - lean.x) : float2(reach + lean.x, lean.y));
             const float3 way = metal::cross(surface[1], axis) * turned.x + surface[1] * turned.y;
             const float share = 1.0F / float(looks.count);
@@ -201,6 +199,11 @@ private:
     static constexpr constant float stretching = 0.2857F;
 
     auto upright() const -> float { return metal::sqrt(1.0F - correlation * correlation); }
+
+    auto breadth_in(const float3 way, const float3 beside, const float scale) const -> float {
+        const float2 reach = float2(metal::dot(way, metal::cross(beside, axis)), metal::dot(way, beside)) * float2(scale, across);
+        return metal::sqrt(metal::max(metal::length_squared(reach) + 2.0F * correlation * reach.x * reach.y, 0.0F));
+    }
 };
 
 struct Visible_facets {
@@ -252,15 +255,15 @@ struct Microfacets {
 
     auto alpha(const float3 direction) const -> float {
         const float2 squared = direction.xy * direction.xy;
-        const float leaning = metal::dot(float2(0.5F * (variance.x - variance.y), variance.z), float2(squared.x - squared.y, 2.0F * direction.x * direction.y));
+        const float leaning = metal::dot(deviator(), float2(squared.x - squared.y, 2.0F * direction.x * direction.y));
         const float spread = safe_div(leaning, squared.x + squared.y) * metal::fma(metal::abs(direction.z), turned_spread.x, turned_spread.y);
         return metal::min(metal::sqrt(metal::max(mean_variance() + spread, smoothest_variance)), 1.0F);
     }
 
     auto widened(const float3 added) const -> Microfacets {
-        const float3 combined = variance + added;
-        const float width = metal::max(0.5F * combined.x + 0.5F * combined.y, smoothest_variance);
-        const float2 moment = float2(0.5F * (combined.x - combined.y), combined.z) / width;
+        const Microfacets combined{variance + added};
+        const float width = metal::max(combined.mean_variance(), smoothest_variance);
+        const float2 moment = combined.deviator() / width;
         const float limit = metal::min(Mirror_lobe::steepest_moment, 1.0F - smoothest_variance / width);
         const float2 stretch = moment * metal::min(1.0F, safe_div(limit, metal::length(moment), 1.0F));
         return {metal::min(width, 1.0F) * float3(1.0F + stretch.x, 1.0F - stretch.x, stretch.y)};
@@ -305,7 +308,7 @@ struct Microfacets {
         const float root = metal::sqrt(determinant());
         const metal::float2x2 widths = metal::float2x2(float2(variance.x + root, variance.z), float2(variance.z, variance.y + root)) * metal::rsqrt(variance.x + variance.y + 2.0F * root);
         const float3 visible = safe_normalize(float3(widths * view.xy, view.z));
-        const float3 cap = cap_direction(float2(metal::cospi(2.0F * random.x), metal::sinpi(2.0F * random.x)), random.y * metal::fma(bound, visible.z, 1.0F));
+        const float3 cap = cap_direction(bearing_pi(2.0F * random.x), random.y * metal::fma(bound, visible.z, 1.0F));
         const float3 normal = cap + visible;
         return safe_normalize(float3(widths * normal.xy, metal::max(normal.z, 0.0F)));
     }
@@ -346,6 +349,8 @@ private:
     static constexpr constant float2 turned_spread = float2(1.014F, -0.887F);
     static constexpr constant float coat_blur = 0.132F;
 
+    auto deviator() const -> float2 { return float2(0.5F * (variance.x - variance.y), variance.z); }
+
     auto determinant() const -> float { return metal::fma(variance.x, variance.y, -variance.z * variance.z); }
 
     auto stretched(const float3 direction) const -> float {
@@ -354,8 +359,7 @@ private:
     }
 
     auto reflection_bound(const float3 view) const -> float {
-        const float narrow = 0.5F * (variance.x + variance.y - metal::length(float2(variance.x - variance.y, 2.0F * variance.z)));
-        const float least = metal::saturate(narrow);
+        const float least = metal::saturate(mean_variance() - metal::length(deviator()));
         const float reach = 1.0F + metal::length(view.xy);
         return (1.0F - least) * reach * reach / metal::fma(reach, reach, least * view.z * view.z);
     }
@@ -372,7 +376,7 @@ struct Rough_diffuse {
         const float facing = aligned > 0.0F ? aligned / metal::max(view.z, light.z) : aligned;
         const float lost = 1.0F - mean;
         const float3 repeated = albedo * albedo * mean / (1.0F - albedo * lost);
-        const float spread = safe_div((1.0F - directional(view.z)) * (1.0F - directional(light.z)), lost);
+        const float spread = safe_div((1.0F - directional(view.z, scale)) * (1.0F - directional(light.z, scale)), lost);
         return metal::fma(albedo, float3(scale * metal::fma(roughness, facing, 1.0F)), repeated * spread);
     }
 
@@ -381,7 +385,7 @@ private:
     static constexpr constant float mean_rise = 2.0F / 3.0F - 28.0F * M_1_PI_F / 15.0F;
     static constexpr constant Monomial returned[]{{0.0571085289F, {1, 0, 0}}, {0.491881867F, {2, 0, 0}}, {-0.332181442F, {3, 0, 0}}, {0.0714429953F, {4, 0, 0}}};
 
-    auto directional(const float cosine) const -> float { return metal::fma(roughness, polynomial(returned, float3(1.0F - cosine)), 1.0F) / metal::fma(roughness, flattening, 1.0F); }
+    auto directional(const float cosine, const float scale) const -> float { return scale * metal::fma(roughness, polynomial(returned, float3(1.0F - cosine)), 1.0F); }
 };
 
 struct Microflakes {
@@ -404,7 +408,7 @@ struct Microflakes {
     static auto upright(const float roughness) -> Microflakes { return fibers(metal::float3x3(float3(0.0F), float3(0.0F), float3(0.0F, 0.0F, 1.0F)), roughness); }
 
     template <typename Outer>
-    auto immersed(const Outer, const metal::float3x3) const -> Microflakes {
+    auto immersed(const Outer&, const metal::float3x3) const -> Microflakes {
         return *this;
     }
 
@@ -419,27 +423,24 @@ struct Microflakes {
         return float3(1.0F - reflected(at...));
     }
 
-    auto reflected(const float cosine) const -> float { return rational(reflected_share, float3(cosine, roughness(), 0.0F)); }
-
-    auto reflected(const float3 direction) const -> float {
-        const float more = leaned(direction);
-        return (reflected(incidence(direction)) + more) / (1.0F + more);
-    }
+    auto reflected(const float3 direction) const -> float { return directional(direction, projected_area(direction), roughness()).x; }
 
     auto reflected() const -> float { return rational(mean_reflected_share, float3(0.0F, roughness(), 0.0F)); }
 
     auto trapped(const float alpha_beneath, const float cosine) const -> float { return rational(trapped_share, float3(cosine, roughness(), alpha_beneath)); }
 
-    auto trapped(const float alpha_beneath, const float3 direction) const -> float { return trapped(alpha_beneath, incidence(direction)); }
+    auto trapped(const float alpha_beneath, const float3 direction) const -> float { return trapped(alpha_beneath, incidence(direction, projected_area(direction))); }
 
     auto trapped(const float alpha_beneath) const -> float { return rational(mean_trapped_share, float3(0.0F, roughness(), alpha_beneath)); }
 
     auto evaluate(const float3 view, const float3 light, const float) const -> Bsdf_value {
         const auto facing = [&] {
-            const float projected = projected_area(view) * light.z + projected_area(light) * view.z;
-            const float depth = projected / (view.z * light.z);
-            const float single = 0.25F * distribution(safe_normalize(view + light)) * -expm1(-depth) * (light.z / projected);
-            return metal::fma(M_1_PI_F * light.z / repeated(), repeated(view) * repeated(light), single);
+            const float2 areas(projected_area(view), projected_area(light));
+            const float projected = areas.x * light.z + areas.y * view.z;
+            const float single = 0.25F * distribution(safe_normalize(view + light)) * -expm1(-projected / (view.z * light.z)) * (light.z / projected);
+            const float rough = roughness();
+            const float multi = directional(view, areas.x, rough).y * directional(light, areas.y, rough).y;
+            return metal::fma(M_1_PI_F * light.z / rational(mean_repeated_share, float3(0.0F, rough, 0.0F)), multi, single);
         };
         return {.value = float3(view.z > 0.0F && light.z > 0.0F ? facing() : 0.0F)};
     }
@@ -473,8 +474,7 @@ private:
 
     auto upright_area_squared() const -> float { return metal::dot(lower.yz, lower.yz) + diagonal.z * diagonal.z; }
 
-    auto incidence(const float3 direction) const -> float {
-        const float area = projected_area(direction);
+    auto incidence(const float3 direction, const float area) const -> float {
         return metal::saturate(direction.z * metal::rsqrt(metal::fma(1.0F - upright_area_squared(), direction.z * direction.z, area * area)));
     }
 
@@ -488,18 +488,17 @@ private:
         return M_1_PI_F / (diagonal.x * diagonal.y * diagonal.z * quadratic * quadratic);
     }
 
-    MEANING("Light a leaning pile sends back at first beyond an upright one, over what it leaves for further bounces") auto leaned(const float3 direction) const -> float {
-        const float cosine = incidence(direction);
+    MEANING("Reflected and repeatedly scattered shares of a leaning pile along a direction, computed once from its incidence") auto directional(
+        const float3 direction, const float area, const float rough) const -> float2 {
+        const float cosine = incidence(direction, area);
+        const float direct = rational(reflected_share, float3(cosine, rough, 0.0F));
+        const float multi = metal::min(rational(repeated_share, float3(cosine, rough, 0.0F)), direct);
         const float2 lie(diagonal.x * lower.y, metal::fma(lower.x, lower.y, diagonal.y * lower.z));
-        const float sharpness = metal::dot(sharpening, float3(metal::length(lie), diagonal.x * diagonal.y * diagonal.z, direction.z));
-        return (reflected(cosine) - repeated(cosine)) * expm1(metal::dot(direction.xy, lie) / sharpness);
+        const float more = metal::any(lie != 0.0F)
+                               ? (direct - multi) * expm1(metal::dot(direction.xy, lie) / metal::dot(sharpening, float3(metal::length(lie), diagonal.x * diagonal.y * diagonal.z, direction.z)))
+                               : 0.0F;
+        return float2(direct + more, multi) / (1.0F + more);
     }
-
-    auto repeated(const float cosine) const -> float { return metal::min(rational(repeated_share, float3(cosine, roughness(), 0.0F)), reflected(cosine)); }
-
-    auto repeated(const float3 direction) const -> float { return repeated(incidence(direction)) / (1.0F + leaned(direction)); }
-
-    auto repeated() const -> float { return rational(mean_repeated_share, float3(0.0F, roughness(), 0.0F)); }
 };
 
 struct Incidence {

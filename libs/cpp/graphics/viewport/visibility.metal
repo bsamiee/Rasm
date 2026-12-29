@@ -166,7 +166,6 @@ inline auto reflection_distance(
     const metal::texture2d<float, metal::access::read> depth_pyramid [[texture(5)]],
     const metal::texture2d<float, metal::access::sample> color_pyramid [[texture(6)]],
     const constant viewport_reflection& settings [[buffer(0)]]) {
-    constexpr metal::sampler blurred(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::linear);
     const uint2 pixel = grid_position();
     const graphics::viewport::Surfaces<graphics::viewport::View> surfaces = given.surfaces(settings.camera);
     const thread graphics::viewport::View& view = surfaces.view;
@@ -185,7 +184,7 @@ inline auto reflection_distance(
             const float edge = settings.edge_fade > 0.0F ? metal::smoothstep(0.0F, settings.edge_fade, margin) : 1.0F;
             const float lobe = 2.0F * settings.roughness * settings.roughness * distance;
             const float texel = view.texel(point);
-            const float4 color = color_pyramid.sample(blurred, uv, metal::level(metal::log2(metal::max(lobe / texel, 1.0F))));
+            const float4 color = color_pyramid.sample(edge_trilinear, uv, metal::level(metal::log2(metal::max(lobe / texel, 1.0F))));
             const float fade = settings.distance_fade < 1.0F ? 1.0F - metal::smoothstep(settings.distance_fade, 1.0F, distance / settings.reach) : 1.0F;
             return metal::mix(environment, color, edge * fade);
         };

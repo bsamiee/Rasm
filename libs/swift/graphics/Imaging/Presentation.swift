@@ -24,17 +24,7 @@ internal import simd
         }
 
         fileprivate func record(from texture: any MTLTexture, to target: any MTLTexture) throws(RenderingError) -> imaging_present_color {
-            let allowed: ClosedRange<Float> = 1...Float.greatestFiniteMagnitude
-            let peaks: (source: Float, destination: Float) =
-                switch highlights {
-                case nil: (0, 0)
-                case .clip(let peak): (0, peak ?? 1)
-                case .compress(let source?, let peak) where allowed.contains(source): (source, peak ?? 1)
-                case .compress(nil, _): throw RenderingError.unmet(.requiredInput)
-                case .compress: throw RenderingError.unmet(.headroom(allowed))
-                }
-            try RenderingError.require(highlights == nil || allowed.contains(peaks.destination) && (peaks.source == 0 || allowed.contains(peaks.source)), .headroom(allowed))
-            let peak = peaks.source == 0 || peaks.source > peaks.destination ? peaks.destination : 0
+            let peaks = try highlights?.peaks() ?? (source: 0, destination: 0)
             let levels: Float =
                 switch target.pixelFormat {
                 case .rgba8Unorm, .bgra8Unorm: 255
@@ -42,8 +32,8 @@ internal import simd
                 default: 0
                 }
             return imaging_present_color(
-                source: source.stored(in: texture.pixelFormat), destination: destination.stored(in: target.pixelFormat), source_peak: peaks.source, destination_peak: peak, levels: levels, frame: frame
-            )
+                source: source.stored(in: texture.pixelFormat), destination: destination.stored(in: target.pixelFormat), source_peak: peaks.source, destination_peak: peaks.destination, levels: levels,
+                frame: frame)
         }
     }
 
@@ -57,50 +47,49 @@ internal import simd
     public var clip: SIMD4<Float> = SIMD4(0, 0, 1, 1)
 
     public func passes(_ source: any MTLTexture, into target: any MTLTexture, at placement: CGRect? = nil, color: ColorMapping? = nil, load: MTLLoadAction = .clear) throws(RenderingError) -> [Pass] {
-        let conversion = try colorRecord(color, from: source, to: target)
+        let record = try uniforms(for: source, into: target, color: color)
         let corners = placement.map { area in SIMD4<Float>(Float(2 * area.minX - 1), Float(1 - 2 * area.minY), Float(2 * area.maxX - 1), Float(1 - 2 * area.maxY)) }
         try RenderingError.require(corners.map { edges in edges.indices.allSatisfy { edges[$0].isFinite } } ?? true, .region)
         let (vertex, count) = corners == nil ? ("imaging_present_vertex", 3) : ("imaging_present_placed_vertex", 6)
-        let bindings = Pass.bindings([source], buffers: [.value(try uniforms(for: source, color: conversion))])
-        return [
-            Pass.render(into: target, load: load) {
-                .draw(
-                    .functions(vertex: vertex, fragment: "imaging_present_fragment", library: .imaging, blendModes: [blend]), .primitives(.triangle, vertexCount: count),
-                    vertexBindings: corners.map { [.buffer(1): .value($0)] } ?? [:], fragmentBindings: bindings)
-            }
-        ]
+        return draw(source, into: target, load: load, record: record, vertex: vertex, count: count, bindings: corners.map { [.buffer(1): .value($0)] } ?? [:])
     }
 
     public func projected(
         _ source: any MTLTexture, into target: any MTLTexture, projection: imaging_present_projected_uniforms, depth: (any MTLTexture)? = nil, cutBy planes: [SIMD4<Float>] = [],
         color: ColorMapping? = nil, load: MTLLoadAction = .clear
     ) throws(RenderingError) -> [Pass] {
-        let conversion = try colorRecord(color, from: source, to: target)
+        var record = projection
         let cuts = try Self.cuts(planes, through: projection.world_to_clip)
+        record.presentation = try uniforms(for: source, into: target, color: color, sections: cuts.count)
         switch depth {
         case let depth?:
             try RenderingError.require(depth.device === source.device, .sameDevice)
             try RenderingError.require(depth.textureType == .type2D, .textureType(.type2D))
             try RenderingError.requireDisjoint([depth], from: target)
-        case nil: ()
+            try RenderingError.require(projection.silhouette_threshold >= 0, .parameters)
+            record.worn = 1
+        case nil:
+            try RenderingError.require(projection.sheet_depth.isFinite && projection.sheet_depth > 0, .parameters)
+            (record.columns, record.rows, record.worn) = (1, 1, 0)
         }
-        let grid: (columns: UInt32, rows: UInt32) = depth == nil ? (1, 1) : (projection.columns, projection.rows)
-        try RenderingError.require(
-            grid.columns > 0 && grid.rows > 0 && UInt64(grid.columns) * UInt64(grid.rows) <= UInt64(UInt32.max / 6)
-                && (depth == nil ? projection.sheet_depth.isFinite && projection.sheet_depth > 0 : projection.silhouette_threshold >= 0), .parameters)
-        var record = projection
-        record.columns = grid.columns
-        record.rows = grid.rows
-        record.worn = depth == nil ? 0 : 1
-        record.presentation = try uniforms(for: source, color: conversion, sections: cuts.count)
-        let fragmentBindings = Pass.bindings([source], buffers: [.value(record.presentation), cuts.isEmpty ? nil : .array(cuts)])
+        let cells = UInt64(record.columns) * UInt64(record.rows)
+        try RenderingError.require(cells > 0 && cells <= UInt64(UInt32.max / 6), .parameters)
+        return draw(
+            source, into: target, load: load, record: record.presentation, cuts: cuts, vertex: "imaging_present_projected_vertex", count: 6 * Int(cells),
+            bindings: Pass.bindings([depth], buffers: [.value(record)]))
+    }
+
+    private func draw(
+        _ source: any MTLTexture, into target: any MTLTexture, load: MTLLoadAction, record: imaging_present_uniforms, cuts: [SIMD4<Float>] = [], vertex: String, count: Int,
+        bindings: [Pass.Binding: Pass.Argument]
+    ) -> [Pass] {
+        let fragment = cuts.isEmpty ? "imaging_present_fragment" : "imaging_present_sectioned_fragment"
+        let pixels = Pass.bindings([source], buffers: [.value(record), cuts.isEmpty ? nil : .array(cuts)])
         return [
             Pass.render(into: target, load: load) {
                 .draw(
-                    .functions(
-                        vertex: "imaging_present_projected_vertex", fragment: cuts.isEmpty ? "imaging_present_fragment" : "imaging_present_sectioned_fragment", library: .imaging, blendModes: [blend]),
-                    .primitives(.triangle, vertexCount: 6 * Int(grid.columns) * Int(grid.rows)), vertexBindings: Pass.bindings([depth ?? source], buffers: [.value(record)]),
-                    fragmentBindings: fragmentBindings)
+                    .functions(vertex: vertex, fragment: fragment, library: .imaging, blendModes: [blend]), .primitives(.triangle, vertexCount: count), vertexBindings: bindings,
+                    fragmentBindings: pixels)
             }
         ]
     }
@@ -108,37 +97,29 @@ internal import simd
     private static func cuts(_ planes: [SIMD4<Float>], through worldToClip: packed_float4x4) throws(RenderingError) -> [SIMD4<Float>] {
         try RenderingError.require(planes.count <= maximumPlanes, .capacity(planes.count, limit: maximumPlanes))
         let (x, y, z, w) = worldToClip.rows
-        let fromWorld = simd_double4x4(SIMD4<Double>(x), SIMD4<Double>(y), SIMD4<Double>(z), SIMD4<Double>(w)).transpose.inverse
+        lazy var fromWorld = simd_double4x4(SIMD4<Double>(x), SIMD4<Double>(y), SIMD4<Double>(z), SIMD4<Double>(w)).transpose.inverse
         let clipped = planes.map { plane in SIMD4<Float>(fromWorld * SIMD4<Double>(plane)) }
         try RenderingError.require(clipped.allSatisfy { plane in plane.indices.allSatisfy { plane[$0].isFinite } }, .parameters)
         return clipped
     }
 
-    private func colorRecord(_ mapping: ColorMapping?, from source: any MTLTexture, to target: any MTLTexture) throws(RenderingError) -> imaging_present_color? {
+    private func uniforms(for source: any MTLTexture, into target: any MTLTexture, color: ColorMapping?, sections: Int = 0) throws(RenderingError) -> imaging_present_uniforms {
         try RenderingError.require(source.device === target.device, .sameDevice)
         try RenderingError.require(source.textureType == .type2D, .textureType(.type2D))
         try RenderingError.requireDisjoint([source], from: target)
-        return try mapping.map { color throws(RenderingError) in
-            let record = try color.record(from: source, to: target)
-            let encoding = record.destination.encoding
-            try RenderingError.require(blend == .disabled || encoding == encoding.linear && record.destination.alpha == .premultiplied, .parameters)
-            return record
-        }
-    }
-
-    private func uniforms(for source: any MTLTexture, color: imaging_present_color?, sections: Int = 0) throws(RenderingError) -> imaging_present_uniforms {
+        let mapping = try color?.record(from: source, to: target) ?? imaging_present_color()
+        try RenderingError.require(blend == .disabled || color == nil || mapping.destination.encoding.transfer == .linear && mapping.destination.alpha == .premultiplied, .parameters)
         let plane = halfPlane ?? imaging_present_half_plane()
         try RenderingError.require(
             (0...1).contains(opacity) && (0..<4).allSatisfy { clip[$0].isFinite } && clip.x <= clip.z && clip.y <= clip.w
                 && [plane.start.x, plane.start.y, plane.end.x, plane.end.y].allSatisfy(\.isFinite), .parameters)
-        let filterable = source.device.supports32BitFloatFiltering || ![.r32Float, .rg32Float, .rgba32Float].contains(source.pixelFormat)
         return imaging_present_uniforms(
-            opacity: opacity, flipped: flipped ? 1 : 0, software_linear: softwareInterpolation || !filterable ? 1 : 0, sections: UInt32(sections), half_plane: plane, clip: clip,
-            color: color ?? imaging_present_color())
+            opacity: opacity, flipped: flipped ? 1 : 0, software_linear: softwareInterpolation || !source.pixelFormat.canFilter(on: source.device) ? 1 : 0, sections: UInt32(sections),
+            half_plane: plane, clip: clip, color: mapping)
     }
 
     public static func copy(_ source: any MTLTexture, into target: any MTLTexture, color: ColorMapping? = nil) throws(RenderingError) -> [Pass] {
-        let record = try color.map { mapping throws(RenderingError) in try mapping.record(from: source, to: target) }
+        let record = try color?.record(from: source, to: target)
         let steps = record.map { record in [ImageColorStep.stored(as: record)] } ?? []
         return [.plan(try ImageColorProgram(steps, alpha: record?.source.alpha ?? .premultiplied).plan(of: source, into: target))]
     }

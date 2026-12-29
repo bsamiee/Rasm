@@ -156,11 +156,11 @@ struct Skin_place {
 };
 
 struct Row_member {
+    uint4 words;
     float2 offset MEANING("Way here from its middle, along the spine and in the counted coordinate");
     float2 half_extent;
-    float width;
     int2 site MEANING("Its place in its row and the row, where the tile comes round the same");
-    uint4 words;
+    float width;
 
     MEANING("Meters from its middle to here, along the spine and across it") auto apart(const Skin_place& skin) const -> Dual_vector<2, 2> {
         return {{{skin.along.mapped(offset.x, 1.0F), skin.counted.mapped(offset.y, 1.0F) * (0.5F * (skin.width + width))}}};
@@ -202,6 +202,11 @@ struct Marking_shares {
     float marked = 0.0F;
     float beside = 0.0F;
     float within = 0.0F;
+
+    auto blended(const float3 bare, const float3 inner, const float3 border, const float3 fill, const float3 weights) const -> float3 {
+        const float3 hollowed = metal::mix(bare, inner, within * weights.x);
+        return metal::mix(metal::mix(hollowed, border, beside * weights.y), fill, marked * weights.z);
+    }
 
     friend auto operator+(const Marking_shares a, const Marking_shares b) -> Marking_shares {
         const float covered = metal::max(a.marked, b.marked);
@@ -344,7 +349,7 @@ inline auto material_anatomy::widened(const float counted) const -> float {
             const float alternate = (metal::fract(stagger * (line * (count - 1.0F) + part)) - 0.5F * stagger) * float(count > 1.0F);
             const float2 center(past + (part + 0.5F + stray.x) / count, middle + alternate + stray.y);
             const float width = width_at(center.y);
-            return Row_member{axes * metal::fma(-center, spaced, local), 0.5F * float2(spaced.x / count, width * spaced.y), width, site, words};
+            return Row_member{words, axes * metal::fma(-center, spaced, local), 0.5F * float2(spaced.x / count, width * spaced.y), site, width};
         });
     });
 }
@@ -370,13 +375,18 @@ MEANING("Mean of a crease over its half width, then the square of its slope over
     return {2.0F * metal::exp(log_gamma(1.0F + inverse)) / scale, 2.0F * fullness * metal::exp2(inverse - 2.0F) * metal::exp(log_gamma(2.0F - inverse)) * scale};
 }
 
-static inline auto crease_profile(const Dual<2>& distance, const Dual<2> reach, const float fullness, const Dual<2> pixel) -> Dual<2> {
+template <typename T>
+static inline auto crease_profile(const T distance, const T reach, const float fullness) -> T {
     constexpr float faded = 3.1F;
-    const auto fallen = [&] {
-        const Dual<2> span = length(distance, 0.5F * pixel);
-        return span.value > 0.0F ? exp(-M_LN2_F * exp(min(fullness * (log(span) - log(reach)), faded))) : Dual<2>(1.0F);
-    };
-    return metal::min(reach.value, fullness) > 0.0F ? fallen() : Dual<2>();
+    using metal::exp;
+    using metal::log;
+    const auto fallen = [&] { return exp(-M_LN2_F * exp(min(fullness * (log(distance) - log(reach)), T(faded)))); };
+    return metal::min(primal(reach), fullness) > 0.0F ? (primal(distance) > 0.0F ? fallen() : T(1.0F)) : T(0.0F);
+}
+
+static inline auto crease_open(const Dual<2>& distance, const Dual<2>& reach, const float fullness, const Dual<2>& pixel) -> Dual<2> {
+    const Dual<2> breadth = length(reach, 0.5F * pixel);
+    return breadth.value > 0.0F ? (reach / breadth) * crease_profile(distance, breadth, fullness) : Dual<2>();
 }
 
 [[gnu::always_inline]] static inline auto sample_creases(const material_creases& set, const Skin_place& skin) -> Crease_relief {
@@ -393,9 +403,8 @@ static inline auto crease_profile(const Dual<2>& distance, const Dual<2> reach, 
             const Fractured line = opened(cracks, frame, near, radius, Fractured{.stock = skin.at});
             const auto pressed = [&]() __attribute__((always_inline)) {
                 const Dual<2> away = max(line.edge + line.opening, 0.0F);
-                const Dual<2> breadth = length(line.opening, 0.5F * pixel);
-                const Dual<2> depth = line.presence * line.opening * crease_profile(away, line.opening, set.fullness, pixel);
-                const Dual<2> bared = line.presence * (line.opening / breadth) * crease_profile(away, breadth, set.fullness, 0.0F);
+                const Dual<2> depth = line.presence * line.opening * crease_profile(length(away, 0.5F * pixel), line.opening, set.fullness);
+                const Dual<2> bared = line.presence * crease_open(away, line.opening, set.fullness, pixel);
                 const float deepest = metal::max(held.depth.value, depth.value);
                 const Dual<2> joined = sqrt(sqrt(squared(squared(held.depth / deepest)) + squared(squared(depth / deepest)))) * deepest;
                 return Crease_relief{joined, smooth_maximum(held.edge, -away, radius), max(held.openness, bared)};
@@ -491,12 +500,7 @@ inline auto material_marking_pattern::shares(const Surface_location& root, const
 }
 
 inline auto material_marking::over(const float3 bare, const Surface_location& root, const float footprint, const float own) const -> float3 {
-    const auto painted = [&] {
-        const Marking_shares held = pattern.shares(root, footprint, own);
-        const float3 hollowed = metal::mix(bare, float3(middle), held.within * middle_strength);
-        return metal::mix(metal::mix(hollowed, float3(rim), held.beside * rim_strength), float3(color), held.marked * strength);
-    };
-    return pattern.drawn() ? painted() : bare;
+    return pattern.drawn() ? pattern.shares(root, footprint, own).blended(bare, float3(middle), float3(rim), float3(color), float3(middle_strength, rim_strength, strength)) : bare;
 }
 
 #endif

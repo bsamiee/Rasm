@@ -183,12 +183,11 @@ internal sealed class PictureCache : IDisposable {
     private static IO<Unit> Trim<TKey, T>(IScopedAsyncCache<TKey, T> cache, TextureLease texture) where TKey : notnull where T : class, IDisposable {
         IMTLDevice device = texture.Texture.Device;
         nuint allocated = device.CurrentAllocatedSize;
-        ulong budget = device.RecommendedMaxWorkingSetSize;
-        int count = cache.Count;
-        return count > 0 && allocated > budget && budget is > 0 && texture.Texture.AllocatedSize is > 0 and var bytes
+        return device.RecommendedMaxWorkingSetSize is > 0 and var budget && allocated > budget
+            && cache.Count is > 0 and var count && texture.Texture.AllocatedSize is > 0 and var bytes
             && cache.Policy.Eviction is { HasValue: true, Value: { } eviction }
             ? IO.lift(() => eviction.Trim(int.Min(count, int.CreateSaturating((allocated - budget - 1) / bytes + 1))))
-            : IO.pure(unit);
+            : unitIO;
     }
 
     private IO<Lifetime<T>> Lease<TKey, T>(IScopedAsyncCache<TKey, T> cache, TKey key, Func<IO<T>> create, Option<ComparisonPage> page = default) where TKey : notnull where T : class, IDisposable

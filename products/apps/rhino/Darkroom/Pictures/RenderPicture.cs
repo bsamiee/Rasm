@@ -13,7 +13,6 @@ using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal;
 using Rasm.Metal.Textures;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Display.Cameras;
@@ -119,15 +118,15 @@ internal static class RenderPicture {
     private static IO<CameraFrame> Captured(Workspace workspace, ViewportTarget target, CameraView camera, Guid mode, PixelExtent extent,
         Option<(DisplayModeDefinition Definition, Option<Guid> Owner)> style = default, Option<ComparisonPage> page = default, Option<StyleRevision> appearance = default) {
         ViewportCapture capture = new(target) { Cameras = [camera with { Pixels = new Size(extent.Width, extent.Height) }], Mode = mode, IncludesPlugInDrawing = false };
-        return Captured(workspace, capture, renderer => (capture with { Style = style }).Whole(workspace.Document,
-            tile => tile.Picture((view, _) => view.Upload(renderer.Textures))), page, appearance).Map(static texture => Framed(texture));
+        return Captured(workspace, capture, textures => (capture with { Style = style }).Whole(workspace.Document,
+            tile => tile.Picture((view, _) => view.Upload(textures))), page, appearance).Map(static texture => Framed(texture));
     }
 
-    private static IO<TextureLease> Captured(Workspace workspace, ViewportCapture capture, Func<MetalRenderer, IO<Fin<TextureLease>>> drawn,
+    private static IO<TextureLease> Captured(Workspace workspace, ViewportCapture capture, Func<TexturePool, IO<Fin<TextureLease>>> drawn,
         Option<ComparisonPage> page = default, Option<StyleRevision> appearance = default)
         => workspace.Picture.SceneStamp.Match(Some: IO.pure, None: () => DocumentStamp.Of(workspace.Document))
             .Bind(scene => PictureCache.Of(workspace.Document).GetOrCapture(new CaptureKey(capture, scene, page, appearance),
-                () => MetalRenderer.Default.Bind(drawn).Bind(static pixels => IO.lift(pixels))));
+                () => GradeEffect.Renderer.Bind(renderer => drawn(renderer.Textures)).Bind(static pixels => IO.lift(pixels))));
 
     public static IO<ImageSource> Film(Workspace workspace, Effect effect, DifferenceGain gain, bool lightTheme, SKSizeI size)
         => from frame in IO.lift(workspace.Picture.RequiredFrame)
@@ -180,16 +179,16 @@ internal static class RenderPicture {
         IO<TextureLease> Lines(PixelExtent extent)
             => from camera in entry.Camera(workspace.Document, moment)
                from sized in IO.lift(camera.Sized(new Size(extent.Width, extent.Height)))
-               from texture in Captured(workspace, new ViewportCapture(ViewportTarget.Active) { Cameras = [sized], Mode = DisplayModeDescription.WireframeId }, renderer =>
+               from texture in Captured(workspace, new ViewportCapture(ViewportTarget.Active) { Cameras = [sized], Mode = DisplayModeDescription.WireframeId }, textures =>
                    ViewportCapture.Lines(workspace.Document, sized, DisplayModeDescription.WireframeId,
-                       OverlayFeatures.Edges | OverlayFeatures.Isocurves | OverlayFeatures.Curves | OverlayFeatures.SectionBoundary, view => view.Upload(renderer.Textures)))
+                       OverlayFeatures.Edges | OverlayFeatures.Isocurves | OverlayFeatures.Curves | OverlayFeatures.SectionBoundary, view => view.Upload(textures)))
                select texture;
     }
 
     public static IO<ImageSource> Loupe(Workspace workspace, GradedFrame frame, PictureKind kind, UnitPoint center) {
         Rectangle lens = frame.Extent.Around(center, new Vector2(LoupeSide));
         return Backed((
-            from renderer in MetalRenderer.Default
+            from renderer in GradeEffect.Renderer
             let whole = WindowedPicture.Fits(frame.Extent, renderer)
             let piece = whole ? new Rectangle(0, 0, frame.Extent.Width, frame.Extent.Height)
                 : new Rectangle(Start(lens.X, frame.Extent.Width), Start(lens.Y, frame.Extent.Height), int.Min(PieceSide, frame.Extent.Width), int.Min(PieceSide, frame.Extent.Height))
@@ -254,7 +253,7 @@ internal static class RenderPicture {
     private static IO<TextureLease> Proxy(GradedFrame frame, EffectChain chain, PixelExtent extent, Option<UnitRect> crop = default)
         => frame.Proxy(ProxySide, proxy => proxy.Run(chain.Supplied(frame.Source.Roles), extent, crop: crop.Map(area => proxy.Extent.Pixels(area, least: 1)), output: Some(ColorEncoding.Srgb)));
 
-    private static IO<ImageSource> Backed(IO<TextureLease> texture) => texture.Bind(static lease => IO.lift(() => MetalImages.Backed(lease.Texture, lease, s_srgb)));
+    internal static IO<ImageSource> Backed(IO<TextureLease> texture) => texture.Bind(static lease => IO.lift(() => MetalImages.Backed(lease.Texture, lease, s_srgb)));
 
     // --- [CROPS]
 

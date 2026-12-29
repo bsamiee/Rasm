@@ -15,7 +15,16 @@ internal static class TextureSamples {
     public static PixelFrame Frame(ReadOnlyMemory<Vector4> pixels, PixelExtent extent, PixelContent? content = null)
         => new(default, extent, extent, content ?? s_associated, PixelSamples.Fill(pixels));
 
-    public static Picture Pass(Vector4[] pixels, PixelExtent extent) => Picture.Of(Frame(pixels, extent));
+    public static Picture Pass(Vector4[] pixels, PixelExtent? extent = null)
+        => Picture.Of(extent is null ? PixelFrame.Row(pixels, s_associated).ThrowIfFail() : Frame(pixels, extent));
+
+    extension(PixelExtent extent) {
+        public Picture Sampled(Func<(int X, int Y, int Index), Vector4> sample)
+            => Picture.Of(new PixelFrame(default, extent, extent, s_associated, index => sample((index % extent.Width, index / extent.Width, index))));
+
+        public Picture Solid(Vector4 color)
+            => Picture.Of(new PixelFrame(default, extent, extent, s_associated, PixelSamples.Fill(extent.Width, extent.Height, color)));
+    }
 
     public static IMTLTexture Allocate(IMTLDevice device, PixelExtent extent, MTLPixelFormat format, MTLTextureUsage usage, MTLStorageMode storage = MTLStorageMode.Shared) {
         using MTLTextureDescriptor descriptor = MTLTextureDescriptor.CreateTexture2DDescriptor(format, (nuint)extent.Width, (nuint)extent.Height, mipmapped: false);

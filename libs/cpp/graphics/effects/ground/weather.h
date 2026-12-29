@@ -90,12 +90,9 @@ typedef struct effect_ground_spell {
     float sunshine MEANING("Sunlight on a face turned to the sun, in W/m2");
 } effect_ground_spell;
 
+#ifndef __METAL_VERSION__
 typedef struct SUBJECT(form) effect_ground_weather_scene {
-#ifdef __METAL_VERSION__
-    ulong time;
-#else
     double time PARAMETER(parameter_unit_second, -__DBL_MAX__, __DBL_MAX__, "Moment of the picture, from the start of the storm");
-#endif
     shading_light_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
     shading_weather_storm storm;
     effect_ground ground;
@@ -108,11 +105,22 @@ typedef struct SUBJECT(form) effect_ground_weather_scene {
     shading_color_encoding encoding MEANING("Encoding of the finished picture. The scene is linear");
 } effect_ground_weather_scene;
 
+static_assert(sizeof(effect_ground_weather_scene) == 1256U && __builtin_offsetof(effect_ground_weather_scene, view) == 728U);
+#endif
+
 typedef struct effect_ground_weather_frame {
-    effect_ground_weather_scene scene MEANING("The scene as the caller states it, with the spells that have begun, its lens sized to the picture, and as the whole the camera whose light it mirrors");
-    shading_weather_precipitation fall MEANING("Rainfall of the present spell, which rings the water");
-    packed_float2 slant MEANING("Meters what falls now crosses along x and z for each meter fallen");
-    float spread MEANING("Deviation of that way over its mean");
+    shading_light_environment surroundings;
+    effect_ground ground;
+    shading_camera_view view;
+    shading_camera_view seen MEANING("Camera of the picture whose light the ground mirrors");
+    shading_camera_view shelter;
+    effect_ground_light light;
+    float level;
+    uint32_t steps;
+    shading_color_encoding encoding;
+    uint32_t spells;
+    shading_weather_rings rings;
+    float spread MEANING("Deviation of the horizontal travel per meter fallen");
     float waves MEANING("Variance of the slope wind gives standing water");
     float moment MEANING("Seconds, for the rings of rain");
 } effect_ground_weather_frame;
@@ -120,7 +128,7 @@ typedef struct effect_ground_weather_frame {
 static_assert(sizeof(effect_ground_soil) == 32U && alignof(effect_ground_soil) == 4U);
 static_assert(sizeof(effect_ground_snow) == 56U && alignof(effect_ground_snow) == 4U && __builtin_offsetof(effect_ground_snow, color) == 32U);
 static_assert(sizeof(effect_ground) == 92U && sizeof(effect_ground_light) == 36U && sizeof(effect_ground_spell) == 52U);
-static_assert(sizeof(effect_ground_weather_scene) == 1256U && __builtin_offsetof(effect_ground_weather_scene, view) == 728U && sizeof(effect_ground_weather_frame) == 1296U);
+static_assert(sizeof(effect_ground_weather_frame) == 712U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

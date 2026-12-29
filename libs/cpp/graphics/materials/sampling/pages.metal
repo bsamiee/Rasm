@@ -38,13 +38,12 @@ struct Seen_point {
 
     auto seen() const -> bool { return entry != material_object_absent; }
 
-    static auto of(const metal::texture2d<float, metal::access::read> places,
+    static auto of(const float4 place,
         const metal::texture2d<uint, metal::access::read> slots,
         const constant material_sampling_batch& batch,
         const device material_sampled_object* const objects,
         constant material_pages& table,
         const uint2 pixel) -> Seen_point {
-        const float4 place = places.read(pixel);
         const auto named = [&] {
             const uint slot = slots.read(pixel).x;
             const uint found = partition_point(0U, batch.objects, [&](const uint index) { return objects[index].slot < slot; });
@@ -80,10 +79,9 @@ private:
 
 auto page_key(constant material_pages& table, const uint object, const Surface_location& over) -> uint {
     const Prepared_pages pages{table, nullptr, nullptr, object};
-    const uint level = uint(pages.held_level(pages.level_of(metal::float2x2(over.dx.xy, over.dy.xy))));
+    const uint level = uint(pages.held_level(pages.level_of(over.plane_jacobian())));
     const material_level held = table.level[level];
-    const float2 page = metal::floor(pages.wrapped(over.point.xy) / (float2(held.texel) * float(material_page_side)));
-    const uint2 within = uint2(metal::clamp(page, 0.0F, float2(held.pages.x, held.pages.y) - 1.0F));
+    const uint2 within = uint2(pages.page_of(level, pages.wrapped(over.point.xy) / float2(held.texel)));
     return object * table.count + held.before + within.y * held.pages.x + within.x + 1U;
 }
 
@@ -115,7 +113,7 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
     device metal::atomic_uint* keys [[buffer(3)]],
     constant material_pages& table [[buffer(material_pages_buffer)]]) {
     const uint2 pixel = grid_position();
-    const Seen_point point = Seen_point::of(places, slots, batch, objects, table, pixel);
+    const Seen_point point = Seen_point::of(places.read(pixel), slots, batch, objects, table, pixel);
     const uint key = point.seen() && table.texel > 0.0F ? page_key(table, point.entry, point.spread(steps, table, pixel, batch.spacing)) : 0U;
     const bool shared = metal::simd_min(key) == metal::simd_max(key);
     histogram_vote(counts, point.run, uint(point.seen()));
@@ -130,7 +128,7 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
     device uint* targets [[buffer(3)]],
     constant material_pages& table [[buffer(material_pages_buffer)]]) {
     const uint2 pixel = grid_position();
-    const Seen_point point = Seen_point::of(places, slots, batch, objects, table, pixel);
+    const Seen_point point = Seen_point::of(places.read(pixel), slots, batch, objects, table, pixel);
     const bool seen = point.seen();
     const uint common = metal::simd_max(point.run);
     const bool uniform = metal::simd_all(!seen || point.run == common);
@@ -151,8 +149,8 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
     const uint index = Bake_pixel{region}.index;
     const uint target = targets[batch.first + index];
     const uint2 pixel = unpacked_texel(target);
-    const Seen_point point = Seen_point::of(places, slots, batch, objects, table, pixel);
     const float4 place = places.read(pixel);
+    const Seen_point point = Seen_point::of(place, slots, batch, objects, table, pixel);
     const auto body = [&] {
         const float4 step = steps.read(pixel);
         const float4 depth = depths.read(pixel);
@@ -221,8 +219,9 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
         return metal::any(near < 0 || near >= int2(material_page_slot)) ? NAN : heights.read(uint2(int2(own.stored) + step)).r;
     };
     const auto sampled = [&](const float2 offset, const float level) { return prepared.height(heights, own.at + offset * texel, float(own.page.level) + level); };
+    const float center = heights.read(own.stored).r;
     const float4 sky = sky_view(
-        safe_div(height_slope(height), texel), settings.slices, [&](const float2 along, const float tangent) { return horizon_slope(sampled, texel, settings, height(int2(0)), along, tangent); });
+        safe_div(height_slope(center, height), texel), settings.slices, [&](const float2 along, const float tangent) { return horizon_slope(sampled, texel, settings, center, along, tangent); });
     output.write(sky, own.stored);
 }
 

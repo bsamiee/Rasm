@@ -82,10 +82,7 @@ auto Raster_shape::level(std::uint32_t at) const -> Image_level {
 }
 
 auto Raster_shape::bytes() const -> std::size_t {
-    return std::ranges::fold_left(std::views::indices(levels), 0UZ, [this](std::size_t held, std::uint32_t at) {
-        const auto size = level(at);
-        return held + size.slice * size.depth;
-    });
+    return std::ranges::fold_left(std::views::indices(levels), 0UZ, [this](std::size_t held, std::uint32_t at) { return held + level(at).bytes(); });
 }
 
 // --- [PIXELS]
@@ -97,7 +94,7 @@ Raster::Raster(const Raster_shape& shape)
         auto& level = levels_[at];
         level = shape.level(at);
         level.first = pixels.data();
-        pixels = pixels.subspan(level.slice * level.depth);
+        pixels = pixels.subspan(level.bytes());
     });
 }
 
@@ -106,7 +103,7 @@ auto selected_levels(const Image& image, std::size_t first, std::size_t count, s
     const auto chosen = first < levels.size() && count <= levels.size() - first ? levels.subspan(first, count) : std::span<const Image_level>{};
     const auto sliced = [&](std::size_t at) {
         const auto slice = [at](Image_level level) {
-            const auto bytes = data::outcomes::borrowed(static_cast<std::byte*>(level.first), level.depth * level.slice);
+            const auto bytes = data::outcomes::borrowed(static_cast<std::byte*>(level.first), level.bytes());
             level.first = bytes.subspan(at * level.slice).data();
             level.depth = 1U;
             return level;

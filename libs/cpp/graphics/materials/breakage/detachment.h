@@ -90,20 +90,24 @@ struct Sheet_roll {
     const auto torn = [&]() __attribute__((always_inline)) {
         const auto lifted = [&](const Sheet_roll before, const Boolean_element<2> place) __attribute__((always_inline)) {
             const float turn = direction + (1.0F - bias) * M_PI_F * (2.0F * place.draw.y - 1.0F);
-            const auto local = metal::transpose(rotation(turn)) * place.local;
+            const float2 heading = bearing(turn);
+            const auto local = metal::transpose(rotation(heading)) * place.local;
             const float reach = metal::min(freed, 0.76F * place.radius);
             const float breadth = metal::mix(0.28F, 0.58F, place.draw.z);
-            const Dual<2> across = local[1] / breadth;
-            const Dual<2> fold_line = (local[0] + squared(across) * (0.12F * (place.draw.w - 0.5F))) * place.radius;
-            const auto crease = at.moved(float3(bearing(turn), 0.0F), -fold_line);
-            const float fringe = metal::min(0.05F * breadth * place.radius, 0.25F * reach);
-            const Dual<2> torn_edge = metal::min(raggedness, 1.0F) * fringe * min(max(rough(crease, reach, brownian, place.words.x), -1.0F), 1.0F);
-            const Dual<2> tip = min((1.0F - squared(across) * (0.65F + 0.35F * place.draw.x)) * reach + torn_edge, reach);
+            const Dual<2> side = local[1] * place.radius;
+            const Dual<2> side2 = squared(side);
+            const Dual<2> across2 = squared(local[1] / breadth);
+            const Dual<2> fold_line = (local[0] + across2 * (0.12F * (place.draw.w - 0.5F))) * place.radius;
+            const auto rough_edge = [&] {
+                const float fringe = metal::min(0.05F * breadth * place.radius, 0.25F * reach);
+                return metal::min(raggedness, 1.0F) * fringe * min(max(rough(at.moved(float3(heading, 0.0F), -fold_line), reach, brownian, place.words.x), -1.0F), 1.0F);
+            };
+            const Dual<2> torn_edge = raggedness > 0.0F ? rough_edge() : Dual<2>();
+            const Dual<2> tip = min((1.0F - across2 * (0.65F + 0.35F * place.draw.x)) * reach + torn_edge, reach);
             const Dual<2> edge = (abs(local[1]) - breadth) * place.radius - torn_edge * saturate(abs(fold_line) / reach);
             const Dual<2> missing = max(0.19F * reach - torn_edge, 0.0F);
-            const Dual<2> side = local[1] * place.radius;
-            const Dual<2> opened = sqrt(squared(fold_line + reach) + squared(side)) - missing;
-            const Dual<2> torn_at = reach - sqrt(max(squared(missing) - squared(side), 0.0F));
+            const Dual<2> opened = sqrt(squared(fold_line + reach) + side2) - missing;
+            const Dual<2> torn_at = reach - sqrt(max(squared(missing) - side2, 0.0F));
             const Dual<2> outside = min(opened, max(max(fold_line, edge), -fold_line - tip));
             const Sheet_roll strip = Sheet_roll::arc(fold_line, bend, min(tip, torn_at));
             const Dual<2> inside = shape_coverage(edge);
@@ -138,7 +142,7 @@ struct Layer_loss {
     [[gnu::always_inline]] auto joined(const Layer_loss other) const -> Layer_loss {
         const bool twice = metal::isfinite(since) && metal::isfinite(other.since);
         return {
-            1.0F - (1.0F - share) * (1.0F - other.share),
+            either(share, other.share),
             min(inside, other.inside),
             max(lift, other.lift),
             twice ? metal::max(since, other.since) : metal::min(since, other.since),
@@ -151,19 +155,12 @@ struct Layer_loss {
     [[gnu::always_inline]] auto before(const float years) const -> Layer_loss {
         return by_reference([&]() __attribute__((always_inline)) -> Layer_loss {
             constexpr float mean_age = 0.25F;
-            const Dual<2> edge = inside + pace * years;
-            const float grown = metal::saturate(1.0F - safe_div(mean_age * years, standing.value, 1.0F));
-            const auto shrunk = [&](const Dual<2> area) { return 1.0F - powr(max(1.0F - area, FLT_MIN), grown * grown * grown); };
             const auto receded = [&]() __attribute__((always_inline)) -> Layer_loss {
-                return {
-                    min(shape_coverage(edge), shrunk(share)),
-                    edge,
-                    lift,
-                    since >= years ? since - years : INFINITY,
-                    min(positive_share(standing - years), shrunk(loosened)),
-                    max(standing - years, 0.0F),
-                    pace
-                };
+                const Dual<2> edge = inside + pace * years;
+                const float grown = metal::saturate(1.0F - safe_div(mean_age * years, standing.value, 1.0F));
+                const Dual<2> aged = standing - years;
+                const auto shrunk = [&](const Dual<2> area) { return 1.0F - powr(max(1.0F - area, FLT_MIN), grown * grown * grown); };
+                return {min(shape_coverage(edge), shrunk(share)), edge, lift, since >= years ? since - years : INFINITY, min(positive_share(aged), shrunk(loosened)), max(aged, 0.0F), pace};
             };
             return pace * years > 0.0F ? receded() : since < years ? Layer_loss{} : *this;
         });
@@ -296,49 +293,50 @@ inline auto material_detachment::sheets(const Layer_loss& gone) const -> Dual<2>
 // --- [LOSS]
 
 [[gnu::always_inline]] inline auto material_detachment::lost(const Surface_state ground, const Layer_hold hold) const -> Layer_loss {
-    return by_reference<true>([&]() __attribute__((always_inline)) -> Layer_loss {
+    const bool failing = age > 0.0F && (fronts.active() || metal::min(fronts.sites.speed, border_delay) > 0.0F);
+    const bool tearing = torn.share * torn.sizes.most > 0.0F;
+    const Layer_loss intact{.pace = fronts.sites.speed};
+    const auto detached = [&]() __attribute__((always_inline)) -> Layer_loss {
         enum Stream : uint { plates = 2U, crumbs = 3U };
 
         constexpr float uniform = 12.0F;
-        const bool failing = age > 0.0F && (fronts.active() || metal::min(fronts.sites.speed, border_delay) > 0.0F);
-        const auto receded = [&]() __attribute__((always_inline)) {
+        const auto receded = [&]() __attribute__((always_inline)) -> Layer_loss {
             const Surface_location site = ground.site;
             const Surface_piece plate = ground.pieces.finest();
             const float seen = plate.shaped() ? frequency_clamp(metal::rsqrt(uniform * metal::min(plate.spread[0], plate.spread[1]))) : 1.0F;
             const float whole = plate.key != 0U ? breakage * seen : 0.0F;
             const float loose = 1.0F - whole;
-            const Surface_location anchor = site.widened(loose).shifted((site.dx * plate.middle[0] + site.dy * plate.middle[1]) * whole);
             const float smooth = 1.0F - ground.surface.roughness * ground.surface.roughness;
             const float grip = 1.0F - metal::saturate(1.0F - ground.pores.value) * smooth;
             const Dual<2> thicker = (hold.thickness - 1.0F) / max(hold.thickness, 1.0F);
             const Dual<2> rate = hold.rate * exp(thicker * (-refuge * loose) - key * grip);
             const Dual<2> crumbled = crumbling > 0.0F ? rough(site, 2.0F * crumbling, brownian, branch(seed, crumbs)) * (0.5F * crumbling * loose) : Dual<2>();
             const float stays = whole > 0.0F ? whole * scatter * normal_quantile(unit_draws(plate.key, seed, plates).x) : 0.0F;
-            return fronts(whole > 0.0F ? ground.with<&Surface_state::site>(anchor) : ground, age * rate + (crumbled - stays) * safe_div(1.0F, fronts.sites.speed), border_delay);
+            const Surface_state faced = whole > 0.0F ? ground.with<&Surface_state::site>(site.widened(loose).shifted((site.dx * plate.middle[0] + site.dy * plate.middle[1]) * whole)) : ground;
+            const Front front = fronts(faced, age * rate + (crumbled - stays) * safe_div(1.0F, fronts.sites.speed), border_delay);
+            const float closed = holding * metal::exp2(holding_spread * (2.0F * front.draws.z - 1.0F));
+            const Dual<2> pace = front.depth.value * front.age.value > FLT_MIN ? front.depth / front.age : Dual<2>(fronts.sites.speed);
+            const Dual<2> broken = closed > 0.0F ? front.covered * positive_share(front.age - closed) : front.covered;
+            return {
+                .share = broken,
+                .inside = closed > 0.0F ? closed * pace - front.depth : -front.depth,
+                .since = broken.value > 0.0F ? metal::max(front.age.value - closed, 0.0F) : INFINITY,
+                .loosened = front.covered,
+                .standing = max(front.age, 0.0F),
+                .pace = pace.value
+            };
         };
-        const Front front = failing ? receded() : Front{};
-        const float closed = holding * metal::exp2(holding_spread * (2.0F * front.draws.z - 1.0F));
-        const Dual<2> pace = front.depth.value * front.age.value > FLT_MIN ? front.depth / front.age : Dual<2>(fronts.sites.speed);
-        const Dual<2> broken = closed > 0.0F ? front.covered * positive_share(front.age - closed) : front.covered;
-        const Layer_loss worn{
-            .share = broken,
-            .inside = !failing        ? Dual<2>(INFINITY)
-                      : closed > 0.0F ? closed * pace - front.depth
-                                      : -front.depth,
-            .since = broken.value > 0.0F ? metal::max(front.age.value - closed, 0.0F) : INFINITY,
-            .loosened = front.covered,
-            .standing = max(front.age, 0.0F),
-            .pace = pace.value
-        };
+        const Layer_loss worn = failing ? receded() : intact;
         const auto parted = [&]() __attribute__((always_inline)) {
             const Dual<2> level = torn.level(ground, ground.stock, ground.element);
             const Dual<2> share = torn.covered(level);
             return worn.joined(
                 {.share = share, .inside = torn.outline(level, 1.0F / patch_distance), .since = share.value > 0.0F ? age : INFINITY, .loosened = share, .standing = share.value > 0.0F ? age : 0.0F});
         };
-        const Layer_loss gone = torn.share * torn.sizes.most > 0.0F ? parted() : worn;
+        const Layer_loss gone = tearing ? parted() : worn;
         return lift > 0.0F ? with<&Layer_loss::lift>(gone, gone.beside(crazing > 0.0F ? crazing : lift) * (1.0F - gone.share) * lift) : gone;
-    });
+    };
+    return failing || tearing ? by_reference<true>(detached) : intact;
 }
 
 inline auto material_detachment::profile(const Layer_loss& gone, const Dual<2> thickness, const Dual<2> rim) const -> Dual<2> {

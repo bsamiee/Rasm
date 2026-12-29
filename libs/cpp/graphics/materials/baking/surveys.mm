@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 #include <cstddef>
+#include <flat_set>
 #include <functional>
 #include <initializer_list>
 #include <limits>
@@ -14,6 +15,7 @@
 #include "data/outcomes/borrowed.hxx"
 #include "graphics/imaging/relief/heights.h"
 #include "graphics/imaging/relief/regions.h"
+#include "graphics/imaging/relief/sky_view.h"
 #include "graphics/materials/fields/reading.h"
 #include "graphics/materials/weathering/exposure.h"
 
@@ -112,7 +114,7 @@ auto storm_of(const Domain& domain, const imaging_relief_erosion& process) -> im
 auto carrying(const imaging_relief_domain& over, const material_wash& wash) -> imaging_relief {
     imaging_relief asked{.domain = over, .downslope = wash.slope, .transport = wash.path};
     asked.transport.channel = wash.lane;
-    asked.transport.steps = asked.transport.steps > 0U ? asked.transport.steps : imaging_relief_directions;
+    asked.transport.steps = imaging_relief_count(asked.transport.steps, 1U);
     return asked;
 }
 
@@ -126,7 +128,7 @@ auto areas_of(const Domain& domain, const material_grouping& rule) -> imaging_re
 
 auto convexity_radii(const Program& program) -> std::vector<float> {
     const auto scales = [](float finest) static {
-        return std::views::indices(int{material_shape_scales}) | std::views::transform([=](int scale) { return std::ldexp(finest, material_shape_octaves * scale); }) | std::ranges::to<std::vector>();
+        return std::views::indices(int{material_shape_scales}) | std::views::transform([=](int scale) { return std::ldexp(finest, material_shape_octaves * scale); });
     };
     auto finest = program.surfaces.nodes
                   | std::views::filter([](const Node& node) static { return node.stage == glz::name_v<material_weathering>; })
@@ -134,14 +136,9 @@ auto convexity_radii(const Program& program) -> std::vector<float> {
                   | std::views::filter([](float size) static { return size > 0.0F; })
                   | std::ranges::to<std::vector>();
     finest.resize(std::max(finest.size(), 1UZ), usual_finest(program.width()));
-    auto radii = program.surfaces.fields
-                 | std::views::filter([](const Node& node) static { return node.stage == glz::name_v<material_curvature>; })
-                 | std::views::transform([](const Node& node) static { return got<material_curvature>(node.made.record).radius; })
-                 | std::ranges::to<std::vector>();
-    radii.append_range(finest | std::views::transform(scales) | std::views::join);
-    std::ranges::sort(radii);
-    radii.erase(std::ranges::unique(radii).begin(), radii.end());
-    return radii;
+    constexpr auto radii = std::views::filter([](const Node& node) static { return node.stage == glz::name_v<material_curvature>; })
+                           | std::views::transform([](const Node& node) static { return got<material_curvature>(node.made.record).radius; });
+    return std::flat_set<float>{std::from_range, std::views::concat(program.surfaces.fields | radii, finest | std::views::transform(scales) | std::views::join)}.extract();
 }
 
 // --- [PLANNING]
@@ -199,11 +196,8 @@ auto Surveys::plan(const Program& program, const Evaluations& evaluations, std::
         std::ranges::for_each(evaluations.needed(index), [&](std::size_t evaluation) {
             const auto& stated = evaluations.plan().evaluations[evaluation];
             auto& reads = readings[evaluation];
-            auto found = stated.measured | std::views::take(reads.empty() ? stated.measured.size() : 0UZ) | std::views::transform([&](std::uint32_t field) {
-                return measured(stated, field);
-            }) | std::ranges::to<std::vector>();
-            std::erase_if(found, [](const Field_reading& read) static { return !read.relief && !read.pieces; });
-            reads.append_range(found);
+            reads.append_range(stated.measured | std::views::take(reads.empty() ? stated.measured.size() : 0UZ) | std::views::transform([&](std::uint32_t field) { return measured(stated, field); }));
+            std::erase_if(reads, [](const Field_reading& read) static { return !read.relief && !read.pieces; });
             site.fields.append_range(reads | std::views::transform(&Field_reading::surveys) | std::views::join);
         });
         site.output = external(index + 1U);
@@ -216,8 +210,9 @@ auto Surveys::plan(const Program& program, const Evaluations& evaluations, std::
 }
 
 auto Surveys::behind(std::size_t evaluation) const -> std::optional<const Relief_survey&> {
-    const auto read = readings[evaluation] | std::views::take(1) | std::views::transform(&Field_reading::surveys) | std::views::join | std::ranges::to<std::vector>();
-    return read.empty() || !held[read.front()].covered ? std::nullopt : std::optional<const Relief_survey&>{held[read.front()]};
+    const auto first = data::outcomes::at(std::span{readings[evaluation]}, 0U).and_then([](const Field_reading& row) static { return row.relief ? row.relief : row.pieces; });
+    const auto survey = at(first.transform(&Measured_place::survey));
+    return survey && survey->covered ? survey : std::nullopt;
 }
 
 auto Surveys::map_at(std::optional<Measured_place> place) const -> id<MTLTexture> _Nullable {
@@ -240,11 +235,7 @@ auto Surveys::forget() -> void {
 
 auto Surveys::search_of(imaging_relief_sky_view stated) const -> imaging_relief_sky_view {
     constexpr auto radius_share = 1.0F / 16.0F;
-    return {
-        .radius = stated.radius > 0.0F ? stated.radius : radius_share * span,
-        .slices = stated.slices > 0U ? stated.slices : imaging_relief_directions,
-        .steps = stated.steps > 0U ? std::max(2U, stated.steps) : imaging_relief_directions
-    };
+    return {.radius = stated.radius > 0.0F ? stated.radius : radius_share * span, .slices = imaging_relief_count(stated.slices, 1U), .steps = imaging_relief_count(stated.steps, 2U)};
 }
 
 auto Surveys::search_of(const Relief_requests& requests, const Relief_field& field) const -> imaging_relief_sky_view {
@@ -283,7 +274,10 @@ auto Surveys::requests_of(const Relief_survey& survey) const -> Relief_requests 
     return survey.exposure ? process(*survey.exposure) : survey.external ? stated() : Relief_requests{};
 }
 
-auto Surveys::forms(const Relief_survey& survey) const -> bool { return !planes_of(requests_of(survey), survey).empty(); }
+auto Surveys::forms(const Relief_survey& survey) const -> bool {
+    const auto requests = requests_of(survey);
+    return !survey.fields.empty() || requests.grouping || reads_heights(requests, survey);
+}
 
 auto Surveys::finest() const -> float { return environment.finest > 0.0F ? environment.finest : usual_finest(span); }
 

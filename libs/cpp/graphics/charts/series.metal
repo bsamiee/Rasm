@@ -60,18 +60,14 @@ struct Bucket_line {
     auto at(const float across) const thread -> float {
         const float index = metal::floor(place(across));
         const device chart_bucket& own = bucket(index);
-        const auto before = [&] {
-            const device chart_bucket& held = bucket(index - 1.0F);
-            return held.rows > 0U ? held.last : held.first;
-        };
-        const auto after = [&] {
-            const device chart_bucket& held = bucket(index + 1.0F);
-            return held.rows > 0U ? held.first : held.last;
+        const auto neighbor = [&](const float offset) {
+            const device chart_bucket& held = bucket(index + offset);
+            return (held.rows > 0U) == (offset < 0.0F) ? held.last : held.first;
         };
         const auto between = [&](const chart_sample from, const chart_sample to) { return metal::mix(from.up, to.up, metal::saturate(safe_div(across - from.across, to.across - from.across))); };
         const chart_sample first = own.first;
         const chart_sample last = own.last;
-        const auto inside = [&] { return across < first.across ? between(before(), first) : across > last.across ? between(last, after()) : between(first, last); };
+        const auto inside = [&] { return across < first.across ? between(neighbor(-1.0F), first) : across > last.across ? between(last, neighbor(1.0F)) : between(first, last); };
         return own.rows == 0U ? between(first, last) : own.present == 0U ? NAN : inside();
     }
 
@@ -126,7 +122,7 @@ struct Bucket_line {
     const Bucket_sum whole = lane.reduced();
     const bool filled = whole.present > 0U;
     const auto sampled = [&](const uint row, const uint outside) { return graphics::charts::sample_at(own, filled ? row : length == 0U ? outside : ~0U); };
-    const uint before = start > 0U ? start - 1U : ~0U;
+    const uint before = start - 1U;
     const uint after = end < own.count ? end : ~0U;
     const float count = float(metal::max(whole.present, 1U));
     const chart_bucket bucket{
@@ -161,7 +157,7 @@ struct Bucket_line {
     const uint length = plan.count * chart_joints_per_bucket;
     const size_t first_joint = size_t(line) * length;
     const device chart_bucket* const own = buckets + size_t(line) * plan.count;
-    device vector_ribbon* const drawn = runs + size_t(line) * (plan.count / 2U + 2U);
+    device vector_ribbon* const drawn = runs + size_t(line) * chart_series_runs(plan);
     device chart_anchor* const own_anchors = anchors + size_t(line) * chart_anchors_per_line;
     const device chart_anchor* const own_earlier = earlier + size_t(line) * chart_anchors_per_line;
     const Worker worker = Worker::active();
@@ -187,8 +183,7 @@ struct Bucket_line {
     };
     each_share<chart_anchors_per_line>(chart_anchors_per_line, worker, [&](const uint anchor) { own_anchors[anchor] = {}; });
     metal::simdgroup_barrier(metal::mem_flags::mem_device);
-    const float4 total = simd_scan<most>(length, marked, [&](const uint index, const float4 through) {
-        const float4 own_marks = marked(index);
+    const float4 total = simd_scan<most>(length, marked, [&](const uint index, const float4 through, const float4 own_marks) {
         const chart_sample sample = sampled(index);
         const device chart_bucket& bucket = own[index / chart_joints_per_bucket];
         const float rise = bucket.present > 0U ? bucket.most.up - bucket.least.up : 0.0F;
@@ -260,7 +255,7 @@ struct Bucket_line {
     const metal::float2x2 moved(metal::dfdx(input.at), metal::dfdy(input.at));
     const float2 shares = graphics::charts::shares_at(frame, input.at);
     const metal::float2x2 change(graphics::charts::shares_beside(frame, shares, input.at + moved[0]) - shares, graphics::charts::shares_beside(frame, shares, input.at + moved[1]) - shares);
-    const float2 span(metal::abs(change[0].x) + metal::abs(change[1].x), metal::abs(change[0].y) + metal::abs(change[1].y));
+    const float2 span = metal::abs(change[0]) + metal::abs(change[1]);
     const float2 across(shading_value_scale_value(frame.across, shares.x - 0.5F * span.x), shading_value_scale_value(frame.across, shares.x + 0.5F * span.x));
     const auto below = [&](const uint series) {
         const float2 reach = graphics::charts::Bucket_line{buckets, settings.buckets, frame.across, series}.reach(across);

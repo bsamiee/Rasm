@@ -37,6 +37,8 @@ typedef struct SUBJECT(form) material_fiber {
     float flash PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light in its body a clear fiber turns back as a highlight in the color of its dye, which moves as you walk past")
         USUAL(0.0F, 0.4F);
 #ifdef __METAL_VERSION__
+    auto packing() const -> float { return 0.5F * roundness * roundness; }
+
     auto operator()(const Dual<2>& across, const Dual<2> along, const Dual<2> breadth, const uint element) const -> Strand_texture;
 #endif
 } material_fiber;
@@ -148,6 +150,10 @@ struct Cloth_sample {
         return with<&Cloth_sample::color, &Cloth_sample::open>(*this, body * (pass * kept / metal::max(1.0F - body * lost, FLT_EPSILON)), pass);
     }
 
+    static auto moment(const float2 axis) -> float3 { return float3(axis * axis, axis.x * axis.y); }
+
+    static auto moment(const metal::float2x2 covariance) -> float3 { return float3(covariance[0].x, covariance[1].y, covariance[0].y); }
+
     static auto lying(const material_fiber& fiber, const float3 color, const float3 tangent, const float3 normal, const Dual<2> height, const float packing, const uint element) -> Cloth_sample {
         const float loose = metal::min(fiber.disorder * fiber.disorder, 1.0F);
         const float alpha = metal::clamp(fiber.roughness * fiber.roughness, graphics::shading::slimmest_fiber * graphics::shading::slimmest_fiber, 1.0F);
@@ -155,15 +161,14 @@ struct Cloth_sample {
         const float even = 1.0F - slender * loose / 3.0F;
         const float drawn_out = slender * (1.0F - loose);
         const float2 along = normal.z * tangent.xy - tangent.z * normal.xy;
-        const float3 leaned(normal.xy * normal.xy, normal.x * normal.y);
-        const float3 lobe = even * (leaned + normal.z * normal.z * float3(1.0F, 1.0F, 0.0F)) - drawn_out * float3(along * along, along.x * along.y);
-        const auto lost = height.slope_covariance * (normal.z * normal.z);
+        const float3 leaned = moment(normal.xy);
+        const float3 lobe = even * (leaned + normal.z * normal.z * float3(1.0F, 1.0F, 0.0F)) - drawn_out * moment(along);
         const float spun = float(fiber.diameter > 0.0F);
         const float3 packed = lobe * safe_div(packing * spun, metal::max(even - drawn_out * tangent.z * tangent.z, packing * (lobe.x + lobe.y)));
         return {
             .color = color * spun,
             .normal = normal,
-            .power = leaned + float3(lost[0].x, lost[1].y, lost[0].y) + packed,
+            .power = leaned + moment(height.slope_covariance * (normal.z * normal.z)) + packed,
             .cover = 1.0F,
             .height = height.value,
             .relief = height.value * height.value + height.variance,
@@ -187,9 +192,9 @@ struct Cloth_sample {
         const float3 facing(flat - lift, normal.z);
         const float scaled = safe_div(1.0F, metal::length(facing));
         const metal::float2x2 energy(power.x, power.z, power.z, power.y);
-        const metal::float2x2 next = across * energy * deformation + Dual<2>::outer(lift, lift) - Dual<2>::outer(flat, lift) - Dual<2>::outer(lift, flat);
+        const float3 next = moment(across * energy * deformation) + moment(lift) - float3(2.0F * flat * lift, flat.x * lift.y + flat.y * lift.x);
         return with<&Cloth_sample::normal, &Cloth_sample::power, &Cloth_sample::edge, &Cloth_sample::grade, &Cloth_sample::hung>(
-            *this, facing * scaled, float3(next[0].x, next[1].y, next[0].y) * (scaled * scaled), across * edge, across * grade + cover * climb, across * hung);
+            *this, facing * scaled, next * (scaled * scaled), across * edge, across * grade + cover * climb, across * hung);
     }
 
     auto area() const -> Dual<2> { return {cover, edge}; }
@@ -448,10 +453,9 @@ inline auto material_fiber::operator()(const Dual<2>& across, const Dual<2> alon
         const Dual<2> seen = frequency_clamp(max(width, strand_width(along, pixel) / (diameter * run)));
         const Fiber_bundle fine = seen.value > 0.0F ? sample_resolved_fibers(*this, path, width) : Fiber_bundle{};
         const Dual<2> rise = course.rise + seen * fine.rise;
-        const auto lost = rise.slope_covariance;
         const float power = course.variance + seen.value * seen.value / 3.0F;
         const float tone = mottle * (course.tone + seen.value * fine.tone - 0.5F * mottle * power);
-        return {rise, float3(lost[0].x, lost[1].y, lost[0].y), tone, course.drift};
+        return {rise, Cloth_sample::moment(rise.slope_covariance), tone, course.drift};
     };
     return diameter * run > 0.0F ? resolved() : Strand_texture{};
 }
@@ -464,10 +468,11 @@ static inline auto plane_field(const Surface_location& at, const Dual<2> field) 
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const float share = metal::saturate(cover);
         const Cloth_sample layer = cover > 1.0F ? resolved() : *this;
-        const auto surface = phase_mixed(ground.surface, with<&shading_surface_properties::opacity>(warped(raster_plane(ground.stock)).lit(ground.surface), 1.0F), share);
+        const metal::float2x2 plane = raster_plane(ground.stock);
+        const auto surface = phase_mixed(ground.surface, with<&shading_surface_properties::opacity>(warped(plane).lit(ground.surface), 1.0F), share);
         const Dual<2> rise = layer.raised(layer.height, 0.0F, ground.stock.differential(float3(layer.grade, 0.0F)));
         return ground.raised(rise).with<&Surface_state::surface, &Surface_state::element, &Surface_state::local_visibility, &Surface_state::displacement>(
-            surface, share > 0.5F ? element : ground.element, ground.local_visibility * metal::saturate(1.0F - share + layer.open), ground.displacement + layer.hung * raster_plane(ground.stock));
+            surface, share > 0.5F ? element : ground.element, ground.local_visibility * metal::saturate(1.0F - share + layer.open), ground.displacement + layer.hung * plane);
     });
 }
 
@@ -530,9 +535,8 @@ MEANING("Mean over a pixel of a cloth whose drawing repeats, from places spread 
         const float2 grade = metric_relief(held.stock, rise).slope + inclination;
         const float2 way = tangent + safe_div(detail.drift, cover) * float2(-tangent.y, tangent.x);
         const float3 heading = safe_normalize(float3(way, metal::dot(way, grade)));
-        const float3 facing = metal::normalize(float3(-grade, 1.0F));
         const float tone = safe_div(detail.tone, cover);
-        const Cloth_sample laid = Cloth_sample::lying(fiber, color * metal::exp(tone), heading, facing, 0.0F, 0.5F * fiber.roundness * fiber.roundness, sample.element);
+        const Cloth_sample laid = Cloth_sample::lying(fiber, color * metal::exp(tone), heading, slope_normal(grade), 0.0F, fiber.packing(), sample.element);
         const auto surface = phase_mixed(held.surface, laid.lit(held.surface), cover);
         return held.raised(rise + unresolved_slopes(detail.spread)).with<&Surface_state::surface, &Surface_state::local_visibility>(surface, held.local_visibility * metal::mix(1.0F, open, cover));
     });

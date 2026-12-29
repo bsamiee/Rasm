@@ -27,10 +27,10 @@ struct Front {
         return (energy * energy - 1.0F) * slope + energy * change * float2(-slope.y, slope.x);
     }
 
-    auto advance(const float drive, const float sticking, const float rough) const -> float2 {
+    auto advance(const float2 held, const float sticking, const float rough) const -> float2 {
         constexpr float diffusion = 3.0F;
         constexpr float coupling = diffusion / 0.6267F;
-        const float2 center = read(int2(0)).xy;
+        const float2 center(2.0F * held.x - 1.0F, held.y);
         const float2 west = read(int2(-1, 0)).xy;
         const float2 east = read(int2(1, 0)).xy;
         const float2 south = read(int2(0, -1)).xy;
@@ -49,14 +49,13 @@ struct Front {
         const float energy = 1.0F + anisotropy * metal::cos(6.0F * angle);
         const float time = energy * energy + coupling / 0.8839F * barrier;
         const float edge = 1.0F - center.x * center.x;
-        const float change = (laplace.x + corners.z / (2.0F * pitch) + edge * (center.x + coupling * (drive + rough) * edge)) / time;
+        const float change = (laplace.x + corners.z / (2.0F * pitch) + edge * (center.x + coupling * (held.y + rough) * edge)) / time;
         return float2(0.5F * change, diffusion * laplace.y);
     }
 
     auto reached() const -> float {
         const float distance = fold(Steps<8U>(), INFINITY, [&](const uint side, const float least) {
-            const uint corner = side < 4U ? side : side + 1U;
-            const int2 offset = int2(uint2(corner % 3U, corner / 3U)) - 1;
+            const int2 offset = surrounding_step(side);
             const float before = read(offset).w;
             return before >= 0.0F ? metal::min(least, before + metal::length(float2(offset) * grid.spacing.xy)) : least;
         });
@@ -101,9 +100,9 @@ struct Front {
     const float time = growth.step.time;
     const uint draw = branch(ice.seed, uint(metal::floor(metal::max(time, 0.0F) * ice.pace / 3.0F)));
     const float variation = ice.noise > 0.0F ? ice.noise * gradient_noise(float2(at.xy) * (pitch / 4.0F), draw) : 0.0F;
-    const float2 rate = front.advance(here.y, kinetics.x, variation);
     const bool open = is_open(walls, at);
     const float dt = open ? growth.step.interval * ice.pace : 0.0F;
+    const float2 rate = dt > 0.0F ? front.advance(here.xy, kinetics.x, variation) : float2(0.0F);
     const float solid = open ? metal::saturate(here.x + (saturation > 0.0F ? dt * rate.x : 0.0F)) : 0.0F;
     const float aspect = metal::max(1.0F, kinetics.y / metal::max(kinetics.x, FLT_EPSILON));
     const float basal = saturation > 0.0F ? metal::min(1.0F, 0.02F * kinetics.y * aspect) * metal::max(here.y, 0.0F) * here.x : 0.0F;

@@ -9,7 +9,6 @@
 #include <numbers>
 #include <ranges>
 #include <span>
-#include <vector>
 
 #include "graphics/effects/seen_scene.hxx"
 #include "graphics/effects/storm.hxx"
@@ -38,11 +37,6 @@ constexpr auto reference_height = 2.0F;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto one_form(shading_weather_precipitation fall, float frozen) -> shading_weather_precipitation {
-    fall.frozen = frozen;
-    return fall;
-}
-
 auto settling(const shading_weather_spell& spell) -> effect_ground_spell {
     constexpr auto calm = 4.0F;
     constexpr auto strong = 12.0F;
@@ -50,11 +44,12 @@ auto settling(const shading_weather_spell& spell) -> effect_ground_spell {
     constexpr auto middle = 2.674F;
     const auto& [wind, fall, seconds, onset, drying, air, sunshine] = spell;
     const auto drops = shading_weather_drops_of(fall, shading_weather_form_rain);
+    const auto slant = [&](float frozen) { return shading_weather_slant(wind, {.rate = fall.rate, .frozen = frozen}, reference_height).slant; };
     const auto speed = std::hypot(wind.velocity.x, wind.velocity.z);
     const auto lifted = speed > 0.0F ? std::clamp((speed - calm) / (strong - calm), 0.0F, 1.0F) / speed : 0.0F;
     return {
-        .rain_slant = shading_weather_slant(wind, one_form(fall, 0.0F), reference_height).slant,
-        .snow_slant = shading_weather_slant(wind, one_form(fall, 1.0F), reference_height).slant,
+        .rain_slant = slant(0.0F),
+        .snow_slant = slant(1.0F),
         .blowing = {lifted * wind.velocity.x, lifted * wind.velocity.z},
         .seconds = seconds,
         .rain = fall.rate * (1.0F - fall.frozen) / hour_of_millimeters,
@@ -67,19 +62,24 @@ auto settling(const shading_weather_spell& spell) -> effect_ground_spell {
     };
 }
 
-auto frame_of(effect_ground_weather_scene scene, std::span<const shading_weather_spell> spells, const Seen_scene& seen) -> effect_ground_weather_frame {
+auto frame_of(const effect_ground_weather_scene& scene, const Storm& storm, const Seen_scene& seen) -> effect_ground_weather_frame {
     constexpr auto rings_repeat = 4096.0;
     constexpr auto ruffling = 5.0e-4F;
-    const auto spell = prevailing(spells);
+    const auto spell = storm.prevailing();
     const auto approach = shading_weather_slant(spell.wind, spell.fall, reference_height);
-    scene.storm.count = static_cast<std::uint32_t>(spells.size());
-    scene.view = seen.view;
-    scene.whole = seen.seen;
     return {
-        .scene = scene,
-        .fall = spell.fall,
-        .slant = approach.slant,
-        .spread = approach.spread,
+        .surroundings = scene.surroundings,
+        .ground = scene.ground,
+        .view = seen.view,
+        .seen = seen.seen,
+        .shelter = scene.shelter,
+        .light = scene.light,
+        .level = scene.level,
+        .steps = scene.steps,
+        .encoding = scene.encoding,
+        .spells = static_cast<std::uint32_t>(storm.spells.size()),
+        .rings = shading_weather_rings::of(spell.fall),
+        .spread = approach.spread * std::hypot(approach.slant.x, approach.slant.y),
         .waves = ruffling * std::hypot(spell.wind.velocity.x, spell.wind.velocity.z),
         .moment = wrapped(scene.time, rings_repeat)
     };
@@ -96,8 +96,10 @@ auto drawable(const effect_ground_weather_scene& scene) -> std::expected<void, s
 auto planned(const effect_ground_weather_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return drawable(scene).transform([&] {
         Plan plan{request, effect_ground_weather_role_picture};
-        const auto spells = lived(scene.storm, scene.time);
-        const auto settled = spells | std::views::transform(settling) | std::ranges::to<std::vector>();
+        const auto storm = Storm::at(scene.storm, scene.time);
+        std::array<effect_ground_spell, shading_weather_most_spells> history{};
+        const auto settled = std::span{history}.first(storm.spells.size());
+        std::ranges::transform(storm.lived(), settled.begin(), settling);
         const bool wet = std::ranges::any_of(settled, [](const effect_ground_spell& spell) static { return spell.rain + spell.snow > 0.0F; });
         const bool drawn = plan.wants(effect_ground_weather_role_picture);
         const auto seen = seen_scene(plan,
@@ -123,10 +125,10 @@ auto planned(const effect_ground_weather_scene& scene, const scheduling_request&
                         plan.supplied(effect_ground_weather_role_cover),
                         seen.light,
                         seen.beyond},
-                .records = {Record{frame_of(scene, spells, seen)}, scheduling::listed(settled, effect_ground_spell{})},
+                .records = {Record{frame_of(scene, storm, seen)}, scheduling::listed(settled, effect_ground_spell{})},
                 .handles =
                     {{.record = 0U,
-                        .offset = offsetof(effect_ground_weather_scene, surroundings) + offsetof(shading_light_environment, radiance),
+                        .offset = offsetof(effect_ground_weather_frame, surroundings) + offsetof(shading_light_environment, radiance),
                         .texture = given_whole(plan, effect_ground_weather_role_surroundings)}},
                 .reach = {Reach{}, around(normals == Resource::none ? 1U : 0U), Reach{}, Reach{}, Reach{}, Reach{}, Reach{}, everywhere, everywhere}});
         return plan;
@@ -135,9 +137,6 @@ auto planned(const effect_ground_weather_scene& scene, const scheduling_request&
 
 }
 
-extern "C" auto effect_ground_weather_plan(const effect_ground_weather_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
-    -> std::size_t {
-    return scheduling::stated([&] { return planned(*scene, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(effect_ground_weather, effect_ground_weather_scene, scene)
 
 }

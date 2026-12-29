@@ -233,6 +233,6 @@ struct Lightning {
     const Lightning bolt{record, at.payload};
     const auto through = [&](const float across) { return Ray{float3(at.position - at.bounds.xy + float2(across, 0.0F), 1.0F), float3(0.0F, 0.0F, -1.0F)}; };
     const metal::float2x3 seen = bolt.seen(through(0.0F), through(at.pixel));
-    return at.shown(bolt.over(at.linear(at.center()), at.linear(at.colors[0]).rgb * seen[0] + at.linear(at.colors[1]).rgb * seen[1]));
+    return at.shown(bolt.over(at.linear(at.color), at.linear(at.colors[0]).rgb * seen[0] + at.linear(at.colors[1]).rgb * seen[1]));
 }
 #endif

@@ -36,7 +36,7 @@ targets.wheel.sources      = { "." = "rasm/solvers" }
 
 [tool.hatch.build.hooks.custom]
 configuration = "xcode"
-exports       = ["simulation_"]
+exports       = ["simulation_", "scheduling_placement_heap"]
 headers       = ["graphics/simulation", "graphics/effects", "graphics/shading"]
 platforms     = ["darwin-arm64"]
 projects      = ["rasm-simulation"]

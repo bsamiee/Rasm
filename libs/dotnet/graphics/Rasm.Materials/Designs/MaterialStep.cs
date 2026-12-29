@@ -108,11 +108,11 @@ public sealed unsafe class MaterialStep {
                                    from place in Listing.Place(inner, member)
                                    from start in Start((nint)_node->record, rows)
                                    select toSeq(Range(0, Count(rows)))
-                                       .Choose(entry => Row(start, rows with { Entry = Some(entry) }).Bind(at => Read(at, place)).Bind(static lanes => lanes.Head)).Strict()).IfNone([]));
+                                       .Choose(entry => Row(start, rows.At(entry)).Bind(at => Read(at, place)).Bind(static lanes => lanes.Head)).Strict()).IfNone([]));
 
     // --- [PLACES]
 
-    private Seq<MaterialPlace> Held => Listing.Places(Stage, None, static (record, _) => record.Parameters, Count);
+    private Seq<MaterialPlace> Held => Listing.Places(Stage, None, static _ => true, Count);
 
     public Seq<string> Draws => Paths(static member => member is MaterialParameter.Number { Seed: true });
 
@@ -127,12 +127,12 @@ public sealed unsafe class MaterialStep {
         => (Path: "", Record: Stage).Cons(Held.Filter(static place => !place.IsList).Choose(place => Listing.Inside(place.Parameter).Map(record => (place.Path, Record: record)))).Strict();
 
     internal Seq<MaterialPlace> Places(MaterialRecord record, Option<MaterialPlace> within = default)
-        => Listing.Places(record, within, (inner, held) => Members(inner, MaterialLibrary.Text(held.Map(static place => place.Path))),
+        => Listing.Places(record, within, Shown,
             place => Listing.Inside(place.Parameter).IsNone ? place.Parameter.Count.IfNone(0) : MaterialRows.Drawn(this, place).IsSome ? 0 : Count(place));
 
-    internal Seq<MaterialParameter> Members(MaterialRecord record, string within)
-        => record.Parameters.Filter(parameter => parameter is { Supplied: false, Counts.IsNone: true } and not MaterialParameter.Word { Name: "name" }
-            && parameter.When.ForAll(when => Case(MaterialPath.Joined(within, when.Path)) == Some(when.Case)));
+    internal bool Shown(MaterialPlace place)
+        => place.Parameter is { Supplied: false, Counts.IsNone: true } and not MaterialParameter.Word { Name: "name" }
+            && place.Parameter.When.ForAll(when => Case(MaterialPath.Joined(MaterialLibrary.Text(place.Within.Map(static outer => outer.Path)), when.Path)) == Some(when.Case));
 
     private Option<string> Case(string path)
         => from place in Placed(path)
@@ -229,14 +229,18 @@ public sealed unsafe class MaterialStep {
         => _design.Retained(() => (_controls.Filter(static held => held.InUse).Choose(held => from path in Path(held.Control)
                                                                                               from source in Counted(_design.Fields, held.Control.field)
                                                                                               select (Path: path, Field: source.Key))
-            + Held.Filter(static place => place is { IsList: false, Parameter: MaterialParameter.Guide or MaterialParameter.Field }).Map(static place => place.Path)
-                .Choose(path => (Response(path).Filter(static held => held.Curve.InUse).Bind(static held => FieldDriver.Read(held.Curve.Driver)).Map(static driver => driver.Field)
-                    || Lanes(path).Bind(static lanes => lanes.Head).Bind(number => Counted(_design.Fields, (uint)number)).Map(static source => source.Key))
-                    .Map(source => (Path: path, Field: source)))).Strict());
+            + Sources(Fields, static parameter => parameter is MaterialParameter.Guide or MaterialParameter.Field)).Strict());
 
     internal Seq<(string Path, string Field)> Surfaces
-        => Held.Filter(static place => place is { IsList: false, Parameter: MaterialParameter.Surface }).Map(static place => place.Path)
-            .Choose(path => Lanes(path).Bind(static lanes => lanes.Head).Bind(number => Counted(Earlier, (uint)number)).Map(stage => (Path: path, Field: stage.Key))).Strict();
+        => _design.Retained(() => Sources(Earlier, static parameter => parameter is MaterialParameter.Surface));
+
+    private Seq<(string Path, string Field)> Sources(Seq<MaterialStep> steps, Func<MaterialParameter, bool> takes)
+        => Held.Filter(place => !place.IsList && takes(place.Parameter)).Choose(place =>
+            from number in place.Parameter is MaterialParameter.Guide
+                ? Address((nint)_node->record, place).Map(static at => ((material_guide*)at)->field)
+                : Read((nint)_node->record, place).Bind(static lanes => lanes.Head).Map(static lane => (uint)lane)
+            from source in Counted(steps, number)
+            select (place.Path, Field: source.Key)).Strict();
 
     internal Seq<string> Keeping(Func<string, bool> fields)
         => _design.Retained(() => _controls.Filter(held => Counted(_design.Fields, held.Control.field).Exists(step => fields(step.Key))).Choose(held => Path(held.Control)).Distinct().Strict());

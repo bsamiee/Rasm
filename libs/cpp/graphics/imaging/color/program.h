@@ -181,29 +181,19 @@ typedef struct imaging_color_work {
     imaging_color_part part;
 } imaging_color_work;
 
+typedef struct imaging_color_operation {
+    const char* _Nonnull name MEANING("Name of the stitchable function");
+    shading_color_alpha alpha MEANING("Form the step takes and leaves. Opaque takes either form. Presentation reads both forms from its record");
+    bool runs MEANING("Whether a function that runs any program knows the step. The others run stitched alone");
+} imaging_color_operation;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-MEANING("Name of the stitched function of a step") static inline const char* _Nonnull imaging_color_step_name(const imaging_color_step_code code) {
-#define IMAGING_COLOR_STEP_NAME(step, ...) code == imaging_color_step_code_##step ? IMAGING_STEP_NAME(step):
-    return IMAGING_COLOR_STEPS(IMAGING_COLOR_STEP_NAME) IMAGING_PICTURE_STEPS(IMAGING_COLOR_STEP_NAME) IMAGING_STITCHED_STEPS(IMAGING_COLOR_STEP_NAME) "";
-#undef IMAGING_COLOR_STEP_NAME
-}
-
-MEANING("Form of the color that function takes and leaves. Unpremultiplied and premultiplied set it, so a color that has it stays as it is. Opaque takes either and keeps its red, green and blue, and "
-        "present_step finds both forms in its record") static inline shading_color_alpha
-imaging_color_step_alpha(const imaging_color_step_code code) {
-#define IMAGING_COLOR_STEP_ALPHA(step, alpha, ...) code == imaging_color_step_code_##step ? shading_color_alpha_##alpha:
-    return IMAGING_COLOR_STEPS(IMAGING_COLOR_STEP_ALPHA) IMAGING_PICTURE_STEPS(IMAGING_COLOR_STEP_ALPHA) IMAGING_STITCHED_STEPS(IMAGING_COLOR_STEP_ALPHA) shading_color_alpha_straight;
-#undef IMAGING_COLOR_STEP_ALPHA
-}
-
-MEANING("Whether a function that runs any program knows a step. The others run stitched alone") static inline bool imaging_color_step_runs(const imaging_color_step_code code) {
-    return code <= imaging_color_step_code_vignette;
-}
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+[[gnu::nothrow]] imaging_color_operation imaging_color_operation_of(imaging_color_step_code code);
 
 [[gnu::nothrow]] MEANING("Pass that works a list of color steps on a picture, stitched into one function, and writes the last into its target") size_t imaging_color_plan(
     const imaging_color_work* _Nonnull work, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
@@ -228,19 +218,17 @@ inline auto color_worked(const float4 given, const Step_site site, const device 
     constexpr bool premultiplied = Alpha == shading_color_alpha_premultiplied;
     const float4 color = Given != Alpha ? associated(given) : given;
     const imaging_color_step held = answers.stated(*reinterpret_cast<const device imaging_color_step*>(step), place);
-    const auto mapped = [&](const float4 light, const auto logarithmic, const auto coded) __attribute__((always_inline)) {
-        const auto map = [&](const float3 rgb) { return held.space == imaging_working_space_logarithm ? logarithmic(rgb) : coded(rgb); };
-        const bool maps = held.space == imaging_working_space_logarithm || held.space == imaging_working_space_display;
+    const bool logarithmic = held.space == imaging_working_space_logarithm;
+    const bool maps = logarithmic || held.space == imaging_working_space_display;
+    const auto mapped = [&](const float4 light, const bool inverse) __attribute__((always_inline)) {
+        const auto map = [&](const float3 rgb) {
+            const auto display = [&] { return metal::select(inverse ? srgb_decoded(rgb) : srgb_encoded(rgb), inverse ? rgb / 12.92F : 12.92F * rgb, rgb < 0.0F); };
+            return logarithmic ? log_curve_applied(&shading_log_curve_working_logarithm, rgb, inverse) : display();
+        };
         return !maps ? light : premultiplied ? map_unpremultiplied(light, map) : float4(map(light.rgb), light.a);
     };
     const auto worked = [&]() {
-        const shading_log_curve curve = shading_log_curve_working_logarithm;
-        const float4 entered =
-            mapped(color, [&](const float3 light) { return curve(light, false); }, [](const float3 light) { return metal::select(srgb_encoded(light), 12.92F * light, light < 0.0F); });
-        const float4 found = mapped(
-            Step_call::run<Applied>(entered, site, step, answers, place),
-            [&](const float3 logarithm) { return curve(logarithm, true); },
-            [](const float3 code) { return metal::select(srgb_decoded(code), code / 12.92F, code < 0.0F); });
+        const float4 found = mapped(Step_call::run<Applied>(mapped(color, false), site, step, answers, place), true);
         const auto mixed = [&] { return premultiplied ? metal::mix(found, color, held.kept) : unpremultiply(metal::mix(associated(found), associated(color), held.kept)); };
         return held.kept > 0.0F ? mixed() : found;
     };
@@ -259,18 +247,6 @@ template <typename Answers = Step_numbers>
         const device uchar* step;
     };
 
-    const auto encoding_of = [&](const imaging_working_space space) -> shading_color_encoding {
-        switch (space) {
-        case imaging_working_space_stored:
-            return {};
-        case imaging_working_space_light:
-        case imaging_working_space_logarithm:
-        case imaging_working_space_display:
-            return stored;
-        case imaging_working_space_scene:
-            return {stored.primaries, shading_color_transfer_linear};
-        }
-    };
     const auto stepped_by = [&](const imaging_color_step_code code, const float4 light, const device uchar* const step, const uint place) -> float4 {
 #define IMAGING_COLOR_STEP_RUN(known, alpha, applied) \
     code == imaging_color_step_code_##known ? color_worked<applied, shading_color_alpha_##alpha, shading_color_alpha_straight>(light, site, step, answers, place):
@@ -279,7 +255,8 @@ template <typename Answers = Step_numbers>
     };
     const auto next = [&](const uint, const Worked held) __attribute__((always_inline)) {
         const device imaging_color_step& stated = *reinterpret_cast<const device imaging_color_step*>(held.step);
-        const shading_color_encoding read = encoding_of(stated.space);
+        const auto transfer = stated.space == imaging_working_space_scene ? shading_color_transfer_linear : stored.transfer;
+        const shading_color_encoding read = stated.space == imaging_working_space_stored ? shading_color_encoding{} : shading_color_encoding{stored.primaries, transfer};
         const float3 rgb = held.encoding == read ? held.color.rgb : display_decoded(display_encoded(held.color.rgb, held.encoding), read);
         return Worked{stepped_by(stated.code, float4(rgb, held.color.a), held.step, uint(held.step - steps)), read, next_record(held.step)};
     };

@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <concepts>
 #include <cstdint>
 #include <expected>
+#include <initializer_list>
+#include <ranges>
 #include <span>
-#include <string>
 #include <vector>
 
 #include "data/parameters/parameter.h"
@@ -56,10 +58,9 @@ struct Fourier_grid {
 
 // --- [CELLS]
 
-constexpr auto halves(std::uint32_t count) -> bool {
-    constexpr auto odd_parts = 3U * 5U;
-    const auto odd = count > 0U ? count >> static_cast<std::uint32_t>(std::countr_zero(count)) : odd_parts;
-    return count == 1U || (count % 2U == 0U && odd < odd_parts && odd_parts % odd == 0U);
+constexpr auto divisible_side(std::uint32_t count) -> std::uint64_t {
+    const auto multiple = [count](std::uint64_t base) { return base * std::bit_ceil((count + base - 1U) / base); };
+    return std::min({multiple(1U), multiple(6U), multiple(10U)});
 }
 
 constexpr auto dimensions(const simulation_domain& domain) -> std::array<float, 3> { return {domain.size.x, domain.size.y, domain.size.z}; }
@@ -87,11 +88,21 @@ constexpr auto grid_of(scheduling_format format, const std::array<std::uint32_t,
 }
 
 auto run(scheduling::Plan& plan,
-    const std::string& function,
+    scheduling::Control_name function,
     const std::array<std::uint32_t, 3>& cells,
-    const std::vector<scheduling::Resource>& targets,
+    std::initializer_list<scheduling::Resource> targets,
     const scheduling::Reads& reads = {},
     double weight = 1.0,
     scheduling_access access = scheduling_access_written) -> void;
+
+template <std::unsigned_integral Count, typename State>
+auto evolve(Count count, State start, State finish, const auto& scratch, const auto& advance) -> void {
+    const std::array drafts{count > 1U ? scratch() : State{}, count > 2U ? scratch() : State{}};
+    std::ranges::for_each(std::views::indices(count), [&](Count index) {
+        const auto before = index == 0U ? start : drafts[(index - 1U) % drafts.size()];
+        const auto after = index + 1U == count ? finish : drafts[index % drafts.size()];
+        advance(before, after, index);
+    });
+}
 
 }

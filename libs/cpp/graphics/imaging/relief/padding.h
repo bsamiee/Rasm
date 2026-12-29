@@ -105,12 +105,13 @@ struct Covered_texels {
 
     template <typename Covers>
     static auto around(const float2 point, const uint2 extent, const Covers covers) -> Covered_texels {
-        const bool near = metal::all(point > -1.0F && point < float2(extent));
-        const int2 base = int2(metal::floor(near ? point : float2(-2.0F)));
-        const float2 share = metal::fract(point);
+        const float2 place = metal::all(point > -1.0F && point < float2(extent)) ? point : float2(-2.0F);
+        const int2 base = int2(metal::floor(place));
+        const float2 share = metal::fract(place);
         const float2 along(1.0F - share.x, share.x);
-        const auto covered = lanes_of<4, bool>([&](const int index) { return covers(uint2(base + int2(index & 1, index >> 1))); });
-        return {base, float4(along * (1.0F - share.y), along * share.y), covered};
+        const float4 shares(along * (1.0F - share.y), along * share.y);
+        const auto covered = lanes_of<4, bool>([&](const int index) { return shares[index] > 0.0F && covers(uint2(base + int2(index & 1, index >> 1))); });
+        return {base, shares, covered};
     }
 
     auto corner(const int index) const -> int2 { return base + int2(index & 1, index >> 1); }

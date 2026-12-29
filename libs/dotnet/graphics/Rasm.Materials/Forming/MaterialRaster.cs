@@ -107,7 +107,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
         public void Report(double value) => whole.Report(before + share * value);
     }
 
-    private sealed record Unfinished(Seq<MaterialProperty> Asked, uint Reduction, MaterialPlanes Planes);
+    private sealed record Unfinished(uint Reduction, MaterialPlanes Planes);
 
     private const double MeasureShare = 0.5d;
 
@@ -138,7 +138,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
             return from planned in MaterialSession.Of(program, domain, (form, instance, over, around, error) => {
                 material_bake* made = null;
                 return (table->bake_create(form, instance, over, around, memory, pace.Parameters, &made, error), (nint)made);
-            }, address => {
+            }, (address, next, owner, around, error) => table->bake_edit((material_bake*)address, next, owner, around, error), address => {
                 table->bake_destroy((material_bake*)address);
                 ignore(Abandoned(unfinished));
             })
@@ -173,11 +173,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
         => _session.InTurn(Edited(design, surroundings, instance));
 
     private IO<Unit> Edited(MaterialDesign design, Option<MaterialSurroundings> surroundings, Option<MaterialInstance> instance)
-        => _session.Edited(design, instance, (address, program, owner, error) => {
-            using PinnedMemory pins = new();
-            material_environment* around = pins.Of(surroundings.Map(stated => stated.Parameters(Library, pins)).ToNullable());
-            return Library.Table->bake_edit((material_bake*)address, program, owner, around, error);
-        }, surroundings).Map(changed => changed ? Abandoned(_unfinished) : unit);
+        => _session.Edited(design, surroundings, instance, () => Abandoned(_unfinished));
 
     public IO<Option<MaterialPlanes>> Follow(MaterialDesign design, Seq<MaterialProperty> properties = default, Option<MaterialInstance> instance = default)
         => _session.Newest(Edited(design, None, instance).Bind(_ => Pictured(Asked(properties), 1u, None)));
@@ -226,8 +222,8 @@ public sealed unsafe class MaterialRaster : IDisposable {
     public IO<double> Advance(uint parts, MaterialWindow window) => _session.InTurn(Writing(window, uint.Max(1u, parts), None));
 
     internal IO<Unit> Recorded(nint commands, MaterialWindow window, Func<SurfaceTexture, Unit> read)
-        => _session.InTurn(IO.lift(() => _session.Called((address, error) => Sent(window, commands, 0u, cancelled: null, share: null, address, error), window)
-            .Map(_ => _session.Program.Pictures.Textures.Iter(texture => ignore(read(texture))))));
+        => _session.InTurn(IO.lift(() => _session.Called((address, error) => Sent(window, commands, 0u, cancelled: null, share: null, address, error), window,
+            () => (_session.Textures + window.Textures).Distinct().Iter(texture => ignore(read(texture))))));
 
     private scheduling_status Sent(MaterialWindow window, nint commands, uint parts, uint* cancelled, double* share, nint address, void** error) {
         using PinnedMemory pins = new();
@@ -240,10 +236,10 @@ public sealed unsafe class MaterialRaster : IDisposable {
     // --- [RESULTS]
 
     public IO<MaterialPlanes> Planes(Seq<MaterialProperty> properties = default, uint reduction = 1u, Option<IProgress<double>> progress = default)
-        => _session.InTurn(Pictured(Asked(properties), reduction, progress));
+        => _session.InTurn(Pictured(Asked(properties), uint.Max(1u, reduction), progress));
 
     private IO<MaterialPlanes> Pictured(Seq<MaterialProperty> asked, uint reduction, Option<IProgress<double>> progress)
-        => from planes in atomicIO(() => _unfinished.Value.Filter(held => held.Reduction == reduction && held.Asked == asked)).Bind(held => held.Match(
+        => from planes in atomicIO(() => _unfinished.Value.Filter(held => held.Reduction == reduction && held.Planes.Measure.Properties == asked)).Bind(held => held.Match(
                Some: static left => IO.pure(left.Planes),
                None: () => Begun(asked, reduction, Part(progress, 0d, MeasureShare))))
            from written in planes.Textures.IsEmpty ? unitIO : Written(new MaterialWindow {
@@ -260,7 +256,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
             from textures in measure.Varying.MapM(property =>
                 use(IO.lift(() => Library.Allocated(extent, property.Channel.Lanes, TextureScalar.Float32, mapped: false))).Map(texture => (property, texture)))
             let planes = new MaterialPlanes(extent, Placement, measure, textures)
-            from begun in atomicIO(() => _unfinished.Swap(_ => Some(new Unfinished(asked, reduction, planes))))
+            from begun in atomicIO(() => _unfinished.Swap(_ => Some(new Unfinished(reduction, planes))))
             select planes).BracketFail();
 
     public IO<MaterialMaps> Maps(Seq<MaterialProperty> properties = default, Option<Rectangle> window = default, Option<IProgress<double>> progress = default)

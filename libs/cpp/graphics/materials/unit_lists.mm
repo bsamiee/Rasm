@@ -130,14 +130,6 @@ struct Unit_count {
     packed_float2 narrowest;
 };
 
-struct Side {
-    float x;
-    float y;
-    float across;
-    float up;
-    float bulge;
-};
-
 struct Extent {
     float length;
     float height;
@@ -172,6 +164,28 @@ struct Share {
 struct Shape {
     cavc::Polyline<double> outline;
     std::vector<cavc::Polyline<double>> holes{};
+
+    auto united(const Shape& other) const -> std::optional<Shape> {
+        auto joined = cavc::combinePolylines(outline, other.outline, cavc::PlineCombineMode::Union);
+        const auto exposed = [&](const Shape& from, const Shape& over) {
+            bool nested = false;
+            std::ranges::for_each(from.holes, [&](const cavc::Polyline<double>& hole) {
+                auto cut = cavc::combinePolylines(hole, over.outline, cavc::PlineCombineMode::Exclude);
+                nested = nested || !cut.subtracted.empty();
+                joined.subtracted.append_range(cut.remaining | std::views::as_rvalue);
+            });
+            return !nested;
+        };
+        const auto combined = [&] {
+            std::ranges::for_each(holes, [&](const cavc::Polyline<double>& hole) {
+                std::ranges::for_each(other.holes, [&](const cavc::Polyline<double>& next) {
+                    joined.subtracted.append_range(cavc::combinePolylines(hole, next, cavc::PlineCombineMode::Intersect).remaining | std::views::as_rvalue);
+                });
+            });
+            return Shape{.outline = std::move(joined.remaining.front()), .holes = std::move(joined.subtracted)};
+        };
+        return joined.remaining.size() == 1U && exposed(*this, other) && exposed(other, *this) ? std::optional{combined()} : std::nullopt;
+    }
 };
 
 struct Zone_line {
@@ -229,13 +243,13 @@ struct Bound_layout {
     std::vector<id<MTLAllocation>> pictures;
     material_unit_site site;
 
-    auto pass(std::string_view kernel, MTLSize grid) const -> Pass {
-        return {
-            .kernel = {.name = kernels + std::string{kernel}},
-            .grid = grid,
-            .arguments = {{.slot = 0U, .value = record}, {.slot = 1U, .value = bytes(site)}},
-            .reached = pictures,
-        };
+    auto pass(std::string_view kernel, MTLSize grid, std::vector<id<MTLAllocation>> written, auto... values) const -> Pass {
+        std::vector<scheduling::Argument> arguments{};
+        arguments.reserve(2U + sizeof...(values));
+        arguments.push_back({.slot = 0U, .value = record});
+        arguments.push_back({.slot = 1U, .value = bytes(site)});
+        (arguments.push_back({.slot = arguments.size(), .value = std::move(values)}), ...);
+        return {.kernel = {.name = kernels + std::string{kernel}}, .grid = grid, .arguments = std::move(arguments), .reached = pictures, .written = std::move(written)};
     }
 
     auto run(std::span<const Pass> passes) const -> std::expected<void, Failure> {
@@ -249,50 +263,49 @@ constexpr auto none = std::numeric_limits<float>::infinity();
 
 // --- [OUTLINES]
 
-constexpr auto flat = 0.002F;
-
-auto segment(float chord, float bulge) -> float {
-    const auto curved = [&] {
-        const auto radius = 0.25F * chord * (1.0F + bulge * bulge) / std::abs(bulge);
-        const auto turn = 4.0F * std::atan(bulge);
-        return 0.5F * radius * radius * (turn - std::sin(turn));
-    };
-    return std::abs(bulge) > flat ? curved() : chord * chord * bulge / 3.0F;
-}
-
 auto same_ring(const material_set_corner& first, const material_set_corner& second) -> bool { return first.ring == second.ring; }
 
-auto sides_of(std::span<const material_set_corner> outline) -> std::vector<Side> {
-    const auto joined = [&](auto&& ring) {
-        return std::views::zip_transform(
-            [&](const material_set_corner& from, const material_set_corner& to) {
-                const auto& origin = outline.front().place;
-                return Side{.x = from.place.x - origin.x, .y = from.place.y - origin.y, .across = to.place.x - from.place.x, .up = to.place.y - from.place.y, .bulge = from.bulge};
-            },
-            ring,
-            std::views::concat(ring | std::views::drop(1), ring | std::views::take(1)));
-    };
-    std::vector<Side> sides{};
-    std::ranges::for_each(outline | std::views::chunk_by(same_ring), [&](auto&& ring) { sides.append_range(joined(ring)); });
-    return sides;
+auto sides_of(std::span<const material_set_corner> ring [[clang::lifetimebound]]) {
+    return std::views::zip(std::views::indices(ring.size()), ring, std::views::concat(ring.subspan(1U), ring.first(1U)));
 }
 
 auto measured(const material_set_unit& unit, std::span<const material_set_corner> corners) -> Extent {
-    const auto sides = sides_of(corners.subspan(unit.first_corner, unit.corner_count));
-    const auto reach = [&](float x, float y) {
-        return std::ranges::fold_left(sides, -none, [=](float held, const Side& side) {
-            const auto start = side.x * x + side.y * y;
-            const auto chord = std::hypot(side.across, side.up);
-            const auto facing = side.up * x - side.across * y;
-            const auto square = side.bulge * side.bulge;
-            const auto round = [&] { return start + 0.5F * (side.across * x + side.up * y + side.bulge * facing) + 0.25F * (1.0F + square) / side.bulge * (chord - facing); };
-            return std::max(held, side.bulge > flat && facing * (1.0F + square) >= chord * (1.0F - square) ? round() : start);
-        });
+    const auto outline = corners.subspan(unit.first_corner, unit.corner_count);
+
+    struct Bounds {
+        float left{-none};
+        float right{-none};
+        float bottom{-none};
+        float top{-none};
+        float area{};
     };
-    const auto spanned = [&](float x, float y) { return reach(x, y) + reach(-x, -y); };
-    const auto swept = [](float held, const Side& side) static { return held + 0.5F * (side.x * side.up - side.y * side.across) + segment(std::hypot(side.across, side.up), side.bulge); };
-    return sides.empty() ? Extent{.length = unit.size.x, .height = unit.size.y, .area = unit.size.x * unit.size.y}
-                         : Extent{.length = spanned(unit.along.x, unit.along.y), .height = spanned(-unit.along.y, unit.along.x), .area = std::ranges::fold_left(sides, 0.0F, swept)};
+
+    const auto swept = [&](Bounds held, const auto& edge) {
+        const auto& [_, from, to] = edge;
+        const auto x = from.place.x - outline.front().place.x;
+        const auto y = from.place.y - outline.front().place.y;
+        const auto across = to.place.x - from.place.x;
+        const auto up = to.place.y - from.place.y;
+        const auto chord = std::hypot(across, up);
+        const auto square = from.bulge * from.bulge;
+        const auto reach = [&](float previous, float along, float vertical) {
+            const auto start = x * along + y * vertical;
+            const auto facing = up * along - across * vertical;
+            const auto round = [&] { return start + 0.5F * (across * along + up * vertical + from.bulge * facing) + 0.25F * (1.0F + square) / from.bulge * (chord - facing); };
+            return std::max(previous, from.bulge > material_flat_bulge && facing * (1.0F + square) >= chord * (1.0F - square) ? round() : start);
+        };
+        const auto axis = unit.along;
+        return Bounds{
+            reach(held.left, -axis.x, -axis.y),
+            reach(held.right, axis.x, axis.y),
+            reach(held.bottom, axis.y, -axis.x),
+            reach(held.top, -axis.y, axis.x),
+            held.area + 0.5F * (x * up - y * across) + material_segment_area(chord * chord, from.bulge)
+        };
+    };
+    const auto bounds = std::ranges::fold_left(outline | std::views::chunk_by(same_ring) | std::views::transform(sides_of) | std::views::join, Bounds{}, swept);
+    return outline.empty() ? Extent{.length = unit.size.x, .height = unit.size.y, .area = unit.size.x * unit.size.y}
+                           : Extent{.length = bounds.right + bounds.left, .height = bounds.top + bounds.bottom, .area = bounds.area};
 }
 
 // --- [SAWING]
@@ -482,20 +495,13 @@ auto shown(const Graph& graph, std::size_t node_number) -> std::vector<Shown_sta
     return std::ranges::fold_left(std::views::iota(1UZ, count + 1U) | std::views::reverse, std::move(start), step).surfaces;
 }
 
-auto stated_fields(const Graph& graph) -> std::vector<field_node> { return field_nodes(data::outcomes::borrowed(graph.graph.fields, graph.graph.field_count)); }
-
-auto followed_stages(const Graph& graph) -> std::expected<std::vector<Followed_stage>, Failure> {
-    return plan_fields(stated_fields(graph), data::outcomes::borrowed(graph.graph.nodes, graph.graph.count))
-        .transform([](Field_plan plan) static { return std::move(plan.stages); })
-        .transform_error([&](const field_lowered& answer) { return field_failure(graph.fields, answer); });
-}
-
 // --- [CUTS]
 
 auto lines_of(std::span<const material_set_corner> corners) -> std::vector<cavc::Polyline<double>> {
     const auto line = [](std::span<const material_set_corner> ring) static {
         cavc::Polyline<double> made{};
         made.isClosed() = true;
+        made.vertexes().reserve(ring.size());
         std::ranges::for_each(ring, [&](const material_set_corner& corner) { made.addVertex(double{corner.place.x}, double{corner.place.y}, double{corner.bulge}); });
         return made;
     };
@@ -518,20 +524,55 @@ auto edges_of(const Record_bytes& record, std::span<const Address> objects, std:
     return own != objects.end() ? rows(rows_of(record, *own, offsetof(material_unit_object, edges))) : std::vector<material_set_corner>{};
 }
 
-auto within(const cavc::Polyline<double>& line, const cavc::Polyline<double>& inner) -> bool { return cavc::getWindingNumber(line, inner[0U].pos()) != 0; }
+auto joined(std::vector<Shape> pieces, Shape piece) -> std::vector<Shape> {
+    auto first = pieces.size();
+    std::ranges::for_each(std::views::indices(pieces.size()), [&](std::size_t index) {
+        std::ranges::for_each(pieces[index].united(piece), [&](Shape& combined) {
+            first = std::min(first, index);
+            piece = std::move(combined);
+            pieces[index] = {};
+        });
+    });
+    std::erase_if(pieces, [](const Shape& shape) static { return shape.outline.size() == 0U; });
+    pieces.insert(pieces.begin() + static_cast<std::ptrdiff_t>(first), std::move(piece));
+    return pieces;
+}
+
+auto orient(cavc::Polyline<double>& line, bool positive) -> void {
+    const auto reversed = data::outcomes::borrowed((cavc::getArea(line) > 0.0) != positive ? &line : nullptr);
+    std::ranges::for_each(reversed, cavc::invertDirection<double>);
+}
 
 auto parted(const Shape& shape, const cavc::Polyline<double>& line) -> std::vector<Shape> {
     const auto box = cavc::getExtents(shape.outline);
     const cavc::Vector2<double> middle{0.5 * (box.xMin + box.xMax), 0.5 * (box.yMin + box.yMax)};
     const bool opening = cavc::getArea(line) < 0.0;
     const auto crossed = [&] {
-        const auto found = cavc::combinePolylines(shape.outline, line, opening ? cavc::PlineCombineMode::Exclude : cavc::PlineCombineMode::Intersect);
-        return found.remaining | std::views::transform([&](const cavc::Polyline<double>& outline) {
-            const auto inside = [&](const cavc::Polyline<double>& hole) { return within(outline, hole); };
-            Shape left{.outline = outline, .holes = shape.holes | std::views::filter(inside) | std::ranges::to<std::vector>()};
-            left.holes.append_range(found.subtracted | std::views::filter(inside));
-            return left;
-        }) | std::ranges::to<std::vector>();
+        auto found = cavc::combinePolylines(shape.outline, line, opening ? cavc::PlineCombineMode::Exclude : cavc::PlineCombineMode::Intersect);
+        const auto solid = [](cavc::Polyline<double> outline) static { return Shape{.outline = std::move(outline)}; };
+        auto pieces = found.remaining | std::views::as_rvalue | std::views::transform(solid) | std::ranges::to<std::vector>();
+        const auto enclosed = [&] {
+            auto holes = joined(shape.holes | std::views::transform(solid) | std::ranges::to<std::vector>(), solid(std::move(found.subtracted.front())));
+            pieces.front().holes = holes | std::views::transform(&Shape::outline) | std::views::as_rvalue | std::ranges::to<std::vector>();
+            pieces.append_range(holes | std::views::transform(&Shape::holes) | std::views::join | std::views::as_rvalue | std::views::transform(solid));
+        };
+        const auto removed = [](const std::vector<Shape>& parts, const cavc::Polyline<double>& hole) static {
+            const auto cut = [&](const Shape& part) {
+                auto cutout = cavc::combinePolylines(part.outline, hole, cavc::PlineCombineMode::Exclude);
+                return cutout.remaining | std::views::as_rvalue | std::views::transform([&](cavc::Polyline<double> outline) {
+                    const auto inside = [&](const cavc::Polyline<double>& inner) { return cavc::getWindingNumber(outline, inner[0U].pos()) != 0; };
+                    auto held = part.holes | std::views::filter(inside) | std::ranges::to<std::vector>();
+                    held.append_range(cutout.subtracted);
+                    return Shape{.outline = std::move(outline), .holes = std::move(held)};
+                }) | std::ranges::to<std::vector>();
+            };
+            return parts | std::views::transform(cut) | std::views::join | std::views::as_rvalue | std::ranges::to<std::vector>();
+        };
+        const auto opened = [&] {
+            shape.holes.empty() ? pieces.front().holes.swap(found.subtracted) : enclosed();
+            return std::move(pieces);
+        };
+        return found.subtracted.empty() ? std::ranges::fold_left(shape.holes, std::move(pieces), removed) : opened();
     };
     const bool clear = cavc::ClosestPoint<double>{line, middle}.distance() > 0.5 * std::hypot(box.xMax - box.xMin, box.yMax - box.yMin);
     const bool stays = (cavc::getWindingNumber(line, middle) != 0) != opening;
@@ -539,23 +580,12 @@ auto parted(const Shape& shape, const cavc::Polyline<double>& line) -> std::vect
 }
 
 auto cut_along(const std::vector<Shape>& shapes, const cavc::Polyline<double>& line) -> std::vector<Shape> {
-    return shapes | std::views::transform([&](const Shape& shape) { return parted(shape, line); }) | std::views::join | std::ranges::to<std::vector>();
+    return shapes | std::views::transform([&](const Shape& shape) { return parted(shape, line); }) | std::views::join | std::views::as_rvalue | std::ranges::to<std::vector>();
 }
 
 auto molded_in(std::span<const material_set_corner> corners [[clang::lifetimebound]]) -> std::span<const material_set_corner> {
     const auto trims = std::ranges::find_if(corners, [](const material_set_corner& corner) static { return corner.ring >= material_corner_trimming; });
     return corners.first(static_cast<std::size_t>(trims - corners.begin()));
-}
-
-auto parted(std::span<const material_set_corner> corners, std::span<const cavc::Polyline<double>> lines) -> std::vector<Shape> {
-    const auto outlined = [](const cavc::Polyline<double>& line) static { return cavc::getArea(line) > 0.0; };
-    const auto molded = molded_in(corners);
-    auto own = lines_of(molded);
-    const std::vector uncut{Shape{.outline = own.front(), .holes = {own.begin() + 1, own.end()}}};
-    const auto whole = std::ranges::fold_left(lines_of(corners.subspan(molded.size())), uncut, cut_along);
-    auto outlines = lines | std::views::filter(outlined);
-    const auto walled = outlines | std::views::transform([&](const cavc::Polyline<double>& line) { return cut_along(whole, line); }) | std::views::join | std::ranges::to<std::vector>();
-    return std::ranges::fold_left(lines | std::views::filter(std::not_fn(outlined)), std::ranges::empty(outlines) ? whole : walled, cut_along);
 }
 
 auto is_line(const material_set_unit& unit) -> bool { return unit.address[2] == material_leaf_line; }
@@ -583,9 +613,6 @@ auto zone_lines(const Set_units& whole) -> std::vector<Zone_line> {
         const auto molded = molded_in(corners);
         auto curve = lines_of(molded).front();
         const bool inside = unit.address[0] != 0;
-        const auto orient = [](cavc::Polyline<double>& loop, bool positive) static {
-            std::ranges::for_each(std::views::repeat(0, (cavc::getArea(loop) > 0.0) != positive ? 1 : 0), [&](int) { cavc::invertDirection(loop); });
-        };
         orient(curve, true);
         const auto pieces = std::ranges::fold_left(lines_of(corners.subspan(molded.size())), std::vector{Shape{.outline = std::move(curve)}}, cut_along);
         return pieces | std::views::transform([&](Shape shape) {
@@ -622,24 +649,20 @@ auto zoned(std::vector<Shape> shapes, const material_set_unit& unit, std::uint32
     });
 }
 
-auto corners_of(const Shape& shape, std::span<const material_set_corner> before) -> std::vector<material_set_corner> {
-    const auto molded = lines_of(before);
-    const auto starts = before | std::views::chunk_by(same_ring) | std::views::transform([&](auto&& ring) {
-        return static_cast<std::size_t>(&*std::ranges::begin(ring) - before.data());
-    }) | std::ranges::to<std::vector>();
+auto append_corners(std::vector<material_set_corner>& made, Shape& shape, std::span<const material_set_corner> before, std::span<const cavc::Polyline<double>> molded) -> void {
+    auto rings = before | std::views::chunk_by(same_ring);
     const auto stated = [&](const cavc::Vector2<double>& at) {
         constexpr auto touching = 0x1p-20;
-        const auto kept = std::views::zip(molded, starts) | std::views::transform([&](const auto& entry) {
-            const cavc::ClosestPoint<double> nearest{std::get<0>(entry), at};
-            return nearest.distance() < touching ? std::optional{before[std::get<1>(entry) + nearest.index()]} : std::nullopt;
-        });
-        const auto found = std::ranges::find_if(kept, [](const std::optional<material_set_corner>& side) static { return side.has_value(); });
-        return found != std::ranges::end(kept) ? **found : material_set_corner{.sawn = 1U};
+        const auto side = [&](const cavc::Polyline<double>& line, std::span<const material_set_corner> ring) {
+            const cavc::ClosestPoint<double> nearest{line, at};
+            return std::pair{nearest.distance(), ring[nearest.index()]};
+        };
+        const auto found = std::ranges::min(std::views::zip_transform(side, molded, std::ranges::ref_view{rings}), {}, &std::pair<double, material_set_corner>::first);
+        return found.first < touching ? found.second : material_set_corner{.sawn = 1U};
     };
-    const auto written = [&](std::vector<material_set_corner> made, const auto& entry) {
-        const auto& [ring, shaped] = entry;
-        auto line = shaped;
-        std::ranges::for_each(std::views::repeat(0, (cavc::getArea(line) > 0.0) != (ring == 0) ? 1 : 0), [&](int) { cavc::invertDirection(line); });
+    const auto written = [&](auto&& entry) {
+        auto& [ring, line] = entry;
+        orient(line, ring == 0);
         made.append_range(std::views::indices(line.size()) | std::views::transform([&](std::size_t index) {
             const auto& from = line[index];
             const auto& to = line[(index + 1U) % line.size()];
@@ -652,9 +675,8 @@ auto corners_of(const Shape& shape, std::span<const material_set_corner> before)
                 .joint = side.joint
             };
         }));
-        return made;
     };
-    return std::ranges::fold_left(std::views::enumerate(std::views::concat(std::views::single(shape.outline), shape.holes)), std::vector<material_set_corner>{}, written);
+    std::ranges::for_each(std::views::enumerate(std::views::concat(std::span{&shape.outline, 1UZ}, shape.holes)), written);
 }
 
 // --- [SEARCHES]
@@ -683,7 +705,7 @@ auto extent_of(const Set_units& found, const material_set_unit& unit, std::size_
 auto layout_record(const material_design& design, std::span<const material_node> given, std::uint32_t object, std::size_t node, const std::function<bool(std::string_view)>& published)
     -> std::expected<Layout_record, Failure> {
     const auto& graph = design.graph;
-    const auto fields = stated_fields(graph);
+    const auto fields = field_nodes(graph.fields);
     const auto laid = [&](const Node& held, std::size_t surface, const Followed_stage& followed) -> std::expected<std::optional<Layout_record>, Failure> {
         const auto kernels = [](const Part& part) static { return part.definition->name + "_units"; };
         const auto& stage = *design.catalog->record(held.stage);
@@ -719,16 +741,17 @@ auto layout_record(const material_design& design, std::span<const material_node>
         });
     };
     const auto searched = [&](const Built& built) {
-        return followed_stages(graph)
-            .and_then([&](const std::vector<Followed_stage>& followed) {
+        return plan_fields(fields, graph.nodes)
+            .transform_error([&](const field_lowered& answer) { return field_failure(graph.fields, answer); })
+            .and_then([&](const Field_plan& plan) {
                 const auto first = [&](std::optional<Layout_record> held, Shown_stage stage) -> std::expected<std::optional<Layout_record>, Failure> {
                     const auto earlier = [&] {
                         const auto index = stage.surface - 1U;
-                        return laid(built.nodes[index], stage.surface, followed[index]).and_then([&](std::optional<Layout_record> found) -> std::expected<std::optional<Layout_record>, Failure> {
+                        return laid(built.nodes[index], stage.surface, plan.stages[index]).and_then([&](std::optional<Layout_record> found) -> std::expected<std::optional<Layout_record>, Failure> {
                             const auto fired = [&] {
                                 const auto& kiln = built.nodes[stage.kiln - 1U];
                                 const auto& definition = *design.catalog->record(kiln.stage);
-                                return settled(fields, followed[stage.kiln - 1U].settled, kiln.made).transform([&](Record_bytes made) {
+                                return settled(fields, plan.stages[stage.kiln - 1U].settled, kiln.made).transform([&](Record_bytes made) {
                                     found->firing = Firing{.stage = &definition, .made = std::move(made)};
                                     return std::move(found);
                                 });
@@ -888,7 +911,9 @@ auto cut_out(const Layout_record& record, const Set_units& whole, std::span<cons
         return std::vector{corner(box[0U], box[1U]), corner(box[2U], box[1U]), corner(box[2U], box[3U]), corner(box[0U], box[3U])};
     };
     const bool bounded = std::ranges::all_of(box, [](float limit) static { return std::isfinite(limit); });
-    const auto lines = lines_of(!record.edges.empty() ? record.edges : bounded ? straight() : std::vector<material_set_corner>{});
+    auto lines = record.edges.empty() && bounded ? lines_of(straight()) : lines_of(record.edges);
+    const auto openings = std::ranges::stable_partition(lines, [](const cavc::Polyline<double>& line) static { return cavc::getArea(line) > 0.0; });
+    const auto outlines = std::ranges::subrange{lines.begin(), openings.begin()};
     const auto corners_in = [&](const material_set_unit& unit) { return std::span{whole.corners}.subspan(unit.first_corner, unit.corner_count); };
     const auto zones = zone_lines(whole);
     const auto orders = zones | std::views::transform([](const Zone_line& held) static { return std::pair{held.zone, held.order}; }) | std::ranges::to<std::map>();
@@ -897,8 +922,15 @@ auto cut_out(const Layout_record& record, const Set_units& whole, std::span<cons
         const auto corners = corners_in(unit);
         const bool front = std::abs(face.facing.z) > 0.0F;
         const auto molded = molded_in(corners);
-        auto bounded_by = parted(corners, front ? std::span{lines} : std::span<const cavc::Polyline<double>>{});
-        const auto shapes = front ? zoned(std::move(bounded_by), unit, data::outcomes::find(orders, unit.zone).value_or(0U), zones) : std::move(bounded_by);
+        const auto own = lines_of(molded);
+        auto trimmed = std::ranges::fold_left(lines_of(corners.subspan(molded.size())), std::vector{Shape{.outline = own.front(), .holes = {own.begin() + 1, own.end()}}}, cut_along);
+        const auto bounded_by = [&] {
+            const auto clipped = [&](const cavc::Polyline<double>& line) { return cut_along(trimmed, line); };
+            auto remaining = outlines | std::views::drop(1) | std::views::transform(clipped) | std::views::join | std::views::as_rvalue;
+            auto pieces = outlines.empty() ? std::move(trimmed) : std::ranges::fold_left(remaining, clipped(outlines.front()), joined);
+            return zoned(std::ranges::fold_left(openings, std::move(pieces), cut_along), unit, data::outcomes::find(orders, unit.zone).value_or(0U), zones);
+        };
+        auto shapes = front ? bounded_by() : std::move(trimmed);
         const auto held = [&](const Shape& shape) {
             constexpr auto inward = 0x1p-13;
             const auto extents = cavc::getExtents(shape.outline);
@@ -906,12 +938,12 @@ auto cut_out(const Layout_record& record, const Set_units& whole, std::span<cons
             const auto y = std::clamp(double{unit.middle.y}, extents.yMin, std::max(extents.yMin, extents.yMax - inward));
             return !front || (x >= double{face.low.x} && x < double{face.high.x} && y >= double{face.low.y} && y < double{face.high.y});
         };
-        return std::ranges::fold_left(std::views::enumerate(shapes | std::views::filter(held)), std::move(made), [&](Set_units next, const auto& entry) {
-            const auto& [piece, shape] = entry;
+        return std::ranges::fold_left(std::views::enumerate(shapes | std::views::filter(held)), std::move(made), [&](Set_units next, auto&& entry) {
+            auto& [piece, shape] = entry;
             auto row = unit;
             row.first_corner = static_cast<std::uint32_t>(next.corners.size());
             row.piece = static_cast<std::uint32_t>(piece);
-            next.corners.append_range(corners_of(shape, molded));
+            append_corners(next.corners, shape, molded, own);
             row.corner_count = static_cast<std::uint32_t>(next.corners.size()) - row.first_corner;
             next.units.push_back(row);
             return next;
@@ -928,12 +960,11 @@ auto joint_sides(const Set_units& found) -> std::vector<Joint_side> {
     std::ranges::for_each(std::views::enumerate(found.units), [&](const auto& entry) {
         const auto& [number, unit] = entry;
         const auto outline = std::span{found.corners}.subspan(unit.first_corner, unit.corner_count);
-        std::ranges::for_each(outline | std::views::chunk_by(same_ring), [&](auto&& ring) {
+        std::ranges::for_each(outline | std::views::chunk_by(same_ring), [&](std::span<const material_set_corner> ring) {
             const auto first = sides.size();
-            const auto count = static_cast<std::size_t>(std::ranges::distance(ring));
-            sides.append_range(std::views::indices(count) | std::views::transform([&](std::size_t index) {
-                const auto& from = ring[static_cast<std::ptrdiff_t>(index)];
-                const auto& to = ring[static_cast<std::ptrdiff_t>((index + 1U) % count)];
+            const auto count = ring.size();
+            sides.append_range(sides_of(ring) | std::views::transform([&](const auto& edge) {
+                const auto& [index, from, to] = edge;
                 const simd_double2 start{double{from.place.x}, double{from.place.y}};
                 const simd_double2 chord = simd_double2{double{to.place.x}, double{to.place.y}} - start;
                 const auto length = simd_length(chord);
@@ -1278,35 +1309,29 @@ auto read(id<MTLBuffer> buffer [[clang::lifetimebound]], std::size_t count) -> s
 }
 
 auto bound_layout(const Library& library, const Layout_record& layout, material_unit_site site) -> std::expected<Bound_layout, Failure> {
-    return with_made_lists(*layout.stage, layout.made, {}).and_then([&](const Record_bytes& record) {
-        return uploaded(library.queue->memory(), record).and_then([&](const Uploaded& held) {
-            const auto kiln = [&] {
-                return with_made_lists(*layout.firing->stage, layout.firing->made, {}).and_then([&](const Record_bytes& made) {
-                    return uploaded(library.queue->memory(), made).transform([](const Uploaded& fire) static { return fire.buffer; });
-                });
+    const auto upload = [&](const auto& stage) {
+        return with_made_lists(*stage.stage, stage.made, {}).and_then([&](const Record_bytes& record) { return uploaded(library.queue->memory(), record); });
+    };
+    return upload(layout).and_then([&](const Uploaded& held) {
+        const auto fire =
+            site.fired != 0U && layout.firing ? upload(*layout.firing).transform([](const Uploaded& kiln) static { return kiln.buffer; }) : std::expected<id<MTLBuffer>, Failure>{held.buffer};
+        return fire.transform([&](id<MTLBuffer> firing) {
+            const auto picture = [&](const Picture_slot& slot) { return scheduling::filled(texture_of(got<field_picture_slot>(layout.made.at(slot.at)))); };
+            return Bound_layout{
+                .library = library,
+                .kernels = layout.kernels,
+                .record = {.buffer = held.buffer, .offset = held.offset(layout.at)},
+                .firing = {.buffer = firing},
+                .pictures = layout.made.pictures | std::views::transform(picture) | std::views::join | std::ranges::to<std::vector<id<MTLAllocation>>>(),
+                .site = site,
             };
-            const bool separate = site.fired != 0U && layout.firing;
-            return (separate ? kiln() : std::expected<id<MTLBuffer>, Failure>{held.buffer}).transform([&](id<MTLBuffer> fire) {
-                const auto textures = layout.made.pictures | std::views::transform([&](const Picture_slot& slot) { return texture_of(got<field_picture_slot>(layout.made.at(slot.at))); });
-                auto present = textures | std::views::filter([](id<MTLTexture> _Nullable texture) static { return texture != nil; });
-                return Bound_layout{
-                    .library = library,
-                    .kernels = layout.kernels,
-                    .record = {.buffer = held.buffer, .offset = held.offset(layout.at)},
-                    .firing = {.buffer = fire},
-                    .pictures = present | std::ranges::to<std::vector<id<MTLAllocation>>>(),
-                    .site = site,
-                };
-            });
         });
     });
 }
 
 auto measured(const Bound_layout& layout) -> std::expected<material_unit_measure, Failure> {
     return scheduling::buffer(layout.library.get().queue->memory(), sizeof(material_unit_measure), MTLResourceStorageModeShared).and_then([&](id<MTLBuffer> found) {
-        auto pass = layout.pass("_measured", MTLSizeMake(1U, 1U, 1U));
-        pass.arguments.push_back({.slot = 2U, .value = Range{.buffer = found}});
-        pass.written = {found, layout.record.buffer};
+        const auto pass = layout.pass("_measured", MTLSizeMake(1U, 1U, 1U), {found, layout.record.buffer}, Range{.buffer = found});
         return layout.run(std::span{&pass, 1UZ}).transform([&] { return read<material_unit_measure>(found, 1U).front(); });
     });
 }
@@ -1317,16 +1342,15 @@ auto placed_units(const Bound_layout& layout, material_unit_totals found, id<MTL
     const auto points = storing.room<material_set_corner>(found.placed, MTLResourceStorageModeShared);
     return storing.outcome
         .and_then([&] {
-            auto pass = layout.pass("_placed", MTLSizeMake(found.units, 1U, 1U));
-            pass.arguments.append_range(std::array<scheduling::Argument, 6U>{
-                {{.slot = 2U, .value = Range{.buffer = units}},
-                    {.slot = 3U, .value = Range{.buffer = corners}},
-                    {.slot = 4U, .value = Range{.buffer = seats}},
-                    {.slot = 5U, .value = Range{.buffer = faces}},
-                    {.slot = 6U, .value = Range{.buffer = points}},
-                    {.slot = 7U, .value = layout.firing}}
-            });
-            pass.written = {faces, points};
+            const auto pass = layout.pass("_placed",
+                MTLSizeMake(found.units, 1U, 1U),
+                {faces, points},
+                Range{.buffer = units},
+                Range{.buffer = corners},
+                Range{.buffer = seats},
+                Range{.buffer = faces},
+                Range{.buffer = points},
+                layout.firing);
             return layout.run(std::span{&pass, 1UZ});
         })
         .transform([&] { return arranged(read<material_set_unit>(faces, found.units), read<material_set_corner>(points, found.placed)); });
@@ -1340,19 +1364,17 @@ auto found_within(const Bound_layout& layout, std::span<const Unit_search> searc
     const auto units = storing.room<material_set_unit>(room.units, MTLResourceStorageModeShared);
     const auto corners = storing.room<material_set_corner>(room.corners, MTLResourceStorageModeShared);
     const auto searched = [&](const Unit_search& search) {
-        auto pass = layout.pass("_listed", MTLSizeMake(search.columns, search.rows, 1U));
         auto window = search.window;
         window.unit_capacity = room.units;
         window.corner_capacity = room.corners;
-        pass.arguments.append_range(std::array<scheduling::Argument, 5U>{
-            {{.slot = 2U, .value = bytes(window)},
-                {.slot = 3U, .value = Range{.buffer = totals}},
-                {.slot = 4U, .value = Range{.buffer = units}},
-                {.slot = 5U, .value = Range{.buffer = corners}},
-                {.slot = 6U, .value = Range{.buffer = seats}}}
-        });
-        pass.written = {totals, units, corners, seats};
-        return pass;
+        return layout.pass("_listed",
+            MTLSizeMake(search.columns, search.rows, 1U),
+            {totals, units, corners, seats},
+            bytes(window),
+            Range{.buffer = totals},
+            Range{.buffer = units},
+            Range{.buffer = corners},
+            Range{.buffer = seats});
     };
     auto passes = searches | std::views::filter([](const Unit_search& search) static { return search.columns > 0U && search.rows > 0U; }) | std::views::transform(searched);
     return storing.outcome.and_then([&] { return layout.run(passes | std::ranges::to<std::vector>()); }).and_then([&] -> std::expected<std::expected<Unit_lists, material_unit_totals>, Failure> {

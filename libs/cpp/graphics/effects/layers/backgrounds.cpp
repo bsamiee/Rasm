@@ -1,6 +1,5 @@
 #include "backgrounds.h"
 
-#include <cstddef>
 #include <expected>
 #include <span>
 
@@ -38,9 +37,6 @@ auto planned(const effect_background_points_scene& scene, const scheduling_reque
 
 // --- [INTERFACE]
 
-extern "C" auto effect_background_points_plan(const effect_background_points_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
-    -> std::size_t {
-    return scheduling::stated([&] { return planned(*scene, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(effect_background_points, effect_background_points_scene, scene)
 
 }

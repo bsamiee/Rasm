@@ -95,9 +95,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_nap {
         });
     }
 
-    [[gnu::always_inline]] auto closing(const Pattern_period period) const -> material_nap {
-        return closing(metal::float2x2(float2(period.length.x, 0.0F), float2(0.0F, period.length.y)), period.stretch);
-    }
+    [[gnu::always_inline]] auto closing(const Pattern_period period) const -> material_nap { return closing(Dual<2>::diagonal(period.length), period.stretch); }
 
     [[gnu::always_inline]] auto wetted(const float wet) const -> material_nap {
         constexpr float sodden = 1.4F;
@@ -237,21 +235,24 @@ struct Nap_lie {
         return {swung, turn * change + Dual<2>::outer(float2(-swung.y, swung.x), angle.slope)};
     }
 
+    auto mixed(const Nap_lie other, const Dual<2> share) const -> Nap_lie {
+        return {metal::mix(lean, other.lean, share.value), change * (1.0F - share.value) + other.change * share.value + Dual<2>::outer(other.lean - lean, share.slope)};
+    }
+
+    auto scaled_to(const float magnitude) const -> Nap_lie {
+        const float2 axis = safe_normalize(lean);
+        return {axis * magnitude, (metal::float2x2(1.0F) - Dual<2>::outer(axis, axis)) * change * safe_div(magnitude, metal::length(lean))};
+    }
+
     auto about(const material_whorl whorl, const float2 place, const float width) const -> Nap_lie {
-        const metal::float2x2 even(1.0F);
         const float steep = metal::length(lean);
         const float2 offset = place - float2(whorl.center);
         const float distance = metal::length(offset);
         const auto swirled = [&]() -> Nap_lie {
             const float2 out = safe_div(offset, float2(distance));
             const metal::float2x2 wound = rotation(whorl.winding) * steep;
-            const float2 round = wound * out;
-            const Dual<2> kept = smoothstep(0.5F * whorl.reach, whorl.reach, Dual<2>(distance, out));
-            const float2 met = metal::mix(round, lean, kept.value);
-            const float2 way = safe_normalize(met);
-            const metal::float2x2 rate =
-                wound * (even - Dual<2>::outer(out, out)) * ((1.0F - kept.value) / metal::max3(distance, width, FLT_MIN)) + change * kept.value + Dual<2>::outer(lean - round, kept.slope);
-            return {way * steep, (even - Dual<2>::outer(way, way)) * rate * safe_div(steep, metal::length(met))};
+            const Nap_lie round{wound * out, wound * (metal::float2x2(1.0F) - Dual<2>::outer(out, out)) * (1.0F / metal::max3(distance, width, FLT_MIN))};
+            return round.mixed(*this, smoothstep(0.5F * whorl.reach, whorl.reach, Dual<2>(distance, out))).scaled_to(steep);
         };
         return distance < whorl.reach ? swirled() : *this;
     }
@@ -261,8 +262,7 @@ struct Nap_lie {
         const float2 aside = away.slope * (metal::tan(crease.tilt) * metal::copysign(1.0F, away.value));
         constexpr float slight = 0.1F;
         const float sharp = crease.tilt * crease.tilt / (crease.tilt * crease.tilt + slight * slight);
-        const Dual<2> kept = 1.0F - exp(squared(away * (1.0F / crease.reach)) * -0.5F) * sharp;
-        return {metal::mix(aside, lean, kept.value), change * kept.value + Dual<2>::outer(lean - aside, kept.slope)};
+        return Nap_lie{aside}.mixed(*this, 1.0F - exp(squared(away * (1.0F / crease.reach)) * -0.5F) * sharp);
     }
 
     [[gnu::always_inline]] auto combed(const shading_surface_properties& surface, const Surface_location& at) const -> shading_surface_properties {
@@ -281,12 +281,12 @@ struct Nap_ground {
     Surface_fold fold MEANING("Nearest fold of the sheet, its distance changing over a meter to the right and down"){};
 
     MEANING("A place on a sheet, beside the one its state was formed at") [[gnu::always_inline]] static auto over(const Surface_state& held, const Surface_location& there) -> Nap_ground {
-        const float2 rate = held.fold.away.field().pulled_back(inverted(metal::float2x2(held.stock.dx.xy, held.stock.dy.xy))).slope;
+        const float2 rate = held.fold.away.field().pulled_back(inverted(held.stock.plane_jacobian())).slope;
         const float away = held.fold.away.value + metal::dot(rate, there.point.xy - held.stock.point.xy);
         return {.at = there, .fold = with<&Surface_fold::away>(held.fold, Dual<2>(away, rate))};
     }
 
-    auto followed(const material_guide guide) const -> Dual<2> { return guide(at).pulled_back(inverted(metal::float2x2(at.dx.xy, at.dy.xy)) * axes); }
+    auto followed(const material_guide guide) const -> Dual<2> { return guide(at).pulled_back(inverted(at.plane_jacobian()) * axes); }
 
     auto mapped(const Nap_lie lie) const -> Nap_lie {
         const float2 laid = axes * lie.lean;
@@ -372,7 +372,6 @@ struct Tuft_strand {
     template <typename T>
     [[gnu::always_inline]] auto course(const uint leg, const T x, const T y) const -> Strand_course<T> {
         return by_reference([&]() __attribute__((always_inline)) -> Strand_course<T> {
-            using metal::cospi;
             using metal::saturate;
             const float side = leg == 0U ? -1.0F : 1.0F;
             const float2 run = runs[int(leg)];
@@ -391,9 +390,9 @@ struct Tuft_strand {
             const T risen = left * left;
             const T opened = looped ? 1.0F - risen * risen : left;
             const T swept = opened * swing;
-            const T turned = left * wound.x + wound.y;
-            const T crosswise = cospi(turned - 0.5F);
-            const T upward = cospi(turned);
+            const auto turn = bearing_pi(left * wound.x + wound.y);
+            const T crosswise = turn[1];
+            const T upward = turn[0];
             const T lift = (1.0F - down * (1.0F - rounding + down * rounding)) * stand + (held * sway.at(phase, 1U)) * (0.5F * stray) + swept * (looped ? upward * side : upward * 0.5F + 0.5F);
             const float reached = level_of(down) * span;
             const float climb = stand * (1.0F - rounding + 2.0F * rounding * level_of(down));
@@ -404,7 +403,7 @@ struct Tuft_strand {
                 (travel - down * span) * side,
                 dy * way.x - dx * way.y - (held * sway.at(phase, 0U)) * stray - bent - swept * crosswise,
                 lift,
-                1.0F - down,
+                left,
                 held,
                 (held * splay + 1.0F) * radius,
                 span > 0.0F ? metal::normalize(way * span + swerve * float2(-way.y, way.x)) : way,
@@ -456,6 +455,30 @@ struct Found_strand {
     float cover MEANING("Share of the light reaching it that it stops");
 };
 
+struct Tuft_reach {
+    float2 way;
+    float2 beside;
+    float steep;
+    float fan;
+    float forward;
+    float aside;
+
+    static auto of(const material_tufts& tufts, const float2 lean, const float tall, const float2 extent) -> Tuft_reach {
+        const float slope = metal::length(lean);
+        const float2 axis = slope > 0.0F ? lean / slope : float2(1.0F, 0.0F);
+        const float upright = metal::rsqrt(1.0F + slope * slope);
+        const float spread = material_tufts::widest * tufts.disorder;
+        return {
+            axis,
+            float2(metal::dot(metal::abs(axis), extent), metal::dot(metal::abs(axis.yx), extent)),
+            slope,
+            spread,
+            tufts.carried(slope + spread, 0.0F, tall, upright),
+            tufts.carried(spread, metal::max(slope - spread, 0.0F), tall, upright)
+        };
+    }
+};
+
 struct Tuft_search {
     struct Whole {
         auto operator()(const Tuft, const Tuft_strand& strand) const -> Tuft_strand { return strand; }
@@ -478,20 +501,11 @@ struct Tuft_search {
     auto fringe(const float broad) const -> float { return metal::max(yarn.looseness * broad, metal::max(pixel, 0.5F * yarn.finest)); }
 
     auto reaches(const Tuft own, const float2 point) const -> bool {
-        const float steep = metal::length(own.growth.lean);
-        const float fan = material_tufts::widest * tufts.disorder;
-        const float tall = own.growth.length * (1.0F + triangular_reach * tufts.height_spread);
-        const float upright = metal::rsqrt(1.0F + steep * steep);
-        const float forward = tufts.carried(steep + fan, 0.0F, tall, upright);
-        const float2 offset = point - own.center;
-        const float2 way = steep > 0.0F ? own.growth.lean / steep : float2(1.0F, 0.0F);
-        const float2 side(-way.y, way.x);
-        const float2 passed(metal::dot(offset, way), metal::dot(offset, side));
-        const float2 beside(metal::dot(metal::abs(way), girth), metal::dot(metal::abs(side), girth));
-        const float ahead = metal::clamp(passed.x + beside.x, 0.0F, forward);
-        const float aside = tufts.carried(fan, metal::max(steep - fan, 0.0F), tall, upright);
-        const float strayed = steep > fan ? metal::min(aside, ahead * fan / (steep - fan)) : aside;
-        return passed.x > -beside.x - strayed && passed.x < forward + beside.x + strayed && metal::abs(passed.y) < beside.y + strayed;
+        const Tuft_reach span = Tuft_reach::of(tufts, own.growth.lean, own.growth.length * (1.0F + triangular_reach * tufts.height_spread), girth);
+        const float2 passed = (point - own.center) * rotation(span.way);
+        const float ahead = metal::clamp(passed.x + span.beside.x, 0.0F, span.forward);
+        const float strayed = span.steep > span.fan ? metal::min(span.aside, ahead * span.fan / (span.steep - span.fan)) : span.aside;
+        return passed.x > -span.beside.x - strayed && passed.x < span.forward + span.beside.x + strayed && metal::abs(passed.y) < span.beside.y + strayed;
     }
 
     template <typename Grown>
@@ -722,12 +736,11 @@ inline auto material_swaths::laid(const float2 point, const float pixel) const -
     constexpr float border = 0.15F;
     const float2 way = bearing(direction);
     const float2 side(-way.y, way.x);
-    const float phase = metal::dot(point, side) / width;
-    const float swing = metal::sinpi(phase);
-    const float size = metal::rsqrt(swing * swing + border * border);
+    const float2 wave = bearing_pi(metal::dot(point, side) / width);
+    const float size = metal::rsqrt(wave.y * wave.y + border * border);
     const float strength = lean * frequency_clamp(pixel / width) * metal::sqrt(1.0F + border * border);
-    const float turning = strength * M_PI_F * metal::cospi(phase) * border * border * size * size * size / width;
-    return {way * (strength * swing * size), Dual<2>::outer(way * turning, side)};
+    const float turning = strength * M_PI_F * wave.x * border * border * size * size * size / width;
+    return {way * (strength * wave.y * size), Dual<2>::outer(way * turning, side)};
 }
 
 inline auto material_nap::parted(const Nap_ground& ground) const -> Surface_fold {
@@ -758,13 +771,8 @@ inline auto material_nap::lying(const Nap_ground& ground) const -> Nap_lie {
     const Nap_lie brushed = swaths.active() ? marked + swaths.laid(ground.place, width) : marked;
     const Surface_fold crease = parted(ground);
     const Nap_lie laid = crease.stated() && crease.reach > 0.0F ? brushed.parted(crease) : brushed;
-    const float magnitude = metal::length(laid.lean);
     const float most = metal::max(steepest, steep);
-    const auto pressed = [&]() -> Nap_lie {
-        const float2 axis = laid.lean / magnitude;
-        return {axis * most, (metal::float2x2(1.0F) - Dual<2>::outer(axis, axis)) * laid.change * (most / magnitude)};
-    };
-    return ground.mapped(magnitude > most ? pressed() : laid);
+    return ground.mapped(metal::length(laid.lean) > most ? laid.scaled_to(most) : laid);
 }
 
 inline auto material_nap::tufted(const Nap_ground& ground) const -> Nap_tuft {
@@ -841,13 +849,8 @@ MEANING("The tuft whose cell holds a point") inline auto material_tufts::over(co
         const int2 last = int2(metal::floor(high / grid.pitch - 0.5F));
         const Cell_window<2> window = Cell_window<2>::between(first, last, uint(material_tuft_window));
         const float2 cells = (high - low) / grid.pitch + float2(stagger, 0.0F);
-        const float steep = metal::length(longest.lean);
-        const float2 way = steep > 0.0F ? longest.lean / steep : float2(1.0F, 0.0F);
-        const float2 beside(metal::dot(metal::abs(way), opened), metal::dot(metal::abs(way.yx), opened));
-        const float fan = widest * disorder;
-        const float run = carried(steep + fan, 0.0F, tallest, upright);
-        const float sideways = carried(fan, metal::max(steep - fan, 0.0F), tallest, upright);
-        const float reaching = (run + 2.0F * beside.x) * (2.0F * beside.y + sideways) / (grid.pitch.x * grid.pitch.y);
+        const Tuft_reach span = Tuft_reach::of(*this, longest.lean, tallest, opened);
+        const float reaching = (span.forward + 2.0F * span.beside.x) * (2.0F * span.beside.y + span.aside) / (grid.pitch.x * grid.pitch.y);
         const float opening = float(window.count());
         const float room = metal::max((float(material_tuft_visits) - opening) / metal::clamp(reaching, 1.0F, metal::max(opening, 1.0F)), 1.0F);
         return {*this, yarn, grid, window, low, high, metal::max(cells.x, cells.y) / float(material_tuft_window), opened, pixel, metal::clamp(many * seen, 1.0F, metal::min(many, room)), seed};
@@ -949,7 +952,7 @@ MEANING("The tuft whose cell holds a point") inline auto material_tufts::over(co
         const auto surface =
             with<&shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness, &shading_surface_properties::fuzz, &shading_surface_properties::fuzz_roughness>(
                 beneath, matted(beneath.roughness), matted(beneath.diffuse_roughness), float4(metal::sqrt(beneath.base.rgb), cover), metal::mix(0.8F, 0.25F, stand.value));
-        const Dual<2> rise = (cover * length * stand * (1.0F + tuft.rise * 0.5F)).pulled_back(metal::float2x2(at.dx.xy, at.dy.xy));
+        const Dual<2> rise = (cover * length * stand * (1.0F + tuft.rise * 0.5F)).pulled_back(at.plane_jacobian());
         return held.raised(rise).with<&Surface_state::surface, &Surface_state::local_visibility>(tuft.lie.combed(surface, at), held.local_visibility * shaded);
     };
     return cover > 0.0F ? laid() : held;

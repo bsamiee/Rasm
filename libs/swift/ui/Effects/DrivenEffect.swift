@@ -12,12 +12,12 @@ public struct DrivenEffect<Base: DrawnEffect>: DrawnEffect, EffectGroup {
 
     private func drawing(in frame: EffectFrame) -> (warp: Warp?, draws: [EffectDraw]) {
         let draws = base.draws(in: frame)
-        let targets = draws.lazy.filter { draw in draw.holds(record) }
+        let targets = draws.lazy.filter { draw in draw.authored.name == record }
         switch self as? any WarpStep {
         case let step? where targets.allSatisfy(\.needsTextures): return (Warp { step }, [])
         case .some, nil:
             let all = targets.isEmpty
-            return (nil, draws.map { draw in all || draw.holds(record) ? draw.driven(by: member, of: record) : draw })
+            return (nil, draws.map { draw in all || draw.authored.name == record ? draw.driven(by: member, of: record) : draw })
         }
     }
 

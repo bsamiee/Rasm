@@ -44,19 +44,21 @@ extension MTLDevice {
         _ texels: Texels<Value>, _ width: Int, _ height: Int, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget], _ value: (_ x: Int, _ y: Int) -> Value
     ) throws(AllocationError) -> any MTLTexture {
         let texture = try self.texture(texels.format, width, height, usage: usage)
-        Raster(width: width, height: height, value).values.withUnsafeBytes { bytes in unsafe texture.fill(bytes) }
-        return texture
+        return texture.filled(with: Raster(width: width, height: height, value).values)
+    }
+
+    public func texture<Value>(_ texels: Texels<Value>, _ picture: Raster<Value>, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]) throws(AllocationError) -> any MTLTexture {
+        try texture(texels.format, picture.width, picture.height, usage: usage).filled(with: picture.values)
     }
 
     public func output<Value>(
         _ texels: Texels<Value>, _ width: Int, _ height: Int, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget], storage: MTLStorageMode = .shared
     ) throws(AllocationError) -> any MTLTexture {
         let texture = try self.texture(texels.format, width, height, usage: usage, storage: storage)
-        switch texture.storageMode {
-        case .shared: [UInt8](repeating: .max, count: width * height * MemoryLayout<Value>.stride).withUnsafeBytes { bytes in unsafe texture.fill(bytes) }
-        default: ()
+        return switch texture.storageMode {
+        case .shared: texture.filled(with: [UInt8](repeating: .max, count: width * height * MemoryLayout<Value>.stride))
+        default: texture
         }
-        return texture
     }
 
     public func texture(
@@ -91,8 +93,11 @@ extension MTLTexture {
         return Raster(width: width, height: height, values: values)
     }
 
-    fileprivate func fill(_ bytes: UnsafeRawBufferPointer) {
-        unsafe replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: bytes.baseAddress.unsafelyUnwrapped, bytesPerRow: height == 1 ? 0 : bytes.count / height)
+    fileprivate func filled<Value: BitwiseCopyable>(with values: [Value]) -> any MTLTexture {
+        values.withUnsafeBytes { bytes in
+            unsafe replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: bytes.baseAddress.unsafelyUnwrapped, bytesPerRow: height == 1 ? 0 : bytes.count / height)
+        }
+        return self
     }
 }
 
@@ -108,6 +113,16 @@ extension MemoryLayout {
 }
 
 extension MTLDevice {
+    public func triangles(_ vertices: [SIMD3<Float>]) throws(AllocationError) -> (points: any MTLBuffer, descriptor: MTL4PrimitiveAccelerationStructureDescriptor) {
+        let points = try buffer(vertices)
+        let triangles = MTL4AccelerationStructureTriangleGeometryDescriptor()
+        triangles.vertexBuffer = MTL4BufferRange(bufferAddress: points.gpuAddress, length: UInt64(points.length))
+        (triangles.vertexFormat, triangles.vertexStride, triangles.triangleCount) = (.float3, MemoryLayout<SIMD3<Float>>.stride, vertices.count / 3)
+        let descriptor = MTL4PrimitiveAccelerationStructureDescriptor()
+        descriptor.geometryDescriptors = [triangles]
+        return (points, descriptor)
+    }
+
     public func buffer<Value: BitwiseCopyable>(_ values: [Value]) throws(AllocationError) -> any MTLBuffer {
         let length = try MemoryLayout<Value>.byteCount(values.count, within: maxBufferLength)
         let buffer = values.withUnsafeBytes { bytes in length > 0 ? unsafe makeBuffer(bytes: bytes.baseAddress.unsafelyUnwrapped, length: length, options: .storageModeShared) : nil }

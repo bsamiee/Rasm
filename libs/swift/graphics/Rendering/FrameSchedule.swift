@@ -49,14 +49,6 @@ package final class FrameSchedule: Sendable {
         }
     }
 
-    private struct Abandonment {
-        let id: GPUCommitMetrics.ID
-        let failure: RenderingError
-        let frames: Deque<Frame>
-        let waiting: Deque<Deferred<Int, RenderingError>>
-        let draining: Deferred<Void, RenderingError>?
-    }
-
     private struct State {
         var free: Deque<Int>
         var waiting: Deque<Deferred<Int, RenderingError>> = []
@@ -80,14 +72,20 @@ package final class FrameSchedule: Sendable {
             }
         }
 
-        mutating func abandon(_ id: GPUCommitMetrics.ID) -> Abandonment {
+        mutating func abandon(_ id: GPUCommitMetrics.ID) -> @Sendable () -> Void {
             let failure = RenderingError.renderTimedOut(deadline.limit)
-            let lost = Abandonment(id: id, failure: failure, frames: frames, waiting: exchange(&waiting, with: []), draining: draining.take())
+            let lost = frames
+            let refused = exchange(&waiting, with: [])
+            let drain = draining.take()
             overdue = failure
             let timeout = Fault(first: id, failure: failure, reason: .timedOut)
             fault = fault?.joined(by: timeout) ?? timeout
             frames.indices.forEach { frames[$0].answer = nil }
-            return lost
+            return {
+                lost.forEach { frame in frame.answer?(.failure(frame.id == id ? failure : .ringFaulted(id))) }
+                refused.forEach { $0.resolve(with: .failure(failure)) }
+                drain?.resolve(with: .failure(failure))
+            }
         }
 
         mutating func drain() -> Deferred<Void, RenderingError>? {
@@ -136,36 +134,28 @@ package final class FrameSchedule: Sendable {
     func acquire() async throws(RenderingError) -> Int {
         try RenderingError.checkCancellation()
         let waiter = Deferred<Int, RenderingError>()
-        return switch try tryAcquire(or: waiter) {
-        case let slot?: slot
-        case nil: try await granted(waiter)
+        switch try tryAcquire(or: waiter) {
+        case let slot?: return slot
+        case nil: ()
         }
-    }
-
-    private func granted(_ waiter: Deferred<Int, RenderingError>) async throws(RenderingError) -> Int {
         switch await waiter.outcome() {
         case let outcome?: return try outcome.get()
         case nil:
-            state.withLock { held in held.waiting.removeAll { $0 === waiter } }
-            waiter.resolve(with: .failure(.cancelled))
-            switch await withTaskCancellationShield(operation: { await waiter.outcome() }) {
-            case .success(let slot)?: release(slot)
-            case .failure?, nil: ()
+            state.withLock { held in held.waiting.firstIndex { $0 === waiter }.map { held.waiting.remove(at: $0) } }?.resolve(with: .failure(.cancelled))
+            switch await waiter.wait() {
+            case .success(let slot): release(slot)
+            case .failure: ()
             }
             throw .cancelled
         }
     }
 
     func release(_ slot: Int) {
-        let waiter = state.withLock { held in
+        state.withLock { held in
             let waiter = held.waiting.popFirst()
             held.free.append(contentsOf: waiter == nil ? [slot] : [])
             return waiter
-        }
-        switch waiter {
-        case let waiter? where !waiter.resolve(slot): release(slot)
-        default: ()
-        }
+        }?.resolve(slot)
     }
 
     // --- [FRAMES]
@@ -204,7 +194,7 @@ package final class FrameSchedule: Sendable {
             let known = held.fault?.reason
             held.deadline.completed(id, at: now)
             held.fault = held.fault.map { earlier in fault.map(earlier.joined(by:)) ?? earlier } ?? fault
-            held.frames.indices.filter { held.frames[$0].id == id }.forEach { held.frames[$0].feedback = feedback }
+            held.frames.firstIndex { $0.id == id }.map { held.frames[$0].feedback = feedback }
             let retired = held.retired()
             held.overdue = held.frames.isEmpty ? nil : held.overdue
             access.record(fault, following: known, for: self, overdue: held.overdue, at: now)
@@ -233,7 +223,7 @@ package final class FrameSchedule: Sendable {
 
     private func checkDeadline() {
         let now = access.scheduler.elapsed()
-        let (remaining, abandonment) = state.withLock { held -> (Duration?, Abandonment?) in
+        let (remaining, notify) = state.withLock { held -> (Duration?, (@Sendable () -> Void)?) in
             held.isWatched = false
             switch held.deadline.verdict(at: now) {
             case .idle: return (nil, nil)
@@ -248,13 +238,7 @@ package final class FrameSchedule: Sendable {
             }
         }
         watch(after: remaining)
-        switch abandonment {
-        case let lost?:
-            lost.frames.forEach { frame in frame.answer?(.failure(frame.id == lost.id ? lost.failure : .ringFaulted(lost.id))) }
-            lost.waiting.forEach { $0.resolve(with: .failure(lost.failure)) }
-            lost.draining?.resolve(with: .failure(lost.failure))
-        case nil: ()
-        }
+        notify?()
     }
 
     // --- [OTHER_QUEUES]
@@ -273,7 +257,7 @@ package final class FrameSchedule: Sendable {
             complete(id, with: .unmeasured)
             throw error
         }
-        _ = try await withTaskCancellationShield { () async throws(RenderingError) in try await answer.value() }
+        _ = try await answer.wait().get()
     }
 
     package func value<Value: Sendable>(_ start: (@escaping @Sendable (Result<Value, RenderingError>) -> Void) throws(RenderingError) -> Void) async throws(RenderingError) -> Value {
@@ -284,7 +268,7 @@ package final class FrameSchedule: Sendable {
                 result.resolve(with: outcome)
             }
         }
-        return try await withTaskCancellationShield { () async throws(RenderingError) in try await result.value() }
+        return try await result.wait().get()
     }
 
     package func run<Value: Sendable>(on queue: DispatchQueue, _ work: @escaping @Sendable () throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
@@ -324,7 +308,7 @@ package final class FrameSchedule: Sendable {
             switch held.fault {
             case nil: return false
             case let fault? where !fault.isRecoverable: throw fault.failure
-            case let fault? where !held.frames.isEmpty: throw .ringFaulted(fault.first)
+            case let fault? where !held.isIdle: throw .ringFaulted(fault.first)
             case .some:
                 held.fault = nil
                 return true

@@ -271,17 +271,27 @@ struct Supplies {
     [[gnu::always_inline]] auto
     within(const uint property, const float radius, const metal::array<Dual<2>, 4> relief) const -> metal::array<Dual<2>, 4> {
         return by_reference([&]() __attribute__((always_inline)) -> metal::array<Dual<2>, 4> {
-            const Steps<material_supplies_most> count(material_supply_count());
+            const uint first = partition_point(0U, material_supply_count(), [&](const uint index) { return rows[index].property < property; });
+            const uint last = partition_point(first, material_supply_count(), [&](const uint index) { return rows[index].property <= property; });
+            const Steps<material_supplies_most> count(last - first);
             const float2 sizes = fold(count, float2(-1.0F), [&](const uint index, const float2 held) {
-                const float own = rows[index].radius;
-                return rows[index].property == property ? metal::select(held, float2(own), bool2(held.x < 0.0F || own <= radius, held.y < radius)) : held;
+                const float own = rows[first + index].radius;
+                return metal::select(held, float2(own), bool2(held.x < 0.0F || own <= radius, held.y < radius));
             });
+            const auto at = [&](const float size) __attribute__((always_inline)) {
+                return fold(count, relief, [&](const uint index, const metal::array<Dual<2>, 4> held) __attribute__((always_inline)) {
+                    const auto laid = [&]() __attribute__((always_inline)) {
+                        const Supplied own = lanes(first + index);
+                        const auto met = rows[first + index].finished != 0U ? own.lanes : joined(property, relief, own.lanes);
+                        return collected<4>([&](const uint lane) { return mix(held[lane], met[lane], own.share); });
+                    };
+                    return rows[first + index].radius == size ? laid() : held;
+                });
+            };
             const float share = sizes.x > 0.0F && sizes.y > sizes.x ? metal::log2(radius / sizes.x) / metal::log2(sizes.y / sizes.x) : float(sizes.y > sizes.x);
-            metal::array<Dual<2>, 4> narrow = relief;
-            material_supply_count() > 0U ? lay(property, sizes.x, relief, narrow) : void();
+            const auto narrow = at(sizes.x);
             const auto between = [&]() __attribute__((always_inline)) {
-                metal::array<Dual<2>, 4> wide = relief;
-                lay(property, sizes.y, relief, wide);
+                const auto wide = at(sizes.y);
                 return collected<4>([&](const uint lane) { return mix(narrow[lane], wide[lane], share); });
             };
             return share > 0.0F ? between() : narrow;
@@ -301,19 +311,6 @@ struct Supplies {
     }
 
     auto convexity(const float2 relief, const float radius) const -> float2 { return values_of(within(material_property_convexity, radius, held_lanes(float4(relief, 0.0F, 0.0F)))).xy; }
-
-private:
-    MEANING("Lays the supplies of one size over what is held") auto lay(const uint property, const float size, const metal::array<Dual<2>, 4>& relief, thread metal::array<Dual<2>, 4>& held) const
-        -> void {
-        each(Steps<material_supplies_most>(material_supply_count()), [&](const uint index) {
-            const auto laid = [&] {
-                const Supplied own = lanes(index);
-                const auto met = rows[index].finished != 0U ? own.lanes : joined(property, relief, own.lanes);
-                held = collected<4>([&](const uint lane) { return mix(held[lane], met[lane], own.share); });
-            };
-            (rows[index].property == property && rows[index].radius == size) ? laid() : void();
-        });
-    }
 };
 
 // --- [PIECES]

@@ -31,11 +31,7 @@ internal sealed unsafe class GraphicsSession : IDisposable {
 
     private static Fin<GraphicsSession> Opened(IMTL4CommandQueue queue, TexturePool textures, PipelineFiles pipelines) {
         using PinnedMemory pins = new();
-        (nint room, nint context) = textures.NativeRoom;
-        scheduling_opening opening = new() {
-            archives = Named(pipelines.Folder), shipped = Named(pipelines.Shipped), script = Named(pipelines.Script),
-            memory = new scheduling_memory { room = (delegate* unmanaged[Cdecl]<void*, ulong, ulong>)room, context = (void*)context },
-        };
+        scheduling_opening opening = pipelines.Opening(path => (nint)pins.Text(path), textures);
         scheduling_opening* stated = &opening;
         graphics_session* session = null;
         graphics_session** opened = &session;
@@ -44,35 +40,57 @@ internal sealed unsafe class GraphicsSession : IDisposable {
         return NativeMethods.graphics_interface_verify(NativeMethods.InterfaceDigest).Answered(error: null, typeof(NativeMethods))
             .Bind(_ => NativeMethods.graphics_session_open((void*)(nint)queue.Handle, stated, opened, told).Answered(*told, nameof(IMTL4CommandQueue)))
             .Map(_ => new GraphicsSession(*opened));
-
-        sbyte* Named(Option<string> path) => (sbyte*)path.Map(held => (nint)pins.Text(held)).IfNone(0);
     }
 
     // --- [RECORDING]
 
-    internal static Fin<HashMap<uint, IMTLResource>> Record(MetalRenderer renderer, CommandStream commands, PlannedOperation operation, PixelExtent size, Seq<PlannedResource> resources,
-        Seq<IMTLResource> reached = default, Option<GraphicsStream> kept = default)
-        => Of(renderer).Bind(session => session.Shaders(renderer, operation.Library, operation.ShaderResource).Bind(shaders => {
-            using PlannedCall call = new(operation, operation.Size.IfNone(size), resources) { Reached = reached, Stream = kept, Shaders = shaders };
-            return session.Record(commands, call, operation.Name);
-        }));
+    internal static Fin<HashMap<uint, IMTLResource>> Record(MetalRenderer renderer, CommandStream stream, PlannedOperation operation, PixelExtent size,
+        Seq<PlannedResource> read, Seq<PlannedResource> written, Seq<IMTLResource> reached = default, Option<GraphicsStream> kept = default) {
+        return from session in Of(renderer)
+               from shaders in session.Shaders(renderer, operation.Library, operation.ShaderResource)
+               from made in Try.lift(Fin<HashMap<uint, IMTLResource>> () => session.Native.Retained(address => Retained(shaders, library =>
+                   Retained(kept.Map(static held => held.Native), frames => Encode((graphics_session*)address, (graphics_shaders*)library, (graphics_stream*)frames))))).Run()
+               select made;
 
-    private Fin<HashMap<uint, IMTLResource>> Record(CommandStream stream, PlannedCall call, object subject)
-        => Written(stream, call, subject)
-            .BindFail(error => stream.Purpose is not CommandPurpose.Lent && error is { Count: 1, Head: Fault<MetalReason> fault } && fault.HasReason(MetalReason.Unsupported)
-                ? Prepared(call, subject).Bind(_ => Written(stream, call, subject))
-                : error)
-            .Map(_ => call.Made().Map(resource => stream.Resources.Hold(resource)));
+        static T Retained<T>(Option<NativeResource> part, Func<nint, T> call)
+            => part.Match(Some: handle => handle.Retained(call), None: () => call(0));
 
-    private Fin<Unit> Written(CommandStream stream, PlannedCall call, object subject)
-        => Written(stream, subject, (commands, retained, error) => Native.Retained(session =>
-            NativeMethods.graphics_session_record((graphics_session*)session, call.Stated(), 1u, commands, retained, error)));
+        Fin<HashMap<uint, IMTLResource>> Encode(graphics_session* session, graphics_shaders* shaders, graphics_stream* frames) {
+            using PinnedMemory pins = new();
+            Seq<PlannedResource> resources = read + written;
+            graphics_resource[] roles = new graphics_resource[resources.Map(static resource => (int)resource.Role + 1).Max(0)];
+            foreach (PlannedResource resource in resources)
+                roles[resource.Role] = new() {
+                    @object = (void*)resource.Object.Map(static held => (nint)held.Handle).IfNone(0), offset = resource.Offset, version = resource.Version,
+                };
+            graphics_operation stated = new() {
+                planner = (delegate* unmanaged[Cdecl]<void*, scheduling_request*, void*, nuint, scheduling_refusal*, nuint>)operation.Planner,
+                record = (void*)operation.Record(pins), shaders = shaders, stream = frames,
+                request = operation.Request(operation.Size.IfNone(size), read.Map(static resource => resource.Role)),
+                resources = pins.Of<graphics_resource>(roles), resource_count = (nuint)roles.Length,
+                reached = (void**)pins.Of<nint>(reached.Map(static held => (nint)held.Handle).ToArray()), reached_count = (nuint)reached.Count,
+            };
+            graphics_operation* call = &stated;
+            try {
+                return Write().BindFail(error => stream.Purpose is not CommandPurpose.Lent && error is { Count: 1, Head: Fault<MetalReason> fault } && fault.HasReason(MetalReason.Unsupported)
+                        ? Prepare().Bind(_ => Write()) : error)
+                    .Map(_ => toHashMap(written.Choose(resource => (resource.Object || Optional(Runtime.GetINativeObject<IMTLResource>((nint)roles[resource.Role].@object, owns: true))
+                        .Map(stream.Resources.Hold)).Map(held => (resource.Role, held)))));
+            } finally {
+                GC.KeepAlive(resources);
+                GC.KeepAlive(reached);
+            }
 
-    private Fin<Unit> Prepared(PlannedCall call, object subject)
-        => Try.lift(() => Native.Retained(session => {
-            void* error = null;
-            return NativeMethods.graphics_session_prepare((graphics_session*)session, call.Stated(dated: false), 1u, seconds: null, &error).Answered(error, subject);
-        })).Run();
+            Fin<Unit> Write() => Written(stream, operation.Name, (commands, retained, error) => NativeMethods.graphics_session_record(session, call, 1u, commands, retained, error));
+
+            Fin<Unit> Prepare() {
+                graphics_operation trial = *call;
+                trial.resources = pins.Of<graphics_resource>(System.Array.ConvertAll(roles, static role => role with { version = 0UL }));
+                void* error = null;
+                return NativeMethods.graphics_session_prepare(session, &trial, 1u, seconds: null, &error).Answered(error, operation.Name);
+            }
+        }
+    }
 
     internal static Fin<Unit> Written(CommandStream stream, object subject, StreamCall native) {
         Continuation continued = new(stream);
@@ -110,25 +128,20 @@ internal sealed unsafe class GraphicsSession : IDisposable {
 
     // --- [PARTS]
 
-    private Fin<Option<GraphicsShaders>> Shaders(MetalRenderer renderer, Assembly library, Option<string> resource)
-        => library == typeof(GraphicsSession).Assembly && resource.IsNone ? Option<GraphicsShaders>.None
+    private Fin<Option<NativeResource>> Shaders(MetalRenderer renderer, Assembly library, Option<string> resource)
+        => library == typeof(GraphicsSession).Assembly && resource.IsNone ? Option<NativeResource>.None
             : renderer.Opened((renderer.Pipelines, library, resource), _ => Shaders(library, resource)).Map(static shaders => Some(shaders));
 
-    private Fin<GraphicsShaders> Shaders(Assembly library, Option<string> resource)
+    private Fin<NativeResource> Shaders(Assembly library, Option<string> resource)
         => Try.lift(() => Native.Retained(session => {
             using UnmanagedMemoryStream bytes = resource.Match(Some: name => NativeCall.Shaders(library, name), None: () => NativeCall.Shaders(library));
             scheduling_shaders source = new() { bytes = bytes.PositionPointer, size = (nuint)bytes.Length };
             graphics_shaders* shaders = null;
             graphics_shaders** made = &shaders;
             void* error = null;
-            return NativeMethods.graphics_shaders_create((graphics_session*)session, &source, made, &error).Answered(error, library).Map(_ => new GraphicsShaders(*made));
+            return NativeMethods.graphics_shaders_create((graphics_session*)session, &source, made, &error).Answered(error, library)
+                .Map(_ => new NativeResource((nint)(*made), static address => NativeMethods.graphics_shaders_destroy((graphics_shaders*)address)));
         })).Run();
-
-    public void Dispose() => Native.Dispose();
-}
-
-internal sealed unsafe class GraphicsShaders(graphics_shaders* shaders) : IDisposable {
-    internal NativeResource Native { get; } = new((nint)shaders, static address => NativeMethods.graphics_shaders_destroy((graphics_shaders*)address));
 
     public void Dispose() => Native.Dispose();
 }

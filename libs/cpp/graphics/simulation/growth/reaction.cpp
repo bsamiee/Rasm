@@ -82,15 +82,13 @@ auto scale_of(const simulation_reaction_step& frame, double period) -> std::expe
     const auto& size = frame.domain.size;
     const auto cell = std::max(double{size.x} / frame.cells[0], double{size.y} / frame.cells[1]);
     const bool divides = replicates(asked);
-    return bounded(frame.domain, frame.cells)
-        .and_then([&] { return within("cells", frame.cells[2], 1U, 1U, 3U); })
-        .and_then([&] {
-            return every(within("parameters.model", asked.model, 0, +simulation_reaction_model_fitzhugh_nagumo),
-                within("parameters.rates", asked.rates.x, 0.005, 0.2, 1U),
-                within("parameters.rates", asked.rates.y, divides ? 0.0 : 0.0005, divides ? 0.2 : 0.02, 2U),
-                within("parameters.ratio", asked.ratio, divides ? 0.1 : 0.0, 1.0),
-                within_limits(frame, asked.stretch, asked.speed, asked.period));
-        })
+    return every(bounded(frame.domain, frame.cells),
+        within("cells", frame.cells[2], 1U, 1U, 3U),
+        within("parameters.model", asked.model, 0, +simulation_reaction_model_fitzhugh_nagumo),
+        within("parameters.rates", asked.rates.x, 0.005, 0.2, 1U),
+        within("parameters.rates", asked.rates.y, divides ? 0.0 : 0.0005, divides ? 0.2 : 0.02, 2U),
+        within("parameters.ratio", asked.ratio, divides ? 0.1 : 0.0, 1.0),
+        within_limits(frame, asked.stretch, asked.speed, asked.period))
         .and_then([&] {
             const auto spacing = natural_spacing(asked);
             const auto unit = double{asked.spacing} / spacing;
@@ -119,7 +117,6 @@ auto planned(const simulation_reaction_step& frame, const scheduling_request& re
         const auto raised = supplied(simulation_reaction_role_raised);
         const auto amounts = grid_of(scheduling_format_rgba32_float, cells);
         const auto state = plan.kept(simulation_reaction_role_state, scheduling::as_role(simulation_reaction_role_state, amounts));
-        const std::array drafts{plan.scratch(amounts), plan.scratch(amounts)};
 
         // --- [PULSES]
 
@@ -159,35 +156,40 @@ auto planned(const simulation_reaction_step& frame, const scheduling_request& re
             {.resources = {supplied(simulation_reaction_role_rates), supplied(simulation_reaction_role_pace), supplied(simulation_reaction_role_grain), openness},
                 .records = {record(legs.front())},
                 .constants = model});
-        const auto after = [&](std::size_t index) { return index == 0UZ ? state.previous : index == legs.size() ? state.next : drafts[index % drafts.size()]; };
-        const auto advance = [&](std::size_t index) {
-            constexpr auto padded = std::uint64_t{simulation_reaction_padded} * simulation_reaction_padded;
-            const auto groups = [](std::uint32_t count) static { return (count + simulation_reaction_tile - 1U) / simulation_reaction_tile; };
-            const scheduling_pass pass{
-                .function = "simulation_reaction_advance",
-                .grid = {groups(frame.cells[0]), groups(frame.cells[1]), 1U},
-                .unit = scheduling_unit_groups,
-                .group = {simulation_reaction_padded, simulation_reaction_padded, 1U}
-            };
-            plan.add(pass,
-                {texture(0U, after(index + 1U), scheduling_access_written),
-                    texture(1U, after(index)),
-                    texture(2U, prepared[0]),
-                    texture(3U, prepared[1]),
-                    memory(0U, padded * sizeof(packed_float4)),
-                    memory(1U, 2U * padded * sizeof(packed_float2))},
-                {.records = {record(legs[index])}, .constants = model});
+        constexpr auto padded = std::uint64_t{simulation_reaction_padded} * simulation_reaction_padded;
+        const auto groups = [](std::uint32_t count) static { return (count + simulation_reaction_tile - 1U) / simulation_reaction_tile; };
+        const scheduling_pass pass{
+            .function = "simulation_reaction_advance",
+            .grid = {groups(frame.cells[0]), groups(frame.cells[1]), 1U},
+            .unit = scheduling_unit_groups,
+            .group = {simulation_reaction_padded, simulation_reaction_padded, 1U}
         };
-        std::ranges::for_each(std::views::indices(legs.size()), [&](std::size_t index) {
-            const auto raise = [&] {
-                run(plan,
-                    "simulation_reaction_raise",
-                    cells,
-                    {after(index + 1U)},
-                    {.resources = {after(index), index > 0U || lays ? raised : Resource::none, openness}, .records = {record(legs[index])}, .constants = model});
-            };
-            legs[index].steps > 0U ? advance(index) : raise();
-        });
+        evolve(
+            legs.size(),
+            state.previous,
+            state.next,
+            [&] { return plan.scratch(amounts); },
+            [&](Resource before, Resource after, std::size_t index) {
+                const auto& leg = legs[index];
+                const auto advance = [&] {
+                    plan.add(pass,
+                        {texture(0U, after, scheduling_access_written),
+                            texture(1U, before),
+                            texture(2U, prepared[0]),
+                            texture(3U, prepared[1]),
+                            memory(0U, padded * sizeof(packed_float4)),
+                            memory(1U, 2U * padded * sizeof(packed_float2))},
+                        {.records = {record(leg)}, .constants = model});
+                };
+                const auto raise = [&] {
+                    run(plan,
+                        "simulation_reaction_raise",
+                        cells,
+                        {after},
+                        {.resources = {before, index > 0U || lays ? raised : Resource::none, openness}, .records = {record(leg)}, .constants = model});
+                };
+                leg.steps > 0U ? advance() : raise();
+            });
         return plan;
     });
 }
@@ -196,9 +198,6 @@ auto planned(const simulation_reaction_step& frame, const scheduling_request& re
 
 extern "C" auto simulation_reaction_maximum_cell(const simulation_reaction_parameters* parameters) noexcept -> double { return double{parameters->spacing} / natural_spacing(*parameters) * coarsest; }
 
-extern "C" auto simulation_reaction_plan(const simulation_reaction_step* frame, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
-    -> std::size_t {
-    return scheduling::stated([&] { return planned(*frame, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(simulation_reaction, simulation_reaction_step, frame)
 
 }

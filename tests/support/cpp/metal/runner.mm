@@ -10,8 +10,10 @@
 #include <benchmark/types.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -26,6 +28,7 @@
 #include <ratio>
 #include <span>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <tuple>
 #include <utility>
@@ -40,6 +43,7 @@
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "graphics/scheduling/errors.hxx"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/session/session.h"
@@ -64,6 +68,7 @@ using graphics::scheduling::Group_memory;
 using graphics::scheduling::Mapping;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Queue;
+using graphics::scheduling::role_mask;
 using graphics::scheduling::Schedule;
 using graphics::scheduling::Step;
 
@@ -73,16 +78,16 @@ constexpr auto window = 8UZ;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto median(std::vector<double> times) -> double {
+auto median(std::span<double> times) -> double {
     const auto middle = times.begin() + static_cast<std::ptrdiff_t>(times.size() / 2U);
     std::ranges::nth_element(times, middle);
     return std::midpoint(*std::ranges::max_element(times.begin(), middle), *middle);
 }
 
-auto settled(const std::function<std::expected<double, std::string>()>& submit) -> std::expected<void, std::string> {
+auto settled(const std::invocable auto& submit) -> std::expected<void, std::string> {
     constexpr auto most_windows = 64UZ;
     constexpr auto agreement = 0.05;
-    const auto typical = [&] { return data::outcomes::traverse(std::views::indices(window), [&](std::size_t) { return submit(); }).transform(median); };
+    const auto typical = [&] { return data::outcomes::traverse(std::views::indices(window), [&](std::size_t) { return submit(); }).transform([](auto times) static { return median(times); }); };
     const auto from = [&typical](this const auto& self, std::optional<double> before, std::size_t left) -> std::expected<void, std::string> {
         return left == 0U ? std::expected<void, std::string>{std::unexpect, "GPU time never settled"}
                           : typical().and_then([&](double now) { return before && std::abs(now - *before) <= agreement * *before ? std::expected<void, std::string>{} : self(now, left - 1U); });
@@ -103,13 +108,12 @@ auto resource_of(id<MTLDevice> device, Extent extent, const Given& given) -> id<
 
 auto room_for(id<MTLDevice> device, Extent extent, const Work& work) -> id<MTLResource> _Nullable {
     return work.expected.visit(Overloaded{
-        [&](const std::function<bool(std::span<const Texel>)>&) -> id<MTLResource> { return picture_of(device, work.size.value_or(extent)); },
+        [&](const std::function<bool(std::span<const Texel>)>&) -> id<MTLResource> { return work.size.value_or(extent).texture(device); },
         [&](const std::vector<std::uint32_t>& words) -> id<MTLResource> {
-            const auto most = std::ranges::fold_left(work.given, words.size(), [](std::size_t held, const Given& given) static {
-                return given.content.visit(Overloaded{
-                    [held](const std::vector<std::uint32_t>& items) { return std::max(held, items.size()); }, [held](const std::function<Texel(std::uint32_t, std::uint32_t)>&) { return held; }
-                });
-            });
+            const auto count = [](const Given& given) static {
+                return given.content.visit(Overloaded{[](const std::vector<std::uint32_t>& items) static { return items.size(); }, [](const auto&) static { return 0UZ; }});
+            };
+            const auto most = std::ranges::fold_left(work.given | std::views::transform(count), words.size(), std::ranges::max);
             return [device newBufferWithLength:most * sizeof(std::uint32_t) options:MTLResourceStorageModeShared];
         }
     });
@@ -117,23 +121,24 @@ auto room_for(id<MTLDevice> device, Extent extent, const Work& work) -> id<MTLRe
 
 auto holds(const Work& work, id<MTLResource> made) -> bool {
     return work.expected.visit(Overloaded{
-        [&](const std::function<bool(std::span<const Texel>)>& accepts) { return accepts(texels_of(static_cast<id<MTLTexture>>(made))); },
+        [&](const std::function<bool(std::span<const Texel>)>& accepts) { return accepts(test::metal::texels<Texel>(static_cast<id<MTLTexture>>(made))); },
         [&](const std::vector<std::uint32_t>& words) { return std::ranges::equal(test::metal::buffer_span<const std::uint32_t>(static_cast<id<MTLBuffer>>(made)).first(words.size()), words); }
     });
 }
 
 // --- [PASSES]
 
-auto passes_of(const Step& step) -> std::vector<Pass> {
-    return step.visit<std::vector<Pass>>(Overloaded{
-        [](const Pass& pass) static { return std::vector{pass}; },
-        [](const Drawing& drawing) static { return drawing.draws | std::views::transform(&Draw::pass) | std::ranges::to<std::vector>(); },
-        [](const One_of<Fill, Copy, Command, Framework, Mapping> auto&) static { return std::vector<Pass>{}; }
+auto passes_of(const Step& step [[clang::lifetimebound]]) {
+    static constexpr auto passes = [](std::span<const Pass> compute, std::span<const Draw> draws) static { return std::views::concat(compute, draws | std::views::transform(&Draw::pass)); };
+    return step.visit(Overloaded{
+        [](const Pass& pass) static { return passes(std::span{&pass, 1UZ}, {}); },
+        [](const Drawing& drawing) static { return passes({}, drawing.draws); },
+        [](const One_of<Fill, Copy, Command, Framework, Mapping> auto&) static { return passes({}, {}); }
     });
 }
 
-auto record_pipelines(benchmark::State& state, const Queue& queue, std::span<const Pass> passes) -> void {
-    const auto built = [&](const Pass& pass) {
+auto record_pipelines(benchmark::State& state, const Queue& queue, std::ranges::input_range auto&& passes) -> void {
+    const auto built = [&](const Pass& pass) -> Built {
         auto limits = queue.built(pass.kernel).value_or(Built{});
         limits.group_bytes = std::ranges::fold_left(pass.memory | std::views::transform(&Group_memory::bytes), limits.group_bytes, std::plus{});
         return limits;
@@ -147,20 +152,22 @@ auto record_pipelines(benchmark::State& state, const Queue& queue, std::span<con
 }
 
 auto record_passes(benchmark::State& state, const Queue& queue, std::span<const Step> steps) -> std::expected<void, Failure> {
-    std::map<std::string, std::vector<double>> rounds;
+    std::map<std::string_view, std::array<double, window>> rounds;
+    std::vector<std::span<double, window>> samples;
+    samples.reserve(steps.size());
+    std::ranges::for_each(steps, [&](const Step& step) {
+        const auto passes = passes_of(step);
+        samples.emplace_back(rounds[passes.empty() ? "transfer" : std::string_view{passes.front().kernel.name}]);
+    });
     const auto timed = [&](std::size_t round) {
-        return each(steps, [&](const Step& step) {
+        return each(std::views::zip(steps, samples), [&](const auto& row) {
+            const auto& [step, times] = row;
             const auto before = queue.usage().seconds;
-            return queue.submit([&](Schedule& schedule) { return schedule.run(step); }).transform([&] {
-                const auto passes = passes_of(step);
-                auto& times = rounds[passes.empty() ? "transfer" : passes.front().kernel.name];
-                times.resize(window);
-                times[round] += queue.usage().seconds - before;
-            });
+            return queue.submit([&](Schedule& schedule) { return schedule.run(step); }).transform([&] { times[round] += queue.usage().seconds - before; });
         });
     };
     return each(std::views::indices(window), timed).transform([&] {
-        std::ranges::for_each(rounds, [&](const auto& row) { state.counters[std::format("pass_{}_ns", row.first)] = benchmark::Counter{1.0e9 * median(row.second)}; });
+        std::ranges::for_each(rounds, [&](auto& row) { state.counters[std::format("pass_{}_ns", row.first)] = benchmark::Counter{1.0e9 * median(row.second)}; });
     });
 }
 
@@ -175,10 +182,10 @@ auto inspected(benchmark::State& state, id<MTL4CommandQueue> commands, const gra
         .planner = stated.planner, .record = stated.record, .request = stated.request, .resources = bound, .stream = stated.stream != nullptr ? &stream : nullptr
     };
     const auto recorded = Queue::open(commands, {.shaders = std::span{&shaders, 1UZ}, .archives = folder}).and_then([&](const std::shared_ptr<Queue>& queue) {
-        return queue->steps(std::span{&operation, 1UZ}).and_then([&](const graphics::scheduling::Recording& recording) {
-            const auto passes = recording.steps | std::views::transform(passes_of) | std::views::join | std::ranges::to<std::vector>();
+        return queue->steps(std::span{&operation, 1UZ}).and_then([&](const auto& steps) {
+            auto passes = steps | std::views::transform(passes_of) | std::views::join;
             const auto kernels = passes | std::views::transform(&Pass::kernel) | std::ranges::to<std::vector>();
-            return queue->prepare(std::span{kernels}).and_then([&] { return record_passes(state, *queue, recording.steps); }).transform([&] { record_pipelines(state, *queue, passes); });
+            return queue->prepare(std::span{kernels}).and_then([&] { return record_passes(state, *queue, steps); }).transform([&] { record_pipelines(state, *queue, passes); });
         });
     });
     std::error_code absent{};
@@ -210,46 +217,20 @@ auto record_gpu_context() -> void {
             {"render_imageblock_sample_bytes", {.budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes}},
             {"pipeline_archive_bytes", {.budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes}},
             {"pass_*_ns", {.sampling = Sampling::context, .unit = Unit::nanoseconds}}});
-    benchmark::AddCustomContext("gpu", named(MTLCreateSystemDefaultDevice()));
+    benchmark::AddCustomContext("gpu", test::metal::default_device().transform(named).value_or("unavailable"));
 }
 
 // --- [PICTURES]
 
 auto extent_of(const benchmark::State& state) -> Extent { return {.width = static_cast<std::uint32_t>(state.range(0)), .height = static_cast<std::uint32_t>(state.range(1))}; }
 
-auto picture_of(id<MTLDevice> device, Extent extent) -> id<MTLTexture> _Nullable {
-    MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:extent.width height:extent.height mipmapped:NO];
-    descriptor.storageMode = MTLStorageModeShared;
-    descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget;
-    return [device newTextureWithDescriptor:descriptor];
-}
-
-auto picture_of(id<MTLDevice> device, Extent extent, const std::function<Texel(std::uint32_t, std::uint32_t)>& texel) -> id<MTLTexture> _Nullable {
-    const id<MTLTexture> picture = picture_of(device, extent);
-    write_texels(picture, texel);
-    return picture;
-}
-
-auto write_texels(id<MTLTexture> _Nullable target, const std::function<Texel(std::uint32_t, std::uint32_t)>& texel) -> void {
-    const auto region = MTLRegionMake2D(0U, 0U, target.width, target.height);
-    const auto texels = std::views::indices(region.size.width * region.size.height)
-                        | std::views::transform([&texel, width = region.size.width](std::size_t at) { return texel(static_cast<std::uint32_t>(at % width), static_cast<std::uint32_t>(at / width)); })
-                        | std::ranges::to<std::vector>();
-    [target replaceRegion:region mipmapLevel:0U withBytes:texels.data() bytesPerRow:region.size.width * sizeof(Texel)];
-}
-
-auto texels_of(id<MTLTexture> picture) -> std::vector<Texel> {
-    const auto region = MTLRegionMake2D(0U, 0U, picture.width, picture.height);
-    std::vector<Texel> texels(region.size.width * region.size.height);
-    [picture getBytes:texels.data() bytesPerRow:region.size.width * sizeof(Texel) fromRegion:region mipmapLevel:0U];
-    return texels;
-}
-
 // --- [MEASUREMENT]
 
-auto measure_gpu(benchmark::State& state, const std::function<std::expected<double, std::string>()>& submit, benchmark::IterationCount batch, std::chrono::steady_clock::time_point (&now)() noexcept)
-    -> std::expected<void, std::string> {
-    const id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+auto measure_gpu(benchmark::State& state,
+    id<MTLDevice> device,
+    const std::function<std::expected<double, std::string>()>& submit,
+    benchmark::IterationCount batch,
+    std::chrono::steady_clock::time_point (&now)() noexcept) -> std::expected<void, std::string> {
     const auto timed = [&submit] {
         return submit().and_then([](double seconds) static {
             return std::isfinite(seconds) && seconds > 0.0 ? std::expected<double, std::string>{seconds} : std::expected<double, std::string>{std::unexpect, "The GPU reported no time"};
@@ -291,18 +272,15 @@ auto run_plan(benchmark::State& state, Extent extent, const Work& work, std::fil
         const auto measured = opened.and_then([&] {
             const std::unique_ptr<graphics_stream, std::constant_wrapper<graphics_stream_destroy>> stream{work.followed ? graphics_stream_create() : nullptr};
             const auto held = work.given | std::views::transform([&](const Given& given) { return resource_of(device, extent, given); }) | std::ranges::to<std::vector>();
-            const id<MTLResource> made = room_for(device, extent, work);
+            NS_VALID_UNTIL_END_OF_SCOPE const id<MTLResource> made = room_for(device, extent, work);
             std::vector<graphics_resource> resources(std::ranges::fold_left(work.given | std::views::transform(&Given::role), work.wanted, std::ranges::max) + 1UZ);
             std::ranges::for_each(std::views::zip(work.given, held), [&](const auto& row) { resources[std::get<0>(row).role].object = std::get<1>(row); });
             resources[work.wanted].object = made;
-            const auto bits = std::ranges::fold_left(work.given, std::uint64_t{}, [](std::uint64_t among, const Given& given) static { return among | (1ULL << given.role); });
+            const auto bits = std::ranges::fold_left(work.given, std::uint64_t{}, [](std::uint64_t among, const Given& given) static { return among | role_mask(given.role); });
             const graphics_operation operation{
-                .planner =
-                    [](const void* plan, const scheduling_request* request, void* storage, std::size_t room, scheduling_refusal* refusal) static {
-                        return static_cast<const Plan*>(plan)->states(request, storage, room, refusal);
-                    },
-                .record = &work.plan,
-                .request = {.width = extent.width, .height = extent.height, .held = bits, .wanted = 1ULL << work.wanted},
+                .planner = work.plan.planner,
+                .record = work.plan.record.get(),
+                .request = {.width = extent.width, .height = extent.height, .held = bits, .wanted = role_mask(work.wanted)},
                 .resources = resources.data(),
                 .resource_count = resources.size(),
                 .stream = stream.get()
@@ -312,12 +290,13 @@ auto run_plan(benchmark::State& state, Extent extent, const Work& work, std::fil
                 return call<graphics_session_run>(session.get(), operations.data(), operations.size(), nullptr).transform([&] { return graphics_session_usage_read(session.get()).seconds - before; });
             };
             const std::span once{&operation, 1UZ};
-            return submit(once)
-                .and_then([&](double) { return submit(once); })
+            const bool ready = (!work.followed || stream) && made != nil && std::ranges::all_of(held, [](id<MTLResource> resource) static { return resource != nil; });
+            const auto started = ready ? submit(once) : std::expected<double, std::string>{std::unexpect, "Cannot allocate the operation's resources"};
+            return started.and_then([&](double) { return submit(once); })
                 .and_then([&](double seconds) {
                     const auto least = timed_ticks / static_cast<double>([device queryTimestampFrequency]);
                     const std::vector operations(static_cast<std::size_t>(std::clamp(std::ceil(least / seconds), 1.0, most_repeats)), operation);
-                    return measure_gpu(state, [&] { return submit(operations); }, static_cast<benchmark::IterationCount>(operations.size()));
+                    return measure_gpu(state, device, [&] { return submit(operations); }, static_cast<benchmark::IterationCount>(operations.size()));
                 })
                 .transform([&] {
                     state.counters["gpu_peak_bytes"] = benchmark::Counter{static_cast<double>(graphics_session_usage_read(session.get()).peak)};

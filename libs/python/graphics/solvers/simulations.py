@@ -86,7 +86,7 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """
         record = self.library.records.structure("field_picture")()
         read = self.library.call(f"simulation_{solver.kind}_field_read", solver.kind, solver.native, frame=self, quantity=quantity, volume=record)
-        texture = read.bind(lambda _: present(solver.kind, quantity, record.picture.texture)).bind(lambda address: self.library.queue.texture(address, keeper=self))
+        texture = read.bind(lambda _: present(solver.kind, quantity, record.picture.texture)).bind(lambda address: self.library.texture(address, keeper=self))
         return texture.map(lambda texture: Volume(texture=texture, native=record))
 
     def read(self, solver: Solver, name: str, /) -> Outcome[Mapping[str, object]]:
@@ -103,7 +103,7 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         def shown(kind: str, row: str | None, value: object, /) -> Outcome[object]:
             if kind != "void" or not isinstance(value, int):
                 return Ok(to_builtins(value))
-            return queue.texture(value, keeper=self) if row is None else Ok(queue.buffer(value, records.rows(row), keeper=self))
+            return self.library.texture(value, keeper=self) if row is None else Ok(queue.buffer(value, records.rows(row), keeper=self))
 
         def answered(outputs: Mapping[str, str], /) -> Outcome[Mapping[str, object]]:
             filled = {name: records.structure(kind)() if kind in layouts else ctypes.c_void_p() for name, kind in outputs.items()}

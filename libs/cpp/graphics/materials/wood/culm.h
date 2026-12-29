@@ -8,8 +8,6 @@
 #include "log.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/textiles/fibers.h"
-#include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/section.h"
@@ -86,6 +84,11 @@ struct Culm_node {
 
 // --- [NODES]
 
+static inline auto arc_offset(const Dual<2> angle, const float origin, const float radius) -> Dual<2> {
+    const Dual<2> turned = angle - origin;
+    return (turned - metal::rint(turned.value)) * (math_tau * radius);
+}
+
 [[gnu::always_inline]] inline auto material_culm_nodes::around(const Dual<2> along, const Dual<2> angle, const float radius, const Lattice_repeat beat, const float pixel, const uint stalk) const
     -> Culm_node {
     const float pitch = beat.pitch.x;
@@ -109,8 +112,7 @@ struct Culm_node {
             max(held.crossing, crossing),
             crossing.value > held.crossing.value ? -2.0F / width * beyond.value * crossing.value : held.veering);
         const auto budded = [&]() __attribute__((always_inline)) {
-            const Dual<2> turned = angle - (side + 0.5F * float(place & 1));
-            const Dual<2> beside = (turned - metal::rint(turned.value)) * (math_tau * radius);
+            const Dual<2> beside = arc_offset(angle, side + 0.5F * float(place & 1), radius);
             const Dual<2> spear = exp(-squared((above - width - bud) / bud) - squared(beside * (2.0F / bud)));
             const Dual<2> run = shape_coverage(-above, width) * saturate(1.0F - above / pitch) * exp(-squared(beside / (0.4F * radius)));
             return with<&Culm_node::bud, &Culm_node::channel>(ringed, max(held.bud, spear), max(held.channel, run));
@@ -130,15 +132,17 @@ struct Culm_node {
 
     // --- [NODES]
 
-    const bool downward = metal::abs(at.dy.x) > metal::abs(at.dx.x);
-    const Surface_location within = held.unit.within;
-    const float2 half_extent = float3(held.unit.half_extent).xy;
-    const bool pieced = present(half_extent);
-    const float walked = pieced ? metal::abs(downward ? within.dy.x : within.dx.x) : metal::length(downward ? held.site.dy : held.site.dx);
-    const float laid = pieced ? 2.0F * half_extent.x : downward ? held.period.length.y : held.period.length.x;
-    const Lattice_repeat beat =
-        Lattice_repeat::fitted(Pattern_period(float2(laid * safe_div(metal::abs(downward ? at.dy.x : at.dx.x), walked), 0.0F), held.period.stretch), float2(nodes.spacing, 1.0F));
     const bool jointed = nodes.spacing * nodes.width > 0.0F;
+    const auto paced = [&] {
+        const float2 walk = metal::abs(stem[0].slope);
+        const int axis = int(walk.y > walk.x);
+        const float2 half_extent = float3(held.unit.half_extent).xy;
+        const bool pieced = present(half_extent);
+        const float walked = pieced ? metal::abs(float2(held.unit.within.dx.x, held.unit.within.dy.x)[axis]) : metal::length(axis == 0 ? held.site.dx : held.site.dy);
+        const float laid = pieced ? 2.0F * half_extent.x : held.period.length[axis];
+        return Lattice_repeat::fitted(Pattern_period(float2(laid * safe_div(walk[axis], walked), 0.0F), held.period.stretch), float2(nodes.spacing, 1.0F));
+    };
+    const Lattice_repeat beat = jointed ? paced() : Lattice_repeat{};
     const Culm_node node = jointed ? nodes.around(stem[0], angle, radius, beat, at.footprint(), stalk) : Culm_node{};
     const Dual<2> crossing = node.crossing;
     const float2 sway = crossing.value * nodes.sway > 0.0F ? nodes.sway * (2.0F * unit_draws(int4(int2(metal::floor(at.point.yz / nodes.width)), 2, 0), stalk).xy - 1.0F) : float2(0.0F);
@@ -171,9 +175,8 @@ struct Culm_node {
     const auto parted = [&] {
         const float number = metal::floor(at.point.x / beat.pitch.x);
         const float4 draw = unit_draws(int4(int(beat.wrapped(float2(number, 0.0F)).x), 3, 0, 0), stalk);
-        const Dual<2> turned = angle - draw.y;
         const Dual<2> closing = 1.0F - squared(2.0F * (stem[0] / beat.pitch.x - number) - 1.0F);
-        const Dual<2> beside = (turned - metal::rint(turned.value)) * (math_tau * radius);
+        const Dual<2> beside = arc_offset(angle, draw.y, radius);
         return draw.x < splitting ? outline_coverage(beside, (0.5F + 0.5F * draw.z) * split * closing) : Dual<2>();
     };
     const Dual<2> crack = jointed && splitting * split > 0.0F ? parted() : Dual<2>();

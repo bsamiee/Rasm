@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <numbers>
@@ -13,6 +12,7 @@
 #include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+#include "graphics/shading/kernel.h"
 #include "morphology.hxx"
 
 namespace graphics::imaging {
@@ -37,9 +37,8 @@ using scheduling::within;
 
 auto swept(Plan& plan, Resource picture, const scheduling_resource& content, std::span<const imaging_extremum_line> lines, const scheduling_resource& output) -> Resource {
     const auto& [width, height, _] = content.extent;
-    auto runs = content;
-    runs.kind = scheduling_resource_kind_planes;
-    runs.extent[2] = 2U;
+    auto runs = scheduling::planes(content.format, width, height, 2U);
+    runs.step = content.step;
     return std::ranges::fold_left(lines, picture, [&](Resource held, const imaging_extremum_line& line) {
         const bool level = line.down == 0;
         const auto steps = texels(std::abs(line.radius));
@@ -68,7 +67,7 @@ auto shaped(Plan& plan, Resource picture, const imaging_extremum& extremum, cons
     const auto used = std::span{lines}.subspan(column ? 1UZ : 0UZ, count);
     const auto margin = 2U * static_cast<std::uint32_t>(std::abs(slant));
     auto content = plan.picture(scheduling_format_rgba32_float);
-    const auto extent = [margin](std::uint32_t length) { return std::min<std::uint32_t>(length + margin, imaging_extremum_longest_side); };
+    const auto extent = [margin](std::uint32_t length) { return std::min<std::uint32_t>(length + margin, shading_grid_longest_side); };
     content.extent[0] = extent(content.extent[0]);
     content.extent[1] = extent(content.extent[1]);
     return swept(plan, picture, content, used, output);
@@ -79,8 +78,8 @@ auto planned(const imaging_extremum& extremum, const scheduling_request& request
     const auto fewest = tabled ? 1.0 : 0.0;
     const auto longest = static_cast<double>(std::max(request.width, request.height));
     return every(within("radius", std::abs(extremum.radius), tabled ? least_normal : 0.0, tabled ? greatest_finite : longest),
-        within("columns", extremum.columns, fewest, imaging_extremum_longest_side),
-        within("rows", extremum.rows, fewest, imaging_extremum_longest_side),
+        within("columns", extremum.columns, fewest, shading_grid_longest_side),
+        within("rows", extremum.rows, fewest, shading_grid_longest_side),
         supplies(request, imaging_extremum_role_table, "table", tabled))
         .transform([&] {
             Plan plan{request, imaging_extremum_role_extreme};
@@ -91,14 +90,14 @@ auto planned(const imaging_extremum& extremum, const scheduling_request& request
                 const auto table = plan.required(imaging_extremum_role_table, standing_whole(plane(scheduling_format_any, extremum.columns, extremum.rows)));
                 const Reach reach{.across = static_cast<std::uint16_t>(extremum.columns / 2U), .down = static_cast<std::uint16_t>(extremum.rows / 2U)};
                 const auto taps = extremum.columns * extremum.rows;
-                const auto pass = taps < scheduling_group_threads ? scheduling_pass{.function = "imaging_extremum_table", .weight = static_cast<float>(taps)}
-                                                                  : scheduling_pass{
-                                                                        .function = "imaging_extremum_group",
-                                                                        .unit = scheduling_unit_groups,
-                                                                        .group = {scheduling_group_threads, 1U, 1U},
-                                                                        .weight = static_cast<float>(taps) / static_cast<float>(scheduling_group_threads)
-                                                                    };
-                return plan.run(pass, finished, {.resources = {picture, table}, .records = {Record{extremum.radius}}, .reach = {reach, Reach{}}});
+                const bool grouped = taps >= scheduling_group_threads;
+                const auto threads = grouped ? std::uint32_t{scheduling_group_threads} : 0U;
+                return plan.run({.function = "imaging_extremum_table",
+                                    .unit = grouped ? scheduling_unit_groups : scheduling_unit_threads,
+                                    .group = {threads, grouped, grouped},
+                                    .weight = static_cast<float>(taps) / static_cast<float>(std::max(threads, 1U))},
+                    finished,
+                    {.resources = {picture, table}, .records = {Record{extremum.radius}}, .constants = {scheduling::constant(imaging_extremum_constant_group, grouped)}, .reach = {reach, Reach{}}});
             };
             plan.deliver(imaging_extremum_role_extreme, tabled ? under_table() : shaped(plan, picture, extremum, finished));
             return plan;
@@ -113,8 +112,6 @@ auto extremum_within(Plan& plan, Resource picture, const scheduling_resource& co
     return swept(plan, picture, content, used, output);
 }
 
-extern "C" auto imaging_extremum_plan(const imaging_extremum* extremum, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*extremum, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_extremum, imaging_extremum, extremum)
 
 }

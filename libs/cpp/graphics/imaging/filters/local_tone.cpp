@@ -4,7 +4,6 @@
 #include <array>
 #include <bit>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <iterator>
@@ -46,7 +45,7 @@ using scheduling::within_limits;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Averaged {
-    std::uint32_t planes;
+    scheduling_resource layers;
     std::uint32_t first;
     std::uint32_t last;
 };
@@ -111,56 +110,34 @@ auto gain_over(std::span<const imaging_detail_gain> gains, float width) -> float
     return apart > 0.0F ? std::lerp(narrower.gain, wider.gain, std::log2(width / narrower.width) / apart) : narrower.gain;
 }
 
-auto band_gains(std::span<const imaging_detail_gain> gains, std::uint32_t side, std::uint32_t levels) -> std::vector<float> {
-    auto held = std::views::indices(gains.empty() ? 0U : levels)
-                | std::views::transform([&](std::uint32_t band) { return gain_over(gains, std::ldexp(1.0F, static_cast<int>(band)) / static_cast<float>(side)); })
-                | std::ranges::to<std::vector>();
-    const auto last = std::ranges::find_last_if(held, [](float gain) static { return std::abs(gain) > 0.0F; });
-    held.erase(last.empty() ? held.begin() : std::next(last.begin()), held.end());
-    return held;
-}
-
 // --- [LEVELS]
 
-auto level_content(const Averaged& averages, const scheduling_resource& picture, std::uint32_t level) -> scheduling_resource {
-    auto content = halved(picture, level);
-    content.kind = scheduling_resource_kind_planes;
-    content.extent[2] = averages.planes;
-    return averages.last == 0U ? scheduling_resource{} : content;
-}
-
-auto begun(Plan& plan, const imaging_local_tone_pass& pass, const scheduling_resource& picture, const Averaged& bases, const Averaged& hazes, const std::vector<Resource>& reads)
-    -> std::array<Resource, 2> {
-    const auto built = [&](const Averaged& base, const Averaged& haze, std::uint32_t level) {
+auto begun(Plan& plan, const imaging_local_tone_pass& pass, const Averaged& bases, const Averaged& hazes, const std::vector<Resource>& reads) -> std::array<Resource, 2> {
+    const auto built = [&](std::uint32_t level) {
+        const auto base = level == bases.first ? halved(bases.layers, level) : scheduling_resource{};
+        const auto haze = level == hazes.first ? halved(hazes.layers, level) : scheduling_resource{};
         const auto taps = static_cast<float>(1U << (2U * level));
         const auto beside = around(static_cast<std::uint16_t>((1U << level) / 2U));
-        const auto texels = halved(picture, level);
-        return plan.run(
-            {.function = "imaging_tone_averages", .grid = {texels.extent[0], texels.extent[1], 1U}, .cut = scheduling_axis_flags_all, .weight = taps * static_cast<float>(base.planes + haze.planes)},
-            std::array{level_content(base, picture, level), level_content(haze, picture, level)},
-            {.resources = haze.last == 0U ? std::vector{reads.front()} : reads, .records = {Record{pass}, Record{level}}, .reach = {beside, Reach{}, beside}});
+        const auto& texels = level == bases.first ? base : haze;
+        const auto pair = plan.run({.function = "imaging_tone_averages",
+                                       .grid = {texels.extent[0], texels.extent[1], 1U},
+                                       .cut = scheduling_axis_flags_all,
+                                       .weight = taps * static_cast<float>(base.extent[2] + haze.extent[2])},
+            std::array{base, haze},
+            {.resources = level == hazes.first ? reads : std::vector{reads.front()}, .records = {Record{pass}, Record{level}}, .reach = {beside, Reach{}, beside}});
+        return std::array{pair[0], pair[1]};
     };
-    const Averaged none{};
-    const auto together = [&] {
-        const auto both = built(bases, hazes, bases.first);
-        return std::array{both[0], both[1]};
-    };
-    const auto apart = [&] {
-        const auto base = bases.last > 0U ? built(bases, none, bases.first)[0] : Resource::none;
-        const auto haze = hazes.last > 0U ? built(none, hazes, hazes.first)[1] : Resource::none;
-        return std::array{base, haze};
-    };
-    return bases.last > 0U && bases.first == hazes.first ? together() : apart();
+    const auto pair = bases.first > 0U ? built(bases.first) : std::array<Resource, 2>{};
+    return {pair[0], hazes.first > 0U && hazes.first != bases.first ? built(hazes.first)[1] : pair[1]};
 }
 
-auto widened(Plan& plan, const scheduling_resource& picture, const Averaged& averages, Resource finest) -> std::vector<Resource> {
+auto widened(Plan& plan, const Averaged& averages, Resource finest) -> std::vector<Resource> {
     std::vector<Resource> levels(averages.last, Resource::none);
-    std::ranges::for_each(std::views::iota(averages.first, averages.last + 1U) | std::views::filter([](std::uint32_t level) static { return level > 0U; }), [&](std::uint32_t level) {
-        const auto reduced = [&] {
-            return plan.run(
-                {.function = "imaging_tone_reduced", .grid = {0U, 0U, averages.planes}}, level_content(averages, picture, level), {.resources = {levels[level - 2U]}, .reach = {around(1U)}});
-        };
-        levels[level - 1U] = level == averages.first ? finest : reduced();
+    std::ranges::for_each(std::views::iota(std::max(averages.first, 1U), averages.last + 1U), [&](std::uint32_t level) {
+        levels[level - 1U] = level == averages.first ? finest
+                                                     : plan.run({.function = "imaging_tone_reduced", .grid = {0U, 0U, averages.layers.extent[2]}},
+                                                           halved(averages.layers, level),
+                                                           {.resources = {levels[level - 2U]}, .reach = {around(1U)}});
     });
     return levels;
 }
@@ -209,41 +186,45 @@ auto planned(const imaging_tone_by_area& settings, const scheduling_request& req
         const auto whole = whole_of(settings, request);
         const auto side = std::min(whole.x, whole.y);
         const auto last = std::min(static_cast<std::uint32_t>(std::bit_width(std::max(whole.x, whole.y) - 1U)), std::uint32_t{imaging_local_tone_levels});
-        const auto gains = band_gains(borrowed(settings.gains, settings.gain_count), side, last);
+        const auto curve = borrowed(settings.gains, settings.gain_count);
+        std::array<float, imaging_local_tone_levels + 1U> gains{};
+        std::ranges::transform(
+            std::views::indices(curve.empty() ? 0U : last), gains.begin(), [&](std::uint32_t band) { return gain_over(curve, std::ldexp(1.0F, static_cast<int>(band)) / static_cast<float>(side)); });
+        const auto bands = std::ranges::find_if(gains | std::views::reverse, [](float gain) static { return gain != 0.0F; }).base() - gains.begin();
         const auto base = shapes(tone) ? std::min(level_across(settings.area, side), last) : 0U;
         const auto shared = std::max(level_across(settings.veil, side), veil == Resource::none ? 1U : 0U);
         const imaging_local_tone_pass pass{
             .tone = tone,
             .references = reference_count(tone),
-            .levels = std::max(base, static_cast<std::uint32_t>(gains.size())),
+            .levels = std::max(base, static_cast<std::uint32_t>(bands)),
             .base = base,
             .veil = clears(tone) ? std::min(shared, last) : 0U,
             .origin = settings.origin,
             .whole = whole
         };
-        const auto gain = [&](std::uint32_t band) { return band < gains.size() && std::abs(gains[band]) > 0.0F; };
-        const auto is_read = [&](std::uint32_t level) { return gain(level - 1U) || gain(level) || level == pass.base; };
-        const auto stored = std::views::iota(2U, std::max(pass.levels, 1U) + 1U) | std::views::filter(is_read) | std::ranges::to<std::vector>();
-        const auto averages = [](std::uint32_t planes, std::uint32_t finest, std::uint32_t widest) static {
-            return Averaged{.planes = planes, .first = std::min(finest, std::uint32_t{imaging_local_tone_direct_level}), .last = widest};
+        const auto is_read = [&](std::uint32_t level) { return gains[level - 1U] != 0.0F || gains[level] != 0.0F || level == pass.base; };
+        auto stored = std::views::iota(2U, std::max(pass.levels, 1U) + 1U) | std::views::filter(is_read);
+        const auto averages = [&](std::uint32_t planes, std::uint32_t finest, std::uint32_t widest) {
+            return Averaged{
+                .layers = scheduling::planes(scheduling_format_rgba16_float, request.width, request.height, planes),
+                .first = std::min(finest, std::uint32_t{imaging_local_tone_direct_level}),
+                .last = widest
+            };
         };
-        const auto bases = stored.empty() ? Averaged{} : averages(pass.references / 4U + 1U, stored.front(), stored.back());
+        const auto bases = stored.empty() ? Averaged{} : averages(pass.references / 4U + 1U, stored.front(), pass.levels);
         const auto hazes = pass.veil == 0U ? Averaged{} : averages((pass.references + 1U) / 2U, pass.veil, pass.veil);
-        const auto content = plan.picture(scheduling_format_rgba16_float);
-        const auto [base_finest, haze_finest] = begun(plan, pass, content, bases, hazes, {scene, air, veil});
-        const auto levels = widened(plan, content, bases, base_finest);
-        const auto haze = widened(plan, content, hazes, haze_finest);
+        const auto [base_finest, haze_finest] = begun(plan, pass, bases, hazes, {scene, air, veil});
+        const auto levels = widened(plan, bases, base_finest);
+        const auto haze = widened(plan, hazes, haze_finest);
         auto reads = std::vector{scene, curves, air, veil, haze.empty() ? Resource::none : haze.back()};
         reads.append_range(
             std::views::indices(static_cast<std::uint32_t>(levels.size())) | std::views::transform([&](std::uint32_t index) { return is_read(index + 1U) ? levels[index] : Resource::none; }));
         const bool reads_near = pass.levels > 0U && is_read(1U);
         std::vector reach{around(reads_near ? 3U : 0U), Reach{}, Reach{}, Reach{}, around(1U)};
         reach.resize(reads.size(), around(2U));
-        auto weights = gains;
-        weights.resize(std::max(pass.levels, 1U));
         plan.output({.function = "imaging_tone_by_area", .weight = 1.0F + static_cast<float>(pass.levels) + (reads_near ? 6.0F : 0.0F)},
             as_role(imaging_local_tone_role_picture, plan.picture(scheduling_format_any)),
-            {.resources = std::move(reads), .records = {Record{pass}, Record{weights}}, .reach = std::move(reach)});
+            {.resources = std::move(reads), .records = {Record{pass}, Record{std::span{gains}.first(pass.levels + 1U)}}, .reach = std::move(reach)});
         return plan;
     });
 }
@@ -252,8 +233,6 @@ auto planned(const imaging_tone_by_area& settings, const scheduling_request& req
 
 // --- [INTERFACE]
 
-extern "C" auto imaging_local_tone_plan(const imaging_tone_by_area* tone, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*tone, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_local_tone, imaging_tone_by_area, tone)
 
 }

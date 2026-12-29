@@ -14,7 +14,6 @@ using Rasm.Imaging.Skies;
 using Rasm.Materials.Forming;
 using Rasm.Metal;
 using Rasm.Metal.Textures;
-using Rasm.Traversals;
 
 namespace Rasm.Materials.Metal;
 
@@ -125,18 +124,18 @@ internal sealed unsafe class NativeLighting : IDisposable {
         (_library, _renderer, _rig, _pictures) = (library, renderer, rig, pictures);
         Native = new NativeResource(lighting, address => {
             MetalMaterials.Interface->lighting_destroy((material_lighting*)address);
-            _ = toSeq(_pictures.Values).Iter(static lease => lease.Dispose());
+            _ = _pictures.Values.Iter(static lease => lease.Dispose());
         }, library.Native);
     }
 
     public void Dispose() => Native.Dispose();
 
-    internal Unit Detached() => toSeq(_pictures.Values).Iter(static lease => ignore(lease.Detached()));
+    internal Unit Detached() => _pictures.Values.Iter(static lease => ignore(lease.Detached()));
 
     // --- [STATING]
 
     internal static IO<NativeLighting> Of(MetalMaterials library, MetalRenderer renderer, SceneLighting rig)
-        => Pictured(renderer, rig, HashMap<Picture, TextureLease>())
+        => SceneStream.Kept(None, rig.Pictures, picture => Leased(renderer, picture))
             .Bind(pictures => IO.lift(() => Stated(rig, pictures, stated => library.Created((native, error) => {
                 material_lighting* made = null;
                 return (MetalMaterials.Interface->lighting_create(native, stated, &made, error), (nint)made);
@@ -144,18 +143,12 @@ internal sealed unsafe class NativeLighting : IDisposable {
 
     internal IO<Unit> Edited(SceneLighting rig)
         => rig == _rig ? unitIO
-            : (from pictures in Pictured(_renderer, rig, _pictures)
-               from edited in IO.lift(() => Stated(rig, pictures, stated => Native.Retained(address => _library.Called((_, error) =>
-                   (MetalMaterials.Interface->lighting_edit((material_lighting*)address, stated, error), unit), nameof(SceneLighting)))))
-               from replaced in IO.lift(() => {
-                   ignore(toSeq(_pictures.Filter((picture, _) => !pictures.ContainsKey(picture)).Values).Iter(static lease => lease.Dispose()));
-                   (_rig, _pictures) = (rig, pictures);
-               })
-               select replaced).BracketFail();
-
-    private static IO<HashMap<Picture, TextureLease>> Pictured(MetalRenderer renderer, SceneLighting rig, HashMap<Picture, TextureLease> held)
-        => rig.Pictures.MapM(picture => held.Find(picture).Match(Some: IO.pure, None: () => use(Leased(renderer, picture))).Map(lease => (picture, lease)))
-            .Map(static rows => toHashMap(rows));
+            : SceneStream.Kept(Some(_pictures), rig.Pictures, picture => Leased(_renderer, picture))
+                .Bind(pictures => IO.lift(() => Stated(rig, pictures, stated => Native.Retained(address => _library.Called((_, error) =>
+                    (MetalMaterials.Interface->lighting_edit((material_lighting*)address, stated, error), unit), nameof(SceneLighting)).Map(_ => {
+                        ignore(_pictures.Filter((picture, _) => !pictures.ContainsKey(picture)).Values.Iter(static lease => lease.Dispose()));
+                        return ignore((_rig, _pictures) = (rig, pictures));
+                    }))))).BracketFail();
 
     internal static IO<TextureLease> Leased(MetalRenderer renderer, Picture picture, bool positions = false) {
         return picture switch {
@@ -175,6 +168,7 @@ internal sealed unsafe class NativeLighting : IDisposable {
         Seq<LampEmitter> spectra = rig.Lamps.Choose(static lamp => lamp.Emitter).Distinct().Strict();
         HashMap<LampEmitter, uint> places = toHashMap(spectra.Map(static (spectrum, at) => (spectrum, (uint)at + 1u)));
         shading_lamp[] emitters = [.. spectra.Map(static spectrum => spectrum.Parameters)];
+        material_surroundings around = new() { gain = rig.Gain, enabled = 1 };
         return (from lamps in rig.Lamps.Traverse(Lamp).As()
                 from masks in rig.Masks.Traverse(mask => Bound(mask.Picture).Map(picture => mask.Mask.Parameters() with { picture = picture })).As()
                 from light in Map(rig.Surroundings)
@@ -192,9 +186,9 @@ internal sealed unsafe class NativeLighting : IDisposable {
                 }).Bind(shared => call(pins.Of<material_light_sources>(shared)));
 
         Fin<material_surroundings> Map(SceneSurroundings scene) => scene switch {
-            SceneSurroundings.Backdrop backdrop => new material_surroundings { backdrop = backdrop.Light.Parameters(), gain = rig.Gain, enabled = 1 },
-            SceneSurroundings.Radiance sky => Handle(sky.Map).Map(address => new material_surroundings { radiance = (void*)address, turn = sky.Turn, gain = rig.Gain, enabled = 1 }),
-            SceneSurroundings.Panorama map => Handle(map.Map).Map(address => new material_surroundings { panorama = (void*)address, turn = map.Turn, gain = rig.Gain, enabled = 1 }),
+            SceneSurroundings.Backdrop backdrop => around with { backdrop = backdrop.Light.Parameters() },
+            SceneSurroundings.Radiance sky => Handle(sky.Map).Map(address => around with { radiance = (void*)address, turn = sky.Turn }),
+            SceneSurroundings.Panorama map => Handle(map.Map).Map(address => around with { panorama = (void*)address, turn = map.Turn }),
         };
 
         Fin<shading_light> Lamp(SceneLamp lamp)

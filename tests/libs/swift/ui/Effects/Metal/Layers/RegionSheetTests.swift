@@ -13,15 +13,10 @@ import Testing
 
 extension RegionSheet {
     fileprivate func drawn() async throws -> Raster<SIMD4<Float16>> {
-        let device = try GPU.current.device
-        let target = try device.output(.rgba16, 64, 64)
-        let ticket = try await FrameRing(device: device, depth: .double).submit { graph throws(RenderingError) in
-            try encode(
-                EffectTextures(destination: target, session: ComputeEffectSession(device: device)), in: EffectFrame(covering: target, context: EffectContext(destination: .extendedLinearSRGB)),
-                into: &graph)
+        try await GPU.current.device.drawn(.rgba16, 64, 64) { output, graph throws(RenderingError) in
+            let frame = EffectFrame(covering: output, context: EffectContext(destination: .extendedLinearSRGB))
+            try encode(EffectTextures(destination: output, session: ComputeEffectSession(device: output.device)), in: frame, into: &graph)
         }
-        _ = try await ticket.completion()
-        return try target.raster(.rgba16)
     }
 }
 

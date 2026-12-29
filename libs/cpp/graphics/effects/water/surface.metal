@@ -43,7 +43,7 @@ struct Water_room {
     Scene_picture picture;
     constant effect_water_scene* water;
     float3 point;
-    float pixel;
+    float2 spread;
     float footprint;
 
     auto radiance(const float3 heading, const float slope) const -> float3 {
@@ -55,7 +55,7 @@ struct Water_room {
     [[gnu::noinline]] auto arriving(const Mirror_lobe lobe) const -> float3 {
         const float3 heading = metal::normalize(float3(lobe.axis.x, metal::max(lobe.axis.y, 0.0F), lobe.axis.z));
         const bool pictured = !metal::is_null_texture(picture.light) && !lobe.diffuse;
-        return pictured ? reflected(picture, water->surroundings, point, heading, 2.0F * lobe.slope(), pixel, footprint, water->steps) : radiance(heading, lobe.diffuse ? 1.0F : lobe.slope());
+        return pictured ? reflected(picture, water->surroundings, point, heading, 2.0F * lobe.slope(), spread, footprint, water->steps) : radiance(heading, lobe.diffuse ? 1.0F : lobe.slope());
     }
 };
 
@@ -131,22 +131,25 @@ struct Water_depths {
             const float3 point = start + heading * segment.place;
             const float under = metal::max(water->level + surface.raised(point.xz - aside, segment.width).y - point.y, 0.0F);
             const float width = metal::fma(spread.y, segment.place, spread.x);
-            return body.absorption * (M_2_PI_F * float3(water->look.color)) * arriving(point, under, heading, width) * segment.attenuated();
+            return body.absorption * (M_2_PI_F * float3(water->look.color)) * arriving(point, under, heading, width) * segment.integral;
         };
         return transported(Ray_path{{0.0F, reach}}, shading_medium_march{water->samples, 0U, 2.0F, 0.0F}, float2(0.5F), [&](const float, const float) { return body; }, scattered);
     }
 
-    auto falling(const float3 point, const float width) const -> float3 {
-        return fold(Steps<effect_water_most_lamps>(water->lamp_count), skylight, [&](const uint index, const float3 held) { return held + sunken[index].light * gathered(index, point, width); });
+    auto falling(const float3 point, const float width) const -> metal::float2x3 {
+        return fold(Steps<effect_water_most_lamps>(water->lamp_count), metal::float2x3(skylight, skylight), [&](const uint index, const metal::float2x3 held) {
+            const float3 light = sunken[index].light;
+            return held + metal::float2x3(light * gathered(index, point, width), light);
+        });
     }
 
-    auto floored(const float3 point, const float under, const float width) const -> float3 { return lost(M_1_PI_F * float3(water->look.bed) * falling(point, width), under); }
+    auto floored(const float3 point, const float under, const float width) const -> float3 { return lost(M_1_PI_F * float3(water->look.bed) * falling(point, width)[0], under); }
 
     MEANING("What stands under the water as the caller lit it, in the light the waves leave there") auto standing(const float3 seen, const float3 point, const float under, const float width) const
         -> float3 {
         const auto netted = [&] {
-            const float3 even = fold(Steps<effect_water_most_lamps>(water->lamp_count), skylight, [&](const uint index, const float3 held) { return held + sunken[index].light; });
-            return seen * safe_div(falling(point, width), even, float3(1.0F));
+            const metal::float2x3 light = falling(point, width);
+            return seen * safe_div(light[0], light[1], float3(1.0F));
         };
         return lost(lamp != 0U ? netted() : seen, under);
     }
@@ -154,12 +157,13 @@ struct Water_depths {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto water_met(const thread Water_surface& surface, const constant effect_water_scene& water, const Ray sight, const float2 spread, const float farthest) -> Crossing<float3> {
+static inline auto water_met(
+    const thread Water_surface& surface, const constant effect_water_scene& water, const constant effect_water_beam& beam, const Ray sight, const float2 spread, const float farthest)
+    -> Crossing<float3> {
     constexpr float level_sight = 1e-5F;
     constexpr float least_stride = 1e-4F;
     constexpr float steepest = 4.0F;
-    const float tallest = surface.tallest();
-    const float steepness = surface.steepness();
+    const float tallest = beam.tallest;
     const float rise = metal::copysign(metal::max(metal::abs(sight.direction.y), level_sight), sight.direction.y);
     const float fall = water.level - sight.origin.y;
     const float2 ends = (fall + float2(tallest, -tallest)) / rise;
@@ -173,7 +177,7 @@ static inline auto water_met(const thread Water_surface& surface, const constant
     const float3 begun = above(first, float3(0.0F));
     const float3 side(metal::copysign(1.0F, begun.x), 1.0F, 1.0F);
     const auto next = [&](const uint index, const Crossing<float3> held) {
-        const float open = held.read.x / metal::fma(steepest, steepness, metal::abs(rise));
+        const float open = held.read.x / metal::fma(steepest, beam.steepness, metal::abs(rise));
         const float near = held.at + metal::max3(open, metal::fma(spread.y, held.at, spread.x), least_stride);
         return metal::min(metal::max(near, near * metal::powr(last / near, 1.0F / float(water.steps - index))), last);
     };
@@ -183,7 +187,8 @@ static inline auto water_met(const thread Water_surface& surface, const constant
         next,
         [&](const float distance, const float3 held) { return side * above(distance, held); },
         [&](const Crossing<float3> held) { return held.at < last; });
-    return met.met ? met : Crossing<float3>{0.0F, fall / rise, float3(0.0F), fall / rise > last && fall / rise < farthest};
+    const float flat = fall / rise;
+    return met.met ? met : Crossing<float3>{0.0F, flat, float3(0.0F), flat > last && flat < farthest};
 }
 
 }
@@ -221,9 +226,9 @@ effect_water_gather(device metal::atomic_uint* const light [[buffer(0)]],
     const float2 surfaced = origin - net.corner + raised.xz + raised.y * bent;
     const float sent = metal::max(metal::dot(facing, toward), 0.0F) * entered(metal::dot(normal, toward)) / metal::max(toward.y * entered(toward.y), grazing)
                        / float(effect_water_gathered_points * effect_water_gathered_points);
-    const uint colors = held.dispersion > 0.0F ? 3U : 1U;
+    const uint colors = beam.colors;
     each(Steps<3U * uint(effect_water_most_depths)>(sent > 0.0F ? colors * held.depths : 0U), [&](const uint row) {
-        const float farther = 1.0F + held.dispersion * (float(row % 3U) - 1.0F) * float(colors > 1U);
+        const float farther = 1.0F + held.dispersion * (float(row % colors) - 1.0F);
         const float2 place = (surfaced + (bent - still) * (net.depth(row / colors) * farther)) / texel - 0.5F;
         const float2 low = metal::floor(place);
         const float2 beyond = place - low;
@@ -250,24 +255,26 @@ MEANING("Spreads each plane by the width of the lamp and by the slopes of ripple
     const uint3 position = grid_index();
     const Water_net net = Water_net::of(water);
     const effect_water_gathering held = water.gathering;
-    const uint colors = held.dispersion > 0.0F ? 3U : 1U;
+    const uint colors = beam.colors;
+    const bool first = metal::is_null_texture(across);
+    const int2 axis(first, !first);
     const auto read = [&](const int2 at) {
         const int2 cell = net.cell(at);
         const auto counted = [&](const uint color) { return float(light[((position.z * colors + color) * held.cells + uint(cell.y)) * held.cells + uint(cell.x)]) / gathered_steps; };
-        const auto found = [&] { return metal::is_null_texture(across) ? float3(counted(0U), counted(colors / 2U), counted(colors - 1U)) : across.read(uint2(cell), position.z).rgb; };
+        const auto found = [&] { return first ? float3(counted(0U), counted(colors / 2U), counted(colors - 1U)) : across.read(uint2(cell), position.z).rgb; };
         return net.holds(cell) ? found() : float3(1.0F);
     };
     const float ior = water.look.ior;
     const float3 hidden = Water_surface{waves, water.bands}.hidden(net.texel() / float(effect_water_gathered_points));
     const float bending = 1.0F - 1.0F / ior;
     const float seen = 0.5F * lamps[beam.lamp - 1U].angular_radius / ior;
-    const float deviation = net.depth(position.z) / net.texel() * metal::sqrt(metal::fma(seen, seen, bending * bending * hidden[beam.axis]));
+    const float deviation = net.depth(position.z) / net.texel() * metal::sqrt(metal::fma(seen, seen, bending * bending * hidden[axis.y]));
     const float half_taps = metal::min(metal::ceil(farthest * deviation), float(most_taps / 2U));
     const float stride = metal::max(farthest * deviation / metal::max(half_taps, 1.0F), 1.0F);
     const float4 sum = fold(Steps<most_taps>(2U * uint(half_taps) + 1U), float4(0.0F), [&](const uint tap, const float4 total) {
         const float along = metal::rint((float(tap) - half_taps) * stride);
         const float share = metal::exp(-0.5F * along * along / metal::max(deviation * deviation, FLT_MIN));
-        return total + share * float4(read(int2(position.xy) + int2(beam.axis == 0U ? int(along) : 0, beam.axis == 0U ? 0 : int(along))), 1.0F);
+        return total + share * float4(read(int2(position.xy) + axis * int(along)), 1.0F);
     });
     output.write(float4(sum.rgb / sum.a, 1.0F), position.xy, position.z);
 }
@@ -298,17 +305,17 @@ MEANING("Spreads each plane by the width of the lamp and by the slopes of ripple
     const float2 spread = pixel_footprint(picture.view, sight, at);
     const float standing = picture.distance(sight, at);
     const Water_surface surface{waves, water.bands, ripples, water.ripples};
-    const Crossing<float3> meeting = water_met(surface, water, sight, spread, stands ? standing : INFINITY);
+    const Crossing<float3> meeting = water_met(surface, water, beam, sight, spread, stands ? standing : INFINITY);
     const float2 aside = meeting.read.yz;
     const float distance = meeting.met ? meeting.at : 0.0F;
     const float3 point = sight.origin + distance * sight.direction;
-    const float footprint = metal::fma(spread.y, distance, spread.x) * metal::rsqrt(metal::max3(metal::abs(sight.direction.y), surface.steepness(), grazing));
+    const float footprint = metal::fma(spread.y, distance, spread.x) * metal::rsqrt(metal::max3(metal::abs(sight.direction.y), beam.steepness, grazing));
     const float2 origin = point.xz - aside;
-    const Water_room room{picture, &water, point, spread.y, footprint};
+    const Water_room room{picture, &water, point, spread, footprint};
     const float4 own = sampled_or(scene, share, float4(0.0F));
     const auto behind = [&] { return own.rgb + (1.0F - own.a) * room.radiance(sight.direction, 0.0F); };
     const float above = sight.origin.y - water.level;
-    const bool sunken = above < (metal::abs(above) < surface.tallest() ? surface.raised(surface.origin(sight.origin.xz, 0.0F), 0.0F).y : 0.0F);
+    const bool sunken = above < (metal::abs(above) < beam.tallest ? surface.raised(surface.origin(sight.origin.xz, 0.0F), 0.0F).y : 0.0F);
 
     const auto watered = [&] {
         const Lamps<effect_water_most_lamps, Dimmed_lamps> shining{{lamps, sampled_or(sunlight, share, float4(1.0F)).r}, water.lamp_count};
@@ -366,7 +373,7 @@ MEANING("Spreads each plane by the width of the lamp and by the slopes of ripple
         };
         const float3 seen = meeting.met ? surfaced() : bottom();
         const auto over = [&] {
-            const float fade = metal::smoothstep(0.0F, metal::max(look.horizon, 0.5F * spread.y), (above + surface.tallest()) / distance);
+            const float fade = metal::smoothstep(0.0F, metal::max(look.horizon, 0.5F * spread.y), (above + beam.tallest) / distance);
             return fade < 1.0F ? metal::mix(behind(), seen, fade) : seen;
         };
         const auto within = [&] {

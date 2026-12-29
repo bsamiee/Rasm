@@ -28,19 +28,25 @@ struct EffectLibraryTests {
         await #expect(processExitsWith: .success) {
             try await GPU.withoutShaderValidation { gpu in
                 let device = gpu.device
-                let library = try EffectLibrary.pipelineLibrary(on: device).library
+                let pipelines = try EffectLibrary.pipelineLibrary(on: device)
+                let library = pipelines.library
                 let functions = Dictionary(grouping: library.functionNames) { name in library.makeFunction(name: name)?.functionType }
-                let views = functions[.visible, default: []].filter { !$0.hasPrefix("layout_") }
-                let kernels = Set(functions[.kernel, default: []]).intersection(views.map { $0.replacing(/_view(?=_varied$|$)/, with: "") })
+                let views = functions[.visible, default: []].filter { !$0.hasPrefix("layout_") }.sorted()
+                let kernels = Set(functions[.kernel, default: []]).intersection(views.map { $0.replacing(/_view(?=_varied$|$)/, with: "") }).sorted()
                 #expect(!views.isEmpty && !kernels.isEmpty)
-                async let compiled = EffectLibrary.prepare(Set(kernels.map { .compute($0) }), device: device, format: .rgba8Unorm)
-                let refused = await views.concurrentMap(maxConcurrent: device.maximumConcurrentCompilationTaskCount) { name -> String? in
-                    let shader = Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: name), arguments: [])
-                    let forms: [InlinePass] = [.color(shader), .layer(shader, maxSampleOffset: .zero), .distortion(shader, maxSampleOffset: .zero)]
-                    return await forms.async.contains { await EffectLibrary.prewarm(passes: [$0]).isEmpty } ? nil : name
+                async let compiled: Void = kernels.async.forEach { name async throws(RenderingError) in
+                    try RenderingError.checkCancellation()
+                    do { _ = try await pipelines.pipeline(for: ComputeRequest(name)) } catch { Issue.record(error, "\(name)") }
                 }
-                expectNoDifference(refused.compactMap(\.self), [])
-                _ = try await compiled
+                let refused = await Array(
+                    views.async.filter { name in
+                        let shader = Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: name), arguments: [])
+                        let forms: [InlinePass] = [.color(shader), .layer(shader, maxSampleOffset: .zero), .distortion(shader, maxSampleOffset: .zero)]
+                        return !(await forms.async.contains { await EffectLibrary.prewarm(passes: [$0]).isEmpty })
+                    })
+                expectNoDifference(refused, [])
+                try await compiled
+                try await Renderer.shared(for: device).flushPipelineArchive()
             }
         }
     }
@@ -49,7 +55,7 @@ struct EffectLibraryTests {
         let device = try GPU.current.device
         let renderer = try Renderer.shared(for: device)
         let picture = Raster<SIMD4<UInt8>>(width: 5, height: 3) { x, y in SIMD4(UInt8(17 + 36 * x), UInt8(23 + 71 * y), 101, 255) }
-        let source = try device.texture(.rgba8, picture.width, picture.height) { x, y in picture[x, y] }
+        let source = try device.texture(.rgba8, picture)
         let target = try device.output(.rgba8, picture.width, picture.height)
         let library = try PipelineLibrary(device: device, library: await device.makeLibrary(source: copying, options: nil))
         let pipeline = try await library.pipeline(for: ComputeRequest("picture_copy"))

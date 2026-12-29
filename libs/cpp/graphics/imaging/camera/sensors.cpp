@@ -1,8 +1,8 @@
 #include "sensors.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <vector>
@@ -47,7 +47,6 @@ auto sensels_under(std::uint32_t origin, std::uint32_t pixels, std::uint32_t who
 }
 
 auto planned(const imaging_sensor_capture& stated, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    constexpr float neighbors = 2.0F;
     const auto whole = whole_of(stated, request);
     return within_limits(stated, stated.height, stated.sensor.pitch, stated.sensor.well, stated.sensor.speed, stated.exposure.sensitivity, stated.rows, stated.sensor.efficiency).and_then([&] {
         const auto rows =
@@ -66,24 +65,28 @@ auto planned(const imaging_sensor_capture& stated, const scheduling_request& req
             const auto pixels = std::max(static_cast<float>(whole.x) / static_cast<float>(capture.whole.x), static_cast<float>(whole.y) / static_cast<float>(capture.whole.y));
             const auto beside = joined ? around(texels(pixels)) : Reach{};
             const auto layered = capture.sensor.filter == imaging_sensor_filter_layered;
-            const auto picture = as_role(imaging_sensor_role_picture, plan.picture(scheduling_format_any));
+            const auto mosaic = !layered && capture.sensor.filter != imaging_sensor_filter_none;
+            const auto picture = plan.picture(scheduling_format_any);
             const auto scene = plan.supplied(imaging_sensor_role_scene);
             const auto meant = [&] {
                 const auto columns = standing_whole(plane(scheduling_format_rgba32_float, request.width, 1U));
-                return resized(plan, scene, plan.picture(scheduling_format_any), as_role(imaging_sensor_role_columns, columns));
+                return resized(plan, scene, picture, as_role(imaging_sensor_role_columns, columns));
             };
-            const bool smears = capture.sensor.smear > 0.0F || plan.wants(imaging_sensor_role_columns);
+            const bool smears = (capture.sensor.quantity == imaging_sensor_quantity_light && capture.sensor.smear > 0.0F) || plan.wants(imaging_sensor_role_columns);
             const auto smear = plan.holds(imaging_sensor_role_columns) ? plan.supplied(imaging_sensor_role_columns, standing_whole(plane(scheduling_format_any, 0U, 0U)))
                                : smears                                ? meant()
                                                                        : Resource::none;
             const auto raw = plan.run({.function = "imaging_sensor_expose"},
                 as_role(imaging_sensor_role_raw, plane(layered ? scheduling_format_rgba32_float : scheduling_format_r32_float, across.count, down.count)),
                 {.resources = {scene, plan.supplied(imaging_sensor_role_infrared), plan.supplied(imaging_sensor_role_lamp), smear}, .records = records, .reach = {beside, beside, beside, Reach{}}});
-            const auto develop = [&](const scheduling_resource& output) {
-                return plan.run({.function = "imaging_sensor_develop"}, output, {.resources = {raw, scene}, .records = records, .reach = {around(texels(neighbors * pixels)), beside}});
-            };
-            const auto developed = [&] { return develop(as_role(imaging_sensor_role_developed, plane(scheduling_format_rgba16_float, across.count, down.count))); };
-            joined ? plan.run({.function = "imaging_sensor_resolve"}, picture, {.resources = {developed()}, .records = records, .reach = {beside}}) : develop(picture);
+            const auto neighbors = mosaic ? around(texels(float{imaging_sensor_radius} * pixels)) : Reach{};
+            const auto developed = as_role(imaging_sensor_role_developed, plane(scheduling_format_rgba16_float, across.count, down.count));
+            const bool shown = plan.wants(imaging_sensor_role_picture);
+            const bool direct = shown && !joined && !plan.holds(imaging_sensor_role_developed);
+            const std::array outputs{direct ? picture : developed, direct && plan.wants(imaging_sensor_role_developed) ? developed : scheduling_resource{}};
+            const auto made = plan.run({.function = "imaging_sensor_develop"}, outputs, {.resources = {raw, scene}, .records = records, .reach = {neighbors, beside}});
+            const auto resolved = [&] { return plan.run({.function = "imaging_sensor_resolve"}, picture, {.resources = {made.front()}, .records = records, .reach = {beside}}); };
+            plan.deliver(imaging_sensor_role_picture, shown && !direct ? resolved() : made.front());
             return plan;
         });
     });
@@ -91,8 +94,6 @@ auto planned(const imaging_sensor_capture& stated, const scheduling_request& req
 
 }
 
-extern "C" auto imaging_sensor_plan(const imaging_sensor_capture* capture, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*capture, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_sensor, imaging_sensor_capture, capture)
 
 }

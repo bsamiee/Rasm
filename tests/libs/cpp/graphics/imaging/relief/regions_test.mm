@@ -33,7 +33,7 @@ constexpr std::array pitch{0.25, 0.5};
 auto search(shading_texture_wrap wrap, bool diagonal, std::uint32_t capacity = 0U) -> imaging_region_search {
     return {
         .domain = {.texel_size = {float{pitch[0]}, float{pitch[1]}}, .across = wrap, .down = wrap},
-        .rule = {.low = 0.1F, .high = 0.9F, .step = 0.35F, .channel = 1U, .diagonal = diagonal ? 1U : 0U, .capacity = capacity}
+        .rule = {.low = 0.1F, .high = 0.9F, .step = 0.35F, .channel = 1U, .diagonal = static_cast<std::uint32_t>(diagonal), .capacity = capacity}
     };
 }
 
@@ -50,17 +50,13 @@ struct Field {
     int width;
     int height;
     std::vector<float> values;
-    std::vector<std::uint32_t> elements;
+    std::vector<std::uint32_t> elements = std::vector<std::uint32_t>(values.size());
 };
 
-template <typename Value>
-auto drawn(int across, int down, Value value) -> Field {
-    return {
-        .width = across,
-        .height = down,
-        .values = std::views::indices(across * down) | std::views::transform([&](int at) { return value(at % across, at / across); }) | std::ranges::to<std::vector<float>>(),
-        .elements = std::vector<std::uint32_t>(static_cast<std::size_t>(across * down))
-    };
+auto drawn(int across, int down, auto value) -> Field {
+    return {.width = across, .height = down, .values = std::views::indices(across * down) | std::views::transform([&](int at) {
+                return value(at % across, at / across);
+            }) | std::ranges::to<std::vector<float>>()};
 }
 
 auto masked(double phase, double share) -> float { return phase - std::floor(phase) < share ? 0.5F : 0.0F; }
@@ -69,7 +65,7 @@ auto noise() -> Field {
     std::mt19937 engine{7U};
     std::uniform_real_distribution<float> draw{0.0F, 1.0F};
     auto field = drawn(tile_width, tile_height, [&](int, int) { return draw(engine); });
-    field.elements = std::views::indices(tile_width * tile_height) | std::views::transform([](int at) static { return at / 5 % 3 == 0 ? 1U : 0U; }) | std::ranges::to<std::vector<std::uint32_t>>();
+    std::ranges::transform(std::views::indices(field.elements.size()), field.elements.begin(), [](std::size_t at) static { return at / 5UZ % 3UZ == 0UZ; });
     return field;
 }
 
@@ -183,17 +179,13 @@ TEST_CASE("Regions match a flood fill on a sheet and a torus in membership, key,
     const auto capacity = static_cast<std::uint32_t>(field.values.size()) + 1U;
     const auto asked = search(wrap, diagonal, capacity);
     const Flooding expected{field, asked};
-    @autoreleasepool {
-        const test::metal::Operation_stage stage{static_cast<std::uint32_t>(field.width), static_cast<std::uint32_t>(field.height)};
+    test::metal::with_stage(static_cast<std::uint32_t>(field.width), static_cast<std::uint32_t>(field.height), [&](const test::metal::Operation_stage& stage) {
         const auto values = painted(stage, [&](std::uint32_t x, std::uint32_t y) { return field.values[y * stage.size.width + x]; });
-        const Supplied elements{.role = imaging_region_role_elements, .object = stage.numbered([&](std::uint32_t x, std::uint32_t y) { return field.elements[y * stage.size.width + x]; })};
-        const auto named = stage.target(MTLPixelFormatRGBA32Uint);
-        stage.run(imaging_regions_plan, asked, {.role = imaging_region_role_numbers, .object = named}, {values, elements});
-        const auto numbers = test::metal::Operation_stage::texels<std::array<std::uint32_t, 4>>(named);
+        const Supplied elements{.role = imaging_region_role_elements, .object = stage.plane(field.elements)};
+        const auto numbers = stage.picture<std::array<std::uint32_t, 4>>(imaging_regions_plan, asked, imaging_region_role_numbers, {values, elements});
         const auto regions = stage.items<imaging_region>(imaging_regions_plan, asked, imaging_region_role_regions, capacity, {values, elements});
         const auto placed = stage.picture(imaging_regions_plan, asked, imaging_region_role_places, {values, elements});
-        const auto entry = [](const std::array<std::uint32_t, 4>& number) static { return number[0]; };
-        const auto pairs = std::views::zip(expected.labels, numbers | std::views::transform(entry)) | std::ranges::to<std::set<std::pair<std::size_t, std::uint32_t>>>();
+        const auto pairs = std::views::zip(expected.labels, numbers | std::views::elements<0>) | std::ranges::to<std::set<std::pair<std::size_t, std::uint32_t>>>();
         REQUIRE(pairs.contains({0U, 0U}) == std::ranges::contains(expected.labels, 0U));
         REQUIRE(pairs.size() + (pairs.contains({0U, 0U}) ? 0U : 1U) == expected.regions.size());
         REQUIRE((pairs | std::views::values | std::ranges::to<std::set>()).size() == pairs.size());
@@ -233,39 +225,39 @@ TEST_CASE("Regions match a flood fill on a sheet and a torus in membership, key,
             CHECK(std::abs(framed([](const auto& at) static { return at[1]; })) < 1e-3 * length);
             CHECK(std::abs(framed([](const auto& at) static { return at[0] * at[1]; }) - double{region.axis.x} * double{region.axis.y} * (within[0] - within[1])) < 3e-3 * (xx + yy));
         });
-    }
+    });
 }
 
 TEST_CASE("A diagonal crack one texel wide keeps its width at any length", "[gpu][relief]") {
     constexpr auto side = 512U;
-    const test::metal::Operation_stage stage{side, side};
-    const auto values = painted(stage, [](std::uint32_t x, std::uint32_t y) static { return x == y ? 0.5F : 0.0F; });
-    const auto asked = search(shading_texture_wrap_clamp, true, 2U);
-    const auto crack = stage.items<imaging_region>(imaging_regions_plan, asked, imaging_region_role_regions, 2U, {values}).back();
-    const auto end = stage.picture(imaging_regions_plan, asked, imaging_region_role_places, {values}).front();
-    const double step = std::hypot(pitch[0], pitch[1]);
-    CAPTURE(end);
-    CHECK_THAT(double{crack.half_extent.x}, Catch::Matchers::WithinRel(0.5 * side * step, 1e-4));
-    CHECK_THAT(double{crack.half_extent.y}, Catch::Matchers::WithinRel(pitch[0] * pitch[1] / (std::numbers::sqrt2 * step), 1e-3));
-    CHECK_THAT(std::abs(double{end[2]}), Catch::Matchers::WithinAbs(1.0 - 1.0 / side, 1e-4));
-    CHECK(std::abs(end[3]) < 0.05F);
+    test::metal::with_stage(side, side, [](const test::metal::Operation_stage& stage) static {
+        const auto values = painted(stage, [](std::uint32_t x, std::uint32_t y) static { return x == y ? 0.5F : 0.0F; });
+        const auto asked = search(shading_texture_wrap_clamp, true, 2U);
+        const auto crack = stage.items<imaging_region>(imaging_regions_plan, asked, imaging_region_role_regions, 2U, {values}).back();
+        const auto end = stage.picture(imaging_regions_plan, asked, imaging_region_role_places, {values}).front();
+        const double step = std::hypot(pitch[0], pitch[1]);
+        CAPTURE(end);
+        CHECK_THAT(double{crack.half_extent.x}, Catch::Matchers::WithinRel(0.5 * side * step, 1e-4));
+        CHECK_THAT(double{crack.half_extent.y}, Catch::Matchers::WithinRel(pitch[0] * pitch[1] / (std::numbers::sqrt2 * step), 1e-3));
+        CHECK_THAT(std::abs(double{end[2]}), Catch::Matchers::WithinAbs(1.0 - 1.0 / side, 1e-4));
+        CHECK(std::abs(end[3]) < 0.05F);
+    });
 }
 
 TEST_CASE("Regions past the capacity are counted, leave their texels empty and write nothing", "[gpu][relief]") {
     constexpr auto width = 16U;
     constexpr auto height = 4U;
-    constexpr auto capacity = 9U;
-    const test::metal::Operation_stage stage{width, height};
-    const auto values = painted(stage, [](std::uint32_t x, std::uint32_t y) static { return x % 2U == 0U && y % 2U == 0U ? 0.5F : 0.0F; });
-    const auto asked = search(shading_texture_wrap_clamp, false, capacity);
-    const auto regions = stage.items<imaging_region>(imaging_regions_plan, asked, imaging_region_role_regions, capacity + 1U, {values});
-    const auto held = std::views::indices(width * height) | std::views::transform([](std::uint32_t at) static { return at < width && at % 2U == 0U ? at / 2U + 1U : 0U; });
-    CHECK(stage.items<std::uint32_t>(imaging_regions_plan, asked, imaging_region_role_counts, 2UZ * height, {values})[height] == 16U);
-    const auto entries = stage.target(MTLPixelFormatR32Uint);
-    stage.run(imaging_regions_plan, asked, {.role = imaging_region_role_entries, .object = entries}, {values});
-    CHECK(std::ranges::equal(test::metal::Operation_stage::texels<std::uint32_t>(entries), held));
-    CHECK(regions[capacity - 1U].key == width - 2U);
-    CHECK(regions[capacity].key == 0U);
+    test::metal::with_stage(width, height, [](const test::metal::Operation_stage& stage) static {
+        constexpr auto capacity = 9U;
+        const auto values = painted(stage, [](std::uint32_t x, std::uint32_t y) static { return x % 2U == 0U && y % 2U == 0U ? 0.5F : 0.0F; });
+        const auto asked = search(shading_texture_wrap_clamp, false, capacity);
+        const auto regions = stage.items<imaging_region>(imaging_regions_plan, asked, imaging_region_role_regions, capacity + 1U, {values});
+        const auto held = std::views::indices(width * height) | std::views::transform([](std::uint32_t at) static { return at < width && at % 2U == 0U ? at / 2U + 1U : 0U; });
+        CHECK(stage.items<std::uint32_t>(imaging_regions_plan, asked, imaging_region_role_counts, 2UZ * height, {values})[height] == 16U);
+        CHECK(std::ranges::equal(stage.picture<std::uint32_t>(imaging_regions_plan, asked, imaging_region_role_entries, {values}), held));
+        CHECK(regions[capacity - 1U].key == width - 2U);
+        CHECK(regions[capacity].key == 0U);
+    });
 }
 
 }

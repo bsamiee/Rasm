@@ -158,19 +158,21 @@ typedef struct SUBJECT(pattern) material_loss_sizes {
         return by_reference([&]() __attribute__((always_inline)) -> State {
             const auto clusters = distribution();
             const float density = clusters.ceiling();
+            const uint levels = count();
+            const uint crowd_seed = branch(origin(held), 3U);
             const Boolean_model law{
                 .size = 2.0F * most,
-                .least = metal::max(0.5F, safe_div(least, most) * metal::exp2(float(count() - 1U))),
+                .least = metal::max(0.5F, safe_div(least, most) * metal::exp2(float(levels - 1U))),
                 .falloff = metal::exp2(exponent),
-                .levels = count(),
+                .levels = levels,
                 .spacing = spacing * metal::rsqrt(density),
                 .stray = stray
             };
             const auto placed = [&](const State& before, const Boolean_element<2>& body) __attribute__((always_inline)) {
-                const float2 offset = float2(body.local[0].value, body.local[1].value) * body.radius;
+                const float2 offset = body.local.value() * body.radius;
                 const Surface_location middle = at.shifted(float3(-offset, 0.0F)).widened(0.0F);
                 const float open = bare > 0.0F ? patches(weakness(middle, held), 1.0F - bare, 0.5F).value : 1.0F;
-                const float accepted = clusters.accepted(middle, 2.0F * body.radius, branch(origin(held), 3U)) * open;
+                const float accepted = clusters.accepted(middle, 2.0F * body.radius, crowd_seed) * open;
                 return body.draw.x < accepted ? paint(before, with<&Boolean_element<2>::draw>(body, float4(body.draw.x / accepted, body.draw.yzw))) : before;
             };
             const auto combined = [&](const State& before, const State& after, const Boolean_level level) __attribute__((always_inline)) {
@@ -232,7 +234,8 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(pattern) material_marks {
     auto active() const -> bool { return share * size > 0.0F; }
 
     template <typename Rich = Even_content>
-    auto landed(const Surface_location at, const float lay = 0.0F, const Rich rich = {}, const float richest = 1.0F, const float through = 0.0F, const float beyond = 0.0F) const -> struct Impression;
+    auto landed(const Surface_location at, const float lay = 0.0F, const Rich rich = {}, const float richest = 1.0F, const float through = INFINITY, const float beyond = 0.0F) const
+        -> struct Impression;
 #endif
 } material_marks;
 
@@ -409,11 +412,12 @@ template <typename Rich>
                 const float kept = 1.0F / (1.0F + blunted * (easing + 2.0F) * fine);
                 const Dual<2> inside = 1.0F - apart * kept;
                 const float own = 1.0F - spread * mark.draw.y;
-                const float open = 1.0F - metal::powr(metal::saturate(through / metal::max(steep * mark.radius * own, FLT_MIN)), 1.0F / easing);
+                const float full_depth = steep * mark.radius * own;
+                const float open = 1.0F - metal::powr(metal::saturate(through / metal::max(full_depth, FLT_MIN)), 1.0F / easing);
                 const auto sunk = [&]() __attribute__((always_inline)) {
                     const float sharp = 1.0F - blunted;
                     const auto pixel = placed(Dual_vector<2, 2>{}, metal::float2x2(metal::sqrt(sharp)));
-                    const Dual<2> sunken = (1.0F - pixel.averaged(crowned(easing, true), inside - sharp * fine * kept)) * (steep * mark.radius * own * kept);
+                    const Dual<2> sunken = (1.0F - pixel.averaged(crowned(easing, true), inside - sharp * fine * kept)) * (full_depth * kept);
                     const Dual<2> covered = shape_coverage(-inside, 2.0F * grading) * kept;
                     const Dual<2> hollow = sunken + slanted * (own * metal::sqrt((1.0F - kept * kept) * covered.value / (2.0F * easing - 1.0F)));
                     return before.joined({.rise = hollow, .pressed = covered, .tone = covered.value * mark.draw.x}, ridge);
@@ -445,7 +449,7 @@ template <typename Rich>
                     const float ground = before.pressed.value;
                     const float floor = safe_div((1.0F - nesting) * before.rise.value, ground);
                     const float4 over = deeper(floor);
-                    const float4 further = metal::mix(deeper(0.0F), over, ground);
+                    const float4 further = floor == 0.0F || ground == 1.0F ? over : metal::mix(deeper(0.0F), over, ground);
                     const float2 covered = 1.0F - around.missed(count * bare(floor * float2(1.0F, shallow)), evenness).none;
                     const auto any = around.missed(count, evenness);
                     const auto followed = [&](const float value, const float rate) { return around.content.mapped(value, safe_div(rate, around.content.value)); };
@@ -485,7 +489,7 @@ template <typename Rich>
         const auto opened = [&]() __attribute__((always_inline)) {
             const float share = safe_div(1.0F, marks.pressed.value);
             const Dual<2> deep = marks.rise * -share;
-            const float scatter = (marks.rise.variance + marks.rise.value * marks.rise.value) * share - deep.value * deep.value + metal::length_squared(deep.slope) / 12.0F;
+            const float scatter = (marks.rise.variance + marks.rise.value * marks.rise.value) * share - deep.value * deep.value + resolved_variance(deep.slope);
             const float gone = marks.pressed.value * normal_survival((thickness - deep.value) * metal::rsqrt(metal::max(scatter, FLT_MIN)));
             return held.with<&Surface_state::surface, &Surface_state::edge>(
                 with<&shading_surface_properties::opacity>(held.surface, held.surface.opacity * (1.0F - taken.over(gone))), max(held.edge, -marks.wall));

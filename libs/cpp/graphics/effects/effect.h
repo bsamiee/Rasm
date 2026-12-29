@@ -136,7 +136,7 @@ struct Effect_picture {
 
     auto get_num_mip_levels() const -> uint { return entire() ? texture.get_num_mip_levels() : uint(held()); }
 
-    auto sample(const metal::sampler filter, const float2 uv) const -> float4 {
+    auto sample(const float2 uv, const metal::sampler filter = unit_linear) const -> float4 {
         const auto imaged = [&] {
             const float4 shown = area();
             const float2 inset = metal::min(0.5F / metal::max(size(), 1.0F), 0.5F);
@@ -144,11 +144,6 @@ struct Effect_picture {
             return display_decoded(metal::is_null_texture(texture) ? float4(packed.sample(filter, at)) : texture.sample(filter, at), encoding);
         };
         return numbers() ? bilinear(*this, uv * size()) : imaged();
-    }
-
-    auto sample(const float2 uv) const -> float4 {
-        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-        return sample(linear, uv);
     }
 
     auto read(const uint2 texel, const uint level = 0U) const -> float4 {
@@ -203,7 +198,7 @@ struct Site {
         return metal::clamp(at, bounds.xy + inset, bounds.xy + bounds.zw - inset);
     }
 
-    auto center() const -> float4 { return color; }
+    auto clamped(const float2) const -> float4 { return color; }
 
     auto draw() const -> float { return sample_sequence(as_type<uint2>(int2(metal::floor(texel()))), 0U, 0U)(0U).scalar(); }
 
@@ -239,6 +234,8 @@ struct Texture_layer {
     shading_texture_wrap down;
     float share = 1.0F;
 
+    auto present() const -> bool { return !metal::is_null_texture(texture); }
+
     [[gnu::noinline]] static auto minified(const metal::texture2d<float> picture, const float2 point, const float2 texels, const shading_texture_wrap beside, const shading_texture_wrap below)
         -> float4 {
         return anisotropic(picture, point, metal::float2x2(float2(texels.x, 0.0F), float2(0.0F, texels.y)), beside, below);
@@ -259,7 +256,7 @@ struct Texture_layer {
         return share > 0.0F ? share * shown.x * shown.y * filtered() : float4(0.0F);
     }
 
-    auto sample(const float2 at) const -> float4 { return read(texture, at, 0U, shading_texture_wrap_transparent_black, shading_texture_wrap_transparent_black); }
+    auto sample(const float2 at) const -> float4 { return present() ? read(texture, at, 0U, shading_texture_wrap_transparent_black, shading_texture_wrap_transparent_black) : float4(0.0F); }
 
     auto held(const metal::texture2d<float> picture, const Site& site, const float2 at, const uint level = 0U) const -> float4 {
         const float2 first = metal::max(site.bounds.xy, canvas.xy);
@@ -278,7 +275,7 @@ static inline auto held(const Site& site, const Layer layer, const float2 at) ->
     return layer.sample(site.within(at));
 }
 
-static inline auto held(const Site& site, const Texture_layer layer, const float2 at) -> float4 { return metal::is_null_texture(layer.texture) ? site.color : layer.held(layer.texture, site, at); }
+static inline auto held(const Site& site, const Texture_layer layer, const float2 at) -> float4 { return layer.present() ? layer.held(layer.texture, site, at) : site.color; }
 
 template <typename Layer>
 struct Layer_site {
@@ -300,8 +297,6 @@ struct Layer_site {
     auto center() const -> float4 { return site.color; }
 
     auto soft(float2 at, metal::float2x2 spread) const -> float4;
-
-    MEANING("Softened with nothing past the layer, as a shadow of it needs") auto alone(float2 at, metal::float2x2 spread) const -> float4;
 };
 
 struct Placed_rows {
@@ -315,6 +310,14 @@ struct Placed_rows {
     auto picture(const Effect_picture image, const uint index) const -> Effect_picture {
         const device auto* const part = reinterpret_cast<const device effect_picture_part*>(bytes + sizeof(effect_placement)) + index;
         return with<&Effect_picture::part, &Effect_picture::texels>(image, part, reinterpret_cast<const device float*>(chain(part->texels)));
+    }
+
+    auto pictures(const device Texture_picture* const images) const {
+        return [rows = *this, images](const uint index) { return rows.picture(images[index].texture, index); };
+    }
+
+    auto pictures(const metal::texture2d<half> image, const shading_color_encoding encoding) const {
+        return [rows = *this, image, encoding](const uint index) { return with<&Effect_picture::encoding>(rows.picture(image, index), encoding); };
     }
 };
 
@@ -334,29 +337,8 @@ struct Effect_mask {
 template <typename Read>
 Effect_mask(float, bool, Read) -> Effect_mask<Read>;
 
-template <typename Read>
-struct Effect_elements {
-    Read read;
-
-    [[gnu::always_inline]] auto operator()(const float2 at) const { return read(at); }
-
-    template <uint Most>
-    [[gnu::always_inline]] auto rows(const float2 at, const uint first = 0U, const uint size = ~0U) const -> Field_answers<Most> {
-        return read.template rows<Most>(at, first, size);
-    }
-
-    [[gnu::always_inline]] auto scatter(const uint first, const float2 center, const metal::float2x2 axes) const { return read.scatter(first, center, axes); }
-
-    [[gnu::always_inline]] auto scatter(const uint first, const float2 center, const float2 scale) const {
-        return scatter(first, center, metal::float2x2(float2(scale.x, 0.0F), float2(0.0F, scale.y)));
-    }
-};
-
-template <typename Read>
-Effect_elements(Read) -> Effect_elements<Read>;
-
 template <typename Effect, bool Varied, typename Fields>
-struct Followed_effect {
+struct Effect_elements {
     const thread Fields& fields;
     const device uchar* chain;
     const thread effect_placement& placed;
@@ -371,7 +353,7 @@ struct Followed_effect {
     }
 
     template <uint Most>
-    [[gnu::always_inline]] auto rows(const float2 place, const uint first, const uint size) const -> Field_answers<Most> {
+    [[gnu::always_inline]] auto rows(const float2 place, const uint first = 0U, const uint size = ~0U) const -> Field_answers<Most> {
         constexpr uint row = sizeof(parameter_step);
         if constexpr (Varied) {
             constexpr uint after = sizeof(effect_placement) + (sizeof(Effect) + row - 1U) / row * row;
@@ -387,6 +369,10 @@ struct Followed_effect {
         } else {
             return Scatter_plain{};
         }
+    }
+
+    [[gnu::always_inline]] auto scatter(const uint first, const float2 center, const float2 scale) const {
+        return scatter(first, center, metal::float2x2(float2(scale.x, 0.0F), float2(0.0F, scale.y)));
     }
 };
 
@@ -452,16 +438,6 @@ inline auto Layer_site<Layer>::soft(const float2 at, const metal::float2x2 sprea
     return metal::any(spread[0] != 0.0F) || metal::any(spread[1] != 0.0F) ? softened() : clamped_linear()(at);
 }
 
-template <typename Layer>
-inline auto Layer_site<Layer>::alone(const float2 at, const metal::float2x2 spread) const -> float4 {
-    if constexpr (metal::is_same_v<Layer, Texture_layer>) {
-        const auto ended = with<&Texture_layer::across, &Texture_layer::down>(layer, shading_texture_wrap_transparent_black, shading_texture_wrap_transparent_black);
-        return Layer_site{with<&Site::bounds>(site, layer.canvas), ended}.soft(at, spread);
-    } else {
-        return graphics::imaging::gathered([own = *this](const float2 point) { return own.site.linear(own.layer.sample(point)); }, at, spread, site.reads, site.draw());
-    }
-}
-
 // --- [MASKING]
 
 template <typename T>
@@ -485,13 +461,19 @@ template <typename Effect, typename At, typename Mask, typename Elements>
 [[gnu::always_inline]] static inline auto altered(const thread Effect& effect, const At at, const Mask mask, const Elements elements, const bool keeps_reach) -> Altered {
     if constexpr (draws<Effect, At, Mask, Elements>(0)) {
         return {stored(at, drawn(effect, at, mask.kept(keeps_reach), elements)), keeps_reach ? mask.amount : 1.0F};
-    } else if constexpr (draws<Effect, At, Mask>(0)) {
-        return {stored(at, drawn(effect, at, mask.kept(keeps_reach))), keeps_reach ? mask.amount : 1.0F};
     } else if constexpr (draws<Effect, At, Elements>(0)) {
         return {stored(at, drawn(effect, at, elements)), mask.amount};
+    } else if constexpr (draws<Effect, At, Mask>(0)) {
+        return {stored(at, drawn(effect, at, mask.kept(keeps_reach))), keeps_reach ? mask.amount : 1.0F};
     } else {
         return {stored(at, drawn(effect, at)), mask.amount};
     }
+}
+
+template <typename At, typename Pictures>
+[[gnu::always_inline]] static inline auto fields_at(const thread At& at, const thread Site& site, const thread effect_placement& placed, const Field_textures textures, const Pictures pictures) {
+    const auto content = [&](const float2 place) __attribute__((always_inline)) { return unpremultiply(site.linear(at.clamped(place))); };
+    return Effect_fields{site.bounds, site.pixel, placed.time, placed.shutter, textures, content, pictures};
 }
 
 template <typename Effect, bool Varied, typename At, typename Pictures>
@@ -499,14 +481,7 @@ template <typename Effect, bool Varied, typename At, typename Pictures>
     const At at, const device void* const record, const int size, const thread effect_placement& placed, const device uchar* const chain, const Field_textures textures, const Pictures pictures)
     -> float4 {
     const Site site(at);
-    const auto content = [&](const float2 place) __attribute__((always_inline)) {
-        if constexpr (metal::is_same_v<At, Site>) {
-            return unpremultiply(site.linear(at.color));
-        } else {
-            return unpremultiply(site.linear(at.clamped(place)));
-        }
-    };
-    const Effect_fields fields{site.bounds, site.pixel, placed.time, placed.shutter, textures, content, pictures};
+    const auto fields = fields_at(at, site, placed, textures, pictures);
     const auto share = [&](const float2 place) -> float {
         if constexpr (Varied) {
             return metal::saturate(fields.driven(chain, place, placed, field_reach_texel, controls_before(placed)).mix);
@@ -516,23 +491,23 @@ template <typename Effect, bool Varied, typename At, typename Pictures>
     };
     const auto laid = [&](const thread effect_placement& here, const thread Effect& effect) {
         const float amount = site.touches(site.position, float2(here.spread)) ? metal::saturate(here.mix) : 0.0F;
-        const Followed_effect<Effect, Varied, decltype(fields)> element{fields, chain, placed, effect};
+        const Effect_elements<Effect, Varied, decltype(fields)> elements{fields, chain, placed, effect};
         const shading_blend_settings blending = here.blending;
         const auto in_quad = [&]() {
-            const Altered found = altered(effect, at, Effect_mask{amount, Varied && placed.masked != 0U, share}, Effect_elements{element}, placed.keeps_reach != 0U);
+            const Altered found = altered(effect, at, Effect_mask{amount, Varied && placed.masked != 0U, share}, elements, placed.keeps_reach != 0U);
             const auto dissolved = [&] { return float(dissolve_threshold(as_type<uint2>(int2(metal::floor(site.texel()))), 0U) < found.share); };
             const float shown = blending.mode == shading_blend_mode_dissolve ? dissolved() : found.share;
             const auto joined = [&] {
                 const bool as_stored = blending.space == shading_blend_space_signal;
                 const auto entered = [&](const float4 color) { return as_stored ? color : display_decoded(color, site.encoding); };
-                const float4 backdrop = entered(at.center());
+                const float4 backdrop = entered(site.color);
                 const float4 source = entered(found.color);
                 const float4 color = crossfaded(backdrop, float4(blended_emission(blending, backdrop, packed_layer(source)), source.a), shown);
                 return as_stored ? color : display_encoded(color, site.encoding);
             };
-            return amount <= 0.0F ? at.center() : shown >= 1.0F && replaces(blending.mode) ? found.color : joined();
+            return amount <= 0.0F ? site.color : shown >= 1.0F && replaces(blending.mode) ? found.color : joined();
         };
-        return metal::quad_any(amount > 0.0F) ? in_quad() : at.center();
+        return metal::quad_any(amount > 0.0F) ? in_quad() : site.color;
     };
     const auto held = [&](const thread Effect& effect) -> float4 {
         if constexpr (Varied) {
@@ -542,7 +517,7 @@ template <typename Effect, bool Varied, typename At, typename Pictures>
             return laid(placed, effect);
         }
     };
-    return load_record<Effect>(record, size, [&] { return at.center(); }, held);
+    return load_record<Effect>(record, size, [&] { return site.color; }, held);
 }
 
 // --- [PLACES]
@@ -554,8 +529,7 @@ template <typename Layer>
 
 template <typename Effect, typename Layer>
 [[gnu::always_inline]] static inline auto effect_site(const Layer_site<Layer> at) {
-    if constexpr (draws<Effect, Site>(0) || draws<Effect, Site, Effect_mask<Layer>>(0) || draws<Effect, Site, Effect_elements<Layer>>(0)
-                  || draws<Effect, Site, Effect_mask<Layer>, Effect_elements<Layer>>(0)) {
+    if constexpr (draws<Effect, Site>(0) || draws<Effect, Site, Effect_mask<Layer>>(0) || draws<Effect, Site, Effect_mask<Layer>, Layer>(0)) {
         return at.site;
     } else {
         return at;
@@ -577,7 +551,7 @@ template <typename Effect, bool Varied>
     const effect_placement placed = *placement;
     const Placed_rows rows(placement);
     const float4 margin(placed.margin);
-    const auto picture = [&](const uint index) { return rows.picture(images[index].texture, index); };
+    const auto picture = rows.pictures(images);
     const Site place{
         float4(float2(0.0F), float2(extent) * placed.pixel - margin.xy - margin.zw),
         graphics::shading::sample_position(pixel) * placed.pixel - margin.xy,

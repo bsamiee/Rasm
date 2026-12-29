@@ -42,6 +42,7 @@ typedef struct SLOT(response) field_response {
     field_blend blend;
     field_measure measure;
 #ifdef __METAL_VERSION__
+    auto answered(float at, float variance) const -> Response<float4>;
     auto operator()(float level, float variance = 0.0F) const -> float4;
     auto operator()(Dual<2> field) const -> Dual<2>;
     auto lanes(Dual<2> field, float4 absent) const -> Dual_vector<4, 2>;
@@ -73,10 +74,8 @@ typedef struct field_control {
     float least MEANING("Lower limit of the answer in the unit of the control. Equal limits leave it unrestricted");
     float most MEANING("Upper limit of the answer in the unit of the control");
 #ifdef __METAL_VERSION__
-    template <typename Knots>
-    auto operator()(Field_sample followed, Knots knots, float moved = 0.0F) const -> float4;
-    template <typename Knots>
-    auto hidden(Field_sample followed, Knots knots) const -> float;
+    auto operator()(const Field_sample& followed, float moved = 0.0F) const -> float4;
+    auto hidden(const Field_sample& followed) const -> float;
 
     auto bounded(const float4 answer) const -> float4 { return least < most ? metal::clamp(answer, least, most) : answer; }
 
@@ -92,99 +91,108 @@ static_assert(sizeof(field_control) == 64U && alignof(field_control) == 8U && __
 
 // --- [RESPONSES]
 
-template <typename Knots>
-static inline auto answered(const Knots knots, const uint count, const field_blend blend, const float at, const float variance) -> Response<float4> {
+inline auto field_response::answered(const float at, const float variance) const -> Response<float4> {
+    const auto averaged = [&](const uint last) __attribute__((always_inline)) -> Response<float4> {
 #pragma METAL fp math_mode(safe)
-
-    struct Knot {
-        float at;
-        float4 value;
-    };
-
-    struct Averaged {
-        float4 level;
-        float4 square;
-        float4 rate;
-        float4 steepness;
-        float4 bend;
-        float4 jump;
-    };
-
-    constexpr float outer_node = 0.7745966692F;
-    constexpr float3 weights(5.0F / 18.0F, 8.0F / 18.0F, 5.0F / 18.0F);
-    const uint last = metal::max(count, 1U) - 1U;
-    const bool mixed = blend == field_blend_pigment;
-    const bool even = blend == field_blend_perceptual;
-    const bool converted = mixed || even;
-    const auto shown = [&](const float4 held) { return even ? float4(oklab_to_rgb(held.rgb), held.a) : held; };
-    const auto mixable = [&](const float4 value) { return even ? float4(rgb_to_oklab(value.rgb), value.a) : value; };
-    const auto knot = [&](const uint index) {
-        const field_knot held = knots(metal::min(index, last));
-        return Knot{held.at, mixable(float4(held.value))};
-    };
-    const float radius = metal::max(metal::sqrt(3.0F * variance), 4.0F * FLT_EPSILON * metal::abs(at) + FLT_MIN);
-    const float2 window = metal::clamp(float2(at - radius, at + radius), -FLT_MAX, FLT_MAX);
-    const float width = window.y - window.x;
-    const Knot first = knot(0U);
-    const Knot ending = knot(last);
-    const float2 beyond = metal::saturate(float2(first.at - window.x, window.y - ending.at) / width);
-    const float4 lowest = shown(first.value);
-    const float4 highest = shown(ending.value);
-    const Averaged ends{beyond.x * lowest + beyond.y * highest, beyond.x * lowest * lowest + beyond.y * highest * highest, 0.0F, 0.0F, 0.0F, 0.0F};
-    const uint start = partition_point(0U, last, [&](const uint index) { return field_knot(knots(index + 1U)).at <= window.x; });
-    const uint past = partition_point(start, last, [&](const uint index) { return field_knot(knots(index)).at <= window.y; });
-    const Averaged total = fold(Steps<field_rows_limit>(past - start), ends, [&](const uint step, const Averaged held) {
-        const uint index = start + step;
-        const Knot from = knot(index);
-        const Knot to = knot(index + 1U);
-        const float span = to.at - from.at;
-        const bool flat = blend == field_blend_step || span <= 0.0F;
-        const float2 seen(metal::max(window.x, from.at), metal::min(window.y, to.at));
-        const float share = metal::max(seen.y - seen.x, 0.0F) / width;
-        const auto run = [&] {
-            const float inverse = flat ? 0.0F : 1.0F / span;
-            const float4 steepness = (to.value - from.value) * inverse;
-            const auto joined = [&](const float reach, const float4 rise) {
-                const float4 other = rise / reach;
-                const float4 parabola = (steepness * reach + other * span) / (reach + span);
-                return reach > 0.0F ? (metal::sign(steepness) + metal::sign(other)) * metal::min3(metal::abs(steepness), metal::abs(other), 0.5F * metal::abs(parabola)) : steepness;
-            };
-            const bool bent = blend == field_blend_smooth && !flat;
-            const Knot before = knot(metal::max(index, 1U) - 1U);
-            const Knot after = knot(index + 2U);
-            const float4 entering = bent ? joined(from.at - before.at, from.value - before.value) : steepness;
-            const float4 leaving = bent ? joined(after.at - to.at, after.value - to.value) : steepness;
-            const float4 second = (3.0F * steepness - 2.0F * entering - leaving) * inverse;
-            const float4 third = (entering + leaving - 2.0F * steepness) * (inverse * inverse);
-            const float4 chord = (shown(to.value) - shown(from.value)) * inverse;
-            const float middle = 0.5F * (seen.x + seen.y) - from.at;
-            return unrolled<0, 3>(held, [&](const int node, const Averaged sum) {
-                const float s = middle + float(node - 1) * (0.5F * outer_node) * (seen.y - seen.x);
-                const float weight = share * weights[node];
-                const float4 interpolated = shown(from.value + s * (entering + s * (second + s * third)));
-                const auto stirred = [&] { return float4(pigment_mix(from.value.rgb, to.value.rgb, s * inverse), interpolated.a); };
-                const float4 level = mixed ? stirred() : interpolated;
-                const float4 rate = converted ? chord : entering + s * (2.0F * second + 3.0F * s * third);
-                const float4 bend = converted ? float4(0.0F) : 2.0F * second + 6.0F * s * third;
-                return Averaged{sum.level + weight * level, sum.square + weight * level * level, sum.rate + weight * rate, sum.steepness + weight * rate * rate, sum.bend + weight * bend, sum.jump};
-            });
+        struct Knot {
+            float at;
+            float4 value;
         };
-        const Averaged covered = share > 0.0F ? run() : held;
-        const bool stepped = flat && to.at > window.x && to.at <= window.y;
-        return stepped ? with<&Averaged::jump>(covered, covered.jump + (shown(to.value) - shown(from.value)) / width) : covered;
-    });
-    return {total.level, total.rate + total.jump, total.bend, metal::fdim(total.square, total.level * total.level), metal::fdim(total.steepness, total.rate * total.rate)};
+
+        struct Averaged {
+            float4 level;
+            float4 square;
+            float4 rate;
+            float4 steepness;
+            float4 bend;
+            float4 jump;
+        };
+
+        constexpr float outer_node = 0.7745966692F;
+        constexpr float3 weights(5.0F / 18.0F, 8.0F / 18.0F, 5.0F / 18.0F);
+        const bool mixed = blend == field_blend_pigment;
+        const bool even = blend == field_blend_perceptual;
+        const bool converted = mixed || even;
+        const auto shown = [&](const float4 held) { return even ? float4(oklab_to_rgb(held.rgb), held.a) : held; };
+        const auto mixable = [&](const float4 value) { return even ? float4(rgb_to_oklab(value.rgb), value.a) : value; };
+        const auto knot = [&](const uint index) {
+            const field_knot held = knots.first[metal::min(index, last)];
+            return Knot{held.at, mixable(float4(held.value))};
+        };
+        const float radius = metal::max(metal::sqrt(3.0F * variance), 4.0F * FLT_EPSILON * metal::abs(at) + FLT_MIN);
+        const float2 window = metal::clamp(float2(at - radius, at + radius), -FLT_MAX, FLT_MAX);
+        const float width = window.y - window.x;
+        const field_knot first = knots.first[0U];
+        const field_knot ending = knots.first[last];
+        const float2 beyond = metal::saturate(float2(first.at - window.x, window.y - ending.at) / width);
+        const float4 lowest(first.value);
+        const float4 highest(ending.value);
+        const Averaged ends{beyond.x * lowest + beyond.y * highest, beyond.x * lowest * lowest + beyond.y * highest * highest, 0.0F, 0.0F, 0.0F, 0.0F};
+        const uint start = partition_point(0U, last, [&](const uint index) { return knots.first[index + 1U].at <= window.x; });
+        const uint past = partition_point(start, last, [&](const uint index) { return knots.first[index].at <= window.y; });
+        const Averaged total = fold(Steps<field_rows_limit>(past - start), ends, [&](const uint step, const Averaged held) {
+            const uint index = start + step;
+            const Knot from = knot(index);
+            const Knot to = knot(index + 1U);
+            const float span = to.at - from.at;
+            const float2 seen(metal::max(window.x, from.at), metal::min(window.y, to.at));
+            const float share = metal::max(seen.y - seen.x, 0.0F) / width;
+            const auto stepped = [&] {
+                const float4 level = shown(from.value);
+                const float4 jump = to.at > window.x && to.at <= window.y ? (shown(to.value) - level) / width : float4(0.0F);
+                return Averaged{held.level + share * level, held.square + share * level * level, held.rate, held.steepness, held.bend, held.jump + jump};
+            };
+            const auto run = [&] {
+                const float inverse = 1.0F / span;
+                const float4 rise = to.value - from.value;
+                const auto joined = [&](const Knot left, const Knot right) {
+                    const float reach = right.at - left.at;
+                    const auto tangent = [&] {
+                        const float scale = span / reach;
+                        const float4 delta = right.value - left.value;
+                        const float4 magnitude = metal::abs(rise);
+                        const float4 other = metal::abs(delta) * scale;
+                        const float weight = 1.0F / (1.0F + scale);
+                        const float4 half_rate = 0.5F * (other * (1.0F - weight) + magnitude * weight);
+                        const float4 limit = metal::select(magnitude, metal::min3(magnitude, other, half_rate), metal::isfinite(other));
+                        return metal::select(float4(0.0F), metal::copysign(2.0F * limit, rise), metal::sign(rise) == metal::sign(delta)) - rise;
+                    };
+                    return reach > 0.0F ? tangent() : float4(0.0F);
+                };
+                const bool bent = blend == field_blend_smooth;
+                const float4 entering = bent ? joined(knot(metal::subsat(index, 1U)), from) : float4(0.0F);
+                const float4 leaving = bent ? joined(to, knot(index + 2U)) : float4(0.0F);
+                const float4 first_rate = rise + entering;
+                const float4 third = entering + leaving;
+                const float4 second = -entering - third;
+                const float4 chord = converted ? (shown(to.value) - shown(from.value)) * inverse : float4(0.0F);
+                return unrolled<0, 3>(held, [&](const int node, const Averaged sum) {
+                    const float s = ((seen.x - from.at) + (0.5F + float(node - 1) * (0.5F * outer_node)) * (seen.y - seen.x)) * inverse;
+                    const float weight = share * weights[node];
+                    const float4 interpolated = shown((1.0F - s) * from.value + s * to.value + s * (1.0F - s) * (entering - s * third));
+                    const auto stirred = [&] { return float4(pigment_mix(from.value.rgb, to.value.rgb, s), interpolated.a); };
+                    const float4 level = mixed ? stirred() : interpolated;
+                    const float4 rate = converted ? chord : (first_rate + s * (2.0F * second + 3.0F * s * third)) * inverse;
+                    const float4 bend = (2.0F * second + 6.0F * s * third) * inverse * inverse;
+                    return Averaged{
+                        sum.level + weight * level, sum.square + weight * level * level, sum.rate + weight * rate, sum.steepness + weight * rate * rate, sum.bend + weight * bend, sum.jump
+                    };
+                });
+            };
+            return blend == field_blend_step || span <= 0.0F ? stepped() : share > 0.0F ? run() : held;
+        });
+        return {total.level, total.rate + total.jump, total.bend, metal::fdim(total.square, total.level * total.level), metal::fdim(total.steepness, total.rate * total.rate)};
+    };
+    return knots.count == 0U ? Response<float4>{at, 1.0F, 0.0F, variance, 0.0F} : knots.count == 1U ? Response<float4>{float4(knots.first->value), 0.0F, 0.0F, 0.0F, 0.0F} : averaged(knots.count - 1U);
 }
 
-inline auto field_response::operator()(const float level, const float variance) const -> float4 {
-    return knots.count == 0U ? float4(level) : answered([&](const uint index) { return knots.first[index]; }, knots.count, blend, level, variance).level;
-}
+inline auto field_response::operator()(const float level, const float variance) const -> float4 { return answered(level, variance).level; }
 
 inline auto field_response::operator()(const Dual<2> field) const -> Dual<2> { return knots.count == 0U ? field : lanes(field, 0.0F)[0]; }
 
 [[gnu::always_inline]] inline auto field_response::lanes(const Dual<2> field, const float4 absent) const -> Dual_vector<4, 2> {
     const auto answer = [&]() __attribute__((always_inline)) {
-        const auto found = answered([&](const uint index) { return knots.first[index]; }, knots.count, blend, field.value, field.variance + metal::length_squared(field.slope) / 12.0F);
+        const auto found = answered(field.value, field.pixel_variance());
         return Dual_vector<4, 2>::made(
             [&](const int lane) { return Response<float>{found.level[lane], found.rate[lane], found.bend[lane], found.variance[lane], found.slope_variance[lane]}.applied(field); });
     };
@@ -193,22 +201,20 @@ inline auto field_response::operator()(const Dual<2> field) const -> Dual<2> { r
 
 // --- [CONTROLS]
 
-template <typename Knots>
-inline auto field_control::operator()(const Field_sample followed, const Knots knots, const float moved) const -> float4 {
-    const auto answer = [&](const field_lane named) {
-        const Dual<2> level = followed.lane(named);
-        const uint count = response.knots.count;
-        const float at = level.value + moved;
-        return count == 0U ? float4(at) : answered(knots, count, response.blend, at, level.variance + metal::length_squared(level.slope) / 12.0F).level;
+inline auto field_control::operator()(const Field_sample& followed, const float moved) const -> float4 {
+    const Field_sample source = followed.routed(lane);
+    const float4 levels = source.value + moved;
+    const auto mapped = [&] {
+        const float4 spread = source.variance + resolved_variance(source.slope);
+        const auto at = [&](const int index) { return uint(index) < lanes ? response(levels[index], spread[index])[index] : 0.0F; };
+        return lane == field_lane_each && lanes > 1U ? lanes_of<4, float>(at) : response(levels.x, spread.x);
     };
-    return bounded(lane == field_lane_each ? float4(answer(field_lane_x).x, answer(field_lane_y).y, answer(field_lane_z).z, answer(field_lane_w).w) : answer(lane));
+    return bounded(response.knots.count == 0U ? levels : mapped());
 }
 
-template <typename Knots>
-inline auto field_control::hidden(const Field_sample followed, const Knots knots) const -> float {
+inline auto field_control::hidden(const Field_sample& followed) const -> float {
     const Dual<2> level = followed.lane(lane == field_lane_each ? field_lane_x : lane);
-    const float spread = level.variance + metal::length_squared(level.slope) / 12.0F;
-    return response.knots.count == 0U ? spread : answered(knots, response.knots.count, response.blend, level.value, spread).variance.x;
+    return response.answered(level.value, level.pixel_variance()).variance.x;
 }
 
 inline auto field_control::store(const float4 answer, thread uchar* const record) const -> void {

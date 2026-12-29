@@ -168,7 +168,7 @@ internal closed record MaterialParameter {
                 Word => None,
                 Choice { Cases: var cases, Flags: var flags } => Some((Each(value => Next(cases, flags, (long)value)), 1d)),
                 Entry or Surface or Field or Number { Seed: true } => Some((Each(static value => value > 0d ? value - 1d : value + 1d), 1d)),
-                Color color when held.ForAll(static lanes => lanes.Count >= 3) => Some((Lit(color), 1d / part)),
+                Color when held.ForAll(static lanes => lanes.Count >= 3) => Some((Lit(), 1d / part)),
                 Color or Number => Some((Shifted(), Whole ? 1d : 1d / part)),
             };
             return moved.Filter(found => found.Values != held);
@@ -187,10 +187,10 @@ internal closed record MaterialParameter {
                 return held.Map(lanes => lanes.Zip(steps, (value, step) => Within(value + step)).Strict()).Strict();
             }
 
-            Seq<Seq<double>> Lit(Color color) {
+            Seq<Seq<double>> Lit() {
                 Seq<Unicolour> tones = held.Map(Color.From).Strict();
                 double step = Enumerable.Average(tones, static tone => tone.Oklab.L) > 0.5d ? -part : part;
-                return tones.Map(tone => color.To(new Unicolour(tone.Configuration, ColourSpace.Oklab, tone.Oklab.L + step, tone.Oklab.A, tone.Oklab.B, tone.Alpha.A))
+                return tones.Map(tone => Color.To(new Unicolour(tone.Configuration, ColourSpace.Oklab, tone.Oklab.L + step, tone.Oklab.A, tone.Oklab.B, tone.Alpha.A), Lanes)
                     .Map(Within).Strict()).Strict();
             }
 
@@ -215,8 +215,8 @@ internal closed record MaterialParameter {
         public static Unicolour From(Seq<double> lanes)
             => new(Gamut.StandardRgb.Configuration, ColourSpace.RgbLinear, lanes[0], lanes[1], lanes[2], lanes.At(3).IfNone(1d));
 
-        public Seq<double> To(Unicolour color) => Gamut.StandardRgb.Linear(color) switch {
-            var rgb when Lanes is 4 => [rgb.X, rgb.Y, rgb.Z, rgb.W],
+        public static Seq<double> To(Unicolour color, int lanes) => Gamut.StandardRgb.Linear(color) switch {
+            var rgb when lanes is 4 => [rgb.X, rgb.Y, rgb.Z, rgb.W],
             var rgb => [rgb.X, rgb.Y, rgb.Z],
         };
     }
@@ -273,17 +273,18 @@ internal closed record MaterialParameter {
     internal bool Repeats => this is Rows || Count.IsSome;
 }
 
-internal sealed record MaterialPlace(MaterialParameter Parameter, int Offset) {
-    public Option<MaterialPlace> Within { get; init; }
+internal sealed record MaterialPlace(MaterialRecord Record, MaterialParameter Parameter, Option<MaterialPlace> Within, Option<int> Index = default) {
+    public int Offset { get; } = Within.Filter(static held => held.Parameter is not MaterialParameter.Rows).Map(static held => held.Offset).IfNone(0)
+        + Parameter.Offset + Index.IfNone(0) * (Parameter.Repeats ? Parameter.Stride : Parameter is MaterialParameter.Valued valued ? valued.Scalar.Size : 0);
 
-    public Option<int> Entry { get; init; }
+    public Option<int> Entry => Parameter.Repeats ? Index : None;
 
-    public Option<int> Lane { get; init; }
+    public Option<int> Lane => Parameter.Repeats ? None : Index;
 
-    public Option<parameter_subject> Subject { get; init; }
+    public Option<parameter_subject> Subject { get; } = Parameter.Subject || Record.Subject || Within.Bind(static held => held.Subject);
 
     public string Path => Within.Map(static held => $"{held.Path}.").IfNone("") + Parameter.Name
-        + (Entry || Lane).Map(static at => string.Create(CultureInfo.InvariantCulture, $"[{at}]")).IfNone("");
+        + Index.Map(static at => string.Create(CultureInfo.InvariantCulture, $"[{at}]")).IfNone("");
 
     public string Title => Within.Map(held => $"{held.Label} {char.ToLowerInvariant(Label[0])}{Label[1..]}").IfNone(Label);
 
@@ -294,6 +295,8 @@ internal sealed record MaterialPlace(MaterialParameter Parameter, int Offset) {
     public bool IsList => Parameter.Repeats && Entry.IsNone;
 
     internal int Lanes => Lane.IsSome ? 1 : Parameter.Lanes;
+
+    internal MaterialPlace At(int index) => new(Record, Parameter, Within, index);
 
     public Option<Seq<double>> Read(ReadOnlySpan<byte> record)
         => Parameter is MaterialParameter.Valued valued ? Some(valued.Read(record[Offset..], Lanes)) : None;
@@ -321,6 +324,8 @@ internal sealed record MaterialRecord(string Name, string Title, int Size) {
     public Seq<MaterialPreset> Presets { get; init; }
 
     internal Option<MaterialPreset> Preset(string name) => Presets.Find(preset => string.Equals(preset.Name, name, StringComparison.Ordinal));
+
+    internal Seq<MaterialPlace> Members(Option<MaterialPlace> within) => Parameters.Map(parameter => new MaterialPlace(this, parameter, within));
 }
 
 internal sealed record MaterialLooks {
@@ -409,7 +414,9 @@ public sealed record MaterialListing {
 
     internal MaterialListing With(MaterialListing later)
         => this with {
-            Records = Records.Filter(record => later.Record(record.Name).IsNone) + later.Records,
+            Records = Records.Map(record => later.Record(record.Name).Map(next => record with {
+                Presets = toSeq((record.Presets + next.Presets).DistinctBy(static preset => preset.Name, StringComparer.Ordinal)),
+            }).IfNone(record)) + later.Records.Filter(record => Record(record.Name).IsNone),
             Chains = Chains.SetItems(later.Chains),
             Deviations = Deviations.SetItems(later.Deviations),
         };
@@ -467,16 +474,14 @@ public sealed record MaterialListing {
 
     internal Option<MaterialRecord> Record(string name) => _records.TryGetValue(name, out MaterialRecord? found) ? Some(found) : None;
 
-    internal Seq<MaterialPlace> Places(MaterialRecord record) => Places(record, None, static (inner, _) => inner.Parameters, static place => place.Parameter.Count.IfNone(0));
+    internal Seq<MaterialPlace> Places(MaterialRecord record) => Places(record, None, static _ => true, static place => place.Parameter.Count.IfNone(0));
 
     internal Seq<MaterialPlace> Places(
-        MaterialRecord record, Option<MaterialPlace> within, Func<MaterialRecord, Option<MaterialPlace>, Seq<MaterialParameter>> members, Func<MaterialPlace, int> entries) {
-        return members(record, within).Bind(parameter => Member(record, within, parameter, None) switch {
-            { IsList: true } list => list.Cons(toSeq(Range(0, entries(list))).Bind(at => Held(Member(record, within, parameter, at)))),
-            var member => Held(member),
-        });
+        MaterialRecord record, Option<MaterialPlace> within, Func<MaterialPlace, bool> include, Func<MaterialPlace, int> entries) {
+        return record.Members(within).Filter(include).Bind(place =>
+            place.IsList ? place.Cons(toSeq(Range(0, entries(place))).Bind(at => Held(place.At(at)))) : Held(place));
 
-        Seq<MaterialPlace> Held(MaterialPlace place) => place.Cons(Inside(place.Parameter).ToSeq().Bind(inner => Places(inner, place, members, entries)));
+        Seq<MaterialPlace> Held(MaterialPlace place) => place.Cons(Inside(place.Parameter).ToSeq().Bind(inner => Places(inner, place, include, entries)));
     }
 
     internal Option<MaterialPlace> Place(MaterialRecord record, int offset, int size, Option<MaterialPlace> within = default)
@@ -488,7 +493,7 @@ public sealed record MaterialListing {
                MaterialParameter.Valued or MaterialParameter.Part or MaterialParameter.Rows or MaterialParameter.Picture or MaterialParameter.Guide or MaterialParameter.Response => Option<int>.None,
            }
            let left = inside - at.Filter(_ => parameter.Count.IsSome).IfNone(0) * parameter.Stride
-           let member = Member(record, within, parameter, at)
+           let member = new MaterialPlace(record, parameter, within, at)
            from place in Inside(parameter).Filter(inner => parameter is MaterialParameter.Part && (left > 0 || size < inner.Size))
                .Match(Some: inner => Place(inner, left, size, member), None: () => Some(member))
            select place;
@@ -505,7 +510,7 @@ public sealed record MaterialListing {
            }
            from parameter in around.Parameters.Find(member => string.Equals(member.Name, named.Name, StringComparison.Ordinal))
            where named.At.ForAll(at => at >= 0 && (parameter is MaterialParameter.Rows || at < parameter.Count.IfNone(parameter is MaterialParameter.Valued ? parameter.Lanes : 0)))
-           select (Within: Some(Member(around, held.Within, parameter, named.At)), Record: Inside(parameter));
+           select (Within: Some(new MaterialPlace(around, parameter, held.Within, named.At)), Record: Inside(parameter));
 
     internal Option<MaterialRecord> Inside(MaterialParameter parameter)
         => parameter switch {
@@ -513,17 +518,6 @@ public sealed record MaterialListing {
             MaterialParameter.Rows rows => Record(rows.Record),
             MaterialParameter.Valued or MaterialParameter.Picture or MaterialParameter.Guide or MaterialParameter.Response => None,
         };
-
-    private static MaterialPlace Member(MaterialRecord record, Option<MaterialPlace> within, MaterialParameter parameter, Option<int> at) {
-        int start = within.Filter(static held => held.Parameter is not MaterialParameter.Rows).Map(static held => held.Offset).IfNone(0);
-        int step = parameter.Repeats ? parameter.Stride : parameter is MaterialParameter.Valued valued ? valued.Scalar.Size : 0;
-        return new MaterialPlace(parameter, start + parameter.Offset + at.IfNone(0) * step) {
-            Within = within,
-            Entry = at.Filter(_ => parameter.Repeats),
-            Lane = at.Filter(_ => !parameter.Repeats),
-            Subject = parameter.Subject || record.Subject || within.Bind(static held => held.Subject),
-        };
-    }
 
     // --- [VALUES]
 

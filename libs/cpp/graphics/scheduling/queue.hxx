@@ -188,7 +188,7 @@ struct Command {
 
 struct Framework {
     std::vector<Access> touched;
-    std::function<void(id<MTL4CommandBuffer>)> encode;
+    std::function<std::expected<id<NSObject>, Failure>(id<MTL4CommandBuffer>)> encode;
     id<MTLFence> _Nullable fence{};
 };
 
@@ -204,8 +204,13 @@ struct Mapping {
 struct Step : std::variant<Pass, Fill, Copy, Command, Framework, Mapping, Drawing> {
     using variant::variant;
 
+    std::shared_ptr<const void> plan{};
+
     auto drawing() [[clang::lifetimebound]] -> std::optional<Drawing&> {
-        return visit<std::optional<Drawing&>>(data::outcomes::Overloaded{[](Drawing& value [[clang::lifetimebound]]) static -> Drawing& { return value; }, [](auto&) static { return std::nullopt; }});
+        return visit<std::optional<Drawing&>>(data::outcomes::Overloaded{
+            [](Drawing& draw [[clang::lifetimebound]]) static -> Drawing& { return draw; },
+            [](data::outcomes::One_of<Pass, Fill, Copy, Command, Framework, Mapping> auto&) static { return std::nullopt; }
+        });
     }
 };
 
@@ -256,11 +261,6 @@ struct Operation {
     std::vector<id<MTLAllocation>> reached{};
     Stream* _Nullable stream{};
     std::function<std::expected<id<MTLResource>, Failure>(const scheduling_resource&, const Shape&)> allocate{};
-};
-
-struct Recording {
-    std::vector<Step> steps;
-    std::shared_ptr<const void> retained;
 };
 
 // --- [DEMANDS]
@@ -404,7 +404,7 @@ public:
 
     // --- [PLANS]
 
-    auto steps(std::span<const Operation> operations) const -> std::expected<Recording, Failure>;
+    auto steps(std::span<const Operation> operations) const -> std::expected<std::vector<Step>, Failure>;
 
     auto prepare(std::span<const Operation> operations) const -> std::expected<double, Failure>;
 
@@ -416,9 +416,8 @@ private:
     class Cache;
     class Lowering;
 
-    auto perform(const std::function<std::expected<void, Failure>(Schedule&)>& record, const Submission& submission, std::shared_ptr<const void> backing = {}) const -> std::expected<void, Failure>;
-    auto lowered(std::span<const Operation> operations, bool ahead, bool lent = false) const -> std::expected<std::shared_ptr<Lowering>, Failure>;
-    auto recorded(std::span<const Operation> operations, bool marked, bool lent = false, std::optional<const Submission&> running = {}) const -> std::expected<Recording, Failure>;
+    auto perform(const std::function<std::expected<void, Failure>(Schedule&)>& record, const Submission& submission) const -> std::expected<void, Failure>;
+    auto recorded(std::span<const Operation> operations, bool marked, bool lent = false, std::optional<const Submission&> running = {}) const -> std::expected<std::vector<Step>, Failure>;
     static auto followed(std::span<const Operation> operations, std::expected<void, Failure> outcome) -> std::expected<void, Failure>;
 
     std::shared_ptr<State> state_;

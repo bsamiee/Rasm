@@ -67,7 +67,7 @@ static_assert(sizeof(effect_flare_lamp) == sizeof(imaging_flare) + 188U && align
 // --- [FOCUS]
 
 template <typename Layer, typename Read, typename Element>
-[[gnu::always_inline]] static inline auto drawn(const thread effect_defocus& record, const Layer_site<Layer> at, const Effect_mask<Read> mask, const Effect_elements<Element> elements) -> float4 {
+[[gnu::always_inline]] static inline auto drawn(const thread effect_defocus& record, const Layer_site<Layer> at, const Effect_mask<Read> mask, const Element elements) -> float4 {
     const Site site = at;
     const bool measured = record.depth >= 0.0F;
     const imaging_defocus lens = record.defocus;
@@ -87,7 +87,7 @@ template <typename Layer>
 }
 
 template <typename Layer, typename Read>
-[[gnu::always_inline]] static inline auto drawn(const thread effect_glare& record, const Layer_site<Layer> at, const Effect_elements<Read> elements) -> float4 {
+[[gnu::always_inline]] static inline auto drawn(const thread effect_glare& record, const Layer_site<Layer> at, const Read elements) -> float4 {
     const Site site = at;
     const auto sent = [&](const float2 offset) {
         const float2 place = site.position + site.pixel * offset;
@@ -107,7 +107,7 @@ template <typename Layer>
 }
 
 template <typename Layer, typename Read>
-[[gnu::always_inline]] static inline auto drawn(const thread effect_shafts& record, const Layer_site<Layer> at, const Effect_elements<Read> elements) -> float4 {
+[[gnu::always_inline]] static inline auto drawn(const thread effect_shafts& record, const Layer_site<Layer> at, const Read elements) -> float4 {
     const Site site = at;
     const auto tap = [&](const float2 position, const float radius, const float2 across) {
         const float2 place = site.bounds.xy + position + radius * across;

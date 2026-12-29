@@ -338,8 +338,6 @@ extern "C" auto effect_lightning_lamps_read(const effect_lightning* lightning, s
     return drawable(*lightning) ? written(lamps_of(*lightning, capacity), data::outcomes::borrowed(lamps, capacity)) : 0UZ;
 }
 
-extern "C" auto effect_lightning_plan(const effect_lightning* lightning, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*lightning, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(effect_lightning, effect_lightning, lightning)
 
 }

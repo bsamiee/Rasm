@@ -10,6 +10,7 @@ internal import Foundation
 public import Host
 @unsafe @preconcurrency public import IOSurface
 public import ImageIO
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
@@ -17,18 +18,11 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ImageTexture: Sendable {
-    public let texture: any MTLTexture
+@MemberwiseInit(.public) public struct ImageTexture: Sendable {
+    @Init(label: "_") public let texture: any MTLTexture
     public let colorSpace: CGColorSpace?
     public let orientation: CGImagePropertyOrientation
     public let alpha: shading_color_alpha
-
-    public init(_ texture: any MTLTexture, colorSpace: CGColorSpace?, orientation: CGImagePropertyOrientation, alpha: shading_color_alpha) {
-        self.texture = texture
-        self.colorSpace = colorSpace
-        self.orientation = orientation
-        self.alpha = alpha
-    }
 
     public func image() throws(RenderingError) -> CIImage {
         let options: [CIImageOption: Any] = [.colorSpace: colorSpace.map { $0 as Any } ?? NSNull()]
@@ -166,8 +160,8 @@ public final class ImagingQueue: MemoryPressureResponder {
         case .working, .drawable:
             let space = try colorContract.colorSpace(for: role)
             let format = colorContract.ciFormat(for: role)
-            let bitmapFormat = format == .RGB10 && colorContract.alphaMode(for: role) != .none ? CIFormat.RGBA16 : format
-            let hdr = role == .drawable ? colorContract.dynamicRange.isExtended : colorContract.dynamicRange.isExtended || image.contentHeadroom > 1
+            let bitmapFormat = format == .RGB10 ? CIFormat.RGBA16 : format
+            let hdr = colorContract.dynamicRange.isExtended || (role == .working && image.contentHeadroom > 1)
             return try await ciContext.cgImage(of: output, in: extent.integral, format: bitmapFormat, colorSpace: space, calculatesHDRStats: hdr, within: memory)
         }
     }

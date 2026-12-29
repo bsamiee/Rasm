@@ -4,6 +4,7 @@
 #include "graphics/imaging/filters/downsampling.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/textures.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -561,7 +562,6 @@ struct Lens_reflections {
     metal::texture2d<float, metal::access::read> depth [[texture(2)]],
     constant imaging_lamp* lamps [[buffer(0)]],
     constant imaging_flare_part& placement [[buffer(1)]]) {
-    constexpr metal::sampler linear(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
     const uint2 position = grid_position();
     const imaging_flare_part part = placement;
     const imaging_lamp lamp = lamps[position.x];
@@ -575,7 +575,7 @@ struct Lens_reflections {
         const float2 at = middle + radius * fibonacci_point(index, taps.count).disc();
         const bool inside = metal::all(at >= 0.0F && at < extent);
         const bool shown = inside && (metal::is_null_texture(depth) || clear_of(depth, uint2(at), source.z));
-        const float4 light = shown ? float4(pictured ? scene.sample(linear, at).rgb : float3(0.0F), 1.0F) : float4(0.0F);
+        const float4 light = shown ? float4(pictured ? scene.sample(edge_linear, at).rgb : float3(0.0F), 1.0F) : float4(0.0F);
         return Lamp_sample{held.light + light, held.inside + float(inside)};
     });
     const float shown = metal::isnan(source.z) ? 0.0F : safe_div(seen.light.a, seen.inside, 1.0F);
@@ -613,11 +613,8 @@ struct Lens_reflections {
     const auto reflected = [&] {
         const Lens_reflections reflections = Lens_reflections::of(flare.lens, table, middle, lamp.radius, extent);
         const float2 half_size = 0.5F * float2(size);
-        const uint lanes = size.x * size.y;
-        each(Steps<Lens_reflections::words>((Lens_reflections::words + lanes - 1U - lane) / lanes), [&](const uint turn) {
-            const uint word = lane + turn * lanes;
-            rows[word] = reflections.near(word, part.placed(float2(position - local) + half_size), half_size);
-        });
+        const float2 center = part.placed(float2(position - local) + half_size);
+        each_share<Lens_reflections::words>(Lens_reflections::words, {lane, size.x * size.y}, [&](const uint word) { rows[word] = reflections.near(word, center, half_size); });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
         return flare.reflected * reflections.light(at, rows, glass);
     };
@@ -676,14 +673,13 @@ struct Lens_reflections {
     metal::texture2d<float, metal::access::sample> levels [[texture(2)]],
     constant imaging_shafts& parameters [[buffer(0)]],
     constant imaging_flare_part& placement [[buffer(1)]]) {
-    constexpr metal::sampler clamped(metal::coord::normalized, metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge);
     const uint2 position = grid_position();
     const imaging_flare_part part = placement;
     const imaging_shafts shafts = parameters;
     const float texels = float(texture_extent(levels).x) / part.whole.x;
     const auto tap = [&](const float2 point, const float radius, const float2) {
         const float2 at = part.placed(point) / float2(part.whole);
-        const auto read = [&] { return levels.sample(clamped, at, metal::level(imaging_downsample_level(0.5F * texels * radius))); };
+        const auto read = [&] { return levels.sample(edge_trilinear, at, metal::level(imaging_downsample_level(0.5F * texels * radius))); };
         return metal::all(at >= 0.0F && at < 1.0F) ? read() : float4(0.0F, 0.0F, 0.0F, 1.0F);
     };
     output.write(read_or(before, position, float4(0.0F)) + shaft_light(shafts, graphics::shading::sample_position(position), part.side(), tap), position);

@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 
@@ -77,8 +76,6 @@ auto planned(const imaging_slit_scan& scan, const scheduling_request& request) -
 
 // --- [INTERFACE]
 
-extern "C" auto imaging_slit_scan_plan(const imaging_slit_scan* scan, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*scan, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_slit_scan, imaging_slit_scan, scan)
 
 }

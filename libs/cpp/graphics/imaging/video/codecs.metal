@@ -26,21 +26,16 @@ uint tile_wave [[simdgroup_index_in_threadgroup]];
 uint tile_waves [[simdgroups_per_threadgroup]];
 
 constexpr constant uint cell_side = imaging_codec_limit_cell;
-constexpr constant uint block_taps = 8U;
-constexpr constant float block_samples = float(block_taps * block_taps);
-
-namespace graphics::imaging {
-
-constexpr constant uint side = 8U;
-constexpr constant uint block_samples = side * side;
+constexpr constant uint block_side = 8U;
+constexpr constant uint block_samples = block_side * block_side;
 constexpr constant uint tile_texels = uint(imaging_jpeg_limit_tile_width) * uint(imaging_jpeg_limit_tile_height);
 constexpr constant uint tile_blocks = tile_texels / block_samples;
 constexpr constant uint tile_samples = 4U * tile_texels;
-constexpr constant float level = 128.0F;
-constexpr constant float white = 255.0F;
-constexpr constant float3 share(1.0F, 0.5F / 0.886F, 0.5F / 0.701F);
+constexpr constant float max_code = float(metal::numeric_limits<uchar>::max());
+constexpr constant float level = 0.5F * (max_code + 1.0F);
+constexpr constant float3 chroma_scale(1.0F, 0.5F / 0.886F, 0.5F / 0.701F);
 
-constexpr constant uchar quantization[2][side][side] = {
+constexpr constant uchar quantization[2][block_side][block_side] = {
     {{16, 11, 10, 16, 24, 40, 51, 61},
         {12, 12, 14, 19, 26, 58, 60, 55},
         {14, 13, 16, 24, 40, 57, 69, 56},
@@ -69,17 +64,13 @@ constexpr auto cosine(const uint sixteenths) -> float {
 }
 
 template <uint... Index>
-constexpr auto waves_of(const metal::integer_sequence<uint, Index...>) -> metal::array<float, side * side> {
-    return {{(Index < side ? 0.5F * M_SQRT1_2_F : 0.5F * cosine((2U * (Index % side) + 1U) * (Index / side)))...}};
+constexpr auto waves_of(const metal::integer_sequence<uint, Index...>) -> metal::array<float, block_samples> {
+    return {{(Index < block_side ? 0.5F * M_SQRT1_2_F : 0.5F * cosine((2U * (Index % block_side) + 1U) * (Index / block_side)))...}};
 }
 
-constexpr constant metal::array<float, side * side> waves = waves_of(metal::make_integer_sequence<uint, side * side>{});
-
-}
+constexpr constant metal::array<float, block_samples> waves = waves_of(metal::make_integer_sequence<uint, block_samples>{});
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-namespace graphics::imaging {
 
 struct Coding {
     imaging_jpeg record;
@@ -91,17 +82,17 @@ struct Coding {
         : record(parameters), planes(uint(parameters.color) & 7U), differences((uint(parameters.color) >> 4U & 1U) != 0U), shift(uint2(uint(parameters.color)) >> uint2(8U, 12U) & 3U) {}
 
     auto encoded(const float3 straight) const -> float4 {
-        const float3 rgb = metal::round(metal::saturate(straight) * white);
+        const float3 rgb = metal::round(metal::saturate(straight) * max_code);
         const float black = metal::max3(rgb.r, rgb.g, rgb.b);
-        const float3 ink = planes == 4U ? safe_div(rgb * white, float3(black), float3(white)) : rgb;
-        const float3 signal = share * component_signal(planes == 4U ? white - ink : rgb) + float3(0.0F, level, level);
-        return metal::clamp(metal::round(float4(differences || planes == 1U ? signal : ink, black)), 0.0F, white);
+        const float3 ink = planes == 4U ? safe_div(rgb * max_code, float3(black), float3(max_code)) : rgb;
+        const float3 signal = chroma_scale * component_signal(planes == 4U ? max_code - ink : rgb) + float3(0.0F, level, level);
+        return metal::clamp(metal::round(float4(differences || planes == 1U ? signal : ink, black)), 0.0F, max_code);
     }
 
     auto decoded(const float4 samples) const -> float3 {
-        const float3 light = differences ? metal::rint(component_code((samples.xyz - float3(0.0F, level, level)) / share)) : planes == 1U ? samples.xxx : samples.rgb;
-        const float3 shown = planes == 4U ? (differences ? white - light : light) * (samples.a / white) : light;
-        return metal::clamp(metal::round(shown), 0.0F, white) / white;
+        const float3 light = differences ? metal::rint(component_code((samples.xyz - float3(0.0F, level, level)) / chroma_scale)) : planes == 1U ? samples.xxx : samples.rgb;
+        const float3 shown = planes == 4U ? (differences ? max_code - light : light) * (samples.a / max_code) : light;
+        return metal::clamp(metal::round(shown), 0.0F, max_code) / max_code;
     }
 
     // --- [PLANES]
@@ -116,12 +107,12 @@ struct Coding {
 
     auto first_block(const uint plane) const -> uint { return plane == 0U ? 0U : tile_blocks + (plane - 1U) * color_blocks(); }
 
-    auto columns(const uint plane) const -> uint { return (uint(imaging_jpeg_limit_tile_width) / side) >> halvings(plane).x; }
+    auto columns(const uint plane) const -> uint { return (uint(imaging_jpeg_limit_tile_width) / block_side) >> halvings(plane).x; }
 
     auto slot(const uint plane, const uint2 sample) const -> uint {
-        const uint2 block = sample / side;
-        const uint2 inside = sample % side;
-        return (first_block(plane) + block.y * columns(plane) + block.x) * block_samples + inside.y * side + inside.x;
+        const uint2 block = sample / block_side;
+        const uint2 inside = sample % block_side;
+        return (first_block(plane) + block.y * columns(plane) + block.x) * block_samples + inside.y * block_side + inside.x;
     }
 
     template <typename Read>
@@ -131,8 +122,8 @@ struct Coding {
         const uint inside = at % block_samples;
         const uint within = block - first_block(plane);
         const uint2 halved = halvings(plane);
-        const uint2 corner = (uint2(within % columns(plane), within / columns(plane)) * side + uint2(inside % side, inside / side)) << halved;
-        const float2 sum = fold(Steps<side>(1U << (halved.x + halved.y)), float2(0.0F), [&](const uint tap, const float2 held) {
+        const uint2 corner = (uint2(within % columns(plane), within / columns(plane)) * block_side + uint2(inside % block_side, inside / block_side)) << halved;
+        const float2 sum = fold(Steps<block_side>(1U << (halved.x + halved.y)), float2(0.0F), [&](const uint tap, const float2 held) {
             const float code = read(corner + uint2(tap & ((1U << halved.x) - 1U), tap >> halved.x))[plane];
             return metal::isnan(code) ? held : held + float2(code, 1.0F);
         });
@@ -145,7 +136,7 @@ struct Coding {
         const uint table = differences && plane < 3U ? plane : 0U;
         const auto stated = [&](const uint from) { return int(record.steps[from * block_samples + at]); };
         const int own = stated(table) > 0 ? stated(table) : stated(metal::min(table, 1U));
-        const int base = own > 0 ? own : int(quantization[metal::min(table, 1U)][at / side][at % side]);
+        const int base = own > 0 ? own : int(quantization[metal::min(table, 1U)][at / block_side][at % block_side]);
         const int scale = record.quality < 50 ? 5000 / metal::max(record.quality, 1) : 2 * (100 - metal::min(record.quality, 100));
         return float(metal::clamp((base * scale + 50) / 100, 1, 255));
     }
@@ -154,12 +145,12 @@ struct Coding {
         const Worker lane{tile_lane, tile_lanes};
         const auto loaded = [](const threadgroup float* const from, const bool turned) __attribute__((always_inline)) {
             metal::simdgroup_float8x8 matrix(0.0F);
-            metal::simdgroup_load(matrix, from, side, ulong2(0UL), turned);
+            metal::simdgroup_load(matrix, from, block_side, ulong2(0UL), turned);
             return matrix;
         };
         const auto transformed = [&](const auto first, const auto last) __attribute__((always_inline)) {
             metal::simdgroup_barrier(metal::mem_flags::mem_threadgroup);
-            metal::simdgroup_store(first * loaded(block, false) * last, block, side);
+            metal::simdgroup_store(first * loaded(block, false) * last, block, block_side);
             metal::simdgroup_barrier(metal::mem_flags::mem_threadgroup);
         };
         const float2 seen = metal::simd_sum(
@@ -173,8 +164,6 @@ struct Coding {
         transformed(inverse, forward);
     }
 };
-
-}
 
 struct Block_motion {
     float2 vector;
@@ -210,8 +199,6 @@ struct Carried_block {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-namespace graphics::imaging {
-
 static inline auto recoded(const Coding& coding, const float4 codes, threadgroup float4* const texels, threadgroup float* const samples) -> float4 {
     texels[tile_thread] = codes;
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
@@ -224,10 +211,10 @@ static inline auto recoded(const Coding& coding, const float4 codes, threadgroup
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     each_share<tile_samples / block_samples>(coding.blocks(), {tile_wave, tile_waves}, [&](const uint block) { coding.recode(basis, samples + block * block_samples, coding.plane_of(block)); });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    const auto plane = [&](const uint index) { return index < coding.planes ? samples[coding.slot(index, tile_place >> coding.halvings(index))] : 0.0F; };
-    return level + float4(plane(0U), plane(1U), plane(2U), plane(3U));
-}
-
+    return level + lanes_of<4, float>([&](const int lane) {
+        const uint index = uint(lane);
+        return index < coding.planes ? samples[coding.slot(index, tile_place >> coding.halvings(index))] : 0.0F;
+    });
 }
 
 static inline auto block_center(const uint2 cell, const uint side) -> float2 { return (float2(cell * cell_side / side) + 0.5F) * float(side); }
@@ -235,8 +222,8 @@ static inline auto block_center(const uint2 cell, const uint side) -> float2 { r
 template <typename State, typename Step>
 [[gnu::always_inline]] static inline auto over_block(const uint2 cell, const uint side, const float reach, const State start, const Step step) -> State {
     const float2 center = block_center(cell, side);
-    return fold(Steps<block_taps * block_taps>(), start, [&](const uint tap, const State held) {
-        const float2 place = (float2(tap % block_taps, tap / block_taps) + 0.5F) / float(block_taps) - 0.5F;
+    return fold(Steps<block_samples>(), start, [&](const uint tap, const State held) {
+        const float2 place = (float2(tap % block_side, tap / block_side) + 0.5F) / float(block_side) - 0.5F;
         return step(center + reach * float(side) * place, held);
     });
 }
@@ -253,8 +240,8 @@ template <typename Read>
         return Sums{held.moved + found.confidence * float4(found.offset, metal::length_squared(found.offset), 1.0F), held.squared + found.confidence * found.confidence};
     });
     const float2 mean = safe_div(sums.moved.xy, float2(sums.moved.w));
-    const float confidence = sums.moved.w / block_samples;
-    const float mixed = metal::max(sums.squared / block_samples - confidence * confidence, 0.0F);
+    const float confidence = sums.moved.w / float(block_samples);
+    const float mixed = metal::max(sums.squared / float(block_samples) - confidence * confidence, 0.0F);
     const float varied = metal::max(safe_div(sums.moved.z, sums.moved.w) - metal::length_squared(mean), 0.0F);
     return {mean, confidence, metal::sqrt(varied + mixed * metal::length_squared(mean)), side};
 }
@@ -316,15 +303,16 @@ template <typename Read>
 
     // --- [ENCODER]
 
-    const auto texel = [&](const metal::texture2d<float> from, const float2 at) { return from.read(uint2(metal::clamp(int2(metal::floor(at)), 0, int2(extent) - 1))); };
+    const float2 center = block_center(cell, side);
+    const auto texel = [](const metal::texture2d<float> from, const float2 at) { return from.sample(edge_texels, metal::floor(at) + 0.5F); };
     const Block_contrast sums = over_block(cell, side, 1.0F, Block_contrast{float3(0.0F), 0.0F, 0.0F}, [&](const float2 at, const Block_contrast held) {
         const float3 now = display_codes(texel(picture, at), pixels).rgb;
         const float3 apart = first ? float3(0.0F) : now - texel(clean, at + expected).rgb;
         return Block_contrast{held.light + now, held.square + metal::length_squared(now), held.change + metal::length_squared(apart)};
     });
-    const float3 light = sums.light / block_samples;
-    const float detail = graphics::imaging::white * metal::sqrt(metal::max(sums.square / block_samples - metal::length_squared(light), 0.0F) / 3.0F);
-    const float change = graphics::imaging::white * metal::sqrt(sums.change / (3.0F * block_samples));
+    const float3 light = sums.light / float(block_samples);
+    const float detail = max_code * metal::sqrt(metal::max(sums.square / float(block_samples) - metal::length_squared(light), 0.0F) / 3.0F);
+    const float change = max_code * metal::sqrt(sums.change / (3.0F * float(block_samples)));
 
     // --- [CONTROLS]
 
@@ -351,23 +339,23 @@ template <typename Read>
     const auto gathered = [&](const int3 identity, const uint stream) {
         const float4 draws = unit_draws(identity, branch(seed, stream));
         return lanes_of<4, float>(
-            [&](const int lane) { return correlated_draw(draws[lane], block_center(cell, side), float2(damage.patch), damage.likeness, float2(0.0F), branch(seed, 8U + 4U * stream + uint(lane))); });
+            [&](const int lane) { return correlated_draw(draws[lane], center, float2(damage.patch), damage.likeness, float2(0.0F), branch(seed, 8U + 4U * stream + uint(lane))); });
     };
     const float4 losses = sliced ? unit_draws(torn, branch(seed, 0U)) : gathered(torn, 0U);
     const float4 fates = gathered(alone, 1U);
     const float4 ways = unit_draws(torn, branch(seed, 2U));
     const float4 shifts = unit_draws(torn, branch(seed, 3U));
-    const auto lost = [&](const float share, const float draw) { return draw < 1.0F - metal::powr(1.0F - metal::saturate(share), reached); };
-    const bool cut = first || imaging_codec_since(plain.frame, plain.group) == 0U || own.cut(block_center(cell, side), passed);
+    const bool cut = first || imaging_codec_since(plain.frame, plain.group) == 0U || own.cut(center, passed);
     const bool heals = first || fates.x < damage.heals;
     const bool whole = cut || heals || change > detail + plain.tolerance;
     const float2 shares = cut ? damage.pictures : whole ? damage.blocks : damage.corrections;
     const bool holds = !heals && fates.y < damage.holds;
-    const bool2 arrives(heals || (!holds && !lost(shares.x, losses.x)), heals || (!holds && !lost(shares.y, losses.x)));
+    const bool3 missing = losses.xxy < 1.0F - metal::powr(1.0F - metal::saturate(float3(shares, damage.vectors)), float3(reached));
+    const bool2 arrives = bool2(heals) || (bool2(!holds) && !missing.xy);
 
     // --- [DECODER]
 
-    const bool astray = lost(damage.vectors, losses.y);
+    const bool astray = missing.z;
     const bool repeats = fates.z < damage.repeats;
     const bool fresh = whole && arrives.x;
     const bool renewed = cut && metal::all(arrives);
@@ -377,7 +365,7 @@ template <typename Read>
     const float2 left = holds || astray || repeats ? float2(last.left) : wanted - vector;
     const uint planes = metal::is_null_texture(older) ? 0U : older.get_array_size();
     const uint plane = planes > 0U && fates.w < damage.stale ? 1U + metal::min(uint(ways.z * float(planes)), planes - 1U) : 0U;
-    const auto carried = [&] { return over_block(cell, side, 1.0F, float3(0.0F), [&](const float2 at, const float3 held) { return held + texel(shown, at + vector).rgb; }) / block_samples; };
+    const auto carried = [&] { return over_block(cell, side, 1.0F, float3(0.0F), [&](const float2 at, const float3 held) { return held + texel(shown, at + vector).rgb; }) / float(block_samples); };
     blocks[cell.y * columns + cell.x] = imaging_codec_block{
         renewed ? stepped(known ? reach * block.vector : float2(0.0F)) : vector,
         fresh ? float2(0.0F) : left,
@@ -403,8 +391,8 @@ template <typename Read>
     const device imaging_codec_block* blocks [[buffer(0)]],
     constant imaging_codec_stream& parameters [[buffer(1)]],
     constant shading_color_pixel& pixels [[buffer(2)]]) {
-    threadgroup float4 texels[graphics::imaging::tile_texels];
-    threadgroup float samples[graphics::imaging::tile_samples];
+    threadgroup float4 texels[tile_texels];
+    threadgroup float samples[tile_samples];
     constexpr Texture_filter cubic{shading_texture_filter_cubic, 2, shading_texture_wrap_clamp, shading_texture_wrap_clamp};
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(picture);
@@ -442,11 +430,10 @@ template <typename Read>
 
     const float4 expected = first ? float4(0.0F) : sampled(clean_before, point + float2(piece.expected), cubic);
     const float4 base = block.whole ? float4(0.0F) : expected;
-    const float3 span = graphics::imaging::white * graphics::imaging::share;
+    const float3 span = max_code * chroma_scale;
     const float3 codes = span * component_signal(now.rgb - base.rgb);
-    const float3 sent = graphics::imaging::recoded(graphics::imaging::Coding(parameters.correction), float4(codes, 0.0F) + graphics::imaging::level, texels, samples).xyz - graphics::imaging::level;
-    const float4 made(
-        metal::rint(metal::clamp(component_code((span * component_signal(base.rgb) + sent) / graphics::imaging::share), 0.0F, graphics::imaging::white)) / graphics::imaging::white, now.a);
+    const float3 sent = recoded(Coding(parameters.correction), float4(codes, 0.0F) + level, texels, samples).xyz - level;
+    const float4 made(metal::rint(metal::clamp(component_code((span * component_signal(base.rgb) + sent) / chroma_scale), 0.0F, max_code)) / max_code, now.a);
 
     // --- [DECODER]
 
@@ -454,7 +441,7 @@ template <typename Read>
     const auto referred = [&] { return display_codes(older.read(uint2(metal::clamp(int2(metal::floor(source)), 0, int2(extent) - 1)), uint(piece.older) - 1U), pixels); };
     const float4 old = first ? float4(0.0F) : piece.older > 0U ? referred() : sampled(shown_before, source, cubic);
     const float4 corrected = piece.whole ? made : old + made - expected;
-    const float3 signal = metal::select(component_signal(old.rgb) + float3(piece.shift) / graphics::imaging::share, component_signal(corrected.rgb), bool3(piece.light, piece.color, piece.color));
+    const float3 signal = metal::select(component_signal(old.rgb) + float3(piece.shift) / chroma_scale, component_signal(corrected.rgb), bool3(piece.light, piece.color, piece.color));
     const float4 broken = metal::saturate(float4(component_code(signal), piece.light ? corrected.a : old.a));
 
     // --- [RECOVERY]
@@ -475,25 +462,31 @@ template <typename Read>
     metal::texture2d<float, metal::access::read> clean_blocks [[texture(3)]],
     constant imaging_codec_stream& parameters [[buffer(0)]],
     constant uint& axis [[buffer(1)]]) {
-    constexpr int side = int(graphics::imaging::side);
+    constexpr int side = int(block_side);
     constexpr uint taps = 6U;
-    constexpr metal::array<metal::array<float, taps>, 4U> shares{
-        {{{1.0F, 2.0F, 2.0F, 2.0F, 1.0F, 0.0F}}, {{0.0F, 2.0F, 2.0F, 2.0F, 2.0F, 0.0F}}, {{0.0F, 1.0F, 1.0F, 1.0F, 3.0F, 2.0F}}, {{0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 8.0F}}}
-    };
+    constexpr metal::array<metal::array<float, taps>, 3U> shares{{{{1.0F, 2.0F, 2.0F, 2.0F, 1.0F, 0.0F}}, {{0.0F, 2.0F, 2.0F, 2.0F, 2.0F, 0.0F}}, {{0.0F, 1.0F, 1.0F, 1.0F, 3.0F, 2.0F}}}};
     const uint2 position = grid_position();
-    const int2 step = axis == 0U ? int2(1, 0) : int2(0, 1);
+    const int2 step(axis == 0U, axis == 1U);
     const int place = int(position[axis]);
     const int edge = (place + side / 2) / side * side;
     const bool after = place >= edge;
     const int depth = after ? place - edge : edge - 1 - place;
-    const bool between = edge > 0 && edge < int(texture_extent(shown_blocks)[axis]);
+    const bool active = edge > 0 && edge < int(texture_extent(shown_blocks)[axis]) && depth < 3;
     const auto smoothed = [&](const metal::texture2d<float, metal::access::read> blocks) {
-        const auto tap = [&](const int distance) { return clamped(blocks, int2(position) + step * (after ? distance - depth : depth - distance)); };
-        const float4 own = tap(depth);
-        const float4 jump = metal::abs(tap(0) - tap(-1));
-        const float share = 1.0F - metal::smoothstep(parameters.smoothing, 2.0F * parameters.smoothing + FLT_MIN, metal::max3(jump.r, jump.g, jump.b));
-        const auto mean = [&] { return fold(Steps<taps>(), float4(0.0F), [&](const uint index, const float4 held) { return held + 0.125F * shares[uint(depth)][index] * tap(int(index) - 2); }); };
-        return between && share > 0.0F ? metal::mix(own, mean(), share) : own;
+        const float4 own = blocks.read(position);
+        const auto filtered = [&] {
+            const auto tap = [&](const int distance) { return clamped(blocks, int2(position) + step * (after ? distance - depth : depth - distance)); };
+            const float4 jump = metal::abs(tap(0) - tap(-1));
+            const float share = 1.0F - metal::smoothstep(parameters.smoothing, 2.0F * parameters.smoothing + FLT_MIN, metal::max3(jump.r, jump.g, jump.b));
+            const auto mean = [&] {
+                return fold(Steps<taps>(), float4(0.0F), [&](const uint index, const float4 held) {
+                    const float weight = shares[uint(depth)][index];
+                    return weight > 0.0F ? held + 0.125F * weight * tap(int(index) - 2) : held;
+                });
+            };
+            return share > 0.0F ? metal::mix(own, mean(), share) : own;
+        };
+        return active ? filtered() : own;
     };
     shown.write(smoothed(shown_blocks), position);
     clean.write(smoothed(clean_blocks), position);
@@ -506,12 +499,12 @@ template <typename Read>
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     constant imaging_jpeg_copy& copy [[buffer(0)]],
     constant shading_color_pixel* pixels [[buffer(1)]]) {
-    threadgroup float4 texels[graphics::imaging::tile_texels];
-    threadgroup float samples[graphics::imaging::tile_samples];
-    const graphics::imaging::Coding coding(copy.coding);
+    threadgroup float4 texels[tile_texels];
+    threadgroup float samples[tile_samples];
+    const Coding coding(copy.coding);
     const int2 position = int2(grid_position()) - int2(int(imaging_jpeg_lead(copy.left, imaging_jpeg_limit_tile_width)), int(imaging_jpeg_lead(copy.top, imaging_jpeg_limit_tile_height)));
     const float4 shade = unpremultiply(display_codes(clamped(input, position), pixels[0]));
-    const float4 codes = graphics::imaging::recoded(coding, shade.a > 0.0F ? coding.encoded(shade.rgb) : float4(NAN), texels, samples);
-    const float3 color = coding.decoded(metal::clamp(codes, 0.0F, graphics::imaging::white));
+    const float4 codes = recoded(coding, shade.a > 0.0F ? coding.encoded(shade.rgb) : float4(NAN), texels, samples);
+    const float3 color = coding.decoded(metal::clamp(codes, 0.0F, max_code));
     metal::all(position >= 0 && position < int2(texture_extent(output))) ? output.write(from_display_codes(float4(color * shade.a, shade.a), pixels[1]), uint2(position)) : void();
 }

@@ -8,10 +8,6 @@
 #include "graphics/shading/textures.h"
 #include "matching.h"
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr metal::sampler picture_uv(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Displacement_lattice {
@@ -26,10 +22,9 @@ struct Displacement_lattice {
     auto at(const int3 cell) const -> float3 { return values.read(uint2(cell.xy) + uint2(uint(cell.z) * side, 0U)).rgb; }
 
     auto operator()(const float3 rgb) const -> float3 {
-        constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
         const float3 place = metal::powr(metal::saturate(rgb), 1.0F / 3.0F) * float(side - 1U);
         const float slice = metal::min(metal::floor(place.z), float(side - 2U));
-        const auto sliced = [&](const float layer) { return values.sample(linear, place.xy + 0.5F + float2(layer * float(side), 0.0F)).rgb; };
+        const auto sliced = [&](const float layer) { return values.sample(edge_linear, place.xy + 0.5F + float2(layer * float(side), 0.0F)).rgb; };
         return metal::mix(sliced(slice), sliced(slice + 1.0F), place.z - slice);
     }
 };
@@ -76,8 +71,6 @@ static inline auto limited(const float3 lab, const float3 displacement, const im
     return change / metal::sqrt(1.0F + excess * excess);
 }
 
-static inline auto part_at(const metal::texture2d<float> matte, const float2 uv) -> float { return metal::saturate(matte.sample(picture_uv, uv).r); }
-
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void imaging_match_curve(metal::texture2d<float, metal::access::write> curve [[texture(0)]],
@@ -103,10 +96,10 @@ static inline auto part_at(const metal::texture2d<float> matte, const float2 uv)
             return each_share<across_part * across_part>(side * side, worker, [&](const uint tap) {
                 const uint2 cell(tap % side, tap / side);
                 const float2 uv = (float2(cell) + sample_sequence(cell, 0U, fit.seed).triple(0U).xy) / float(side);
-                const float4 color = unpremultiply(picture.sample(picture_uv, uv));
+                const float4 color = unpremultiply(picture.sample(unit_linear, uv));
                 const float3 lab = rgb_to_oklab(color.rgb) + (displaced ? Displacement_lattice(changes)(color.rgb / fit.peak) : float3(0.0F));
                 const float place = metal::saturate(0.5F + 0.5F * metal::dot(lab, along) / fit.span);
-                const float share = metal::saturate(color.a) * (metal::is_null_texture(matte) ? 1.0F : part_at(matte, uv));
+                const float share = metal::saturate(color.a) * metal::saturate(sampled_or(matte, uv, float4(1.0F)).r);
                 const bool recorded = metal::max3(color.r, color.g, color.b) < fit.clipping;
                 return vote(metal::min(uint(place * float(imaging_match_bins)), imaging_match_bins - 1U), recorded ? uint(metal::rint(whole * share)) : 0U);
             });
@@ -127,10 +120,10 @@ static inline auto part_at(const metal::texture2d<float> matte, const float2 uv)
     const uint2 position = grid_position();
     const uint side = output.get_height();
     const float3 root = float3(Displacement_lattice::node(position, side)) / float(side - 1U);
-    const float3 held = metal::is_null_texture(changes) ? float3(0.0F) : changes.read(position).rgb;
+    const float3 held = read_or(changes, position, float4(0.0F)).rgb;
     const float3 along = direction(round.round, round.fit.seed);
     const float place = 0.5F + 0.5F * metal::dot(rgb_to_oklab(round.fit.peak * root * root * root) + held, along) / round.fit.span;
-    output.write(float4(held + curve.sample(picture_uv, float2(place, 0.5F)).r * along, 1.0F), position);
+    output.write(float4(held + curve.sample(unit_linear, float2(place, 0.5F)).r * along, 1.0F), position);
 }
 
 [[kernel]] void imaging_match_smoothed(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float> changes [[texture(1)]]) {
@@ -168,24 +161,25 @@ static inline auto part_at(const metal::texture2d<float> matte, const float2 uv)
     const float2 uv = graphics::shading::sample_position(position) / float2(texture_extent(scene));
     constant imaging_match_row* const rows = reinterpret_cast<constant imaging_match_row*>(&pass + 1);
     const Steps<imaging_match_regions> regions(pass.regions);
-    const auto matted = [&](const uint at) { return !metal::is_null_texture(mattes[at]); };
-    const float2 taken = fold(regions, float2(0.0F), [&](const uint at, const float2 held) { return held + (matted(at) ? float2(part_at(mattes[at], uv), 0.0F) : float2(0.0F, 1.0F)); });
-    const float2 shares(1.0F / metal::max(taken.x, 1.0F), metal::max(1.0F - taken.x, 0.0F) / metal::max(taken.y, 1.0F));
-    const auto applied = [&] {
-        const float free = metal::is_null_texture(kept) ? 1.0F : 1.0F - part_at(kept, uv);
-        return map_unpremultiplied(color, [&](const float3 rgb) {
-            const float3 lab = rgb_to_oklab(rgb);
-            const auto changed = [&](const uint at) {
+    const auto applied = [&](const float3 rgb) {
+        metal::array<float2, imaging_match_regions> parts;
+        const float2 taken = fold(regions, float2(0.0F), [&](const uint at, const float2 held) {
+            parts[at] = metal::is_null_texture(mattes[at]) ? float2(0.0F, 1.0F) : float2(metal::saturate(mattes[at].sample(unit_linear, uv).r), 0.0F);
+            return held + parts[at];
+        });
+        const float2 shares = float2(1.0F, metal::saturate(1.0F - taken.x)) / metal::max(taken, 1.0F);
+        const float free = 1.0F - metal::saturate(sampled_or(kept, uv, float4(0.0F)).r);
+        const float3 lab = rgb_to_oklab(rgb);
+        const float3 change = fold(regions, float3(0.0F), [&](const uint at, const float3 held) {
+            const float share = metal::dot(parts[at], shares);
+            const auto changed = [&] {
                 const imaging_match_row row = rows[at];
                 const float3 place = lab + limited(lab, Displacement_lattice(changes[at])(rgb / pass.peak), row.change);
                 return color_carried(place, {row.anchors, 1.0F}, moves + row.first_anchor) - lab;
             };
-            const float3 change = fold(regions, float3(0.0F), [&](const uint at, const float3 held) {
-                const float share = matted(at) ? shares.x * part_at(mattes[at], uv) : shares.y;
-                return share > 0.0F ? held + share * changed(at) : held;
-            });
-            return oklab_to_rgb(lab + free * change);
+            return share > 0.0F ? held + share * changed() : held;
         });
+        return oklab_to_rgb(lab + free * change);
     };
-    output.write(color.a > 0.0F ? applied() : color, position);
+    output.write(color.a > 0.0F ? map_unpremultiplied(color, applied) : color, position);
 }

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <compare>
 #include <concepts>
 #include <cstddef>
@@ -33,26 +34,26 @@ namespace test::metal {
 // --- [VALUES] --------------------------------------------------------------------------
 
 template <typename Scalar>
-inline constexpr auto scalar_type = [] consteval {
-    struct Scalar_row {
-        bool match;
-        MTLDataType type;
-    };
+inline constexpr auto scalar_type = MTLDataTypeNone;
 
-    constexpr std::array scalars{
-        Scalar_row{.match = std::same_as<Scalar, bool>, .type = MTLDataTypeBool},
-        Scalar_row{.match = std::same_as<Scalar, std::int8_t>, .type = MTLDataTypeChar},
-        Scalar_row{.match = std::same_as<Scalar, std::uint8_t>, .type = MTLDataTypeUChar},
-        Scalar_row{.match = std::same_as<Scalar, std::int16_t>, .type = MTLDataTypeShort},
-        Scalar_row{.match = std::same_as<Scalar, std::uint16_t>, .type = MTLDataTypeUShort},
-        Scalar_row{.match = std::same_as<Scalar, std::int32_t>, .type = MTLDataTypeInt},
-        Scalar_row{.match = std::same_as<Scalar, std::uint32_t>, .type = MTLDataTypeUInt},
-        Scalar_row{.match = std::same_as<Scalar, _Float16>, .type = MTLDataTypeHalf},
-        Scalar_row{.match = std::same_as<Scalar, float>, .type = MTLDataTypeFloat}
-    };
-    const auto match = std::ranges::find(scalars, true, &Scalar_row::match);
-    return match != scalars.end() ? match->type : MTLDataTypeNone;
-}();
+template <>
+inline constexpr auto scalar_type<bool> = MTLDataTypeBool;
+template <>
+inline constexpr auto scalar_type<std::int8_t> = MTLDataTypeChar;
+template <>
+inline constexpr auto scalar_type<std::uint8_t> = MTLDataTypeUChar;
+template <>
+inline constexpr auto scalar_type<std::int16_t> = MTLDataTypeShort;
+template <>
+inline constexpr auto scalar_type<std::uint16_t> = MTLDataTypeUShort;
+template <>
+inline constexpr auto scalar_type<std::int32_t> = MTLDataTypeInt;
+template <>
+inline constexpr auto scalar_type<std::uint32_t> = MTLDataTypeUInt;
+template <>
+inline constexpr auto scalar_type<_Float16> = MTLDataTypeHalf;
+template <>
+inline constexpr auto scalar_type<float> = MTLDataTypeFloat;
 
 template <typename Enum>
     requires std::is_enum_v<Enum>
@@ -225,6 +226,10 @@ auto default_device() -> std::expected<id<MTLDevice>, Compute_error>;
 
 auto supporting(id<MTLDevice> _Nonnull device, std::string_view capability, bool holds) -> std::expected<void, Compute_error>;
 
+auto commit(
+    id<MTL4CommandQueue> _Nonnull queue, id<MTL4CommandBuffer> _Nonnull commands, id<MTL4CommandAllocator> _Nonnull allocator, NSArray<id>* _Nonnull retained, std::chrono::milliseconds timeout)
+    -> std::expected<void, Compute_error>;
+
 auto contain(std::invocable auto work, std::string_view context) noexcept -> std::invoke_result_t<decltype(work)> try {
     @autoreleasepool {
         try {
@@ -252,6 +257,7 @@ public:
     static auto open(const std::filesystem::path& library_path = companion_library()) -> std::expected<Compute_harness, Compute_error>;
 
     auto device() const noexcept -> id<MTLDevice> _Nonnull;
+    auto queue() const noexcept -> id<MTL4CommandQueue> _Nonnull;
 
     // --- [RESOURCES]
 
@@ -280,6 +286,8 @@ public:
     auto run(std::span<const Step> steps) const -> std::expected<void, Compute_error>;
 
     // --- [READBACK]
+
+    auto download(id<MTLTexture> _Nonnull source, NSUInteger slice = 0U) const -> std::expected<id<MTLBuffer>, Compute_error>;
 
     template <Readback T>
     auto read(id<MTLBuffer> _Nullable buffer) const -> std::expected<std::vector<T>, Compute_error> {

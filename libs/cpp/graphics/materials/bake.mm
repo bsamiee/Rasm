@@ -47,21 +47,15 @@ auto validate_window(const Bake& bake, const material_window& window, const Outp
     const auto& program = *bake.stages.program;
     const auto& library = *program.library;
     const auto& bounds = bake.domain.bounds;
-    const auto planes = data::outcomes::borrowed(window.planes, window.plane_count);
     const auto target = output.size();
     const auto reduction = output.reduction;
     const bool inside = window.first.x < bounds.width && window.first.y < bounds.height && std::max(1UZ, target.width) <= (bounds.width - window.first.x) / reduction
                         && std::max(1UZ, target.height) <= (bounds.height - window.first.y) / reduction;
-    std::vector<id<MTLTexture> _Nullable> outputs{output.rows};
-    outputs.append_range(output.planes | std::views::transform(&Plane::texture));
     return scheduling::valid(
-        {{.holds = planes.size() == window.plane_count && std::ranges::all_of(planes, std::bind_front(states_lanes, std::cref(library))),
-             .reason = "a plane needs a texture and up to four lanes its properties have, each with a finite range"},
-            {.holds = inside && (output.rows != nil || !planes.empty()), .reason = "the output window and its source blocks must fit inside the domain"},
-            {.holds = std::ranges::all_of(output.planes, [&](const Plane& plane) { return plane.writable(library, target); }),
-                .reason = "every plane needs a writable texture on this device at the common output size"},
-            {.holds = library.rows(output.rows, window.row_mask, MTLTextureUsageShaderWrite), .reason = "the row mask requires matching writable floating point array slices"},
-            {.holds = independent(outputs, bake.inputs(), program.images), .reason = "the bake destinations overlap one another or a material input"}});
+        {{.holds = inside && (output.rows != nil || !output.planes.empty()), .reason = "the output window and its source blocks must fit inside the domain"},
+            {.holds = output.writable(library, target), .reason = "every plane needs a writable texture on this device at the common output size"},
+            {.holds = library.rows(output.rows, output.row_mask, MTLTextureUsageShaderWrite), .reason = "the row mask requires matching writable floating point array slices"},
+            {.holds = independent(output.textures(), bake.inputs(), program.images), .reason = "the bake destinations overlap one another or a material input"}});
 }
 
 // --- [MEMORY]
@@ -141,7 +135,7 @@ auto validate_program(const Program& program, const material_domain& domain) -> 
     const auto& library = *program.library;
     const bool measures = program.measures<material_weathering, material_shelter, material_curvature, material_edge>();
     return scheduling::valid(
-        {{.holds = library.state_size > 0U, .reason = "the shader libraries lack the buffer layout of a required bake kernel"},
+        {{.holds = library.layouts.surface > 0U, .reason = "the shader libraries lack the buffer layout of a required bake kernel"},
             {.holds = !measures || (domain.placement.texel > 0.0F && std::max(domain.width, domain.height) <= library.longest_side()),
                 .reason = "a stage measures the relief around a point, so the domain states its meters per texel and fits the textures of this device"}});
 }
@@ -238,6 +232,7 @@ auto Formation::change(std::shared_ptr<const Program> stated, Host_object owner,
     const auto before = risen();
     const bool same = std::exchange(domain.owner, owner) == owner && prior->library == stated->library;
     same ? stages.revert() : stages.forget();
+    recorder->follow(stated->library->queue);
     std::ranges::for_each(around, [this](const Environment& next) {
         environment = next;
         environment.hold(recorder->storing);
@@ -245,11 +240,10 @@ auto Formation::change(std::shared_ptr<const Program> stated, Host_object owner,
     const bool restarts = around && (before != risen() || environment.outline);
     std::ranges::for_each(std::views::indices(restarts ? 1 : 0), [this](int) { stages.placement.reset(); });
     Unchanged kept{.earlier = std::exchange(surveys.held, {})};
-    recorder->follow(stated->library->queue);
     open(std::move(stated));
     std::ranges::for_each(std::views::indices(around ? 1 : 0), [this](int) { stages.drop(0U); });
     stages.keep_before(around ? 0U : unchanged);
-    kept.closes = !restarts && seams.stays(*prior, unchanged);
+    kept.closes = same && !restarts && seams.stays(*prior, unchanged);
     kept.surveys.assign_range(surveys.held | std::views::transform([&](const Relief_survey& survey) {
         const auto known = std::ranges::find_if(kept.earlier, [&](const Relief_survey& held) { return held.answers(survey); });
         const bool stands = known != kept.earlier.end() && kept.closes && survey.source <= unchanged && !(around && stages.sheltered(survey.source));
@@ -313,7 +307,7 @@ auto Bake::forget() -> void {
 }
 
 auto Bake::rest() -> void {
-    stages.scratched.clear();
+    stages.scratch = {};
     delivery.forget();
 }
 
@@ -361,20 +355,15 @@ auto Bake::measuring_tasks(const Window& window, std::optional<std::size_t> read
            | std::ranges::to<std::vector>();
 }
 
-auto Bake::window_tasks(const Window& window, std::optional<std::size_t> survey, const std::function<Output()>& into, bool keeps) -> std::vector<Task> {
+auto Bake::window_tasks(const Window& window, std::shared_ptr<const Output> output, std::optional<std::size_t> survey) -> std::vector<Task> {
     const auto surface = surveys.surface_of(survey);
-    const auto tile_task = [this, surface, into, keeps](const Tile& tile) {
-        const auto form = [this, surface, into, keeps, tile] {
-            stages.keeping = keeps;
-            const id<MTLBuffer> state = seams.form(tile, surface);
-            stages.keeping = false;
-            delivery.write(into(), state, tile);
-        };
+    const auto source = survey || window != output->window ? std::optional{surface} : std::nullopt;
+    const auto tile_task = [this, surface, output, source](const Tile& tile) {
+        const auto form = [this, output, source, tile] { std::ranges::for_each(scheduling::filled(seams.form(tile, source)), [&](id<MTLBuffer> state) { delivery.write(*output, state, tile); }); };
         return Task{.run = form, .settled = [this] { stages.settle(); }, .work = work_over(static_cast<double>(tile.width) * tile.height, surface)};
     };
     const auto part_task = [&](const Window& part) {
-        const auto expand = [this, survey, into, part, tile_task] {
-            const auto reduction = into().reduction;
+        const auto expand = [this, survey, reduction = output->reduction, part, tile_task] {
             auto made = measuring_tasks(part, survey);
             made.append_range(tiles_in(part, domain.extent, std::int64_t{stages.side / reduction} * reduction) | std::views::transform(tile_task));
             recorder->add(std::move(made));
@@ -386,20 +375,21 @@ auto Bake::window_tasks(const Window& window, std::optional<std::size_t> survey,
 
 auto Bake::survey_tasks(std::size_t index, const Window& need) -> std::vector<Task> {
     const auto over = surveys.window_over(surveys.held[index], need);
-    const auto into = [this, index, over] {
-        Output output{.base = over.first};
+    const auto output = std::make_shared<Output>(Output{.base = over.first});
+    const auto prepare = [this, index, over, output] {
+        output->planes.clear();
+        surveys.begin(index, over);
         std::ranges::for_each(data::outcomes::find(surveys.forming, index), [&](const Relief_forming& forming) {
             std::ranges::for_each(forming.planes, [&](const auto& entry) {
                 const auto& [map, formed] = entry;
-                auto& plane = output.planes.emplace_back(*stages.program->library, formed.texture, formed.lanes);
+                auto& plane = output->planes.emplace_back(*stages.program->library, formed.texture, formed.lanes);
                 plane.lanes.missing = map == Formed_map::relief && !domain.covers_all() ? 1U : 0U;
             });
         });
-        return output;
     };
     const auto undone = [this, index] { surveys.held[index].forget(); };
-    std::vector<Task> made{{.run = [this, index, over] { surveys.begin(index, over); }, .undone = undone}};
-    made.append_range(surveys.forms(surveys.held[index]) ? window_tasks(over, index, into, false) : std::vector<Task>{});
+    std::vector<Task> made{{.run = prepare, .undone = undone}};
+    made.append_range(surveys.forms(surveys.held[index]) ? window_tasks(over, output, index) : std::vector<Task>{});
     made.push_back({.run = [this, index, over, need] { surveys.finish(index, over, need); }, .settled = [this, index] { surveys.forming.erase(index); }, .undone = undone, .work = over.texels()});
     return made;
 }
@@ -464,23 +454,18 @@ auto Bake::planned(double budget, std::uint32_t reduction) const -> Memory_plan 
     const auto entire = std::ranges::fold_left(
         surveys.held, standing, [&](Held_bytes held, const Relief_survey& survey) { return surveys.whole(survey) && crosses_ ? held.beside(surveys.bytes_over(survey, domain.all())) : held; });
     const auto texels = static_cast<double>(stages.tile_texels());
-    const auto total = [&](Texels size) {
-        const auto held = entire.beside(measured(size));
-        return texels * static_cast<double>(stages.tile_bytes() + sizeof(material_texel)) + held.kept + held.working;
-    };
+    const auto working = texels * static_cast<double>(stages.tile_bytes() + sizeof(material_texel));
+    const auto kept = entire.kept + texels * static_cast<double>(stages.evaluations.texel_bytes());
     const std::int64_t block = reduction;
     const auto half = [=](std::int64_t length) { return (length + 2 * block - 1) / (2 * block) * block; };
-    const auto sizes = std::ranges::fold_left(std::views::indices(std::numeric_limits<std::uint32_t>::digits), std::vector{domain.extent}, [&](std::vector<Texels> held, auto) {
-        const auto last = held.back();
-        const auto halved = last.x >= last.y ? Texels{.x = half(last.x), .y = last.y} : Texels{.x = last.x, .y = half(last.y)};
-        held.insert(held.end(), last.longest() > std::max(smallest_part, block) ? 1U : 0U, halved);
-        return held;
-    });
-    const auto needed = sizes | std::views::transform(total) | std::ranges::to<std::vector>();
-    const auto least = std::ranges::min_element(needed);
-    const auto fitting = std::ranges::find_if(needed, [=](double size) { return size <= budget; });
-    const auto chosen = fitting != needed.end() ? fitting : least;
-    return {.part = sizes[static_cast<std::size_t>(chosen - needed.begin())], .peak = *chosen, .least = *least, .kept = entire.kept + texels * static_cast<double>(stages.evaluations.texel_bytes())};
+    const auto fitting = [&](this const auto& next, Texels size) -> Memory_plan {
+        const auto held = entire.beside(measured(size));
+        const auto peak = working + held.kept + held.working;
+        const auto halved = size.x >= size.y ? Texels{.x = half(size.x), .y = size.y} : Texels{.x = size.x, .y = half(size.y)};
+        const auto smaller = size.longest() > std::max(smallest_part, block) ? next(halved) : Memory_plan{.least = peak};
+        return peak <= budget || peak <= smaller.least ? Memory_plan{.part = size, .peak = peak, .least = std::min(peak, smaller.least), .kept = kept} : smaller;
+    };
+    return fitting(domain.extent);
 }
 
 auto Bake::fit(std::uint32_t reduction, double beside) -> void {
@@ -532,11 +517,11 @@ auto Bake::begin(const Output& wanted) -> std::expected<void, Failure> {
         keep(wanted.window, wanted.reduction, plan_.part, stages.side);
         delivery.begin(wanted);
         auto made = preparing_tasks();
-        made.append_range(window_tasks(wanted.window, std::nullopt, [output = padded ? padded->formed : wanted] { return output; }, true));
+        made.append_range(window_tasks(wanted.window, std::make_shared<const Output>(padded ? padded->formed : wanted)));
         std::ranges::for_each(padded, [&](const Padded_output& held) {
-            auto bare = held.formed;
-            bare.rows = nil;
-            std::ranges::for_each(held.borders, [&](const Window& border) { made.append_range(window_tasks(border, std::nullopt, [bare] { return bare; }, false)); });
+            auto bare = std::make_shared<Output>(held.formed);
+            bare->rows = nil;
+            std::ranges::for_each(held.borders, [&](const Window& border) { made.append_range(window_tasks(border, bare)); });
             made.push_back({.run = [this, wanted, held] { delivery.pad(wanted, held); }, .work = held.formed.window.texels()});
         });
         recorder->restart(std::move(made));
@@ -552,8 +537,9 @@ auto Bake::begin(const Output& wanted) -> std::expected<void, Failure> {
 }
 
 auto Bake::write(const material_window& window, Progress progress) -> std::expected<void, Failure> {
-    const auto wanted = Output::over(*stages.program->library, window);
-    return (continues(wanted) ? std::expected<void, Failure>{} : validate_window(*this, window, wanted).and_then([&] { return begin(wanted); })).and_then([&] { return advance(progress); });
+    return Output::over(*stages.program->library, window)
+        .and_then([&](const Output& wanted) { return continues(wanted) ? std::expected<void, Failure>{} : validate_window(*this, window, wanted).and_then([&] { return begin(wanted); }); })
+        .and_then([&] { return advance(progress); });
 }
 
 auto Bake::measure(std::uint64_t rows, Progress progress) -> std::expected<std::optional<material_measure>, Failure> {
@@ -568,7 +554,6 @@ auto Bake::measure(std::uint64_t rows, Progress progress) -> std::expected<std::
 }
 
 auto Bake::record(const material_window& window, METAL_OBJECT(MTLCommandBuffer) commands) -> std::expected<void, Failure> {
-    const auto wanted = Output::over(*stages.program->library, window);
     const auto encoded = [&](const Gathered& gathered) {
         const auto refused = [](Failure refusal) static {
             refusal.message += refusal.cause == Cause::unsupported ? ". Write the window without a command buffer, which runs it in parts and measures every stage" : "";
@@ -587,7 +572,9 @@ auto Bake::record(const material_window& window, METAL_OBJECT(MTLCommandBuffer) 
         recorder->storing.outcome = {};
         return outcome.transform([](bool) static {});
     };
-    return validate_window(*this, window, wanted).and_then([&] { return begin(wanted); }).and_then(recorded);
+    return Output::over(*stages.program->library, window)
+        .and_then([&](const Output& wanted) { return validate_window(*this, window, wanted).and_then([&] { return begin(wanted); }); })
+        .and_then(recorded);
 }
 
 // --- [COMPARING]
@@ -606,18 +593,16 @@ auto Bake::compare(const material_program& program, std::optional<const material
         const id<MTLBuffer> found = recorder->storing.copy(std::array{material_difference{.low = {.x = ~0U, .y = ~0U}}});
         const auto unchanged = other.domain.owner == domain.owner ? unchanged_stages(*stages.program, *other.stages.program) : 0U;
         const auto compare_tile = [&](const Tile& tile) {
-            stages.keeping = other.stages.keeping = true;
-            const id<MTLBuffer> own = seams.form(tile, count());
+            const id<MTLBuffer> _Nullable own = seams.form(tile);
             other.stages.follow(stages, unchanged);
-            const id<MTLBuffer> moved = other.seams.form(tile, other.count());
-            stages.keeping = other.stages.keeping = false;
+            const id<MTLBuffer> _Nullable moved = other.seams.form(tile);
             auto pass = Recorder::pass({.name = "material_compared"},
                 tile,
                 {difference, id<MTLTexture>{bounds.positions}, id<MTLTexture>{bounds.slots}},
                 {{0U, found}, {3U, own}, {4U, moved}},
                 domain.region(tile, stages.side));
             pass.arguments.append_range(std::array<Argument, 2U>{{{.slot = 1U, .value = scheduling::bytes(limit)}, {.slot = 5U, .value = scheduling::bytes(other.stages.side)}}});
-            recorder->enqueue(pass);
+            recorder->enqueue(std::move(pass));
         };
         const auto settled = [&] {
             stages.settle();

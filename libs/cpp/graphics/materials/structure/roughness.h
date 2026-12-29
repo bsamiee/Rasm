@@ -117,8 +117,10 @@ static inline auto lay_axes(const float direction, const float stretch) -> metal
 
 // --- [HEIGHT]
 
-static inline auto domed(const Dual<2> inward) -> Dual<2> {
-    const Dual<2> across = saturate(inward);
+template <typename Value>
+static inline auto domed(const Value inward) -> Value {
+    using metal::saturate;
+    const Value across = saturate(inward);
     return across * (2.0F - across);
 }
 
@@ -127,9 +129,10 @@ template <uint Octaves = shading_octaves_limit_count>
     return self_affine<Octaves>(at, wavelength, hurst, seed, finest).height;
 }
 
-template <uint Octaves = shading_octaves_limit_count>
-static inline auto rough_volume(const Surface_location& at, const float3 wavelength, const float hurst, const uint seed, const float finest = finest_relief) -> Dual<3> {
-    return self_affine<Octaves>(placed(at), at.tile(), wavelength, hurst, finest, 0.0F, gradient_steepness, gradient_noise(seed)).height;
+template <uint Octaves = shading_octaves_limit_count, int N>
+[[gnu::always_inline]] static inline auto rough_volume(
+    const Place<3, N, true>& at, const metal::float2x2 sides, const float3 wavelength, const float hurst, const uint seed, const float finest = finest_relief) -> Dual<N> {
+    return self_affine<Octaves>(at, sides, wavelength, hurst, finest, 0.0F, gradient_steepness, gradient_noise(seed)).height;
 }
 
 static inline auto uneven(const Surface_location& at, const float patch, const float deviation, const uint seed) -> Dual<2> {
@@ -155,7 +158,7 @@ MEANING("Exposure of a surface from -1 in a hollow to 1 on an arris. Reach in me
     const float edge = metal::min(-held.edge.value, held.boundary_distance);
     const float rim = metal::saturate(1.0F - metal::abs(edge) / radius);
     const float exposed = surface_weakness(held, rim * float(edge >= 0.0F)).value;
-    const float retained = metal::max(held.opened().value * metal::saturate(held.pore_depth.value / radius), 1.0F - around.visibility.value * held.local_visibility);
+    const float retained = metal::max(held.opened().value * metal::saturate(held.pore_depth.value / radius), 1.0F - held.sky_visibility().value);
     const float form = relief + (around.narrowest > 0.0F ? bend() : 0.0F) + exposed - retained - float(edge < 0.0F) * rim;
     return metal::precise::tanh(form + 0.125F * variation);
 }
@@ -187,12 +190,11 @@ inline auto material_roughness::volume(const Surface_location& at, const uint se
     const auto drawn = [&] {
         const auto axes = lay_axes(oblique, 1.0F) * lay_axes(direction, stretch);
         const Surface_location place = axes * at;
+        const auto domain = placed(place);
+        const metal::float2x2 sides = place.tile();
         const float2 shares = metal::normalize(float2(ductility, 1.0F - ductility));
         const auto risen = [&](const auto noise, const float share, const float distance, const float steepness) __attribute__((always_inline)) -> Dual<3> {
-            const auto level = [&] {
-                return self_affine<shading_octaves_limit_count>(placed(place), place.tile(), wavelength / distance, hurst, finest / distance, 0.0F, steepness, noise).height * share;
-            };
-            return share > 0.0F ? level() : Dual<3>();
+            return share > 0.0F ? self_affine<shading_octaves_limit_count>(domain, sides, wavelength / distance, hurst, finest / distance, 0.0F, steepness, noise).height * share : Dual<3>();
         };
         const Dual<3> level = risen(gradient_noise(seed), shares.x, patch_distance, gradient_steepness) + risen(facet_noise(seed), shares.y, facet_distance, facet_steepness);
         return skewed(level, skew).pulled_back(axes) * amplitude;

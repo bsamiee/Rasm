@@ -42,39 +42,34 @@ public final class MaterialViewport: Sendable {
     }
 
     public struct Picture: Equatable, Sendable {
-        public let texture: any MTLTexture
-        public let depths: (any MTLTexture)?
-        public let identities: (any MTLTexture)?
+        public var texture: any MTLTexture { canvas.picture.radiance }
+        public var depths: (any MTLTexture)? { canvas.picture.depths }
+        public var identities: (any MTLTexture)? { canvas.picture.identities }
         public let isFinished: Bool
         fileprivate let number: UInt64
-        fileprivate let canvases: [Canvas]
+        fileprivate let canvas: Canvas
 
         public static func == (one: Self, other: Self) -> Bool { one.texture === other.texture && one.number == other.number && one.isFinished == other.isFinished }
     }
 
     fileprivate final class Canvas: Sendable {
-        let texture: any MTLTexture
+        let picture: MaterialScene.Picture
 
-        init(_ format: MTLPixelFormat, on device: any MTLDevice, width: Int, height: Int) throws(RenderingError) {
-            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
-            descriptor.usage = format == .rgba16Float ? [.shaderRead, .shaderWrite, .renderTarget] : [.shaderRead, .shaderWrite]
-            descriptor.storageMode = .private
-            texture = try device.texture(descriptor)
+        init(on device: any MTLDevice, width: Int, height: Int, isIdentified: Bool) throws(RenderingError) {
+            func plane(_ format: MTLPixelFormat) throws(RenderingError) -> any MTLTexture {
+                let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
+                descriptor.usage = format == .rgba16Float ? [.shaderRead, .shaderWrite, .renderTarget] : [.shaderRead, .shaderWrite]
+                descriptor.storageMode = .private
+                return try device.texture(descriptor)
+            }
+            picture = try MaterialScene.Picture(radiance: plane(.rgba16Float), depths: isIdentified ? plane(.r32Float) : nil, identities: isIdentified ? plane(.rg32Uint) : nil)
         }
-
-        func fits(_ device: any MTLDevice, _ width: Int, _ height: Int) -> Bool { texture.device === device && texture.width == width && texture.height == height }
     }
 
     private struct Drawing: Sendable {
-        let shapes: [MaterialScene.Shape]
-        let programs: [MaterialProgram]
-        let framing: Framing
-        let focus: imaging_lens_focus
-        let studio: Studio?
-        let width: Int
-        let height: Int
-        let quality: Quality
-        let isIdentified: Bool
+        let scene: MaterialScene
+        let shots: [material_shot]
+        let samples: UInt32
     }
 
     private struct State: Sendable {
@@ -82,7 +77,6 @@ public final class MaterialViewport: Sendable {
         var rested: [MaterialProgram] = []
         var canvases: [Canvas] = []
         var last: (any MTLTexture)?
-        var isFinished = false
         var pictures: UInt64 = 0
     }
 
@@ -98,56 +92,61 @@ public final class MaterialViewport: Sendable {
         by studio: Studio? = nil, width: Int, height: Int, quality: Quality = Quality(), isIdentified: Bool = false, after previous: @Sendable @autoclosure () -> Picture? = nil,
         show: @Sendable (Picture) async -> Void
     ) async throws(RenderingError) {
+        func prepared(_ shapes: [MaterialScene.Shape], _ programs: [MaterialProgram], at texels: Int) async throws(RenderingError) -> Drawing {
+            let scene = try await placed(shapes, texels: UInt32(clamping: texels), in: programs.first?.library ?? studio?.library)
+            let gathers = scene.library.drawsScenes
+            let shots = try framing.shots(of: scene, width: width, height: height).map { stated in
+                var shot = stated
+                (shot.sampling.method, shot.sampling.samples) = gathers ? (.denoised, 2) : (.formed, 1)
+                (shot.sampling.scale, shot.sampling.settled, shot.focus) = (quality.scale, quality.samples, focus)
+                return shot
+            }
+            return Drawing(scene: scene, shots: shots, samples: gathers ? quality.samples : 0)
+        }
+        func present(_ drawing: Drawing, isRested: Bool, pace: scheduling_pace) async throws(RenderingError) -> Bool {
+            let live = try canvas(on: drawing.scene.library.device, width: width, height: height, isIdentified: isIdentified)
+            var picture = live.picture
+            picture.follows = state.withLock(\.last)
+            try await drawing.scene.render(drawing.shots, by: studio, into: picture, pace: pace)
+            let finished = isRested && (drawing.samples == 0 || drawing.scene.samples(in: picture.radiance) >= drawing.samples)
+            let number = state.withLock { held in
+                held.last = picture.radiance
+                held.pictures += 1
+                return held.pictures
+            }
+            await show(Picture(isFinished: finished, number: number, canvas: live))
+            return finished
+        }
         try await turns.withLock { () async throws(RenderingError) in
-            let drawing = try await withTaskCancellationShield { () async throws(RenderingError) in
-                state.withLock { held in held.last = previous()?.texture ?? held.last }
-                let shapes = try await shapes()
-                let drawing = Drawing(
-                    shapes: shapes, programs: shapes.flatMap(\.surfaces).compactMap(\.source), framing: framing, focus: focus, studio: studio, width: width, height: height, quality: quality,
-                    isIdentified: isIdentified)
-                let isRested = state.withLock(\.rested).elementsEqual(drawing.programs, by: ===)
-                let scene = try await placed(shapes, texels: isRested ? quality.resting : quality.moving, in: studio?.library)
-                try await show(drawn(drawing, in: scene, isRested: isRested, pace: scheduling_pace.frame))
-                return drawing
+            let (stated, programs, ready, finished) = try await withTaskCancellationShield { () async throws(RenderingError) in
+                let prior = previous()?.texture
+                let stated = try await shapes()
+                let programs = Array(stated.lazy.flatMap(\.surfaces).compactMap(\.source))
+                let isRested = state.withLock { held in
+                    held.last = prior ?? held.last
+                    return quality.moving == quality.resting || held.rested.elementsEqual(programs, by: ===)
+                }
+                let drawing = try await prepared(stated, programs, at: isRested ? quality.resting : quality.moving)
+                let finished = try await present(drawing, isRested: isRested, pace: .frame)
+                return (stated, programs, isRested ? drawing : nil, finished)
             }
             try RenderingError.checkCancellation()
-            let scene = try await placed(drawing.shapes, texels: quality.resting, in: studio?.library)
-            state.withLock { held in held.rested = drawing.programs }
-            let pictures = ThrowingStream(unfolding: { [self] () async throws(RenderingError) -> Picture? in
-                state.withLock(\.isFinished) ? nil : try await drawn(drawing, in: scene, isRested: true, pace: scheduling_pace.shared)
-            })
-            try await pictures.forEach { picture in await show(picture) }
+            let drawing =
+                switch ready {
+                case let drawing?: drawing
+                case nil: try await prepared(stated, programs, at: quality.resting)
+                }
+            state.withLock { held in held.rested = programs }
+            while !finished, try await !present(drawing, isRested: true, pace: .shared) {}
         }
     }
 
-    private func drawn(_ drawing: Drawing, in scene: MaterialScene, isRested: Bool, pace: scheduling_pace) async throws(RenderingError) -> Picture {
-        func canvas(_ format: MTLPixelFormat) throws(RenderingError) -> Canvas { try self.canvas(format, on: scene.library.device, width: drawing.width, height: drawing.height) }
-        let gathers = scene.library.drawsScenes
-        let (live, depths, identities) = try (canvas(.rgba16Float), drawing.isIdentified ? canvas(.r32Float) : nil, drawing.isIdentified ? canvas(.rg32Uint) : nil)
-        let shots = try drawing.framing.shots(of: scene, width: drawing.width, height: drawing.height).map { stated in
-            var shot = stated
-            (shot.sampling.method, shot.sampling.samples) = gathers ? (.denoised, 2) : (.formed, 1)
-            (shot.sampling.scale, shot.sampling.settled, shot.focus) = (drawing.quality.scale, drawing.quality.samples, drawing.focus)
-            return shot
-        }
-        let picture = MaterialScene.Picture(radiance: live.texture, depths: depths?.texture, identities: identities?.texture, follows: state.withLock(\.last))
-        try await scene.render(shots, by: drawing.studio, into: picture, pace: pace)
-        let isFinished = isRested && (!gathers || scene.samples(in: live.texture) >= drawing.quality.samples)
-        return state.withLock { held in
-            (held.last, held.isFinished) = (live.texture, isFinished)
-            held.pictures += 1
-            return Picture(
-                texture: live.texture, depths: depths?.texture, identities: identities?.texture, isFinished: isFinished, number: held.pictures, canvases: [live, depths, identities].compactMap(\.self))
-        }
-    }
-
-    private func placed(_ shapes: [MaterialScene.Shape], texels: Int, in library: MaterialLibrary?) async throws(RenderingError) -> MaterialScene {
+    private func placed(_ shapes: [MaterialScene.Shape], texels: UInt32, in owner: MaterialLibrary?) async throws(RenderingError) -> MaterialScene {
         let sized = shapes.map { stated in
             var shape = stated
-            shape.surfaces = stated.surfaces.map { surface in surface.baked(over: texels) }
+            shape.surfaceTexels = texels
             return shape
         }
-        let owner = shapes.lazy.flatMap(\.surfaces).compactMap(\.source).first?.library ?? library
         switch state.withLock(\.scene) {
         case let scene? where owner == nil || owner === scene.library:
             try await scene.edit(sized)
@@ -159,36 +158,20 @@ public final class MaterialViewport: Sendable {
         }
     }
 
-    private func canvas(_ format: MTLPixelFormat, on device: any MTLDevice, width: Int, height: Int) throws(RenderingError) -> Canvas {
+    private func canvas(on device: any MTLDevice, width: Int, height: Int, isIdentified: Bool) throws(RenderingError) -> Canvas {
         let free = state.withLock { held -> Canvas? in
-            held.canvases.removeAll { canvas in !canvas.fits(device, width, height) }
-            return held.canvases.indices.first { index in held.canvases[index].texture.pixelFormat == format && isKnownUniquelyReferenced(&held.canvases[index]) }.map { index in held.canvases[index] }
+            held.canvases.removeAll { canvas in
+                let texture = canvas.picture.radiance
+                return texture.device !== device || texture.width != width || texture.height != height || (canvas.picture.identities != nil) != isIdentified
+            }
+            return held.canvases.indices.first { index in isKnownUniquelyReferenced(&held.canvases[index]) }.map { index in held.canvases[index] }
         }
         switch free {
         case let canvas?: return canvas
         case nil:
-            let made = try Canvas(format, on: device, width: width, height: height)
+            let made = try Canvas(on: device, width: width, height: height, isIdentified: isIdentified)
             state.withLock { held in held.canvases.append(made) }
             return made
-        }
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension MaterialSurface {
-    fileprivate var source: MaterialProgram? {
-        switch self {
-        case .program(let program, _, _, _, _, _): program
-        case .uniform, .baked: nil
-        }
-    }
-
-    fileprivate func baked(over texels: Int) -> Self {
-        switch self {
-        case .program(let program, let extent, let corner, _, let environment, let instance):
-            .program(program, extent: extent, corner: corner, texels: texels, environment: environment, instance: instance)
-        case .uniform, .baked: self
         }
     }
 }
