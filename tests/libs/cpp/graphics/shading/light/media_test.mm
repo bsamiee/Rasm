@@ -13,10 +13,12 @@
 #include <span>
 #include <vector>
 
+#include "data/parameters/vectors.h"
 #include "graphics/shading/dispatch.hxx"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/light/transport.h"
+#include "graphics/shading/probes.h"
 
 namespace {
 

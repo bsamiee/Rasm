@@ -10,7 +10,6 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <exception>
 #include <expected>
 #include <filesystem>
@@ -207,9 +206,7 @@ struct Step : std::variant<Dispatch, Render_pass> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto pipeline_script(char* _Nullable (&environment)(const char* _Nonnull) = std::getenv) -> NSString* _Nullable {
-    const auto path = environment("METAL_PIPELINE_SCRIPTS");
-    NSString* const folder = path != nullptr ? [NSString stringWithUTF8String:path] : nil;
+inline auto pipeline_script(NSString* _Nullable folder = NSProcessInfo.processInfo.environment[@"METAL_PIPELINE_SCRIPTS"]) -> NSString* _Nullable {
     return [[folder stringByAppendingPathComponent:NSUUID.UUID.UUIDString] stringByAppendingPathExtension:@"mtl4-json"];
 }
 

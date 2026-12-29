@@ -88,15 +88,15 @@ struct Fissure {
     float distance;
     float depth;
     float side;
-    float followed;
+    float followed = 0;
     bool mirrors;
 };
 
 struct Strike {
     float metal;
     float roughness;
-    float brushed;
-    float coat;
+    float brushed = 0;
+    float coat = 0;
     double angle;
     double inside;
 };

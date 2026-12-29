@@ -1,6 +1,7 @@
 #include "transients.hxx"
 
 #include <functional>
+#include <iterator>
 #include <memory>
 
 #import "associations.h"
@@ -51,20 +52,20 @@ auto describe_heap_block(id<MTLDevice> device, const Transient& request) -> Heap
     });
 }
 
-auto pack(std::span<Heap_block> blocks) -> void {
-    auto largest = blocks | std::views::transform([](Heap_block& block) static { return std::ref(block); }) | std::ranges::to<std::vector>();
-    std::ranges::stable_sort(largest, std::ranges::greater{}, &Heap_block::length);
-    std::ranges::for_each(std::views::indices(largest.size()), [&](std::size_t rank) {
-        auto& block = largest[rank].get();
-        const auto overlapping_lifetimes = largest | std::views::take(rank) | std::views::filter([&](const Heap_block& other) {
-            return other.alive.first <= block.alive.last && block.alive.first <= other.alive.last;
-        }) | std::ranges::to<std::vector>();
-        const auto open = [&](std::size_t start) {
-            return std::ranges::none_of(overlapping_lifetimes, [&](const Heap_block& other) { return other.offset < std::saturating_add(start, block.length) && start < other.end(); });
-        };
-        const auto after = overlapping_lifetimes | std::views::transform([&](const Heap_block& other) { return aligned(other.end(), block.alignment); });
-        block.offset = open(0U) ? 0U : std::ranges::min(after | std::views::filter(open));
+auto pack(std::span<Heap_block> blocks) -> std::size_t {
+    auto order = blocks | std::views::transform([](Heap_block& block) static { return std::ref(block); }) | std::ranges::to<std::vector>();
+    std::ranges::stable_sort(order, std::ranges::greater{}, &Heap_block::length);
+    std::ranges::for_each(std::views::iota(order.begin(), order.end()), [&](auto current) {
+        auto& block = current->get();
+        const auto placed = std::ranges::subrange{order.begin(), current};
+        block.offset = std::ranges::fold_left(placed, 0UZ, [&](std::size_t start, const Heap_block& other) {
+            const bool live = other.alive.first <= block.alive.last && block.alive.first <= other.alive.last;
+            const bool overlaps = other.offset < std::saturating_add(start, block.length) && start < other.end();
+            return live && overlaps ? aligned(other.end(), block.alignment) : start;
+        });
+        std::ranges::rotate(std::ranges::upper_bound(placed, block.offset, {}, &Heap_block::offset), current, std::ranges::next(current));
     });
+    return std::ranges::fold_left(blocks | std::views::transform(&Heap_block::end), minimum_buffer_length, std::ranges::max);
 }
 
 }
@@ -142,22 +143,14 @@ auto view_of(id<MTLTexture> whole, std::uint32_t level, std::uint32_t plane) -> 
 auto Transients::open(const Memory& memory, std::span<const Transient> requests) -> std::expected<Transients, Failure> {
     const auto device = memory.device;
     auto blocks = requests | std::views::transform([device](const Transient& request) { return describe_heap_block(device, request); }) | std::ranges::to<std::vector>();
-    const auto packed = [&] {
-        pack(blocks);
-        return std::ranges::fold_left(blocks, minimum_buffer_length, [](std::size_t held, const Heap_block& block) static { return std::max(held, block.end()); });
-    };
-    const auto length = std::ranges::all_of(blocks, [](const Heap_block& block) static { return block.length > 0U && block.alignment > 0U; }) ? packed() : 0UZ;
+    const auto length = std::ranges::all_of(blocks, [](const Heap_block& block) static { return block.length > 0U && block.alignment > 0U; }) ? pack(blocks) : 0UZ;
     MTLHeapDescriptor* const descriptor = [MTLHeapDescriptor new];
     descriptor.type = MTLHeapTypePlacement;
     descriptor.resourceOptions = transient_options;
     descriptor.size = length;
     return memory.allocate<id<MTLHeap>>(length, [&] { return [device newHeapWithDescriptor:descriptor]; }).and_then([&](id<MTLHeap> heap) {
-        Transients made{.heap = heap, .bytes = length};
-        return data::outcomes::each(blocks, [&](const Heap_block& block) {
-            return required<id<MTLResource>>(block.place(heap, block.offset), nil, "a heap holds no more resources", Cause::out_of_memory).transform([&](id<MTLResource> placed) {
-                made.resources.push_back(placed);
-            });
-        }).transform([&] { return made; });
+        const auto place = [&](const Heap_block& block) { return required<id<MTLResource>>(block.place(heap, block.offset), "a heap holds no more resources", Cause::out_of_memory); };
+        return data::outcomes::traverse(blocks, place).transform([&](std::vector<id<MTLResource>> resources) { return Transients{.heap = heap, .resources = std::move(resources), .bytes = length}; });
     });
 }
 

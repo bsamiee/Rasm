@@ -7,7 +7,6 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <expected>
 #include <functional>
 #include <iterator>
@@ -24,6 +23,7 @@
 #include "data/parameters/vectors.h"
 #include "graphics/imaging/color/measures.h"
 #include "graphics/imaging/filters/downsampling.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/color/spaces.h"
@@ -462,7 +462,7 @@ auto gel_through(const shading_light_rig& rig, packed_float3 color) -> shading_l
     return {.color = packed(simd_max(seen + simd_float3{rig.keeps_color, rig.keeps_color, rig.keeps_color}, simd_float3{}))};
 }
 
-auto with_lamps(const shading_light_rig& rig, const shading_light_daylight& daylight, std::invocable<std::span<const shading_light_rig_lamp>> auto follow) noexcept -> shading_light_rig try {
+auto lamps_of(const shading_light_rig& rig, const shading_light_daylight& daylight) -> std::vector<shading_light_rig_lamp> {
     const auto own = data::outcomes::borrowed(rig.lamps.first, rig.lamps.count);
     const auto sun = shading_light_rig_lamp_at(&rig, &daylight, rig.lamps.count);
     const bool sunlit = std::isfinite(sun.stops) && !std::ranges::contains(own, shading_light_rig_role_key, &shading_light_rig_lamp::role);
@@ -470,10 +470,7 @@ auto with_lamps(const shading_light_rig& rig, const shading_light_daylight& dayl
         lamp.azimuth *= side;
         return lamp;
     };
-    const auto lamps = std::views::concat(std::views::single(sun) | std::views::take(sunlit ? 1 : 0), own | std::views::transform(sided)) | std::ranges::to<std::vector>();
-    return std::invoke(follow, std::span{lamps});
-} catch (const std::exception&) {
-    return rig;
+    return std::views::concat(std::views::single(sun) | std::views::take(sunlit ? 1 : 0), own | std::views::transform(sided)) | std::ranges::to<std::vector>();
 }
 
 auto followed_by(const shading_light_rig& rig, std::span<const shading_light_rig_lamp> own, const imaging_light& light, std::span<const imaging_light_accent> accents, std::uint32_t most)
@@ -681,7 +678,8 @@ extern "C" auto imaging_rig_follow(const shading_light_rig* rig,
     std::uint32_t most,
     shading_light_rig_lamp* lamps,
     shading_light_rig_card* cards) noexcept -> shading_light_rig {
-    return with_lamps(*rig, *daylight, [&](std::span<const shading_light_rig_lamp> own) {
+    return scheduling::contain([&] -> std::expected<shading_light_rig, scheduling::Failure> {
+        const auto own = lamps_of(*rig, *daylight);
         const bool turned = light->steepest > 0.0F;
         const auto standing = turned ? followed_by(*rig, own, *light, data::outcomes::borrowed(accents, accent_count), most) : std::vector<shading_light_rig_lamp>{};
         std::ranges::copy(standing, data::outcomes::borrowed(lamps, standing.size()).begin());
@@ -707,7 +705,7 @@ extern "C" auto imaging_rig_follow(const shading_light_rig* rig,
         followed.gradient = {};
         followed.rim.amount = 0.0F;
         return followed;
-    });
+    }).value_or(*rig);
 }
 
 }

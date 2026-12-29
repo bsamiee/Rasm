@@ -262,23 +262,25 @@ struct Path_tree {
             ordered(1U, 3U);
             ordered(1U, 2U);
             const float most = limit(cursor.state);
-            const uint waiting = fold(Steps<children>(), cursor.waiting - 1U, [&](const uint at, const uint depth) {
+            const uint waiting = fold(Steps<children>(), cursor.waiting, [&](const uint at, const uint depth) {
                 const bool reached = next[at].bound < most;
                 reached ? void(branches[depth] = next[at]) : void();
                 return depth + uint(reached);
             });
             return Cursor{waiting, cursor.state};
         };
+        const auto popped = [&](const Cursor cursor) __attribute__((always_inline)) {
+            const Cursor rest{cursor.waiting - 1U, cursor.state};
+            const Branch branch = branches[rest.waiting];
+            const uint level = branch.place >> level_bit;
+            const uint index = metal::extract_bits(branch.place, 0U, level_bit);
+            const auto visited = [&]() __attribute__((always_inline)) { return Cursor{rest.waiting, step(leaves()[index], index, cursor.state)}; };
+            return branch.bound >= limit(cursor.state) ? rest : level > 0U ? opened(rest, level, index) : visited();
+        };
         return fold(
             Steps<2U * field_tree_leaf_limit>(tree.node_count + tree.leaf_count),
             Cursor{uint(tree.level_count > 0U), start},
-            [&](const uint, const Cursor cursor) __attribute__((always_inline)) {
-                const Branch branch = branches[cursor.waiting - 1U];
-                const uint level = branch.place >> level_bit;
-                const uint index = metal::extract_bits(branch.place, 0U, level_bit);
-                const auto visited = [&]() __attribute__((always_inline)) { return Cursor{cursor.waiting - 1U, step(leaves()[index], index, cursor.state)}; };
-                return branch.bound >= limit(cursor.state) ? Cursor{cursor.waiting - 1U, cursor.state} : level > 0U ? opened(cursor, level, index) : visited();
-            },
+            [&](const uint, const Cursor cursor) __attribute__((always_inline)) { return cursor.waiting > 0U ? popped(cursor) : cursor; },
             [](const Cursor& cursor) { return cursor.waiting > 0U; })
             .state;
     }

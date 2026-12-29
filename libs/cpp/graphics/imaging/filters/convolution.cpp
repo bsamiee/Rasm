@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
-#include <iterator>
 #include <limits>
 #include <numbers>
 #include <numeric>
@@ -238,9 +237,9 @@ auto tiled(const imaging_convolution& convolution, const scheduling_request& req
 
 // --- [PASSES]
 
-auto over_lines(const Tiling& tiling, const auto& function, std::uint32_t across, std::uint32_t down) -> scheduling_pass {
+auto over_lines(const Tiling& tiling, std::span<const char> function, std::uint32_t across, std::uint32_t down) -> scheduling_pass {
     return {
-        .function = std::data(function),
+        .function = function.data(),
         .grid = {across, down, 1U},
         .unit = scheduling_unit_groups,
         .group = {tiling.side / std::uint32_t{imaging_convolution_lane_samples}, tiling.lines(), 1U},

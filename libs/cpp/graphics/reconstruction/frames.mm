@@ -552,8 +552,7 @@ auto encode_copies(std::ranges::forward_range auto pairs, id<NSObject> commands,
         std::ranges::for_each(order, [&](id<MTLFence> held) { [encoder updateFence:held]; });
         [encoder endEncoding];
     };
-    const auto modern = [&] {
-        const id<MTL4ComputeCommandEncoder> encoder = [static_cast<id<MTL4CommandBuffer>>(commands) computeCommandEncoder];
+    const auto modern = [&](id<MTL4ComputeCommandEncoder> encoder) {
         [encoder barrierAfterQueueStages:MTLStageAll beforeStages:MTLStageBlit visibilityOptions:MTL4VisibilityOptionDevice];
         std::ranges::for_each(order, [&](id<MTLFence> held) { [encoder waitForFence:held beforeEncoderStages:MTLStageBlit]; });
         copy(encoder);
@@ -561,7 +560,10 @@ auto encode_copies(std::ranges::forward_range auto pairs, id<NSObject> commands,
         [encoder barrierAfterStages:MTLStageBlit beforeQueueStages:MTLStageAll visibilityOptions:MTL4VisibilityOptionDevice];
         [encoder endEncoding];
     };
-    std::ranges::for_each(copies | std::views::take(1), [&](const Copy&) { kind == reconstruction_commands_metal4 ? modern() : classic(); });
+    return copies.empty() ? std::expected<void, Failure>{}
+           : kind == reconstruction_commands_metal4
+               ? required([static_cast<id<MTL4CommandBuffer>>(commands) computeCommandEncoder], "Metal cannot open a compute encoder for frame copies").transform(modern)
+               : required([static_cast<id<MTLCommandBuffer>>(commands) blitCommandEncoder], "Metal cannot open a blit encoder for frame copies").transform(classic);
 }
 
 auto encode_frame(Made& made, const reconstruction_frame& frame, id<NSObject> commands, id<MTLDevice> device, bool restarts) -> std::expected<NSArray*, Failure> {
@@ -616,15 +618,6 @@ auto encode_frame(Made& made, const reconstruction_frame& frame, id<NSObject> co
                 const auto& [input, given] = entry;
                 input.bind(scaler, given ? given->into : nil);
             });
-            form.configure(scaler, frame, made.key, restarts);
-            scaler.outputTexture = target.from;
-            scaler.fence = frame.fence;
-            form.encode(scaler, commands, kind);
-            encode_copies(std::span{&target, 1UZ}, commands, kind, frame.fence);
-            std::ranges::for_each(form.inputs, [&](const auto& input) { input.bind(scaler, nil); });
-            scaler.outputTexture = nil;
-            scaler.fence = nil;
-            return held;
         };
         return traverse(std::views::enumerate(form.inputs), bound).and_then([&](const auto& inputs) { return targeted(inputs).transform([&](const Copy& target) { return record(inputs, target); }); });
     });
@@ -668,6 +661,7 @@ struct reconstruction_scaler {
     }
 
     auto prepare(const Key& key) -> std::expected<void, Failure> {
+        const auto missing = [&](id _Nullable scaler) { return held_for(key, scaler) ? std::nullopt : std::optional<Slot&>{slot(key)}; };
         const auto started = [&] -> std::expected<std::optional<Building>, Failure> {
             const std::scoped_lock held{turn};
             const auto scaler = joined(key, true);

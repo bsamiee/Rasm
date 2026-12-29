@@ -178,7 +178,7 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
         => (from tint in root.Style.Color(s_ground)
             where root.Visible && !root.HasBackground && (root.View.Style.Role.IsNone || root.Style.Cascaded.Fills.IsNone)
             from shape in pass.Outlined(root, root.Frame, 0f)
-            select (Shape: shape, Tint: tint)).Iter(held => held.Shape.Draw(canvas, pass.Cache.Solid(pass.Resources, held.Tint)));
+            select (Shape: shape, Tint: tint)).Iter(held => canvas.DrawPath(held.Shape.Path, pass.Cache.Solid(pass.Resources, held.Tint)));
 
     private static Unit Placed(SKCanvas canvas, NodePlace place, SKRect clip, Func<Unit> draw) {
         using CanvasScope restore = new(canvas);
@@ -261,7 +261,8 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
         layout.View.Behavior.Link.Iter(link => canvas.DrawUrlAnnotation(local, link.AbsoluteUri).Dispose());
         _ = Backdrops.Drawn(canvas, pass, layout, context, local);
         bool geometric = layout.HasBackground && pass.Outlined(layout, local, 0f).Exists(shape => Background(canvas, pass, layout, context, local, shape));
-        _ = layout.View.Style.Role.Filter(_ => !geometric && !style.Shadows.IsEmpty).Iter(_ => Cast(canvas, pass, layout, local, layerHint));
+        _ = layout.View.Style.Role.Filter(_ => !geometric && !style.Shadows.IsEmpty)
+            .Iter(_ => Elevated(canvas, pass, layout, local, style.Cast(style.Shadows), layer: layerHint));
         _ = layout switch {
             LayoutNode.Text text => TextInk.Draw(canvas, pass, text, context),
             LayoutNode.Box => layout.View switch {
@@ -312,38 +313,33 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
 
     private static Unit Grouped(SKCanvas canvas, PaintPass pass, PaintContext inner, PaintContext context, Option<Outline> clip, Seq<LayoutNode> nodes) {
         using CanvasScope clipped = new(canvas, save: clip.IsSome);
-        clip.Iter(shape => shape.Clip(canvas, SKClipOperation.Intersect));
+        clip.Iter(shape => canvas.ClipPath(shape.Path, antialias: true));
         return nodes.Iter(child => DrawNode(canvas, pass, child, inner, context.Snapped(pass.Painting.Shifts.Find(child.Path).IfNone(SKPoint.Empty))));
     }
 
     // --- [ELEVATION]
 
-    private static void Cast(SKCanvas canvas, PaintPass pass, LayoutNode layout, SKRect local, SKRect layerHint) {
-        Seq<(Shadow Shadow, SKColorF Color)> shadows = layout.Style.Cast(layout.Style.Shadows);
-        (Seq<(Shadow Shadow, SKColorF Color)> inside, Seq<(Shadow Shadow, SKColorF Color)> rest) = pass.Outlined(layout, local, 0f).IsSome
-            ? shadows.Partition(static held => held.Shadow.Inside) : (Seq<(Shadow Shadow, SKColorF Color)>(), shadows);
-        Elevated(canvas, pass, layout, local, inside);
-        pass.Cache.Cast(pass.Resources, rest).Iter(paint => pass.Cache.Enter(canvas, layerHint, paint, filtered: true));
-    }
-
-    private static void Elevated(SKCanvas canvas, PaintPass pass, LayoutNode layout, SKRect frame, Seq<(Shadow Shadow, SKColorF Color)> stack, Action? paint = null) {
-        Cast(inside: false, SKClipOperation.Difference, static (surface, shape, ink) => shape.Draw(surface, ink));
+    private static void Elevated(SKCanvas canvas, PaintPass pass, LayoutNode layout, SKRect frame, Seq<(Shadow Shadow, SKColorF Color)> stack,
+        Action? paint = null, Option<SKRect> layer = default) {
+        Option<Outline> clip = stack.Head.Bind(_ => pass.Outlined(layout, frame, 0f));
+        (Seq<(Shadow Shadow, SKColorF Color)> inside, Seq<(Shadow Shadow, SKColorF Color)> outside) = stack.Partition(held => clip.IsSome && held.Shadow.Inside);
+        if (layer.IsNone)
+            Cast(outside, SKClipOperation.Difference, static shape => shape.Path);
         using (new CanvasScope(canvas, save: paint is not null))
             paint?.Invoke();
-        Cast(inside: true, SKClipOperation.Intersect, static (surface, shape, ink) => shape.Inset(surface, ink));
+        Cast(inside, SKClipOperation.Intersect, static shape => shape.Inverted);
+        layer.Iter(hint => pass.Cache.Cast(pass.Resources, outside).Iter(filter => pass.Cache.Enter(canvas, hint, filter, filtered: true)));
 
-        void Cast(bool inside, SKClipOperation side, Action<SKCanvas, Outline, SKPaint> draw) {
-            Seq<(Shadow Shadow, SKColorF Color)> shadows = stack.Filter(held => held.Shadow.Inside == inside).Strict();
-            shadows.Head.Bind(_ => pass.Outlined(layout, frame, 0f)).Iter(clip => {
+        void Cast(Seq<(Shadow Shadow, SKColorF Color)> shadows, SKClipOperation side, Func<Outline, SKPath> path)
+            => clip.Filter(_ => !shadows.IsEmpty).Iter(outline => {
                 using CanvasScope clipped = new(canvas);
-                clip.Clip(canvas, side);
+                canvas.ClipPath(outline.Path, side, antialias: true);
                 shadows.Iter(held => pass.Outlined(layout, frame, held.Shadow.Growth).Iter(shape => {
                     using CanvasScope moved = new(canvas);
                     canvas.Translate(held.Shadow.X, held.Shadow.Y);
-                    draw(canvas, shape, pass.Cache.Solid(pass.Resources, held.Color, blur: held.Shadow.Blur));
+                    canvas.DrawPath(path(shape), pass.Cache.Solid(pass.Resources, held.Color, blur: held.Shadow.Blur));
                 }));
             });
-        }
     }
 
     private static Unit FocusRing(SKCanvas canvas, PaintPass pass, PlacedNode ring, float weight)
@@ -410,7 +406,7 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
         bool geometricShadow = !fills.IsEmpty || (!style.Strokes.IsEmpty && layout.Children.IsEmpty && layout.View is not (View.Text or View.Glyph or View.Image or View.Mark or View.Canvas));
         Elevated(canvas, pass, layout, frame, geometricShadow ? style.Cast(style.Shadows) : [], () => {
             if (pass.Backdrop.IsNone && pass.Painting.Backed.ContainsKey(layout.Path))
-                shape.Draw(canvas, s_clearPaint);
+                canvas.DrawPath(shape.Path, s_clearPaint);
 
             fills.Iter(fill => Fills.Draw(canvas, shape, frame, fill.Source, fill.Paint));
         });

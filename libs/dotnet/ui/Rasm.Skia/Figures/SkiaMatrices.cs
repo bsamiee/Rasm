@@ -7,9 +7,6 @@ namespace Rasm.Skia.Figures;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class SkiaMatrices {
-    internal static SKMatrix ScaleTranslation(float scaleX, float scaleY, float transX, float transY)
-        => new(scaleX, 0f, transX, 0f, scaleY, transY, 0f, 0f, 1f);
-
     extension(SKMatrix matrix) {
         internal bool Finite => TensorPrimitives.IsFiniteAll(MemoryMarshal.Cast<SKMatrix, float>(new ReadOnlySpan<SKMatrix>(in matrix)));
 

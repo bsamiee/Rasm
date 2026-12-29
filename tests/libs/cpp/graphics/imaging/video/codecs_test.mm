@@ -131,9 +131,9 @@ TEST_CASE("Quality scales the steps of a camera, and those of Annex K where it s
     CAPTURE(quality, stated);
     @autoreleasepool {
         constexpr std::uint32_t width = 48U;
-        const auto code = [](std::uint32_t x, std::uint32_t) static {
+        const auto code = [](std::uint32_t x) static {
             const auto block = x / 8U;
-            return 60.0 + (26.0 * block);
+            return 60.0 + 26.0 * block;
         };
         imaging_jpeg_copy copy{.coding = {.quality = quality, .color = imaging_jpeg_color_luminance, .steps = {}}, .left = 0U, .top = 0U, .width = 0U, .height = 0U};
         std::ranges::fill(copy.coding.steps, stated);
@@ -141,9 +141,9 @@ TEST_CASE("Quality scales the steps of a camera, and those of Annex K where it s
         const auto pixels = stage.picture(imaging_jpeg_plan,
             imaging_jpeg_history{.copies = &copy, .copy_count = 1U, .pixels = {.encoding = {.transfer = shading_color_transfer_srgb}}},
             imaging_jpeg_role_saved,
-            {{.role = imaging_jpeg_role_picture, .object = stage.plane([&](std::uint32_t x, std::uint32_t y) { return gray(code(x, y)); })}});
+            {{.role = imaging_jpeg_role_picture, .object = stage.plane([&](std::uint32_t x, std::uint32_t) { return gray(code(x)); })}});
         std::ranges::for_each(std::views::indices(pixels.size()), [&](std::size_t at) {
-            const auto given = code(static_cast<std::uint32_t>(at % width), 0U);
+            const auto given = code(static_cast<std::uint32_t>(at % width));
             CAPTURE(given);
             CHECK_THAT(pixels[at], Catch::Matchers::RangeEquals(gray(128 + (step / 8 * std::nearbyint(8 * (given - 128) / step))), test::Tolerance{1e-5}));
         });

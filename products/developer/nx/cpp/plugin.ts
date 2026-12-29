@@ -61,7 +61,7 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
     const plansOf = (workflows: ReturnType<typeof presets.workflows>) =>
         workflows
             .flatMap((plan) => buildTrees.filter(({ configure, folder }) => configure === plan.configure && NxWorkspace.isContained(folder)).map((layout) => ({ ...plan, ...layout })))
-            .map((plan) => ({ ...plan, step: { configure: plan.configure, build: plan.build === undefined ? [relativeFrom(tree, plan.folder)] : ['--preset', plan.build] }, jobs: Math.min(plan.compileJobs ?? parallel, presets.buildJobs(plan.build) ?? parallel) }));
+            .map((plan) => ({ ...plan, step: { configure: plan.configure, build: plan.build === undefined ? [relativeFrom(tree, plan.folder)] : ['--preset', plan.build] }, jobs: Math.min(cores, plan.compileJobs ?? cores, presets.buildJobs(plan.build) ?? cores) }));
 
     // --- [MEMBERS]
 

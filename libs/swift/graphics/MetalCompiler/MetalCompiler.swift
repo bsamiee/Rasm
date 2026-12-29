@@ -227,8 +227,7 @@ extension URL {
                 let key = fingerprint([signature, Data(source.utf8)]).hexEncodedString()
                 return (source, shared.appending(path: "\(key.prefix(2))/\(key)", directoryHint: .isDirectory))
             })
-        let width = max(1, ProcessInfo.processInfo.activeProcessorCount / 2)
-        let restored = await pendingSources.concurrentMap(maxConcurrent: width) { source -> Library.Object? in
+        let restored = await pendingSources.concurrentMap { source -> Library.Object? in
             let id = UUID()
             let file = pending.appending(component: id.uuidString).appendingPathExtension("air")
             return locations[source].flatMap { SharedObject.restore(from: $0, source: source, inputs: snapshot, to: file) }.map { Library.Object(id: id, headers: $0) }
@@ -246,13 +245,9 @@ extension URL {
                 case nil: try await textureModule(in: store, metal: metal, identity: identity, options: base, inputs: snapshot)
                 }
             let arguments = compile + prefixMap
-            let slots = store.appending(component: "places", directoryHint: .isDirectory)
-            try CompilerError.catching { try manager.createDirectory(at: slots, withIntermediateDirectories: true) }
-            rebuilt = try await missing.enumerated().concurrentMap(maxConcurrent: width) { index, source async throws(CompilerError) in
+            rebuilt = try await missing.concurrentMap { source async throws(CompilerError) in
                 let id = UUID()
                 let file = pending.appending(component: id.uuidString).appendingPathExtension("air")
-                let seat = try await self.lock(slots.appending(component: String(index % width)))
-                defer { _ = try? seat.close() }
                 let flags = source == stamp ? arguments : arguments + moduleFlags
                 let report = try await metal.run(flags + ["-c", source, "-o", file.filePath.string, "-MD", "-MF", "-"] + dependencyOptions)
                 return Library.Object(id: id, headers: dependencies(report[...], excluding: excluded))
@@ -292,7 +287,7 @@ extension URL {
                 return files.count == paths.count ? (folder, object.file(in: cache), files) : nil
             }
         }
-        _ = try await shareable.concurrentMap(maxConcurrent: width) { folder, file, files async throws(CompilerError) in
+        _ = try await shareable.concurrentMap { folder, file, files async throws(CompilerError) in
             let air = try CompilerError.catching { try Data(contentsOf: file, options: .mappedIfSafe) }
             try SharedObject(files: files, air: air).save(in: folder)
         }

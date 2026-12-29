@@ -61,13 +61,10 @@ auto brushed(const benchmark::State& state, float radius) -> Work {
     };
 }
 
-auto rounded(const benchmark::State& state, bool diffuses) -> Work {
+auto rounded(const benchmark::State& state, const imaging_error_diffusion& errors) -> Work {
     constexpr auto level = 0.3125F;
     const auto colors = static_cast<std::uint32_t>(state.range(2));
-    const imaging_dither dither{
-        .rounding = {.max_code = 15.0F, .amount = 1.0F, .dither = {.frames = 1U, .doublings = 3U, .source = imaging_threshold_dispersed, .cell = 1.0F}},
-        .errors = diffuses ? imaging_error_diffusion_floyd_steinberg : imaging_error_diffusion{}
-    };
+    const imaging_dither dither{.rounding = {.max_code = 15.0F, .amount = 1.0F, .dither = {.frames = 1U, .doublings = 3U, .source = imaging_threshold_dispersed, .cell = 1.0F}}, .errors = errors};
     std::vector<Given> given{{.role = imaging_dither_role_scene, .content = evenly(Texel::of(level, level, level))}};
     given.insert(given.end(), colors > 0U ? 1U : 0U, {.role = imaging_dither_role_palette, .size = Extent{.width = colors, .height = 1U}, .content = [colors](std::uint32_t x, std::uint32_t) {
                                                           const auto light = static_cast<float>(x) / static_cast<float>(colors - 1U);
@@ -90,8 +87,8 @@ auto register_painting() -> void {
     register_plan("imaging/painting/glyphs", typeset, frame);
     register_plan("imaging/painting/brush/fine", std::bind_back(brushed, 0.004F), frame);
     register_plan("imaging/painting/brush/broad", std::bind_back(brushed, 0.013F), frame);
-    register_plan("imaging/painting/dither/diffused", std::bind_back(rounded, true), frame, colors);
-    register_plan("imaging/painting/dither/dispersed", std::bind_back(rounded, false), frame, colors);
+    register_plan("imaging/painting/dither/diffused", std::bind_back(rounded, imaging_error_diffusion_floyd_steinberg), frame, colors);
+    register_plan("imaging/painting/dither/dispersed", std::bind_back(rounded, imaging_error_diffusion{}), frame, colors);
 }
 
 }

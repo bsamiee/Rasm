@@ -17,8 +17,6 @@
                 "CMAKE_CXX_STANDARD": "26",
                 "CMAKE_ARCHIVE_OUTPUT_DIRECTORY": "$env{PRESET_OUTPUT_DIR}",
                 "CMAKE_EXPORT_COMPILE_COMMANDS": true,
-                "CMAKE_JOB_POOL_LINK": "link",
-                "CMAKE_JOB_POOLS": "link=4",
                 "CMAKE_LIBRARY_OUTPUT_DIRECTORY": "$env{PRESET_OUTPUT_DIR}",
                 "CMAKE_MAKE_PROGRAM": "ninja",
                 "CMAKE_RUNTIME_OUTPUT_DIRECTORY": "$env{PRESET_OUTPUT_DIR}",

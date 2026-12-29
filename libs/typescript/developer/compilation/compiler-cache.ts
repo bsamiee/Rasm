@@ -1,8 +1,8 @@
 import { basename, dirname, extname, join, resolve } from 'node:path';
-import { FileLock, hashFile, hashObject } from '@nx/devkit/internal';
+import { hashFile, hashObject } from '@nx/devkit/internal';
 import { NxRuntime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Clock, Effect, FileSystem, Hash, Number, Option, Order, Predicate, Record, Ref, Schedule, Schema, Scope, Struct } from 'effect';
+import { Array, Clock, Effect, FileSystem, Hash, Number, Option, Order, type Predicate, Record, Ref, Schema, Struct } from 'effect';
 import { UserDirectories } from 'effect/persistence';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -20,37 +20,15 @@ const locked = <A, E, R>(folder: string, key: string, work: Effect.Effect<A, E, 
 const isRecord = (name: string) => extname(name) === '.json' && !basename(name, '.json').includes('.');
 const encodeEntry = Schema.encodeEffect(CacheEntry);
 
-const CompilerCache = Effect.fnUntraced(function* (root: string, sharedPlaces?: string) {
+const CompilerCache = Effect.fnUntraced(function* (root: string) {
     const fs = yield* FileSystem.FileSystem;
     const store = yield* UserDirectories.make().cache('compilation');
-    const capacity = Number.max(1, Math.floor(NxWorkspace.availableCpus() / 2));
-    const places = sharedPlaces ?? join(store, 'permits');
     const locks = join(store, 'locks');
     const blobLocks = join(store, 'blob-locks');
     const blobs = join(store, 'blobs');
-    yield* Effect.forEach([places, locks, blobLocks, blobs], (dir) => fs.makeDirectory(dir, { recursive: true }), { discard: true });
+    yield* fs.makeDirectory(blobs, { recursive: true });
     const scratch = yield* fs.makeTempDirectoryScoped({ directory: store });
     const temporary = Effect.map(Ref.getAndUpdate(Ref.makeUnsafe(0), Number.increment), (index) => join(scratch, `${index}`));
-
-    const idle = yield* Ref.make<readonly FileLock[]>(Array.makeBy(capacity, (index) => new FileLock(join(places, `${index}`))));
-    const available = Ref.modify(idle, (permits) => {
-        const permit = permits.find((lock) => lock.tryLock());
-        return [permit, permits.filter((lock) => lock !== permit)] as const;
-    }).pipe(
-        Effect.tap((permit) =>
-            permit === undefined
-                ? Effect.void
-                : Effect.addFinalizer(() =>
-                      Effect.andThen(
-                          Effect.sync(() => permit.unlock()),
-                          Ref.update(idle, Array.append(permit)),
-                      ),
-                  ),
-        ),
-        Effect.uninterruptible,
-    );
-    const acquire = Effect.scopedWith((line) => Effect.andThen(Scope.provide(NxRuntime.lock(join(places, 'line')), line), Effect.repeat(available, { until: Predicate.isNotUndefined, schedule: Schedule.spaced('50 millis') })));
-    const withPermit = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.scoped(Effect.andThen(acquire, work));
 
     const releaseBlob = Effect.fnUntraced(function* (at: string) {
         const meta = yield* Effect.option(NxWorkspace.decodeFile(CacheEntry, `${at}.json`));
@@ -141,20 +119,18 @@ const CompilerCache = Effect.fnUntraced(function* (root: string, sharedPlaces?: 
     });
     const sidecar = <E, R>(at: string, name: string, work: Effect.Effect<{ readonly text: string; readonly failed: boolean }, E, R>) => {
         const file = `${at}.${name}.json`;
-        const inspect = withPermit(work);
+        const inspect = Effect.scoped(work);
         const save = inspect.pipe(Effect.tap((report) => (report.failed ? Effect.void : publish(file, { ...report, files: {} }))));
         return dirname(at) === scratch ? inspect : locked(locks, file, NxWorkspace.decodeFile(CacheEntry, file).pipe(Effect.catch(() => save)));
     };
 
     return {
-        capacity,
-        withPermit,
         sidecar,
         getOrCompute: <E, R>(key: string, make: (output: string) => Effect.Effect<{ readonly files: Option.Option<readonly string[]>; readonly text: string; readonly failed: boolean }, E, R>, generated?: Predicate.Predicate<string>) => {
             const folder = join(store, key.slice(0, 2), key);
             const produce = Effect.gen(function* () {
                 const output = yield* temporary;
-                const [started, { files, ...made }, ended] = yield* withPermit(Effect.all([Clock.currentTimeMillis, make(output), Clock.currentTimeMillis]));
+                const [started, { files, ...made }, ended] = yield* Effect.scoped(Effect.all([Clock.currentTimeMillis, make(output), Clock.currentTimeMillis]));
                 const read = yield* digests(files, started, ended, generated);
                 const kept = {
                     ...made,

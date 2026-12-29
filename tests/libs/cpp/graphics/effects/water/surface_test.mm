@@ -82,7 +82,7 @@ TEST_CASE_METHOD(Pond, "Rough water mirrors as wide a part of the whole picture 
         scene.look.roughness = 0.3F;
         scene.whole = straight_down;
         scene.whole.camera.lens = {.kind = shading_camera_projection_rectilinear, .width = 64U, .height = 64U, .size = {1.0F, 1.0F}};
-        const auto shown = [&](std::uint32_t levels) { return light(scene, {{effect_water_role_scene, even(0.0F)}, {effect_water_role_whole, half_lit(levels)}}); };
+        const auto shown = [&](std::uint32_t levels) { return light(scene, {{.role = effect_water_role_scene, .object = even(0.0F)}, {.role = effect_water_role_whole, .object = half_lit(levels)}}); };
         const auto leveled = shown(7U);
         REQUIRE(leveled > 0.1);
         CHECK_THAT(shown(1U), WithinRel(leveled, 0.25));

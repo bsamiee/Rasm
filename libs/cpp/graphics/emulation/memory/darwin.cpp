@@ -6,8 +6,11 @@
 #include <mach/vm_page_size.h>
 #include <mach/vm_statistics.h>
 
+#include <array>
+#include <bit>
 #include <cstdint>
 #include <limits>
+#include <type_traits>
 
 #include "bytes.hxx"
 

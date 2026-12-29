@@ -13,6 +13,7 @@
 
 #include "dispatch.hxx"
 #include "graphics/shading/camera.h"
+#include "probes.h"
 #include "testing/tolerance.hxx"
 
 namespace {

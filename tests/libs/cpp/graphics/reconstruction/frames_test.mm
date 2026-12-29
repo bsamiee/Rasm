@@ -43,18 +43,12 @@ struct Shown {
     bool cut;
 };
 
-struct Encoding {
-    scheduling_status status{};
-    id resources;
-};
-
 struct Stage {
     test::metal::Compute_harness gpu = checked(test::metal::Compute_harness::open({}));
-    id<MTLCommandQueue> classic = [gpu.device() newCommandQueue];
-    id<MTL4CommandQueue> modern = [gpu.device() newMTL4CommandQueue];
-    id<MTL4CommandAllocator> allocator = checked(present([gpu.device() newCommandAllocator], Compute_failure::command, "Cannot create a Metal 4 command allocator"));
-    id<MTLResidencySet> resident =
-        checked(present([gpu.device() newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:nil], Compute_failure::command, "Cannot create a Metal residency set"));
+    id<MTLCommandQueue> classic = checked(present([gpu.device() newCommandQueue], Compute_failure::queue, "Cannot create a command queue"));
+    id<MTL4CommandQueue> modern = checked(present([gpu.device() newMTL4CommandQueue], Compute_failure::queue, "Cannot create a Metal 4 command queue"));
+    id<MTL4CommandAllocator> allocator = checked(present([gpu.device() newCommandAllocator], Compute_failure::command, "Cannot create a command allocator"));
+    id<MTLResidencySet> resident = checked(present([gpu.device() newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:nil], Compute_failure::binding, "Cannot create a residency set"));
     std::unique_ptr<reconstruction_scaler, std::constant_wrapper<reconstruction_scaler_destroy>> scaler{};
 
     Stage() { REQUIRE(reconstruction_scaler_create(gpu.device(), std::out_ptr(scaler), nullptr) == scheduling_status_done); }
@@ -68,35 +62,37 @@ struct Stage {
         return made;
     }
 
-    auto encoded(const reconstruction_frame& frame, id<NSObject> _Nonnull commands) const -> Encoding {
-        void* held = nullptr;
-        const auto status = reconstruction_scaler_encode(scaler.get(), &frame, commands, &held, nullptr);
-        const id resources = (__bridge_transfer id)held;
-        CHECK((status == scheduling_status_done) == (resources != nil));
-        return {.status = status, .resources = resources};
-    }
+    auto command_buffer() const -> id<MTLCommandBuffer> { return checked(present([classic commandBuffer], Compute_failure::command, "Cannot create a command buffer")); }
 
     auto run(const reconstruction_frame& frame, reconstruction_commands kind) const -> scheduling_status {
+        const auto submit = [&](id<NSObject> _Nonnull commands, auto finish) {
+            void* held = nullptr;
+            const auto status = reconstruction_scaler_encode(scaler.get(), &frame, commands, &held, nullptr);
+            const id resources = (__bridge_transfer id)held;
+            finish();
+            CHECK((status == scheduling_status_done) == (resources != nil));
+            return status;
+        };
         const auto older = [&] {
-            const auto commands = checked(present([classic commandBuffer], Compute_failure::command, "Cannot create a Metal command buffer"));
-            const auto encoding = encoded(frame, commands);
-            [commands commit];
-            [commands waitUntilCompleted];
-            REQUIRE(commands.status == MTLCommandBufferStatusCompleted);
-            return encoding.status;
+            const auto commands = command_buffer();
+            return submit(commands, [&] {
+                [commands commit];
+                [commands waitUntilCompleted];
+                REQUIRE(commands.status == MTLCommandBufferStatusCompleted);
+            });
         };
         const auto newer = [&] {
             const id<MTL4CommandBuffer> commands = checked(present([gpu.device() newCommandBuffer], Compute_failure::command, "Cannot create a Metal 4 command buffer"));
-            const auto ended = checked(present([gpu.device() newSharedEvent], Compute_failure::command, "Cannot create a Metal completion event"));
+            const id<MTLSharedEvent> ended = checked(present([gpu.device() newSharedEvent], Compute_failure::command, "Cannot create a completion event"));
             [commands beginCommandBufferWithAllocator:allocator];
             [commands useResidencySet:resident];
-            const auto encoding = encoded(frame, commands);
-            [commands endCommandBuffer];
-            [modern commit:&commands count:1U];
-            [modern signalEvent:ended value:1U];
-            REQUIRE([ended waitUntilSignaledValue:1U timeoutMS:60'000U]);
-            [allocator reset];
-            return encoding.status;
+            return submit(commands, [&] {
+                [commands endCommandBuffer];
+                [modern commit:&commands count:1U];
+                [modern signalEvent:ended value:1U];
+                REQUIRE([ended waitUntilSignaledValue:1U timeoutMS:60'000U]);
+                [allocator reset];
+            });
         };
         return kind == reconstruction_commands_metal4 ? newer() : older();
     }
@@ -178,8 +174,7 @@ TEST_CASE("A refused frame names the field at fault", "[gpu][reconstruction]") {
             .view = ahead
         };
         void* refused = nullptr;
-        const auto commands = checked(present([stage.classic commandBuffer], Compute_failure::command, "Cannot create a Metal command buffer"));
-        CHECK(reconstruction_scaler_encode(stage.scaler.get(), &frame, commands, nullptr, &refused) == status);
+        CHECK(reconstruction_scaler_encode(stage.scaler.get(), &frame, stage.command_buffer(), nullptr, &refused) == status);
         NSError* const error = (__bridge_transfer NSError*)refused;
         NSString* const control = error.userInfo[@SCHEDULING_ERROR_CONTROL_KEY];
         CHECK(graphics::scheduling::text(control) == field);

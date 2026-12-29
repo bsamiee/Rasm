@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/parameters/vectors.h"
 #include "graphics/shading/dispatch.hxx"
 #include "graphics/shading/fields/noise.h"
 #include "noise_inputs.h"

@@ -231,17 +231,17 @@ auto picture_of(id<MTLDevice> device, Extent extent, const std::function<Texel(s
 }
 
 auto write_texels(id<MTLTexture> _Nullable target, const std::function<Texel(std::uint32_t, std::uint32_t)>& texel) -> void {
-    std::ranges::for_each(std::views::repeat(target, target != nil ? 1 : 0), [&](id<MTLTexture> _Nonnull picture) {
-        const auto texels = std::views::indices(picture.width * picture.height)
-                            | std::views::transform([&](std::size_t at) { return texel(static_cast<std::uint32_t>(at % picture.width), static_cast<std::uint32_t>(at / picture.width)); })
-                            | std::ranges::to<std::vector>();
-        [picture replaceRegion:MTLRegionMake2D(0U, 0U, picture.width, picture.height) mipmapLevel:0U withBytes:texels.data() bytesPerRow:picture.width * sizeof(Texel)];
-    });
+    const auto region = MTLRegionMake2D(0U, 0U, target.width, target.height);
+    const auto texels = std::views::indices(region.size.width * region.size.height)
+                        | std::views::transform([&texel, width = region.size.width](std::size_t at) { return texel(static_cast<std::uint32_t>(at % width), static_cast<std::uint32_t>(at / width)); })
+                        | std::ranges::to<std::vector>();
+    [target replaceRegion:region mipmapLevel:0U withBytes:texels.data() bytesPerRow:region.size.width * sizeof(Texel)];
 }
 
 auto texels_of(id<MTLTexture> picture) -> std::vector<Texel> {
-    std::vector<Texel> texels(picture.width * picture.height);
-    [picture getBytes:texels.data() bytesPerRow:picture.width * sizeof(Texel) fromRegion:MTLRegionMake2D(0U, 0U, picture.width, picture.height) mipmapLevel:0U];
+    const auto region = MTLRegionMake2D(0U, 0U, picture.width, picture.height);
+    std::vector<Texel> texels(region.size.width * region.size.height);
+    [picture getBytes:texels.data() bytesPerRow:region.size.width * sizeof(Texel) fromRegion:region mipmapLevel:0U];
     return texels;
 }
 
@@ -282,7 +282,8 @@ auto run_plan(benchmark::State& state, Extent extent, const Work& work, std::fil
         constexpr auto most_repeats = 256.0;
         const id<MTLDevice> device = MTLCreateSystemDefaultDevice();
         const id<MTL4CommandQueue> commands = [device newMTL4CommandQueue];
-        NS_VALID_UNTIL_END_OF_SCOPE NSString* const script = test::metal::pipeline_script();
+        const auto& folder = Measurement::capture_directory();
+        NS_VALID_UNTIL_END_OF_SCOPE NSString* const script = test::metal::pipeline_script(folder ? test::metal::ns_string(folder->native()) : nil);
         const scheduling_opening opening{.script = script.fileSystemRepresentation, .kept = work.renewed ? 1U : 0U};
         std::unique_ptr<graphics_session, std::constant_wrapper<graphics_session_destroy>> session{};
         const auto opened =

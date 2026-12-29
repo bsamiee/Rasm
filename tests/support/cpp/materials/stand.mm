@@ -389,7 +389,9 @@ auto read_rows(const Stand& stand, const Shown_design& design, NSDictionary* poi
             return row < material_texel_rows ? std::uint64_t{1} << row : std::uint64_t{};
         };
         const auto is_stored = [&](const std::string& name) { return std::ranges::any_of(listed, [&](const material_channel& held) { return mask_of(held) != 0U && name == held.name; }); };
-        NSArray<NSDictionary*>* const places = points[@"points"];
+        NSArray<NSDictionary*>* const entries = points[@"points"];
+        NSMutableArray<NSArray<NSNumber*>*>* const places = [NSMutableArray arrayWithCapacity:entries.count];
+        std::ranges::for_each(std::views::indices(entries.count), [&](NSUInteger index) { [places addObject:entries[index][@"place"]]; });
         NSMutableDictionary* const values = [NSMutableDictionary new];
         const auto valued = [&](const test::material::Baked& baked) {
             const auto at = [&](std::size_t property, NSArray<NSNumber*>* place) {
@@ -410,7 +412,7 @@ auto read_rows(const Stand& stand, const Shown_design& design, NSDictionary* poi
                 std::ranges::for_each(std::views::indices(places.count), [&](NSUInteger index) {
                     NSMutableArray* const lanes = [NSMutableArray arrayWithCapacity:found.lanes];
                     std::ranges::for_each(std::views::indices(found.lanes), [&](std::uint32_t lane) {
-                        const auto value = at(std::to_underlying(found.property) + lane, places[index][@"place"]);
+                        const auto value = at(std::to_underlying(found.property) + lane, places[index]);
                         [lanes addObject:std::isfinite(value) ? static_cast<id>(@(value)) : NSNull.null];
                     });
                     [rows addObject:lanes];
@@ -426,17 +428,12 @@ auto read_rows(const Stand& stand, const Shown_design& design, NSDictionary* poi
         return each(std::views::indices(static_cast<std::uint32_t>(material_texel_rows)) | std::views::stride(rows_at_once), read).and_then([&] {
             NSMutableArray* const absent = [NSMutableArray new];
             std::ranges::for_each(names(design.row[@"reads"]) | std::views::filter(std::not_fn(is_stored)), [&](const std::string& name) { [absent addObject:ns_string(name)]; });
-            NSMutableArray* const stated = [NSMutableArray arrayWithCapacity:places.count];
-            std::ranges::for_each(std::views::indices(places.count), [&](NSUInteger index) {
-                const id point = places[index][@"place"];
-                [stated addObject:point != nil ? point : NSNull.null];
-            });
             return written(
                 @{
                     @"design" : ns_string(design.name),
                     @"producer" : @"material-stand",
                     @"read_from" : @"rows baked as the picture bakes them, filtered as it samples them",
-                    @"points" : stated,
+                    @"points" : places,
                     @"values" : values,
                     @"absent" : absent,
                     @"converted" : @{}

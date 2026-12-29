@@ -619,10 +619,10 @@ auto Stages::finish_keeping() -> void {
 }
 
 auto Stages::revert() -> void {
-    std::ranges::for_each(std::exchange(unsettled, {}), [this](const auto& entry) {
-        const auto& [at, key] = entry;
-        std::ranges::for_each(cuts | std::views::filter([&](const Surface_cut& cut) { return cut.begun.size() == at; }), [&](Surface_cut& cut) { cut.tiles.erase(key); });
+    std::ranges::for_each(unsettled, [this](const Pending_tile& tile) {
+        std::ranges::for_each(cuts | std::views::filter([&](const Surface_cut& cut) { return cut.begun.size() == tile.steps; }), [&](Surface_cut& cut) { cut.tiles.erase(tile.key); });
     });
+    settle();
 }
 
 // --- [FORMING]
@@ -678,7 +678,7 @@ auto Stages::form(const Tile& tile, shading_kernel_origin continued, std::size_t
         const auto at = cut.begun.size();
         auto states = plan.live_at(at) | std::views::transform([&](std::size_t value) { return std::pair{value, run.state(value)}; });
         cut.tiles[key] = {.states = states | std::ranges::to<std::map<std::size_t, id<MTLBuffer>>>(), .history = at == plan.steps.size() ? decltype(Kept_tile::history){} : run.held.history};
-        unsettled.emplace_back(at, key);
+        unsettled.push_back({.steps = at, .key = key});
     });
     return run.state(plan.end);
 }

@@ -17,7 +17,7 @@ namespace {
 
 struct Posed {
     std::array<std::array<float, 2>, 3> curve;
-    std::array<float, 2> point;
+    std::array<float, 2> point{};
 
     auto from_point() const {
         constexpr int samples = 10'000;
@@ -33,7 +33,7 @@ struct Posed {
 
 TEST_CASE_METHOD(graphics::shading::Probes, "Quadratic winding agrees with the crossings of a polyline, vertices on the ray included", "[gpu][shading][numerics]") {
     auto curves = std::views::indices(8U) | std::views::transform([](unsigned above) static {
-        return Posed{.curve = {{{-1, (above & 1U) != 0U ? 1.0F : -1.0F}, {2, (above & 2U) != 0U ? 3.0F : -3.0F}, {3, (above & 4U) != 0U ? 1.0F : -1.0F}}}, .point = {0, 0}};
+        return Posed{.curve = {{{-1, (above & 1U) != 0U ? 1.0F : -1.0F}, {2, (above & 2U) != 0U ? 3.0F : -3.0F}, {3, (above & 4U) != 0U ? 1.0F : -1.0F}}}};
     }) | std::ranges::to<std::vector>();
     curves.append_range(std::to_array<Posed>({
         {.curve = {{{1, -2}, {2, -1}, {3, -0.0F}}}, .point = {0, 0}},

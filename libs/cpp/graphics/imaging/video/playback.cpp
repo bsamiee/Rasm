@@ -11,6 +11,7 @@
 #include <limits>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -50,7 +51,7 @@ constexpr auto any_picture = standing_whole(plane(scheduling_format_any, 0U, 0U)
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Stage {
-    const char* function;
+    std::span<const char> function;
     imaging_video_wiring wiring;
     float seconds;
     std::optional<Record> record{};
@@ -252,13 +253,13 @@ auto signal_at(const Studio& studio, imaging_video_wiring wiring, std::size_t pl
     return Record{imaging_video_signal{.standard = studio.path.get().standard, .wiring = wiring, .frame = studio.frame, .place = static_cast<std::uint32_t>(place), .seed = studio.path.get().seed}};
 }
 
-auto over(const char* function, const scheduling_resource& image) -> scheduling_pass {
-    return {.function = function, .grid = {image.extent[0], image.extent[1], 1U}, .cut = scheduling_axis_flags_all};
+auto over(std::span<const char> function, const scheduling_resource& image) -> scheduling_pass {
+    return {.function = function.data(), .grid = {image.extent[0], image.extent[1], 1U}, .cut = scheduling_axis_flags_all};
 }
 
-auto along_lines(const Studio& studio, const char* function, std::uint32_t groups, scheduling_unit unit = scheduling_unit_groups, float weight = 1.0F) -> scheduling_pass {
+auto along_lines(const Studio& studio, std::span<const char> function, std::uint32_t groups, scheduling_unit unit = scheduling_unit_groups, float weight = 1.0F) -> scheduling_pass {
     return {
-        .function = function,
+        .function = function.data(),
         .grid = {groups, studio.signal.extent[1], 1U},
         .unit = unit,
         .group = {unit == scheduling_unit_groups ? std::uint32_t{imaging_video_lanes} : 0U, 1U, 1U},

@@ -95,6 +95,13 @@ auto view_of(id<MTLDevice> device, Extent extent) -> std::expected<View, std::st
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+auto submit(id<MTLCommandBuffer> commands) -> std::expected<double, std::string> {
+    [commands commit];
+    [commands waitUntilCompleted];
+    return commands.status == MTLCommandBufferStatusCompleted ? std::expected<double, std::string>{commands.GPUEndTime - commands.GPUStartTime}
+                                                              : std::unexpected{std::string{graphics::scheduling::text(commands.error.localizedDescription)}};
+}
+
 auto draw(View& view, bool interpolates, bool resets) -> std::expected<double, std::string> {
     @autoreleasepool {
         const reconstruction_guides guides{.diffuse_albedo = view.albedo, .specular_albedo = view.albedo, .normal = view.normal, .roughness = view.roughness};
@@ -117,12 +124,7 @@ auto draw(View& view, bool interpolates, bool resets) -> std::expected<double, s
             return commands != nil ? call<reconstruction_scaler_encode>(view.scaler.get(), &stated, static_cast<id<NSObject>>(commands), static_cast<void**>(nullptr))
                                    : std::expected<void, std::string>{std::unexpect, "Cannot create a reconstruction command buffer"};
         };
-        return encode(frame).and_then([&] { return interpolates ? encode(between) : std::expected<void, std::string>{}; }).and_then([&] -> std::expected<double, std::string> {
-            [commands commit];
-            [commands waitUntilCompleted];
-            return commands.status == MTLCommandBufferStatusCompleted ? std::expected<double, std::string>{commands.GPUEndTime - commands.GPUStartTime}
-                                                                      : std::unexpected{std::string{graphics::scheduling::text(commands.error.localizedDescription)}};
-        });
+        return encode(frame).and_then([&] { return interpolates ? encode(between) : std::expected<void, std::string>{}; }).and_then([&] { return submit(commands); });
     }
 }
 
@@ -142,15 +144,11 @@ auto light_of(const View& view, id<MTLTexture> picture) -> std::expected<double,
               destinationBytesPerRow:row
             destinationBytesPerImage:row * picture.height];
         [encoder endEncoding];
-        [commands commit];
-        [commands waitUntilCompleted];
-        const auto mean = [&] {
+        return submit(commands).transform([&](double) {
             const auto texels = test::metal::buffer_span<const Texel>(destination);
-            const auto total = std::ranges::fold_left(texels | std::views::transform([](const Texel& texel) static { return static_cast<double>(texel.lanes[0]); }), 0.0, std::plus{});
-            return total / static_cast<double>(texels.size());
-        };
-        return commands.status == MTLCommandBufferStatusCompleted ? std::expected<double, std::string>{mean()}
-                                                                  : std::unexpected{std::string{graphics::scheduling::text(commands.error.localizedDescription)}};
+            return std::ranges::fold_left(texels | std::views::transform([](const Texel& texel) static { return static_cast<double>(texel.lanes[0]); }), 0.0, std::plus{})
+                   / static_cast<double>(texels.size());
+        });
     };
     return bytes != nil && encoder != nil ? read(bytes) : std::expected<double, std::string>{std::unexpect, "Cannot allocate the reconstruction readback"};
 }

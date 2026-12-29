@@ -165,7 +165,7 @@ Workspace configuration and operations for Nx plugins.
 - Tasks of other executors run whole on one shard their task ID selects, and end on every other shard as kept rows do
 - Parts of a suite holding no test pass, and Nx keys such a task by its `shard` option, so no part's result stands for a whole suite
 - Nx refuses task cycles and continuous dependencies with `parallelism: false` at either end
-- `NX_PARALLEL` of the dev shell gives a run every thread of a Linux machine as slots and half a Mac's. Nx takes 3 where nothing states them
+- The dev shell defaults `NX_PARALLEL` to the processor count available to the current process, as reported by `nproc`
 - Tasks hold as many slots as their `weight`, 1 without one, and start while any slot is free
 - `weight` estimates busy threads from CPU time divided by elapsed time. Single-threaded tools use the default
 - Batches hold the slots of members whose dependencies ended, so slots return as members finish. Continuous tasks hold none
@@ -173,8 +173,9 @@ Workspace configuration and operations for Nx plugins.
 - Plugins use `context.cores` for tools that fill every thread and the configured worker count for smaller pools. No key holds a weight
 - Vitest and Playwright targets weigh the workers their matched files can fill, up to the configured count
 - Plugin and executor contexts hold `parallel`, the count of processes or workers their code starts at once
-- `parallel` reads `NX_PARALLEL`, then the host's thread count, and `--parallel` changes one run's slots alone
-- CMake builds receive `parallel` as `CMAKE_BUILD_PARALLEL_LEVEL`, which a build preset's `jobs` overrides
+- Nx interprets counts and percentages in `NX_PARALLEL` for both the scheduler and plugin workers. `--parallel` changes one run's scheduler slots
+- Without `--parallel`, CMake uses the caller's `CMAKE_BUILD_PARALLEL_LEVEL`, then the build preset's `jobs`, then Ninja's default
+- Nx weighs CMake builds by the job count or `context.cores`, whichever is smaller. A smaller compile pool lowers the weight
 - Batched Vitest suites share `parallel` workers, each suite running on as many as its weight
 - Batch executors return the text of a task in `terminalOutput`, which Nx prints and caches, and write to the console text belonging to no task alone
 - Vitest projects with a browser provider run in a task apart from their Node siblings under one `test`

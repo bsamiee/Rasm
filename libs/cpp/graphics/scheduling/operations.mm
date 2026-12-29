@@ -154,11 +154,6 @@ auto in_range(const scheduling_plan& plan) -> bool {
     });
 }
 
-auto alike(const scheduling_resource& first, const scheduling_resource& second) -> bool {
-    return first.kind == second.kind && (second.format == scheduling_format_any || first.format == second.format) && (second.extent[0] == 0U || std::ranges::equal(first.extent, second.extent))
-           && std::max(first.levels, 1U) == std::max(second.levels, 1U) && first.bytes == second.bytes;
-}
-
 // --- [CONTENT]
 
 auto shape_of(const scheduling_resource& content, MTLTextureUsage usage) -> Shape {
@@ -179,6 +174,18 @@ auto shape_of(const scheduling_resource& content, MTLTextureUsage usage) -> Shap
 }
 
 auto is_buffer(const scheduling_resource& content) -> bool { return content.kind == scheduling_resource_kind_buffer; }
+
+auto alike(const Stream::Pair& pair, const scheduling_resource& content) -> bool {
+    const auto pictured = [&](id<MTLTexture> held) {
+        const auto stated = shape_of(content, MTLTextureUsageUnknown);
+        const auto type = held.textureType == MTLTextureType3D || held.textureType == MTLTextureType2DArray ? held.textureType : MTLTextureType2D;
+        return type == stated.type && (content.format == scheduling_format_any || held.pixelFormat == stated.format) && std::max(held.mipmapLevelCount, 1UZ) == stated.levels
+               && (stated.extent.width == 0U || (held.width == stated.extent.width && held.height == stated.extent.height && std::max(held.depth, held.arrayLength) == content.extent[2]));
+    };
+    return pair.bytes == content.bytes
+           && (is_buffer(content) ? buffer_of(pair.held) != nil && content.format == scheduling_format_any && content.extent[0] == 0U && content.levels <= 1U
+                                  : filled(texture_of(pair.held)).transform(pictured).value_or(false));
+}
 
 auto allocated(const Memory& memory, const scheduling_resource& content, MTLTextureUsage usage) -> std::expected<id<MTLResource>, Failure> {
     constexpr auto erased = [](id<MTLResource> made) static { return made; };
@@ -463,7 +470,7 @@ public:
 
     auto state(const Operation& operation, std::size_t index) -> std::expected<void, Failure> {
         const auto pairs = operation.stream != nullptr ? streams_.try_emplace(operation.stream, operation.stream->pairs_).first->second : std::vector<Stream::Pair>{};
-        const auto held = std::ranges::fold_left(pairs, std::uint64_t{}, [](std::uint64_t bits, const Stream::Pair& pair) static { return bits | role_mask(pair.content.pair); });
+        const auto held = std::ranges::fold_left(pairs, std::uint64_t{}, [](std::uint64_t bits, const Stream::Pair& pair) static { return bits | role_mask(pair.number); });
         const auto place = [&](std::uint64_t kept) { return planned(operation, pairs, kept).and_then([&](const scheduling_plan& plan) { return placed(operation, index, plan, pairs, {}, kept); }); };
         return (ahead_ && operation.stream != nullptr ? place(0U).and_then([&] { return place(~std::uint64_t{}); }) : place(held)).transform_error([index](Failure failure) {
             return detailed(std::move(failure), SCHEDULING_ERROR_OPERATION_KEY, index);
@@ -529,9 +536,8 @@ private:
 
     static auto lost(const scheduling_plan& plan, const std::vector<Stream::Pair>& pairs) -> std::uint64_t {
         const auto absent = [&](const scheduling_resource& content) {
-            return content.source == scheduling_source_previous && std::ranges::none_of(pairs, [&](const Stream::Pair& pair) {
-                return pair.content.pair == content.pair && pair.content.identity == content.identity && alike(pair.content, content);
-            });
+            return content.source == scheduling_source_previous
+                   && std::ranges::none_of(pairs, [&](const Stream::Pair& pair) { return pair.number == content.pair && pair.identity == content.identity && alike(pair, content); });
         };
         return std::ranges::fold_left(
             resources_of(plan) | std::views::filter(absent), std::uint64_t{}, [](std::uint64_t mask, const scheduling_resource& resource) static { return mask | role_mask(resource.pair); });
@@ -618,7 +624,7 @@ auto Queue::Lowering::placed(const Operation& operation, std::size_t index, cons
         case scheduling_source_prepared:
             return prepared(operation, index, content);
         case scheduling_source_previous: {
-            const auto held = std::ranges::find(pairs, content.pair, [](const Stream::Pair& pair) static { return pair.content.pair; });
+            const auto held = std::ranges::find(pairs, content.pair, &Stream::Pair::number);
             return Placed{.resource = held != pairs.end() ? held->held : nil};
         }
         case scheduling_source_next:
@@ -692,18 +698,14 @@ auto Queue::Lowering::prepared(const Operation& operation, std::size_t index, co
 
 auto Queue::Lowering::advanced(const Operation& operation, const scheduling_plan& plan, const std::vector<Stream::Pair>& pairs, const scheduling_resource& content, const Use& use)
     -> std::expected<Placed, Failure> {
-    constexpr auto number = [](const Stream::Pair& pair) static { return pair.content.pair; };
-    const auto before = std::ranges::find(pairs, content.pair, number);
+    const auto before = std::ranges::find(pairs, content.pair, &Stream::Pair::number);
     const bool held = before != pairs.end();
-    const bool same = held && alike(before->content, content);
+    const bool same = held && alike(*before, content);
     const auto keep = [&](id<MTLResource> next) {
         auto& working = streams_[operation.stream];
-        std::erase_if(working, [&](const Stream::Pair& pair) { return pair.content.pair == content.pair; });
-        auto kept = content;
-        kept.regions = nullptr;
-        kept.region_count = 0U;
+        std::erase_if(working, [&](const Stream::Pair& pair) { return pair.number == content.pair; });
         const bool reusable = same && !operation.allocate && content.region_count == 0U && Mapping::pages_of(before->held) == nil;
-        working.push_back({.content = kept, .held = next, .spare = reusable ? before->held : nil});
+        working.push_back({.held = next, .bytes = content.bytes, .identity = content.identity, .number = content.pair, .role = content.role, .spare = reusable ? before->held : nil});
         return Placed{.resource = next};
     };
     const auto write = [&] {

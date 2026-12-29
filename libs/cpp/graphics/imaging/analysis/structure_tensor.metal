@@ -18,23 +18,22 @@ constant uint stated_source [[function_constant(structure_constant_source)]];
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float, metal::access::read> outlines [[texture(2)]]) {
     constexpr float strongest = 4096.0F;
-    const uint structure_source = is_function_constant_defined(stated_source) ? stated_source : uint(Structure_source::picture);
+    const Structure_source structure_source = is_function_constant_defined(stated_source) ? Structure_source(stated_source) : Structure_source::picture;
     const uint2 position = grid_position();
     const float2 at = graphics::shading::sample_position(position);
     const float2 extent = float2(texture_extent(source));
     const Outline_marks marks{outlines};
-    const bool covering = Structure_source(structure_source) == Structure_source::positions;
+    const bool covering = structure_source == Structure_source::positions;
     const float4 center = source.read(position);
     const auto taps = clamped_window(source, int2(position), center);
-    const auto shown = [&](const uint tap) {
+    const auto shown = collected<9U>([&](const uint tap) {
         const float2 place = at + float2(int2(tap % 3U, tap / 3U) - 1);
-        return metal::all(place > 0.0F && place < extent) && (!covering || taps[tap].w > 0.0F) && !marks.between(at / extent, place / extent);
-    };
-    const auto tap = [&](const uint index) {
+        return tap == 4U || (metal::all(place > 0.0F && place < extent) && (!covering || taps[tap].w > 0.0F) && !marks.between(at / extent, place / extent));
+    });
+    const auto window = collected<9U>([&](const uint index) {
         const uint opposite = 8U - index;
-        return shown(index) ? taps[index].rgb : shown(opposite) ? 2.0F * center.rgb - taps[opposite].rgb : center.rgb;
-    };
-    const auto window = collected<9U>(tap);
+        return shown[index] ? taps[index].rgb : shown[opposite] ? 2.0F * center.rgb - taps[opposite].rgb : center.rgb;
+    });
     const auto scharr = [&](const uint along, const uint aside) {
         const auto rise = [&](const uint row) { return window[4U + along + row * aside - aside] - window[4U - along + row * aside - aside]; };
         return (3.0F * (rise(0U) + rise(2U)) + 10.0F * rise(1U)) / 32.0F;
@@ -52,7 +51,7 @@ constant uint stated_source [[function_constant(structure_constant_source)]];
         return center.w > 0.0F ? safe_div(float3(turned[0], turned[1].y), float3(area)) : float3(0.0F);
     };
     const auto measured = [&] {
-        switch (Structure_source(structure_source)) {
+        switch (structure_source) {
         case Structure_source::picture:
             return structure_tensor(across, down);
         case Structure_source::positions:

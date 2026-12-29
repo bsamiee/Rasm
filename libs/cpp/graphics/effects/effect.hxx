@@ -134,12 +134,10 @@ inline auto draw(scheduling::Plan& plan, std::uint32_t picture, Effect_look look
 
 // --- [CANVAS]
 
+template <auto Picture, decltype(Picture) Scene, decltype(Picture) Followed>
 struct Canvas {
     effect_canvas canvas{};
     scheduling_request request{};
-    std::uint32_t picture{};
-    std::uint32_t scene{};
-    std::uint32_t followed{};
     shading_kernel_origin whole = scheduling::whole_of(canvas, request);
     field_chain_header header = scheduling::header_of(canvas.fields);
     std::span<const std::byte> chain = data::outcomes::borrowed(static_cast<const std::byte*>(canvas.fields), header.bytes);
@@ -147,7 +145,7 @@ struct Canvas {
     auto follows(std::size_t control) const -> bool { return header.steps > 0U && follower_of(chain, control).has_value(); }
 
     auto fits(std::size_t colors) const -> std::expected<void, scheduling_refusal> {
-        const auto most = double{std::numeric_limits<std::uint64_t>::digits} - followed;
+        const auto most = double{std::numeric_limits<std::uint64_t>::digits} - std::to_underlying(Followed);
         return scheduling::every(scheduling::sized(request),
             scheduling::within("canvas.origin.x", canvas.origin.x, 0.0, static_cast<double>(whole.x) - request.width),
             scheduling::within("canvas.origin.y", canvas.origin.y, 0.0, static_cast<double>(whole.y) - request.height),
@@ -157,7 +155,7 @@ struct Canvas {
     }
 
     auto drawn(effect_backing backing, Effect_look look) const -> scheduling::Plan {
-        scheduling::Plan plan{request, picture};
+        scheduling::Plan plan{request, Picture};
         const packed_float2 first{static_cast<float>(canvas.origin.x), static_cast<float>(canvas.origin.y)};
         look.placement = {
             .mix = 1.0F,
@@ -173,11 +171,11 @@ struct Canvas {
             .backing = backing,
             .apart = 1U
         };
-        look.beneath = plan.supplied(scene);
+        look.beneath = plan.supplied(Scene);
         look.colors = data::outcomes::borrowed(canvas.colors, canvas.color_count);
-        look.followed = followed;
+        look.followed = Followed;
         look.reach = std::isfinite(canvas.reach) ? scheduling::around(scheduling::texels(canvas.reach)) : scheduling::everywhere;
-        draw(plan, picture, std::move(look), chain);
+        draw(plan, Picture, std::move(look), chain);
         return plan;
     }
 };

@@ -142,15 +142,17 @@ auto place_in(std::span<const double> rising, double value) -> double {
     return static_cast<double>(before) + share_of(value - rising[before], rising[before + 1U] - rising[before]);
 }
 
-auto between(std::span<const double> values, double place) -> double {
+auto between(const std::ranges::random_access_range auto& values, double place) -> double {
     const auto before = std::min(static_cast<std::size_t>(place), values.size() - 2U);
-    return std::lerp(values[before], values[before + 1U], place - static_cast<double>(before));
+    return std::lerp(double{values[before]}, double{values[before + 1U]}, place - static_cast<double>(before));
 }
 
-auto mean(std::span<const double> values) -> double { return values.empty() ? 0 : std::reduce(values.begin(), values.end()) / static_cast<double>(values.size()); }
+auto mean(const std::ranges::sized_range auto& values) -> double {
+    return std::ranges::empty(values) ? 0 : std::ranges::fold_left(values, 0.0, std::plus{}) / static_cast<double>(std::ranges::size(values));
+}
 
-auto deviation(std::span<const double> values) -> double {
-    return std::sqrt(mean(values | std::views::transform([middle = mean(values)](double value) { return (value - middle) * (value - middle); }) | std::ranges::to<std::vector>()));
+auto deviation(const std::ranges::sized_range auto& values) -> double {
+    return std::sqrt(mean(values | std::views::transform([middle = mean(values)](double value) { return (value - middle) * (value - middle); })));
 }
 
 auto steps_of(std::span<const simd_double2> places) -> std::vector<double> {
@@ -377,15 +379,14 @@ auto fitted(std::span<const vector_pen_sample> hand, const vector_smoothing& smo
 
 // --- [PACE]
 
-auto stretches_of(std::span<const Cubic> curves) -> std::vector<std::span<const Cubic>> {
+auto stretches_of(std::span<const Cubic> curves) {
     constexpr auto corner = 0.6;
     return curves
            | std::views::chunk_by([](const Cubic& before, const Cubic& after) static { return angle_between(heading_of(before, 1), heading_of(after, 0)) < corner; })
-           | std::views::transform([](auto run) static { return std::span<const Cubic>{run}; })
-           | std::ranges::to<std::vector>();
+           | std::views::transform([](auto run) static { return std::span<const Cubic>{run}; });
 }
 
-auto slowness_of(std::span<const double> lengths, std::span<const double> turns) -> std::vector<double> {
+auto slowness_of(std::span<const double> lengths, std::span<const double> turns) {
     constexpr std::array<std::array<double, 2>, 2> sight{{{0.622, 3.73}, {0.173, 1.04}}};
     constexpr auto known_radius = 1e-3;
     const auto bends = std::views::zip_transform([](double length, double turn) static { return length > 0 && turn > 0 ? std::log(turn / length * known_radius) : 0.0; }, lengths, turns)
@@ -405,7 +406,7 @@ auto slowness_of(std::span<const double> lengths, std::span<const double> turns)
     const auto places = std::views::indices(bends.size());
     looked(places);
     looked(places | std::views::reverse);
-    return sums | std::views::transform([](double sum) static { return std::exp(sum); }) | std::ranges::to<std::vector>();
+    return std::move(sums) | std::views::transform([](double sum) static { return std::exp(sum); });
 }
 
 struct Stretch {
@@ -440,19 +441,20 @@ struct Stretch {
 
     auto moments(const vector_hand& hand, double bow) const -> std::vector<Moment> {
         constexpr auto longest = 0.05;
-        constexpr auto fifths = 5U;
-        const auto pace = std::span{hand.pace} | std::ranges::to<std::vector<double>>();
+        const auto pace = std::span{hand.pace};
+        const auto fifths = pace.size() - 1U;
         const auto count = fifths * std::max(static_cast<std::size_t>(std::ceil(times.back() / longest)), std::size_t{1});
         const auto share = [count](std::size_t step) { return static_cast<double>(step) / static_cast<double>(count); };
-        const auto speeds = std::views::indices(count + 1U) | std::views::transform([&](std::size_t step) { return between(pace, fifths * share(step)); });
+        const auto speeds = std::views::indices(count + 1U) | std::views::transform([&](std::size_t step) { return between(pace, static_cast<double>(fifths) * share(step)); });
         const auto passed = totals(speeds | std::views::adjacent_transform<2>([](double from, double to) static { return std::midpoint(from, to); }) | std::ranges::to<std::vector>());
         const auto chord = curves.back().at(1) - curves.front().at(0);
         const auto arch = distances.back() > 0 ? bow * simd_length(chord) * double{hand.unit} / distances.back() * simd_double2{-chord.y, chord.x} : simd_double2{0, 0};
         return std::views::indices(count + 1U) | std::views::transform([&](std::size_t step) {
             const auto at = place_in(times, times.back() * passed[step] / passed.back());
             const auto curve = std::min(static_cast<std::size_t>(at / steps), curves.size() - 1U);
-            const auto along = share_of(between(distances, at), distances.back());
-            return Moment{.time = times.back() * share(step), .distance = between(distances, at), .place = curves[curve].at(at / steps - static_cast<double>(curve)) + 4 * along * (1 - along) * arch};
+            const auto distance = between(distances, at);
+            const auto along = share_of(distance, distances.back());
+            return Moment{.time = times.back() * share(step), .distance = distance, .place = curves[curve].at(at / steps - static_cast<double>(curve)) + 4 * along * (1 - along) * arch};
         }) | std::ranges::to<std::vector>();
     }
 
@@ -603,11 +605,9 @@ auto seen_in(std::span<const vector_pen_sample> samples, const vector_smoothing&
     const auto cubics = contour.curves | std::views::transform(&Fitted_curve::curve) | std::ranges::to<std::vector>();
     const auto whole = contour.distances.back();
     const auto meters = double{usual.unit};
-    const auto column = [&](auto value) {
-        return samples | std::views::transform([value](const vector_pen_sample& sample) { return double{std::invoke(value, sample)}; }) | std::ranges::to<std::vector>();
-    };
-    const auto times = column([started = samples.front().time](const vector_pen_sample& sample) { return double{sample.time} - double{started}; });
-    const auto pressures = column(&vector_pen_sample::pressure);
+    const auto column = [&](auto value) { return samples | std::views::transform([value](const vector_pen_sample& sample) { return double{std::invoke(value, sample)}; }); };
+    const auto times = column([started = samples.front().time](const vector_pen_sample& sample) { return double{sample.time} - double{started}; }) | std::ranges::to<std::vector>();
+    const auto pressures = column(&vector_pen_sample::pressure) | std::ranges::to<std::vector>();
     const auto middle = std::span{pressures}.subspan(pressures.size() / 4U, pressures.size() / 2U);
     const auto level = median(middle | std::ranges::to<std::vector>());
     const auto pressed = [level](double end) { return [least = std::midpoint(end, level)](double pressure) { return pressure >= least; }; };
@@ -619,7 +619,7 @@ auto seen_in(std::span<const vector_pen_sample> samples, const vector_smoothing&
 
     const auto start = contour.places.front();
     const auto chord = contour.places.back() - start;
-    const auto aside = column([&](const vector_pen_sample& sample) { return simd_dot(unit(simd_double2{-chord.y, chord.x}), wide(sample.place) - start); });
+    const auto aside = column([start, normal = unit(simd_double2{-chord.y, chord.x})](const vector_pen_sample& sample) { return simd_dot(normal, wide(sample.place) - start); });
     const auto arch = contour.distances | std::views::transform([whole](double distance) { return 4 * share_of(distance, whole) * (1 - share_of(distance, whole)); });
     Least_squares<1> sums{};
     std::ranges::for_each(std::views::zip(arch, aside), [&](const auto& row) { sums.add({std::get<0>(row)}, std::get<1>(row)); });
@@ -636,7 +636,7 @@ auto seen_in(std::span<const vector_pen_sample> samples, const vector_smoothing&
     };
 
     auto hand = usual;
-    std::ranges::transform(speeds, std::begin(hand.pace), [&](double speed) { return static_cast<float>(std::max(share_of(speed, std::ranges::max(speeds)), 0.01)); });
+    std::ranges::transform(speeds, std::begin(hand.pace), [peak = std::ranges::max(speeds)](double speed) { return static_cast<float>(std::max(share_of(speed, peak), 0.01)); });
     hand.pressure = static_cast<float>(level);
     hand.landing = static_cast<float>(share_of(pressures.front(), level));
     hand.settling = static_cast<float>(times[static_cast<std::size_t>(risen)] / half_risen);
@@ -652,7 +652,7 @@ auto seen_in(std::span<const vector_pen_sample> samples, const vector_smoothing&
     hand.roll = static_cast<float>(turned(&vector_pen_sample::roll));
     hand.twist = static_cast<float>(deviation(column(&vector_pen_sample::roll)));
 
-    const bool cornered = stretches_of(cubics).size() > 1U;
+    const bool cornered = !std::ranges::empty(stretches_of(cubics) | std::views::drop(1));
     const bool runs_straight = simd_length(chord) >= straight * whole;
     const auto course = runs_straight ? std::vector{line_through(std::array{start, start + chord}).curve} : cubics;
     return {

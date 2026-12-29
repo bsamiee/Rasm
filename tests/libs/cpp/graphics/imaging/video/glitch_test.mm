@@ -154,7 +154,7 @@ TEST_CASE("Blocks and strips fall alike and move as far at every size of the pic
         const auto small = moved(1U);
         const auto large = moved(2U);
         CHECK(std::ranges::adjacent_find(small, std::ranges::not_equal_to{}) != small.end());
-        std::ranges::for_each(std::views::indices(side * side), [&](std::uint32_t at) {
+        std::ranges::for_each(std::views::indices(small.size()), [&](std::size_t at) {
             const auto x = at % side;
             const auto y = at / side;
             CAPTURE(x, y);

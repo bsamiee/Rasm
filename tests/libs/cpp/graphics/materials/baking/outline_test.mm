@@ -49,8 +49,9 @@ struct Brick {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("bricks drawn as paths bake into units with exact distances, lots and sides of their own, over the border of a tile too", "[native][gpu][materials]") {
+    constexpr float pitch = 0x1p-8F;
     static constexpr Region tile{
-        .texel = 0x1p-8F,
+        .texel = pitch,
         .width = 64U,
         .height = 32U,
         .tiles = true,
@@ -82,14 +83,16 @@ TEST_CASE("bricks drawn as paths bake into units with exact distances, lots and 
             R"({"stage": "material_adjustment", "property": "moisture", "operation": "over", "value": [1, 0, 0, 0], "share": {"field": {"stage": "material_piece_side", "direction": 1.5707964}, "lane": "y"}})"
     }}));
     const auto baked = checked(test::material::bake(*program, tile, {.passes = {.outline = &outline}}));
+    constexpr double width = double{pitch} * tile.width;
+    constexpr double height = double{pitch} * tile.height;
     std::ranges::for_each(std::views::indices(std::size_t{tile.width} * tile.height), [&](std::size_t pixel) {
         const auto x = pixel % tile.width;
         const auto y = pixel / tile.width;
-        const simd_double2 at{(static_cast<double>(x) + 0.5) * double{tile.texel}, -(static_cast<double>(y) + 0.5) * double{tile.texel}};
+        const simd_double2 at{(static_cast<double>(x) + 0.5) * double{pitch}, -(static_cast<double>(y) + 0.5) * double{pitch}};
         const auto nearest = [&](const Brick& own) {
             return std::ranges::min(std::views::indices(9) | std::views::transform([&](int copy) {
-                const auto row = copy / 3;
-                return own.distance(at + simd_double2{0.25 * (copy % 3 - 1), 0.125 * (row - 1)});
+                const int row = copy / 3;
+                return own.distance(at + simd_double2{width * (copy % 3 - 1), height * (row - 1)});
             }));
         };
         const auto distances = bricks | std::views::transform(nearest) | std::ranges::to<std::vector>();
@@ -101,7 +104,7 @@ TEST_CASE("bricks drawn as paths bake into units with exact distances, lots and 
         CHECK(low == expected);
         std::ranges::for_each(std::views::indices(bricks.size()) | std::views::filter([&](std::size_t index) { return distances[index] <= 0; }), [&](std::size_t index) {
             const auto& [bottom, top] = bricks[index];
-            const auto risen = std::fmod(at.y - bottom.y + 0.125, 0.125) / (top.y - bottom.y);
+            const auto risen = std::fmod(at.y - bottom.y + height, height) / (top.y - bottom.y);
             CHECK(static_cast<std::uint32_t>(baked.at(material_property_lot, x, y)) == units[index].lot);
             CHECK(Tolerance{.absolute = 1e-5}(double{baked.at(material_property_moisture, x, y)}, index % 2U == 0U ? 1.0 - risen : risen));
         });

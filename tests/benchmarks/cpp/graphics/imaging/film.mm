@@ -8,10 +8,8 @@
 #include <span>
 #include <vector>
 
-#include "graphics/imaging/film/burn.h"
+#include "data/parameters/vectors.h"
 #include "graphics/imaging/film/damage.h"
-#include "graphics/imaging/film/frame.h"
-#include "graphics/imaging/film/light_leaks.h"
 #include "graphics/imaging/film/photograph.h"
 #include "graphics/imaging/presets.h"
 #include "metal/runner.hxx"
@@ -32,22 +30,22 @@ auto photographed(const benchmark::State&, float wear, const std::vector<imaging
         std::vector<imaging_film_marks> marks;
         std::array<imaging_film_marks, 2> dirt{imaging_film_marks_gate_hair, imaging_film_marks_gate_dust};
         imaging_film_damage damage{imaging_film_damage_print};
-        imaging_film_gate gate{imaging_film_gate_projector};
-        imaging_light_leak leak{imaging_light_leak_camera_back};
-        imaging_film_photograph photograph{
-            .process = imaging_film_process_daylight, .gauge = imaging_film_gauge_super35, .camera = {.grain = {.x = 1.0F, .y = 1.0F, .z = 1.0F}}, .print = {.grain = {.x = 1.0F, .y = 1.0F, .z = 1.0F}}
-        };
+        imaging_film_photograph photograph;
     };
 
     const auto shot = std::make_shared<Shot>(Shot{.marks = marks});
     const bool old = wear > 0.0F;
-    auto& photograph = shot->photograph;
+    constexpr packed_float3 grain{.x = 1.0F, .y = 1.0F, .z = 1.0F};
     shot->damage.marking.amount = wear;
-    photograph.print.damage = old ? &shot->damage : nullptr;
-    photograph.print.wear = {.marks = shot->marks.data(), .mark_count = shot->marks.size()};
-    photograph.showing = old ? imaging_film_passage{.gate = &shot->gate, .wear = {.marks = shot->dirt.data(), .mark_count = shot->dirt.size()}} : imaging_film_passage{};
-    photograph.leaks = &shot->leak;
-    photograph.leak_count = old ? 1U : 0U;
+    shot->photograph = {
+        .process = imaging_film_process_daylight,
+        .gauge = imaging_film_gauge_super35,
+        .camera = {.grain = grain},
+        .print = {.grain = grain, .damage = old ? &shot->damage : nullptr, .wear = {.marks = shot->marks.data(), .mark_count = shot->marks.size()}},
+        .showing = old ? imaging_film_passage{.gate = &imaging_film_gate_projector, .wear = {.marks = shot->dirt.data(), .mark_count = shot->dirt.size()}} : imaging_film_passage{},
+        .leaks = &imaging_light_leak_camera_back,
+        .leak_count = old ? 1U : 0U
+    };
     return {
         .plan = {imaging_film_plan, std::shared_ptr<const imaging_film_photograph>{shot, &shot->photograph}},
         .given = {{.role = imaging_film_role_scene, .content = evenly(Texel::of(0.18F, 0.18F, 0.18F))}},

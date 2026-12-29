@@ -43,21 +43,25 @@ constexpr effect_drops_scene crowded_pane{
 auto drops_after(std::size_t steps) -> std::vector<double> {
     test::metal::Operation_stage stage{side, side};
     stage.stream.reset(graphics_stream_create());
+    const auto* const stream = stage.stream.get();
+    REQUIRE(stream != nullptr);
     const auto picture = stage.plane(stage.size);
     std::ranges::for_each(std::views::indices(steps), [&](std::size_t step) {
         auto scene = crowded_pane;
         scene.time += static_cast<double>(step) * double{scene.elapsed};
         stage.run(effect_drops_plan, scene, {.role = effect_drops_role_picture, .object = picture});
     });
-    const id<MTLBuffer> held = (__bridge id<MTLBuffer>)graphics_stream_resource_read(stage.stream.get(), effect_drops_role_drops);
+    const auto held = (__bridge id<MTLBuffer>)graphics_stream_resource_read(stream, effect_drops_role_drops);
     REQUIRE(held != nil);
     NS_VALID_UNTIL_END_OF_SCOPE const id<MTLBuffer> read = [stage.device newBufferWithLength:held.length options:MTLResourceStorageModeShared];
+    REQUIRE(read != nil);
     const id<MTLCommandBuffer> commands = [[stage.device newCommandQueue] commandBuffer];
     const id<MTLBlitCommandEncoder> copy = [commands blitCommandEncoder];
     [copy copyFromBuffer:held sourceOffset:0U toBuffer:read destinationOffset:0U size:held.length];
     [copy endEncoding];
     [commands commit];
     [commands waitUntilCompleted];
+    REQUIRE(commands.status == MTLCommandBufferStatusCompleted);
     return test::metal::buffer_span<const effect_drop>(read) | std::views::transform([](const effect_drop& drop) static { return double{drop.volume}; }) | std::views::filter([](double volume) static {
         return volume > 0;
     }) | std::ranges::to<std::vector>();

@@ -73,23 +73,19 @@ internal static class Fills {
         bool clipped = fill is Paint.Hatch or Paint.NinePatch;
         using CanvasScope restore = new(canvas, save: clipped);
         if (clipped)
-            shape.Clip(canvas, SKClipOperation.Intersect);
+            canvas.ClipPath(shape.Path, antialias: true);
 
         _ = fill switch {
             Paint.NinePatch patch => fun(() => patch.Draw(canvas, frame, paint))(),
             Paint.Hatch hatch => hatch.Draw(canvas, frame, paint),
-            Paint.Solid or Paint.Gradient or Paint.Effect or Paint.Noise or Paint.Image or Paint.Art => fun(() => shape.Draw(canvas, paint))(),
+            Paint.Solid or Paint.Gradient or Paint.Effect or Paint.Noise or Paint.Image or Paint.Art => fun(() => canvas.DrawPath(shape.Path, paint))(),
         };
     }
 
     internal static Unit Stroke(SKCanvas canvas, FillContext held, Stroke stroke, Outline shape, float width, uint ordinal = 0u, float alpha = 1f) {
         StrokeLine line = stroke.Line(width, ordinal, held.Clock);
-        return Painted(held, stroke.Paint, line, alpha).Iter(paint => {
-            if (line.Fits)
-                canvas.DrawPath(held.Pass.Cache.Dashes.GetOrAdd(held.Pass.Resources, (shape, line), () => line.Fitted(shape.Path)), paint);
-            else
-                shape.Draw(canvas, paint);
-        });
+        return Painted(held, stroke.Paint, line, alpha).Iter(paint => canvas.DrawPath(
+            line.Fits ? held.Pass.Cache.Dashes.GetOrAdd(held.Pass.Resources, (shape, line), () => line.Fitted(shape.Path)) : shape.Path, paint));
     }
 }
 
@@ -101,7 +97,7 @@ internal static class Icons {
             Icon.Outlined { Shape: var shape } => (from ink in color()
                                                    from traced in Outline.Keyed(pass.Cache, pass.Resources, outline(shape))
                                                    select (traced, ink))
-                .Iter(held => held.traced.Draw(canvas, pass.Cache.Solid(pass.Resources, held.ink))),
+                .Iter(held => canvas.DrawPath(held.traced.Path, pass.Cache.Solid(pass.Resources, held.ink))),
         };
 
     private static void DrawArtwork(SKCanvas canvas, SKPicture picture, SKRect box, Func<SKPoint, SKPoint>? snap, Option<SKColorF> tint) {

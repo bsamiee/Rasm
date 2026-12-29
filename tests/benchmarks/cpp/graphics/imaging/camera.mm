@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "data/parameters/vectors.h"
+#include "graphics/imaging/camera/aperture.h"
 #include "graphics/imaging/camera/defocus.h"
 #include "graphics/imaging/camera/diffraction.h"
 #include "graphics/imaging/camera/flares.h"
@@ -33,7 +34,7 @@ namespace {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::array star{Extent{.width = 513U, .height = 513U}};
-constexpr std::array<std::int64_t, 3> highlight_details{0, 32, 64};
+constexpr std::array<std::int64_t, 3> highlight_details{0, 32, imaging_defocus_detail_limit};
 constexpr std::array<std::int64_t, 2> exposure_taps{16, 64};
 constexpr std::array<std::int64_t, 2> glare_reaches{5, 100};
 constexpr std::array<std::int64_t, 2> blur_limits{2, 8};
@@ -63,17 +64,13 @@ auto watchmaker(const benchmark::State& state, float sharp) -> Work {
         const bool dial = std::hypot(across, down) < sharp;
         return Texel::of(tweezers ? -40.0F : dial ? 0.0F : 0.08F * static_cast<float>(height), 0.0F, 0.0F);
     };
-    const imaging_defocus defocus{
-        .lens =
-            {.pupil = {.iris = {.blades = 9, .roundness = 0.3F, .squeeze = 1.0F, .circumradius = imaging_iris_circumradius(9, 0.3F)}, .barrel = 0.2F},
-                .glass = {.rings = 9.0F, .ring_depth = 0.2F, .dust = 0.04F, .speck = 0.03F, .seed = specks}},
-        .strength = {1.0F, 1.0F},
-        .channel_scale = {1.0F, 1.0F, 1.0F, 1.0F},
-        .limit = 0.1F,
-        .detail = 6.0F,
-        .highlight_detail = static_cast<float>(state.range(2)),
-        .border = shading_texture_wrap_clamp
-    };
+    auto defocus = imaging_defocus_macro;
+    defocus.lens = {.pupil = imaging_defocus_macro.lens.pupil, .glass = imaging_defocus_macro.lens.glass};
+    auto& iris = defocus.lens.pupil.iris;
+    iris.circumradius = imaging_iris_circumradius(iris.blades, iris.roundness);
+    defocus.lens.glass.seed = specks;
+    defocus.detail = 6.0F;
+    defocus.highlight_detail = static_cast<float>(state.range(2));
     return {
         .plan = {imaging_defocus_plan, imaging_defocus_shot{.fields = nullptr, .defocus = defocus}},
         .given = {{.role = imaging_defocus_role_scene, .content = lit}, {.role = imaging_defocus_role_radius, .content = radius}},
@@ -93,22 +90,16 @@ auto hand_over_ground(const benchmark::State& state) -> Work {
         const bool hand = std::hypot(across, down - 0.5F) < 0.25F;
         return Texel::of(hand ? 0.5F : down > 0.01F ? 1.5F / down : 60000.0F, 0.0F, 0.0F);
     };
+    auto defocus = imaging_defocus_portrait;
+    defocus.lens = {
+        .projection = {.kind = shading_camera_projection_rectilinear, .width = extent.width, .height = extent.height, .size = {2.0F, 2.0F}},
+        .focus = imaging_defocus_portrait.lens.focus,
+        .pupil = {.iris = {.blades = 9, .roundness = 0.5F, .squeeze = 1.0F, .circumradius = 1.0F}, .barrel = 0.5F}
+    };
+    defocus.limit = 0.01F * static_cast<float>(state.range(2));
+    defocus.highlight_detail = 0.0F;
     return {
-        .plan =
-            {imaging_defocus_plan,
-                imaging_defocus_shot{
-                    .fields = nullptr,
-                    .defocus =
-                        {.lens =
-                                {.projection = {.kind = shading_camera_projection_rectilinear, .width = extent.width, .height = extent.height, .size = {2.0F, 2.0F}},
-                                    .focus = {.focal_length = 0.085F, .f_number = 1.4F, .sensor_height = 0.024F, .distance = 2.0F},
-                                    .pupil = {.iris = {.blades = 9, .roundness = 0.5F, .squeeze = 1.0F, .circumradius = 1.0F}, .barrel = 0.5F}},
-                            .strength = {1.0F, 1.0F},
-                            .channel_scale = {1.0F, 1.0F, 1.0F, 1.0F},
-                            .limit = 0.01F * static_cast<float>(state.range(2)),
-                            .detail = 8.0F,
-                            .border = shading_texture_wrap_clamp}
-                }},
+        .plan = {imaging_defocus_plan, imaging_defocus_shot{.fields = nullptr, .defocus = defocus}},
         .given = {{.role = imaging_defocus_role_scene, .content = evenly(ground)}, {.role = imaging_defocus_role_depth, .content = meters}},
         .wanted = imaging_defocus_role_picture,
         .expected = unchanged(ground)

@@ -24,9 +24,7 @@ using scheduling::within_limits;
 
 auto planned(const effect_background_points_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& [background, points, layout] = scene;
-    const Canvas canvas{
-        .canvas = layout, .request = request, .picture = effect_background_points_role_picture, .scene = effect_background_points_role_scene, .followed = effect_background_points_role_followed
-    };
+    const Canvas<effect_background_points_role_picture, effect_background_points_role_scene, effect_background_points_role_followed> canvas{.canvas = layout, .request = request};
     return every(canvas.fits(background.points),
         within_limits(background, background.falloff, background.points),
         within("points", background.points, 0.0, points == nullptr ? 0.0 : double{effect_background_most_points}))

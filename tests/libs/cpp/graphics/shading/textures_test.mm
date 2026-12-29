@@ -16,18 +16,13 @@
 
 #include "dispatch.hxx"
 #include "graphics/shading/textures.h"
+#include "probes.h"
 #include "testing/tolerance.hxx"
 
 namespace {
 
 using Catch::Matchers::RangeEquals;
 using test::Tolerance;
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr float nan = std::numeric_limits<float>::quiet_NaN();
-constexpr float inf = std::numeric_limits<float>::infinity();
-constexpr auto borders = magic_enum::enum_values<shading_texture_wrap>();
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -36,9 +31,15 @@ struct Filter {
     int reach;
 };
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+constexpr float inf = std::numeric_limits<float>::infinity();
+constexpr auto borders = magic_enum::enum_values<shading_texture_wrap>();
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto weight(const Filter& filter, double apart) -> double {
+auto weight(const shading_sample_input& filter, double apart) -> double {
     const double far = std::abs(apart);
     const double turn = std::numbers::pi * far;
     switch (filter.sampling) {
@@ -71,7 +72,7 @@ auto filtered(std::span<const float> row, float place, const shading_sample_inpu
     const double middle = double(place) - 0.5;
     const auto nearest = static_cast<int>(std::floor(middle));
     const auto summed = [&](auto value) {
-        const auto tapped = [&](int tap) { return weight({.sampling = item.sampling, .reach = item.reach}, middle - tap) * value(tap); };
+        const auto tapped = [&](int tap) { return weight(item, middle - tap) * value(tap); };
         return std::ranges::fold_left(std::views::iota(nearest + 1 - item.reach, nearest + 1 + item.reach) | std::views::transform(tapped), 0.0, std::plus{});
     };
     const auto held = [&](int tap) {

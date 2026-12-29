@@ -119,7 +119,7 @@ public sealed class MetalImagesTests {
         using IMTLCommandQueue queue = Assert.IsType<IMTLCommandQueue>(device.CreateCommandQueue(), exactMatch: false);
         using IMTLCommandBuffer commands = Assert.IsType<IMTLCommandBuffer>(queue.CommandBuffer(), exactMatch: false);
         using IMTLBlitCommandEncoder blit = Assert.IsType<IMTLBlitCommandEncoder>(commands.BlitCommandEncoder, exactMatch: false);
-        blit.CopyFromBuffer(upload, 0, (nuint)(s_size.Width * texel), 0, new MTLSize(s_size.Width, s_size.Height, 1), texture, 0, 0, default);
+        blit.CopyFromBuffer(upload, 0, descriptor.Width * (nuint)texel, 0, new MTLSize(s_size.Width, s_size.Height, 1), texture, 0, 0, default);
         blit.EndEncoding();
         commands.Commit();
         commands.WaitUntilCompleted();

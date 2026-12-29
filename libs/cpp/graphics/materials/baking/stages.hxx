@@ -12,7 +12,6 @@
 #include <span>
 #include <string>
 #include <unordered_map>
-#include <utility>
 #include <vector>
 
 #include "domain.hxx"
@@ -34,11 +33,6 @@ struct Kept_tile {
     std::array<id<MTLBuffer> _Nullable, 3U> history{};
 };
 
-struct Pending_tile {
-    std::size_t begun{};
-    std::array<std::uint32_t, 6U> key{};
-};
-
 struct Surface_cut {
     std::vector<Forming_step> begun{};
     std::map<std::array<std::uint32_t, 6U>, Kept_tile> tiles{};
@@ -53,6 +47,11 @@ struct Cut_place {
 };
 
 struct Stages {
+    struct Pending_tile {
+        std::size_t steps;
+        decltype(Surface_cut::tiles)::key_type key;
+    };
+
     Stages(Recorder& into, const Domain& over, const Environment& around, const Surveys& measured)
         : recorder{into}, domain{over}, environment{around}, surveys{measured} {}
 

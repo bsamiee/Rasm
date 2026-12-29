@@ -30,12 +30,10 @@ internal sealed class Outline(SKPath path) : IDisposable {
         (new(0f, 0.86840689f), new(0f, 1.08849323f), new(0f, Reach)),
     ];
 
-    private readonly Lazy<SKPath> _inverted = new(() => Built(builder => {
-        builder.FillType = path.FillType ^ SKPathFillType.InverseWinding;
-        builder.AddPath(path);
-    }));
+    private readonly Lazy<SKPath> _inverted = new(() => new SKPath(path) { FillType = path.FillType ^ SKPathFillType.InverseWinding });
 
     internal SKPath Path => path;
+    internal SKPath Inverted => _inverted.Value;
 
     // --- [CONSTRUCTION]
 
@@ -52,14 +50,6 @@ internal sealed class Outline(SKPath path) : IDisposable {
         => Lowered(key).Map(path => new Outline(key is { Turn: 0f, Mirrored: false } ? path : path.Using(owned => Built(builder =>
             builder.AddPath(owned, SKMatrix.CreateRotationDegrees(key.Turn, key.Frame.MidX, key.Frame.MidY)
                 .PostConcat(SKMatrix.CreateScale(key.Mirrored ? -1f : 1f, 1f, key.Frame.MidX, key.Frame.MidY)))))));
-
-    // --- [DRAWING]
-
-    internal void Draw(SKCanvas canvas, SKPaint paint) => canvas.DrawPath(Path, paint);
-
-    internal void Inset(SKCanvas canvas, SKPaint paint) => canvas.DrawPath(_inverted.Value, paint);
-
-    internal void Clip(SKCanvas canvas, SKClipOperation operation) => canvas.ClipPath(Path, operation, antialias: true);
 
     // --- [LOWERING]
 
@@ -166,5 +156,5 @@ internal sealed class Outline(SKPath path) : IDisposable {
 
     // --- [CLEANUP]
 
-    public void Dispose() => Disposables.DisposeAll(_inverted.IsValueCreated ? Seq(_inverted.Value.Dispose, Path.Dispose) : Seq(Path.Dispose));
+    public void Dispose() => Disposables.DisposeAll(_inverted.IsValueCreated ? Seq(Inverted.Dispose, Path.Dispose) : Seq(Path.Dispose));
 }

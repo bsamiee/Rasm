@@ -14,7 +14,10 @@
 #include <ranges>
 #include <vector>
 
+#include "data/parameters/vectors.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/dispatch.hxx"
+#include "graphics/shading/probes.h"
 #include "testing/tolerance.hxx"
 
 namespace {

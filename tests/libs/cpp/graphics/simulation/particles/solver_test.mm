@@ -4,11 +4,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <ranges>
 #include <vector>
 
+#include "graphics/scheduling/ordering.hxx"
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/simulation/particles/forces.h"
 #include "graphics/simulation/particles/solver.h"
@@ -116,7 +118,8 @@ TEST_CASE("a store with room left ends nothing, however many were born since", "
             .overflow = simulation_particle_overflow_oldest
         };
         const auto living = trial.flown(1.0, 60U);
-        REQUIRE(living.size() < 100U);
+        REQUIRE_FALSE(living.empty());
+        REQUIRE(living.size() < trial.capacity);
         REQUIRE(trial.store().number > 500U);
         CHECK(living.front().source == 0U);
     }
@@ -129,7 +132,9 @@ TEST_CASE("sand falls at the speed its drag balances", "[native][gpu][particles]
         const auto air = simulation_medium_air;
         const auto grain = source_of({.burst = 1U, .length = endless}, {.life = endless, .radius = static_cast<float>(radius), .density = static_cast<float>(density)});
         Trial trial{.sources = {entry(simulation_particle_origin_shape, grain)}, .forces = {fallen, entry(simulation_particle_force_air, simulation_particle_air_still), moved}, .capacity = 4U};
-        const auto speed = -double{trial.flown(2.0, 100U).front().velocity.y};
+        const auto living = trial.flown(2.0, 100U);
+        REQUIRE(living.size() == 1U);
+        const auto speed = -double{living.front().velocity.y};
         const auto reynolds = 2.0 * double{air.density} * speed * radius / double{air.viscosity};
         CHECK_THAT(speed * (1.0 + 0.15 * std::pow(reynolds, 0.687)), WithinRel(2.0 * density * radius * radius * fall / (9.0 * double{air.viscosity}), 0.015));
     }

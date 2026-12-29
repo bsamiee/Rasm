@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Linq.Expressions;
+using System.Runtime.CompilerServices;
 using ClickHouse.Driver;
 using ClickHouse.Driver.ADO.Parameters;
 using ClickHouse.Driver.Copy;
@@ -33,16 +34,16 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
     private Execution<TResult> Run<TResult>(Type subject, Func<DataConnection, IO<TResult>> body)
         => batch.Match(
             Some: held => Execution.Deferred(IO.pure(body(held.Rows).MapFail(error => Faulted(subject, error)))),
-            None: () => Run(subject, database.Rows.Using(body)));
+            None: () => Run(subject, database.Rows().Using(body)));
 
     private Execution<long> RunMutation(Type subject, Func<DataConnection, IO<long>> body)
-        => Run(subject, database.RowsWith(mutationsSync: Some(2)).Using(body), count => (subject, count));
+        => Run(subject, database.Rows(mode: Some(ClickHouseMutationMode.WaitReplicas)).Using(body), count => (subject, count));
 
     // --- [SCOPES]
 
     protected override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<Execution<TResult>>> plan)
         => scope switch {
-            Scope.Batch => database.Rows.Using(connection => {
+            Scope.Batch => database.Rows().Using(connection => {
                 ClickHouseBatch pending = new(connection);
                 return from prepared in IO.lift(() => plan(new ClickHouseInterpreter(Now, database, pending)))
                        from read in prepared.Submit()
@@ -133,10 +134,10 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
         => SelectMode(ClickHouseReadMode.Physical, query);
 
     protected override Fin<Execution<long>> CountRows<TRow>(Option<Filter<TRow>> where, Option<Scope> scope)
-        => SqlTables.Count(database.Mapping, where).Map(body => Run(typeof(TRow), body));
+        => CountMode(ClickHouseReadMode.Physical, where);
 
     protected override Fin<Execution<bool>> ExistsRows<TRow>(Option<Filter<TRow>> where, Option<Scope> scope)
-        => SqlTables.Exists(database.Mapping, where).Map(body => Run(typeof(TRow), body));
+        => ExistsMode(ClickHouseReadMode.Physical, where);
 
     protected override Fin<Execution<Seq<TResult>>> QueryRows<TResult>(Func<IDataContext, IQueryable<TResult>> build, Option<Scope> scope)
         => Run(typeof(TResult), SqlTables.Query(build));
@@ -153,26 +154,21 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
     // --- [QUERIES]
 
     private Fin<Execution<TResult>> Read<TRow, TResult>(ClickHouseReadMode mode,
-        Func<Func<DataConnection, IQueryable<TRow>>?, Fin<Func<DataConnection, IO<TResult>>>> plan) where TRow : class
+        Func<Func<DataConnection, IQueryable<TRow>>?, Seq<ColumnDescriptor>, Fin<Func<DataConnection, IO<TResult>>>> plan) where TRow : class
         => (mode switch {
-            ClickHouseReadMode.Physical => plan(null),
-            ClickHouseReadMode.Logical => ReplacingLayout<TRow>(mode).Bind(_ => plan(static db => db.GetTable<TRow>().AsClickHouse().FinalHint())),
+            ClickHouseReadMode.Physical => plan(null, []),
+            ClickHouseReadMode.Logical => ReplacingLayout<TRow>(mode).Bind(layout => plan(static db => db.GetTable<TRow>().AsClickHouse().FinalHint(), layout.SortKey)),
         }).Map(body => Run(typeof(TRow), body));
 
     internal Fin<Execution<Seq<TRow>>> SelectMode<TRow>(ClickHouseReadMode mode, RowQuery<TRow> query, Func<EntityDescriptor, Seq<ColumnDescriptor>>? uniqueKey = null)
         where TRow : class
-        => Read<TRow, Seq<TRow>>(mode, source => SqlTables.Select(database.Mapping, query, source, uniqueKey ?? (mode switch {
-            ClickHouseReadMode.Logical => entity => database.Layouts.Find(entity.ObjectType).Bind(static layout => layout.Replacement)
-                .Map(replacement => toSeq(entity.Columns).Filter(column => replacement.SortKey.Exists(name => string.Equals(name, column.ColumnName, StringComparison.Ordinal))).Strict())
-                .IfNone([]),
-            ClickHouseReadMode.Physical => static _ => [],
-        })));
+        => Read<TRow, Seq<TRow>>(mode, (source, key) => SqlTables.Select(database.Mapping, query, source, uniqueKey ?? (_ => key)));
 
     internal Fin<Execution<long>> CountMode<TRow>(ClickHouseReadMode mode, Option<Filter<TRow>> where) where TRow : class
-        => Read<TRow, long>(mode, source => SqlTables.Count(database.Mapping, where, source));
+        => Read<TRow, long>(mode, (source, _) => SqlTables.Count(database.Mapping, where, source));
 
     internal Fin<Execution<bool>> ExistsMode<TRow>(ClickHouseReadMode mode, Option<Filter<TRow>> where) where TRow : class
-        => Read<TRow, bool>(mode, source => SqlTables.Exists(database.Mapping, where, source));
+        => Read<TRow, bool>(mode, (source, _) => SqlTables.Exists(database.Mapping, where, source));
 
     internal Fin<Execution<Seq<TResult>>> QueryWithTables<TResult>(Func<IDataContext, ClickHouseTables, IQueryable<TResult>> build)
         => Run(typeof(TResult), SqlTables.Query(db => build(db, new ClickHouseTables(db, database.Layouts))));
@@ -199,7 +195,7 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
                                 from plan in rows.IsEmpty
                                     ? Execution.Direct(IO.pure(0L))
                                     : database.CopyRows<TRow>().Map(copy => Run(typeof(TRow),
-                                        database.Rows.Using(db => UpdateKeyed(db, keys, rows, copy)), count => (Row: typeof(TRow), Count: count)))
+                                        database.Rows().Using(db => UpdateKeyed(db, keys, rows, copy)), count => (Row: typeof(TRow), Count: count)))
                                 select plan,
             WriteMode.Delete => from allowed in Unbatched<TRow>(mode, scope)
                                 from keys in Keys<TRow>(mode)
@@ -208,44 +204,37 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
                                     : RunMutation(typeof(TRow), db => DeleteKeyed(db, keys, rows)),
         });
 
-    internal Fin<Execution<long>> AppendUpsert<TRow>(Seq<TRow> rows, Option<Scope> scope) where TRow : class
+    internal Fin<Execution<long>> AppendVersioned<TRow>(Seq<TRow> rows, Option<Scope> scope, bool tombstones, [CallerMemberName] string operation = "") where TRow : class
         => from allowed in Fault.Unless(scope.ForAll(static held => held is Scope.Batch), StorageReason.Unsupported, (Engine: typeof(ClickHouseInterpreter), Row: typeof(TRow), Scope: scope))
-           from writable in Writable<TRow>(nameof(AppendUpsert))
-           from layout in ReplacingLayout<TRow>(nameof(AppendUpsert))
-           from versioned in Fault.Unless(layout.Version.IsSome, StorageReason.Unsupported, (Engine: typeof(ClickHouseInterpreter), Row: typeof(TRow), Operation: nameof(AppendUpsert)))
-           from keys in ValidReplacementKeys<TRow>(nameof(AppendUpsert), layout)
-           from insert in Inserted(rows)
-           select insert;
-
-    internal Fin<Execution<long>> AppendTombstones<TRow>(Seq<TRow> rows, Option<Scope> scope) where TRow : class
-        => from allowed in Fault.Unless(scope.ForAll(static held => held is Scope.Batch), StorageReason.Unsupported, (Engine: typeof(ClickHouseInterpreter), Row: typeof(TRow), Scope: scope))
-           from writable in Writable<TRow>(nameof(AppendTombstones))
-           from layout in ReplacingLayout<TRow>(nameof(AppendTombstones))
-           from deleted in layout.Deleted.ToFin(Fault.Of(StorageReason.Unsupported, (Engine: typeof(ClickHouseInterpreter), Row: typeof(TRow), Operation: nameof(AppendTombstones))))
-           from versioned in Fault.Unless(layout.Version.IsSome, StorageReason.Unsupported, (Engine: typeof(ClickHouseInterpreter), Row: typeof(TRow), Operation: nameof(AppendTombstones)))
-           from keys in ValidReplacementKeys<TRow>(nameof(AppendTombstones), layout)
-           from marked in Fault.Unless(
+           from writable in Writable<TRow>(operation)
+           from layout in ReplacingLayout<TRow>(operation)
+           from versioned in Fault.Unless(layout.Version.IsSome && (!tombstones || layout.Deleted.IsSome),
+               StorageReason.Unsupported, (Engine: typeof(ClickHouseInterpreter), Row: typeof(TRow), Operation: operation))
+           from keys in ValidReplacementKeys<TRow>(operation, layout)
+           from marked in layout.Deleted.Filter(_ => tombstones).Traverse(deleted => Fault.Unless(
                rows.ForAll(row => deleted.MemberAccessor.GetValue(row) is true or (byte)1),
                StorageReason.Invalid,
-               (Row: typeof(TRow), DeletedColumn: deleted.ColumnName))
+               (Row: typeof(TRow), DeletedColumn: deleted.ColumnName))).As()
            from insert in Inserted(rows)
            select insert;
 
     private Fin<Seq<ColumnDescriptor>> ValidReplacementKeys<TRow>(object mode, ReplacementLayout layout) where TRow : class {
         Seq<ColumnDescriptor> keys = database.Mapping.GetEntityDescriptor(typeof(TRow)).PrimaryKey;
         Seq<string> names = keys.Map(static key => key.ColumnName);
-        return Fault.Unless(!keys.IsEmpty && toHashSet(layout.SortKey) == toHashSet(names),
+        Seq<string> order = layout.SortKey.Map(static key => key.ColumnName);
+        return Fault.Unless(!keys.IsEmpty && toHashSet(order) == toHashSet(names),
                 StorageReason.Invalid,
-                (Row: typeof(TRow), Mode: mode, Keys: names, Order: layout.SortKey))
+                (Row: typeof(TRow), Mode: mode, Keys: names, Order: order))
             .Map(_ => keys);
     }
 
-    private Fin<Seq<ColumnDescriptor>> Keys<TRow>(WriteMode mode) where TRow : class {
-        Seq<ColumnDescriptor> keys = database.Mapping.GetEntityDescriptor(typeof(TRow)).PrimaryKey;
-        return mode is WriteMode.Delete
-            ? Fault.Unless(!keys.IsEmpty, StorageReason.Invalid, (Row: typeof(TRow), Mode: mode)).Map(_ => keys)
+    private Fin<Seq<ColumnDescriptor>> Keys<TRow>(WriteMode mode) where TRow : class
+        => mode is WriteMode.Delete
+            ? database.Mapping.GetEntityDescriptor(typeof(TRow)).PrimaryKey switch {
+                [] => Fault.Of(StorageReason.Invalid, (Row: typeof(TRow), Mode: mode)),
+                var keys => keys,
+            }
             : ReplacingLayout<TRow>(mode).Bind(layout => ValidReplacementKeys<TRow>(mode, layout));
-    }
 
     private Fin<Execution<long>> Inserted<TRow>(Seq<TRow> rows) where TRow : class
         => rows.IsEmpty
@@ -324,17 +313,11 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
             .As();
 
     private Execution<ClickHouseMutationOutcome> RunMutation<TRow>(ClickHouseMutationMode mode, Option<string> queryId, Func<DataConnection, IO<long>> body)
-        where TRow : class {
-        int sync = mode switch {
-            ClickHouseMutationMode.SubmitAsync => 0,
-            ClickHouseMutationMode.WaitLocal => 1,
-            ClickHouseMutationMode.WaitReplicas => 2,
-        };
-        return ExecuteMutation<TRow>(queryId, id => database.RowsWith(Some(id), Some(sync)).Using(body)
+        where TRow : class
+        => ExecuteMutation<TRow>(queryId, id => database.Rows(Some(id), Some(mode)).Using(body)
             .Map<ClickHouseMutationOutcome>(_ => mode is ClickHouseMutationMode.SubmitAsync
                 ? new ClickHouseMutationOutcome.Submitted(id)
                 : new ClickHouseMutationOutcome.Completed(id, mode)));
-    }
 
     private static Execution<ClickHouseMutationOutcome> ExecuteMutation<TRow>(Option<string> queryId, Func<string, IO<ClickHouseMutationOutcome>> execute)
         => Execution.Direct(queryId.Match(Some: IO.pure, None: static () => IO.lift(static () => Guid.CreateVersion7().ToString("N")))

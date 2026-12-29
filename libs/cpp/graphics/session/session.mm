@@ -2,13 +2,14 @@
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#include <mach-o/getsect.h>
+#include <mach-o/ldsyms.h>
+#include <mach-o/loader.h>
 
 #include <algorithm>
 #include <concepts>
 #include <expected>
 #include <functional>
-#include <initializer_list>
-#include <iterator>
 #include <memory>
 #include <ranges>
 #include <span>
@@ -31,7 +32,6 @@ using graphics::scheduling::Operation;
 using graphics::scheduling::Queue;
 using graphics::scheduling::reported;
 using graphics::scheduling::Stream;
-using graphics::scheduling::texture_of;
 using graphics::scheduling::valid;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -43,16 +43,6 @@ struct graphics_shaders {
 struct graphics_stream {
     Stream frames{};
 };
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-namespace {
-
-constexpr std::initializer_list<unsigned char> embedded{
-#embed "rasm-graphics.metallib"
-};
-
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -89,27 +79,6 @@ auto performed(std::span<const graphics_operation> stated, Work work) {
     });
 }
 
-auto pair_of(const graphics_kept& kept) -> Stream::Pair {
-    const auto picture = texture_of(kept.object);
-    const auto kind = picture == nil                                 ? scheduling_resource_kind_buffer
-                      : picture.textureType == MTLTextureType3D      ? scheduling_resource_kind_volume
-                      : picture.textureType == MTLTextureType2DArray ? scheduling_resource_kind_planes
-                                                                     : scheduling_resource_kind_plane;
-    return {
-        .content =
-            {.kind = kind,
-                .source = scheduling_source_next,
-                .format = static_cast<scheduling_format>(picture.pixelFormat),
-                .role = kept.role,
-                .extent = {static_cast<std::uint32_t>(picture.width), static_cast<std::uint32_t>(picture.height), static_cast<std::uint32_t>(std::max(picture.depth, picture.arrayLength))},
-                .levels = static_cast<std::uint32_t>(picture.mipmapLevelCount),
-                .bytes = kept.bytes,
-                .identity = kept.identity,
-                .pair = kept.pair},
-        .held = kept.object
-    };
-}
-
 }
 
 auto graphics_interface_verify(uint64_t digest) noexcept -> scheduling_status { return digest == graphics_interface_digest ? scheduling_status_done : scheduling_status_unsupported; }
@@ -133,7 +102,9 @@ auto graphics_error_read(const void* error) noexcept -> graphics_fault {
 auto graphics_session_open(METAL_OBJECT(MTL4CommandQueue) queue, const scheduling_opening* _Nullable opening, graphics_session* _Nullable* _Nonnull session, void* _Nullable* _Nullable error) noexcept
     -> scheduling_status {
     return reported(error, [&] {
-        const scheduling_shaders shaders{.path = nullptr, .bytes = std::data(embedded), .size = std::size(embedded)};
+        unsigned long size = 0U;
+        const auto* const embedded = getsectiondata(&_mh_dylib_header, SEG_TEXT, "__metallib", &size);
+        const scheduling_shaders shaders{.path = nullptr, .bytes = embedded, .size = size};
         return valid({{.holds = queue != nil, .reason = "a session needs a command queue"}})
             .and_then([&] { return Queue::open(queue, Opening::of(borrowed(opening), std::span{&shaders, 1UZ})); })
             .transform([&](std::shared_ptr<Queue> opened) { *session = std::make_unique<graphics_session>(std::move(opened)).release(); });
@@ -203,12 +174,13 @@ auto graphics_stream_kept_read(const graphics_stream* stream, graphics_kept* _Nu
     const auto pairs = stream->frames.pairs();
     std::ranges::for_each(std::views::zip(borrowed(kept, capacity), pairs), [](auto&& row) static {
         auto& [into, pair] = row;
-        into = {.object = pair.held, .bytes = pair.content.bytes, .identity = pair.content.identity, .pair = pair.content.pair, .role = pair.content.role};
+        into = {.object = pair.held, .bytes = pair.bytes, .identity = pair.identity, .pair = pair.number, .role = pair.role};
     });
     return pairs.size();
 }
 
 auto graphics_stream_kept_write(graphics_stream* stream, const graphics_kept* kept, size_t count) noexcept -> void {
+    constexpr auto pair_of = [](const graphics_kept& row) static { return Stream::Pair{.held = row.object, .bytes = row.bytes, .identity = row.identity, .number = row.pair, .role = row.role}; };
     stream->frames.resume(borrowed(kept, count) | std::views::transform(pair_of) | std::ranges::to<std::vector>());
 }
 
