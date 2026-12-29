@@ -1,5 +1,6 @@
 """Scene-linear lighting reference image synthesis, seeded distributions, photographs, saved rigs and the pictures of the rig catalog."""
 
+from copy import replace
 import math
 from pathlib import Path
 from typing import Final
@@ -111,9 +112,10 @@ def test_gradient_ramps_positively_and_clamps_negative_values_at_zero() -> None:
     horizontal = settled(ReferenceLighting(tint=WHITE, gradient=(1.0, 0.0)).plane(8))
     vertical = settled(ReferenceLighting(tint=WHITE, gradient=(0.0, 1.0)).plane(8))
     negative = settled(ReferenceLighting(tint=WHITE, level=0.2, gradient=(-1.0, -1.0)).plane(8))
-    assert numpy.all(numpy.diff(horizontal[0, :, 0]) > 0.0)
-    assert numpy.all(numpy.diff(vertical[:, 0, 0]) < 0.0)
-    assert numpy.allclose(negative, 0.2, atol=1e-6)
+    centers = (numpy.arange(8) + 0.5) / 8
+    numpy.testing.assert_array_equal(horizontal, numpy.broadcast_to(centers[None, :, None], (8, 8, 3)))
+    numpy.testing.assert_array_equal(vertical, numpy.broadcast_to(centers[::-1, None, None], (8, 8, 3)))
+    numpy.testing.assert_allclose(negative, 0.2, atol=1e-6)
 
 
 def test_dapple_is_identity_at_zero_count_and_deterministic_by_seed() -> None:
@@ -124,8 +126,8 @@ def test_dapple_is_identity_at_zero_count_and_deterministic_by_seed() -> None:
         return settled(ReferenceLighting(tint=WHITE, level=0.1, dapples=dapples).plane(12))
 
     base, first = settled(ReferenceLighting(tint=WHITE, level=0.1).plane(12)), lit(count=8, seed=5)
-    assert numpy.array_equal(lit(count=0, seed=5), base)
-    assert numpy.array_equal(first, lit(count=8, seed=5))
+    numpy.testing.assert_array_equal(lit(count=0, seed=5), base)
+    numpy.testing.assert_array_equal(first, lit(count=8, seed=5))
     assert not numpy.array_equal(first, lit(count=8, seed=6))
     assert numpy.all(first >= base)
     assert float(first.max()) > float(base.max())
@@ -133,26 +135,25 @@ def test_dapple_is_identity_at_zero_count_and_deterministic_by_seed() -> None:
 
 def test_blinds_modulate_rows_between_shade_and_unity() -> None:
     """Blinds with shade=1 are identity, while shade=0.25 scales shaded rows to exactly 0.25 of unshaded rows."""
-    base = settled(ReferenceLighting(tint=WHITE, level=0.8).plane(16))
-    transparent = settled(ReferenceLighting(tint=WHITE, level=0.8, blinds=Blinds(slats=4.0, shade=1.0)).plane(16))
-    shaded = settled(ReferenceLighting(tint=WHITE, level=0.8, blinds=Blinds(slats=4.0, shade=0.25)).plane(16))
-    assert numpy.allclose(transparent, base, atol=1e-6)
-    unique_rows = {round(float(value), 4) for value in shaded[:, 0, 0]}
-    assert unique_rows == {0.2, 0.8}
+    source = ReferenceLighting(tint=WHITE, level=0.8)
+    transparent = settled(replace(source, blinds=Blinds(slats=4.0, shade=1.0)).plane(16))
+    shaded = settled(replace(source, blinds=Blinds(slats=4.0, shade=0.25)).plane(16))
+    numpy.testing.assert_array_equal(transparent, settled(source.plane(16)))
+    rows = numpy.tile((0.2, 0.2, 0.8, 0.8), 4)
+    numpy.testing.assert_allclose(shaded, numpy.broadcast_to(rows[:, None, None], (16, 16, 3)), atol=1e-6)
 
 
 def test_rim_and_vignette_follow_radial_reach_boundaries() -> None:
     """Rim adds zero inside radius and rises toward corners; vignette=1 darkens outer corners while leaving center near 1."""
     rim_only = settled(ReferenceLighting(tint=WHITE, rim=Rim(amount=1.0, radius=0.5, falloff=2.0, gel=Gel(color=(1.0, 0.5, 0.0)))).plane(9))
-    assert float(rim_only[4, 4, 0]) == 0.0
+    numpy.testing.assert_array_equal(rim_only[4, 4], (0.0, 0.0, 0.0))
     corner_reach = math.hypot(8.0 / 9.0, 8.0 / 9.0)
     expected_corner = (corner_reach - 0.5) ** 2
-    assert float(rim_only[0, 0, 0]) == pytest.approx(expected_corner, rel=1e-5)
-    assert float(rim_only[0, 0, 1]) == pytest.approx(0.5 * expected_corner, rel=1e-5)
+    numpy.testing.assert_allclose(rim_only[0, 0], (expected_corner, 0.5 * expected_corner, 0.0), rtol=1e-5)
 
     vignetted = settled(ReferenceLighting(tint=WHITE, level=1.0, vignette=1.0).plane(9))
-    assert float(vignetted[4, 4, 0]) == pytest.approx(1.0, abs=1e-6)
-    assert float(vignetted[0, 0, 0]) == pytest.approx(0.0, abs=1e-6)
+    numpy.testing.assert_allclose(vignetted[4, 4], 1.0, atol=1e-6)
+    numpy.testing.assert_allclose(vignetted[0, 0], 0.0, atol=1e-6)
 
 
 @pytest.mark.parametrize(

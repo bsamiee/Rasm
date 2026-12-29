@@ -111,6 +111,7 @@ def shots(medium: Medium, /, *, thickness: PositiveFloat | None = None) -> tuple
     return tuple(format_shot(frame) for frame in standard_frames(Side.CANDIDATE, medium.views, thickness=thickness) if frame.index == 0)
 
 
+@cache
 def parse_specifiers(text: str, /) -> Outcome[Capture]:
     """Parses comma-separated `#` specifiers (width, DPI, pixel ruler, solar angles, sky, or keywords)."""
     pixel, size = r"(\d*\.?\d+)", r"((?=[\d.]*[1-9])\d*\.?\d+)"
@@ -134,14 +135,8 @@ def parse_specifiers(text: str, /) -> Outcome[Capture]:
             case str() if SKY_PATTERN.fullmatch(part.strip()) and not get_close_matches(word, _SPECIFIER_WORDS, cutoff=0.8):
                 return Ok(Capture(light=part.strip()))
             case _:
-                return Error(
-                    Fault.of(
-                        Reason.OUTSIDE,
-                        f"#{text}",
-                        part.strip(),
-                        member=f"80cm across, 600dpi of a scan, 812,1040,3120,1052=30cm between two pixels, sun:35:60, a photographed sky, or {', '.join(_SPECIFIER_WORDS)}",
-                    )
-                )
+                choices = f"80cm across, 600dpi of a scan, 812,1040,3120,1052=30cm between two pixels, sun:35:60, a photographed sky, or {', '.join(_SPECIFIER_WORDS)}"
+                return Error(Fault.of(Reason.OUTSIDE, f"#{text}", part.strip(), member=choices))
 
     parts = filter(str.strip, re.findall(r"(?:[\d.\s]+,){3}[\d.\s]+=[^,]*|[^,]+", text))
     return completed(map(parse_token, parts)).map(lambda held: layered(Capture(), *reversed(held)))
@@ -209,10 +204,6 @@ def _expand_capture(lookup: Lookup, folder: Path, row: Capture, explicit: frozen
 
 
 def _load_capture(capture: Capture, folder: Path, cache_dir: Path, /) -> Outcome[tuple[Capture, tuple[Frame, ...], object]]:
-    def inspect(file: Path, /) -> Outcome[tuple[Capture, tuple[Frame, ...], object]]:
-        header: Outcome[Photograph | Clip] = read_clip(file) if Clip.plays(file) else Photograph.read(file)
-        return header.bind(partial(frames_from, file))
-
     def frames_from(file: Path, header: Photograph | Clip, /) -> Outcome[tuple[Capture, tuple[Frame, ...], object]]:
         known = _merge_header(copy.replace(capture, file=str(file)), header)
 
@@ -248,7 +239,7 @@ def _load_capture(capture: Capture, folder: Path, cache_dir: Path, /) -> Outcome
         seen = read_crops(parts, lambda _, codes: Ok(codes.reshape(-1, 3)), clip=read_clip).map(lambda codes: gray_tint(numpy.concatenate(codes)))
         return seen.map(lambda gray: tuple(copy.replace(frame, gray=gray) for frame in frames))
 
-    return cached_photo(Path(capture.file), cache_dir / "photos").bind(inspect)
+    return cached_photo(Path(capture.file), cache_dir / "photos").bind(lambda file: (read_clip(file) if Clip.plays(file) else Photograph.read(file)).bind(partial(frames_from, file)))
 
 
 def _merge_header(held: Capture, file: Photograph | Clip, /) -> Capture:

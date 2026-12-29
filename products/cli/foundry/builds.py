@@ -221,14 +221,14 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
                         .bind(lambda findings: record.write(_Verdict(identity=identity, findings=findings)).map(lambda _: findings))
                     )
 
-        def met(findings: tuple[Finding, ...], /) -> Outcome[Built]:
-            match tuple(Fault(reason=Reason.UNMET, subject=done.face.postscript, member=str(finding)) for finding in findings):
-                case (first, *rest):
-                    return Error((first, *rest))
-                case _:
-                    return Ok(done)
-
-        return self._approval(done.face).found().bind(lambda found: judged(found.to_optional())).bind(met)
+        return (
+            self
+            ._approval(done.face)
+            .found()
+            .bind(lambda found: judged(found.to_optional()))
+            .bind(lambda findings: accumulated(Error(Fault.of(Reason.UNMET, done.face.postscript, member=str(finding))) for finding in findings))
+            .map(lambda _: done)
+        )
 
     # --- [RELEASING]
 

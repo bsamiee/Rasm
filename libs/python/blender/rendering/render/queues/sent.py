@@ -49,45 +49,20 @@ class RunCommand(StrEnum):
     RENDER = auto()
 
 
-class PlanFolder(msgspec.Struct, frozen=True):
-    """Folder beside the file a plan was sent from. It holds the plan, the file of each job, and where the queue went or why it was refused, and its name is that of the queue."""
+class PlanFolder:
+    """A plan and its records beside a saved queue. Its folder name is the key used by every command."""
 
-    path: Path
-
-    @property
-    def key(self) -> str:
-        """Name its commands take."""
-        return self.path.name
-
-    @property
-    def plan(self) -> RecordFile[Plan]:
-        """What the queue renders."""
-        return RecordFile(path=self.path / "plan.json", decoder=msgspec.json.Decoder(Plan))
-
-    @property
-    def refused(self) -> RecordFile[tuple[str, ...]]:
-        """Why the files of its jobs could not be saved or sent."""
-        return RecordFile(path=self.path / "refused.json", decoder=msgspec.json.Decoder(tuple[str, ...]))
-
-    @property
-    def sent(self) -> RecordFile[Submission]:
-        """Where the queue went, named from this folder where it is saved beside it."""
-        return RecordFile(path=self.path / "sent.json", decoder=msgspec.json.Decoder(Submission))
-
-    @property
-    def capture(self) -> Path:
-        """Folder of the open file as it was when the plan was sent, until its jobs are saved."""
-        return self.path / ".capture"
-
-    @property
-    def queues(self) -> QueueFiles:
-        """Queues saved beside this folder, this one among them under its name."""
-        return QueueFiles(folder=self.path.parent)
-
-    @property
-    def lease(self) -> Path:
-        """Lock held while the files of its jobs are saved, on whatever machine."""
-        return self.queues.queue(self.path.name).lease(RunCommand.PREPARE)
+    def __init__(self, path: Path, /) -> None:
+        """Bind the files to one folder, including the capture kept until preparation finishes."""
+        self.path = path
+        self.key = path.name
+        self.queues = QueueFiles(folder=path.parent)
+        self.queue = self.queues.queue(self.key)
+        self.lease = self.queue.lease(RunCommand.PREPARE)
+        self.capture = path / ".capture"
+        self.plan = RecordFile(path=path / "plan.json", decoder=msgspec.json.Decoder(Plan))
+        self.refused = RecordFile(path=path / "refused.json", decoder=msgspec.json.Decoder(tuple[str, ...]))
+        self.sent = RecordFile(path=path / "sent.json", decoder=msgspec.json.Decoder(Submission))
 
 
 class PrepareArguments(msgspec.Struct, frozen=True, kw_only=True):
@@ -195,7 +170,6 @@ class SentQueues:
         self.queues: Mapping[str, SentQueue] = MappingProxyType({})
         self.timeout = RunSettings().machine_timeout
         self.preparing: dict[str, tuple[PlanFolder, subprocess.Popen[bytes]]] = {}
-        self._plans: dict[PlanFolder, Plan | None] = {}
         self._reading: SimpleQueue[Outcome[Mapping[str, SentQueue]]] | None = None
 
     # --- [PREPARATION]
@@ -225,7 +199,7 @@ class SentQueues:
             Status 0, or the faults of a plan that was refused, which keeps them in place of its jobs.
         """
         folder, log = PlanFolder(Path(arguments.folder)), self.addon.log
-        file = folder.queues.queue(folder.key)
+        file = folder.queue
 
         def submitted(queue: RenderQueue) -> Outcome[Path]:
             sent = arguments.target.submit(queue, msgspec.structs.replace(self.host, files=folder.queues), key=file.key)
@@ -273,27 +247,28 @@ class SentQueues:
         Returns:
             Each queue by its key, the last sent first, none for a file that was never saved. One that has ended stays as it was read, as does one whose drive is away, and one whose records nobody can read is refused for that.
         """
+        previous = self.queues
 
-        def planned(folder: PlanFolder) -> Plan | None:
-            if folder not in self._plans:
-                self._plans[folder] = self.addon.log.to_option(folder.plan.read()).to_optional()
-            return self._plans[folder]
+        def known(path: Path) -> SentQueue | None:
+            earlier = previous.get(path.name)
+            if earlier is not None and earlier.folder.path == path:
+                return self.read(earlier).default_value(earlier) if earlier.pending(self.timeout) else earlier
+            folder = PlanFolder(path)
+            plan = self.addon.log.to_option(folder.plan.read()).to_optional()
+            if plan is None:
+                return None
+            queue = SentQueue(folder=folder, plan=plan)
+            return self.read(queue).default_with(lambda faults: msgspec.structs.replace(queue, refused=tuple(fault.message for fault in faults)))
 
-        def known(queue: SentQueue) -> SentQueue:
-            earlier = self.queues.get(queue.folder.key)
-            if earlier is not None and not earlier.pending(self.timeout):
-                return earlier
-            return self.read(earlier or queue).default_with(lambda faults: earlier or msgspec.structs.replace(queue, refused=tuple(fault.message for fault in faults)))
-
-        folders = (PlanFolder(path.parent) for path in Path(filepath).absolute().parent.glob(f"{SNAPSHOTS}/*/plan.json")) if filepath else ()
-        found = (SentQueue(folder=folder, plan=plan) for folder in folders if (plan := planned(folder)) is not None)
-        return {queue.folder.key: known(queue) for queue in sorted(found, key=lambda queue: queue.plan.moment, reverse=True)}
+        paths = Path(filepath).absolute().parent.glob(f"{SNAPSHOTS}/*/plan.json") if filepath else ()
+        found = (held for path in paths if (held := known(path.parent)) is not None)
+        return {queue.folder.key: queue for queue in sorted(found, key=lambda queue: queue.plan.moment, reverse=True)}
 
     def read(self, queue: SentQueue, /) -> Outcome[SentQueue]:
         """Reads again where a queue went and how it runs."""
         folder = queue.folder
         locked = Ok(None) if queue.sent is not None else with_lock(folder.lease, lambda: Ok(None), timeout=datetime.timedelta())
-        prepares = queue.folder.key in self.preparing or any(fault.reason is Reason.LOCKED for fault in locked.swap().default_value(()))
+        prepares = folder.key in self.preparing or any(fault.reason is Reason.LOCKED for fault in locked.swap().default_value(()))
 
         def watched(sent: Option[Submission], refused: Option[tuple[str, ...]]) -> SentQueue:
             stopped = () if sent.is_some() or prepares else ("Preparation stopped",)

@@ -3,7 +3,7 @@
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Final, TYPE_CHECKING
+from typing import Final
 
 import bpy
 from expression import NOTHING, Ok, Option
@@ -17,9 +17,6 @@ from rasm.blender_host.windows import Window
 from rasm.datablocks.operators import call_operator
 from rasm.records.faults import Outcome
 from rasm.testing.outcomes import settled
-
-if TYPE_CHECKING:
-    from bpy.stub_internal import rna_enums
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -44,12 +41,9 @@ class _Tracking:
     def target(self) -> bpy.types.Object:
         return bpy.data.objects[self.name]
 
-    def send(self, kind: "rna_enums.EventTypeItems", dx: int = 0, dy: int = 0) -> None:
-        self.window.send(kind, "NOTHING" if kind == "MOUSEMOVE" else "PRESS", dx=dx, dy=dy)
-
     def drag(self, dy: int = 0) -> None:
         """Moves the pointer past the drag threshold and waits for the preview."""
-        self.send("MOUSEMOVE", self.travel, dy)
+        self.window.send("MOUSEMOVE", dx=self.travel, dy=dy)
         self.window.until(lambda: (self.travel, dy) in self.previewed, describe=lambda: self.previewed)
         assert self.target.location.z == START + self.travel
 
@@ -101,7 +95,7 @@ def _tracking(extension: Extension, window: Window, scene: bpy.types.Scene, /, *
     with Registration(extension.package, (raise_object,), log=Telemetry).opened() as enabled:
         idname = raise_object.idname(settled(enabled))
         assert bpy.ops.ed.undo_push(message="Before the gesture") == {"FINISHED"}
-        held.send("MOUSEMOVE")
+        window.send("MOUSEMOVE")
         override = bpy.context.temp_override(window=window.native, area=area, region=region if native_region else None)
         assert settled(call_operator(idname, {}, context="INVOKE_DEFAULT", override=override)) == {"RUNNING_MODAL"}
         yield held
@@ -116,7 +110,7 @@ def test_modal_track_cancel_restores_and_releases(extension: Extension, window: 
         window.until(lambda: bool(held.displayed))
         assert held.displayed[-1] == START
         held.drag(11)
-        held.send("ESC", held.travel, 11)
+        window.send("ESC", "PRESS", dx=held.travel, dy=11)
         held.wait_for_end()
         assert (held.target.location.z, held.applied, held.released) == (START, [], [START])
 
@@ -126,7 +120,7 @@ def test_modal_track_commit_undo_and_redo(extension: Extension, window: Window, 
     with _tracking(extension, window, scene) as held:
         held.drag(7)
         end = held.travel + 11
-        held.send("LEFTMOUSE", end, 9)
+        window.send("LEFTMOUSE", "PRESS", dx=end, dy=9)
         held.wait_for_end()
         assert held.previewed[-1] == (end, 9)
         assert (held.target.location.z, held.applied, held.released) == (START + end, [START + end], [START])
@@ -143,7 +137,7 @@ def test_undo_ends_a_gesture_without_restoring_into_the_data_it_brings_back(exte
         held.step_history(bpy.ops.ed.undo)
         assert held.released == [START]
 
-        held.send("MOUSEMOVE", held.travel + 9)
+        window.send("MOUSEMOVE", dx=held.travel + 9)
         held.wait_for_end()
         assert held.name not in bpy.data.objects
         assert not held.applied

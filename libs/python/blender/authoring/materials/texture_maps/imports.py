@@ -14,6 +14,7 @@ from rasm.addons.addon import Addon
 from rasm.addons.operators.files import OpenFiles
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
+from rasm.addons.settings.definitions import property_definitions
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -89,18 +90,12 @@ def import_texture_set(call: Call[TextureImport]) -> Outcome[OperatorResult]:
 
         def shaded(rollback: ExitStack, item: bpy.types.Object, /) -> Outcome[None]:
             chart = form.uv_map if form.projection == "BOX" else unfold(rollback, call.context, item, item, form.uv_map, repeats=True)
+            shared = (property_definitions(TextureImport).keys() & found.__struct_fields__) - {"uv_map", "repeat", "displacement_scale"}
+            uv_map = form.uv_map if isinstance(item.data, bpy.types.Mesh) and chart in item.data.uv_layers else chart
             laid = msgspec.structs.replace(
-                found,
-                openpbr=form.openpbr,
-                projection=form.projection,
-                projection_blend=form.projection_blend,
-                opacity_channel=form.opacity_channel,
-                uv_map=form.uv_map if isinstance(item.data, bpy.types.Mesh) and chart in item.data.uv_layers else chart,
-                repeat=tuple(form.repeat),
-                midlevel=form.midlevel,
-                displacement_scale=form.displacement_scale if form.deform else None,
+                found, uv_map=uv_map, repeat=tuple(form.repeat), displacement_scale=form.displacement_scale if form.deform else None, **{key: getattr(form, key) for key in shared}
             )
-            made = laid.ownership.acquire(call.addon.manifest.id, lambda: bpy_call(name, bpy.data.materials.new, name).bind(emptied), scope=rollback)
+            made = laid.ownership.acquire(call.addon.manifest.id, lambda: bpy_call(name, bpy.data.materials.new, name), fill=emptied, scope=rollback)
             surfaced = made.bind(lambda material: install_surface(material, laid.outputs(), call.addon.manifest.id, method="BOTH" if form.deform else None, scope=rollback))
             return surfaced.bind(partial(assign_material, rollback, item))
 

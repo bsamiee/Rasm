@@ -3,7 +3,6 @@
 from collections.abc import Callable, Generator, Hashable, Mapping
 from contextlib import contextmanager
 from functools import cached_property, partial
-from itertools import chain
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Final, Self
@@ -100,16 +99,14 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def sized(self, size: tuple[int, int], /) -> Outcome[Self]:
         """Returns the picture at a width and height, resampled in linear light and without the codes of its file."""
 
-        def plane(held: NDArray[numpy.float32] | None) -> Outcome[NDArray[numpy.float32] | None]:
-            return Ok(None) if held is None else fitted(held, size, exact=True)
-
-        def joined(linear: NDArray[numpy.float32], before: NDArray[numpy.float32] | None, colors: NDArray[numpy.float32] | None) -> Self:
-            finished = None if self.finished is None or colors is None else msgspec.structs.replace(self.finished, pixels=colors)
+        def joined(linear: NDArray[numpy.float32], before: NDArray[numpy.float32] | None, finished: ImageFile | None) -> Self:
             return msgspec.structs.replace(self, linear=linear, before=before, finished=finished, codes=None)
 
         if size == self.size:
             return Ok(self)
-        return combined(fitted(self.linear, size, exact=True), plane(self.before), plane(None if self.finished is None else self.finished.pixels)).map(joined)
+        before = Ok(None) if self.before is None else fitted(self.before, size, exact=True)
+        finished = Ok(None) if self.finished is None else self.finished.fitted(size, exact=True)
+        return combined(fitted(self.linear, size, exact=True), before, finished).map(joined)
 
     def file(self, *, effects: bool = True) -> ImageFile:
         """Returns the picture in the working space, or ahead of its effects."""
@@ -203,7 +200,7 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def pictures(self) -> PictureFeed[Place, FrameSource, Frame]:
         """Frames by the picture on screen."""
         return PictureFeed(
-            wanted=lambda addon, context: _in_editors(context, partial(self.source, addon)),
+            wanted=lambda addon, context: _in_editors(context, lambda editor: self.source(addon, editor).map(lambda found: dict(found.to_list()))),
             make=lambda addon, _place, source: self.decoded(addon, source),
             limit=self.limit,
             size=lambda frame: frame.memory,
@@ -211,7 +208,7 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def feed[R: Hashable, V](
         self,
-        asked: Callable[[Addon, bpy.types.Context, FrameSource, Frame], Outcome[R | None]],
+        asked: Callable[[Addon, bpy.types.Context, Place, FrameSource, Frame], Outcome[Mapping[Place, R]]],
         make: Callable[[Addon, R], Outcome[V]],
         /,
         *,
@@ -219,17 +216,10 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         size: Callable[[V], int] = lambda _result: 1,
         follows: tuple[Callable[[Addon], RedrawSignal], ...] = (),
     ) -> PictureFeed[Place, R, V]:
-        """Returns a feed made of the pictures on screen, `asked` once one is read, in the context of its editor, for the request it needs or nothing."""
+        """Asks each editor once for all the pictures it needs from its decoded frame, including any to keep through the next render."""
 
         def wanted(addon: Addon, context: bpy.types.Context) -> Outcome[Mapping[Place, R]]:
-            def answered(editor: bpy.types.Context) -> Outcome[Option[tuple[Place, R]]]:
-                match self.shown(addon, editor):
-                    case Some((place, source, frame)):
-                        return asked(addon, editor, source, frame).map(lambda request: NOTHING if request is None else Some((place, request)))
-                    case _:
-                        return Ok(NOTHING)
-
-            return _in_editors(context, answered)
+            return _in_editors(context, lambda editor: self.shown(self.pictures, addon, editor).starmap(partial(asked, addon, editor)).default_value(Ok({})))
 
         return PictureFeed(wanted=wanted, make=lambda addon, _place, request: make(addon, request), limit=limit, size=size, follows=(self.pictures.changed, *follows))
 
@@ -238,8 +228,8 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     ) -> PictureFeed[Place, tuple[FrameSource, R], V]:
         """Forms each active editor's frame with the settings requested for it."""
 
-        def asked(addon: Addon, editor: bpy.types.Context, source: FrameSource, _frame: Frame) -> Outcome[tuple[FrameSource, R] | None]:
-            return ask(addon, editor).map(lambda held: None if held is None else (source, held))
+        def asked(addon: Addon, editor: bpy.types.Context, place: Place, source: FrameSource, _frame: Frame) -> Outcome[Mapping[Place, tuple[FrameSource, R]]]:
+            return ask(addon, editor).map(lambda held: {} if held is None else {place: (source, held)})
 
         def made(addon: Addon, request: tuple[FrameSource, R]) -> Outcome[V]:
             return self.read(addon, request[0]).bind(lambda frame: make(frame, request[1]))
@@ -272,17 +262,17 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         image = present(context.space_data, "image", shown_image(context.space_data))
         return image.bind(lambda held: image_editor_view(context, held, PyOpenColorIO.GetCurrentConfig()))
 
-    def shown(self, addon: Addon, context: bpy.types.Context, /) -> Option[tuple[Place, FrameSource, Frame]]:
-        """Returns the picture the context's editor shows, with its place and source, once it is read."""
+    def shown[R: Hashable, V](self, feed: PictureFeed[Place, R, V], addon: Addon, context: bpy.types.Context, /) -> Option[tuple[Place, R, V]]:
+        """Returns the place, request and result together when the editor's picture is ready."""
 
-        def held(place: Place) -> Option[tuple[Place, FrameSource, Frame]]:
-            return self.pictures.asked(addon, place).bind(lambda source: self.pictures.result(addon, source).bind(lambda made: made.to_option()).map(lambda frame: (place, source, frame)))
+        def held(place: Place) -> Option[tuple[Place, R, V]]:
+            return feed.asked(addon, place).bind(lambda request: feed.result(addon, request).bind(lambda made: made.to_option()).map(lambda value: (place, request, value)))
 
         return self.place(addon, context).bind(held)
 
     def made[R: Hashable, V](self, feed: PictureFeed[Place, R, V], addon: Addon, context: bpy.types.Context, /) -> Option[V]:
         """Returns what a feed made of the picture the context's editor shows, Nothing until it is ready or where it failed."""
-        return self.place(addon, context).bind(partial(feed.shown, addon)).bind(lambda made: made.to_option())
+        return self.shown(feed, addon, context).map(lambda held: held[2])
 
     def read(self, addon: Addon, source: FrameSource, /, *, codes: bool = True) -> Outcome[Frame]:
         """Returns a frame an editor shows, or reads it again, without the integer codes of its file when told so."""
@@ -385,15 +375,15 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _in_editors[R](context: bpy.types.Context, ask: Callable[[bpy.types.Context], Outcome[Option[tuple[Place, R]]]], /) -> Outcome[Mapping[Place, R]]:
+def _in_editors[R](context: bpy.types.Context, ask: Callable[[bpy.types.Context], Outcome[Mapping[Place, R]]], /) -> Outcome[Mapping[Place, R]]:
     """Asks for the picture of every open Image Editor in the editor's own context."""
 
-    def answered(at: EditorArea) -> Outcome[Option[tuple[Place, R]]]:
+    def answered(at: EditorArea) -> Outcome[Mapping[Place, R]]:
         with at.override:
             return ask(bpy.context)
 
     editors = () if context.window_manager is None else IMAGE_AREA.areas(context.window_manager.windows)
-    return accumulated(map(answered, editors)).map(lambda rows: dict(chain.from_iterable(row.to_list() for row in rows)))
+    return accumulated(map(answered, editors)).map(lambda rows: {place: request for row in rows for place, request in row.items()})
 
 
 def _source(picture: Picture | None, /, view: int = 0) -> Outcome[Option[FrameSource]]:
@@ -431,4 +421,4 @@ WRITTEN_CODES: Final = Resource[Path](made=_codes_folder)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["PICTURE", "Frame", "FrameSource", "Frames", "PackedPicture", "PictureFile"]
+__all__ = ["PICTURE", "Frame", "FrameSource", "Frames", "PackedPicture", "Picture", "PictureFile", "Place"]

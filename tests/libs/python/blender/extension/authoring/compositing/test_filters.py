@@ -6,18 +6,15 @@ from math import pi
 from typing import override
 
 import bpy
-from expression import Ok, Some
+from expression import Ok
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import pytest
 
 from rasm.addons.addon import Addon
-from rasm.addons.lifecycle.telemetry import Telemetry
-from rasm.addons.registration.declarations import Registration
 from rasm.blender_host.compositing import EffectPreview
-from rasm.blender_host.pixels import assert_pixels_close
-from rasm.blender_host.plugin import Extension
+from rasm.blender_host.pixels import assert_pixels_close, solid_frame
 from rasm.compositing.effects.catalog import EffectCatalog, Phase, SceneEffects
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, Mix
 from rasm.compositing.effects.graphs import GraphInputs
@@ -28,35 +25,24 @@ from rasm.nodes.geometry.evaluation import evaluate_fields
 from rasm.nodes.geometry.fields import named_attribute
 from rasm.rasters.frames import Homography, Quad
 from rasm.records.faults import Outcome
-from rasm.render.previews.scene import PreviewScene
 from rasm.testing.outcomes import settled
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type EvaluateGraph = Callable[[Callable[[GraphInputs], Expr], NDArray[numpy.float32]], NDArray[numpy.float32]]
-
-# --- [FIXTURES] -------------------------------------------------------------------------
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@pytest.fixture
-def eval_graph(extension: Extension, scene: bpy.types.Scene) -> EvaluateGraph:
+def _sample(shown: EffectPreview, graph: Callable[[GraphInputs], Expr], plane: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
     """Evaluate a graph as an effect without controls that replaces the picture."""
 
-    def evaluate(graph: Callable[[GraphInputs], Expr], plane: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
-        class GraphSample(CompositorRecord, frozen=True, kw_only=True):
-            @override
-            def graph(self, inputs: GraphInputs) -> Outcome[Expr]:
-                return Ok(graph(inputs))
+    class GraphSample(CompositorRecord, frozen=True, kw_only=True):
+        @override
+        def graph(self, inputs: GraphInputs) -> Outcome[Expr]:
+            return Ok(graph(inputs))
 
-        preview = PreviewScene()
-        effect: CompositorEffect = CompositorEffect(GraphSample, mix=Mix.REPLACE)
-        with Registration(extension.package, (preview, effect.ownership), log=Telemetry).opened() as opened, ExitStack() as scope:
-            addon = settled(opened)
-            catalog = EffectCatalog(phases=(Phase(key="sample", members=(effect,)),))
-            settled(SceneEffects(scene, catalog, addon.manifest.id).place(Entry(GraphSample()), scope=scope))
-            return EffectPreview(addon, scene, preview).sample(tuple(scene.compositor_effects), plane)
-
-    return evaluate
+    effect: CompositorEffect = CompositorEffect(GraphSample, mix=Mix.REPLACE)
+    catalog = EffectCatalog(phases=(Phase(key="sample", members=(effect,)),))
+    with ExitStack() as scope:
+        settled(SceneEffects(shown.scene, catalog, shown.addon.manifest.id).place(Entry(GraphSample()), scope=scope))
+        return shown.sample(tuple(shown.scene.compositor_effects), plane)
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -83,7 +69,7 @@ def test_shapes_and_gradients_measure_the_distances_geometry_gives(addon: Addon)
         "heart": (shapes.heart(point, 1.0).distance, {middle: -0.3535534, low: 0.0, lobe: 0.0}),
     }
     measures: dict[str, tuple[Expr, dict[int, float]]] = {
-        "coverage": (shapes.coverage(box.distance, Some(box.width), 0.0, 0.02), {middle: 1.0, far: 0.0, off: 0.5}),
+        "coverage": (shapes.coverage(box.distance, box.width, 0.0, 0.02), {middle: 1.0, far: 0.0, off: 0.5}),
         "grid": (shapes.grid(point, 0.5, 0.5, 0.1, 0.5).distance, joints),
         "bricks": (mortar, joints),
         "union": (box.joined(circle, 0.1, shapes.Join.UNION).distance, {off: radial - seam, far: 1.0}),
@@ -103,28 +89,32 @@ def test_shapes_and_gradients_measure_the_distances_geometry_gives(addon: Addon)
     numpy.testing.assert_array_equal(cells[list(joints)], [[0, 0, 0], [1, 0, 0], [-1, 1, 0], [0, 0, 0], [3, 0, 0], [0, 0, 0], [0, 1, 0]])
 
 
-def test_borders_repeat_a_picture_as_openimageio_wraps_it(addon: Addon, eval_graph: EvaluateGraph) -> None:
-    """Coordinates past an edge fold back, and a row read half a frame further on continues by nothing, its last pixel, itself or its mirror."""
-    borders = {
-        Border.BLACK: ((0.0, 0.3, 1.0, 1.0), (0.0, 1.0, 0.0, 0.0), (0.6, 0.8, 0.0, 0.0), (1.0, 1.0, 0.0, 0.0)),
-        Border.CLAMP: ((0.0, 0.3, 1.0, 1.0), (1.0,) * 4, (0.6, 0.8, 0.8, 0.8), (1.0,) * 4),
-        Border.PERIODIC: ((0.75, 0.3, 0.25, 0.75), (1.0,) * 4, (0.6, 0.8, 0.2, 0.4), (1.0,) * 4),
-        Border.MIRROR: ((0.25, 0.3, 0.75, 0.75), (1.0,) * 4, (0.6, 0.8, 0.8, 0.6), (1.0,) * 4),
-    }
-    place = named_attribute("place")
-    terms = tuple(combine_xyz(*wrapped(border, place)) for border in borders)
-    found = settled(evaluate_fields(addon.manifest.id, {"place": numpy.array([-0.25, 0.3, 1.25, 2.75])}, *terms))
-    row = numpy.tile(numpy.asarray([(red, 0.0, 0.0, 1.0) for red in (0.2, 0.4, 0.6, 0.8)], dtype=numpy.float32), (4, 1, 1))
+@pytest.mark.parametrize(
+    "border, coordinates, coverage, reds, alphas",
+    [
+        (Border.BLACK, (0.0, 0.3, 1.0, 1.0), (0.0, 1.0, 0.0, 0.0), (0.6, 0.8, 0.0, 0.0), (1.0, 1.0, 0.0, 0.0)),
+        (Border.CLAMP, (0.0, 0.3, 1.0, 1.0), (1.0,) * 4, (0.6, 0.8, 0.8, 0.8), (1.0,) * 4),
+        (Border.PERIODIC, (0.75, 0.3, 0.25, 0.75), (1.0,) * 4, (0.6, 0.8, 0.2, 0.4), (1.0,) * 4),
+        (Border.MIRROR, (0.25, 0.3, 0.75, 0.75), (1.0,) * 4, (0.6, 0.8, 0.8, 0.6), (1.0,) * 4),
+    ],
+)
+def test_borders_repeat_a_picture_as_openimageio_wraps_it(
+    shown: EffectPreview, border: Border, coordinates: tuple[float, ...], coverage: tuple[float, ...], reds: tuple[float, ...], alphas: tuple[float, ...]
+) -> None:
+    """Coordinates fold back at each edge. A row shifted half a frame continues with transparency, its last pixel, itself or its mirror."""
+    term = combine_xyz(*wrapped(border, named_attribute("place")))
+    (field,) = settled(evaluate_fields(shown.addon.manifest.id, {"place": numpy.array([-0.25, 0.3, 1.25, 2.75])}, term))
+    numpy.testing.assert_allclose(field[:, :2], numpy.column_stack((coordinates, coverage)), atol=1e-5)
 
-    def shifted(border: Border, inputs: GraphInputs) -> Expr:
+    def shifted(inputs: GraphInputs) -> Expr:
         space = inputs.space
         return extended(inputs.color, space.sampled(vector_math("ADD", space.fraction, (0.5, 0.0, 0.0))), border, clipped=False, interpolation="Nearest")
 
-    for (border, (coordinates, coverage, reds, alphas)), field in zip(borders.items(), found, strict=True):
-        numpy.testing.assert_allclose(field[:, :2], numpy.column_stack((coordinates, coverage)), atol=1e-5, err_msg=border.name)
-        continued = numpy.zeros_like(row)
-        continued[..., 0], continued[..., 3] = reds, alphas
-        assert_pixels_close(eval_graph(lambda inputs, border=border: shifted(border, inputs), row), continued, label=border.name)
+    row = solid_frame(4, 0.0)
+    row[..., 0] = (0.2, 0.4, 0.6, 0.8)
+    continued = numpy.zeros_like(row)
+    continued[..., 0], continued[..., 3] = reds, alphas
+    assert_pixels_close(_sample(shown, shifted, row), continued, label=border.name)
 
 
 def test_corner_pin_projects_both_ways(addon: Addon) -> None:
@@ -145,52 +135,62 @@ def test_corner_pin_projects_both_ways(addon: Addon) -> None:
     numpy.testing.assert_allclose(inverse, flat, atol=1e-5)
 
 
-def test_a_mirrored_or_turned_picture_keeps_its_pixels_and_a_flat_one_is_clear(eval_graph: EvaluateGraph) -> None:
+@pytest.mark.parametrize(
+    "rotation, scale, transform, atol",
+    [
+        pytest.param(0.0, 0.0, numpy.zeros_like, 1e-5, id="flat"),
+        pytest.param(0.0, -1.0, numpy.fliplr, 2e-2, id="mirror"),
+        pytest.param(pi, 1.0, lambda plate: numpy.flip(plate, axis=(0, 1)), 2e-2, id="half-turn"),
+    ],
+)
+def test_a_mirrored_or_turned_picture_keeps_its_pixels_and_a_flat_one_is_clear(
+    shown: EffectPreview, rotation: float, scale: float, transform: Callable[[NDArray[numpy.float32]], NDArray[numpy.float32]], atol: float
+) -> None:
     """A size below zero mirrors, half a turn reverses both sides, and a size of zero leaves nothing."""
     plate = numpy.random.default_rng(23).uniform(size=(4, 4, 4)).astype(numpy.float32)
     plate[..., 3] = 1.0
     plate[1, 2] = (1.7, 0.15, 0.4, 0.25)
-    for rotation, scale, expected, atol in ((0.0, 0.0, numpy.zeros_like(plate), 1e-5), (0.0, -1.0, plate[:, ::-1], 2e-2), (pi, 1.0, plate[::-1, ::-1], 2e-2)):
 
-        def placed(inputs: GraphInputs, rotation: float = rotation, scale: float = scale) -> Expr:
-            return Placement(rotation=rotation, scale=(scale, 1.0)).placed(inputs.color, inputs.space)
+    def placed(inputs: GraphInputs) -> Expr:
+        return Placement(rotation=rotation, scale=(scale, 1.0)).placed(inputs.color, inputs.space)
 
-        assert_pixels_close(eval_graph(placed, plate), expected, atol=atol, label=f"turned {rotation} at {scale}")
+    assert_pixels_close(_sample(shown, placed, plate), transform(plate), atol=atol)
 
 
-def test_ranked_finds_the_order_statistics_of_the_pixels_around(eval_graph: EvaluateGraph) -> None:
+@pytest.mark.parametrize("rank", [1, 3, 5], ids=["largest", "median", "smallest"])
+def test_ranked_finds_the_order_statistics_of_the_pixels_around(shown: EffectPreview, rank: int) -> None:
     """The largest, middle and smallest of five signed neighbors, those outside the picture left out, and how many there were."""
     values = numpy.random.default_rng(19).uniform(-0.9, 0.9, size=(5, 7)).astype(numpy.float32)
     offsets = ((0, 0), (-1, 0), (2, 0), (0, -1), (1, 1))
     padded = numpy.pad(values, 2, constant_values=-numpy.inf)
     around = numpy.sort(numpy.stack([numpy.roll(padded, (dy, -dx), axis=(0, 1))[2:-2, 2:-2] for dx, dy in offsets]), axis=0)[::-1]
     plane = numpy.stack((values, values, values, numpy.ones_like(values)), axis=-1)
-    for rank in (1, 3, 5):
 
-        def graph(inputs: GraphInputs, rank: int = rank) -> Expr:
-            value, count = filters.ranked(inputs.color["Red"], offsets, rank)
-            return combine_color(value, count, 0.0)
+    def graph(inputs: GraphInputs) -> Expr:
+        value, count = filters.ranked(inputs.color["Red"], offsets, rank)
+        return combine_color(value, count, 0.0)
 
-        ranked, count = numpy.moveaxis(eval_graph(graph, plane)[..., :2], -1, 0)
-        numpy.testing.assert_allclose(ranked, numpy.where(numpy.isfinite(around[rank - 1]), around[rank - 1], 0.0), atol=1e-4, err_msg=f"rank {rank}")
-        numpy.testing.assert_array_equal(count, numpy.isfinite(around).sum(axis=0))
+    ranked, count = numpy.moveaxis(_sample(shown, graph, plane)[..., :2], -1, 0)
+    expected = around[rank - 1]
+    numpy.testing.assert_allclose(ranked, numpy.where(numpy.isfinite(expected), expected, 0.0), atol=1e-4)
+    numpy.testing.assert_array_equal(count, numpy.isfinite(around).sum(axis=0))
 
 
-def test_bilateral_smooths_within_an_edge_and_never_across_it(eval_graph: EvaluateGraph) -> None:
+def test_bilateral_smooths_within_an_edge_and_never_across_it(shown: EffectPreview) -> None:
     """Two even areas come back as they were, and a pixel off its area moves toward it."""
 
     def graph(inputs: GraphInputs) -> Expr:
         value = filters.bilateral(inputs.color["Red"], inputs.color["Green"], inputs.color["Alpha"], inputs.space, 0.0, bounds=(0.0, 1.0), pairs=2, radius=0.5)
         return combine_color(value, value, value)
 
-    step = numpy.full((8, 8, 4), (0.2, 0.2, 0.0, 1.0), dtype=numpy.float32)
+    step = solid_frame(8, 0.2, 0.2, 0.0)
     step[:, 4:, :2] = 0.8
-    assert_pixels_close(eval_graph(graph, step)[..., 0], step[..., 0], atol=1e-3)
+    assert_pixels_close(_sample(shown, graph, step)[..., 0], step[..., 0], atol=1e-3)
     step[4, 2, 0] = 0.26
-    assert float(eval_graph(graph, step)[4, 2, 0]) < 0.23
+    assert float(_sample(shown, graph, step)[4, 2, 0]) < 0.23
 
 
-def test_block_mean_averages_the_pixels_whose_centers_lie_in_each_block(eval_graph: EvaluateGraph) -> None:
+def test_block_mean_averages_the_pixels_whose_centers_lie_in_each_block(shown: EffectPreview) -> None:
     """Blocks of a fractional side, started within a cropped frame or at the corner of a whole one, hold the mean of their pixels."""
     generator = numpy.random.default_rng(41)
     for shape, length, scale in (((5, 7, 4), 0.45, 0.8), ((7, 7, 4), 3.0 / 7.0, 1.0)):
@@ -205,4 +205,4 @@ def test_block_mean_averages_the_pixels_whose_centers_lie_in_each_block(eval_gra
         def graph(inputs: GraphInputs, length: float = length, scale: float = scale) -> Expr:
             return filters.block_mean(FrameSpace.of(inputs.color, 1.0, scale), inputs.color, length)
 
-        assert_pixels_close(eval_graph(graph, plane), expected, atol=2e-3, label=f"{shape} at {scale}")
+        assert_pixels_close(_sample(shown, graph, plane), expected, atol=2e-3, label=f"{shape} at {scale}")

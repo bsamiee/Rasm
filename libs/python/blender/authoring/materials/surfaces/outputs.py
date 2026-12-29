@@ -61,8 +61,8 @@ def install_surface(
         The material.
     """
     if isinstance(material, str):
-        made = bpy_call(material, bpy.data.materials.new, material).bind(emptied)
-        return build_id(made, lambda held: install_surface(held, terms, namespace, targets=targets, method=method, aovs=aovs), scope)
+        made = bpy_call(material, bpy.data.materials.new, material)
+        return build_id(made, lambda block: emptied(block).bind(lambda held: install_surface(held, terms, namespace, targets=targets, method=method, aovs=aovs)), scope)
     eevee = {"surface": terms["eevee_surface"]} if "eevee_surface" in terms else {}
     placed = {"ALL": terms} | ({"EEVEE": {**terms, **eevee}} if eevee else {})
     placed |= {target: {**placed.get(target, terms), **own} for target, own in targets.items()}

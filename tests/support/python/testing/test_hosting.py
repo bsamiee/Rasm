@@ -23,7 +23,7 @@ def _sent(url: str, request: bytes, /) -> bytes:
 
 def test_a_request_arrives_whole_and_its_answer_as_stated(hosted: Hosted) -> None:
     """RFC 9112 sends a body of no stated length in chunks, and RFC 9110 joins the lines of one field by commas."""
-    url, received = hosted(lambda request: Answer(status=HTTPStatus.CREATED, headers={"x-echo": request.headers["x-trace"]}, body=request.body.upper()))
+    url, received = hosted(respond=lambda request: Answer(status=HTTPStatus.CREATED, headers={"x-echo": request.headers["x-trace"]}, body=request.body.upper()))
     lines = b"PUT /jobs%2Fsubmit?frame=7&frame=8 HTTP/1.1", b"X-Trace: first", b"x-trace: second", b"Transfer-Encoding: chunked", b"", b"3", b"fra", b"4", b"me-7", b"0", b"", b""
     head, _, body = _sent(url, b"\r\n".join(lines)).partition(b"\r\n\r\n")
     status, *headers = head.split(b"\r\n")
@@ -35,7 +35,7 @@ def test_a_request_arrives_whole_and_its_answer_as_stated(hosted: Hosted) -> Non
 
 def test_a_request_cut_off_in_its_body_is_none(hosted: Hosted) -> None:
     """A client that leaves halfway has sent nothing a case can judge, and the server answers the next."""
-    url, received = hosted(lambda request: Answer(body=request.path.encode()))
+    url, received = hosted(respond=lambda request: Answer(body=request.path.encode()))
     assert _sent(url, b"POST /cut HTTP/1.1\r\nContent-Length: 10\r\n\r\nfirst") == b""
     assert _sent(url, b"GET /whole HTTP/1.1\r\n\r\n").endswith(b"\r\n\r\n/whole")
     assert [request.path for request in received] == ["/whole"]

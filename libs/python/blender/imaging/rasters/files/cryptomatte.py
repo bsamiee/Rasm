@@ -146,7 +146,7 @@ class Matte(msgspec.Struct, frozen=True, kw_only=True):
             Ranks answering for any object, or `UNREADABLE` fault.
         """
         spec = self.file.parts[self.ranks[0].part]
-        return Ranks.of(self.ids, (spec.height, spec.width, 2 * len(self.ranks)), (self.file.plane(rank, rank.channels) for rank in self.ranks))
+        return Ranks.of(self.ids, (spec.height, spec.width, 2 * len(self.ranks)), map(self.file.plane, self.ranks))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -151,9 +151,15 @@ class Session(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Content hash over prompt, schema, frame identities, flags, and `asked` judge identity."""
         return content_hash(Session, *asked, self.question, answer_schema(self.form), {name: frame.identity for name, frame in self.pictures.items()}, self.spoiled, self.again).hex()
 
-    def files(self, study: Path, /) -> Mapping[str, Path]:
+    @cached_property
+    def _filenames(self) -> Mapping[str, str]:
         """A degraded control and its original need distinct files."""
-        return {name: study / "pictures" / f"{content_hash(Frame, frame.identity, name == self.spoiled).hex()}.webp" for name, frame in self.pictures.items()}
+        return {name: f"{content_hash(Frame, frame.identity, name == self.spoiled).hex()}.webp" for name, frame in self.pictures.items()}
+
+    def files(self, study: Path, /) -> Mapping[str, Path]:
+        """Paths of this session's pictures in a study."""
+        folder = study / "pictures"
+        return {name: folder / file for name, file in self._filenames.items()}
 
     @cached_property
     def sides(self) -> Mapping[Position | None, Side]:
@@ -274,12 +280,13 @@ def _assessment_session(comparison: Comparison, pairs: tuple[tuple[Frame, ...], 
     shown = among & lost.union(*(pair[0].attributes for pair in pairs))
     attributes = tuple(item for item in Attribute if item in shown)
     candidate = positions[(int(comparison.rng(about).integers(len(positions))) + again) % len(positions)]
-    captions = _frame_captions(comparison, (pair[0].fitted for pair in pairs))
+    fitted = tuple(tuple(frame.fitted for frame in pair) for pair in pairs)
+    captions = _frame_captions(comparison, (pair[0] for pair in fitted))
     sides = "Left and right are two sources of one subject." if len(positions) > 1 else f"There is one source. Use {candidate} for every rating."
     return Session(
         form=Assessment,
         question="\n\n".join((f"{sides} {_ASSESSMENT_PROMPT}", "\n".join(("The numbers show:", *captions)), comparison.medium.context(attributes), rubric_tables(attributes))),
-        pictures={f"{position}-{nth}.webp": pair[position is not candidate].fitted for nth, pair in enumerate(pairs, 1) for position in positions},
+        pictures={f"{position}-{nth}.webp": pair[position is not candidate] for nth, pair in enumerate(fitted, 1) for position in positions},
         about=about,
         candidate=candidate,
         asked=tuple(product(positions, attributes)),
@@ -301,10 +308,11 @@ def diagnosis_sessions(comparison: Comparison, marked: tuple[Difference, ...], /
     """Builds a post-reveal diagnosis session showing top blind defects at full size beside the reference."""
     if not marked:
         return ()
-    opposite = grouped((own.file, other) for own, other in comparison.matching.pairs)
     shown = tuple((nth, held, comparison.pictures[held.defect.picture], max(CROP_SIZE, round(1.5 * held.defect.across))) for nth, held in enumerate(marked[:CLIP_RUN], 1))
     pictures = {
-        f"{side}-{nth}.webp": frame.crop_around(held.defect.x, held.defect.y, size) for nth, held, own, size in shown for side, frame in zip(Side, (own, *opposite.get(own.file, ())), strict=False)
+        f"{side}-{nth}.webp": frame.crop_around(held.defect.x, held.defect.y, size)
+        for nth, held, own, size in shown
+        for side, frame in zip(Side, (own, *comparison.references.get(own.file, ())), strict=False)
     }
     names = tuple(f"{Side.CANDIDATE}-{nth}.webp" for nth, *_ in shown)
     marks = tuple(copy.replace(held, defect=held.defect.in_frame(own, pictures[name], name)) for name, (_, held, own, _) in zip(names, shown, strict=True))
@@ -326,7 +334,7 @@ def diagnosis_sessions(comparison: Comparison, marked: tuple[Difference, ...], /
     )
     question = (
         lead,
-        *(() if opposite else ("No reference is present. Say so where it limits a difference.",)),
+        *(() if comparison.references else ("No reference is present. Say so where it limits a difference.",)),
         f"The subject is {comparison.subject}.",
         "\n".join(("The marks:", *lines)),
         "\n".join(("The numbers show:", *captions)),

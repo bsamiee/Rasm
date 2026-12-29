@@ -9,7 +9,6 @@ from typing import Annotated, Final
 import bpy
 from expression import Error
 from expression.extra.result import catch
-import numpy
 
 from rasm.addons.layout.buttons import Button
 from rasm.addons.operators.operator import Call, Operator
@@ -30,6 +29,7 @@ from rasm.render_jobs.workers.targets import JobFile, Machine, MachinePool, Rend
 TARGET_CHOICES: Final = enum_items(Target)
 
 DEFAULT_TARGET: Final = TARGET_CHOICES[0][4]
+DEFAULTS: Final = RunSettings()
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -66,8 +66,8 @@ class QueuePreferences(bpy.types.PropertyGroup):
             name="Shared Folders", description="Folder the machines share, at each place one of them mounts it, separated by semicolons, as in /Volumes/show; /mnt/show. Empty where all use one path"
         ),
     ]
-    scout_frames: Annotated[int, bpy.props.IntProperty(name="Scout Frames", description="Frames of each job rendered before the rest of any", min=0, default=RunSettings().scout_frames)]
-    retries: Annotated[int, bpy.props.IntProperty(name="Retries", description="Restarts of a crashed render before a machine gives up its frame", min=0, default=RunSettings().retries)]
+    scout_frames: Annotated[int, bpy.props.IntProperty(name="Scout Frames", description="Frames of each job rendered before the rest of any", min=0, default=DEFAULTS.scout_frames)]
+    retries: Annotated[int, bpy.props.IntProperty(name="Retries", description="Restarts of a crashed render before a machine gives up its frame", min=0, default=DEFAULTS.retries)]
     task_timeout: Annotated[
         float,
         bpy.props.FloatProperty(
@@ -88,12 +88,14 @@ class QueuePreferences(bpy.types.PropertyGroup):
             name="Heartbeat",
             description="Seconds between looks of a machine at the queue",
             subtype="TIME_ABSOLUTE",
-            min=float(numpy.finfo(numpy.float32).tiny),
+            min=datetime.timedelta.resolution.total_seconds(),
             max=threading.TIMEOUT_MAX,
-            default=RunSettings().interval.total_seconds(),
+            default=DEFAULTS.interval.total_seconds(),
         ),
     ]
-    misses: Annotated[int, bpy.props.IntProperty(name="Missed Heartbeats", description="Missed heartbeats before the frames of a machine go to others", min=2, default=10)]
+    misses: Annotated[
+        int, bpy.props.IntProperty(name="Missed Heartbeats", description="Missed heartbeats before the frames of a machine go to others", min=2, default=DEFAULTS.machine_timeout // DEFAULTS.interval)
+    ]
     kept: Annotated[
         int, bpy.props.IntProperty(name="Queues Kept", description="Newest queues whose job files, runs and logs stay. One that has not finished stays as well", min=1, max=1000, default=16)
     ]

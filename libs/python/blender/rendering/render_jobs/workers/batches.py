@@ -3,20 +3,18 @@
 from collections.abc import Callable
 from contextlib import ExitStack
 from datetime import timedelta
-from functools import partial
 from io import BufferedReader, FileIO
 import os
 from queue import SimpleQueue
 import threading
 import time
-from typing import Final
 
-from expression import Option
+from expression import Error, Ok
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records.faults import completed, Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.structs import Case
 from rasm.render_jobs.queues.jobs import Job, Task
 from rasm.render_jobs.workers.processes import signal_group
@@ -38,19 +36,6 @@ class FinishedTask(Case, frozen=True, kw_only=True):
     elapsed: timedelta
     files: tuple[str, ...] = ()
 
-    @staticmethod
-    def read(line: bytes, /) -> Option["FinishedTask"]:
-        """Reads a line of worker output, `NOTHING` for one a renderer printed."""
-        return catch(_FINISHED_DECODER.decode, exception=msgspec.DecodeError)(line).to_option()
-
-    def report(self) -> None:
-        """Writes the report to standard output in one call, on a line of its own amid text the renderer has buffered."""
-        os.write(1, b"\n" + msgspec.json.encode(self) + b"\n")
-
-
-_BATCH_DECODER: Final = msgspec.json.Decoder(Batch)
-_FINISHED_DECODER: Final = msgspec.json.Decoder(FinishedTask)
-_TASK_DECODER: Final = msgspec.json.Decoder[Task | None](Task | None)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -70,26 +55,28 @@ def receive_batch(opened: Callable[[Batch], Outcome[Callable[[Task], Outcome[tup
     tasks = SimpleQueue[Task | None]()
 
     def received() -> None:
+        decoder = msgspec.json.Decoder[Task | None](Task | None)
         with ExitStack() as scope:
             scope.callback(os._exit, 1)
             scope.callback(signal_group, os.getpid(), force=True)
-            seq.iter(lambda line: tasks.put(_TASK_DECODER.decode(line)))(source)
+            seq.iter(tasks.put)(map(decoder.decode, source))
 
-    def started(batch: Batch) -> Outcome[Callable[[Task], Outcome[tuple[str, ...]]]]:
-        threading.Thread(target=received, daemon=True).start()
-        return opened(batch)
+    def rendered(render: Callable[[Task], Outcome[tuple[str, ...]]]) -> Outcome[None]:
+        """Write each report in one call on its own line amid text the renderer has buffered."""
+        for task in iter(tasks.get, None):
+            begun = time.monotonic()
+            files = render(task)
+            if isinstance(files, Error):
+                return files
+            report = FinishedTask(task=task, elapsed=timedelta(seconds=time.monotonic() - begun), files=files.ok)
+            os.write(1, b"\n" + msgspec.json.encode(report) + b"\n")
+        return Ok(None)
 
-    def finished(render: Callable[[Task], Outcome[tuple[str, ...]]], task: Task) -> Outcome[None]:
-        begun = time.monotonic()
-        return render(task).map(lambda files: FinishedTask(task=task, elapsed=timedelta(seconds=time.monotonic() - begun), files=files).report())
-
-    return (
-        catch(_BATCH_DECODER.decode, exception=msgspec.DecodeError)(source.readline())
-        .map_error(partial(Fault.of, Reason.INVALID, "worker batch"))
-        .bind(started)
-        .bind(lambda render: completed(map(partial(finished, render), iter(tasks.get, None))))
-        .map(lambda _: None)
-    )
+    batch = catch(msgspec.json.Decoder(Batch).decode, exception=msgspec.DecodeError)(source.readline())
+    if isinstance(batch, Error):
+        return Error(Fault.of(Reason.INVALID, "worker batch", batch.error))
+    threading.Thread(target=received, daemon=True).start()
+    return opened(batch.ok).bind(rendered)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

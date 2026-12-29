@@ -65,11 +65,12 @@ def _attached(source: Source, face: Face, stem: Box, scale: float, /) -> Source:
         for vowel in script.vowels
     )
     clearance = face.proportions.clearance * source.upem
-    marks = tuple((glyph.name.codes[:1], box.width) for glyph in source.by_role(Role.MARK) if (box := source.bounds(glyph.name.text)))
+    marks = tuple((glyph.name, box.width) for glyph in source.by_role(Role.MARK) if (box := source.bounds(glyph.name.text)))
     single = frozenset(code for code, shape in script.marks.items() if shape not in {Tashkil.FATHATAN, Tashkil.DAMMATAN})
-    vowel = face.proportions.wide_marks * max((width for codes, width in marks if not single.isdisjoint(codes)), default=stem.width)
-    tiers = {glyph.name.text: "wide" if box.width > vowel else "" if glyph.name.codes[0] in script.marks else "sign" for glyph in source.by_role(Role.MARK) if (box := source.bounds(glyph.name.text))}
-    widths = {tier: max((box.width for name, held in tiers.items() if held == tier and (box := source.bounds(name))), default=vowel) for tier in ("", "wide", "sign")}
+    vowel = face.proportions.wide_marks * max((width for name, width in marks if name.codes[0] in single), default=stem.width)
+    tiers = {name.text: "wide" if width > vowel else "" if name.codes[0] in script.marks else "sign" for name, width in marks}
+    sizes = grouped((tiers[name.text], width) for name, width in marks)
+    widths = {tier: max(sizes.get(tier, ()), default=vowel) for tier in ("", "wide", "sign")}
     anchorable = {*(glyph.name.text for glyph in source.glyphs if glyph.role in {Role.LETTER, Role.LIGATURE, Role.MARK}), *(source.key(code) for code in (script.dotted_circle,) if code is not None)}
     seat = measures.naming(partial(_seated, max(above, math.ceil(clearance)), max(below, math.ceil(clearance)), face.proportions.mark_gap * source.upem, clearance, widths, tiers, stem))
     seated = source.replaced(*(seat(glyph) for glyph in source.glyphs if glyph.name.text in anchorable and not glyph.components))

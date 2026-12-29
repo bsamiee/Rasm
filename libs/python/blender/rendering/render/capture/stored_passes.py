@@ -1,11 +1,10 @@
 """Passes of a scene kept on disk, whole frames or tiles, which a render reads back in place of rendering them again."""
 
-from collections.abc import Callable, Generator
-from contextlib import contextmanager, ExitStack
+from collections.abc import Callable
+from contextlib import ExitStack
 from functools import partial
 import os
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Final
 
 import bpy
@@ -27,11 +26,11 @@ from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.multilayer import Multilayer, Pass, PassRole
 from rasm.rasters.frames import Rectangle
 from rasm.records.faults import accumulated, combined, Fault, keyed, Outcome, Reason
-from rasm.records.files import make_folder, remove_file
+from rasm.records.files import remove_file
 from rasm.records.hashes import content_hash, file_hash
 from rasm.records.progress import continued, each
 from rasm.render.cameras import render_views
-from rasm.render.capture.slots import private_slot
+from rasm.render.capture.slots import capture_folder, private_slot
 from rasm.render.execution.render import framed_region, NATIVE_RENDERER, render_scope, RenderCall, rendered_scenes, RenderSteps, run_render_steps
 from rasm.render.execution.replay import COLOR_PASS, EnginePass, LayerPasses, MOTION_PASS, ScenePasses, stored_layers, StoredTile
 from rasm.render.formats import OutputFormat
@@ -94,12 +93,8 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
         """Renders one tile of a frame where it is missing, of the scene and every scene its compositor reads."""
 
         def kept(source: bpy.types.Scene) -> Outcome[StoredTile]:
-            regions = self._regions(source)
-            return (
-                run_render_steps(self._stored(source, SceneFrame(frame), tile, regions[tile]))
-                if tile < len(regions)
-                else Error(Fault.of(Reason.OUTSIDE, source, tile, member=f"a tile below {len(regions)}"))
-            )
+            regions = self._regions(source, tile)
+            return run_render_steps(self._stored(source, SceneFrame(frame), tile, regions[0])) if regions else Error(Fault.of(Reason.OUTSIDE, source, tile, member="tile index"))
 
         with render_scope(scene, RenderCall()) as ready:
             return ready.bind(lambda _: accumulated(map(kept, rendered_scenes(scene)))).map(lambda _: None)
@@ -110,7 +105,7 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [TILES]
 
-    def _regions(self, scene: bpy.types.Scene, /) -> tuple[_Region, ...]:
+    def _regions(self, scene: bpy.types.Scene, index: int | None = None, /) -> tuple[_Region, ...]:
         framing = Framing.of(scene.render)
         (_, tall), window = framing.bounds
         left, bottom, width, height = window.xbegin, tall - window.yend, window.width, window.height
@@ -121,7 +116,7 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
             west, south = max(x - reach, 0), max(y - reach, 0)
             return left + west, bottom + south, min(x + across + reach, width) - west, min(y + up + reach, height) - south
 
-        tiles = ((0, 0, width, height),) if self.tile is None else tile_regions((width, height), self.tile)
+        tiles = tile_regions((width, height), self.tile, index=index)
         return tuple(_Region(area=(left, bottom), tile=(left + x, bottom + y, across, up), rendered=grown(x, y, across, up)) for x, y, across, up in tiles)
 
     def _stored(self, scene: bpy.types.Scene, sample: SceneFrame, index: int, region: _Region, /) -> RenderSteps[StoredTile]:
@@ -135,7 +130,7 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
                 return (
                     (header.get_string_attribute("Scene"), header.width, header.height) == (scene.name, width, height)
                     and catch(int, exception=ValueError)(header.get_string_attribute("Frame")) == Ok(frame)
-                    and stored_layers(names, (StoredTile(file=file),)).keys() == set(names)
+                    and StoredTile(file=file).held(names).keys() == set(names)
                 )
 
             return Multilayer.read(path).filter_with(held, lambda _: Fault.of(Reason.INVALID, path, member="scene, frame, size and layers of the tile"))
@@ -144,7 +139,8 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
             return file_hash(path).map(lambda found: found.hex() == path.stem.rpartition("-")[2]).default_value(value=False)
 
         def rendered() -> RenderSteps[Multilayer]:
-            with _staged(folder) as directory, ExitStack() as scope:
+            with ExitStack() as scope:
+                directory = capture_folder(scope, folder)
                 noisy = _keep_noisy(scope, scene) if self.tile is not None else Ok(None)
                 bounds = None if self.tile is None and not scene.render.use_border else pixel_region(region.rendered, Framing.of(scene.render).size)
                 vectors = frozenset({"use_pass_vector"}) if scene.name in self.vectors else frozenset[str]()
@@ -203,8 +199,8 @@ def _denoised(scene: bpy.types.Scene, frame: int, tiles: tuple[StoredTile, ...],
             target = folder / f"{frame}_denoised_{content_hash(str, layer.name, view).hex()}-{key}.exr"
 
             def denoised() -> Outcome[Path]:
-                with _staged(folder) as directory:
-                    return directory.bind(partial(_denoise, scene, layer, held, view, size)).bind(lambda path: _replaced(path, target))
+                with ExitStack() as scope:
+                    return capture_folder(scope, folder).bind(partial(_denoise, scene, layer, held, view, size)).bind(lambda path: _replaced(path, target))
 
             return (Ok(target) if target.is_file() else denoised()).bind(Multilayer.read).map(lambda file: StoredTile(file=file, view=view))
 
@@ -217,13 +213,6 @@ def _denoised(scene: bpy.types.Scene, frame: int, tiles: tuple[StoredTile, ...],
         return accumulated(map(cleaned, views)).map(replaced)
 
     return keyed((layer.name, finished(layer)) for layer in rendered_layers(scene))
-
-
-@contextmanager
-def _staged(folder: Path, /) -> Generator[Outcome[Path]]:
-    with ExitStack() as scope:
-        made = catch(lambda: scope.enter_context(TemporaryDirectory(dir=make_folder(folder).default_value(folder), prefix=".")), exception=OSError)()
-        yield made.map(Path).map_error(partial(Fault.of, Reason.UNWRITABLE, folder))
 
 
 def _replaced(path: Path, target: Path, /) -> Outcome[Path]:

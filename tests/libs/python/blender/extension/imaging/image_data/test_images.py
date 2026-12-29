@@ -8,6 +8,7 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
 
+from rasm.blender_host.pixels import assert_pixels_close, solid_frame
 from rasm.blender_host.scenes import use_cycles
 from rasm.image_data.images import image_colorspace, load_image, read_image, use_proxy
 from rasm.image_data.pixels import decode_pixels, display_aspect, read_pixels, write_pixels
@@ -42,13 +43,14 @@ def test_rows_run_top_first_on_the_way_in_and_out() -> None:
 
     settled(write_pixels(image, gray, alpha_channel=1))
 
-    native = numpy.empty(24, dtype=numpy.float32)
+    expected = gray[..., (0, 0, 0, 1)]
+    native = numpy.empty(expected.size, dtype=numpy.float32)
     image.pixels.foreach_get(native)
-    numpy.testing.assert_array_equal(native.reshape(2, 3, 4)[::-1], gray[..., (0, 0, 0, 1)])
-    storage = numpy.empty((2, 3, 4), dtype=numpy.float32)
+    numpy.testing.assert_array_equal(native.reshape(expected.shape)[::-1], expected)
+    storage = numpy.empty(expected.shape, dtype=numpy.float32)
     read = settled(read_pixels(image, out=storage))
     assert numpy.shares_memory(read, storage)
-    numpy.testing.assert_array_equal(read, gray[..., (0, 0, 0, 1)])
+    numpy.testing.assert_array_equal(read, expected)
 
 
 def test_a_data_image_takes_an_alpha_mode_and_no_unknown_color_space() -> None:
@@ -98,7 +100,7 @@ def test_a_proxy_holds_every_frame_of_a_sequence(tmp_path: Path, ocio_config: Py
     """Show the second frame from copies at most 5 pixels a side, rounded up, and from the plates again once the artist goes back. Plates within the size are read as they are."""
     first = tmp_path / "plate_0001.png"
     for frame, shade in enumerate((0.25, 0.75), 1):
-        plate = ImageFile(pixels=numpy.full((5, 10, 4), (shade, shade, shade, 1.0), dtype=numpy.float32), colorspace="sRGB")
+        plate = ImageFile(pixels=solid_frame((5, 10), shade), colorspace="sRGB")
         settled(plate.written(first.with_stem(f"plate_{frame:04}"), Storage(depth=Depth.UINT8), {}, ocio_config))
     image = settled(load_image(first, ImageSettings(source="SEQUENCE")))
     second_frame = _second_frame(image)
@@ -111,13 +113,11 @@ def test_a_proxy_holds_every_frame_of_a_sequence(tmp_path: Path, ocio_config: Py
     proxy = settled(use_proxy(image, 5, ocio_config))
     assert proxy is not None
     assert Path(image.filepath) == proxy != first
-    copied = shown()
-    assert copied.shape[:2] == (3, 5)
-    numpy.testing.assert_allclose(copied[..., :3], 0.75, atol=0.01)
+    assert_pixels_close(shown(), solid_frame((3, 5), 0.75), atol=0.01)
 
     settled(use_proxy(image))
     assert Path(image.filepath) == first
-    assert shown().shape[:2] == (5, 10)
+    assert_pixels_close(shown(), solid_frame((5, 10), 0.75), atol=0.01)
 
 
 def test_a_sequence_loads_before_its_first_frame_is_there(tmp_path: Path, ocio_config: PyOpenColorIO.Config) -> None:
@@ -126,8 +126,9 @@ def test_a_sequence_loads_before_its_first_frame_is_there(tmp_path: Path, ocio_c
     second_frame = _second_frame(image)
     refused(read_image(image, ocio_config, working="sRGB", image_user=second_frame), Reason.ABSENT)
 
-    plate = ImageFile(pixels=numpy.full((8, 12, 4), (0.75, 0.75, 0.75, 1.0), dtype=numpy.float32), colorspace="sRGB")
+    plate = ImageFile(pixels=solid_frame((8, 12), 0.75), colorspace="sRGB")
     settled(plate.written(tmp_path / "plate_0002.png", Storage(depth=Depth.UINT8), {}, ocio_config))
     image.reload()
 
-    numpy.testing.assert_allclose(settled(read_image(image, ocio_config, working="sRGB", image_user=second_frame)).pixels[..., :3], 0.75, atol=0.01)
+    loaded = settled(read_image(image, ocio_config, working="sRGB", image_user=second_frame))
+    assert_pixels_close(loaded.pixels, plate.pixels, atol=0.01)

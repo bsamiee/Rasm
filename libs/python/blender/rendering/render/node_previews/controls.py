@@ -1,14 +1,13 @@
 """Thumbnails beside Geometry Nodes: their commands, feeds and exports, and the drawing over the node editor."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from functools import cached_property, partial
 from pathlib import Path
 from typing import Annotated, ClassVar, Final
 
 from bl_ui.space_node import NODE_MT_context_menu
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
-from expression.collections import seq
+from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
 import PyOpenColorIO
 
@@ -38,13 +37,13 @@ from rasm.image_data.color import display_view
 from rasm.image_data.images import load_image
 from rasm.rasters.files.formats import Format, Storage
 from rasm.rasters.files.images import ImageFile
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier
 from rasm.records.files import remove_file
 from rasm.records.history import Retention
 from rasm.records.iterables import grouped
 from rasm.render.node_previews.rendering import Cell, CLAY, CONTENTS, draw_picture, lighting_for, Picture, picture_files, picture_path, rendered, SUFFIX, SWATCH, Thumbnail, wanted_pictures
-from rasm.render.node_previews.targets import Editor, NODE_EDITOR, NODE_EDITORS, NODE_PREVIEWS, NodePreviews, PreviewTarget, SETTING, targets
+from rasm.render.node_previews.targets import Editor, NODE_EDITOR, NODE_EDITORS, NODE_PREVIEWS, NodePreviews, SETTING, targets
 from rasm.render.previews.feeds import PictureFeed
 from rasm.render.previews.scene import PreviewScene
 
@@ -75,22 +74,15 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def pictures(self) -> PictureFeed[Cell, Thumbnail, Picture]:
         """What the node editors on screen show, drawn between draws."""
-
-        def wanted(addon: Addon, _context: bpy.types.Context) -> Outcome[Mapping[Cell, Thumbnail]]:
-            return wanted_pictures(addon, self.preview, self.pictures.requests(addon))
-
-        return PictureFeed(wanted=wanted, make=lambda addon, cell, picture: draw_picture(addon, self.preview, cell, picture), limit=64, rank=lambda cell: cell.rank, playback=True)
+        return PictureFeed(
+            wanted=lambda addon, _context: wanted_pictures(addon, self.preview, self.pictures.requests(addon)),
+            make=lambda addon, cell, picture: draw_picture(addon, self.preview, cell, picture),
+            limit=64,
+            rank=lambda cell: cell.rank,
+            playback=True,
+        )
 
     # --- [COMMANDS]
-
-    def _switch(self, member: str, key: Identifier, description: str, /) -> Operator:
-        return Operator(
-            key=key,
-            description=description,
-            options=frozenset(),
-            condition=self.condition,
-            run=lambda call: NODE_PREVIEWS.read(call.addon).bind(lambda held: write(held, {member: not getattr(held, member)})).bind(lambda _: self._followed(call.addon)),
-        )
 
     def _followed(self, addon: Addon, /) -> Outcome[None]:
         """Draws the editors by the preferences as they are now, and makes what they newly show."""
@@ -98,41 +90,24 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return self.pictures.changed(addon).fired()
 
     @cached_property
-    def toggle(self) -> Operator:
-        """Command toggling node editor thumbnails."""
-        return self._switch("enabled", "toggle_node_previews", "Toggle node editor thumbnails")
+    def cache(self) -> tuple[Operator, Operator]:
+        """Commands refreshing the shown thumbnails and clearing every stored picture."""
 
-    @cached_property
-    def enlarge(self) -> Operator:
-        """Command toggling the larger active node thumbnail."""
-        return self._switch("use_enlarge", "enlarge_node_preview", "Toggle the larger active node thumbnail on top")
+        def removed(addon: Addon, paths: tuple[Path, ...]) -> Outcome[None]:
+            CONTENTS[addon].clear()
+            return accumulated(map(remove_file, paths)).map(lambda _: self.pictures.refresh(addon, again=True))
 
-    @cached_property
-    def refresh(self) -> Operator:
-        """Command rendering every thumbnail again."""
-
-        @Operator.of(options=frozenset(), condition=self.condition)
         def refresh_node_previews(call: Call) -> Outcome[None]:
             """Render every thumbnail again."""
             paths = (picture_path(call.addon, picture) for picture in self.pictures.requests(call.addon).values())
-            return self._rerendered(call.addon, tuple(path for path in paths if path is not None))
+            return removed(call.addon, tuple(path for path in paths if path is not None))
 
-        return refresh_node_previews
-
-    @cached_property
-    def clear(self) -> Operator:
-        """Command removing cached and stored thumbnails."""
-
-        @Operator.of(options=frozenset(), condition=self.condition)
         def clear_node_previews(call: Call) -> Outcome[OperatorResult]:
             """Remove every stored thumbnail, then render the shown ones again."""
-            return picture_files(call.addon).bind(lambda files: self._rerendered(call.addon, files).map(lambda _: Finished(reports=(("INFO", f"Removed {len(files)} stored thumbnails"),))))
+            return picture_files(call.addon).bind(lambda files: removed(call.addon, files).map(lambda _: Finished(reports=(("INFO", f"Removed {len(files)} stored thumbnails"),))))
 
-        return clear_node_previews
-
-    def _rerendered(self, addon: Addon, paths: tuple[Path, ...], /) -> Outcome[None]:
-        CONTENTS[addon].clear()
-        return accumulated(map(remove_file, paths)).map(lambda _: self.pictures.refresh(addon, again=True))
+        command = Operator.of(options=frozenset(), condition=self.condition)
+        return command(refresh_node_previews), command(clear_node_previews)
 
     @cached_property
     def export(self) -> Operator[ThumbnailExport]:
@@ -144,29 +119,22 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def export_node_preview(call: Call[ThumbnailExport]) -> Outcome[OperatorResult]:
             """Write the active node thumbnail to an image file in the scene display space."""
             addon, path = call.addon, call.paths[0]
-            absent = partial(Fault.of, Reason.ABSENT, "SpaceNodeEditor.edit_tree.nodes", member="active")
 
-            def chosen(space: bpy.types.SpaceNodeEditor, scene: bpy.types.Scene, settings: NodePreviews) -> Outcome[PreviewTarget]:
-                tree = space.edit_tree
-                node = None if tree is None else tree.nodes.active
-                if tree is None or node is None:
-                    return Error(absent())
-                found = Editor.of(space, scene).bind(lambda editor: editor.to_result_with(absent)).bind(lambda editor: targets(addon, editor, tree, settings))
-                return found.bind(lambda rows: option.of_optional(next((target for source, _, target in rows if source == node), None)).to_result_with(absent))
-
-            def wrote(target: PreviewTarget, scene: bpy.types.Scene, settings: NodePreviews, form: Format) -> Outcome[Path]:
-                lighting = lighting_for(target.kind, settings.lighting)
-                return rendered(addon, self.preview, target, call.properties.size, lighting, display_view(scene)).bind(
-                    lambda read: ImageFile(pixels=read.plane, colorspace=read.colorspace).written(path, Storage(depth=form.depths[-1]), {}, PyOpenColorIO.GetCurrentConfig())
+            def wrote(space: bpy.types.SpaceNodeEditor, scene: bpy.types.Scene, settings: NodePreviews, form: Format) -> Outcome[Path]:
+                if (tree := space.edit_tree) is None or (node := tree.nodes.active) is None:
+                    return Error(Fault.of(Reason.ABSENT, space, member=ACTIVE_NODE.path))
+                return (
+                    Editor
+                    .of(space, scene)
+                    .bind(lambda held: present(space, Editor, held))
+                    .bind(lambda editor: targets(addon, editor, tree, settings))
+                    .bind(lambda rows: present(node, "preview output", rows.get(node)).map(lambda outputs: outputs[0][1]))
+                    .bind(lambda target: rendered(addon, self.preview, target, call.properties.size, lighting_for(target.kind, settings.lighting), display_view(scene)))
+                    .bind(lambda read: ImageFile(pixels=read.plane, colorspace=read.colorspace).written(path, Storage(depth=form.depths[-1]), {}, PyOpenColorIO.GetCurrentConfig()))
                 )
 
             shown = combined(context_member(call.context, bpy.types.SpaceNodeEditor), context_member(call.context, bpy.types.Scene), NODE_PREVIEWS.read(addon), Format.of(path))
-            return (
-                shown
-                .bind(lambda space, scene, settings, form: chosen(space, scene, settings).bind(lambda target: wrote(target, scene, settings, form)))
-                .bind(lambda name: load_image(name).map(lambda _: name) if call.properties.opened else Ok(name))
-                .map(lambda name: Finished.wrote((name,)))
-            )
+            return shown.bind(wrote).bind(lambda name: load_image(name).map(lambda _: name) if call.properties.opened else Ok(name)).map(lambda name: Finished.wrote((name,)))
 
         return export_node_preview
 
@@ -178,7 +146,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             key=self.key,
             items=(
                 Property(DataPath(NODE_PREVIEWS, "enabled")),
-                *(Button(row) for row in (self.refresh, self.clear, self.export)),
+                *map(Button, (*self.cache, self.export)),
                 Panel(
                     key=f"{self.key}_active",
                     title="Active Node",
@@ -196,9 +164,10 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             case bpy.types.SpaceNodeEditor() as space, bpy.types.Scene() as scene:
 
                 def held(settings: NodePreviews, editor: Option[Editor]) -> Option[Thumbnails]:
-                    cells = (cell for cell in self.pictures.requests(addon) if editor == Some(cell.target.editor))
-                    drawn = tuple((cell, self.pictures.shown(addon, cell).bind(lambda made: made.to_option())) for cell in cells)
-                    return Some((settings, drawn)).filter(lambda _: settings.enabled)
+                    if not settings.enabled or (active := editor.to_optional()) is None:
+                        return NOTHING
+                    cells = (cell for cell in self.pictures.requests(addon) if active == cell.target.editor)
+                    return Some((settings, tuple((cell, self.pictures.shown(addon, cell).bind(lambda made: made.to_option())) for cell in cells)))
 
                 return combined(NODE_PREVIEWS.read(addon), Editor.of(space, scene)).map(held)
             case _:
@@ -213,10 +182,23 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def declarations(self, addon: Addon) -> Declarations:
         """Returns the commands with their shortcuts and menu entries, and the drawing over the editors, which follows the preferences."""
+
+        def switch(member: str, key: Identifier, description: str) -> Operator:
+            return Operator(
+                key=key,
+                description=description,
+                options=frozenset(),
+                condition=self.condition,
+                run=lambda call: NODE_PREVIEWS.read(call.addon).bind(lambda held: write(held, {member: not getattr(held, member)})).bind(lambda _: self._followed(call.addon)),
+            )
+
+        refresh, clear = self.cache
+        toggle = switch("enabled", "toggle_node_previews", "Toggle node editor thumbnails")
+        enlarge = switch("use_enlarge", "enlarge_node_preview", "Toggle the larger active node thumbnail on top")
         return (
-            Keymap("Node Editor", ((Chord(type="P", ctrl=1, alt=1), self.toggle), (Chord(type="Z", ctrl=1, alt=1), self.enlarge), (Chord(type="R", ctrl=1, alt=1), self.refresh))),
-            self.clear,
-            Append(target=NODE_MT_context_menu, items=(Button(mark_node_previews), Button(self.export), Button(self.refresh)), condition=self.condition),
+            Keymap("Node Editor", ((Chord(type="P", ctrl=1, alt=1), toggle), (Chord(type="Z", ctrl=1, alt=1), enlarge), (Chord(type="R", ctrl=1, alt=1), refresh))),
+            clear,
+            Append(target=NODE_MT_context_menu, items=(Button(mark_node_previews), Button(self.export), Button(refresh)), condition=self.condition),
             Overlay(area=NODE_EDITORS, read=self.shown, draw=draw_thumbnails, draw_type="POST_VIEW", triggers=(self.pictures.changed(addon),)),
             Subscription(NODE_PREVIEWS, None, partial(self._followed, addon)),
         )
@@ -244,32 +226,25 @@ def draw_thumbnails(state: Thumbnails, canvas: Canvas, /) -> None:
         if labeled:
             canvas.clipped(rect, lambda: canvas.text(cell.label, (inner.x, inner.y), style=plain), in_view=True)
 
-    def pictures(node: bpy.types.Node, cells: tuple[tuple[Cell, Option[Picture]], ...]) -> None:
-        frame, side = settings.placed(node, len(cells), metrics)
-        for index, (cell, made) in enumerate(cells):
-            row, column = divmod(index, 2)
-            framed(cell, made, Rect(frame.x + column * side, frame.top - (row + 1) * side, side, side), labeled=len(cells) > 1)
-
-    match canvas.space:
-        case bpy.types.SpaceNodeEditor(edit_tree=bpy.types.NodeTree() as tree):
-            cells = grouped((cell.target.node, (cell, made)) for cell, made in shown)
-            active = tuple(option.of_optional(tree.nodes.active).to_list())
-            seq.iter(lambda node: pictures(node, cells[node.name]))(
-                node for node in (*(node for node in tree.nodes if node not in active), *active) if node.name in cells and node.width * metrics.scale >= metrics.unit / 2
-            )
-        case _:
-            pass
+    if not isinstance(canvas.space, bpy.types.SpaceNodeEditor) or (tree := canvas.space.edit_tree) is None:
+        return
+    cells = grouped((cell.target.node, (cell, made)) for cell, made in shown)
+    visible = (node for name in cells if (node := tree.nodes.get(name)) is not None and node.width * metrics.scale >= metrics.unit / 2)
+    for node in sorted(visible, key=lambda node: node == tree.nodes.active):
+        outputs = cells[node.name]
+        frame, side = settings.placed(node, len(outputs), metrics)
+        for index, (cell, made) in enumerate(outputs):
+            row, column = divmod(index, settings.columns)
+            framed(cell, made, Rect(frame.x + column * side, frame.top - (row + 1) * side, side, side), labeled=len(outputs) > 1)
 
 
 @Operator.of(condition=NodePreview.condition & Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, "edit_tree.is_editable", bpy.types.BoolProperty)))
 def mark_node_previews(call: Call) -> Outcome[OperatorResult]:
     """Toggle the node preview each selected node shows under the Marked scope."""
-    match tuple(call.context.selected_nodes):
-        case ():
-            return Ok(Cancelled(reason="No node selected"))
-        case nodes:
-            edits = tuple(write(node, {"show_preview": not node.show_preview}) for node in nodes)
-            return Finished.of(edits, reports=(("INFO", f"Toggled {sum(edit.is_ok() for edit in edits)} node marks"),))
+    edits = tuple(write(node, {"show_preview": not node.show_preview}) for node in call.context.selected_nodes)
+    if not edits:
+        return Ok(Cancelled(reason="No node selected"))
+    return Finished.of(edits, reports=(("INFO", f"Toggled {sum(edit.is_ok() for edit in edits)} node marks"),))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

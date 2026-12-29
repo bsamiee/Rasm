@@ -4,7 +4,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from contextlib import ExitStack
 from functools import partial, reduce
 from itertools import chain, count, repeat, starmap
-from typing import Annotated, Final, get_args, TypeIs
+from typing import Annotated, Final, get_args
 
 import bpy
 from expression import Error, Ok, Option, option, Some
@@ -36,7 +36,7 @@ from rasm.nodes.interfaces.sockets import Fixed
 from rasm.nodes.trees.chains import Chain
 from rasm.nodes.trees.editing import emptied, group_tree, new_node, set_group_tree, tree_of
 from rasm.nodes.trees.keys import KeyedTree
-from rasm.nodes.trees.links import interface_sockets, links_of, nested, new_link, predecessors, socket_at
+from rasm.nodes.trees.links import interface_sockets, links_of, nested, new_link, predecessors, preserve_links, socket_at
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier
@@ -81,9 +81,9 @@ class Placed(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def of(cls, item: Step, /) -> "Placed":
         """States where a process or a node function comes from, by its module and name."""
-        named, module = (type(item), type(item).__module__) if isinstance(item, Process) else (item.body.__name__, item.body.__module__)
-        shape = _shape(item) if isinstance(item, Process) else {}
-        return cls(source=item_key(module.rpartition(".")[2], named), shape=shape if _named(shape) else {})
+        if isinstance(item, Process):
+            return cls(source=item_key(type(item).__module__.rpartition(".")[2], type(item)), shape=_shape(item))
+        return cls(source=item_key(item.body.__module__.rpartition(".")[2], item.body.__name__), shape={})
 
     @staticmethod
     def read(node: bpy.types.Node | None, /) -> "Option[Placed]":
@@ -125,10 +125,11 @@ class _Placement(msgspec.Struct, frozen=True):
         corner = (0.0, min((node.location_absolute.y for node in self.tree.nodes), default=600.0) - 600.0)
 
         def shown(stock: bpy.types.Node, shading: bpy.types.Node, output: bpy.types.Node, /) -> Outcome[bpy.types.Node]:
-            ends = (("surface", "Surface"), ("displacement", "Displacement"))
-            links = (combined(control_socket(shading, key, output=True), socket_at(output.inputs, inlet)).bind(partial(new_link, self.tree)) for key, inlet in ends)
-            output.location_absolute = (shading.location_absolute.x + shading.width + SURFACE_CHAIN.gap, shading.location_absolute.y)
-            return completed((_read(self.tree, stock, shading), *links)).map(lambda _: stock)
+            preserve_links(self.tree, self.rollback)
+            links = (combined(control_socket(shading, inlet.lower(), output=True), socket_at(output.inputs, inlet)).bind(partial(new_link, self.tree)) for inlet in ("Surface", "Displacement"))
+            corner = shading.location_absolute.x + shading.width + SURFACE_CHAIN.gap, shading.location_absolute.y
+            positioned = write(output, {"location_absolute": corner}, scope=self.rollback)
+            return positioned.bind(lambda _: completed((_read(self.tree, stock, shading), *links))).map(lambda _: stock)
 
         def closed(stock: bpy.types.Node, /) -> Outcome[bpy.types.Node]:
             held = self.tree.get_output_node("ALL")
@@ -162,12 +163,13 @@ class _Placement(msgspec.Struct, frozen=True):
             return Error(Fault.of(Reason.OUTSIDE, type(item), composed, member="values, as an expression belongs to a graph a script composes"))
         placed, values = Placed.of(item), {str(address): value for address, value in term.inputs if not isinstance(value, Expr | End)}
         draw = item_key(Process.seed)
-        alike = (control_socket(node, draw).to_option() for node in self.tree.nodes if placed.made(node))
-        seeds = {getattr(socket, "default_value", None) for held in alike for socket in held.to_list()}
-        seeded = {draw: next(float(seed) for seed in count() if seed not in seeds)} if values.get(draw) == 0.0 else {}
+        if values.get(draw) == 0.0:
+            alike = (control_socket(node, draw).to_option() for node in self.tree.nodes if placed.made(node))
+            seeds = {getattr(socket, "default_value", None) for held in alike for socket in held.to_list()}
+            values[draw] = next(float(seed) for seed in count() if seed not in seeds)
 
         def recorded(group: NodeGroup, /) -> Outcome[bpy.types.Node]:
-            given = _in_scene(group, {**values, **seeded}, self.meters_per_unit)
+            given = _in_scene(group, values, self.meters_per_unit)
             added = group.insert(self.tree, NAMESPACE, given, after=beside, location=corner, gap=SURFACE_CHAIN.gap, versioned=True, scope=self.rollback)
             return added.bind(lambda node: placed.write(node).map(lambda _: _titled(node, group.name)))
 
@@ -179,30 +181,28 @@ class _Placement(msgspec.Struct, frozen=True):
 # --- [SHAPES]
 
 
-def _named(shape: object, /) -> TypeIs[dict[str, object]]:
-    """Whether a shape is that of a record, by the names of its fields."""
-    return isinstance(shape, dict)
+def _shape(record: msgspec.Struct, /) -> dict[str, object]:
+    """Fixed fields and sizes of nested record collections that determine the node group."""
 
+    def nested_value(value: object, /) -> object:
+        match value:
+            case msgspec.Struct():
+                return _shape(value)
+            case tuple() if any(isinstance(item, msgspec.Struct) for item in value):
+                return list(map(nested_value, value))
+            case _:
+                return None
 
-def _shape(held: object, /) -> object:
-    """Values of a record that shape its group: those marked `Fixed`, and how many records a tuple holds."""
-    match held:
-        case msgspec.Struct():
-            rows = ((field.name, getattr(held, field.name), getattr(field.type, "__metadata__", ())) for field in msgspec.structs.fields(held))
-            shapes = ((name, value if Fixed in metadata else _shape(value)) for name, value, metadata in rows)
-            return {name: shape for name, shape in shapes if shape not in ({}, None)}
-        case tuple() if any(isinstance(item, msgspec.Struct) for item in held):
-            return [_shape(item) for item in held]
-        case _:
-            return None
+    rows = ((field, getattr(record, field.name)) for field in msgspec.structs.fields(record))
+    return {field.name: part for field, value in rows if (part := value if Fixed in getattr(field.type, "__metadata__", ()) else nested_value(value)) not in ({}, None)}
 
 
 def _reshaped[T](held: T, shape: object, annotation: object = None, /) -> T:
     """The same record in the shape a node was placed with, leaving out what it no longer has."""
     match held, shape:
-        case msgspec.Struct(), _ if _named(shape):
-            fields = ((field.name, field.type) for field in msgspec.structs.fields(held) if field.name in shape)
-            return msgspec.structs.replace(held, **{name: _reshaped(getattr(held, name), shape[name], kind) for name, kind in fields})
+        case msgspec.Struct(), dict():
+            fields = {field.name: field.type for field in msgspec.structs.fields(held)}
+            return msgspec.structs.replace(held, **{name: _reshaped(getattr(held, name), part, fields[name]) for name, part in shape.items() if isinstance(name, str) and name in fields})
         case tuple(), list():
             last = held[-1] if held else next(iter(get_args(annotation)))()
             return type(held)(starmap(_reshaped, zip(chain(held, repeat(last)), shape, strict=False)))
@@ -298,8 +298,8 @@ def _in_scene[V: Value | bpy.types.ID](group: NodeGroup, given: Mapping[Identifi
 
 def control_socket(node: bpy.types.Node, control: Identifier, /, *, output: bool = False) -> Outcome[bpy.types.NodeSocket]:
     """Input or output of a node by the name of its field, a control inside a record by both names (`joint_recess`), or that of any other node by identifier or label."""
-    keyed = group_tree(node).map(lambda tree: KeyedTree.of(tree, NAMESPACE).sockets)
-    return socket_at(node.outputs if output else node.inputs, control, keyed.map(lambda sides: sides.outputs if output else sides.inputs).default_value({}))
+    keys = group_tree(node).map(lambda tree: KeyedTree.of(tree, NAMESPACE).sockets.side(output=output))
+    return socket_at(node.outputs if output else node.inputs, control, keys.default_value({}))
 
 
 # --- [VERSIONS]
@@ -415,9 +415,8 @@ def vary_by_object(control: bpy.types.NodeSocket, /, values: Mapping[bpy.types.O
             return added.bind(lambda reader: reading.write(reader).bind(lambda _: joined(reader)).map(lambda _: reader))
 
         def joined(reader: bpy.types.Node, /) -> Outcome[bpy.types.NodeLink]:
+            preserve_links(tree, rollback)
             source = None if link is None else link.from_socket
-            if source is not None:
-                rollback.callback(new_link, tree, source, control)
             kept = Ok(None) if source is None else control_socket(reader, key).bind(partial(new_link, tree, source))
             return kept.bind(lambda _: control_socket(reader, key, output=True)).bind(lambda outlet: new_link(tree, outlet, control))
 
@@ -460,9 +459,12 @@ def displace(receiver: bpy.types.Object, material: bpy.types.Material, spacing_m
     with ExitStack() as rollback:
 
         def spaced(tree: bpy.types.NodeTree, /) -> Outcome[object]:
-            stocks = tuple(node for inner in nested((tree,)) for node in inner.nodes if Placed.of(Stock()).made(node))
+            stock = Placed.of(Stock())
+            stocks = tuple(node for inner in nested((tree,)) for node in inner.nodes if stock.made(node))
             asked = stocks if spacing_m is not None or receiver.get(_SPACING) is not None else ()
-            varied = (control_socket(node, "step").bind(partial(vary_by_object, values={receiver: (spacing_m or 0.0) / meters_per_unit}, name=_SPACING, scope=rollback)) for node in asked)
+            varied = (
+                control_socket(node, item_key(Stock.step)).bind(partial(vary_by_object, values={receiver: (spacing_m or 0.0) / meters_per_unit}, name=_SPACING, scope=rollback)) for node in asked
+            )
             return completed(varied) if stocks else Error(Fault.of(Reason.ABSENT, material, member=Stock))
 
         shown = tree_of(material).bind(spaced).bind(lambda _: write(material, {"displacement_method": method}, scope=rollback))
@@ -480,8 +482,8 @@ def rain_on(receiver: bpy.types.Object, /, *, attribute: str | None = None, mete
     Returns:
         The modifier, whose inputs are the weather, and a fault for each material that cannot show it.
     """
-    name, first = attribute or _free(receiver, "water"), min((scene.frame_start for scene in receiver.users_scene), default=1)
-    return _written(receiver, storm, {"attribute": name, "frame_start": first}, Water(attribute=name), meters_per_unit, scope)
+    first = min((scene.frame_start for scene in receiver.users_scene), default=1)
+    return _written(receiver, storm, {"frame_start": first}, Water(attribute=attribute or ""), meters_per_unit, scope)
 
 
 def crack_along(
@@ -496,46 +498,44 @@ def crack_along(
     Returns:
         The modifier, whose inputs name the curves, and a fault for each material that cannot show them.
     """
-    if not 0 < len(curves) <= 3:
+    generations = tuple(part.name for part in trace_distances.parameters if part.socket is not None and part.socket.base is bpy.types.NodeSocketObject)
+    if not 0 < len(curves) <= len(generations):
         return Error(Fault.of(Reason.OUTSIDE, receiver, len(curves), member="one to three objects of curves"))
-    name, drawn = attribute or _free(receiver, "drawn_cracks"), zip(("primary", "secondary", "tertiary"), curves, strict=False)
-    return _written(receiver, trace_distances, {"attribute": name, **dict(drawn)}, Fractures(attribute=name, share=0.0, aperture=0.002, depth=0.003, soaking=0.001), meters_per_unit, scope)
-
-
-def _kept(receiver: bpy.types.Object, /) -> dict[int, tuple[str, object]]:
-    """Definition and attribute of every modifier that keeps something on the mesh, by its place in the stack."""
-    used = ((place, item, held) for place, item in enumerate(receiver.modifiers) if isinstance(item, bpy.types.NodesModifier) for held in KeyedTree.used_by(item, NAMESPACE).to_option().to_list())
-    return {place: (tag.key, name) for place, item, held in used for tag in OwnershipTag.read(NAMESPACE, held.tree).to_list() for name in held.value(item, "attribute").to_option().to_list()}
-
-
-def _free(receiver: bpy.types.Object, stem: str, /) -> str:
-    """The name, numbered where a modifier of the object keeps something under it."""
-    taken = {name for _, name in _kept(receiver).values()}
-    return next(name for name in chain((stem,), (f"{stem}_{index}" for index in count(2))) if name not in taken)
+    reading = Fractures(attribute=attribute or "", share=0.0, aperture=0.002, depth=0.003, soaking=0.001)
+    return _written(receiver, trace_distances, dict(zip(generations, curves, strict=False)), reading, meters_per_unit, scope)
 
 
 def _written[**P](
-    receiver: bpy.types.Object, group: GroupFunction[P], inputs: Mapping[Identifier, Value | bpy.types.ID], reading: Process, meters_per_unit: float, scope: ExitStack | None, /
+    receiver: bpy.types.Object, group: GroupFunction[P], inputs: Mapping[Identifier, Value | bpy.types.ID], reading: Water | Fractures, meters_per_unit: float, scope: ExitStack | None, /
 ) -> Outcome[tuple[bpy.types.NodesModifier, tuple[Fault, ...]]]:
     """Gives an object a modifier that writes an attribute, before those whose divided mesh would hold water apart, and every material that processes form the one that reads it."""
+    key = item_key(type(reading).attribute)
+    used = ((place, item, held) for place, item in enumerate(receiver.modifiers) if isinstance(item, bpy.types.NodesModifier) for held in KeyedTree.used_by(item, NAMESPACE).to_option().to_list())
+    writers = tuple((place, tag.key, name) for place, item, held in used for tag in OwnershipTag.read(NAMESPACE, held.tree).to_list() for name in held.value(item, key).to_option().to_list())
+    divided = next((place for place, source, _ in writers if source.startswith(trace_distances.key)), None)
+    if not reading.attribute:
+        stem = next(part.value for part in group.parameters if part.name == key and isinstance(part.value, str))
+        taken = {name for _, _, name in writers}
+        names = chain((stem,), (f"{stem}_{index}" for index in count(2)))
+        reading = msgspec.structs.replace(reading, attribute=next(name for name in names if name not in taken))
+    expected = Some(Placed.of(reading))
     materials = tuple(dict.fromkeys(slot.material for slot in receiver.material_slots if slot.material is not None))
 
     def reads(tree: bpy.types.NodeTree, /) -> bool:
-        return any(Placed.read(node) == Some(Placed.of(reading)) for inner in nested((tree,)) for node in inner.nodes)
+        return any(Placed.read(node) == expected for inner in nested((tree,)) for node in inner.nodes)
 
     with ExitStack() as rollback:
         blind = {material: tree for material in materials for tree in tree_of(material).to_option().to_list() if not reads(tree)}
         formed = tuple(material for material, tree in blind.items() if material.is_editable and _shaded(tree) is not None)
         faults = chain.from_iterable(Fault.of(Reason.ABSENT, material, member="process that shows this") for material in blind if material not in formed)
         placed = completed(place_processes(holder, (reading,), meters_per_unit=meters_per_unit, scope=rollback) for holder in (formed if materials else (receiver,)))
-        divided = next((place for place, (key, _) in _kept(receiver).items() if key.startswith(trace_distances.key)), None)
 
         def ahead(modifier: bpy.types.NodesModifier, /) -> Outcome[None]:
             stack = receiver.modifiers
             return Ok(None) if divided is None else bpy_call(receiver, stack.move, stack.find(modifier.name), divided)
 
         installed = placed.bind(lambda _: group.group.install(NAMESPACE, versioned=True, scope=rollback)).bind(partial(typed, bpy.types.GeometryNodeTree, receiver))
-        attached = installed.bind(lambda tree: attach_modifier(tree, receiver, NAMESPACE, _in_scene(group.group, inputs, meters_per_unit), scope=rollback))
+        attached = installed.bind(lambda tree: attach_modifier(tree, receiver, NAMESPACE, _in_scene(group.group, {key: reading.attribute, **inputs}, meters_per_unit), scope=rollback))
         return commit(attached.bind(lambda modifier: ahead(modifier).map(lambda _: (modifier, tuple(faults)))), rollback, scope)
 
 

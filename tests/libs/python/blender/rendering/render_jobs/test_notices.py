@@ -1,12 +1,10 @@
 """Queue notice fields, endpoint validation, and delivery through an ntfy listener."""
 
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import ExitStack
 from datetime import datetime, timedelta, UTC
 from email.utils import format_datetime
 import re
 import socket
-from threading import Event, Thread
+from threading import Event
 
 from expression import Ok
 import httpx2
@@ -22,10 +20,6 @@ from rasm.render_jobs.queues.progress import Progress, Rendered
 from rasm.testing.hosting import Answer, Hosted, Received
 from rasm.testing.outcomes import refused, settled
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type Server = Callable[[Iterator[Answer]], tuple[str, Sequence[Received]]]
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -34,15 +28,6 @@ def _status_fault(outcome: Outcome[None], /) -> int:
     assert not extra
     assert isinstance(fault.cause, httpx2.HTTPStatusError)
     return fault.cause.response.status_code
-
-
-# --- [FIXTURES] -------------------------------------------------------------------------
-
-
-@pytest.fixture
-def server(hosted: Hosted) -> Server:
-    """Hosts the given replies in order, then replies with 200."""
-    return lambda answers: hosted(lambda _: next(answers, Answer()))
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -88,16 +73,16 @@ def test_listener_refuses_nonpositive_durations(timeout: timedelta, deadline: ti
 )
 def test_every_notice_variant_posts_its_ntfy_json_publish(hosted: Hosted, notice: Notice, title: str, message: str, priority: int, tags: list[str]) -> None:
     """Every notice variant posts one JSON object to `/` with its expected title, message, priority, and tags."""
-    url, received = hosted(lambda _: Answer(headers={"content-type": "application/json"}, body=b'{"id":"a1","event":"message"}'))
+    url, received = hosted(Answer(headers={"content-type": "application/json"}, body=b'{"id":"a1","event":"message"}'))
     assert Listener(url=url, topic="studio").publish(notice) == Ok(None)
     (request,) = received
     assert (request.method, request.path, request.headers["content-type"]) == ("POST", "/", "application/json")
     assert msgspec.json.decode(request.body, type=dict[str, str | int | list[str]]) == {"topic": "studio", "title": title, "message": message, "priority": priority, "tags": tags}
 
 
-def test_estimated_notice_formats_local_finish_clock_time(make_queue: Callable[[*tuple[Mapping[str, object], ...]], RenderQueue]) -> None:
+def test_estimated_notice_formats_local_finish_clock_time(queue: RenderQueue) -> None:
     """The first forecast over every job appends its local HH:MM clock time."""
-    queue, waiting, now = make_queue(), Progress(), datetime(2026, 6, 15, 14, 36, 15, tzinfo=UTC)
+    waiting, now = Progress(), datetime(2026, 6, 15, 14, 36, 15, tzinfo=UTC)
     measured = Progress(finished={queue.keys[0]: (Rendered(frame=1, tile=None, elapsed=timedelta(seconds=45, microseconds=250_000), machine="A"),)})
     (notice,) = Notice.due(queue, waiting, measured, now).to_list()
     finish = now + timedelta(minutes=1, seconds=30, microseconds=500_000)
@@ -123,7 +108,7 @@ def test_a_duration_is_stated_in_the_whole_seconds_already_passed(finish: dateti
 
 def test_a_listener_without_a_topic_sends_no_request(hosted: Hosted) -> None:
     """A listener holding no topic succeeds and its server receives nothing."""
-    url, received = hosted(lambda _: Answer())
+    url, received = hosted()
     assert Listener(url=url).publish(Notice.test()) == Ok(None)
     assert received == []
 
@@ -137,33 +122,33 @@ def test_a_listener_without_a_topic_sends_no_request(hosted: Hosted) -> None:
         *((503, header, 0.05) for header in ({}, {"retry-after": ""}, {"retry-after": "not-a-date"}, {"retry-after": "-1"}, {"retry-after": "0.5"})),
     ],
 )
-def test_refusals_without_a_permitted_retry_return_the_first_response(server: Server, status: int, header: dict[str, str], deadline: float) -> None:
+def test_refusals_without_a_permitted_retry_return_the_first_response(hosted: Hosted, status: int, header: dict[str, str], deadline: float) -> None:
     """Non-retryable status, a delay exceeding deadline, or invalid/missing Retry-After with too little time sends once."""
-    url, received = server(iter([Answer(status=status, headers=header)]))
+    url, received = hosted(Answer(status=status, headers=header))
     assert _status_fault(Listener(url=url, topic="studio", deadline=timedelta(seconds=deadline)).publish(Notice.test())) == status
     assert len(received) == 1
 
 
 @pytest.mark.parametrize("status, retry_after", [(429, "0"), (503, "0"), (503, "Sun, 06 Nov 1994 08:49:37 GMT"), (503, "Sunday, 06-Nov-94 08:49:37 GMT"), (503, "Sun Nov 6 08:49:37 1994")])
-def test_busy_server_retries_immediately_with_identical_payload(server: Server, status: int, retry_after: str) -> None:
+def test_busy_server_retries_immediately_with_identical_payload(hosted: Hosted, status: int, retry_after: str) -> None:
     """Zero Retry-After and a past date in each RFC 9110 format on a busy server retry the same request immediately."""
-    url, received = server(iter([Answer(status=status, headers={"retry-after": retry_after})]))
+    url, received = hosted(Answer(status=status, headers={"retry-after": retry_after}))
     assert Listener(url=url, topic="studio", deadline=timedelta(milliseconds=500)).publish(Notice.test()) == Ok(None)
     first, second = received
     assert (first.method, first.path, first.body) == (second.method, second.path, second.body)
 
 
-def test_a_server_that_stays_busy_receives_six_attempts(server: Server) -> None:
+def test_a_server_that_stays_busy_receives_six_attempts(hosted: Hosted) -> None:
     """Persistent 503 responses exhaust all six attempts and return the final response as a fault."""
     headers = {"retry-after": "0"}
-    url, received = server(iter([Answer(status=503, headers=headers)] * 5 + [Answer(status=429, headers=headers)]))
+    url, received = hosted(*(Answer(status=status, headers=headers) for status in (503,) * 5 + (429,)))
     assert _status_fault(Listener(url=url, topic="studio").publish(Notice.test())) == 429
     assert len(received) == 6
 
 
 def test_a_notice_carries_the_current_trace(hosted: Hosted) -> None:
     """A notice posted inside a sampled span sends its trace ID and sampled flag in traceparent."""
-    url, received = hosted(lambda _: Answer())
+    url, received = hosted()
     with TracerProvider(shutdown_on_exit=False).get_tracer("suite").start_as_current_span("render") as span:
         settled(Listener(url=url, topic="studio").publish(Notice.test()))
     (request,) = received
@@ -172,29 +157,20 @@ def test_a_notice_carries_the_current_trace(hosted: Hosted) -> None:
     assert int(stated[1], 16) & 1
 
 
-@pytest.mark.enable_socket
-def test_a_gated_stalled_server_produces_a_read_timeout_fault() -> None:
-    """A peer accepting a connection and holding on an event gate triggers ReadTimeout and releases cleanly."""
-    accepted = Event()
+def test_a_gated_stalled_server_produces_a_read_timeout_fault(hosted: Hosted) -> None:
+    """A peer holding a request until the client times out produces a read fault."""
     release = Event()
-    with socket.create_server(("127.0.0.1", 0)) as listener:
-        port = listener.getsockname()[1]
 
-        def stall() -> None:
-            connection, _ = listener.accept()
-            with connection:
-                connection.recv(4096)
-                accepted.set()
-                release.wait()
+    def stall(_request: Received) -> None:
+        release.wait()
 
-        peer = Thread(target=stall)
-        peer.start()
-        with ExitStack() as cleanup:
-            cleanup.callback(peer.join, timeout=5)
-            cleanup.callback(release.set)
-            outcome = Listener(url=f"http://127.0.0.1:{port}", topic="studio", timeout=timedelta(milliseconds=50)).publish(Notice.test())
-            assert len(refused(outcome, Reason.FAILED, cause=httpx2.ReadTimeout)) == 1
-            assert accepted.is_set()
+    url, received = hosted(respond=stall)
+    try:
+        outcome = Listener(url=url, topic="studio", timeout=timedelta(milliseconds=50)).publish(Notice.test())
+        assert len(refused(outcome, Reason.FAILED, cause=httpx2.ReadTimeout)) == 1
+        assert received
+    finally:
+        release.set()
 
 
 def test_a_notice_publishes_via_an_injected_client_without_sockets() -> None:

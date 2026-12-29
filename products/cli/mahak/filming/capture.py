@@ -17,7 +17,7 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.bindings.library import Progress
-from rasm.bindings.metal import Queue, Texture, Volume
+from rasm.bindings.metal import Queue, Texture
 from rasm.mahak.filming.shoots import Camera, ColorDecision, Ground, Reel, resolve_scene, Shoot, StartTrigger, Take, Transfer
 from rasm.mahak.subjects.captures import Capture, CAPTURE_MANIFEST, Entry
 from rasm.mahak.subjects.sources import Provenance, Route
@@ -144,27 +144,20 @@ def _scene(libraries: _CaptureSession, shoot: Shoot, take: Take, folder: Path, p
 
 
 def _start_time(playback: Playback, take: Take, progress: Progress, /) -> Outcome[float]:
-    match take.begins:
-        case StartTrigger() as trigger:
-
-            def exceeds_threshold(volume: Volume, /) -> bool:
-                box, values = volume.native, volume.read()
-                first = math.floor((trigger.height - box.place.origin.y) / box.extent.y * values.shape[1])
-                return bool(numpy.any(values[:, max(first, 0) :] > trigger.level))
-
-            field = SolverField(solver=trigger.solver, field=trigger.field)
-            for index in range(1, math.ceil(trigger.within / take.step) + 1):
-                moment = index * take.step
-                match playback.field(moment, field, progress=progress):
-                    case Error() as refused:
-                        return refused
-                    case Ok(volume) if not exceeds_threshold(volume):
-                        continue
-                    case Ok():
-                        return Ok(moment)
-            return Error(Fault.of(Reason.ABSENT, f"{trigger.within:g} s of {trigger.solver}", member=f"{trigger.field} over {trigger.level:g} above {trigger.height:g} m"))
-        case start:
-            return Ok(float(start))
+    trigger = take.begins
+    if not isinstance(trigger, StartTrigger):
+        return Ok(float(trigger))
+    field = SolverField(solver=trigger.solver, field=trigger.field)
+    for index in range(1, math.ceil(trigger.within / take.step) + 1):
+        moment = index * take.step
+        found = playback.field(moment, field, progress=progress)
+        if isinstance(found, Error):
+            return found
+        box, values = found.ok.native, found.ok.read()
+        first = math.floor((trigger.height - box.place.origin.y) / box.extent.y * values.shape[1])
+        if numpy.any(values[:, max(first, 0) :] > trigger.level):
+            return Ok(moment)
+    return Error(Fault.of(Reason.ABSENT, f"{trigger.within:g} s of {trigger.solver}", member=f"{trigger.field} over {trigger.level:g} above {trigger.height:g} m"))
 
 
 # --- [REELS]

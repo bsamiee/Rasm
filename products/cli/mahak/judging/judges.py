@@ -10,7 +10,6 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import auto
 from functools import cached_property, partial
-from itertools import chain
 import os
 from pathlib import Path
 import re
@@ -257,9 +256,9 @@ class FolderJudge(Judge):
         return pages.map(lambda held: {room: (path.with_name(f"{path.name}#{room}"), answer) for _, path, answers in sorted(held, key=lambda page: page[:2]) for room, answer in answers.items()})
 
     @property
-    def _visible_sessions(self) -> Mapping[str, Session]:
-        asked = {room: session for room, (session, _) in sorted(self.waiting.items())}
-        return {room: session for room, session in asked.items() if session.form is not Diagnosis} or asked
+    def _visible_sessions(self) -> Mapping[str, tuple[Session, str]]:
+        blind = {room: held for room, held in self.waiting.items() if held[0].form is not Diagnosis}
+        return blind or self.waiting
 
     @override
     async def fetch_reply(self, session: Session, /) -> Outcome[Option[_Reply]]:
@@ -288,7 +287,7 @@ class FolderJudge(Judge):
             files = (*((name, read_with(Path.read_bytes, path)) for name, path in session.files(self.study).items()), *((name, Ok(text)) for name, text in texts.items()))
             return completed(held.bind(partial(atomic_write, room / name)) for name, held in files)
 
-        visible = self._visible_sessions
+        visible = sorted(self._visible_sessions.items())
         data = msgspec.json.encode({
             "study": content_hash(Judge, self.study.name, self.name).hex()[:12],
             "questions": {
@@ -298,15 +297,15 @@ class FolderJudge(Judge):
                     "captions": session.captions,
                     "asked": session.asked,
                     "marks": session.marks,
-                    "refused": self.waiting[room][1],
+                    "refused": refused,
                 }
-                for room, session in visible.items()
+                for room, (session, refused) in visible
             },
             "attributes": {attribute.value: (attribute.label, attribute.question) for attribute in Attribute},
             "severities": {severity.value: severity.found for severity in Severity},
             "grades": tuple((step, SCALE.get(step, "")) for step in reversed(GRADE_STEPS)),
         }).replace(b"<", b"\\u003c")
-        rooms = completed(atomic_write(folder / room, partial(write_room, session)) for room, session in visible.items() if not (folder / room).is_dir())
+        rooms = completed(atomic_write(folder / room, partial(write_room, session)) for room, (session, _) in visible if not (folder / room).is_dir())
         return rooms.bind(lambda _: read_with(Path.read_bytes, page)).bind(lambda html: atomic_write(folder / page.name, html.replace(b"{{study}}", data)))
 
     def prune_pending(self) -> Outcome[object]:
@@ -332,17 +331,17 @@ class _QuestionOutcome(msgspec.Struct, frozen=True, kw_only=True):
         def decode_reply(reply: _Reply, /) -> Outcome[_QuestionOutcome]:
             invalid = partial(Fault.of, Reason.INVALID, reply.source if fresh else record.path)
             decoded = catch(msgspec.json.Decoder(session.form).decode, exception=msgspec.DecodeError)(reply.answer)
-            match decoded:
-                case Error(error):
-                    return Error(invalid(error))
-                case Ok(answer) if errors := active_messages(session.contradictions(answer)):
+
+            def accepted(answer: Answer, /) -> Outcome[_QuestionOutcome]:
+                if errors := active_messages(session.contradictions(answer)):
                     return Error(invalid("; ".join(errors)))
-                case Ok(answer):
-                    held = cls(session=session, answer=answer, model=reply.model, usage=reply.usage)
-                    if not fresh:
-                        return Ok(held)
-                    pictures = {name: (frame.file, frame.source_bounds) for name, frame in session.pictures.items()}
-                    return record.write(copy.replace(reply, question=session.question, pictures=pictures)).map(lambda _: held)
+                held = cls(session=session, answer=answer, model=reply.model, usage=reply.usage)
+                if not fresh:
+                    return Ok(held)
+                pictures = {name: (frame.file, frame.source_bounds) for name, frame in session.pictures.items()}
+                return record.write(copy.replace(reply, question=session.question, pictures=pictures)).map(lambda _: held)
+
+            return decoded.map_error(invalid).bind(accepted)
 
         async with judge.turns[record.path.name]:
             cached = await to_thread.run_sync(record.found)
@@ -482,5 +481,6 @@ async def consult_judges(comparison: Comparison, judges: tuple[Judge, ...], prep
     if comparison.faults or not judges or not (asked := prepared or questions(comparison)):
         return {}
 
-    await to_thread.run_sync(write_session_images, comparison, tuple(chain.from_iterable(judge.unanswered(asked) for judge in judges)))
+    missing = (session for judge in judges for session in judge.unanswered(asked))
+    await to_thread.run_sync(write_session_images, comparison, missing)
     return dict(zip((judge.name for judge in judges), await gathered(*(Judgment.collect(comparison, judge, asked) for judge in judges)), strict=True))

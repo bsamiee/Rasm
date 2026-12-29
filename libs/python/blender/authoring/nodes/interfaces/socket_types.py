@@ -47,16 +47,20 @@ DATA_TYPES: Final[Mapping[type[bpy.types.NodeSocket], "rna_enums.NodeSocketDataT
     bpy.types.NodeSocketSound: "SOUND",
     bpy.types.NodeSocketIntVector3D: "INT_VECTOR",
 })
-CARRIERS: Final[Mapping[type[bpy.types.NodeSocket], tuple[str, ...]]] = MappingProxyType({
-    bpy.types.NodeSocketInt: ("INT", "FLOAT"),
-    bpy.types.NodeSocketBool: ("BOOLEAN", "INT", "FLOAT"),
-    bpy.types.NodeSocketVector: ("VECTOR", "FLOAT_VECTOR", "VECTOR_FLOAT"),
-    bpy.types.NodeSocketColor: ("RGBA", "FLOAT_COLOR", "VECTOR", "FLOAT_VECTOR"),
-    bpy.types.NodeSocketRotation: ("ROTATION", "QUATERNION"),
-    bpy.types.NodeSocketMatrix: ("MATRIX", "FLOAT4X4", "TRANSFORM"),
+_ALTERNATIVES: Final[Mapping[type[bpy.types.NodeSocket], tuple[str, ...]]] = MappingProxyType({
+    bpy.types.NodeSocketInt: ("FLOAT",),
+    bpy.types.NodeSocketBool: ("INT", "FLOAT"),
+    bpy.types.NodeSocketVector: ("FLOAT_VECTOR", "VECTOR_FLOAT"),
+    bpy.types.NodeSocketColor: ("FLOAT_COLOR", "VECTOR", "FLOAT_VECTOR"),
+    bpy.types.NodeSocketRotation: ("QUATERNION",),
+    bpy.types.NodeSocketMatrix: ("FLOAT4X4", "TRANSFORM"),
 })
-"""Data types that carry a socket class, the closest first, as nodes over attributes name theirs apart from nodes over sockets and some take fewer."""
-SOCKET_BY_TEMPLATE: Final[Mapping[str, type[bpy.types.NodeSocket]]] = MappingProxyType({"VALUE": bpy.types.NodeSocketFloat, **{kind: socket for socket, kind in DATA_TYPES.items()}})
+SOCKET_TYPES: Final = MappingProxyType({
+    **{name: socket for socket, names in reversed(tuple(_ALTERNATIVES.items())) for name in names},
+    **{kind: socket for socket, kind in DATA_TYPES.items()},
+    "VALUE": bpy.types.NodeSocketFloat,
+})
+"""Native socket classes by data type, preferring the exact carrier over a compatible one."""
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -93,9 +97,10 @@ class NodeForm(msgspec.Struct, frozen=True):
 
 def base_socket(kind: type[bpy.types.NodeSocket]) -> type[bpy.types.NodeSocket]:
     """Returns the native value carrier of a refined builtin socket, retaining basic and custom socket classes."""
+    if kind in DATA_TYPES:
+        return kind
     rna = rna_definition(kind)
-    refined = kind not in DATA_TYPES and rna.base == rna_definition(bpy.types.NodeSocketStandard)
-    match try_downcast(bpy.types.Property, rna.properties.get("default_value")) if refined else None:
+    match try_downcast(bpy.types.Property, rna.properties.get("default_value")) if rna.base == rna_definition(bpy.types.NodeSocketStandard) else None:
         case bpy.types.FloatProperty(is_array=array):
             return bpy.types.NodeSocketVector if array else bpy.types.NodeSocketFloat
         case bpy.types.IntProperty(is_array=array):
@@ -109,17 +114,15 @@ def base_socket(kind: type[bpy.types.NodeSocket]) -> type[bpy.types.NodeSocket]:
 def carriers(kind: type[bpy.types.NodeSocket], /) -> tuple[str, ...]:
     """Data types that carry a socket class, the closest first."""
     shape = base_socket(kind)
-    return CARRIERS.get(shape, (DATA_TYPES.get(shape, "FLOAT"),))
+    return (DATA_TYPES.get(shape, "FLOAT"), *_ALTERNATIVES.get(shape, ()))
 
 
 @cache
-def declared_type(node: type[bpy.types.Node], address: str | int, /, *, output: bool) -> type[bpy.types.NodeSocket] | None:
-    """Socket class a node class declares at a position, identifier or name, none for a node that declares its sockets when it is placed."""
+def declared_sockets(node: type[bpy.types.Node], /, *, output: bool) -> Mapping[str | int, type[bpy.types.NodeSocket] | None]:
+    """Socket classes a node declares by position, identifier and name, absent for sockets created on placement."""
     template: Callable[[int], bpy.types.NodeInternalSocketTemplate | None] = getattr(node, "output_template" if output else "input_template", lambda _: None)
-    held = tuple(item for item in takewhile(lambda item: item is not None, map(template, count())) if item is not None)
-    named = {item.name: item for item in reversed(held)} | {item.identifier: item for item in reversed(held)}
-    found = next(iter(held[address : address + 1]), None) if isinstance(address, int) else named.get(address)
-    return None if found is None else SOCKET_BY_TEMPLATE.get(found.type)
+    held = tuple((item.name, item.identifier, SOCKET_TYPES.get(item.type)) for item in takewhile(lambda item: item is not None, map(template, count())) if item is not None)
+    return {**{name: shape for name, _, shape in reversed(held)}, **{identifier: shape for _, identifier, shape in reversed(held)}, **{index: shape for index, (_, _, shape) in enumerate(held)}}
 
 
 def data_member(kind: type[bpy.types.Node], /) -> str | None:

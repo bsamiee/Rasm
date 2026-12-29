@@ -1,6 +1,5 @@
 """Baked surfaces in shader nodes, and live nodes baked back into properties."""
 
-from collections.abc import Mapping
 from contextlib import ExitStack
 import math
 from pathlib import Path
@@ -29,6 +28,7 @@ from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.groups.definitions import node_group
 from rasm.nodes.trees.editing import tree_of
 from rasm.nodes.trees.keys import KeyedTree
+from rasm.nodes.trees.links import endpoints
 from rasm.records.progress import run_steps
 from rasm.testing.outcomes import settled
 from rasm.textures.materials.listing import packaged_listing
@@ -50,18 +50,26 @@ class _Cut(msgspec.Struct, frozen=True, kw_only=True):
 # --- [NODES]
 
 
-def worn_paint(uv_map: str, paint: Mapping[str, Input]) -> dict[str, Input]:
+def worn_paint(uv_map: str) -> dict[str, Input]:
     """State a group that lays paint over bare metal, all paint at the left edge and all metal at the right."""
+    coordinates, tangent = uv_frame(uv_map)
 
     @node_group(bpy.types.ShaderNodeTree)
     def laid(worn: Expr) -> Annotated[Expr, bpy.types.NodeSocketShader]:
-        coated: dict[str | int, Input] = {"Base Color": (0.6, 0.1, 0.05, 1.0), "Roughness": 0.5, "Coat Weight": 0.8, "Coat Roughness": 0.1, **paint}
-        bare: tuple[tuple[str | int, Input], ...] = (("Base Color", (0.9, 0.7, 0.4, 1.0)), ("Edge Tint", (1.0, 1.0, 1.0, 1.0)), ("Roughness", 0.2))
-        body = Expr(kind=bpy.types.ShaderNodeBsdfPrincipled, inputs=tuple(coated.items()), socket=0, socket_type=bpy.types.NodeSocketShader)
-        metal = Expr(kind=bpy.types.ShaderNodeBsdfMetallic, inputs=bare, members={"fresnel_type": "F82"}, socket=0, socket_type=bpy.types.NodeSocketShader)
+        body = Expr.of(
+            bpy.types.ShaderNodeBsdfPrincipled,
+            inputs={"Base Color": (0.6, 0.1, 0.05, 1.0), "Roughness": 0.5, "Coat Weight": 0.8, "Coat Roughness": 0.1, "Anisotropic": 0.5, "Anisotropic Rotation": 0.25, "Tangent": tangent},
+            socket_type=bpy.types.NodeSocketShader,
+        )
+        metal = Expr.of(
+            bpy.types.ShaderNodeBsdfMetallic,
+            inputs={"Base Color": (0.9, 0.7, 0.4, 1.0), "Edge Tint": (1.0, 1.0, 1.0, 1.0), "Roughness": 0.2},
+            fresnel_type="F82",
+            socket_type=bpy.types.NodeSocketShader,
+        )
         return Expr.of(bpy.types.ShaderNodeMixShader, worn, body, metal, socket_type=bpy.types.NodeSocketShader)
 
-    return {"surface": laid(uv_frame(uv_map)[0]["X"])}
+    return {"surface": laid(coordinates["X"])}
 
 
 def shown(node: bpy.types.Node, name: str) -> NDArray[numpy.float64]:
@@ -69,9 +77,9 @@ def shown(node: bpy.types.Node, name: str) -> NDArray[numpy.float64]:
     return numpy.ravel(numpy.asarray(node.path_resolve(f'inputs["{name}"].default_value'), numpy.float64))
 
 
-def only(tree: bpy.types.NodeTree, kind: type[bpy.types.Node]) -> bpy.types.Node:
+def only[N: bpy.types.Node](tree: bpy.types.NodeTree, kind: type[N]) -> N:
     """Find the one node of a class."""
-    (found,) = (node for node in tree.nodes if node.bl_idname == kind.__name__)
+    (found,) = (node for node in tree.nodes if isinstance(node, kind))
     return found
 
 
@@ -139,11 +147,15 @@ def test_rebuilding_one_openpbr_material_preserves_the_others_texture_bindings(a
     first, second = map(bpy.data.materials.new, ("First", "Second"))
     original = authored(first, base)
     untouched = authored(second, base)
+    bindings = images(untouched)
     edited = authored(first, replacement)
     assert edited == original
     assert edited != untouched
-    assert len(images(untouched) & images(edited)) == 1
-    assert len(images(untouched) ^ images(edited)) == 2
+    assert images(untouched) == bindings
+    changed = images(edited)
+    assert None not in bindings | changed
+    assert len(bindings & changed) == 1
+    assert len(bindings ^ changed) == 2
     for tree in (untouched, edited):
         assert {node.uv_map for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeUVMap | bpy.types.ShaderNodeNormalMap)} == {"Weave"}
         output = tree.get_output_node("ALL")
@@ -278,6 +290,7 @@ def test_a_body_and_its_metal_keep_a_color_each_where_both_show() -> None:
     paint, brass = (0.6, 0.1, 0.05), (0.9, 0.7, 0.4)
     placed = SurfaceFields.from_maps(stored(base_color=(*paint, 1.0), conductor=(*brass, 0.5)), uv_map="Chart", name="Worn").outputs(1.0)
     parts = [(dict(closure.inputs), area) for closure, area in closures(placed["surface"]).items()]
+    assert len(parts) == 2
     colors = {held["Base Metalness"]: (area, numpy.asarray(held["Base Color"], numpy.float64)[:3].tolist()) for held, area in parts}
     assert colors == {0.0: (0.5, pytest.approx(paint)), 1.0: (0.5, pytest.approx(brass))}
 
@@ -303,12 +316,10 @@ def test_texture_set_binds_the_tiles_of_one_kind_as_one_data_image(addon: Addon,
     setup, _ = settled(Textured.from_paths(paths))
     tree = settled(tree_of(settled(install_surface("Stone", setup.outputs(), addon.manifest.id))))
     shader = only(tree, bpy.types.ShaderNodeBsdfOpenPBR)
-    (texture,) = (link.from_node for link in tree.links if link.to_socket == shader.inputs["Specular Roughness"])
-    assert isinstance(texture, bpy.types.ShaderNodeTexImage)
+    texture = only(tree, bpy.types.ShaderNodeTexImage)
+    assert [source for source, _, target, inlet in map(endpoints, tree.links) if target == shader and inlet.name == "Specular Roughness"] == [texture]
     assert texture.image is not None
     assert (texture.image.colorspace_settings.is_data, {tile.number for tile in texture.image.tiles}) == (True, {1001, 1002})
-    (image,) = (node.image for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeTexImage))
-    assert texture.image == image
 
 
 # --- [BAKING]
@@ -365,8 +376,7 @@ def test_bake_resolves_signed_output_after_artist_renames_a_shared_panel_key(add
 def test_a_live_bake_keeps_the_sign_of_a_highlight_along_v(addon: Addon, receiver_uv: Receiver) -> None:
     """Turn the stretch of the paint a quarter from U, which a color socket would store as 0."""
     receiver, material, uv = receiver_uv
-    brushed = {"Anisotropic": 0.5, "Anisotropic Rotation": 0.25, "Tangent": uv_frame(uv.name)[1]}
-    settled(install_surface(material, worn_paint(uv.name, brushed), addon.manifest.id, method="BUMP"))
+    settled(install_surface(material, worn_paint(uv.name), addon.manifest.id, method="BUMP"))
     narrow = (1.0 - 0.9 * 0.5) ** 2
     maps = shaded(receiver, uv.name)
     stretch = numpy.broadcast_to(maps["haze_anisotropy"], (*maps.extent, 2))

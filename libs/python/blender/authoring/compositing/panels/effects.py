@@ -87,8 +87,8 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return MappingProxyType({
             row.kind: (
                 *(held for held in row.registers if isinstance(held, Operator) and held.form is not None and issubclass(held.form, EffectForm)),
-                self.commands.duplicating,
-                self.commands.resetting,
+                self.commands.edits[self.commands.duplicate_effect],
+                self.commands.edits[self.commands.reset_effect],
             )
             for row in self.commands.catalog.effects
         })
@@ -145,10 +145,11 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             case bpy.types.Scene() as scene if (
                 isinstance(entry := scene.compositor_effects.active, bpy.types.SceneCompositorEffect) and self.commands.catalog.running(entry, addon.manifest.id) is not None
             ):
+                move = self.commands.edits[self.commands.move_effect]
                 actions = (
-                    (self.commands.removing, "REMOVE", {}),
-                    *((self.commands.moving, icon, {"toward": step.name}) for step, icon in ((Toward.UP, "TRIA_UP"), (Toward.DOWN, "TRIA_DOWN"))),
-                    (self.commands.moving, "SORT_ASC", {}),
+                    (self.commands.edits[self.commands.remove_effect], "REMOVE", {}),
+                    *((move, icon, {"toward": step.name}) for step, icon in ((Toward.UP, "TRIA_UP"), (Toward.DOWN, "TRIA_DOWN"))),
+                    (move, "SORT_ASC", {}),
                 )
                 for command, icon, values in actions:
                     Button(OperatorCall(command, {"name": entry.name, **values}), text="", icon=icon).draw(layout, context, addon)

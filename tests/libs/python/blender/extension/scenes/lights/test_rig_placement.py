@@ -1,5 +1,6 @@
 """Rigs placed from values in a file no add-on is registered in, and the light Cycles brings from them."""
 
+from copy import replace
 import math
 from pathlib import Path
 
@@ -20,7 +21,6 @@ from rasm.testing.outcomes import settled
 
 CLEAR = ClearSky(sun=Angle(azimuth=1.0, elevation=math.radians(40.0)))
 GRAY = 0.18
-OVERHEAD = Angle(elevation=math.pi / 2.0)
 SQUARE_ACROSS_60_DEGREES = 4.0 / math.pi * math.sin(math.pi / 6.0) * math.atan(math.sin(math.pi / 6.0))
 
 # --- [FIXTURES] -------------------------------------------------------------------------
@@ -79,17 +79,18 @@ def gray_card(camera_scene: bpy.types.Scene) -> bpy.types.Object:
 def test_a_level_gray_card_shows_the_stated_light_under_any_rig(rig: Rig, white: float | NDArray[numpy.float64], gray_card: bpy.types.Object, camera_scene: bpy.types.Scene, tmp_path: Path) -> None:
     """Put the stated lux on a card facing up from lamps at any angle, size and distance, and hide a flag between card and camera from the camera alone."""
     assert gray_card.name in camera_scene.objects
-    metered = Rig(illuminance=2000.0, meter=OVERHEAD, lights=rig.lights, sky=rig.sky, cards=rig.cards)
+    metered = replace(rig, illuminance=2000.0, meter=Angle(elevation=math.pi / 2.0))
     use_cycles(camera_scene, samples=256, resolution=(8, 8), film_transparent=False)
     image = camera_scene.render.image_settings
     image.media_type = "IMAGE"
     image.file_format, image.color_depth = "OPEN_EXR", "32"
-    camera_scene.render.filepath = str(tmp_path / "card.exr")
+    path = tmp_path / "card.exr"
+    camera_scene.render.filepath = str(path)
 
     settled(place_rig(camera_scene, metered, namespace="studio", radius=0.1))
     assert bpy.ops.render.render(write_still=True) == {"FINISHED"}
 
-    shown = read_exr(tmp_path / "card.exr")[..., :3].mean((0, 1)) * 2.0**metered.exposure / GRAY
+    shown = read_exr(path)[..., :3].mean((0, 1)) * 2.0**metered.exposure / GRAY
     numpy.testing.assert_allclose(shown, white, rtol=0.03)
 
 
@@ -105,11 +106,14 @@ def test_skies_of_two_rigs_lie_over_one_another_and_over_the_scene_world(scene: 
 
     settled(place_rig(scene, lit, namespace="studio", target=first, radius=1.0))
     sky = scene.world
+    assert sky is not None
+    assert sky != home
     settled(place_rig(scene, dark, namespace="studio", target=second, radius=1.0))
     assert scene.world == sky
 
     settled(place_rig(scene, lit, namespace="studio", target=second, radius=1.0))
     over = scene.world
+    assert over is not None
     assert over not in {sky, home}
     settled(remove_rig(scene, namespace="studio", target=first))
     assert scene.world == over

@@ -54,10 +54,8 @@ class LiveDesigns:
     _edited: bool = False
     _changed: set[int] = field(default_factory=set)
     _asked: set[int] = field(default_factory=set)
-    _heard: int = 0
-    _met: int = 0
     _deaf: bool = False
-    _quiet: float = 0.0
+    _quiet: float | None = None
     _rests: float | None = None
     _follows: bool | None = None
     _bakes: dict[int, tuple[ObjectBake, frozenset[int]]] = field(default_factory=dict)
@@ -114,9 +112,11 @@ class LiveDesigns:
         gone = {block.session_uid for block in moved}
         self._bakes = {uid: (bake, read if read.isdisjoint(gone) and not (around and bake.settings.surroundings is not None) else frozenset()) for uid, (bake, read) in self._bakes.items()}
 
-    def read(self, item: bpy.types.Object, /) -> ObjectBake | None:
-        """Return the most recent bake, including one whose geometry must be read again."""
-        return held[0] if (held := self._bakes.get(item.session_uid)) is not None else None
+    def read(self, item: bpy.types.Object, slots: Callable[[bpy.types.Material], bool] | None = None, /, *, preview: bool = False) -> Outcome[ObjectBake]:
+        """Read the chosen materials over the latest bake. Only a live preview can rely on every geometry change having been heard."""
+        library: Outcome[MaterialLibrary | None] = LIBRARY[self.addon]() if preview or worn_designs(item) else Ok(None)
+        earlier, sources = self._bakes.get(item.session_uid, (None, frozenset()))
+        return library.bind(lambda held: ObjectBake.of(bpy.context, item, held, slots=slots, earlier=earlier, unchanged=preview and bool(sources)))
 
     def keep(self, bake: ObjectBake, /) -> None:
         """Keep the newest readings that fit for the active object and those that follow their surroundings."""
@@ -154,13 +154,9 @@ class LiveDesigns:
 
     def _ask(self, quiet: float, /) -> None:
         window = bpy.context.window
-        self._heard, self._quiet = self._heard + 1, time.monotonic() + quiet
+        self._quiet = time.monotonic() + quiet
         self._window = self._window if window is None else window.as_pointer()
         self.addon.scheduler.repeat(self.advance, persistent=False)
-
-    def _noticed(self) -> bool:
-        """Whether something changed since the pass at work began."""
-        return self._met != self._heard
 
     # --- [FORMING]
 
@@ -170,7 +166,7 @@ class LiveDesigns:
         windows = {} if manager is None else {window.as_pointer(): window for window in manager.windows}
         window = windows.get(self._window) or next(iter(windows.values()), None)
         if window is None:
-            self.stop()
+            self.close()
             return Ok(None)
         self._course = self._course or self._forming()
         with bpy.context.temp_override(window=window), self._unheard():
@@ -180,7 +176,7 @@ class LiveDesigns:
                 self._course = None
                 return Ok(None)
             except (ReferenceError, RuntimeError) as error:
-                self.stop()
+                self.close()
                 self.message = str(error)
                 return Error(Fault.of(Reason.FAILED, "live design", error))
 
@@ -198,27 +194,32 @@ class LiveDesigns:
         finally:
             self._deaf = False
 
+    def _pending(self) -> bool:
+        """Whether another edit arrived while the generator was suspended."""
+        return self._quiet is not None
+
     def _forming(self) -> Generator[float]:
         """Forms the active object until it shows its designs as they stand, then the others an edit reached.
 
         Yields:
             Seconds to the next step.
         """
-        while self._noticed():
-            while self._occupied() or time.monotonic() < self._quiet:
+        while self._quiet is not None:
+            if self._occupied() or time.monotonic() < self._quiet:
                 yield _WAIT
-            self._met, item = self._heard, bpy.context.active_object
+                continue
+            self._quiet, item = None, bpy.context.active_object
             designs = () if item is None else _live_designs(item)
             if item is not None and designs and (self._edited or item.session_uid in self._asked or any(design.formed for design in designs)):
                 yield from self._formed(item, active=True)
             done = set() if item is None else {item.session_uid}
-            while self._rests is not None and not self._noticed() and time.monotonic() < self._rests:
+            while self._rests is not None and not self._pending() and time.monotonic() < self._rests:
                 yield _WAIT
-            while not self._noticed() and (other := self._stale(done)) is not None:
+            while not self._pending() and (other := self._stale(done)) is not None:
                 done.add(other.session_uid)
                 yield from self._formed(other, active=False)
                 yield 0.0
-            if not self._noticed():
+            if not self._pending():
                 self._changed.clear()
                 self._asked.clear()
                 self._edited = False
@@ -244,24 +245,21 @@ class LiveDesigns:
         """
         materials, uid = {design.material for design in _live_designs(item)}, item.session_uid
 
-        def read(library: MaterialLibrary, /) -> Outcome[tuple[ObjectBake, str]]:
-            earlier, sources = self._bakes.get(uid, (None, frozenset()))
-            bake = ObjectBake.of(bpy.context, item, library, slots=materials.__contains__, earlier=earlier, unchanged=bool(sources))
-            return bake.bind(lambda held: held.identity().map(lambda full: (held, full)))
-
-        match LIBRARY[self.addon]().bind(read):
-            case Error(faults):
-                self.message = faults[0].message
-            case Ok((bake, full)):
-                self.message, shows, coarse = "", self.shows(item), draft_of(full)
-                self.keep(bake)
-                if (active or bake.filed or uid in self._asked) and shows not in {full, coarse}:
-                    yield from self._baking(bake.draft, coarse, whole=True)
-                rested = time.monotonic() + (_REST if active else 0.0)
-                while shows != full and not self._noticed() and time.monotonic() < rested:
-                    yield _WAIT
-                if shows != full and not self._noticed() and not bake.filed:
-                    yield from self._baking(bake, full, whole=False)
+        read = self.read(item, materials.__contains__, preview=True)
+        identified: Outcome[tuple[ObjectBake, str]] = read.bind(lambda held: held.identity().map(lambda full: (held, full)))
+        if isinstance(identified, Error):
+            self.message = identified.error[0].message
+            return
+        bake, full = identified.ok
+        self.message, shows, coarse = "", self.shows(item), draft_of(full)
+        self.keep(bake)
+        if (active or bake.filed or uid in self._asked) and shows not in {full, coarse}:
+            yield from self._baking(bake.draft, coarse, whole=True)
+        rested = time.monotonic() + (_REST if active else 0.0)
+        while shows != full and not self._pending() and time.monotonic() < rested:
+            yield _WAIT
+        if shows != full and not self._pending() and not bake.filed:
+            yield from self._baking(bake, full, whole=False)
 
     def _baking(self, bake: ObjectBake, identity: str, /, *, whole: bool) -> Generator[float]:
         """Bakes an object into images of this session, or into files beside the .blend file where they are many or large, and shows it, `whole` even where another change waits.
@@ -279,7 +277,7 @@ class LiveDesigns:
                 yield 0.0
                 while self._occupied():
                     yield _WAIT
-                if self._noticed() and not whole:
+                if self._pending() and not whole:
                     return
             shown: Outcome[ShownMaps] = run_steps(steps)
         match shown:
@@ -312,22 +310,13 @@ class LiveDesigns:
 
     # --- [LIFECYCLE]
 
-    def stop(self) -> None:
+    def close(self) -> None:
         """Drops what is being formed and what was read of the objects, before a change of the file takes them away."""
         if self._course is not None:
             self._course.close()
         self._bakes.clear()
         self._follows = None
-        self._course, self._rests, self._met = None, None, self._heard
-
-
-@contextmanager
-def _live(addon: Addon, /) -> Generator[LiveDesigns]:
-    held = LiveDesigns(addon)
-    try:
-        yield held
-    finally:
-        held.stop()
+        self._course = self._rests = self._quiet = None
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -342,7 +331,7 @@ def live_updates(addon: Addon, /) -> Declarations:
 
     def imported(found: bpy.types.BlendImportContext, /) -> Outcome[None]:
         brought = {item.id for item in found.import_items}
-        return _fitted(tuple(tree for tree in design_trees() if tree in brought))
+        return fit_designs(trees=tuple(tree for tree in design_trees() if tree in brought))
 
     def heard(act: Callable[[LiveDesigns], Outcome[None]], /) -> Callable[[], Outcome[None]]:
         return lambda: act(LIVE[addon])
@@ -351,7 +340,7 @@ def live_updates(addon: Addon, /) -> Declarations:
         LIVE,
         Handler(events.depsgraph_update_post, edited),
         Handler(events.frame_change_post, partial(edited, frame=True)),
-        *(Handler(event, heard(lambda live: Ok(live.stop()))) for event in (events.undo_pre, events.redo_pre, events.load_pre)),
+        *(Handler(event, heard(lambda live: Ok(live.close()))) for event in (events.undo_pre, events.redo_pre, events.load_pre)),
         *(Handler(event, heard(LiveDesigns.revert)) for event in (events.undo_post, events.redo_post)),
         Handler(events.save_pre, pack_session_images),
         Handler(events.load_post, fit_designs),
@@ -362,9 +351,12 @@ def live_updates(addon: Addon, /) -> Declarations:
     )
 
 
-def fit_designs() -> Outcome[None]:
-    """Brings every design to the units of the scene, each length as long as before, and every node that lays one to the names of its fields."""
-    return _fitted(design_trees())
+def fit_designs(*, trees: tuple[DesignTree, ...] | None = None) -> Outcome[None]:
+    """Brings imported designs or the whole file to scene units without changing lengths, then updates the names of shared fields."""
+    selected = design_trees() if trees is None else trees
+    seq.iter(lambda tree: tree.update_tag())(tree for tree in selected if tree.settle())
+    seq.iter(GroupNode.arrange)(node for tree in selected if not tree.is_linked for node in tree.nodes if isinstance(node, GroupNode))
+    return Ok(None)
 
 
 def worn_designs(item: bpy.types.Object, /) -> tuple[MaterialDesign, ...]:
@@ -402,14 +394,6 @@ def copied_material(pair: tuple[bpy.types.Material, bpy.types.Material], /) -> s
     return f"{prior.name} is worn elsewhere too, so this object now has its own copy, {held.name}"
 
 
-def _fitted(trees: tuple[DesignTree, ...], /) -> Outcome[None]:
-    for tree in trees:
-        if tree.settle():
-            tree.update_tag()
-    seq.iter(GroupNode.arrange)(node for tree in trees if not tree.is_linked for node in tree.nodes if isinstance(node, GroupNode))
-    return Ok(None)
-
-
 def _live_designs(item: bpy.types.Object, /) -> tuple[MaterialDesign, ...]:
     """Designs of an object, none where one of them waits for a press of Bake."""
     designs = worn_designs(item)
@@ -418,7 +402,7 @@ def _live_designs(item: bpy.types.Object, /) -> tuple[MaterialDesign, ...]:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-LIVE: Final = Resource[LiveDesigns](made=_live, renewed=lambda held: LiveDesigns(held.addon))
+LIVE: Final = Resource[LiveDesigns](made=lambda addon: closing(LiveDesigns(addon)), renewed=lambda held: LiveDesigns(held.addon))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

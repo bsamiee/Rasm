@@ -198,6 +198,11 @@ class Entry[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True,
     enables: frozenset[Enabled] | None = None
     key: str = ""
 
+    @property
+    def kind(self) -> Identifier:
+        """Catalog key of the record, independent of the entry's position in a stack."""
+        return item_key(type(self.record))
+
     def with_controls(self, values: Mapping[Identifier, object], /) -> Self:
         """Substitutes control values or socket expressions in both the effect and its blend."""
         if not values:
@@ -215,7 +220,7 @@ class Entry[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True,
 
     def mixed(self, share: float, /) -> Self:
         """Returns the effect at a share of its opacity."""
-        blend = Blend() if self.blend is None else self.blend
+        blend = self.blend or Blend()
         return msgspec.structs.replace(self, blend=msgspec.structs.replace(blend, opacity=min(float(stated(blend.opacity)) * share, 1.0)))
 
 
@@ -270,7 +275,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     run a new one, and what it asks of the scene.
     """
 
-    _record: type[R]
+    record: Final[type[R]]
     layout: Interface | None = None
     mix: Mix = Mix.INPUT
     pointwise: bool = False
@@ -295,11 +300,6 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         if self.usual is None and self.main is not None and (record := self.default) is not None:
             metadata = (entry for key, part in controls(record) if key == self.main for _, entries in value_types(part.annotation) for entry in reversed(entries) if isinstance(entry, msgspec.Meta))
             msgspec.structs.force_setattr(self, "usual", next((extra["usual"] for entry in metadata if (extra := entry.extra) is not None and "usual" in extra), None))
-
-    @property
-    def record(self) -> type[R]:
-        """Type of the controls accepted by this effect."""
-        return self._record
 
     @cached_property
     def kind(self) -> Identifier:
@@ -356,7 +356,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     def interface_of(self, entry: Entry[CompositorRecord], /) -> Interface:
         """Inputs of the group an entry needs: its controls, the hidden inputs, and the blend where the result mixes."""
         shown = self.layout if self.layout is not None else controlled(entry.record)
-        mixing = () if self.mix is Mix.REPLACE else (InterfacePanel.of(item_key(Entry.blend), Blend() if entry.blend is None else entry.blend),)
+        mixing = () if self.mix is Mix.REPLACE else (InterfacePanel.of(item_key(Entry.blend), entry.blend or Blend()),)
         return msgspec.structs.replace(shown, inputs=(*shown.inputs, *self.hidden), panels=(*shown.panels, *mixing))
 
     def controls(self, entry: Entry[CompositorRecord], /) -> Mapping[Identifier, Part]:
@@ -400,7 +400,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         """Returns the entry a structure and the values of its inputs make."""
         drawn = {key: value for key, value in values.items() if isinstance(value, EditorSettings)}
         plain = {key: value for key, value in values.items() if not isinstance(value, EditorSettings)}
-        blend = Blend() if structure.blend is None else structure.blend
+        blend = structure.blend or Blend()
         return decode_controls(structure.record, plain).bind(
             lambda record: decode_controls(blend, plain, Entry.blend).map(lambda mixing: Entry(record, blend=mixing, key=structure.key).with_controls(drawn))
         )

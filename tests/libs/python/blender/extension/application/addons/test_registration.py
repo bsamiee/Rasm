@@ -235,10 +235,13 @@ def test_registration_acquires_both_nested_native_property_group_types(registere
         setattr(bpy.types.Scene, name, bpy.props.PointerProperty(type=group))
         attached.callback(delattr, bpy.types.Scene, name)
         settings = getattr(scene, name)
-        first, second = settings.entries.add(), settings.entries.add()
-        assert (first.weight, second.weight, settings.active.weight) == (2.5, 2.5, 2.5)
         weights = (1.25, 4.5, 7.75)
-        first.weight, second.weight, settings.active.weight = weights
+        for weight in weights[:-1]:
+            entry = settings.entries.add()
+            assert entry.weight == 2.5
+            entry.weight = weight
+        assert settings.active.weight == 2.5
+        settings.active.weight = weights[-1]
 
         restored = getattr(blend_file.reload(), name)
         assert (*(entry.weight for entry in restored.entries), restored.active.weight) == weights

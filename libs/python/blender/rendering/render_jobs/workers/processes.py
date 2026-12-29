@@ -22,12 +22,11 @@ from time import monotonic
 from typing import Final, IO
 import zlib
 
-from expression import Error
-from expression.collections import seq
+from expression import Error, Ok
 from expression.extra.result import catch
 from opentelemetry import propagate
 
-from rasm.records.faults import completed, Fault, Faults, Outcome, Reason
+from rasm.records.faults import Fault, Faults, Outcome, Reason
 from rasm.render_jobs.errors import JobReason
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -263,54 +262,44 @@ def run_with_files(
     """
     argv = (*(command or ("sh", "-c")), _SCRIPT.format(program=shell_line(program, {})))
 
-    def exchanged(folder: Path, child: subprocess.Popen[bytes]) -> Outcome[None]:
+    def exchanged(child: subprocess.Popen[bytes]) -> Outcome[None]:
         try:
             if child.stdin is not None:
-                _send(child.stdin, files)
-            return completed(_results(child.stdout, folder, received) if child.stdout is not None else ()).map(lambda _: None)
+                with child.stdin, tarfile.open(fileobj=child.stdin, mode="w|gz", compresslevel=1) as archive:
+                    for name, content in files.items():
+                        if isinstance(content, Path):
+                            archive.add(content, arcname=name)
+                        else:
+                            entry = tarfile.TarInfo(name)
+                            entry.size = len(content)
+                            archive.addfile(entry, BytesIO(content))
+            return _results(child.stdout, Path(folder), received) if child.stdout is not None else Ok(None)
         except (OSError, EOFError, tarfile.TarError, zlib.error) as error:
             if catch(child.wait, exception=subprocess.TimeoutExpired)(timeout=1.0).is_error():
                 child.kill()
             return Error(Fault.of(Reason.FAILED, shlex.join(program), error))
 
     with TemporaryDirectory(dir=scratch) as folder:
-        return spawn(argv, owned=True, stderr=subprocess.PIPE).bind(lambda child: attended(argv, child, partial(exchanged, Path(folder)), owned=True, stopped=stopped))
+        return spawn(argv, owned=True, stderr=subprocess.PIPE).bind(lambda child: attended(argv, child, exchanged, owned=True, stopped=stopped))
 
 
-def _send(stream: IO[bytes], files: Mapping[str, bytes | Path], /) -> None:
-    """Writes the files as one archive and closes the stream."""
-
-    def add(archive: tarfile.TarFile, name: str, content: bytes | Path) -> None:
-        match content:
-            case bytes():
-                entry = tarfile.TarInfo(name)
-                entry.size = len(content)
-                archive.addfile(entry, BytesIO(content))
-            case Path():
-                archive.add(content, arcname=name)
-
-    with stream, tarfile.open(fileobj=stream, mode="w|gz", compresslevel=1) as archive:
-        seq.iter(lambda item: add(archive, *item))(files.items())
-
-
-def _results(stream: IO[bytes], folder: Path, received: Callable[[str, Path], Outcome[object]], /) -> Iterator[Outcome[object]]:
+def _results(stream: IO[bytes], folder: Path, received: Callable[[str, Path], Outcome[object]], /) -> Outcome[None]:
     """Unpacks consecutive archives, handing over what each held once its closing marker has arrived. They travel compressed, as some commands rewrite paths in the text they pass on."""
     with (
-        open(stream.fileno(), "rb", buffering=0, closefd=False) as arriving,
-        GzipFile(fileobj=arriving) as sent,
+        GzipFile(fileobj=stream) as sent,
         tarfile.open(fileobj=sent, mode="r|", ignore_zeros=True) as archive,  # ruff: ignore[tarfile-ignore-zeros-true]
     ):
         name: str | None = None
         for member in archive:
-            match member.name, name:
-                case str(held), None if held == _DONE:
-                    continue
-                case str(held), str(finished) if held == _DONE:
-                    yield received(finished, folder / finished)
-                    name = None
-                case held, _:
-                    archive.extract(member, folder, filter="data")
-                    name = name or str(PurePosixPath(held))
+            if member.name != _DONE:
+                archive.extract(member, folder, filter="data")
+                name = name or str(PurePosixPath(member.name))
+            elif name is not None:
+                result = received(name, folder / name)
+                if isinstance(result, Error):
+                    return result
+                name = None
+    return Ok(None)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

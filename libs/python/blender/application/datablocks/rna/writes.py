@@ -9,12 +9,12 @@ from types import MappingProxyType
 from typing import Final, Self
 
 import bpy
-from expression import Error, Ok, Option
+from expression import Error, Ok
 import msgspec
 
 from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.rna.contents import Address, anchor, Held, Items, replaced, surroundings, within
-from rasm.datablocks.rna.descriptors import CustomProperty, Descriptor, member_at
+from rasm.datablocks.rna.descriptors import Descriptor, member_at
 from rasm.datablocks.rna.paths import joined, steps
 from rasm.datablocks.rna.structs import BpyStruct, recast, rna_definition, RnaOwner, target_type
 from rasm.datablocks.rna.values import Assignable, Value
@@ -101,17 +101,8 @@ def write(owner: RnaOwner, values: Mapping[str, Assignable], /, *, scope: ExitSt
 
 def differing[V: Assignable](owner: RnaOwner, values: Mapping[str, V]) -> dict[str, V]:
     """Returns the members whose live value is another, a missing path among them."""
-    return {path: value for path, value in values.items() if not any(found.same for found in reading(owner, path, value).to_list())}
-
-
-def scoped(owner: RnaOwner, values: Mapping[str, Assignable], scope: ExitStack | None, /) -> WriteReport:
-    """Writes members and has the scope put back all that moved."""
-    if scope is None:
-        return written(owner, values)
-    report, before = traced(owner, values)
-    if report.prior:
-        scope.callback(lambda: unwrap(put(before).outcome))
-    return report
+    live = _read(owner, values)
+    return {path: value for path, value in values.items() if path not in live or not live[path].same}
 
 
 def put(values: Mapping[Address, Held], /) -> WriteReport:
@@ -121,55 +112,81 @@ def put(values: Mapping[Address, Held], /) -> WriteReport:
         What went back by full data path, with what is gone or can no longer hold its value under `skipped`.
     """
 
-    def owners(held: Mapping[Address, Held]) -> Iterable[tuple[RnaOwner, tuple[tuple[str, Held], ...]]]:
-        return grouped((owner, (path, value)) for (owner, path), value in held.items()).items()
+    def owners(held: Mapping[Address, Held]) -> Iterator[tuple[RnaOwner, dict[str, Assignable]]]:
+        for owner, rows in grouped((owner, (path, value)) for (owner, path), value in held.items()).items():
+            yield owner, {joined(path, rest): item for path, value in rows for rest, item in (value.values.items() if isinstance(value, Items) else (("", value),))}
 
-    done = tuple((owner, *traced(owner, dict(rows))) for owner, rows in owners(values))
-    moved = {at: value for *_, before in done for at, value in before.items() if at not in values}
-    lost = tuple(fault.subject for owner, rows in owners(moved) for faults in written(owner, dict(rows)).outcome.swap().to_option().to_list() for fault in faults)
-    report = WriteReport.join(answer.beneath(repr(owner)) for owner, answer, _ in done)
+    before: dict[Address, Held] = {}
+    report = WriteReport.join(scoped(owner, rows, record=before.update).beneath(repr(owner)) for owner, rows in owners(values))
+    moved = {at: value for at, value in before.items() if at not in values}
+    lost = tuple(fault.subject for owner, rows in owners(moved) for fault in scoped(owner, rows).outcome.swap().default_value(()))
     return copy.replace(report, skipped=(*report.skipped, *lost))
 
 
 # --- [PASSES]
 
 
-def written(owner: RnaOwner, values: Mapping[str, Held], /) -> WriteReport:
-    """Writes members in passes until each holds its value or a pass leaves them as an earlier one did."""
-    rows = dict(flattened(values))
+def _read(owner: RnaOwner, rows: Mapping[str, Assignable], /) -> dict[str, Reading]:
+    """Reads the member values and the order in which Blender can accept them."""
+    return {
+        path: Reading(held, member.equal(held, value), (not isinstance(prop, bpy.types.CollectionProperty), not isinstance(prop, bpy.types.EnumProperty)))
+        for path, value in rows.items()
+        for holder, member in member_at(owner, path).to_list()
+        for held, prop in ((member.live(holder), member.prop if isinstance(member, Descriptor) else None),)
+    }
 
-    def read() -> dict[str, Reading]:
-        live = recast(owner)
-        return {path: found for path, value in rows.items() for found in reading(live, path, value).to_list()}
 
-    def pending(state: Mapping[str, Reading], /) -> dict[str, Value | BpyStruct]:
+def scoped(owner: RnaOwner, rows: Mapping[str, Assignable], scope: ExitStack | None = None, /, *, record: Callable[[Mapping[Address, Held]], object] | None = None) -> WriteReport:
+    """Writes in passes until all values hold or an earlier pass repeats. A scope or a caller recording an edit also needs the settings Blender moves beside them."""
+    try:
+        initial = _read(recast(owner), rows)
+        if scope is None and record is None:
+            return written(owner, rows, initial)
+        root, prefix = anchor(owner)
+        own = replaced(owner, rows)
+        changing = tuple(joined(prefix, path) for path in rows if path not in initial or not initial[path].same)
+        beside = surroundings(root, changing)
+        report = written(owner, rows, initial)
+        after = surroundings(root, changing)
+    except ReferenceError as error:
+        return WriteReport(outcome=Error(Fault.of(BlenderReason.REFUSED, owner, error)))
+    paths = frozenset(path for _, path in own)
+    prior = own | {(root, path): held for path, held in beside.items() if path not in paths and not within(path, paths) and (path not in after or after[path] != held)}
+    if record is not None:
+        record(prior)
+    if (noted := _NOTED.get()) is not None:
+        noted.update((at, held) for at, held in prior.items() if at not in noted)
+    if scope is not None and report.prior:
+        scope.callback(lambda: unwrap(put(prior).outcome))
+    return report
+
+
+def written(owner: RnaOwner, rows: Mapping[str, Assignable], state: dict[str, Reading], /) -> WriteReport:
+    """Keeps the first value seen for each path and the last refusal for one that still differs."""
+
+    def pending() -> dict[str, Value | BpyStruct]:
         return {path: found.held if found is not None else None for path in rows for found in (state.get(path),) if found is None or not found.same}
 
+    seen = state
+    passes: list[dict[str, Value | BpyStruct]] = []
+    refused: dict[str, Faults] = {}
     try:
-        state = seen = read()
-        passes: list[dict[str, Value | BpyStruct]] = []
-        refused: dict[str, Faults] = {}
-        while (left := pending(state)) and left not in passes:
+        while (left := pending()) and left not in passes:
             passes.append(left)
             order = sorted(left, key=lambda path, current=state: (False, *current[path].rank) if path in current else (True,))
             refused = attempted(owner, rows, order)
             if len(rows) == 1:
                 break
-            state = read()
+            state = _read(recast(owner), rows)
             seen = state | seen
-        faults = {path: errors for path, errors in refused.items() if path in left}
     except ReferenceError as error:
-        return lost(owner, error)
+        return WriteReport(outcome=Error(Fault.of(BlenderReason.REFUSED, owner, error)))
+    faults = {path: errors for path, errors in refused.items() if path in left}
     return WriteReport(
         prior=MappingProxyType({path: seen[path].held for path in rows if path in seen and not seen[path].same and path not in faults}),
         skipped=tuple(path for path in rows if path not in seen and not within(path, faults)),
         outcome=accumulated(map(Error, faults.values())).map(lambda _: None),
     )
-
-
-def lost(owner: RnaOwner, error: ReferenceError, /) -> WriteReport:
-    """Reports a struct Blender has freed."""
-    return WriteReport(outcome=Error(Fault.of(BlenderReason.REFUSED, owner, error)))
 
 
 def attempted(owner: RnaOwner, rows: Mapping[str, Assignable], order: Iterable[str], /) -> dict[str, Faults]:
@@ -185,9 +202,8 @@ def attempted(owner: RnaOwner, rows: Mapping[str, Assignable], order: Iterable[s
     block = owner.id_data
 
     with bpy.context.temp_override(scene=block) if isinstance(block, bpy.types.Scene) and block != bpy.context.scene else nullcontext():
-        for path in order:
-            live = recast(owner)
-            for holder, member in member_at(live, path).to_list() if not within(path, refused) else ():
+        for path in (path for path in order if not within(path, refused)):
+            for holder, member in member_at(recast(owner), path).to_list():
                 match member:
                     case Descriptor(prop=bpy.types.CollectionProperty() as prop):
                         answer: Outcome[object] = converted_value(int, prop, rows[path]).bind(partial(resized, holder, prop, item_names(path, rows)))
@@ -254,47 +270,6 @@ def noting() -> Generator[Mapping[Address, Held]]:
         yield noted
     finally:
         _NOTED.reset(token)
-
-
-def traced(owner: RnaOwner, values: Mapping[str, Held], /) -> tuple[WriteReport, Mapping[Address, Held]]:
-    """Writes members and returns, beside the report, what they and all that Blender reset beside them held before, by data-block and path."""
-    rows = dict(flattened(values))
-    try:
-        root, prefix = anchor(owner)
-        own = replaced(owner, rows)
-        changing = tuple(joined(prefix, path) for path in differing(owner, rows))
-        beside = surroundings(root, changing)
-        report = written(owner, rows)
-        after = surroundings(root, changing)
-    except ReferenceError as error:
-        return lost(owner, error), {}
-    paths = tuple(path for _, path in own)
-    before = own | {(root, path): held for path, held in beside.items() if path not in paths and not within(path, paths) and (path not in after or after[path] != held)}
-    if (noted := _NOTED.get()) is not None:
-        noted.update({at: held for at, held in before.items() if at not in noted})
-    return report, before
-
-
-# --- [READING]
-
-
-def flattened(values: Mapping[str, Held], /) -> Iterator[tuple[str, Assignable]]:
-    """Yields each value by its whole path, what a collection holds beneath the path of the collection."""
-    for path, value in values.items():
-        yield from (((joined(path, rest), held) for rest, held in value.values.items()) if isinstance(value, Items) else ((path, value),))
-
-
-def reading(owner: RnaOwner, path: str, value: Held, /) -> Option[Reading]:
-    """Reads the member at a path beside the value to write."""
-
-    def read(at: tuple[RnaOwner, Descriptor | CustomProperty]) -> Reading:
-        holder, member = at
-        held = member.live(holder)
-        prop = member.prop if isinstance(member, Descriptor) else None
-        rank = not isinstance(prop, bpy.types.CollectionProperty), not isinstance(prop, bpy.types.EnumProperty)
-        return Reading(held, member.equal(held, value), rank)
-
-    return member_at(owner, path).map(read)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

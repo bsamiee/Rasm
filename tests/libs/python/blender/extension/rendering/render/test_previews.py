@@ -19,12 +19,11 @@ from rasm.testing.outcomes import settled
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_fingerprinted_determinism_invalidation_and_transient_or_filepath_nothing(scene: bpy.types.Scene) -> None:
+def test_fingerprinted_determinism_invalidation_and_transient_or_filepath_nothing(linked: Callable[[bpy.types.Mesh], bpy.types.Object]) -> None:
     """Hash render inputs through the selected modifier and exclude uncached sources."""
     mesh = bpy.data.meshes.new("Triangle")
     mesh.from_pydata([(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)], [], [(0, 1, 2)])
-    item = bpy.data.objects.new("Triangle", mesh)
-    scene.collection.objects.link(item)
+    item = linked(mesh)
     item.vertex_groups.new(name="Weights").add([0], 0.75, "REPLACE")
     bevel, subsurf, shell = item.modifiers.new("Bevel", "BEVEL"), item.modifiers.new("Subsurf", "SUBSURF"), item.modifiers.new("Shell", "SOLIDIFY")
     assert isinstance(bevel, bpy.types.BevelModifier)
@@ -46,7 +45,9 @@ def test_fingerprinted_determinism_invalidation_and_transient_or_filepath_nothin
         original = settled(content_fingerprint(subject))
         assert original.is_some()
         edit(0.75)
-        assert settled(content_fingerprint(subject)) != original
+        changed = settled(content_fingerprint(subject))
+        assert changed.is_some()
+        assert changed != original
         edit(0.25)
         assert settled(content_fingerprint(subject)) == original
 
@@ -95,9 +96,11 @@ def test_hot_fingerprint_and_backlog_cancellation_during_playback(registered: Re
     edited.refresh(addon)
     with bpy.context.temp_override(window=window.native):
         assert bpy.ops.screen.animation_play() == {"FINISHED"}
-        settled(queue.step())
-        assert made == ["left", "right", "reference"]
-        assert bpy.ops.screen.animation_play() == {"FINISHED"}
+        try:
+            settled(queue.step())
+            assert made == ["left", "right", "reference"]
+        finally:
+            assert bpy.ops.screen.animation_play() == {"FINISHED"}
     settled(queue.step())
     assert made == ["left", "right", "reference", "corrected", "last"]
 
@@ -116,17 +119,14 @@ def test_a_feed_makes_each_request_once_and_shows_nothing_for_a_refused_one(regi
     feed = PictureFeed(wanted=wanted, make=make)
     active = registered((PreferencesPage(), feed))
 
-    def shown(right: int) -> tuple[Option[Outcome[int]], ...]:
-        asked["right"] = right
+    def shown() -> tuple[Option[Outcome[int]], ...]:
         feed.refresh(active)
         settled(PREVIEW_QUEUE[active].step())
         return feed.shown(active, "left"), feed.shown(active, "right")
 
-    assert shown(right=1) == (Some(Ok(10)), Some(Ok(10)))
-    assert shown(right=2) == shown(right=2) == (Some(Ok(10)), Some(Ok(20)))
-    assert made == [1, 2]
-
+    assert shown() == (Some(Ok(10)), Some(Ok(10)))
+    asked["right"] = 2
+    assert shown() == shown() == (Some(Ok(10)), Some(Ok(20)))
     asked.clear()
-    feed.refresh(active)
-    settled(PREVIEW_QUEUE[active].step())
-    assert feed.shown(active, "left") == NOTHING
+    assert shown() == (NOTHING, NOTHING)
+    assert made == [1, 2]

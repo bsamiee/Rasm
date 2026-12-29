@@ -18,12 +18,13 @@ dependencies = [
     "opentelemetry-api", # Severity an extension's log line holds
     "pytest",
     "pytest-timeout",    # Limit of each case, loaded by `-p timeout`
+    "rasm-records",
 ]
 
 [project.optional-dependencies]
-addons      = ["rasm-blender-addons[telemetry]", "rasm-testing"]                                                                          # Registration of extensions built on rasm.addons
-bench       = ["psutil", "rasm-testing[bench]"]                                                                                           # Counters of measured sessions
-compositing = ["rasm-blender-compositing", "rasm-blender-datablocks", "rasm-blender-host[addons]", "rasm-blender-render", "rasm-records"] # Pixels through compositor effects
+addons      = ["rasm-blender-addons[telemetry]", "rasm-testing"]                                                          # Registration of extensions built on rasm.addons
+bench       = ["psutil", "rasm-testing[bench]"]                                                                           # Counters of measured sessions
+compositing = ["rasm-blender-compositing", "rasm-blender-datablocks", "rasm-blender-host[addons]", "rasm-blender-render"] # Pixels through compositor effects
 
 [project.scripts]
 blender-pytest = "rasm.blender_host.runner:main"

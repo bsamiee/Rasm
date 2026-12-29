@@ -1,9 +1,9 @@
 """A weaver's draft drawn as squares: the threading over the cloth, the treadling beside it and the tie-up in the corner."""
 
 from collections.abc import Callable, Iterable, Mapping
-from functools import cache
+from functools import cache, partial
 from itertools import batched, chain, count, starmap, takewhile
-from typing import Annotated, Final, Protocol, Self
+from typing import Annotated, Final, Self, TYPE_CHECKING
 
 import bpy
 from expression.collections import seq
@@ -14,6 +14,9 @@ from numpy.typing import NDArray
 from rasm.addons.theme import Metrics
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.textures.materials.listing import Part
+
+if TYPE_CHECKING:
+    from rasm.materials.designs.nodes import StageNode
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -124,17 +127,6 @@ class Draft(msgspec.Struct, frozen=True, eq=False):
         return {**letters, _COLUMNS: self.squares.shape[1], "squares": [{"letter": letter} for letter in self.squares.ravel().tolist()], **lines}
 
 
-class Drafting(Protocol):
-    """Node that holds a draft."""
-
-    @property
-    def controls(self) -> BpyStruct:
-        """Values of its controls by path."""
-
-    def redraft(self, place: str, change: Callable[[Draft], Draft], /) -> None:
-        """Changes the draft at a place as one drawing."""
-
-
 class DraftSlot:
     """What a list of a draft or an entry in one shows as squares and counts. All of it is read from the controls and written to them."""
 
@@ -192,7 +184,7 @@ class DraftSlot:
     ]
 
     @property
-    def drafting(self) -> Drafting | None:
+    def drafting(self) -> "StageNode | None":
         """The node the slot belongs to."""
         raise NotImplementedError
 
@@ -210,14 +202,14 @@ class DraftSlot:
     @property
     def lifts(self) -> bool:
         """Whether the letter of this square puts the warp on top."""
-        held = self.drafting
-        letter = 0 if held is None else held.controls.get(f"{self.name}.letter", 0)
-        return held is not None and bool(held.controls.get(f"{draft_line(self.name)[0]}.letters[{letter - 1}].raised", 0))
+        if (held := self.drafting) is None:
+            return False
+        letter = int(held.controls.get(f"{self.name}.letter", 0))
+        return bool(held.controls.get(f"{draft_line(self.name)[0]}.letters[{letter - 1}].raised", 0))
 
     def lift(self, *, raised: bool) -> None:
         """Puts the letter in this square that has the warp on top, or the one that has the weft there."""
-        held = self.drafting
-        if held is not None:
+        if (held := self.drafting) is not None:
             held.controls[f"{self.name}.letter"] = Draft.read(held.controls, draft_line(self.name)[0]).letter(raised=raised)
 
     @property
@@ -311,26 +303,20 @@ def draw_draft(layout: bpy.types.UILayout, context: bpy.types.Context, slots: Ma
     def sending(row: bpy.types.UILayout, axis: int, line: int, frame: int, /) -> None:
         row.prop(slots[f"{place}.{_LINES[axis][0]}[{line}]"], "frame", index=frame, text="", toggle=True)
 
-    def block(lines: Iterable[int], *halves: Callable[[bpy.types.UILayout, int], None]) -> None:
-        split, held = grid.split(factor=len(ends) / across) if beside else grid, tuple(lines)
-        for half in halves[: 2 if beside else 1]:
+    def block(lines: range, side: range, *halves: Callable[[bpy.types.UILayout, int, int], None]) -> None:
+        split = grid.split(factor=len(ends) / across) if beside else grid
+        for places, cell in zip((ends, side) if beside else (ends,), halves, strict=False):
             column = split.column(align=True)
-            seq.iter(lambda line: half(column.row(align=True), line))(held)
+            for line in lines:
+                seq.iter(partial(cell, column.row(align=True), line))(places)
 
-    def threading(row: bpy.types.UILayout, frame: int, /) -> None:
-        seq.iter(lambda end: sending(row, 1, end, frame) if sent[1] else square(row, frame * columns + end))(ends)
-
-    def corner(row: bpy.types.UILayout, shaft: int, /) -> None:
-        seq.iter(lambda treadle: square(row, treadle * columns + shaft))(treadles if shafts else ())
-
-    def cloth(row: bpy.types.UILayout, pick: int, /) -> None:
-        seq.iter(lambda end: square(row, draft.square(pick, end)))(ends)
-
-    def treadling(row: bpy.types.UILayout, pick: int, /) -> None:
-        seq.iter(lambda frame: sending(row, 0, pick, frame) if sent[0] else square(row, pick * columns + frame))(beside)
-
-    block(reversed(over), threading, corner)
-    block(picks, cloth, treadling)
+    block(
+        over[::-1],
+        treadles if shafts else range(0),
+        lambda row, frame, end: sending(row, 1, end, frame) if sent[1] else square(row, frame * columns + end),
+        lambda row, shaft, treadle: square(row, treadle * columns + shaft),
+    )
+    block(picks, beside, lambda row, pick, end: square(row, draft.square(pick, end)), lambda row, pick, frame: sending(row, 0, pick, frame) if sent[0] else square(row, pick * columns + frame))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

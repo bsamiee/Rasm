@@ -20,8 +20,8 @@ from rasm.datablocks.rna.writes import write
 from rasm.image_data.color import working_space
 from rasm.image_data.pixels import read_pixels, straight_alpha
 from rasm.image_data.settings import AWAITED, has_colorspace, ImageSettings, is_tiled, path_key
-from rasm.rasters.color.processors import color_space, named_space, WorkingSpace
-from rasm.rasters.files.buffers import Depth, fitted, premultiplied
+from rasm.rasters.color.processors import color_space, WorkingSpace
+from rasm.rasters.files.buffers import Depth, premultiplied
 from rasm.rasters.files.formats import Format, Storage
 from rasm.rasters.files.images import ImageFile, opened, read_file
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
@@ -165,7 +165,7 @@ def read_image(
     """
 
     def converted(file: ImageFile) -> Outcome[ImageFile]:
-        if _holds_data(file, config):
+        if file.is_data(config):
             return Ok(file)
         target = (_linear_space(config) if working is None else color_space(config, working)).map(PyOpenColorIO.ColorSpace.getName)
         return target.bind(lambda name: file.converted(config, name, straight=image.alpha_mode == "CHANNEL_PACKED"))
@@ -206,7 +206,7 @@ def _decoded(path: Path, image: bpy.types.Image, config: PyOpenColorIO.Config, /
 
     def associated(file: ImageFile) -> ImageFile:
         alpha = file.header.alpha_channel
-        mode = image.alpha_mode if alpha >= 0 and not _holds_data(file, config) else None
+        mode = image.alpha_mode if alpha >= 0 and not file.is_data(config) else None
         if mode == "STRAIGHT":
             return msgspec.structs.replace(file, pixels=premultiplied(file.pixels, alpha_channel=alpha))
         if mode == "NONE":
@@ -214,11 +214,6 @@ def _decoded(path: Path, image: bpy.types.Image, config: PyOpenColorIO.Config, /
         return file
 
     return image_colorspace(image, config).bind(lambda space: read_file(path, config, colorspace=space.getName(), straight=True)).map(associated)
-
-
-def _holds_data(file: ImageFile, config: PyOpenColorIO.Config, /) -> bool:
-    """Whether pixels are data, which no conversion or alpha changes."""
-    return named_space(config, file.colorspace).filter(PyOpenColorIO.ColorSpace.isData).is_some()
 
 
 # --- [PROXIES]
@@ -253,18 +248,13 @@ def use_proxy(image: bpy.types.Image, longest_side: int | None = None, config: P
         width, height = (-(-side * limit // longest) for side in extent)
 
         def shrunk(row: Format, file: ImageFile) -> Outcome[Path]:
-            data = _holds_data(file, active)
+            data = file.is_data(active)
             straight = data or image.alpha_mode in {"CHANNEL_PACKED", "NONE"}
             depth = Depth.UINT8 if file.header.format.basetype == OpenImageIO.UINT8 and Depth.UINT8 in row.depths else row.depths[-1]
 
-            def resized(held: ImageFile) -> Outcome[ImageFile]:
-                return fitted(held.pixels, (width, height), exact=True).map(lambda pixels: msgspec.structs.replace(held, pixels=pixels))
-
-            scaled = (
-                resized(file)
-                if data
-                else file.converted(active, PyOpenColorIO.ROLE_SCENE_LINEAR, straight=straight).bind(resized).bind(lambda held: held.converted(active, file.colorspace, straight=straight))
-            )
+            linear = Ok(file) if data else file.converted(active, PyOpenColorIO.ROLE_SCENE_LINEAR, straight=straight)
+            fitted = linear.bind(lambda held: held.fitted((width, height), exact=True))
+            scaled = fitted if data else fitted.bind(lambda held: held.converted(active, file.colorspace, straight=straight))
             return scaled.bind(lambda held: held.written(copy, Storage(depth=depth), {}, active, straight=straight))
 
         return combined(Format.of(path), _decoded(path, image, active)).bind(shrunk)

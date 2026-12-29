@@ -7,7 +7,7 @@ from math import sqrt, tau
 from typing import Annotated, Final, override
 
 import bpy
-from expression import Ok, Some
+from expression import Ok
 import msgspec
 
 from rasm.compositing.color.curves import ramp
@@ -345,7 +345,7 @@ class CellPaint(Grid, frozen=True, kw_only=True):
         distance, cell = lattice(frame.point, self.cell_width, self.cell_height, self.offset, self.line_width)
         random = random_values(self.seed, float(stream(CellPaint)), cell["X"], cell["Y"])["Red"]
         weight = menu_switch(self.coloring, {GridColoring.CHECKER: (cell["X"] + cell["Y"]) % 2.0, GridColoring.RANDOM: random})
-        return mix(coverage(distance, Some(self.line_width), 0.0, 1.0 / frame.greater), mix(weight, self.first, self.second), self.line_color)
+        return mix(coverage(distance, self.line_width, 0.0, 1.0 / frame.greater), mix(weight, self.first, self.second), self.line_color)
 
 
 class Fill(msgspec.Struct, frozen=True, kw_only=True):
@@ -406,7 +406,7 @@ class DrawnShape(CompositorRecord, frozen=True, kw_only=True):
         frame, area, pixel, edge, outline = inputs.space, self.area(inputs.space), 1.0 / inputs.space.greater, self.edge, self.outline
         bumps, _ = edge.texture.sampled(frame.point, stream=stream(Edge))
         rough = area.distance - (bumps * 2.0 - 1.0) * edge.roughness
-        signed, width = switch(self.invert, rough, -rough), Some(switch(self.invert, area.width, math("ADD", edge.feather, pixel)))
+        signed, width = switch(self.invert, rough, -rough), switch(self.invert, area.width, math("ADD", edge.feather, pixel))
         covered, inner, outer = (coverage(signed, width, edge.feather, pixel, growth) for growth in (0.0, outline.offset, math("ADD", outline.offset, outline.width)))
 
         color, shown = self.fill.painted(frame)
@@ -442,10 +442,9 @@ class Shape(DrawnShape, frozen=True, kw_only=True):
     def area(self, frame: FrameSpace, /) -> Region:
         """Builds the first figure, or what the second makes of it."""
         first, second = self.figure.field(frame), self.second.field(frame)
-        joined = {FigureCombination.UNION: Join.UNION, FigureCombination.DIFFERENCE: Join.DIFFERENCE, FigureCombination.INTERSECTION: Join.INTERSECTION}
         cases = {
             FigureCombination.NONE: first.packed,
-            **{kind: first.joined(second, self.smoothness, join).packed for kind, join in joined.items()},
+            **{FigureCombination[join.name]: first.joined(second, self.smoothness, join).packed for join in Join},
             FigureCombination.MORPH: first.morphed(second, self.progress).packed,
         }
         return Region.of(menu_switch(self.combination, cases))

@@ -20,12 +20,15 @@ from rasm.testing.outcomes import refused, settled
 
 # --- [CODING]
 
+_INTEGER_DEPTHS = pytest.mark.parametrize("depth, integer", [(Depth.UINT8, numpy.uint8), (Depth.UINT16, numpy.uint16)])
 
-@pytest.mark.parametrize("depth", [Depth.UINT8, Depth.UINT16])
+
+@_INTEGER_DEPTHS
 @given(data=strategies.data())
-def test_half_steps_round_ties_to_even_and_blue_noise_redistributes_color(depth: Depth, data: strategies.DataObject) -> None:
+def test_half_steps_round_ties_to_even_and_blue_noise_redistributes_color(depth: Depth, integer: type[numpy.uint8 | numpy.uint16], data: strategies.DataObject) -> None:
     """Check midpoint rounding separately from the distribution of dithered values."""
-    levels = (1 << depth.bits) - 1
+    assert depth.bits == numpy.iinfo(integer).bits
+    levels = int(numpy.iinfo(integer).max)
     lower = data.draw(strategies.integers(min_value=0, max_value=levels - 1))
     pixel = numpy.full((32, 33, 4), (lower + 0.5) / levels, dtype=numpy.float32)
     rounded = depth.coded(pixel, Coding.ROUNDED)
@@ -46,13 +49,12 @@ def test_diffusion_carries_only_color_error_to_the_four_unvisited_neighbors() ->
 
 
 @pytest.mark.parametrize("shape", [(1, 1, 4), (1, 7, 3), (7, 1, 4), (5, 7, 4), (6, 9, 1)])
-@pytest.mark.parametrize("depth", [Depth.UINT8, Depth.UINT16])
-def test_wavefront_diffusion_matches_sequential_floyd_steinberg(shape: tuple[int, int, int], depth: Depth) -> None:
+@_INTEGER_DEPTHS
+def test_wavefront_diffusion_matches_sequential_floyd_steinberg(shape: tuple[int, int, int], depth: Depth, integer: type[numpy.uint8 | numpy.uint16]) -> None:
     """Anti-diagonal wavefront diffusion agrees bit-for-bit with sequential raster Floyd-Steinberg."""
-    rng = numpy.random.default_rng(1000 + shape[0] * 31 + shape[1] * 7 + depth.bits)
+    rng = numpy.random.default_rng(1000 + shape[0] * 31 + shape[1] * 7 + numpy.iinfo(integer).bits)
     plane = rng.uniform(-0.1, 1.1, size=shape).astype(numpy.float32)
-    levels = float(2**depth.bits - 1)
-    integer = numpy.uint8 if levels == 255.0 else numpy.uint16
+    levels = float(numpy.iinfo(integer).max)
     height, width, channels = shape
     expected = numpy.rint(numpy.clip(plane, 0.0, 1.0) * levels).astype(integer)
     color_channels = min(3, channels)
@@ -71,7 +73,7 @@ def test_wavefront_diffusion_matches_sequential_floyd_steinberg(shape: tuple[int
         work[row + 1, col + 2] += err * (1.0 / 16.0)
 
     seq.iter(diffuse)(itertools.product(range(height), range(width)))
-    numpy.testing.assert_array_equal(depth.coded(plane, Coding.DIFFUSED), expected)
+    numpy.testing.assert_array_equal(depth.coded(plane, Coding.DIFFUSED), expected, strict=True)
 
 
 @pytest.mark.parametrize("shape", [(0, 0, 3), (0, 5, 4), (5, 0, 4)])
@@ -153,14 +155,13 @@ def test_rgba_pads_gray_and_rgb_and_leaves_rgba_unchanged() -> None:
     assert rgba(existing) is existing
 
 
-def test_applied_transforms_straight_rgb_and_preserves_alpha() -> None:
+def test_applied_transforms_straight_rgb_and_preserves_alpha(raw_ocio_config: PyOpenColorIO.Config) -> None:
     """OCIO CPUProcessor and callable transforms act on straight RGB with bit-exact alpha."""
     associated = numpy.array([[[0.2, 0.1, 0.05, 0.5], [0.3, 0.2, 0.1, 0.0]]], dtype=numpy.float32)
     expected = [[[0.08, 0.02, 0.005, 0.5], [0.09, 0.04, 0.01, 0.0]]]
     numpy.testing.assert_allclose(applied(numpy.square, associated), expected, rtol=1e-6)
 
-    config = PyOpenColorIO.Config.CreateRaw()
-    cpu = config.getProcessor(PyOpenColorIO.ExponentTransform(value=[2.0, 2.0, 2.0, 1.0])).getDefaultCPUProcessor()
+    cpu = raw_ocio_config.getProcessor(PyOpenColorIO.ExponentTransform(value=[2.0, 2.0, 2.0, 1.0])).getDefaultCPUProcessor()
     native = numpy.array([[[0.4, 0.2, 0.1, 0.5], [0.3, 0.2, 0.1, 0.0]]], dtype=numpy.float32)
     cpu.applyRGBA(native)
     native[0, 0, :3] *= 0.5
@@ -173,7 +174,7 @@ def test_applied_transforms_straight_rgb_and_preserves_alpha() -> None:
     numpy.testing.assert_array_equal(transformed_auxiliary[..., (0, 4)], auxiliary[..., (0, 4)])
 
     rgb = numpy.arange(12, dtype=numpy.float32).reshape(2, 6) / 12.0
-    cross_channel = config.getProcessor(PyOpenColorIO.MatrixTransform(matrix=[0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1])).getDefaultCPUProcessor()
+    cross_channel = raw_ocio_config.getProcessor(PyOpenColorIO.MatrixTransform(matrix=[0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1])).getDefaultCPUProcessor()
     gray = rgb[..., None]
     rg = numpy.stack((rgb, rgb + 0.25), axis=-1)
     numpy.testing.assert_array_equal(applied(cross_channel, gray), gray)
@@ -198,13 +199,12 @@ def test_rescaled_grows_data_window_outward_by_exact_fraction(full_w: int, full_
     out = buffers.rescaled(spec, target_w)
     expected_h = max(1, round(Fraction(full_h * target_w, full_w)))
     assert (out.full_x, out.full_y, out.full_width, out.full_height) == (0, 0, target_w, expected_h)
-    sx, sy = Fraction(target_w, full_w), Fraction(expected_h, full_h)
-    assert (out.x, out.y, out.x + out.width, out.y + out.height) == (
-        math.floor((spec.x - spec.full_x) * sx),
-        math.floor((spec.y - spec.full_y) * sy),
-        math.ceil((spec.x + spec.width - spec.full_x) * sx),
-        math.ceil((spec.y + spec.height - spec.full_y) * sy),
-    )
+    for offset, length, source, target, first, count in (
+        (offset_x - spec.full_x, spec.width, full_w, target_w, out.x, out.width),
+        (offset_y - spec.full_y, spec.height, full_h, expected_h, out.y, out.height),
+    ):
+        assert first * source <= offset * target < (first + 1) * source
+        assert (first + count - 1) * source < (offset + length) * target <= (first + count) * source
 
 
 def test_fitted_resized_located_and_checked_contracts() -> None:

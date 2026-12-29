@@ -7,6 +7,7 @@ from typing import Annotated
 
 import msgspec
 
+from rasm.compositing.effects.declaration import stated
 from rasm.compositing.operations.motion import Clock, random_offset
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions import textures
@@ -90,16 +91,11 @@ class TextureBasis(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def texture(self) -> Basis:
         """Texture of the chosen kind, from a record holding values."""
-        match self.kind:
-            case TextureKind() as kind:
-                return self.textures[kind]
-            case bound:
-                raise TypeError(f"kind reads {bound.kind.__name__}, not a value")
+        return self.textures[stated(self.kind)]
 
     def sampled(self, point: Expr, /, *, stream: int, loss: Input[float] = 0.0) -> tuple[Expr, Expr]:
         """Reads one pattern of the texture, as density from 0 to 1 and the tone that colors it."""
-        ((density, tone),) = self.patterns(point, streams=(stream,), loss=loss)
-        return density, tone
+        return self.patterns(point, streams=(stream,), loss=loss)[0]
 
     def patterns(self, point: Expr, /, *, streams: tuple[int, *tuple[int, ...]], loss: Input[float] = 0.0) -> tuple[tuple[Expr, Expr], ...]:
         """Reads several unrelated patterns of the texture at one point.

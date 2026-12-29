@@ -13,7 +13,7 @@ from expression import Error, identity, Ok
 from expression.collections import seq
 
 from rasm.datablocks.errors import bpy_call
-from rasm.records.faults import accumulated, Fault, Faults, Outcome
+from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome
 from rasm.records.files import atomic_write
 from rasm.records.hashes import content_hash, file_hash
 from rasm.records.transactions import unwrap
@@ -38,8 +38,9 @@ def register_hook(scope: ExitStack, factory: UsdHookFactory, scene: bpy.types.Sc
     """Builds a hook and holds it registered until the scope closes."""
 
     def registered(kind: type[bpy.types.USDHook]) -> None:
-        bpy.utils.register_class(kind)  # ty: ignore[invalid-argument-type]
-        scope.callback(bpy.utils.unregister_class, kind)  # ty: ignore[invalid-argument-type]
+        register, release = bpy.utils.register_classes_factory((kind,))
+        register()
+        scope.callback(release)
 
     return bpy_call(factory, factory, scene, settings, report).bind(lambda kind: bpy_call(kind, registered, kind))
 
@@ -59,9 +60,9 @@ def write_layer(
         with ExitStack() as scope:
             networks = settings["export_materials"] and (settings["generate_preview_surface"] or settings["generate_materialx_network"])
             hooked = register_hook(scope, hook, scene, settings, reports.__setitem__) if hook is not None and networks else Ok(None)
-            settled = hooked.bind(lambda _: run(layer)).bind(lambda _: accumulated(reports.values()))
+            settled = combined(hooked.bind(lambda _: run(layer)), accumulated(reports.values())).map(lambda *_: None)
             if layer.suffix.casefold() == ".usdz":
-                return settled.map(lambda _: None)
+                return settled
             return settled.bind(lambda _: bpy_call(path, publish_dependencies, layer, path, relative=bool(settings["relative_paths"])).bind(identity)).map(placed.extend)
 
     return atomic_write(path, staged).map(lambda _: ((*placed, path), by_translation(reports)[0]))

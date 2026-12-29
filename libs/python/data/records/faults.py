@@ -140,8 +140,7 @@ def accumulated[T](results: Iterable[Outcome[T]], /) -> Outcome[tuple[T, ...]]:
 
 def keyed[K, V](results: Iterable[tuple[K, Outcome[V]]], /) -> Outcome[dict[K, V]]:
     """Reads the result of each key, keeping every fault in input order. A repeated key takes its last value."""
-    pairs = accumulated(result.map(lambda value, key=key: (key, value)) for key, result in results)
-    return pairs if isinstance(pairs, Error) else Ok(dict(pairs.ok))
+    return accumulated(result.map(lambda value, key=key: (key, value)) for key, result in results).map(dict[K, V])
 
 
 @overload

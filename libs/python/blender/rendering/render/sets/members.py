@@ -16,11 +16,10 @@ from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
-from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.recovery import RevertibleEdit
-from rasm.records.faults import accumulated, combined, Outcome
+from rasm.records.faults import accumulated, combined, keyed, Outcome
 from rasm.records.fields import Identifier
 from rasm.records.names import label
 from rasm.render.resolution.framing import Framing
@@ -152,17 +151,17 @@ class Members(msgspec.Struct, frozen=True, kw_only=True):
 
         return self.source(context).bind(origin).bind(lambda source: Snapshot.capture(source, self.categories[category]))
 
-    def transfers(self, category: Category, source: Snapshot, targets: tuple[Owner, ...]) -> Outcome[tuple[Mapping[str, Value], ...]]:
-        """Returns the source values each target holds otherwise, by data path in input order."""
-        return accumulated(
-            Snapshot.capture(target, self.categories[category]).map(lambda held: {path: value for path, value in source.values.items() if held.values.get(path, value) != value}) for target in targets
-        )
-
     def changes(self, category: Category, context: bpy.types.Context, /) -> Outcome[tuple[Snapshot, tuple[Owner, ...], int]]:
         """Returns the source, unlocked targets that differ from it, and the total number of settings to copy."""
-        return combined(self.captured(category, context), MemberScope(self, category.root).owners(context)).bind(
-            lambda source, targets: self.transfers(category, source, targets).map(lambda rows: (source, tuple(target for target, row in zip(targets, rows, strict=True) if row), sum(map(len, rows))))
-        )
+
+        def counted(source: Snapshot, targets: tuple[Owner, ...]) -> Outcome[tuple[Snapshot, tuple[Owner, ...], int]]:
+            def differences(held: Snapshot) -> int:
+                return sum(held.values.get(path, value) != value for path, value in source.values.items())
+
+            counts = keyed((target, Snapshot.capture(target, self.categories[category]).map(differences)) for target in targets)
+            return counts.map(lambda rows: (source, tuple(target for target, count in rows.items() if count), sum(rows.values())))
+
+        return combined(self.captured(category, context), MemberScope(self, category.root).owners(context)).bind(counted)
 
     def applied(self, source: Snapshot, targets: tuple[Owner, ...]) -> Outcome[WriteReport]:
         """Writes source settings to each target and retains prior values for restoration."""

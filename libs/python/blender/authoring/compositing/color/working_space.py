@@ -1,15 +1,14 @@
 """Colors that follow the working space of a file, and those whose numbers mean the same in any."""
 
 from collections.abc import Callable, Generator, Iterator, Mapping
-from contextlib import contextmanager, ExitStack, nullcontext
-from dataclasses import dataclass
+from contextlib import contextmanager, ExitStack
 from functools import cache, partial
 from itertools import chain, starmap
 from typing import Annotated
 
 import bpy
 from bpy_extras import anim_utils
-from expression import NOTHING, Ok, Option, option, Some
+from expression import NOTHING, Ok, Option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -17,7 +16,6 @@ import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler, Startup
-from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.animation import animate, Animation, Keyframes, sample
 from rasm.datablocks.evaluation.updates import when_updated
@@ -48,13 +46,6 @@ type ColorUser = GroupUser | bpy.types.Node
 type Recolored = tuple[bool, tuple[tuple[BpyStruct, Animation], ...]]
 
 
-@dataclass(slots=True)
-class PreviousSpace:
-    """Session-local previous working colorspace name."""
-
-    name: str | None = None
-
-
 class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Keeps the colors that effects of scenes and strips hold in the file's working colorspace.
 
@@ -64,16 +55,20 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """
 
     users: Callable[[Addon, bpy.types.Scene], Outcome[Mapping[ColorUser, frozenset[Identifier]]]]
-    previous: Resource[PreviousSpace] = msgspec.field(default_factory=lambda: Resource(made=lambda _addon: nullcontext(PreviousSpace())))
 
     @contextmanager
     def declarations(self, addon: Addon) -> Generator[Declarations]:
-        """Yields the previous-space cell, its startup seed, and the deferred conversion queued when a depsgraph update sees a stale stamp."""
+        """Remember the working space for this registration and defer conversion when a depsgraph update sees a stale stamp."""
         stamp = RecordProperty.of(addon.manifest.id, "working_space", msgspec.msgpack.Decoder(str))
+        previous: str | None = None
+
+        def seeded() -> Outcome[None]:
+            nonlocal previous
+            previous = bpy.data.colorspace.working_space
+            return Ok(None)
 
         def start(scene: bpy.types.Scene, target: str) -> Outcome[str]:
-            previous = self.previous[addon]
-            return stamp.read(scene).map(lambda found: found.or_else(option.of_optional(previous.name)).default_value(target))
+            return stamp.read(scene).map(lambda found: found.default_value(target if previous is None else previous))
 
         def recolored() -> Outcome[Option[str]]:
             target = bpy.data.colorspace.working_space
@@ -84,14 +79,11 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             turned = accumulated(self._turned(addon, {scene: source for scene, source in stale.items() if scene in scenes}, target, stamp) for scenes in joined)
 
             def remembered(wrote: tuple[bool, ...], _: tuple[str, ...]) -> Option[str]:
-                self.previous[addon].name = target
+                nonlocal previous
+                previous = target
                 return Some("Convert Effect Colors") if any(wrote) else NOTHING
 
             return combined(turned, accumulated(found for _, found in sources)).map(remembered)
-
-        def seeded() -> Outcome[None]:
-            self.previous[addon].name = bpy.data.colorspace.working_space
-            return Ok(None)
 
         with addon.scheduler.deferred(recolored) as later:
 
@@ -99,7 +91,7 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 target = bpy.data.colorspace.working_space
                 return start(scene, target).map(lambda source: None if source == target else later())
 
-            yield self.previous, Startup(seeded), Handler(bpy.app.handlers.depsgraph_update_post, when_updated((bpy.types.ID,), checked))
+            yield Startup(seeded), Handler(bpy.app.handlers.depsgraph_update_post, when_updated((bpy.types.ID,), checked))
 
     def _turned(self, addon: Addon, scenes: Mapping[bpy.types.Scene, str], target: str, stamp: RecordProperty[str], /) -> Outcome[bool]:
         """Converts the colors of scenes from the space each is in, one they share once, and stamps the scenes with the new one, or leaves all of them as they were."""
@@ -220,12 +212,12 @@ def recolored_keyframes(cpu: PyOpenColorIO.CPUProcessor, done: set[object], hold
     if not curves or place in done:
         return Ok(())
     done.add(place)
-    frames = numpy.unique(numpy.concatenate(tuple(numpy.asarray([point.co[0] for point in curve.keyframe_points]) for curve in curves)))
+    frames = numpy.unique(numpy.fromiter((point.co[0] for curve in curves for point in curve.keyframe_points), dtype=numpy.float64))
 
     def turned(rows: NDArray[numpy.float64]) -> tuple[tuple[BpyStruct, Animation], ...]:
         colors = numpy.ascontiguousarray(rows[:, :3], dtype=numpy.float32)
         cpu.applyRGB(colors)
-        return tuple((holder, Animation(path=f"{member}[{channel}]", source=Keyframes(frames=frames.tolist(), values=colors[:, channel].tolist()))) for channel in range(3))
+        return tuple((holder, Animation(path=f"{member}[{channel}]", source=Keyframes(frames=frames, values=values))) for channel, values in enumerate(colors.T))
 
     return sample(holder, member, frames).map(turned)
 

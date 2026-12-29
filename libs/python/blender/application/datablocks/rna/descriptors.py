@@ -36,8 +36,8 @@ from rasm.datablocks.rna.structs import (
     struct_at,
     target_type,
 )
-from rasm.datablocks.rna.values import Assignable, DTYPES, float_bounds, is_stored, scalar_value, snapshot_value, storable, Value
-from rasm.records.faults import combined, converted_value, Outcome, present, typed
+from rasm.datablocks.rna.values import Assignable, bounds, DTYPES, is_stored, scalar_value, snapshot_value, storable, Value
+from rasm.records.faults import converted_value, Outcome, present, typed
 from rasm.records.transactions import unwrap
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -65,7 +65,7 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
     @property
     def path(self) -> str:
         """Data path from root to property with element coordinates."""
-        return element(self.member, self.coordinates)
+        return joined(self.owner, self.name)
 
     @property
     def identifier(self) -> str:
@@ -262,7 +262,7 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
             case (bpy.types.EnumProperty(is_enum_flag=False), "") | (bpy.types.PointerProperty(is_never_none=True), None):
                 return NOTHING
             case bpy.types.IntProperty() | bpy.types.FloatProperty() as number, value:
-                low, high = float_bounds(owner, number) if isinstance(number, bpy.types.FloatProperty) else (number.hard_min, number.hard_max)
+                low, high = bounds(owner, number)
                 held = numpy.asarray(value)
                 return Some(value) if numpy.all((held >= low) & (held <= high)) else NOTHING
             case _, value:
@@ -280,7 +280,7 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
                     .default_value(value=False)
                 )
             case _:
-                return _alike(held, desired)
+                return CustomProperty.equal(held, desired)
 
     def write(self, owner: RnaOwner, value: Assignable) -> Outcome[Option[Value | BpyStruct]]:
         """Assigns the native property and returns its prior value only when the write changes it. A collection has no value to assign."""
@@ -291,7 +291,7 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
         def prepared() -> Outcome[object]:
             match self.prop, value:
                 case bpy.types.FloatProperty() as real, _:
-                    return storable(real, value, limits=float_bounds(owner, real)).map(lambda held: held if held.ndim else float(held))
+                    return storable(real, value, limits=bounds(owner, real)).map(lambda held: held if held.ndim else float(held))
                 case bpy.types.IntProperty() as integer, _:
                     return storable(integer, value)
                 case bpy.types.StringProperty(subtype="BYTE_STRING") as text, str():
@@ -345,7 +345,7 @@ class CustomProperty(msgspec.Struct, frozen=True):
     """Property a person or a script added to a struct, `["ik"]` in a data path, or one element of it."""
 
     key: str
-    coordinates: tuple[int, ...] = ()
+    array_index: Option[int]
 
     @property
     def identifier(self) -> str:
@@ -355,19 +355,13 @@ class CustomProperty(msgspec.Struct, frozen=True):
     @property
     def name(self) -> str:
         """Path of the property from the struct holding it."""
-        return element(self.identifier, self.coordinates)
-
-    @property
-    def array_index(self) -> Option[int]:
-        """Index of the element, absent for the whole property."""
-        return Some(self.coordinates).filter(bool).map(lambda at: at[0])
+        return element(self.identifier, tuple(self.array_index.to_list()))
 
     def live(self, holder: RnaOwner, /) -> Value | BpyStruct:
         """Returns the value, an array as a tuple and bytes in base64, as a descriptor reads a byte string."""
         match holder.get(self.key):
             case IDPropertyArray() as array:
-                held = tuple(array.to_list())
-                return held[self.coordinates[0]] if self.coordinates else held
+                return array[index] if (index := self.array_index.to_optional()) is not None else tuple(array.to_list())
             case bytes(raw):
                 return b64encode(raw).decode("ascii")
             case bpy.types.ID() as block:
@@ -382,31 +376,38 @@ class CustomProperty(msgspec.Struct, frozen=True):
     @staticmethod
     def equal(held: Value | BpyStruct, desired: object, /) -> bool:
         """Compares exactly, a data-block with the name a record keeps of it, and bytes with their base64."""
-        return _alike(held, desired)
+        match held, desired:
+            case bpy.types.ID() as block, IdName():
+                return IdName.of(block) == desired
+            case str(), bytes(raw):
+                return held == b64encode(raw).decode("ascii")
+            case _:
+                return held == desired
 
-    def write(self, holder: RnaOwner, value: Assignable, /) -> Outcome[Option[Value | BpyStruct]]:
+    def write(self, holder: RnaOwner, value: Assignable, /) -> Outcome[None]:
         """Writes a number in the type the property has, and has what a driver reads from it evaluated again."""
-        prior = self.live(holder)
+        if is_collection(holder):
+            return present(holder, self.name, NOTHING)
+        prior, index = holder.get(self.key), self.array_index.to_optional()
+        native: Outcome[object]
+        match prior, value:
+            case bytes(), str():
+                native = converted_value(bytes, self.name, value)
+            case bpy.types.ID() as block, IdName():
+                native = value.resolve(type(block))
+            case _:
+                current = prior[index] if index is not None else prior
+                native = Ok(type(current)(value) if isinstance(current, int | float) and isinstance(value, int | float) else value)
 
-        def prepared() -> Outcome[object]:
-            match holder.get(self.key), value:
-                case bytes(), str():
-                    return converted_value(bytes, self.name, value)
-                case bpy.types.ID() as block, IdName():
-                    return value.resolve(type(block))
-                case _:
-                    return Ok(type(prior)(value) if isinstance(prior, int | float) and isinstance(value, int | float) else value)
-
-        def placed(struct: BpyStruct, native: object) -> None:
-            if self.coordinates:
-                struct.get(self.key)[self.coordinates[0]] = native
+        def placed(prepared: object) -> None:
+            if index is not None:
+                prior[index] = prepared
             else:
-                struct[self.key] = native
-            if (block := struct.id_data) is not None:
+                holder[self.key] = prepared
+            if (block := holder.id_data) is not None:
                 block.update_tag()
 
-        struct = present(holder, self.name, None if is_collection(holder) else holder)
-        return combined(struct, prepared()).bind(lambda held, native: bpy_call(f"{type(holder).__name__}{self.name}", placed, held, native)).map(lambda _: Some(prior))
+        return native.bind(lambda prepared: bpy_call(f"{type(holder).__name__}{self.name}", placed, prepared))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -420,33 +421,24 @@ def _is_array(value: object, /) -> TypeIs[PropertyArray[bool | int | float]]:
 def member_at(owner: RnaOwner, path: str, /) -> Option[tuple[RnaOwner, Descriptor | CustomProperty]]:
     """Finds the struct a path reaches and its member there, a custom property or one element of it among them."""
 
-    def custom(place: str, name: str | tuple[str], coordinates: tuple[int, ...]) -> Option[tuple[RnaOwner, CustomProperty]]:
-        def holds(struct: BpyStruct) -> bool:
-            match bpy_call(struct, lambda: struct.get(key)).default_value(None):
-                case IDPropertyArray() as array:
-                    return not coordinates or (len(coordinates) == 1 and coordinates[0] < len(array))
-                case IDPropertyGroup() | list() | None:
-                    return False
-                case _:
-                    return not coordinates
+    def custom(struct: BpyStruct, key: str, coordinates: tuple[int, ...]) -> Option[tuple[RnaOwner, CustomProperty]]:
+        match bpy_call(struct, lambda: struct.get(key)).default_value(None), coordinates:
+            case IDPropertyGroup() | list() | None, _:
+                return NOTHING
+            case _, ():
+                return Some((struct, CustomProperty(key, NOTHING)))
+            case IDPropertyArray() as array, (index,) if index < len(array):
+                return Some((struct, CustomProperty(key, Some(index))))
+            case _:
+                return NOTHING
 
-        if isinstance(name, str):
-            return NOTHING
-        (key,) = name
-        return struct_at(owner, place, bpy.types.bpy_struct).filter(holds).map(lambda struct: (struct, CustomProperty(key, coordinates)))
-
-    return Descriptor.located(owner, path).to_option().or_else_with(lambda: split(path).bind(lambda parts: custom(*parts)))
-
-
-def _alike(held: Value | BpyStruct, desired: object, /) -> bool:
-    """Compares a data-block with the name a record keeps of it, and base64 text with the bytes it stands for."""
-    match held, desired:
-        case bpy.types.ID() as block, IdName():
-            return IdName.of(block) == desired
-        case str(), bytes(raw):
-            return held == b64encode(raw).decode("ascii")
+    if isinstance(found := Descriptor.located(owner, path).to_option(), Some):
+        return found
+    match split(path):
+        case Some((place, (key,), coordinates)):
+            return struct_at(owner, place, bpy.types.bpy_struct).bind(lambda struct: custom(struct, key, coordinates))
         case _:
-            return held == desired
+            return NOTHING
 
 
 @overload

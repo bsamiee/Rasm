@@ -321,14 +321,15 @@ def _weighted(operation: numpy.ufunc, values: NDArray[numpy.float32], alpha_chan
     """Combines color with its alpha, `hidden` keeping the color stored where alpha is zero."""
     colors, alpha = channel_indices(values.shape[-1], alpha_channel)
     selection = channel_selection(colors)
+    if alpha < 0:
+        return numpy.array(values, dtype=numpy.float32, order="C", copy=True)
     out = numpy.empty(values.shape, dtype=numpy.float32)
 
     def weigh(rows: "slice[int, int, None]") -> None:
         held = out[rows]
         held[...] = values[rows]
-        if alpha >= 0:
-            coverage, color = held[..., alpha : alpha + 1], held[..., selection]
-            held[..., selection] = operation(color, coverage, out=color, where=coverage > 0.0 if hidden else True)
+        coverage, color = held[..., alpha : alpha + 1], held[..., selection]
+        held[..., selection] = operation(color, coverage, out=color, where=coverage > 0.0 if hidden else True)
 
     map_row_bands(weigh, values.shape[0], math.prod(values.shape[1:]))
     return out
@@ -367,24 +368,19 @@ def applied(
     if not native and alpha < 0 and values.shape[-1] <= 3:
         return numpy.ascontiguousarray(operation(numpy.array(values, dtype=numpy.float32, copy=True, order="C")), dtype=numpy.float32)
     out = numpy.empty(values.shape, dtype=numpy.float32)
+    weighted = alpha >= 0 and not straight
 
     def transform(rows: "slice[int, int, None] | EllipsisType") -> None:
         held = out[rows]
         held[...] = values[rows]
-        match held.shape[-1]:
-            case 3 if native and alpha < 0:
-                packed = held
-            case _ if native and alpha < 0:
-                packed = rgba(held, alpha_channel=alpha)[..., :3].copy()
-            case _:
-                packed = rgba(held, alpha_channel=alpha)
-        color, coverage = packed[..., :3], held[..., alpha : alpha + 1].copy()
-        weighted = alpha >= 0 and not straight
+        packed = held if native and alpha < 0 and held.shape[-1] == 3 else rgba(held, alpha_channel=alpha)
+        color, coverage = packed[..., :3], values[rows][..., alpha : alpha + 1]
         if weighted:
             numpy.divide(color, coverage, out=color, where=coverage > 0.0)
         match operation:
             case PyOpenColorIO.CPUProcessor() if alpha < 0:
-                operation.applyRGB(packed)
+                color = numpy.ascontiguousarray(color)
+                operation.applyRGB(color)
             case PyOpenColorIO.CPUProcessor():
                 operation.applyRGBA(packed)
             case _:

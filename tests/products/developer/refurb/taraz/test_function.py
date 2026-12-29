@@ -242,14 +242,14 @@ REPAIRS = frozendict(
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_only_restated_defaults_discarded_failures_blocking_calls_and_silenced_parameters_report(unmatched: tuple[tuple[str, ...], tuple[str, ...]]) -> None:
+def test_only_restated_defaults_discarded_failures_blocking_calls_and_silenced_parameters_report(unmatched: str) -> None:
     """A function keyword and a struct field equal to their literal default report, through every declaration a call resolves to.
 
     Aliases, final methods and final classes, overload implementations, struct subclasses, and template interpolations report.
     A changed value, a non-literal or factory default, a keyword a variadic parameter takes, a struct whose metaclass observes its fields, another module's default, an overridable method, a required field, a decorated function, and a name an assignment or loop rebinds pass.
     `rmtree` ignoring its errors, a blocking call a coroutine evaluates, and a parameter discarded by `_ =` or `del` report, and a deferred call or a read parameter passes.
     """
-    assert unmatched == ((), ())
+    assert not unmatched, unmatched
 
 
 @pytest.mark.parametrize("restated", ["declared", "resolved", "wrapped"])
@@ -263,6 +263,6 @@ def test_omitting_restatements_preserves_results_and_observable_keywords(sources
     assert capsys.readouterr() == before
 
 
-def test_a_repair_leaves_the_stated_source(repaired: frozendict[str, str], repair: str) -> None:
+def test_a_repair_leaves_the_stated_source(repaired: frozendict[str, str], repair: str, expected: str) -> None:
     """Each restated keyword goes with its separator, or with its line and the comments on it, and a blocking call awaits its event loop's own member."""
-    assert repaired[repair] == REPAIRS[repair][1]
+    assert repaired[repair] == expected

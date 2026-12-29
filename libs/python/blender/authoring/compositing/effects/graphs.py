@@ -72,7 +72,7 @@ class CameraFrame(msgspec.Struct, frozen=True, kw_only=True):
                 return cls(aspect=render.pixel_aspect_x / render.pixel_aspect_y, scale=1.0 if base is None else base.size[0] / render.resolution_x, meters=meters)
             data, camera = stated
             across, up = map(float, data.step)
-            return cls(aspect=across / up, scale=(camera.bounds.right - camera.bounds.left) / (data.bounds.right - data.bounds.left), meters=meters)
+            return cls(aspect=across / up, scale=camera.bounds.size[0] / data.bounds.size[0], meters=meters)
 
         return combined(stated_rasters(scene, namespace), base_framing(scene, namespace)).map(framed)
 

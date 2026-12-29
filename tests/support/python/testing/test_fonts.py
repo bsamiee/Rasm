@@ -64,5 +64,5 @@ def test_a_probe_font_joins_the_letters_it_was_asked_for() -> None:
         assert {code: name for code, name in (font.getBestCmap() or {}).items() if code in letters} == {0x0627: "uni0627", 0x0644: "uni0644"}
         found = _features(font)
         assert found.keys() == {"fina", "init", "medi", "rlig"}
-        ligatures = {(lead, *rule.Component): rule.LigGlyph for subtable in found["rlig"] for lead, rules in subtable.ligatures.items() for rule in rules}
-        assert ligatures == dict.fromkeys((("uni0644", "uni0627"), ("uni0644.init", "uni0627.fina"), ("uni0644.medi", "uni0627.fina")), "uni0644_uni0627")
+        ligatures = sorted((lead, *rule.Component, rule.LigGlyph) for subtable in found["rlig"] for lead, rules in subtable.ligatures.items() for rule in rules)
+        assert ligatures == [("uni0644", "uni0627", "uni0644_uni0627"), ("uni0644.init", "uni0627.fina", "uni0644_uni0627"), ("uni0644.medi", "uni0627.fina", "uni0644_uni0627")]

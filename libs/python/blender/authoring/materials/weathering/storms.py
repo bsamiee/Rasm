@@ -6,19 +6,19 @@ import bpy
 import msgspec
 
 from rasm.materials.forming.fields import Amount, Length, profile, ruggedness, Share, usual
-from rasm.materials.forming.processes import Coating, Process, SurfaceState
-from rasm.materials.weathering.transport import Exposed, Flow, Packet, Pores, prefixed, Seconds, Solute, transport, Wetting
+from rasm.materials.forming.processes import Coating, number, Process, SurfaceState
+from rasm.materials.weathering.transport import ARRIVING, Exposed, Flow, Packet, Pores, prefixed, Seconds, Solute, transport, Wetting
 from rasm.nodes.expressions.conditions import compare, switch
 from rasm.nodes.expressions.textures import WhiteNoise
 from rasm.nodes.expressions.values import clamp, combine_transform, combine_xyz, Expr, Input, math, mix, positive, vector_math
 from rasm.nodes.expressions.zones import repeat_zone, simulation_zone
-from rasm.nodes.geometry.fields import capture_attribute, INDEX, named_attribute, object_geometry, POSITION, raycast, sample_at_nearest, self_object_transform, transform_geometry
+from rasm.nodes.geometry.fields import capture_attribute, INDEX, named_attribute, object_geometry, POSITION, raycast, sample_at_nearest, self_object_transform, shader_attribute, transform_geometry
 from rasm.nodes.groups.definitions import node_group
+from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import Fixed
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_ARRIVING: Final = "arriving"
 _FACE: Final = "storm_face"
 _FALL: Final = "storm_fall"
 
@@ -50,14 +50,18 @@ class Water(Process, frozen=True, kw_only=True):
     @override
     def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Adds what the storm left on the mesh, whose depth the mesh takes and relief finer than the mesh parts, salt lying in crystals where there is little and as a crust where there is more."""
+
+        def left(field: object, /) -> Expr:
+            return shader_attribute(f"{self.attribute}_{item_key(field)}") if self.attribute else number(0.0)
+
         salt, strength = self.salt, self.strength
-        left = Exposed.shaded(self.attribute)
-        film, loading = left.film * strength + self.film, (left.residue + left.pore_solute + left.dissolved) * strength + salt.loading
+        film = left(Exposed.film) * strength + self.film
+        loading = (left(Exposed.residue) + left(Exposed.pore_solute) + left(Exposed.dissolved)) * strength + salt.loading
         grown = positive(ruggedness(held.site, salt.crystal, 0.5, seed=seed, octaves=2.0) + 0.4) * 1.45
         crust = salt.layer(loading / salt.density * mix(salt.gathering, 1.0, grown))
         salted = held.laid(crust, salt.crystal, deviation=salt.crystal * 0.02)
         lower = profile(held.hollow / math("MAXIMUM", film, 0.0002), (-1.0, 1.0)) * 2.0
-        moisture = clamp(held.moisture + clamp(left.absorbed) * strength + self.moisture)
+        moisture = clamp(held.moisture + clamp(left(Exposed.absorbed)) * strength + self.moisture)
         return msgspec.structs.replace(salted, water=held.water + film * mix(self.pooling, 1.0, lower), carried=salted.carried + film, moisture=moisture, deposit=held.deposit + loading)
 
 
@@ -139,10 +143,10 @@ def storm(
     world = transform_geometry(geometry, self_object_transform())
     above = raycast(Expr.of(bpy.types.GeometryNodeJoinGeometry, (world, roof, donor)), POSITION + normal * (0.001 / scale), vector_math("SCALE", vector_math("NORMALIZE", toward), reach))
     open_face = positive(vector_math("DOT_PRODUCT", normal, toward)) + (1.0 - abs(normal["Z"])) * gusts
-    world, (falling,) = capture_attribute(world, "FACE", (open_face * ~above,))
+    world, falling = capture_attribute(world, "FACE", open_face * ~above)
     numbered = Expr.of(bpy.types.GeometryNodeStoreNamedAttribute, world, None, _FACE, Expr.of(bpy.types.FunctionNodeIntegerMath, INDEX, 1, operation="ADD"), domain="FACE")
 
-    relayed, sent = compare("NOT_EQUAL", source.storm, ""), Packet.under(prefixed(source.storm, "packet"))
+    relayed, sent = compare("NOT_EQUAL", source.storm, ""), Packet.under(prefixed(source.storm, item_key(Packet)))
     spacing = 0.5 * math("SQRT", Expr.of(bpy.types.GeometryNodeAttributeStatistic, world, None, area, socket="Mean", domain="FACE"))
     shed = Expr.of(bpy.types.GeometryNodeSeparateComponents, donor, socket="Point Cloud", socket_type=bpy.types.NodeSocketGeometry)
     drops = switch(relayed, _let_go(donor, spacing, source.spread), Expr.of(bpy.types.GeometryNodeSeparateGeometry, shed, sent.water > 0.0))
@@ -160,8 +164,7 @@ def storm(
         return transport(
             geometry,
             Expr.of(bpy.types.GeometryNodeSampleIndex, world, falling, INDEX, domain="FACE") * (rain * scale / duration),
-            arrivals=packet.published(fall.drops, _ARRIVING, "POINT"),
-            arriving=_ARRIVING,
+            arrivals=packet.published(fall.drops, ARRIVING, "POINT"),
             earlier=earlier,
             attribute=attribute,
             begin=begin,

@@ -8,7 +8,7 @@ from mypy.nodes import AssignmentStmt, DelStmt, Expression, FuncDef, ListExpr, N
 
 from refurb_taraz.modules import Module
 from refurb_taraz.rules import Rule
-from refurb_taraz.traversal import descended, evaluated, walked
+from refurb_taraz.traversal import descended, in_frame, walked
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
@@ -51,7 +51,7 @@ class ErrorSilencedParameter(Rule):
             used = frozenset(read.node for read in reads)
             discards = tuple(
                 (statement, names)
-                for statement in evaluated(function.body, AssignmentStmt, DelStmt)
+                for statement in walked(function.body, AssignmentStmt, DelStmt, children=in_frame)
                 for values in (parts(statement.expr if isinstance(statement, DelStmt) else statement.rvalue),)
                 for names in (tuple(value for value in values if isinstance(value, NameExpr) and value.node in parameters),)
                 if names and len(names) == len(values)

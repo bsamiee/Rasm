@@ -1,6 +1,5 @@
 """Pictures of node outputs, each under a hash of what it is drawn from, kept on disk between sessions: geometry in clay, a field as a swatch."""
 
-from collections import Counter
 from collections.abc import Hashable, Mapping
 from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, field
@@ -11,7 +10,7 @@ from pathlib import Path
 from typing import Final
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some, try_downcast
+from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import seq
 from expression.extra.result import catch
 import gpu
@@ -48,7 +47,7 @@ from rasm.records.files import remove_file
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.render.dependencies import content_fingerprint
 from rasm.render.execution.render import private_render
-from rasm.render.node_previews.targets import Editor, NODE_PREVIEWS, node_views, NodePreviews, NodeView, PreviewTarget, RenderKind, targets
+from rasm.render.node_previews.targets import Editor, NODE_PREVIEWS, node_views, NodePreviews, NodeView, PreviewTarget, Targets, targets
 from rasm.render.previews.compositor import Staging
 from rasm.render.previews.feeds import PreviewPriority
 from rasm.render.previews.revisions import REVISIONS
@@ -102,12 +101,12 @@ def wanted_pictures(addon: Addon, preview: PreviewScene, shown: Mapping[Cell, Th
         if playing and not settings.frames:
             return Ok(shown)
         contents, metrics, revisions = CONTENTS[addon], Metrics.read(), REVISIONS[addon]
+        requested = settings.lighting
         host = bpy.app.version, bpy.app.build_hash, config.getCacheID(config.getCurrentContext()), working_space()
 
         @cache
-        def light(kind: RenderKind) -> Outcome[tuple[PreviewLighting, Option[ContentHash]]]:
-            """Reads the light of a kind, with the hash of its picture."""
-            lighting = lighting_for(kind, settings.lighting)
+        def light(lighting: PreviewLighting) -> Outcome[tuple[PreviewLighting, Option[ContentHash]]]:
+            """Reads the light with the hash of its picture."""
             return lighting.image().bind(lambda image: Ok((lighting, NOTHING)) if image is None else content_fingerprint(image).map(lambda key: (lighting, key)))
 
         @cache
@@ -131,10 +130,8 @@ def wanted_pictures(addon: Addon, preview: PreviewScene, shown: Mapping[Cell, Th
 
             def kept(hashes: tuple[Option[ContentHash], ...], sources: tuple[Option[ContentHash], ...]) -> None:
                 by_node = dict(zip(nodes, hashes, strict=True))
-                latest = {cell.target: (revisions.revision(scene), digest((*map(by_node.__getitem__, held), source))) for (cell, _, scene, held), source in zip(fresh, sources, strict=True)}
-                current = {cell.target: latest.get(cell.target) or contents[cell.target] for cell, *_ in rows}
-                contents.clear()
-                contents.update(current)
+                contents.update((cell.target, (revisions.revision(scene), digest((*map(by_node.__getitem__, held), source)))) for (cell, _, scene, held), source in zip(fresh, sources, strict=True))
+                seq.iter(contents.__delitem__)(contents.keys() - {cell.target for cell, *_ in rows})
 
             return combined(content_fingerprint(nodes), accumulated(upstream(row[0].target.editor) for row in fresh)).map(kept)
 
@@ -143,11 +140,11 @@ def wanted_pictures(addon: Addon, preview: PreviewScene, shown: Mapping[Cell, Th
 
             def thumbnail(basis: tuple[Snapshot, DisplayView, tuple[float, ...]], lit: tuple[PreviewLighting, Option[ContentHash]]) -> Thumbnail:
                 (engine, view, frame), (lighting, image) = basis, lit
-                drawn = content_hash(PreviewTarget, cell.target.kind, cell.target.socket, engine, size, lighting, image.to_optional(), view.content_key, frame, *host)
+                drawn = content_hash(PreviewTarget, cell.target.kind.__name__, cell.target.socket, engine, size, lighting, image.to_optional(), view.content_key, frame, *host)
                 key: Hashable = content_hash(Thumbnail, drawn, content) if isinstance(content, bytes) else (drawn, content)
                 return Thumbnail(key=key, size=size, revision=revision, lighting=lighting, view=view)
 
-            return combined(scened(scene), light(cell.target.kind)).map(thumbnail)
+            return combined(scened(scene), light(lighting_for(cell.target.kind, requested))).map(thumbnail)
 
         views = node_views(addon) if settings.enabled else {}
         found = accumulated(_cells(addon, settings, metrics, editor, view) for editor, view in views.items())
@@ -169,12 +166,13 @@ def _cells(addon: Addon, settings: NodePreviews, metrics: Metrics, editor: Edito
         overlaps = (placed.intersection(window) for region, window in zip(view.regions, visible, strict=True) for placed in view_rect(region, frame).to_list())
         return PreviewPriority.SHOWN if any(min(part.width, part.height) > 0.0 for part in overlaps) else PreviewPriority.REST
 
-    def sized(found: tuple[tuple[bpy.types.Node, bpy.types.NodeSocket, PreviewTarget], ...]) -> tuple[Row, ...]:
-        counts = Counter(target.node for _, _, target in found)
+    def sized(found: Targets) -> tuple[Row, ...]:
         return tuple(
-            (Cell(target=target, label=socket.name, rank=ranked(node, frame)), max(1, round(min(side, longest))), view.scene, (node, *parents))
-            for node, socket, target in found
-            for frame, side in (settings.placed(node, counts[target.node], metrics),)
+            (Cell(target=target, label=socket.name, rank=rank), size, view.scene, (node, *parents))
+            for node, outputs in found.items()
+            for frame, side in (settings.placed(node, len(outputs), metrics),)
+            for rank, size in ((ranked(node, frame), max(1, round(min(side, longest)))),)
+            for socket, target in outputs
         )
 
     return targets(addon, editor, view.tree, settings).map(sized)
@@ -188,30 +186,24 @@ def draw_picture(addon: Addon, preview: PreviewScene, cell: Cell, picture: Thumb
     config, name, revisions = PyOpenColorIO.GetCurrentConfig(), addon.identifier(PreviewScene.value), REVISIONS[addon]
     path = picture_path(addon, picture)
 
-    def stored(read: Readback, target: Path) -> Outcome[None]:
+    def stored(read: Readback, target: Path, uniform: Option[float]) -> Outcome[None]:
         header = OpenImageIO.ImageSpec()
-        seq.iter(lambda value: header.attribute(name, value))(read.uniform.to_list())
+        seq.iter(lambda value: header.attribute(name, value))(uniform.to_list())
         written = ImageFile(pixels=read.plane, colorspace=read.colorspace, header=header).written(target, Storage(depth=Depth.HALF), {}, config)
         return (
             combined(written, NODE_PREVIEWS.read(addon)).bind(lambda _, settings: picture_files(addon).bind(lambda files: accumulated(map(remove_file, files[: -settings.limit])))).map(lambda _: None)
         )
 
-    def drawn() -> Outcome[Picture]:
-        def shown(read: Readback) -> Outcome[Picture]:
-            unchanged = cell.target.editor.scene.resolve().map(lambda scene: revisions.revision(scene) == picture.revision).default_value(value=False)
-            if path is not None and unchanged:
-                addon.log.faults(stored(read, path))
-            return uploaded(read.plane).map(lambda texture: (texture, read.uniform))
+    def shown(read: Readback) -> Outcome[Picture]:
+        uniform = read.uniform
+        if path is not None and cell.target.editor.scene.resolve().map(lambda scene: revisions.revision(scene) == picture.revision).default_value(value=False):
+            addon.log.faults(stored(read, path, uniform))
+        return uploaded(read.plane).map(lambda texture: (texture, uniform))
 
-        return rendered(addon, preview, cell.target, picture.size, picture.lighting, picture.view).bind(shown)
-
-    def restored(image: ImageFile) -> Outcome[Picture]:
-        if path is not None:
-            addon.log.faults(catch(os.utime, exception=OSError)(path).map_error(partial(Fault.of, Reason.UNWRITABLE, path)))
+    if path is not None and path.is_file() and (image := read_file(path, config).to_option().to_optional()) is not None:
+        addon.log.faults(catch(os.utime, exception=OSError)(path).map_error(partial(Fault.of, Reason.UNWRITABLE, path)))
         return uploaded(image.pixels).map(lambda texture: (texture, option.of_optional(try_downcast(float, image.header.getattribute(name)))))
-
-    held = NOTHING if path is None or not path.is_file() else read_file(path, config).to_option()
-    return held.map(restored).default_with(drawn)
+    return rendered(addon, preview, cell.target, picture.size, picture.lighting, picture.view).bind(shown)
 
 
 def picture_path(addon: Addon, picture: Thumbnail, /) -> Path | None:
@@ -232,9 +224,9 @@ def picture_files(addon: Addon, /) -> Outcome[tuple[Path, ...]]:
 # --- [RENDERS]
 
 
-def lighting_for(kind: RenderKind, requested: PreviewLighting) -> PreviewLighting:
+def lighting_for(kind: type[bpy.types.NodeSocket], requested: PreviewLighting) -> PreviewLighting:
     """Returns field lighting or clay's fixed ambient strength and key light."""
-    return msgspec.structs.replace(requested, strength=0.25, key=4.0, aim=(CLAY_AIM.x, CLAY_AIM.y, CLAY_AIM.z)) if kind is RenderKind.GEOMETRY_CLAY else requested
+    return msgspec.structs.replace(requested, strength=0.25, key=4.0, aim=(CLAY_AIM.x, CLAY_AIM.y, CLAY_AIM.z)) if kind is bpy.types.NodeSocketGeometry else requested
 
 
 def _node(tree: bpy.types.NodeTree, name: str) -> Outcome[bpy.types.Node]:
@@ -252,11 +244,11 @@ def rendered(addon: Addon, preview: PreviewScene, target: PreviewTarget, size: i
 
     def sourced(scene: bpy.types.Scene) -> Outcome[Readback]:
         with private_render(scene), ExitStack() as copies:
-            match target.kind:
-                case RenderKind.GEOMETRY_CLAY:
-                    staging = _clayed(addon, copies, target).map(lambda subject: Staging(source=scene, input=(size, size), lighting=lighting, viewpoint=subject))
-                case RenderKind.FIELD_SWATCH:
-                    staging = _swatched(addon, target).map(lambda material: Staging(source=scene, input=(size, size), lighting=lighting, material=material, value=target.valued))
+            stage = partial(Staging, source=scene, input=(size, size), lighting=lighting)
+            if target.kind is bpy.types.NodeSocketGeometry:
+                staging = _clayed(addon, copies, target).map(lambda subject: stage(viewpoint=subject))
+            else:
+                staging = _swatched(addon, target).map(lambda material: stage(material=material, value=target.valued))
             return staging.bind(partial(preview.rendered, addon))
 
     return target.editor.scene.resolve().bind(sourced).bind(lambda read: read.formed(view, PyOpenColorIO.GetCurrentConfig()))
@@ -285,7 +277,7 @@ def _swatched(addon: Addon, target: PreviewTarget) -> Outcome[bpy.types.Material
             *(Expr(kind=bpy.types.ShaderNodeOutputAOV, inputs=(("Value", field),), members={"aov_name": name}, key="aov") for name in aov.to_list()),
         )
 
-    desired = editor.held().bind(lambda root: present(editor, target.node, editor.tree(root))).bind(partial(_node, name=target.node)).bind(graph)
+    desired = editor.item.resolve().bind(editor.held).bind(lambda root: present(editor, target.node, editor.tree(root))).bind(partial(_node, name=target.node)).bind(graph)
     return combined(SWATCH.acquire(addon.manifest.id, lambda: bpy_call("Swatch", bpy.data.materials.new, "Swatch")), desired).bind(
         lambda material, graph: reconcile_tree(graph, material, addon.manifest.id).map(lambda _: material)
     )
@@ -309,47 +301,41 @@ def _clayed(addon: Addon, copies: ExitStack, target: PreviewTarget) -> Outcome[b
         modifier = modifiers[editor.modifier]
         return accumulated((
             write(copied, {"hide_render": False, "hide_viewport": False}),
-            write(modifier, {"node_group": group}),
-            write(modifier, {"show_viewport": True, "show_render": True}),
+            write(modifier, {"node_group": group, "show_viewport": True, "show_render": True}),
             *(write(later, {"show_viewport": False, "show_render": False}) for later in islice(modifiers, modifiers.find(editor.modifier) + 1, None)),
             _exposed(addon, copies, target, group).bind(lambda socket: material_set(group, socket, material)),
         )).map(lambda _: copied)
 
     clay = CLAY.acquire(addon.manifest.id, lambda: bpy_call("Clay", bpy.data.materials.new, "Clay")).bind(lambda mat: Clay().install(addon.manifest.id, into=mat))
-    return combined(editor.item.resolve().bind(lambda item: _copied(addon, item, copies)), editor.held().bind(lambda tree: _copied(addon, tree, copies)), clay).bind(prepared)
+    return editor.item.resolve().bind(lambda item: combined(_copied(addon, item, copies), editor.held(item).bind(lambda tree: _copied(addon, tree, copies)), clay).bind(prepared))
 
 
 def _exposed(addon: Addon, copies: ExitStack, target: PreviewTarget, root: bpy.types.NodeTree) -> Outcome[bpy.types.NodeSocket]:
-    def descended(state: tuple[bpy.types.NodeTree, tuple[bpy.types.Node, ...]], name: str) -> Outcome[tuple[bpy.types.NodeTree, tuple[bpy.types.Node, ...]]]:
-        tree, parents = state
+    """Routes the requested socket through a private copy of each enclosing group, out to the modifier."""
 
-        def entered(node: bpy.types.Node) -> Outcome[tuple[bpy.types.NodeTree, tuple[bpy.types.Node, ...]]]:
-            return (
-                present(node, bpy.types.NodeTree, group_tree(node))
-                .bind(lambda inner: _copied(addon, inner, copies))
-                .bind(lambda inner: set_group_tree(node, inner).map(lambda _: (inner, (node, *parents))))
-            )
+    def entered(parent: bpy.types.Node) -> Outcome[tuple[bpy.types.Node, bpy.types.NodeTree]]:
+        return (
+            present(parent, bpy.types.NodeTree, group_tree(parent)).bind(lambda group: _copied(addon, group, copies)).bind(lambda inner: set_group_tree(parent, inner).map(lambda _: (parent, inner)))
+        )
 
-        return _node(tree, name).bind(entered)
+    def lifted(source: bpy.types.NodeSocket, parent: bpy.types.Node, inner: bpy.types.NodeTree) -> Outcome[bpy.types.NodeSocket]:
+        return (
+            active_output(inner)
+            .bind(lambda output: socket_at(output.inputs, "__extend__"))
+            .bind(lambda socket: new_link(inner, source, socket, handle_dynamic_sockets=True))
+            .bind(lambda link: socket_at(parent.outputs, endpoints(link)[3].identifier))
+        )
 
-    def lifted(source: bpy.types.NodeSocket, parent: bpy.types.Node) -> Outcome[bpy.types.NodeSocket]:
-        def linked(tree: bpy.types.NodeTree) -> Outcome[bpy.types.NodeSocket]:
-            return (
-                active_output(tree)
-                .bind(lambda output: socket_at(output.inputs, "__extend__"))
-                .bind(lambda socket: new_link(tree, source, socket, handle_dynamic_sockets=True))
-                .bind(lambda link: socket_at(parent.outputs, endpoints(link)[3].identifier))
-            )
-
-        return present(parent, bpy.types.NodeTree, group_tree(parent)).bind(linked)
-
-    def outward(state: tuple[bpy.types.NodeTree, tuple[bpy.types.Node, ...]]) -> Outcome[bpy.types.NodeSocket]:
-        tree, parents = state
-        source = _node(tree, target.node).bind(lambda node: socket_at(node.outputs, target.socket))
-        return reduce(lambda held, parent: held.bind(partial(lifted, parent=parent)), parents, source)
-
-    initial: Outcome[tuple[bpy.types.NodeTree, tuple[bpy.types.Node, ...]]] = Ok((root, ()))
-    return reduce(lambda held, name: held.bind(partial(descended, name=name)), target.editor.groups, initial).bind(outward)
+    parents: list[tuple[bpy.types.Node, bpy.types.NodeTree]] = []
+    tree = root
+    for name in target.editor.groups:
+        match _node(tree, name).bind(entered):
+            case Error(faults):
+                return Error(faults)
+            case Ok((parent, tree)):
+                parents.append((parent, tree))
+    source = _node(tree, target.node).bind(lambda node: socket_at(node.outputs, target.socket))
+    return reduce(lambda held, pair: held.bind(lambda socket: lifted(socket, *pair)), reversed(parents), source)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

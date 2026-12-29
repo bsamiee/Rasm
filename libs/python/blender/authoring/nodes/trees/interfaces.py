@@ -40,10 +40,6 @@ class InterfaceEdit(msgspec.Struct, frozen=True, kw_only=True):
     retiring: frozenset[InterfaceItem]
     changed: bool
 
-    def restate(self) -> Outcome[bool]:
-        """Writes the members that waited for links."""
-        return applied_changes(write() for write in self.waiting)
-
     def prune(self) -> None:
         """Removes retired ports before their panels."""
         for item in sorted(self.retiring, key=lambda item: item.index, reverse=True):

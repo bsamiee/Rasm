@@ -72,6 +72,12 @@ CATALOG = EffectCatalog(
 )
 
 
+@pytest.fixture
+def effects(scene: bpy.types.Scene) -> SceneEffects:
+    """Use the same studio catalog for individual effects and layer stacks."""
+    return SceneEffects(scene, CATALOG, STUDIO)
+
+
 def _order(effects: SceneEffects) -> list[str]:
     return [held.effect.kind for held in effects.entries()]
 
@@ -81,9 +87,8 @@ def _order(effects: SceneEffects) -> list[str]:
 # --- [EFFECTS]
 
 
-def test_effects_keep_scene_light_ahead_of_the_formed_picture(scene: bpy.types.Scene) -> None:
+def test_effects_keep_scene_light_ahead_of_the_formed_picture(effects: SceneEffects) -> None:
     """Effects added out of order run in the order of the catalog. One on the formed picture moves freely, and none on scene light gets behind it."""
-    effects = SceneEffects(scene, CATALOG, STUDIO)
     tail, rival, _ = (settled(effects.place(Entry(record))).owner.name for record in (_Tail(), _RivalA(), _Glare()))
     settled(effects.move(tail, Toward.UP))
     assert _order(effects) == ["glare", "tail", "rival_a"]
@@ -92,9 +97,9 @@ def test_effects_keep_scene_light_ahead_of_the_formed_picture(scene: bpy.types.S
     assert _order(effects) == ["glare", "rival_a", "tail"]
 
 
-def test_a_rival_takes_the_place_the_blend_and_the_keyframes_of_the_one_before(scene: bpy.types.Scene) -> None:
+def test_a_rival_takes_the_place_the_blend_and_the_keyframes_of_the_one_before(effects: SceneEffects) -> None:
     """Trying another tone mapper keeps the finishing around it. Once it is removed, an effect of its name finds no keyframe left."""
-    effects, share = SceneEffects(scene, CATALOG, STUDIO), item_key(Entry.blend, Blend.opacity)
+    share = item_key(Entry.blend, Blend.opacity)
     settled(effects.place(Entry(_Glare())))
     tail = settled(effects.place(Entry(_Tail())))
     first = settled(effects.place(Entry(_RivalA(), blend=Blend(opacity=0.5))))
@@ -104,11 +109,11 @@ def test_a_rival_takes_the_place_the_blend_and_the_keyframes_of_the_one_before(s
     assert _order(effects) == ["glare", "rival_b", "tail"]
     assert settled(second.read()).blend == Blend(opacity=0.5)
     assert settled(sample(opacity, "value", (1.0,))).tolist() == [0.5]
-    assert settled(animated_paths(scene)) == (opacity.path_from_id("value"),)
+    assert settled(animated_paths(effects.scene)) == (opacity.path_from_id("value"),)
     refused(effects.remove(second.owner.name), BlenderReason.REFUSED)
     settled(effects.clear((tail.owner.name, second.owner.name)))
     settled(effects.place(Entry(_RivalB())))
-    assert settled(animated_paths(scene)) == ()
+    assert settled(animated_paths(effects.scene)) == ()
 
 
 def test_what_an_effect_does_in_place_of_blender_returns_with_the_last_of_them(registered: Registered, camera_scene: bpy.types.Scene) -> None:
@@ -137,34 +142,34 @@ def test_what_an_effect_does_in_place_of_blender_returns_with_the_last_of_them(r
     assert held() == before
 
 
-def test_lengths_follow_the_units_of_the_scene(scene: bpy.types.Scene) -> None:
+def test_lengths_follow_the_units_of_the_scene(effects: SceneEffects) -> None:
     """A typed length and the size of a frame unit in meters, in feet at half scale and then without units."""
-    placed = settled(SceneEffects(scene, CATALOG, STUDIO).place(Entry(_Glare())))
-    units = scene.unit_settings
+    placed = settled(effects.place(Entry(_Glare())))
+    units = effects.scene.unit_settings
     units.scale_length = 0.5
     for system, typed, length, meters in (("IMPERIAL", "2 ft 6 in", 1.524, 0.5), ("NONE", " 3 / 2 ", 1.5, 1.0)):
         assign(units, system=system)
         settled(placed.refresh())
-        assert settled(parse_length(scene, typed)) == pytest.approx(length)
+        assert settled(parse_length(effects.scene, typed)) == pytest.approx(length)
         assert settled(placed.input("frame_meters").bind(lambda held: sample(held, "value"))) == [meters]
 
 
-def test_a_recipe_changes_what_it_names_and_leaves_what_is_locked(scene: bpy.types.Scene) -> None:
+def test_a_recipe_changes_what_it_names_and_leaves_what_is_locked(effects: SceneEffects) -> None:
     """A locked effect stays whole and active, and beside a locked flag the rest of an effect follows the recipe."""
-    effects = SceneEffects(scene, CATALOG, STUDIO)
+    owners = effects.scene.compositor_effects
     glare, rival = (settled(effects.place(Entry(record))).owner.name for record in (_Glare(), _RivalA(gain=2.5)))
-    scene.compositor_effects[glare].enable_for_preview = False
+    owners[glare].enable_for_preview = False
     before = settled(effects.read())
     assert [(name, entry.enables) for name, entry in before.items()] == [(glare, {Enabled.RENDER}), (rival, set(Enabled))]
     assert before[rival].record == _RivalA(gain=2.5)
-    scene.compositor_effects.active = scene.compositor_effects[glare]
+    owners.active = owners[glare]
     recipe = {rival: Entry(_RivalA(gain=4.0), enables=frozenset()), glare: Entry(_Glare(strength=3.0), enables=frozenset(Enabled))}
     settled(effects.write(recipe, locks={glare: frozenset({""}), rival: frozenset({Enabled.PREVIEW.descriptor.path})}))
     after = settled(effects.read())
     assert list(after) == [glare, rival]
     assert after[glare] == before[glare]
     assert (after[rival].record, after[rival].enables) == (_RivalA(gain=4.0), {Enabled.PREVIEW})
-    assert scene.compositor_effects.active == scene.compositor_effects[glare]
+    assert owners.active == owners[glare]
 
 
 def test_unlocking_an_effect_of_a_reopened_file_leaves_its_inputs_locked(registered: Registered, scene: bpy.types.Scene, blend_file: BlendFile) -> None:
@@ -211,12 +216,12 @@ def test_a_key_stays_with_its_layer_effect_and_mask() -> None:
     refused(stack.removed(StackPlace("layer_1", "glare_9")), Reason.ABSENT)
 
 
-def test_a_stack_keeps_its_values_while_another_one_runs(scene: bpy.types.Scene) -> None:
+def test_a_stack_keeps_its_values_while_another_one_runs(effects: SceneEffects) -> None:
     """Read a view layer, run a second stack in place of the first, and go back."""
-    stacks, rendered = SceneStacks(SceneEffects(scene, CATALOG, STUDIO)), RenderPass(layer=scene.view_layers[0].name)
+    stacks, rendered = SceneStacks(effects), RenderPass(layer=effects.scene.view_layers[0].name)
     first = settled(stacks.add(LayerStack((StackLayer("Main", rendered, (Entry(_Glare()),)),))))
-    source = next(node for node in settled(first.group).nodes if isinstance(node, bpy.types.CompositorNodeRLayers))
-    assert (source.scene, source.layer) == (scene, rendered.layer)
+    (source,) = (node for node in settled(first.group).nodes if isinstance(node, bpy.types.CompositorNodeRLayers))
+    assert (source.scene, source.layer) == (effects.scene, rendered.layer)
     settled(settled(first.effect("glare_1")).enter({"tint": (0.75, 0.5, 0.125, 1.0)}))
     second = settled(stacks.add())
     assert settled(stacks.find()) == second
@@ -226,8 +231,9 @@ def test_a_stack_keeps_its_values_while_another_one_runs(scene: bpy.types.Scene)
     assert (layer.name, layer.source, layer.effects[0].record) == ("Main", rendered, _Glare(tint=(0.75, 0.5, 0.125, 1.0)))
 
 
-def test_twelve_layers_keep_values_and_keyframes_through_edits_undo_and_a_reopened_file(scene: bpy.types.Scene, blend_file: BlendFile) -> None:
+def test_twelve_layers_keep_values_and_keyframes_through_edits_undo_and_a_reopened_file(effects: SceneEffects, blend_file: BlendFile) -> None:
     """Move, copy and remove a layer whose glare is keyed over 240 frames, beside a grade under a mask."""
+    scene = effects.scene
     scene.frame_start, scene.frame_end = 1, 240
     mask = BlendMask(operation=MaskOperation.SUBTRACT, shape=MaskShape(feather=0.125))
     layers = (
@@ -235,16 +241,17 @@ def test_twelve_layers_keep_values_and_keyframes_through_edits_undo_and_a_reopen
         *(StackLayer(f"Grade {index}", Adjustment(), (Entry(_RivalA()),)) for index in range(10)),
         StackLayer("Masked", Adjustment(), (Entry(_RivalA(), blend=Blend(opacity=0.25, masks=(mask,))),)),
     )
-    stack = settled(SceneStacks(SceneEffects(scene, CATALOG, STUDIO)).add(LayerStack(layers)))
+    stack = settled(SceneStacks(effects).add(LayerStack(layers)))
     strength = settled(stack.effect("glare_1").bind(lambda glare: glare.input("strength")))
     for frame, value in ((1, 0.0), (240, 2.0)):
         settled(write(strength, {"value": value}))
         assert strength.keyframe_insert("value", frame=frame)
     scene.frame_set(scene.frame_end)
 
-    settled(stack.change(lambda held: held.moved(StackPlace("layer_1"), 11)))
-    copy = settled(stack.duplicate(StackPlace("layer_1")))
-    settled(stack.change(lambda held: held.removed(StackPlace("layer_1"))))
+    first = StackPlace("layer_1")
+    settled(stack.change(lambda held: held.moved(first, len(layers) - 1)))
+    copy = settled(stack.duplicate(first))
+    settled(stack.change(lambda held: held.removed(first)))
     edited = settled(stack.read())
     masked, glare = edited.layers[-2:]
     assert [layer.name for layer in edited.layers] == [*(f"Grade {index}" for index in range(10)), "Masked", "Glare"]

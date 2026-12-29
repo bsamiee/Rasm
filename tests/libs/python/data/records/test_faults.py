@@ -59,7 +59,8 @@ def test_fault_filled_renders_nested_exception_groups_in_full() -> None:
     rendered = Fault(reason=Reason.FAILED, subject="commit", cause=group).message
     assert rendered.startswith("commit failed. ")
     assert not rendered.endswith("\n")
-    assert all(part in rendered for part in ("ExceptionGroup: batch", "ValueError: first", "ExceptionGroup: nested", "KeyError: 'missing'", "OSError: io"))
+    for part in ("ExceptionGroup: batch", "ValueError: first", "ExceptionGroup: nested", "KeyError: 'missing'", "OSError: io"):
+        assert part in rendered
 
 
 def test_fault_of_formats_subject_and_member_while_keeping_raw_cause() -> None:
@@ -112,12 +113,8 @@ def test_shown_bounds_large_containers_while_preserving_long_element_strings() -
 
 @given(
     items=strategies.lists(
-        strategies.one_of(
-            strategies.integers().map(Ok),
-            strategies.lists(strategies.text(min_size=1, max_size=8), min_size=1, max_size=3).map(
-                lambda labels: Error((Fault(reason=Reason.INVALID, subject=labels[0]), *(Fault(reason=Reason.INVALID, subject=label) for label in labels[1:])))
-            ),
-        ),
+        strategies.integers().map(Ok)
+        | strategies.lists(strategies.builds(Fault, reason=strategies.just(Reason.INVALID), subject=strategies.text(min_size=1, max_size=8)), min_size=1, max_size=3).map(tuple).map(Error),
         max_size=12,
     )
 )
@@ -132,15 +129,16 @@ def test_accumulated_preserves_values_or_flattens_every_fault_in_order(items: li
 def test_combined_passes_each_value_as_an_argument_and_keeps_every_fault_in_argument_order() -> None:
     """`map` and `bind` receive the values in argument order, a failed step answers its own fault, and any failed argument leaves both uncalled with every fault kept."""
     first, second, third = (Fault(reason=Reason.INVALID, subject=subject) for subject in ("a", "b", "c"))
-    pair = combined(Ok(1), Ok("two"))
-    assert settled(pair.outcome) == (1, "two")
-    assert settled(pair.map(lambda count, name: name * count)) == "two"
+    pair = combined(Ok(2), Ok("two"))
+    assert settled(pair.outcome) == (2, "two")
+    assert settled(pair.map(lambda count, name: name * count)) == "twotwo"
     assert pair.bind(lambda _count, _name: Error((first,))) == Error((first,))
 
     failed = combined(Error((first,)), Ok(2), Error((second, third)), Ok(4))
-    assert failed.outcome == Error((first, second, third))
-    assert failed.map(lambda *_: pytest.fail("Faults must leave the values unread")) == Error((first, second, third))
-    assert failed.bind(lambda *_: pytest.fail("Faults must leave the step unrun")) == Error((first, second, third))
+    expected = Error((first, second, third))
+    assert failed.outcome == expected
+    assert failed.map(lambda *_: pytest.fail("Faults must leave the values unread")) == expected
+    assert failed.bind(lambda *_: pytest.fail("Faults must leave the step unrun")) == expected
 
 
 def test_completed_lets_a_defect_in_its_source_out() -> None:
@@ -161,6 +159,5 @@ def test_typed_narrows_exact_and_subclass_values_and_refuses_mismatches() -> Non
 
 def test_converted_value_reports_the_constraint_a_value_misses() -> None:
     """The sentence of msgspec follows the refusal as its cause, in place of a value the subject would accept."""
-    fault, *others = refused(converted_value(Positive, "width", -1.0), Reason.INVALID, subject="width")
-    assert not others
+    (fault,) = refused(converted_value(Positive, "width", -1.0), Reason.INVALID, subject="width")
     assert fault.message.startswith("width is invalid. Expected `float` >= ")

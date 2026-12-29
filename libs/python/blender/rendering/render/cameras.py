@@ -157,4 +157,4 @@ def fit_pose(matrix: Matrix, points: NDArray[numpy.float32], location: Vector, n
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["camera_type", "framed", "render_cameras"]
+__all__ = ["camera_type", "framed", "render_cameras", "render_views"]

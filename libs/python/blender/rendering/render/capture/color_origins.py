@@ -1,6 +1,6 @@
 """Color origin across compositor nodes, groups and effect instances."""
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from functools import cache, reduce
 from itertools import takewhile
 
@@ -11,13 +11,10 @@ import PyOpenColorIO
 from rasm.datablocks.rna.structs import owning_id
 from rasm.image_data.color import display_view
 from rasm.nodes.trees.editing import active_output
-from rasm.nodes.trees.links import feeds, interface_sockets, socket_at
+from rasm.nodes.trees.links import feeds, interface_sockets, nested, socket_at, SocketOccurrence, upstream
 from rasm.rasters.color.processors import named_space
 from rasm.rasters.color.viewing import DisplayView
-
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type TraceState = tuple[bpy.types.NodeSocket, tuple[bpy.types.CompositorNodeGroup, ...]]
+from rasm.records.iterables import reachable
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -54,68 +51,46 @@ def linear_space(config: PyOpenColorIO.Config) -> Option[str]:
 def trace_origin(config: PyOpenColorIO.Config, tree: bpy.types.NodeTree, socket: bpy.types.NodeSocket, entering: Callable[[str], Option[str | DisplayView]]) -> Option[str | DisplayView]:
     """Follows linked sockets through groups and mute paths, returning an origin only when all sources agree."""
     linear: Option[str | DisplayView] = linear_space(config)
-    completed: dict[TraceState, Option[str | DisplayView]] = {}
+    fed = feeds(nested((tree,)))
+    follow = upstream(fed)
 
     @cache
-    def linked(owner: bpy.types.NodeTree | None) -> Mapping[bpy.types.NodeSocket, tuple[tuple[bpy.types.Node, bpy.types.NodeSocket], ...]]:
-        return feeds((owner,) if owner is not None else ())
-
-    def sources(inlet: bpy.types.NodeSocket, stack: tuple[bpy.types.CompositorNodeGroup, ...]) -> Option[str | DisplayView] | tuple[TraceState, ...]:
-        fed = linked(stack[-1].node_tree if stack else tree)
-        match inlet.is_output, inlet.node:
-            case False, _:
-                return tuple((outlet, stack) for _, outlet in fed.get(inlet, ())) or linear
-            case _, bpy.types.Node(mute=True) as node:
-                source = next((link.from_socket for link in node.internal_links if link.to_socket == inlet), None)
-                return ((source, stack),) if source is not None else linear
-            case _, bpy.types.NodeGroupInput() if stack:
-                enclosing, parent = stack[:-1], stack[-1]
-                return tuple((held, enclosing) for held in socket_at(parent.inputs, inlet.identifier).to_option().to_list()) or NOTHING
-            case _, bpy.types.NodeGroupInput():
-                return entering(inlet.identifier)
-            case _, bpy.types.CompositorNodeConvertToDisplay(inputs=bpy.types.bpy_prop_collection() as inputs) as display:
-                invert = inputs["Invert"]
-                match invert:
-                    case bpy.types.NodeSocketBool() if invert in fed:
+    def sources(state: SocketOccurrence) -> Option[str | DisplayView] | tuple[SocketOccurrence, ...]:
+        node = state.node
+        if (linked := follow(state)) is not None:
+            return linked or (NOTHING if isinstance(node, bpy.types.NodeGroupInput) and state.groups else linear)
+        match node:
+            case bpy.types.NodeGroupInput():
+                return entering(state.socket.identifier)
+            case bpy.types.CompositorNodeConvertToDisplay(inputs=bpy.types.bpy_prop_collection() as inputs) as display:
+                match inputs["Invert"]:
+                    case bpy.types.NodeSocketBool() as invert if invert in fed:
                         return NOTHING
                     case bpy.types.NodeSocketBool(default_value=True):
                         return linear
                     case _:
                         return Some(display_view(display, adjusted=False))
-            case _, bpy.types.CompositorNodeConvertColorSpace() as conversion:
+            case bpy.types.CompositorNodeConvertColorSpace() as conversion:
                 target = named_space(config, conversion.to_color_space, interop_id=str(conversion.to_interop_id))
                 input_space = named_space(config, conversion.from_color_space, interop_id=str(conversion.from_interop_id)).filter(PyOpenColorIO.ColorSpace.isData)
                 return target.filter(PyOpenColorIO.ColorSpace.isData).or_else(input_space).or_else(target).map(PyOpenColorIO.ColorSpace.getName)
-            case _, bpy.types.CompositorNodeImage(image=bpy.types.Image(colorspace_settings=bpy.types.ColorManagedInputColorspaceSettings(is_data=True) as settings)):
+            case bpy.types.CompositorNodeImage(image=bpy.types.Image(colorspace_settings=bpy.types.ColorManagedInputColorspaceSettings(is_data=True) as settings)):
                 return named_space(config, settings.name, interop_id=str(settings.interop_id)).map(PyOpenColorIO.ColorSpace.getName)
-            case _, bpy.types.CompositorNodeGroup(node_tree=bpy.types.NodeTree(is_missing=False) as inner) as node:
-                outlets = active_output(inner).bind(lambda output: socket_at(output.inputs, inlet.identifier)).to_option()
-                return tuple((held, (*stack, node)) for held in outlets.to_list()) or linear
-            case _, bpy.types.Node() as node:
-                return tuple((held, stack) for held in node.inputs if isinstance(held, bpy.types.NodeSocketColor)) or linear
             case _:
-                return linear
+                return tuple(SocketOccurrence(held, state.groups) for held in node.inputs if isinstance(held, bpy.types.NodeSocketColor)) or linear
 
-    def resolve(state: TraceState, active: frozenset[TraceState]) -> Option[str | DisplayView]:
-        match completed.get(state):
-            case None if state in active:
-                return NOTHING
-            case None:
-                visited = active | {state}
-                match sources(*state):
-                    case (first, *rest):
-                        initial = resolve(first, visited)
-                        result = initial.filter(lambda _: all(resolve(child, visited) == initial for child in rest))
-                    case Some() | Nothing() as origin:
-                        result = origin
-                    case _:
-                        result = NOTHING
-                completed[state] = result
-                return result
-            case cached:
-                return cached
-
-    return resolve((socket, ()), frozenset())
+    start = SocketOccurrence(socket)
+    completed: dict[SocketOccurrence, Option[str | DisplayView]] = {}
+    for state in reachable((start,), lambda item: found if isinstance(found := sources(item), tuple) else (), postorder=True):
+        match sources(state):
+            case (first, *rest):
+                initial = completed.get(first, NOTHING)
+                completed[state] = initial if all(completed.get(child) == initial for child in rest) else NOTHING
+            case Some() | Nothing() as origin:
+                completed[state] = origin
+            case _:
+                completed[state] = NOTHING
+    return completed[start]
 
 
 def _followed(config: PyOpenColorIO.Config, entries: Iterable[bpy.types.SceneCompositorEffect], entering: Option[str | DisplayView]) -> Option[Option[str | DisplayView]]:
@@ -127,13 +102,12 @@ def _followed(config: PyOpenColorIO.Config, entries: Iterable[bpy.types.SceneCom
                 return Some(incoming)
             case tree if isinstance(socket := next(interface_sockets(tree, "OUTPUT"), None), bpy.types.NodeTreeInterfaceSocketColor):
                 first = next((item.identifier for item in interface_sockets(tree)), None)
-                linear: Option[str | DisplayView] = linear_space(config)
                 return Some(
                     active_output(tree)
                     .bind(lambda output: socket_at(output.inputs, socket.identifier))
-                    .map(lambda outlet: trace_origin(config, tree, outlet, lambda identifier: incoming if identifier == first else linear))
+                    .map(lambda outlet: trace_origin(config, tree, outlet, lambda identifier: incoming if identifier == first else entering))
                     .to_option()
-                    .default_value(linear)
+                    .default_value(entering)
                 )
             case _:
                 return NOTHING

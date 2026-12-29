@@ -13,7 +13,7 @@ import numpy
 
 from rasm.datablocks.animation import animate, Animation, Driver
 from rasm.datablocks.errors import bpy_call
-from rasm.datablocks.ids.blocks import remove_ids
+from rasm.datablocks.ids.blocks import build_id, remove_ids
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.objects import ObjectState
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -180,12 +180,13 @@ class LineArt(msgspec.Struct, frozen=True, kw_only=True):
         with ExitStack() as rollback:
 
             def built() -> Outcome[bpy.types.Object]:
-                def linked() -> bpy.types.Object:
-                    drawing = bpy.data.objects.new("Line Art", bpy.data.grease_pencils.new("Line Art"))
-                    scene.collection.objects.link(drawing)
-                    return drawing
+                name = "Line Art"
 
-                return bpy_call(scene, linked)
+                def linked(strokes: bpy.types.GreasePencil) -> Outcome[bpy.types.Object]:
+                    made = bpy_call(scene, bpy.data.objects.new, name, strokes)
+                    return build_id(made, lambda drawing: bpy_call(scene, scene.collection.objects.link, drawing).map(lambda _: drawing))
+
+                return build_id(bpy_call(scene, bpy.data.grease_pencils.new, name), linked, rollback)
 
             def penned(drawing: bpy.types.Object, strokes: bpy.types.GreasePencil, tree: bpy.types.NodeTree, inks: tuple[bpy.types.Material, ...]) -> Outcome[bpy.types.Object]:
                 keyed, stale = KeyedTree.of(tree, namespace), {modifier.target_layer for modifier in drawing.modifiers if isinstance(modifier, bpy.types.GreasePencilLineartModifier)}
@@ -240,12 +241,8 @@ def _default(prop: bpy.types.Property, /) -> Value:
 
 
 def _ink(pen: Pen, /) -> Outcome[bpy.types.Material]:
-    def made() -> bpy.types.Material:
-        ink = bpy.data.materials.new(pen.name)
-        bpy.data.materials.create_gpencil_data(ink)
-        return ink
-
-    return bpy_call(bpy.data.materials, made)
+    made = bpy_call(bpy.data.materials, bpy.data.materials.new, pen.name)
+    return build_id(made, lambda ink: bpy_call(ink, bpy.data.materials.create_gpencil_data, ink).map(lambda _: ink))
 
 
 def _inked(pen: Pen, ink: bpy.types.Material, /) -> Outcome[bpy.types.Material]:

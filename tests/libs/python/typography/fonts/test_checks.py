@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 import copy
+from functools import partial
 from pathlib import Path
 
 import msgspec
@@ -68,7 +69,8 @@ def test_missing_glyphs_are_named_under_every_language_and_an_absent_shaper_is_i
     drawn, lacking = (Corpus(prose=frozendict(fa=(line,))) for line in ("a", "ab"))
     assert not _found(Check.MISSING_GLYPHS, data, drawn)
     assert _places(_found(Check.MISSING_GLYPHS, data, lacking)) == (("U+0062 under ot fa", "ab"), ("U+0062 under ot dflt", "ab"))
-    assert {finding.bound for finding in _found(Check.MISSING_GLYPHS, data, drawn, shapers=("absent",))} == {"available shaper"}
+    (unavailable,) = _found(Check.MISSING_GLYPHS, data, drawn, shapers=("absent",))
+    assert (unavailable.subject, unavailable.bound) == ("absent", "available shaper")
 
 
 def test_characters_finds_a_missing_letter_and_one_outside_the_coverage() -> None:
@@ -87,40 +89,49 @@ def test_approved_shaping_names_the_word_that_changed_and_a_forbidden_glyph() ->
     assert approved.encoded.endswith(b"\n")
     assert settled(ShapingTests.decoded(approved.encoded)) == approved
 
-    def found(font: OpenTypeFont, tests: ShapingTests | None, /) -> set[tuple[str, float | str, float | str, str | None]]:
-        return {(finding.subject, finding.measured, finding.bound, finding.text) for finding in settled(checked(font, NASKH, original=base, approved=tests, checks=(Check.SHAPING,)))}
+    def found(font: OpenTypeFont, tests: ShapingTests | None, /) -> tuple[Finding, ...]:
+        return settled(checked(font, NASKH, original=base, approved=tests, checks=(Check.SHAPING,)))
 
-    assert found(base, None) == {("every text", "unapproved", "approved", None)}
+    finding = partial(Finding, check=Check.SHAPING)
+    assert found(base, None) == (finding(subject="every text", measured="unapproved", bound="approved"),)
     assert not found(base, approved)
-    assert found(altered, approved) == {(f"ab under {language}", "a=3+400|b=4+500", "a=3+400|b=4+450", "aa ab") for language in ("fa", "dflt")}
-    assert (".notdef", "shaped", "forbidden", "aa ab") in found(missing, approved)
+    assert found(altered, approved) == tuple(finding(subject=f"ab under {language}", measured="a=3+400|b=4+500", bound="a=3+400|b=4+450", text="aa ab") for language in ("fa", "dflt"))
+    assert found(missing, approved).count(finding(subject=".notdef", measured="shaped", bound="forbidden", text="aa ab")) == 2
 
 
 # --- [LETTERS]
 
 
 def test_marks_and_dots_are_read_on_every_form_of_a_letter() -> None:
-    """A damma 90 units over a fatha is found on all four forms of beh, and a medial beh without its dot on that form alone, as joiners that open a form merge into its cluster."""
-    glyphs = dict.fromkeys(("uni0628", "uni0628.init", "uni0628.medi", "uni0628.fina"), BEH["uni0628"]) | dict.fromkeys(("uni064E", "uni064F"), (0, ((-40, 0, 40, 50),))) | {"uni200D": (0, ())}
-    aligned_fea = (
-        "markClass uni064E <anchor 0 0> @A;\nmarkClass uni064F <anchor 0 0> @B;\n"
-        "feature mark { pos base [uni0628 uni0628.init uni0628.medi uni0628.fina] <anchor 300 250> mark @A <anchor 300 260> mark @B; } mark;\n"
-        "table GDEF { GlyphClassDef [uni0628 uni0628.init uni0628.medi uni0628.fina], , [uni064E uni064F], ; } GDEF;"
-    )
-    shifted_fea = aligned_fea.replace("260", "350")
+    """A damma 100 units over a fatha is found on all four forms of beh, and a medial beh without its dot on that form alone, as joiners that open a form merge into its cluster."""
+    forms = ("uni0628", "uni0628.init", "uni0628.medi", "uni0628.fina")
+    glyphs = dict.fromkeys(forms, BEH["uni0628"]) | dict.fromkeys(("uni064E", "uni064F"), (0, ((-40, 0, 40, 50),))) | {"uni200D": (0, ())}
     active = Corpus(letters=(0x0628,), vowels=("\u064e", "\u064f"))
-    assert not _found(Check.MARK_LINE, draw_ttf(glyphs, features=aligned_fea), active)
-    assert _subjects(_found(Check.MARK_LINE, draw_ttf(glyphs, features=shifted_fea), active)) == ("uni0628", "uni0628.init", "uni0628.medi", "uni0628.fina")
+
+    def spread(height: int, /) -> tuple[Finding, ...]:
+        features = (
+            f"@BEH = [{' '.join(forms)}];\nmarkClass uni064E <anchor 0 0> @A;\nmarkClass uni064F <anchor 0 0> @B;\n"
+            f"feature mark {{ pos base @BEH <anchor 300 250> mark @A <anchor 300 {height}> mark @B; }} mark;\n"
+            "table GDEF { GlyphClassDef @BEH, , [uni064E uni064F], ; } GDEF;"
+        )
+        return _found(Check.MARK_LINE, draw_ttf(glyphs, features=features), active)
+
+    assert not spread(260)
+    assert [(item.subject, item.measured) for item in spread(350)] == [(form, 100) for form in forms]
 
     lost_medi_dot = glyphs | {"uni0628.medi": (600, ((0, 0, 600, 150),))}
     assert _subjects(_found(Check.DOTS, draw_ttf(lost_medi_dot), active, original=draw_ttf(glyphs))) == ("uni0628.medi",)
 
 
-def test_a_ligature_fills_its_letters_area_and_its_advance() -> None:
+@pytest.mark.parametrize(
+    "corner,subjects",
+    [pytest.param((500, 600), (), id="whole"), pytest.param((500, 150), ("uni0644_uni0627 area",), id="thin"), pytest.param((100, 600), ("uni0644_uni0627 area", "uni0644_uni0627 span"), id="narrow")],
+)
+def test_a_ligature_fills_its_letters_area_and_its_advance(corner: tuple[int, int], subjects: tuple[str, ...]) -> None:
     """A ligature drawn at a third of its two letters' area is found, and one narrower than half its advance is found for that as well."""
     letters, features = dict.fromkeys(("uni0644", "uni0627"), (300, ((0, 0, 200, 600),))), "feature rlig { sub uni0644 uni0627 by uni0644_uni0627; } rlig;"
-    whole, thin, narrow = (_found(Check.LIGATURES, draw_ttf(letters | {"uni0644_uni0627": (600, ((0, 0, *corner),))}, features=features)) for corner in ((500, 600), (500, 150), (100, 600)))
-    assert (_subjects(whole), _subjects(thin), _subjects(narrow)) == ((), ("uni0644_uni0627 area",), ("uni0644_uni0627 area", "uni0644_uni0627 span"))
+    data = draw_ttf(letters | {"uni0644_uni0627": (600, ((0, 0, *corner),))}, features=features)
+    assert _subjects(_found(Check.LIGATURES, data)) == subjects
 
 
 def test_kerning_two_joined_letters_apart_is_found() -> None:
@@ -204,11 +215,11 @@ def test_an_ornament_set_is_held_to_its_characters_and_its_originals_line() -> N
     whole, lacking = (copy.replace(flora, coverage=copy.replace(flora.coverage, characters=frozenset(codes))) for codes in ((0xE000,), (0xE000, 0xE001)))
     font, strayed = (OpenTypeFont(data=draw_ttf({"uniE000": (500, (art,))})) for art in ((0, -200, 400, 700), (0, -400, 400, 950)))
     assert not settled(checked(font, whole, original=font, checks=held))
-    assert {(finding.check, finding.subject) for finding in settled(checked(strayed, lacking, original=font, checks=held))} == {
+    assert [(finding.check, finding.subject) for finding in settled(checked(strayed, lacking, original=font, checks=held))] == [
         (Check.CHARACTERS, "U+E001"),
         (Check.LINE_METRICS, "win ascent of uniE000"),
         (Check.LINE_METRICS, "win descent of uniE000"),
-    }
+    ]
 
 
 @pytest.mark.parametrize(
@@ -223,7 +234,7 @@ def test_an_ornament_set_is_held_to_its_characters_and_its_originals_line() -> N
 )
 def test_a_face_takes_the_checks_its_drawing_can_pass(face: Face | OrnamentFace, left_out: set[Check]) -> None:
     """Letters drawn as rings composite no solid join, letters drawn in dots or leaning lose the original's dot shapes, and ornaments hold no letters."""
-    assert set(Check) - set(Check.of(face)) == left_out
+    assert Check.of(face) == tuple(check for check in Check if check not in left_out)
 
 
 # --- [FONTSPECTOR]

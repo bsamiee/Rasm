@@ -80,29 +80,28 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
             progressed = len(left) < len(work)
             return await retry_batches(files, left, spare=progressed) if spare or progressed else sent
 
-        def prepare_work(scratch: Path, /) -> Outcome[tuple[FileBundle, Mapping[Path, FileBundle]]]:
-            def plan_missing(held: Mapping[Path, tuple[Path, Report]], /) -> Outcome[tuple[FileBundle, Mapping[Path, FileBundle]]]:
-                missing = grouped(((place.parent, region), (place.name, frame)) for place, region, frame in pictures if place not in held)
-                jobs = ((ground, region, {name: copy.replace(_render_frame(frame), source=name) for name, frame in rows}) for (ground, region), rows in missing.items())
-                work = {
-                    folder: copy.replace(region, frames=tuple(frames.values()))
-                    for ground, region, frames in jobs
-                    if not ((folder := ground / content_hash(Job, ground.name, tuple(frames)).hex()) / _REPORT_FILE).is_file()
-                }
-                seen = sky_files((frame.rig for region in work.values() for frame in region.frames), self.folder)
-                return combined(seen, drawing.jobs(work, scratch)).map(lambda skies, bundles: ({**bundles[0], **skies}, bundles[1]))
-
-            return _cached_reports(place.parent for place, _, _ in pictures).bind(plan_missing)
-
-        def collect_evidence() -> Outcome[Evidence]:
-            refused = {folder.parent: f"refused. {report.refused}" for folder, report in arrived.items() if report.refused}
-            return _cached_reports(place.parent for place, _, _ in pictures).map(lambda held: _evidence(drawing, pictures, held, refused))
-
         pictures = tuple(chain.from_iterable(map(cache_targets, regions)))
+        grounds = tuple(dict.fromkeys(place.parent for place, _, _ in pictures))
+
+        def prepare_work(scratch: Path, held: Mapping[Path, tuple[Path, Report]], /) -> Outcome[tuple[FileBundle, Mapping[Path, FileBundle]]]:
+            missing = grouped(((place.parent, region), (place.name, frame)) for place, region, frame in pictures if place not in held)
+            jobs = ((ground, region, {name: copy.replace(_render_frame(frame), source=name) for name, frame in rows}) for (ground, region), rows in missing.items())
+            work = {
+                folder: copy.replace(region, frames=tuple(frames.values()))
+                for ground, region, frames in jobs
+                if not ((folder := ground / content_hash(Job, ground.name, tuple(frames)).hex()) / _REPORT_FILE).is_file()
+            }
+            seen = sky_files((frame.rig for region in work.values() for frame in region.frames), self.folder)
+            return combined(seen, drawing.jobs(work, scratch)).map(lambda skies, bundles: ({**bundles[0], **skies}, bundles[1]))
+
+        def collect_evidence(_: tuple[str, ...], /) -> Outcome[Evidence]:
+            refused = {folder.parent: f"refused. {report.refused}" for folder, report in arrived.items() if report.refused}
+            return _cached_reports(grounds).map(lambda held: _evidence(drawing, pictures, held, refused))
+
         with tempfile.TemporaryDirectory() as scratch:
-            work = await to_thread.run_sync(prepare_work, Path(scratch))
+            work = await to_thread.run_sync(lambda: _cached_reports(grounds).bind(partial(prepare_work, Path(scratch))))
             done = await work.abind(lambda held: retry_batches(*held))
-        return await to_thread.run_sync(lambda: done.bind(lambda _: collect_evidence()))
+        return await to_thread.run_sync(done.bind, collect_evidence)
 
     async def _dispatch(self, files: FileBundle, work: Mapping[Path, FileBundle], arrived: dict[Path, Report], /) -> Outcome[str]:
         asked = {f"jobs/{folder.name}/{name}": content for folder, held in work.items() for name, content in held.items()}
@@ -207,36 +206,31 @@ def render_code_digest() -> str:
     """AST digest (ignoring docstrings) of `scene.py` and every first-party module it reaches."""
     namespace, documented = f"{__name__.partition('.')[0]}.", (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
 
-    @cache
-    def parse_file(file: Path, /) -> ast.Module:
-        return ast.parse(file.read_bytes())
-
-    def imported_names(node: ast.AST, /) -> tuple[str, ...]:
+    def normalize(node: ast.AST, /) -> tuple[str, ...]:
         match node:
-            case ast.ImportFrom(module=str(module), names=names):
-                return (module, *(f"{module}.{held.name}" for held in names))
+            case ast.ImportFrom(module=str(name), names=names):
+                return name, *(f"{name}.{held.name}" for held in names)
             case ast.Import(names=names):
                 return tuple(held.name for held in names)
             case _:
+                if isinstance(node, documented):
+                    node.body = [held for held in node.body if not (isinstance(held, ast.Expr) and isinstance(held.value, ast.Constant))]
                 return ()
 
-    def resolve_module(name: str, /) -> Iterator[Path]:
-        parent, _, leaf = name.rpartition(".")
-        package = find_spec(parent)
-        folders = () if package is None else package.submodule_search_locations or ()
-        return (place for folder in folders for place in (Path(folder, f"{leaf}.py"), Path(folder, leaf, "__init__.py")) if place.is_file())
+    @cache
+    def module(file: Path, /) -> tuple[str, tuple[str, ...]]:
+        tree = ast.parse(file.read_bytes())
+        imports = dict.fromkeys(name for node in ast.walk(tree) for name in normalize(node) if name.startswith(namespace))
+        return ast.dump(tree), tuple(imports)
 
     def dependencies(file: Path, /) -> Iterator[Path]:
-        names = chain.from_iterable(map(imported_names, ast.walk(parse_file(file))))
-        return chain.from_iterable(resolve_module(name) for name in names if name.startswith(namespace))
+        for name in module(file)[1]:
+            parent, _, leaf = name.rpartition(".")
+            package = find_spec(parent)
+            folders = () if package is None else package.submodule_search_locations or ()
+            yield from (place for folder in folders for place in (Path(folder, f"{leaf}.py"), Path(folder, leaf, "__init__.py")) if place.is_file())
 
-    def strip_docstrings(file: Path, /) -> str:
-        for node in ast.walk(parse_file(file)):
-            if isinstance(node, documented):
-                node.body = [held for held in node.body if not (isinstance(held, ast.Expr) and isinstance(held.value, ast.Constant))]
-        return ast.dump(parse_file(file))
-
-    return content_hash(Renderer, *sorted(map(strip_docstrings, reachable((_SCENE_SCRIPT,), dependencies)))).hex()
+    return content_hash(Renderer, *sorted(module(file)[0] for file in reachable((_SCENE_SCRIPT,), dependencies))).hex()
 
 
 # --- [CACHE]
@@ -265,7 +259,7 @@ def _cached_reports(grounds: Iterable[Path], /) -> Outcome[Mapping[Path, tuple[P
     def read_ground(folder: Path, /) -> Outcome[tuple[tuple[Path, tuple[Path, Report]], ...]]:
         return _read_report(folder).map(lambda report: tuple((folder.with_name(name), (folder / f"{name}.png", report)) for name in report.pictures))
 
-    return completed(read_ground(path.parent) for ground in dict.fromkeys(grounds) for path in ground.glob(f"*/{_REPORT_FILE}")).map(lambda rows: dict(chain.from_iterable(rows)))
+    return completed(read_ground(path.parent) for ground in grounds for path in ground.glob(f"*/{_REPORT_FILE}")).map(lambda rows: dict(chain.from_iterable(rows)))
 
 
 def _evidence(drawing: Drawing, pictures: Iterable[tuple[Path, SurfaceRegion, Frame]], held: Mapping[Path, tuple[Path, Report]], refused: Mapping[Path, str], /) -> Evidence:

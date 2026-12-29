@@ -6,7 +6,7 @@ from contextlib import ExitStack
 from enum import auto, Enum
 import hashlib
 from itertools import chain, filterfalse
-from typing import Protocol, runtime_checkable, Self, TypedDict, Unpack
+from typing import Final, Self, TypedDict, Unpack
 from uuid import uuid4
 
 import bpy
@@ -153,46 +153,10 @@ class _LibraryTags(msgspec.Struct, frozen=True):
             self.data.collections.remove(store)
 
 
-@runtime_checkable
-class OwnedIds(Protocol):
-    """An `Ownership` of any ID type, for import handlers, ID discovery and a product that removes everything it made."""
+class OwnedIds[T: bpy.types.ID = bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
+    """Data-blocks of one purpose, for discovery, import handlers and removal across data-block types."""
 
-    @property
-    def kind(self) -> type[bpy.types.ID]:
-        """Data-block type."""
-        ...
-
-    @property
-    def key(self) -> Identifier:
-        """Purpose recorded in the data-block's tag."""
-        ...
-
-    @property
-    def persistence(self) -> Persistence:
-        """What a saved file keeps of the data-blocks."""
-        ...
-
-    @property
-    def single(self) -> bool:
-        """Merge imported duplicates of a tag."""
-        ...
-
-    def blocks(self, namespace: str, /, *, source: bpy.types.ID | None = None, data: bpy.types.BlendData | None = None) -> tuple[tuple[bpy.types.ID, OwnershipTag], ...]:
-        """Data-blocks of this purpose, those made for the source alone when one is given."""
-        ...
-
-    def remove(self, namespace: str, /, *, source: bpy.types.ID | None = None, unused: bool = False, data: bpy.types.BlendData | None = None) -> Outcome[int]:
-        """Removes the data-blocks `blocks` lists, only those without users when `unused` is set."""
-        ...
-
-
-class Ownership[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
-    """The data-blocks of one purpose in a file: found again, made when missing, replaced, and removed without touching anyone else's.
-
-    A `single` ownership holds one data-block for each source, content and slot, which `acquire` reuses. Otherwise each acquisition makes its own.
-    """
-
-    kind: type[T]
+    kind: Final[type[T]]
     key: Identifier
     persistence: Persistence
     single: bool = True
@@ -216,6 +180,21 @@ class Ownership[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
         wanted = OwnershipTag(key=self.key, **origin)
         held = (block for block, tag in OwnershipTag.local(bpy.data if data is None else data, namespace, self.kind) if tag == wanted)
         return option.of_optional(min(held, key=lambda block: block.session_uid, default=None))
+
+    def remove(self, namespace: str, /, *, source: bpy.types.ID | None = None, unused: bool = False, data: bpy.types.BlendData | None = None) -> Outcome[int]:
+        """Removes the data-blocks `blocks` lists, an override with its hierarchy, only those without users when `unused` is set, and returns how many went."""
+        kept = _LibraryTags(bpy.data if data is None else data, namespace)
+        entries = kept.entries().values() if unused else ()
+        pointers = Counter(pointer for _, entry in entries for pointer in (entry.get("block"), entry.get("source")))
+        owned = tuple(block for block, _ in self.blocks(namespace, source=source, data=data) if not unused or block.users == pointers[block])
+        return remove_ids(owned, data=data).bind(lambda count: bpy_call(namespace, kept.prune).map(lambda _: count))
+
+
+class Ownership[T: bpy.types.ID](OwnedIds[T], frozen=True, kw_only=True):
+    """The data-blocks of one purpose in a file: found again, made when missing, replaced, and removed without touching anyone else's.
+
+    A `single` ownership holds one data-block for each source, content and slot, which `acquire` reuses. Otherwise each acquisition makes its own.
+    """
 
     def acquire(
         self,
@@ -292,14 +271,6 @@ class Ownership[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
             tags = accumulated(present(held, namespace, self.tag(namespace, held, data=database)) for held in successors)
             made = tags.bind(lambda found: completed(succeeded(held, build, tag) for (held, build), tag in zip(successors.items(), found, strict=True)))
             return commit(made, rollback).bind(replaced)
-
-    def remove(self, namespace: str, /, *, source: bpy.types.ID | None = None, unused: bool = False, data: bpy.types.BlendData | None = None) -> Outcome[int]:
-        """Removes the data-blocks `blocks` lists, an override with its hierarchy, only those without users when `unused` is set, and returns how many went."""
-        kept = _LibraryTags(bpy.data if data is None else data, namespace)
-        entries = kept.entries().values() if unused else ()
-        pointers = Counter(pointer for _, entry in entries for pointer in (entry.get("block"), entry.get("source")))
-        owned = tuple(block for block, _ in self.blocks(namespace, source=source, data=data) if not unused or block.users == pointers[block])
-        return remove_ids(owned, data=data).bind(lambda count: bpy_call(namespace, kept.prune).map(lambda _: count))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from functools import cache, partial
-from itertools import chain, starmap, takewhile
+from itertools import chain, starmap
 import math
 from typing import Final, overload
 
@@ -167,13 +167,10 @@ def _by_name(found: Mapping[Reached, ContentHash | None], /) -> Mapping[str, str
     trees = {tree: owner for owner in owners.values() if isinstance(tree := getattr(owner, "node_tree", None), bpy.types.NodeTree) and tree.is_embedded_data}
 
     def name(owner: bpy.types.ID | bpy.types.ViewLayer) -> str:
-        match owner:
-            case bpy.types.ID(name_full=held):
-                pass
-            case bpy.types.ViewLayer(name=layer, id_data=bpy.types.ID(name_full=scene)):
-                held = f"{layer} of {scene}"
-            case _:
-                held = owner.name
+        if isinstance(owner, bpy.types.ID):
+            held = owner.name_full
+        else:
+            held = owner.name if owner.id_data is None else f"{owner.name} of {owner.id_data.name_full}"
         return f"{rna_definition(owner).name} {held}"
 
     joined = grouped((name(trees.get(owner, owner)), digests[subject]) for subject, owner in owners.items())
@@ -193,8 +190,10 @@ def _reader(roots: frozenset[Subject] = frozenset(), before_modifier: str | None
     """Returns what reads a subject, once however many reach it. From roots, a scene counts for its render, which nobody can tell, and a library for what the open file read of it."""
 
     @cache
-    def links(tree: bpy.types.NodeTree) -> Mapping[bpy.types.Node, tuple[bpy.types.NodeLink, ...]]:
-        return grouped((endpoints(link)[2], link) for link in sorted(tree.links, key=lambda link: link.multi_input_sort_id))
+    def links(tree: bpy.types.NodeTree) -> Mapping[bpy.types.Node, tuple[tuple[bpy.types.Node, str, str, bool], ...]]:
+        rows = ((endpoints(link), link) for link in tree.links)
+        ordered = sorted(rows, key=lambda row: (row[0][3].identifier, row[1].multi_input_sort_id))
+        return grouped((target, (source, outlet.identifier, inlet.identifier, link.is_muted)) for (source, outlet, target, inlet), link in ordered)
 
     @cache
     def weights(mesh: bpy.types.Mesh) -> Numbers:
@@ -210,8 +209,8 @@ def _reader(roots: frozenset[Subject] = frozenset(), before_modifier: str | None
                 return read(block).map(lambda held: msgspec.structs.replace(held, refers=_unworn(held.refers)))
             case bpy.types.Node(id_data=bpy.types.NodeTree() as tree) as node:
                 items = node.file_output_items if isinstance(node, bpy.types.CompositorNodeOutputFile) else ()
-                ends = sorted(((*endpoints(link), link.is_muted) for link in links(tree).get(node, ())), key=lambda end: end[3].identifier)
-                rows = tuple((source.name, outlet.identifier, inlet.identifier, muted) for source, outlet, _, inlet, muted in ends)
+                ends = links(tree).get(node, ())
+                rows = tuple((source.name, outlet, inlet, muted) for source, outlet, inlet, muted in ends)
                 return _sealed(node, ((node, _seen(node)), *((item, None) for item in items)), rows, refers=(source for source, *_ in ends))
             case bpy.types.NodeTree() as tree:
                 nodes = (node for node in sorted(tree.nodes, key=lambda node: node.name) if not isinstance(node, bpy.types.NodeFrame))
@@ -239,10 +238,10 @@ def _reader(roots: frozenset[Subject] = frozenset(), before_modifier: str | None
                     layer, ((layer, _seen(layer)),), tuple(sorted(item.name_full for item in items)), refers=(*(items if layer.material_override is None else ((item,) for item in items)), *world)
                 )
             case bpy.types.Object() as item:
-                earlier = tuple(takewhile(lambda modifier: item not in roots or modifier.name != before_modifier, item.modifiers))
+                limit = item.modifiers.find(before_modifier) + 1 if before_modifier is not None and item in roots else 0
                 bones = () if item.pose is None else ((bone, ()) for bone in item.pose.bones)
                 arrays = (weights(item.data),) if item.vertex_groups and isinstance(item.data, bpy.types.Mesh) else ()
-                modifiers = ((modifier, None if roots else _seen(modifier)) for modifier in item.modifiers[: len(earlier) + 1])
+                modifiers = ((modifier, None if roots else _seen(modifier)) for modifier in (item.modifiers[:limit] if limit else item.modifiers))
                 return _sealed(item, ((item, _seen(item)), *modifiers, *bones), tuple(group.name for group in item.vertex_groups), arrays=arrays)
             case bpy.types.Library():
                 return Ok(_Content())
@@ -344,13 +343,15 @@ def _block(block: bpy.types.ID, *records: object, structs: Iterable[Selected] = 
             case _:
                 return False
 
-    values = (getattr(block, found.prop.identifier) for found in _seen(block) if linked(found.prop))
+    fields = _seen(block)
+    values = (getattr(block, found.prop.identifier) for found in fields if linked(found.prop))
     blocks = tuple(item for value in values for item in ((value,) if isinstance(value, bpy.types.ID) else value or ()) if item is not None)
     bones = tuple(
         (bone.name, None if bone.parent is None else bone.parent.name, *((*row,) for row in bone.matrix_local), bone.length) for bone in (block.bones if isinstance(block, bpy.types.Armature) else ())
     )
     packed = _packed(block.packed_file) if isinstance(block, bpy.types.Sound | bpy.types.VectorFont | bpy.types.Volume) else ()
-    return _sealed(block, ((block, _seen(block, collections=arrays is None)), *structs), tuple(held.name for held in blocks), bones, *records, arrays=(*(arrays or ()), *packed), refers=blocks)
+    selection = fields if arrays is None else tuple(field for field in fields if not isinstance(field.prop, bpy.types.CollectionProperty))
+    return _sealed(block, ((block, selection), *structs), tuple(held.name for held in blocks), bones, *records, arrays=(*(arrays or ()), *packed), refers=blocks)
 
 
 def _packed(*files: bpy.types.PackedFile | None) -> tuple[Numbers, ...]:

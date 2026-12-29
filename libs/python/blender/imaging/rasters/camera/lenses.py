@@ -16,7 +16,7 @@ from scipy.signal import ZoomFFT
 from scipy.special import roots_sh_legendre
 
 from rasm.rasters.arithmetic import ARRAYS, Elementwise, Namespace, smoothstep
-from rasm.rasters.camera.panoramas import ImagePoint, shares
+from rasm.rasters.camera.panoramas import ImagePoint, over, shares
 from rasm.rasters.color.colorimetry import spectral_samples
 from rasm.rasters.color.processors import matching, WorkingSpace
 from rasm.rasters.frames import Raster
@@ -58,7 +58,7 @@ class Radial[V: Elementwise](msgspec.Struct, frozen=True, kw_only=True):
         radius = ns.hypot(across * strength * width, up * strength * height)
         barrel = ns.greater_equal(self.distortion, 0.0)
         covered = ns.logical_or(ns.less(radius, 1.0), ns.logical_and(barrel, ns.less_equal(radius, 1.0)))
-        grow = ns.where(covered, 1.0 / ns.where(covered, (radius * radius * ns.where(barrel, 1.0, -1.0) + 1.0) * self.scale, 1.0), 0.0)
+        grow = over(ns, 1.0, (radius * radius * ns.where(barrel, 1.0, -1.0) + 1.0) * self.scale, covered)
         return across * grow + 0.5, up * grow + 0.5, ns.where(covered, coverage, 0.0)
 
 
@@ -125,11 +125,11 @@ class Aperture(msgspec.Struct, frozen=True, kw_only=True):
         return self._rim(outer - ns.hypot(x, y), thickness, softness, ns)
 
     def _rim[V: Elementwise, B](self, gap: V, thickness: V, softness: float, ns: Namespace[V, B]) -> V:
-        if softness == 0.0:
-            inside = ns.logical_and(ns.greater(gap, 0.0), ns.less(gap, thickness)) if self.obstruction > 0.0 else ns.greater(gap, 0.0)
-            return ns.where(inside, 1.0, 0.0)
-        outside = smoothstep(ns.minimum(ns.maximum(gap / softness, 0.0), 1.0))
-        return outside * smoothstep(ns.minimum(ns.maximum((thickness - gap) / softness, 0.0), 1.0)) if self.obstruction > 0.0 else outside
+        def edge(distance: V) -> V:
+            return ns.where(ns.greater(distance, 0.0), 1.0, 0.0) if softness == 0.0 else smoothstep(ns.minimum(ns.maximum(distance / softness, 0.0), 1.0))
+
+        outside = edge(gap)
+        return outside * edge(thickness - gap) if self.obstruction > 0.0 else outside
 
     def integral(self, softness: float, *, epsabs: float, epsrel: float) -> tuple[float, float]:
         """Estimates unit-profile area with exact piecewise-polynomial radial integrals."""
@@ -154,12 +154,10 @@ class Aperture(msgspec.Struct, frozen=True, kw_only=True):
         if self.obstruction == 1.0:
             return numpy.zeros((max(0, len(yedges) - 1), max(0, len(xedges) - 1)), dtype=numpy.float64)
         sector = self.sector
-        x = numpy.stack((xedges[:-1], xedges[1:]))
-        y = numpy.stack((yedges[:-1], yedges[1:]))
         half_edge = math.cos(sector / 2.0)
         polygon = 1.0 - self.roundness
-        xc = x.mean(axis=0)[None, :]
-        yc = y.mean(axis=0)[:, None]
+        xc = (xedges[:-1] + xedges[1:])[None, :] / 2.0
+        yc = (yedges[:-1] + yedges[1:])[:, None] / 2.0
         radius = numpy.hypot(xc, yc)
         bound = polygon * numpy.hypot(half_edge, radius * self.across(numpy.atan2(yc, xc), ARRAYS)) + self.roundness
         outer_distance = radius - bound
@@ -169,14 +167,10 @@ class Aperture(msgspec.Struct, frozen=True, kw_only=True):
         result = numpy.asarray((outer_distance < 0.0) & (inner_distance > 0.0), dtype=numpy.float64)
         if not rows.size:
             return result
-        xmin = x.min(axis=0)[columns]
-        xmax = x.max(axis=0)[columns]
-        ymin = y.min(axis=0)[rows]
-        ymax = y.max(axis=0)[rows]
-        cell_area = (xmax - xmin) * (ymax - ymin)
-        corners = numpy.stack(numpy.broadcast_arrays(numpy.stack((xmin, xmax))[:, None], numpy.stack((ymin, ymax))[None, :]))
+        x, y = (numpy.sort(edges[index + numpy.arange(2)[:, None]], axis=0) for edges, index in ((xedges, columns), (yedges, rows)))
+        cell_area = (x[1] - x[0]) * (y[1] - y[0])
         if self.roundness == 1.0:
-            points = numpy.moveaxis(corners, 0, -1)
+            points = numpy.stack(numpy.broadcast_arrays(x[:, None], y[None, :]), axis=-1)
             distance_squared = numpy.vecdot(points, points)
             rectangle = points.prod(axis=-1)
 
@@ -192,9 +186,11 @@ class Aperture(msgspec.Struct, frozen=True, kw_only=True):
             return result
 
         center = numpy.arctan2(yc[rows, 0], xc[0, columns])
-        angles = numpy.atan2(corners[1], corners[0]).reshape(4, -1).T
+        angles = numpy.atan2(y[None, :], x[:, None]).reshape(4, -1).T
         offsets = (angles - center[:, None] + math.pi) % math.tau - math.pi
-        enclosing_origin = (xmin <= 0.0) & (xmax >= 0.0) & (ymin <= 0.0) & (ymax >= 0.0)
+        limits = numpy.stack((x, y), axis=1)
+        crosses = (limits[0] <= 0.0) & (limits[1] >= 0.0)
+        enclosing_origin = crosses.all(axis=0)
         start = numpy.where(enclosing_origin, -math.pi, offsets.min(axis=1))
         stop = numpy.where(enclosing_origin, math.pi, offsets.max(axis=1))
         divisions = numpy.concatenate((math.pi / 2.0 - self.rotation + sector * numpy.arange(self.blades), math.pi / 2.0 * numpy.arange(4)))
@@ -203,12 +199,12 @@ class Aperture(msgspec.Struct, frozen=True, kw_only=True):
         owners, intervals = numpy.nonzero(numpy.diff(cuts, axis=1) > 0.0)
         first = center[owners] + cuts[owners, intervals]
         span = cuts[owners, intervals + 1] - cuts[owners, intervals]
-        limits = numpy.stack((corners[:, 0, 0, owners], corners[:, 1, 1, owners]))
-        parallel = numpy.where((limits[0] <= 0.0) & (limits[1] >= 0.0), -numpy.inf, numpy.inf)
+        parallel = numpy.where(crosses, -numpy.inf, numpy.inf)
 
         def area(angle: NDArray[numpy.float64], index: NDArray[numpy.intp]) -> NDArray[numpy.float64]:
-            bounds = limits[:, :, index]
-            along = numpy.broadcast_to(parallel[:, index], (2, *angle.shape))
+            cells = owners[index]
+            bounds = limits[:, :, cells]
+            along = numpy.broadcast_to(parallel[:, cells], (2, *angle.shape))
             outer, thickness = self.band(angle, ARRAYS)
             width = thickness / (1.0 - self.obstruction)
             direction = numpy.stack((numpy.cos(angle), numpy.sin(angle)))
@@ -219,15 +215,16 @@ class Aperture(msgspec.Struct, frozen=True, kw_only=True):
             far = numpy.clip((outer - lower) / thickness, 0.0, 1.0)
             return numpy.asarray(width * numpy.clip(far - near, 0.0, None) * (outer - thickness * (far + near) / 2.0), dtype=numpy.float64)
 
-        fine, _ = newton_cotes(8)
-        coarse, _ = newton_cotes(4)
+        order = 8
+        fine, _ = newton_cotes(order)
+        coarse, _ = newton_cotes(order // 2)
         positions = numpy.linspace(0.0, 1.0, len(fine))
         tolerance = numpy.sqrt(numpy.finfo(numpy.float64).eps) * cell_area[owners] / len(fine)
 
         def integrate(index: NDArray[numpy.intp], left: NDArray[numpy.float64], step: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
             values = area(left[:, None] + step[:, None] * positions, index[:, None])
-            estimate = (values @ fine) * (step / 8.0)
-            error = numpy.abs(estimate - (values[:, ::2] @ coarse) * (step / 4.0))
+            estimate = (values @ fine) * (step / order)
+            error = numpy.abs(estimate - (values[:, ::2] @ coarse) * (step / (order // 2)))
             refine = numpy.flatnonzero((error > tolerance[index]) & (step > numpy.finfo(numpy.float64).eps))
             if refine.size:
                 half = step[refine] / 2.0

@@ -1,7 +1,7 @@
 """A program under `instrument_process`: its log file and levels, the state it restores, the trace context and exceptions it reads, what it exports and where, a drive that refuses its log, the files it prunes, and its bounded shutdown."""
 
-from collections.abc import Callable, Sequence
-from contextlib import AbstractContextManager, ExitStack
+from contextlib import ExitStack
+from dataclasses import dataclass, field
 from datetime import timedelta
 import functools
 import gzip
@@ -14,7 +14,7 @@ import subprocess
 import sys
 from textwrap import dedent
 import threading
-from typing import override, Protocol
+from typing import override
 import warnings
 
 from expression.collections import seq
@@ -22,7 +22,6 @@ import msgspec
 from opentelemetry import baggage, trace
 from opentelemetry.logs import SeverityNumber
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
-from opentelemetry.sdk.logs import LogRecordProcessor
 from opentelemetry.sdk.logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
 from opentelemetry.sdk.trace import SpanProcessor
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -32,33 +31,16 @@ import structlog
 
 from rasm.telemetry.process import instrument_process
 from rasm.telemetry.settings import LogSettings
-from rasm.testing.hosting import Answer, Hosted
+from rasm.testing.hosting import Hosted
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-pytestmark = pytest.mark.usefixtures("quiet_telemetry", "log_settings")
-
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-class Scope(Protocol):
-    """Process scope of the test's folder, each option the `instrument_process` argument of its name."""
-
-    def __call__(
-        self,
-        *,
-        settings: LogSettings = ...,
-        packages: Sequence[str] = ...,
-        export: bool = ...,
-        span_processors: Sequence[SpanProcessor] = ...,
-        log_record_processors: Sequence[LogRecordProcessor] = ...,
-        shutdown_timeout: timedelta = ...,
-    ) -> AbstractContextManager[Callable[[LogSettings], None]]:
-        """Returns the scope over the options given, every other option its fixture default."""
-        ...
-
+pytestmark = pytest.mark.usefixtures("quiet_telemetry")
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+_scope = functools.partial(instrument_process, service="suite", version="1.2.3")
 
 
 def _bodies(folder: Path, /) -> list[tuple[object, object]]:
@@ -68,14 +50,13 @@ def _bodies(folder: Path, /) -> list[tuple[object, object]]:
 # --- [FIXTURES] -------------------------------------------------------------------------
 
 
+@dataclass(slots=True, eq=False)
 class _Stuck(SpanProcessor):
     """Span processor whose shutdown blocks until released, as an exporter facing a collector that never answers."""
 
-    def __init__(self) -> None:
-        """Holds synchronization events tracking shutdown entry, release, and completion."""
-        self.started = threading.Event()
-        self.released = threading.Event()
-        self.finished = threading.Event()
+    started: threading.Event = field(default_factory=threading.Event)
+    released: threading.Event = field(default_factory=threading.Event)
+    finished: threading.Event = field(default_factory=threading.Event)
 
     @override
     def shutdown(self) -> None:
@@ -84,18 +65,12 @@ class _Stuck(SpanProcessor):
         self.finished.set()
 
 
-@pytest.fixture
-def scope(tmp_path: Path, log_settings: LogSettings) -> Scope:
-    """Bind the test folder and fixture defaults to process instrumentation."""
-    return functools.partial(instrument_process, tmp_path, service="suite", version="1.2.3", settings=log_settings)
-
-
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_entries_and_records_pass_the_levels_their_loggers_take(scope: Scope, tmp_path: Path) -> None:
+def test_entries_and_records_pass_the_levels_their_loggers_take(tmp_path: Path) -> None:
     """Loggers of the service and of `packages` pass the settings' level, a logger the filter names its own, and every other logger `WARNING`, structured entries and standard library records alike, into `<service>.log`."""
-    with scope(settings=LogSettings(level="info", filter="httpx=debug"), packages=("library",)):
+    with _scope(tmp_path, settings=LogSettings(level="info", filter="httpx=debug"), packages=("library",)):
         structlog.get_logger("suite.part").info("own info")
         logging.getLogger("library.part").info("package info")
         logging.getLogger("httpx").debug("filtered debug")
@@ -104,32 +79,32 @@ def test_entries_and_records_pass_the_levels_their_loggers_take(scope: Scope, tm
     assert _bodies(tmp_path) == [("suite.part", "own info"), ("library.part", "package info"), ("httpx", "filtered debug"), ("anyio", "other warning")]
 
 
-def test_the_yielded_call_applies_other_settings_and_exit_restores_levels(scope: Scope, tmp_path: Path, request: pytest.FixtureRequest) -> None:
+def test_the_yielded_call_applies_other_settings_and_exit_restores_levels(tmp_path: Path, request: pytest.FixtureRequest) -> None:
     """The call the scope yields moves the loggers to another settings record's level, and exit gives each logger the level it held before entry."""
     held = logging.getLogger("suite.reloaded")
     request.addfinalizer(functools.partial(held.setLevel, held.level))
     held.setLevel(logging.CRITICAL)
-    with scope(settings=LogSettings(level="warning"), packages=("suite.reloaded",)) as apply:
+    with _scope(tmp_path, settings=LogSettings(level="warning"), packages=("suite.reloaded",)) as apply:
         held.info("before")
         apply(LogSettings(level="info"))
         held.info("after")
     assert (_bodies(tmp_path), held.level) == ([("suite.reloaded", "after")], logging.CRITICAL)
 
 
-def test_exit_restores_the_process_state_entry_changed(scope: Scope) -> None:
+def test_exit_restores_the_process_state_entry_changed(tmp_path: Path) -> None:
     """Root handlers, structlog's configuration, the stdlib logger class, and warning capture are what they were before entry."""
     root = logging.getLogger()
     before = (root.handlers.copy(), structlog.is_configured(), logging.getLoggerClass(), warnings.showwarning)
-    with scope():
+    with _scope(tmp_path):
         assert (structlog.is_configured(), len(root.handlers), warnings.showwarning is before[3]) == (True, len(before[0]) + 1, False)
     assert (root.handlers.copy(), structlog.is_configured(), logging.getLoggerClass(), warnings.showwarning) == before
 
 
-def test_the_trace_context_and_baggage_a_parent_wrote_are_current_inside_the_scope(scope: Scope, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_trace_context_and_baggage_a_parent_wrote_are_current_inside_the_scope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """`TRACEPARENT` and `BAGGAGE` from the environment are the remote parent and baggage inside the scope, and gone after it."""
     monkeypatch.setenv("TRACEPARENT", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
     monkeypatch.setenv("BAGGAGE", "tenant=north,job=7")
-    with scope():
+    with _scope(tmp_path):
         inside = trace.get_current_span().get_span_context()
         carried = (baggage.get_baggage("tenant"), baggage.get_baggage("job"))
     assert (inside.trace_id, inside.span_id, inside.is_remote) == (0x4BF92F3577B34DA6A3CE929D0E0E4736, 0x00F067AA0BA902B7, True)
@@ -138,19 +113,19 @@ def test_the_trace_context_and_baggage_a_parent_wrote_are_current_inside_the_sco
     assert baggage.get_baggage("tenant") is None
 
 
-def test_an_unhandled_exception_logs_under_the_service(scope: Scope, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_unhandled_exception_logs_under_the_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """An exception reaching `sys.excepthook` inside the scope is a `FATAL` line of the service's logger."""
     monkeypatch.setattr(sys, "excepthook", lambda *_: None)
-    with scope():
+    with _scope(tmp_path):
         sys.excepthook(LookupError, LookupError("no frame"), None)
     assert _bodies(tmp_path) == [("suite", "no frame")]
 
 
-def test_warnings_are_captured_under_py_warnings(scope: Scope, tmp_path: Path) -> None:
+def test_warnings_are_captured_under_py_warnings(tmp_path: Path) -> None:
     """Python warnings emitted inside the scope are routed to the `py.warnings` logger in the JSON log."""
     with warnings.catch_warnings():
         warnings.simplefilter("always", UserWarning)
-        with scope():
+        with _scope(tmp_path):
             warnings.warn("legacy setting ignored", UserWarning, stacklevel=1)
     entries = _bodies(tmp_path)
     assert len(entries) == 1
@@ -158,10 +133,10 @@ def test_warnings_are_captured_under_py_warnings(scope: Scope, tmp_path: Path) -
     assert "legacy setting ignored" in str(entries[0][1])
 
 
-def test_entries_are_exported_and_sdk_diagnostics_are_not(scope: Scope, tmp_path: Path) -> None:
+def test_entries_are_exported_and_sdk_diagnostics_are_not(tmp_path: Path) -> None:
     """Both logging sources export their redacted fields, severity, and trace context. SDK diagnostics reach the log once per call site."""
     exported = InMemoryLogRecordExporter()
-    with scope(log_record_processors=(SimpleLogRecordProcessor(exported),)), trace.get_tracer("suite").start_as_current_span("render") as span:
+    with _scope(tmp_path, log_record_processors=(SimpleLogRecordProcessor(exported),)), trace.get_tracer("suite").start_as_current_span("render") as span:
         structlog.get_logger("suite.part").warning("frame late", frame=12, password=secrets.token_urlsafe(), **{"otel.event.name": "frame.delayed"})
         logging.getLogger("suite.part").log(logging.WARNING + 2, "schedule adjusted")
         diagnostic = logging.getLogger("opentelemetry.sdk.trace")
@@ -189,13 +164,13 @@ def test_entries_are_exported_and_sdk_diagnostics_are_not(scope: Scope, tmp_path
         ),
     ],
 )
-def test_an_endpoint_alone_exports_spans(scope: Scope, hosted: Hosted, monkeypatch: pytest.MonkeyPatch, variables: dict[str, str], path: str, headers: dict[str, str], encoding: str | None) -> None:
+def test_an_endpoint_alone_exports_spans(tmp_path: Path, hosted: Hosted, monkeypatch: pytest.MonkeyPatch, variables: dict[str, str], path: str, headers: dict[str, str], encoding: str | None) -> None:
     """A stated OTLP endpoint receives each span on leaving, with no variable naming an exporter, by the path, headers, and codec its variables state."""
-    base, received = hosted(lambda _: Answer())
+    base, received = hosted()
     monkeypatch.delenv("OTEL_TRACES_EXPORTER")
     for name, template in variables.items():
         monkeypatch.setenv(name, template.format(base=base))
-    with scope(shutdown_timeout=timedelta(seconds=5)), trace.get_tracer("probe").start_as_current_span("render.frame", attributes={"frame": 7}) as span:
+    with _scope(tmp_path, shutdown_timeout=timedelta(seconds=5)), trace.get_tracer("probe").start_as_current_span("render.frame", attributes={"frame": 7}) as span:
         context = span.get_span_context()
     (request,) = received
     assert (request.method, request.path, request.headers.get("content-encoding")) == ("POST", path, encoding)
@@ -206,23 +181,23 @@ def test_an_endpoint_alone_exports_spans(scope: Scope, hosted: Hosted, monkeypat
     assert {attribute.key: attribute.value.int_value for attribute in wired.attributes} == {"frame": 7}
 
 
-def test_a_process_that_may_export_nothing_goes_on_in_the_trace_it_was_started_in(scope: Scope, hosted: Hosted, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_a_process_that_may_export_nothing_goes_on_in_the_trace_it_was_started_in(tmp_path: Path, hosted: Hosted, monkeypatch: pytest.MonkeyPatch) -> None:
     """With export off an endpoint the variables state receives nothing, and log lines hold the ids of the parent's trace."""
-    base, received = hosted(lambda _: Answer())
+    base, received = hosted()
     monkeypatch.delenv("OTEL_TRACES_EXPORTER")
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", base)
     monkeypatch.setenv("TRACEPARENT", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
-    with scope(export=False, shutdown_timeout=timedelta(seconds=5)), trace.get_tracer("suite").start_as_current_span("supervise"):
+    with _scope(tmp_path, export=False, shutdown_timeout=timedelta(seconds=5)), trace.get_tracer("suite").start_as_current_span("supervise"):
         logging.getLogger("suite").info("joined")
     line = msgspec.json.decode((tmp_path / "suite.log").read_bytes(), type=dict[str, object])
     assert (line["trace_id"], tuple(received)) == ("4bf92f3577b34da6a3ce929d0e0e4736", ())
 
 
-def test_otel_sdk_disabled_leaves_providers_recording_and_exporting_nothing(scope: Scope, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_otel_sdk_disabled_leaves_providers_recording_and_exporting_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Setting `OTEL_SDK_DISABLED=true` prevents spans from recording or reaching attached span processors."""
     monkeypatch.setenv("OTEL_SDK_DISABLED", "true")
     exported = InMemorySpanExporter()
-    with scope(span_processors=(SimpleSpanProcessor(exported),)), trace.get_tracer("suite").start_as_current_span("skipped") as span:
+    with _scope(tmp_path, span_processors=(SimpleSpanProcessor(exported),)), trace.get_tracer("suite").start_as_current_span("skipped") as span:
         valid = span.get_span_context().is_valid
     assert not valid
     assert not exported.get_finished_spans()
@@ -271,29 +246,28 @@ def test_an_entry_a_full_drive_refuses_goes_to_standard_error(tmp_path: Path) ->
     assert (body(first)["body"], body(last)["body"]) == ("before", "after")
 
 
-def test_a_stream_without_a_descriptor_takes_the_log(log_settings: LogSettings) -> None:
+def test_a_stream_without_a_descriptor_takes_the_log(written: io.StringIO) -> None:
     """A stream only Python knows, as a notebook has for standard error, receives entries, and crash tracebacks go where they went before."""
-    with io.StringIO() as stream:
-        with instrument_process(stream, service="suite", settings=log_settings):
-            logging.getLogger("suite").info("kept")
-        assert '"body":"kept"' in stream.getvalue()
+    with _scope(written):
+        logging.getLogger("suite").info("kept")
+    assert msgspec.json.decode(written.getvalue(), type=dict[str, object])["body"] == "kept"
 
 
-def test_exit_waits_no_longer_than_the_timeout_for_a_stuck_export(scope: Scope) -> None:
+def test_exit_waits_no_longer_than_the_timeout_for_a_stuck_export(tmp_path: Path) -> None:
     """A span processor whose shutdown blocks is entered on exit, yet exit returns before that shutdown unblocks."""
     stuck = _Stuck()
     with ExitStack() as cleanup:
         cleanup.callback(stuck.released.set)
-        with scope(span_processors=(stuck,), shutdown_timeout=timedelta(milliseconds=40)):
+        with _scope(tmp_path, span_processors=(stuck,), shutdown_timeout=timedelta(milliseconds=40)):
             pass
         assert stuck.started.is_set()
         assert not stuck.finished.is_set()
     assert stuck.finished.wait(timeout=2.0)
 
 
-def test_processes_with_one_id_on_a_shared_folder_have_a_crash_log_each(scope: Scope, tmp_path: Path) -> None:
+def test_processes_with_one_id_on_a_shared_folder_have_a_crash_log_each(tmp_path: Path) -> None:
     """A second holder of a process id, as another container has, takes the next free file at once, and both are gone after a clean exit."""
-    with scope(), scope():
+    with _scope(tmp_path), _scope(tmp_path):
         assert sorted(path.name for path in tmp_path.glob("*.crash.log")) == [f"suite.{os.getpid()}.1.crash.log", f"suite.{os.getpid()}.crash.log"]
     assert not tuple(tmp_path.glob("*.crash.log"))
 
@@ -332,7 +306,7 @@ def test_locked_crash_log_and_dump_survive_peer_process_without_sigsegv(tmp_path
     assert "Current thread" in (tmp_path / f"suite.{worker.pid}.crash.log").read_text(encoding="utf-8")
 
 
-def test_entry_prunes_abandoned_empty_and_oldest_crash_logs_past_retention(scope: Scope, tmp_path: Path) -> None:
+def test_entry_prunes_abandoned_empty_and_oldest_crash_logs_past_retention(tmp_path: Path) -> None:
     """Entering a scope removes abandoned empty crash logs and keeps only the newest `settings.files` non-empty dumps."""
     (tmp_path / "suite.100001.crash.log").touch()
     for offset in range(1, 4):
@@ -341,6 +315,6 @@ def test_entry_prunes_abandoned_empty_and_oldest_crash_logs_past_retention(scope
         timestamp = 1_700_000_000 + offset * 60
         os.utime(path, (timestamp, timestamp))
 
-    with scope(settings=LogSettings(files=2)):
+    with _scope(tmp_path, settings=LogSettings(files=2)):
         pass
     assert sorted(path.name for path in tmp_path.glob("*.crash.log")) == ["suite.100003.crash.log", "suite.100004.crash.log"]

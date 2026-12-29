@@ -37,7 +37,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.image_data.color import working_space
 from rasm.image_data.images import image_colorspace
 from rasm.image_data.settings import ImageSettings
-from rasm.materials.interchange.nodes import CHANNELS, COMPOSITES, fractal, Operation, OPERATIONS, SETTLED
+from rasm.materials.interchange.nodes import BY_CATEGORY, BY_NODE, COMPOSITES, fractal, Operation, SETTLED
 from rasm.materials.interchange.trees import (
     carried,
     CARRIERS,
@@ -58,11 +58,11 @@ from rasm.materials.interchange.trees import (
 )
 from rasm.materials.surfaces.closures import stock_default
 from rasm.materials.surfaces.fields import REFERENCE_WHITE
-from rasm.materials.surfaces.inputs import arithmetic, lanes, product, value_or
+from rasm.materials.surfaces.inputs import arithmetic, product, value_or
 from rasm.materials.surfaces.normals import bump, geometry_normal, shading_vector, tangent_normal, uv_frame
 from rasm.materials.texture_maps.sampling import ADDRESS_MODES, IMAGE_INTERPOLATION, image_texture, MATERIALX_ADDRESS
 from rasm.nodes.expressions.simplification import simplified, substituted
-from rasm.nodes.expressions.values import broadcast, combine_color, combine_xyz, Expr, Input, math, mix, socket_type_of, vector_math, vector_rotate
+from rasm.nodes.expressions.values import broadcast, combine_color, combine_xyz, Expr, Input, math, mix, RGB, ROTATION_AXES, socket_type_of, vector_math, vector_rotate, XYZ
 from rasm.nodes.geometry.fields import shader_attribute
 from rasm.nodes.settings.images import FileImage
 from rasm.rasters.color.processors import named_space, REC709_SCENE, space_processor
@@ -261,7 +261,7 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, /) -> tuple[C
                     kind = SOCKET_KINDS[expr.socket_type]
                     return node("constant", kind, label, value=constant_operand(settings[OUTPUT_VALUE], kind))
                 case bpy.types.ShaderNodeSeparateColor if settings["mode"] == "HSV":
-                    return node("extract", "float", label, **{"in": node("rgbtohsv", "color3", label, **{"in": value(row[0], "color3")})}, index=CHANNELS.index(str(expr.socket)))
+                    return node("extract", "float", label, **{"in": node("rgbtohsv", "color3", label, **{"in": value(row[0], "color3")})}, index=RGB.index(str(expr.socket)))
                 case bpy.types.ShaderNodeCombineColor if settings["mode"] == "HSV":
                     given = {f"in{index}": value(term, "float") for index, term in enumerate(row[:3], 1)}
                     return node("hsvtorgb", "color3", label, **{"in": node("combine3", "color3", label, **given)})
@@ -293,7 +293,7 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, /) -> tuple[C
                     return node("normalize", "vector3", label, **{"in": direction(names[0])})
                 case bpy.types.ShaderNodeVectorRotate if settings["rotation_type"] != "EULER_XYZ" and settings["invert"] is False and terms.get("Center") in {None, (0.0, 0.0, 0.0)}:
                     mode = str(settings["rotation_type"])
-                    axis = value(terms["Axis"], "vector3") if mode == "AXIS_ANGLE" else tuple(float(mode[0] == name) for name in "XYZ")
+                    axis = value(terms["Axis"], "vector3") if mode == "AXIS_ANGLE" else ROTATION_AXES[mode]
                     return node("rotate3d", "vector3", label, **{"in": value(terms["Vector"], "vector3")}, amount=value(product(terms["Angle"], -180.0 / pi), "float"), axis=axis)
                 case bpy.types.ShaderNodeTexNoise if (octaves := _octaves(expr)) is not None:
                     point, scale, _, roughness, lacunarity, _ = row
@@ -308,7 +308,7 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, /) -> tuple[C
                     return kept(made, expr) if parameters is None else made
                 case _:
                     pass
-            if (operation := next((held for held in OPERATIONS if held.matches(expr)), None)) is None:
+            if (operation := next((held for held in BY_NODE.get(expr.kind, ()) if held.matches(expr)), None)) is None:
                 return defined_node(expr, terms, label)
             made = node(operation.category, operation.returns, label, **operation.fixed, **{name: value(term, kind) for (name, kind), term in zip(operation.ports, row, strict=False)})
             gain = 1.0 if frame.scene_meters is None or (operation.category, operation.fixed.get("space")) != ("position", "world") else frame.scene_meters / frame.meters_per_unit
@@ -518,7 +518,7 @@ class PortValue(Struct, frozen=True):
     @property
     def numbers(self) -> NDArray[numpy.float64] | None:
         """Lanes of a number, vector or color that nothing is linked to."""
-        return numpy.array(float_values(self.value)) if isinstance(self.value, int | float | tuple) else None
+        return numpy.asarray(self.value, dtype=numpy.float64).ravel() if isinstance(self.value, int | float | tuple) else None
 
     def channel(self, index: int, /) -> Input[float]:
         """Reads one scalar component."""
@@ -526,7 +526,7 @@ class PortValue(Struct, frozen=True):
             case _ if index < len(self.components):
                 return self.components[index]
             case Expr(socket_type=bpy.types.NodeSocketColor | bpy.types.NodeSocketVector) as term, _ if index < 3:
-                return lanes(term)[index]
+                return term[(RGB if term.socket_type is bpy.types.NodeSocketColor else XYZ)[index]]
             case Expr() as term, _ if index == 0:
                 return term
             case _, numpy.ndarray() as numbers if index < numbers.size:
@@ -599,10 +599,9 @@ class ReadNode(Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     def matches(self, operation: Operation, /) -> bool:
         """Matches Blender sockets to this node, allowing Vector Math two or three lanes."""
-        vector = operation.kind is bpy.types.ShaderNodeVectorMath
+        vector = operation.template.kind is bpy.types.ShaderNodeVectorMath
         return (
-            self.category == operation.category
-            and (self.kind == operation.returns or (vector and operation.returns == "vector3" and component_count(self.kind) in {2, 3}))
+            (self.kind == operation.returns or (vector and operation.returns == "vector3" and component_count(self.kind) in {2, 3}))
             and all(self.width(name) in {2, 3} if vector and shape == "vector3" else self.width(name) == component_count(shape) for name, shape in operation.ports)
             and all(self.terms.get(name) == value for name, value in operation.fixed.items())
         )
@@ -777,7 +776,7 @@ def sampled_image(node: ReadNode, /) -> PortValue:
     texture = image_texture(
         picture, uv_frame("")[0] if coordinates.term is None else coordinates.term, members={"extension": ADDRESS_MODES[across][0], "interpolation": IMAGE_INTERPOLATION[str(node.terms["filtertype"])]}
     )
-    channels = (*(texture[name] for name in CHANNELS), texture.at("Alpha"))[:width]
+    channels = (*(texture[name] for name in RGB), texture.at("Alpha"))[:width]
     return PortValue(texture, channels) if width > 2 else packed(channels)
 
 
@@ -849,7 +848,7 @@ def noise(node: ReadNode, /) -> PortValue | None:
         return PortValue(raised(made, 0))
     node.told("the colors of its noise", "Its channels after the first follow another pattern")
     colors = made.at("Color", bpy.types.NodeSocketColor)
-    return packed(tuple(raised(colors[channel], index if node.width("amplitude") > 1 else 0) for index, channel in enumerate(CHANNELS[:size])), color=node.is_colored)
+    return packed(tuple(raised(colors[channel], index if node.width("amplitude") > 1 else 0) for index, channel in enumerate(RGB[:size])), color=node.is_colored)
 
 
 def position(node: ReadNode, /) -> PortValue | None:
@@ -960,15 +959,15 @@ def calculated(node: ReadNode, /) -> PortValue:
             return picked
         case "rgbtohsv", _:
             source = Expr.of(bpy.types.ShaderNodeSeparateColor, terms["in"], members={"mode": "HSV"})
-            return packed(tuple(source.at(name, bpy.types.NodeSocketFloat) for name in CHANNELS), color=True)
+            return packed(tuple(source.at(name, bpy.types.NodeSocketFloat) for name in RGB), color=True)
         case "hsvtorgb", _:
             return PortValue(Expr.of(bpy.types.ShaderNodeCombineColor, *map(inputs["in"].channel, range(3)), members={"mode": "HSV"}, socket_type=bpy.types.NodeSocketColor))
         case _:
             pass
-    if (row := next(filter(node.matches, OPERATIONS), None)) is not None:
-        given = (node.controls[name] for name, _ in row.ports if name in terms)
-        operands = (broadcast(term, bpy.types.NodeSocketVector) if isinstance(term, tuple) and row.returns == "vector3" else term for term in given)
-        return PortValue(Expr.of(row.kind, *operands, *row.constants, members=row.members, socket=row.socket or 0, socket_type=SOCKET_TYPES[row.returns]))
+    if (row := next(filter(node.matches, BY_CATEGORY.get(category, ())), None)) is not None:
+        given = ((node.controls[name], shape) for name, shape in row.ports if name in terms)
+        operands = (broadcast(term, bpy.types.NodeSocketVector) if shape == "vector3" and isinstance(term, tuple) else term for term, shape in given)
+        return PortValue(replace(row.template, inputs=tuple((index, term) for index, term in enumerate((*operands, *row.constants)) if term is not None)))
     if size < 2:
         raise MaterialXError(category, kind, "Blender has no node like it")
     lanes = ({name: PortValue(held.channel(index)) if node.width(name) > 1 else held for name, held in inputs.items()} for index in range(size))

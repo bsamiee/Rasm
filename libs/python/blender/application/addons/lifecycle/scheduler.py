@@ -1,19 +1,19 @@
 """Work on the main loop: steps of a generator, writes deferred to the editor they came from, and steps repeated."""
 
-from collections.abc import Callable, Generator, Hashable, Iterable
+from collections.abc import Callable, Generator, Hashable, Reversible
 from contextlib import AbstractContextManager, contextmanager, ExitStack, nullcontext
-from dataclasses import dataclass
 from threading import current_thread, Event, Lock, main_thread
 from typing import Final, override, Self
 
 import bpy
 from expression import Error, identity, Ok, Option
 from expression.collections import seq
+import msgspec
 
 from rasm.addons.registration.lifetimes import EventListeners, FILE_CHANGED, FILE_CHANGING
 from rasm.addons.screens.areas import AreaRef, open_windows, window_screen
 from rasm.datablocks.errors import BlenderReason, bpy_call
-from rasm.records.faults import Fault, Faults, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Faults, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -23,8 +23,7 @@ _PAUSE: Final = 0.05
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-@dataclass(frozen=True, slots=True)
-class CapturedContext:
+class CapturedContext(msgspec.Struct, frozen=True):
     """Window, scene, view layer and editor that deferred work returns to."""
 
     window: tuple[int, int]
@@ -41,22 +40,29 @@ class CapturedContext:
         area = context.area
         return cls(window_screen(window), window.scene.session_uid, window.view_layer.as_pointer(), None if area is None else AreaRef.of(window, area, context.region).to_optional())
 
-    def override(self, /, *, editor: bool = True) -> "bpy.types.ContextTempOverride | None":
-        """Reopen the captured context while its scene, editor and region still match, or its window and scene alone without `editor`."""
+    def override(self, /, *, editor: bool = True, fallback: bool = False) -> "bpy.types.ContextTempOverride | None":
+        """Reopen the captured window and scene. Restore the editor when requested, keeping just the window if the editor closed and `fallback` allows it."""
         held = (window for window in open_windows() if window_screen(window) == self.window and (window.scene.session_uid, window.view_layer.as_pointer()) == (self.scene, self.view_layer))
         window, ref = next(held, None), self.editor if editor else None
-        if window is None or ref is None:
-            return None if window is None else bpy.context.temp_override(window=window)
-        return ref.resolve().filter(lambda at: at.area.spaces.active is not None and at.area.spaces.active.as_pointer() == ref.space_address).map(lambda at: at.override).to_optional()
+        if window is None:
+            return None
+        if ref is None:
+            return bpy.context.temp_override(window=window)
+        place = ref.resolve().filter(lambda at: at.area.spaces.active is not None and at.area.spaces.active.as_pointer() == ref.space_address)
+        return place.map(lambda at: at.override).default_with(lambda: bpy.context.temp_override(window=window) if fallback else None)
 
 
-@dataclass(frozen=True, slots=True, eq=False)
-class _Work:
+class _Work(msgspec.Struct, frozen=True, eq=False):
     """What passes of the main loop take on, until `advance` answers that nothing is left or `close` ends it."""
 
     title: str
     advance: Callable[[], Outcome[bool]]
     close: Callable[[], object]
+
+    def step(self, cancelled: str | None = None, /) -> Outcome[bool]:
+        """Release failed and cancelled work and include any failure of the release."""
+        answer = bpy_call(self.title, self.advance).bind(identity) if cancelled is None else Error(Fault.of(BlenderReason.CANCELLED, self.title, member=cancelled))
+        return answer.map_error(lambda faults: (faults[0], *faults[1:], *bpy_call(self.title, self.close).swap().default_value(())))
 
 
 type _Queue = dict[Hashable, _Work]
@@ -130,9 +136,10 @@ class Scheduler(AbstractContextManager["Scheduler"]):
             pending, self._queue = self._queue, queue
         self._discard((pending or {}).values())
 
-    def _discard(self, pending: Iterable[_Work], /) -> None:
-        if faults := _discarded(*pending):
-            self._on_fault((faults[0], *faults[1:]))
+    def _discard(self, pending: Reversible[_Work], /) -> None:
+        closed = accumulated(bpy_call(work.title, work.close) for work in reversed(pending))
+        if isinstance(closed, Error):
+            self._on_fault(closed.error)
 
     def _tick(self) -> float:
         queue = self._queue
@@ -144,7 +151,7 @@ class Scheduler(AbstractContextManager["Scheduler"]):
 
         def advanced(work: _Work) -> bool:
             if self._queue is queue:
-                return _advanced(work).map_error(self._on_fault).default_value(value=False)
+                return work.step().map_error(self._on_fault).default_value(value=False)
             self._discard((work,))
             return False
 
@@ -165,10 +172,10 @@ class Scheduler(AbstractContextManager["Scheduler"]):
                 active.setdefault(key, work)
                 return Ok(None)
         if active is None or current_thread() is not main_thread():
-            return _refused(work, "inactive or unavailable scheduler")
+            return work.step("inactive or unavailable scheduler").map(lambda _: None)
         going: Outcome[bool] = Ok(True)
         while going.default_value(value=False):
-            going = _advanced(work) if self._queue is active else _refused(work, "file it began in")
+            going = work.step(None if self._queue is active else "file it began in")
         return going.map(lambda _: None)
 
     def run(self, steps: Generator[float, None, Outcome[object] | None], /) -> Outcome[None]:
@@ -191,7 +198,7 @@ class Scheduler(AbstractContextManager["Scheduler"]):
         work, queue = _Work(getattr(steps, "__qualname__", "Steps"), advance, steps.close), self._queue
         if self._background or current_thread() is not main_thread() or queue is None or blocked():
             return self._submit(id(steps), work, queue)
-        return _advanced(work).bind(lambda going: self._submit(id(steps), work, queue) if going else Ok(None))
+        return work.step().bind(lambda going: self._submit(id(steps), work, queue) if going else Ok(None))
 
     def captured(self) -> CapturedContext | None:
         """Capture the current editor on Blender's GUI thread."""
@@ -226,7 +233,7 @@ class Scheduler(AbstractContextManager["Scheduler"]):
                 if not scope.is_set():
                     cleanup.close()
                     return Ok(False)
-                match nullcontext() if at is None else at.override() or (None if captured is not None else at.override(editor=False) or nullcontext()):
+                match nullcontext() if at is None else at.override(fallback=captured is None) or (None if captured is not None else nullcontext()):
                     case None:
                         return Error(Fault.of(Reason.ABSENT, title, member="originating window or editor"))
                     case place:
@@ -250,18 +257,6 @@ def blocked() -> bool:
     manager = bpy.context.window_manager
     drawing = any("stroke" in operator.properties.bl_rna.properties for window in open_windows() for operator in filter(None, window.modal_operators))
     return drawing or bool(manager and manager.is_interface_locked) or bpy.app.is_job_running("RENDER") or bpy.app.is_job_running("RENDER_PREVIEW")
-
-
-def _discarded(*works: _Work) -> tuple[Fault, ...]:
-    return tuple(fault for work in reversed(works) for fault in bpy_call(work.title, work.close).swap().default_value(()))
-
-
-def _advanced(work: _Work, /) -> Outcome[bool]:
-    return bpy_call(work.title, work.advance).bind(identity).map_error(lambda faults: (faults[0], *faults[1:], *_discarded(work)))
-
-
-def _refused(work: _Work, member: str, /) -> Error[Faults]:
-    return Error((*Fault.of(BlenderReason.CANCELLED, work.title, member=member), *_discarded(work)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

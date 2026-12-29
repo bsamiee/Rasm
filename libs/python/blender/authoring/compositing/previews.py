@@ -5,7 +5,6 @@ from contextlib import contextmanager, ExitStack, nullcontext
 from dataclasses import dataclass, field
 from functools import cache, cached_property, partial
 import itertools
-from typing import Self
 
 import bpy
 from cachetools import LRUCache
@@ -103,28 +102,26 @@ class Proxy(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             Proxy, self.data, self.camera, self.number, self.time, self.file.colorspace, self.encoding.map(lambda source: source.getCacheID()).to_optional(), arrays=(self.file.pixels,)
         )
 
-    def fitted(self, side: int) -> Outcome[Self]:
-        """Fits stored pixels inside `side` (`EffectScale.BROAD`), retaining native windows and original camera grid."""
-        return self.file.fitted((side, side)).map(lambda file: msgspec.structs.replace(self, file=file, data=msgspec.structs.replace(self.data, shape=(file.header.height, file.header.width))))
+    def prepared(self, config: PyOpenColorIO.Config, ask: "TileAsk", /) -> Outcome["Proxy"]:
+        """Converts to scene-linear light and fits the picture, retaining the camera grid. Fine detail uses a full-size crop centered on the requested region."""
+        linear = converted_image(config, PyOpenColorIO.ROLE_SCENE_LINEAR, self.file, source=self.encoding)
+        if ask.scale is EffectScale.FINE:
+            return linear.map(lambda file: self._cropped(file, ask.side, ask.crop or Rectangle()))
+        fitted = linear.bind(lambda file: file.fitted((ask.side, ask.side)))
+        return fitted.map(lambda file: msgspec.structs.replace(self, file=file, data=msgspec.structs.replace(self.data, shape=file.pixels.shape[:2])))
 
-    def cropped(self, side: int, crop: Rectangle | None, /) -> Self:
-        """Cuts out pixels at full size (`EffectScale.FINE`), centered on `crop` or on the picture."""
-        (height, width), about, bounds = self.file.pixels.shape[:2], crop or Rectangle(), self.data.bounds
+    def _cropped(self, file: ImageFile, side: int, about: Rectangle, /) -> "Proxy":
+        (height, width), bounds = file.pixels.shape[:2], self.data.bounds
         wide, high = min(side, width), min(side, height)
         left = max(0, min(width - wide, round((about.left + about.right) * 0.5 * width - wide * 0.5)))
         top = max(0, min(height - high, round((1.0 - (about.bottom + about.top) * 0.5) * height - high * 0.5)))
-        across, down = (bounds.right - bounds.left) / width, (bounds.top - bounds.bottom) / height
-        header = OpenImageIO.ImageSpec(self.file.header)
+        across, down = map(float, self.data.step)
+        header = OpenImageIO.ImageSpec(file.header)
         header.width = header.full_width = wide
         header.height = header.full_height = high
-        file = msgspec.structs.replace(self.file, pixels=numpy.ascontiguousarray(self.file.pixels[top : top + high, left : left + wide]), header=header)
+        file = msgspec.structs.replace(file, pixels=numpy.ascontiguousarray(file.pixels[top : top + high, left : left + wide]), header=header)
         cut = Rectangle(left=bounds.left + left * across, right=bounds.left + (left + wide) * across, top=bounds.top - top * down, bottom=bounds.top - (top + high) * down)
         return msgspec.structs.replace(self, file=file, data=Raster(bounds=cut, shape=(high, wide)))
-
-    def prepared(self, config: PyOpenColorIO.Config, side: int, scale: EffectScale, crop: Rectangle | None, /) -> Outcome[Self]:
-        """Converts the picture to scene-linear light, and fits it inside `side` or crops it at full size."""
-        linear = converted_image(config, PyOpenColorIO.ROLE_SCENE_LINEAR, self.file, source=self.encoding).map(lambda file: msgspec.structs.replace(self, file=file))
-        return linear.map(lambda held: held.cropped(side, crop)) if scale is EffectScale.FINE else linear.bind(lambda held: held.fitted(side))
 
 
 # --- [REQUESTS]
@@ -170,19 +167,18 @@ class TileState:
     last: dict[TilePlace, tuple[TileAsk, EffectPreview]] = field(default_factory=dict)
     fitted: LRUCache[Hashable, Proxy] = field(default_factory=lambda: LRUCache(8))
 
+    def release(self, places: tuple[TilePlace, ...], /) -> None:
+        """Drops requests and any pictures left on display at the same places."""
+        seq.iter(self.asked.__delitem__)(places)
+        seq.iter(self.last.__delitem__)(self.last.keys() & places)
+
     def fitted_picture(self, source: IdReference[bpy.types.Scene], ask: TileAsk, /) -> Outcome[Proxy | None]:
         """Returns the captured render of a scene at the size of a tile, `None` before the first one."""
         proxy, config = self.proxies.get(source), PyOpenColorIO.GetCurrentConfig()
         if proxy is None:
             return Ok(None)
         key = proxy.key, config.getCacheID(config.getCurrentContext()), ask.side, ask.scale, ask.crop
-        held = self.fitted.get(key)
-
-        def kept(made: Proxy) -> Proxy:
-            self.fitted[key] = made
-            return made
-
-        return Ok(held) if held is not None else proxy.prepared(config, ask.side, ask.scale, ask.crop).map(kept)
+        return option.of_optional(self.fitted.get(key)).map(Ok).default_with(lambda: proxy.prepared(config, ask).map(partial(self.fitted.setdefault, key)))
 
 
 # --- [TILES]
@@ -238,11 +234,8 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
             closing = self.catalog.closing
             if closing is None or any(self.closes(addon, item) for item in kept) or self.catalog.forms(entries):
                 return Ok(TilePlan(routed=kept, offered=entries, stack=stack))
-            match next((item.entry for item in routed if self.closes(addon, item)), None):
-                case bpy.types.SceneCompositorEffect() as live:
-                    first = effects.find(live.name).bind(PlacedEffect.read)
-                case None:
-                    first = closing.seeded(scene).map(Entry)
+            live = next((item.entry for item in routed if self.closes(addon, item)), None)
+            first = closing.seeded(scene).map(Entry) if live is None else effects.find(live.name).bind(PlacedEffect.read)
             return first.map(lambda entry: TilePlan(routed=kept, offered=(entry, *entries), stack=stack))
 
         def unstacked(held: tuple[RoutedEntry, ...]) -> tuple[RoutedEntry, ...]:
@@ -253,31 +246,26 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
             case TileEdit(name=name, values=values):
 
                 def edited(held: PlacedEffect) -> Outcome[TilePlan]:
-                    match next((item for item in routed if item.entry == held.owner), None):
-                        case RoutedEntry() as target:
-                            return offered((), tuple(msgspec.structs.replace(item, values=values) if item is target else item for item in routed))
-                        case _:
-                            changed = combined(held.structure(), held.values()).bind(lambda structure, current: held.effect.filled(structure, {**current, **values}))
-                            return changed.bind(lambda entry: offered((entry,), routed))
+                    if (target := next((item for item in routed if item.entry == held.owner), None)) is not None:
+                        return offered((), tuple(msgspec.structs.replace(item, values=values) if item is target else item for item in routed))
+                    changed = held.structure().bind(lambda structure: held.values(structure).bind(lambda current: held.effect.filled(structure, {**current, **values})))
+                    return changed.bind(lambda entry: offered((entry,), routed))
 
                 return effects.find(name).bind(edited)
             case str(name):
-                match scene.compositor_effects.find(name):
-                    case -1:
-                        return Error(Fault.of(Reason.ABSENT, scene.compositor_effects, member=name))
-                    case position:
-                        through = frozenset(itertools.islice(scene.compositor_effects, position + 1))
-                        return offered((), tuple(item for item in routed if item.entry in through))
+                if (position := scene.compositor_effects.find(name)) == -1:
+                    return Error(Fault.of(Reason.ABSENT, scene.compositor_effects, member=name))
+                through = frozenset(itertools.islice(scene.compositor_effects, position + 1))
+                return offered((), tuple(item for item in routed if item.entry in through))
             case Entry() as entry:
 
                 def tried(chosen: CompositorEffect) -> Outcome[TilePlan]:
-                    ranks = ((item, self.catalog.running(item.entry, addon.manifest.id)) for item in routed)
-                    replaced = next(
-                        (item for item, held in ranks if held is not None and (held == chosen or (self.catalog.exclusive(chosen) and self.catalog.rank(held) == self.catalog.rank(chosen)))), None
-                    )
+                    rank = self.catalog.keyed[chosen.kind].rank
+                    running = ((item, self.catalog.running(item.entry, addon.manifest.id)) for item in routed)
+                    replaced = next((item for item, effect in running if effect is not None and self.catalog.keyed[effect.kind].rank == rank), None)
                     return offered((entry,), tuple(item for item in routed if item is not replaced))
 
-                return self.catalog.find(type(entry.record)).bind(tried)
+                return self.catalog.find(entry).bind(tried)
             case Look() as look:
                 return look.converted().bind(lambda content: self.planned_tile(addon, scene, content, routed)).map(lambda plan: msgspec.structs.replace(plan, blocks=look.blocks))
             case SceneLook(stack=stack) as finish:
@@ -322,10 +310,8 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
             added = opened.bind(lambda held: SceneStacks(effects).add(held, files=False, scope=scope))
             return added.bind(lambda held: move_effect(target, held.owner, int(has_input))).map(lambda _: None)
 
-        def placed(_: None) -> Outcome[None]:
-            return accumulated(effects.place(msgspec.structs.replace(entry, enables=frozenset(Enabled)), scope=scope) for entry in plan.offered).map(lambda _: None)
-
-        return (Ok(None) if plan.stack is None else stacked(plan.stack)).bind(placed)
+        placed = (effects.place(msgspec.structs.replace(entry, enables=frozenset(Enabled)), scope=scope) for entry in plan.offered)
+        return (Ok(None) if plan.stack is None else stacked(plan.stack)).bind(lambda _: accumulated(placed)).map(lambda _: None)
 
     # --- [REQUESTS]
 
@@ -334,8 +320,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
         state, previews = self.states[addon], PREVIEWS[addon]
         live = IdReference.live({*state.proxies, *(place[0] for place in state.asked)})
         lost = tuple(place for place in state.asked if place[0] not in live)
-        seq.iter(state.asked.__delitem__)(lost)
-        seq.iter(state.last.__delitem__)(state.last.keys() & lost)
+        state.release(lost)
         seq.iter(state.proxies.__delitem__)(state.proxies.keys() - live.keys())
         erased = accumulated(previews.dropped((self.states, place)) for place in lost)
         asked = {place: held for place, held in state.asked.items() if place[1] is PreviewPriority.SHOWN or place[0] in state.proxies}
@@ -396,11 +381,9 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
             plane.setflags(write=False)
             return Ok(EffectPreview(key=request.key, pixels=plane, data=picture.data, camera=picture.camera))
 
-        def rendered(scene: bpy.types.Scene, ready: tuple[TilePlan, DisplayView], picture: Proxy | None) -> Outcome[EffectPreview | PreviewKey]:
-            plan, view = ready
-            return self.render_plan(addon, plan, ask.side, scene, picture, view).bind(partial(finished, picture))
-
-        return combined(place[0].resolve(), request.plan, state.fitted_picture(place[0], ask)).bind(rendered)
+        return combined(place[0].resolve(), request.plan, state.fitted_picture(place[0], ask)).bind(
+            lambda scene, ready, picture: self.render_plan(addon, ready[0], ask.side, scene, picture, ready[1]).bind(partial(finished, picture))
+        )
 
     # --- [READS]
 
@@ -437,9 +420,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
         """Gives up the pictures of a scene whose slot a condition holds for."""
         state, source = self.states[addon], IdReference.of(scene)
         dropped = tuple(place for place in state.asked if place[0] == source and place[1] is PreviewPriority.ACTIVE and predicate(place[2]))
-        for place in dropped:
-            del state.asked[place]
-            state.last.pop(place, None)
+        state.release(dropped)
         if dropped:
             self.pictures.refresh(addon)
 
@@ -448,7 +429,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
         place = IdReference.of(scene), PreviewPriority.SHOWN, slot
         made = self._asked(addon, place, TileAsk(record=record, side=bpy.app.render_preview_size if side is None else side, scale=scale))
         shown = PREVIEWS[addon].get((self.states, place)).map(lambda preview: preview.icon_id)
-        return NOTHING if made.filter(lambda held: held.is_error()).is_some() else shown
+        return shown.filter(lambda _: made.map(lambda held: held.is_ok()).default_value(value=True))
 
     def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Draw the selected entry preview at panel width up to the native icon size."""

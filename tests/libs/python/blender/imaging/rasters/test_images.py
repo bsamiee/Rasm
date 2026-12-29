@@ -12,7 +12,7 @@ import pytest
 from rasm.rasters.color.processors import REC709_SCENE
 from rasm.rasters.files import formats, images
 from rasm.rasters.files.buffers import Depth
-from rasm.rasters.files.formats import Codec, Deflate, Dwa, Format, Plain, Storage
+from rasm.rasters.files.formats import Codec, Deflate, Dwa, Format, Storage
 from rasm.rasters.files.images import emitted, ImageFile, read_codes, read_file, Subimage
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import Reason
@@ -49,7 +49,7 @@ def test_format_resolution_depth_validation_and_compressions(tmp_path: pathlib.P
     assert any(isinstance(c, Deflate) for c in png.compressions)
     assert any(isinstance(c, Dwa) for c in exr.compressions)
     for codec, lossy in ((Codec.HTJ2K256, False), (Codec.PIZ, False), (Codec.PXR24, True)):
-        assert Plain(codec=codec).lossy is lossy
+        assert codec.lossy is lossy
 
     refused(png.stored(Depth.FLOAT), Reason.OUTSIDE)
     refused(Format.of(tmp_path / "shot.not_a_real_format"), Reason.OUTSIDE)
@@ -58,16 +58,16 @@ def test_format_resolution_depth_validation_and_compressions(tmp_path: pathlib.P
 def test_an_exr_records_every_codec_its_format_lists(tmp_path: pathlib.Path) -> None:
     """OpenImageIO writes ZIP for a codec its OpenEXR lacks, so the list names only codecs a written file reads back."""
     exr = settled(Format.of(tmp_path / "shot.exr"))
-    listed = tuple(form for form in exr.compressions if isinstance(form, Plain))
+    listed = tuple(form for form in exr.compressions if isinstance(form, Codec))
 
-    def recorded(form: Plain) -> str:
+    def recorded(form: Codec) -> str:
         part = Subimage.of(numpy.zeros((4, 4, 3), dtype=numpy.float16), form.attributes)
-        path = settled(emitted(tmp_path / f"{form.codec}.exr", (part,)))
+        path = settled(emitted(tmp_path / f"{form}.exr", (part,)))
         with closing(OpenImageIO.ImageInput.open(str(path))) as image:
             return image.spec().get_string_attribute("compression")
 
-    assert Plain(codec=Codec.PIZ) in listed
-    assert tuple(map(recorded, listed)) == tuple(form.codec.value for form in listed)
+    assert Codec.PIZ in listed
+    assert tuple(map(recorded, listed)) == tuple(map(str, listed))
 
 
 def test_jpeg_generations_degrades_repeatedly_and_zero_count_is_identity() -> None:

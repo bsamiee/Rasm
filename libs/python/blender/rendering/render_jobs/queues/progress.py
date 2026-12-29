@@ -58,10 +58,6 @@ class Failure(msgspec.Struct, frozen=True, kw_only=True):
     task: Task | None = None
     tiles: bool = True
 
-    def covers(self, task: Task, /) -> bool:
-        """Whether the machine leaves a task to others."""
-        return task.job == self.job and (self.task is None or self.task == task) and (self.tiles or task.tile is None)
-
 
 class JobState(msgspec.Struct, frozen=True, kw_only=True):
     """Where a job of a run stands, with the finished frames of its range and which of the others each machine gave up and why."""
@@ -121,21 +117,18 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, di
         """
         job = queue.keyed[key]
         numbers = job.frames.numbers
-        finished = sum(mark.tile is None and mark.frame in numbers for mark in self.finished.get(key, ()))
-        frames = job.delivered * finished
+        frames = job.delivered * sum(mark.tile is None and mark.frame in numbers for mark in self.finished.get(key, ()))
         failures = tuple(failure for failure in self.failures if failure.job == key)
         given_up = grouped(((failure.machine, failure.reason), failure.task) for failure in failures)
         closed = {failure.machine for failure in failures if failure.task is None and failure.tiles}
-        match frames >= len(numbers), any(task.job == key for tasks in self.machines.values() for task in tasks):
-            case True, _:
-                status = Status.SUCCEEDED
-            case _, True:
-                status = Status.RENDERING
-            case _ if failures and (self.ending is Status.FAILED or self.machines.keys() <= closed):
-                status = Status.FAILED
-            case _:
-                status = Status.WAITING
-        return JobState(status=status, frames=frames, reasons=tuple(f"{machine}{_named(tasks)}: {reason}" for (machine, reason), tasks in given_up.items()))
+        reasons = tuple(f"{machine}{_named(tasks)}: {reason}" for (machine, reason), tasks in given_up.items())
+        if frames >= len(numbers):
+            status = Status.SUCCEEDED
+        elif any(task.job == key for task in chain.from_iterable(self.machines.values())):
+            status = Status.RENDERING
+        else:
+            status = Status.FAILED if failures and (self.ending is Status.FAILED or self.machines.keys() <= closed) else Status.WAITING
+        return JobState(status=status, frames=frames, reasons=reasons)
 
     @property
     def elapsed(self) -> datetime.timedelta:
@@ -184,13 +177,11 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, di
 
     def stopped(self, machines: Collection[str] = ()) -> Self:
         """Asks the named machines to leave the run, or every machine to end it. Each ends its worker first, and what it finished stays finished."""
-        match self.ending:
-            case None if machines:
-                return msgspec.structs.replace(self, leaving=self.leaving.union(machines).intersection(self.machines))
-            case None:
-                return msgspec.structs.replace(self, stopping=True, ending=None if self.machines else Status.CANCELLED)
-            case _:
-                return self
+        if self.ending is not None:
+            return self
+        if machines:
+            return msgspec.structs.replace(self, leaving=self.leaving.union(machines).intersection(self.machines))
+        return msgspec.structs.replace(self, stopping=True, ending=None if self.machines else Status.CANCELLED)
 
     def resumed(self) -> Self:
         """Opens a run that ended or was asked to stop again, for the jobs machines gave up too."""
@@ -200,10 +191,6 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, di
         """Has finished tasks rendered again."""
         again = frozenset(tasks)
         return msgspec.structs.replace(self, finished=grouped((task.job, mark) for task, mark in self.rendered.items() if task not in again))
-
-    def kept_on(self) -> Self:
-        """Keeps on the machines that would shut down once the run has succeeded."""
-        return msgspec.structs.replace(self, stays_on=True)
 
     # --- [RENDERING]
 
@@ -250,8 +237,11 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, di
         closed = {queue.whole(task) for task in left if task.tile is not None}.union(taken, held)
 
         def ready(name: str) -> Iterator[Task]:
-            failed = tuple(failure for failure in noted.failures if failure.machine == name)
-            return (task for task in left if task.job not in blocked and task not in closed and not any(failure.covers(task) for failure in failed))
+            failures = tuple(failure for failure in noted.failures if failure.machine == name)
+            jobs = blocked.union(failure.job for failure in failures if failure.task is None and failure.tiles)
+            joins = {failure.job for failure in failures if failure.task is None and not failure.tiles}
+            skipped = {task for failure in failures if (task := failure.task) is not None and task.job == failure.job and (failure.tiles or task.tile is None)}
+            return (task for task in left if task.job not in jobs and task not in closed and task not in skipped and (task.tile is not None or task.job not in joins))
 
         def taking() -> Iterator[Task]:
             opened = held[-1] if held else next(reversed(tuple(rendered)), None)
@@ -281,6 +271,8 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, di
             fresh = {task: rendered[task] for task in tasks if task not in previous and queue.whole(task) not in previous}
             marks = {**previous, **fresh}
             joined = grouped((whole, mark.elapsed) for task, mark in marks.items() if task.tile is not None and (whole := queue.whole(task)) in fresh and whole != task)
+            if not joined:
+                return tuple(marks.values())
             return tuple(
                 msgspec.structs.replace(mark, elapsed=sum(joined[task], mark.elapsed)) if task in joined else mark
                 for task, mark in marks.items()

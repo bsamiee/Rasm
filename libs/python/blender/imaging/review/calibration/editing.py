@@ -22,7 +22,7 @@ from rasm.addons.gizmos import Gizmo, GizmoGroup
 from rasm.addons.icons import Icon
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.forms import properties
-from rasm.addons.layout.items import Content, Layout
+from rasm.addons.layout.items import Layout
 from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.dialogs import Popup
@@ -32,7 +32,6 @@ from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.screens.image_editor import image_aspect, image_editors, image_rect, show_image, shown_image
 from rasm.addons.screens.quads import Corners, QuadEdit, QuadHandles
 from rasm.addons.settings.attachments import Attached, Attachment
-from rasm.addons.settings.definitions import property_definitions
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.enums import enum_items
@@ -309,28 +308,6 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return context_member(call.context, bpy.types.Region).bind(centered)
 
-    @cached_property
-    def flipping(self) -> Operator[Flipping]:
-        """Command mirroring the shown chart's patch order."""
-        return self.editing(self.flip_chart, form=Flipping)
-
-    @cached_property
-    def sampling_commands(self) -> tuple[Operator, ...]:
-        """Chart placement and sample operations with text labels."""
-        command = Operator.of(condition=PICTURE)
-        return command(self.place_chart), command(self.sample_chart), self.editing(self.clear_samples, invoke=Popup.confirm(confirm_text="Clear", icon="WARNING"))
-
-    @cached_property
-    def framing_commands(self) -> tuple[Operator | Operator[ChartFraming], ...]:
-        """Chart orientation, placement and panorama controls with native icons."""
-        return (
-            self.editing(self.turn_chart, icon="FILE_REFRESH"),
-            self.editing(self.center_chart, icon="ALIGN_CENTER"),
-            self.editing(self.reset_chart, icon="LOOP_BACK"),
-            Operator.of(ChartFraming, icon="ZOOM_SELECTED", condition=PICTURE, invoke=Popup[ChartFraming].dialog())(self.view_chart),
-            self.editing(self.leave_view, icon="SCREEN_BACK"),
-        )
-
     # --- [PATCHES]
 
     @cached_property
@@ -338,10 +315,8 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Display color of the scene-linear mean of each patch on screen, `None` for corners no chart fits."""
 
         def asked(addon: Addon, editor: bpy.types.Context) -> Outcome[tuple[DisplayView, ChartPlacement] | None]:
-            def requested(placement: ChartPlacement) -> Outcome[tuple[DisplayView, ChartPlacement] | None]:
-                return self.frames.view(editor).map(lambda view: (view, placement))
-
-            return self.charted(addon, editor).bind(lambda found: found.bind(lambda chart: chart.aligned).map(requested).default_value(Ok(None)))
+            placed = self.charted(addon, editor).map(lambda found: found.bind(lambda chart: chart.aligned))
+            return placed.bind(lambda found: found.map(lambda placement: self.frames.view(editor).map(lambda view: (view, placement))).default_value(Ok(None)))
 
         def measured(frame: Frame, request: tuple[DisplayView, ChartPlacement]) -> Outcome[NDArray[numpy.float32] | None]:
             view, placement = request
@@ -355,7 +330,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         config = PyOpenColorIO.GetCurrentConfig()
 
         def layered(chart: ShownChart, placement: ChartPlacement) -> Outcome[Option[tuple[Geometry, ...]]]:
-            fills = option.of_optional(self.frames.made(self.means, addon, context).default_value(None))
+            fills = self.frames.made(self.means, addon, context).to_optional()
             edges = self.frames.view(context).bind(lambda view: _published(placement.chart, view, config.getCacheID(config.getCurrentContext())))
             return combined(placement.aligned, edges).map(
                 lambda found, colors: found.map(lambda homography: _patch_layers(homography.to_image(placement.footprints)[..., :2], colors, fills, chart.opacity))
@@ -387,36 +362,36 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def middle(chart: ShownChart, region: bpy.types.Region) -> Option[Matrix]:
             frame = image_rect(region)
-            shares = chart.record.placement.viewed.map(lambda quad: quad.samples[list(corners), :2].mean(axis=0))
-            return shares.map(lambda share: Matrix.Translation((*(share * (frame.width, frame.height) + (frame.x, frame.y)), 0.0)))
+            return chart.record.placement.viewed.map(lambda quad: Matrix.Translation((*frame.at(*quad.samples[list(corners), :2].mean(axis=0)), 0.0)))
 
         return combined(self.charted(addon, context), context_member(context, bpy.types.Region)).map(lambda found, region: found.bind(lambda chart: middle(chart, region)))
 
     # --- [SECTIONS]
 
-    @property
-    def mirrors(self) -> tuple[tuple[Mirror, Icon, tuple[int, int]], ...]:
-        """Each mirror axis with its button icon and the corners of the edge its gizmo sits on."""
-        return ((Mirror.HORIZONTAL, self.horizontal, (0, 1)), (Mirror.VERTICAL, self.vertical, (0, 3)))
+    @cached_property
+    def mirrors(self) -> tuple[tuple[OperatorCall, Icon, tuple[int, int]], ...]:
+        """Flip commands with their icons and the corners of the edge each mirror swaps."""
+        flip = self.editing(self.flip_chart, form=Flipping)
+        return tuple((OperatorCall(flip, {"mirror": mirror.name}), icon, (0, mirror.value[0])) for mirror, icon in zip(Mirror, (self.horizontal, self.vertical), strict=True))
 
-    @property
-    def rows(self) -> tuple[Content, ...]:
-        """Shown image's chart fields and the chart command groups."""
-
-        def holder(addon: Addon, context: bpy.types.Context) -> Option[bpy.types.Image]:
-            return self.images(addon, context).map(lambda images: images[0])
-
-        return (
-            *properties(self.charts, *property_definitions(ChartImage), owner=holder),
-            Layout(Layout.separator("LINE"), Layout.grid(*map(Button, self.sampling_commands), align=True)),
-            Layout(
-                Layout.separator("LINE"),
-                Layout.grid(
-                    *(Button(OperatorCall(self.flipping, {"mirror": mirror.name}), text="", icon=icon) for mirror, icon, _ in self.mirrors),
-                    *(Button(command, text="") for command in self.framing_commands),
-                    align=True,
-                ),
-            ),
+    @cached_property
+    def controls(self) -> Layout:
+        """Chart fields, sampling commands and controls shared by registration and the Image Editor."""
+        command = Operator.of(condition=PICTURE)
+        clear = self.editing(self.clear_samples, invoke=Popup.confirm(confirm_text="Clear", icon="WARNING"))
+        framing = (
+            self.editing(self.turn_chart, icon="FILE_REFRESH"),
+            self.editing(self.center_chart, icon="ALIGN_CENTER"),
+            self.editing(self.reset_chart, icon="LOOP_BACK"),
+            Operator.of(ChartFraming, icon="ZOOM_SELECTED", condition=PICTURE, invoke=Popup[ChartFraming].dialog())(self.view_chart),
+            self.editing(self.leave_view, icon="SCREEN_BACK"),
+        )
+        return Layout(
+            *properties(self.charts, owner=lambda addon, context: self.images(addon, context).map(lambda pair: pair[0])),
+            Layout.separator("LINE"),
+            Layout.grid(Button(command(self.place_chart)), Button(command(self.sample_chart)), Button(clear), align=True),
+            Layout.separator("LINE"),
+            Layout.grid(*(Button(call, text="", icon=icon) for call, icon, _ in self.mirrors), *(Button(action, text="") for action in framing), align=True),
         )
 
     # --- [REGISTRATION]
@@ -428,29 +403,22 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def declarations(self, addon: Addon) -> Declarations:
         """Returns the commands, the patches, the corner cage, and the flip buttons."""
-
-        def refreshed() -> Outcome[None]:
-            self.means.refresh(addon)
-            return Ok(None)
-
         flips = tuple(
             Gizmo(
                 kind="GIZMO_GT_button_2d",
                 matrix=partial(self.edge, addon, corners),
-                target=(OperatorCall(self.flipping, {"mirror": mirror.name}),),
+                target=(call,),
                 icon=icon,
                 properties={"scale_basis": 0.2, "draw_options": frozenset({"OUTLINE", "BACKDROP"})},
                 colors=lambda ui: (ui.wcol_tool.inner, ui.wcol_tool.inner_sel),
             )
-            for mirror, icon, corners in self.mirrors
+            for call, icon, corners in self.mirrors
         )
         drawn = (self.means.changed(addon), (self.charts, "shown"), (self.charts, "opacity"), bpy.types.Image)
         return (
             self.views,
-            *self.sampling_commands,
-            self.flipping,
-            *self.framing_commands,
-            Subscription(self.charts, ("shown",), refreshed),
+            self.controls,
+            Subscription(self.charts, ("shown",), lambda: Ok(self.means.refresh(addon))),
             Overlay(area=image_editors(PICTURE), read=self.patches, draw=_draw_patches, triggers=drawn),
             QuadHandles(key="chart_corners", read=self.quad_edit, transform=frozenset({"TRANSLATE", "ROTATE", "SCALE"}), corners=True, condition=PICTURE, triggers=(bpy.types.Scene, bpy.types.Image)),
             GizmoGroup(key="chart", space="IMAGE_EDITOR", read=lambda _addon, context: Ok(Some(context)), gizmos=flips, condition=PICTURE),
@@ -482,7 +450,7 @@ def _published(chart: PublishedChart, view: DisplayView, _version: str, /) -> Ou
     return chart.values(config).bind(lambda colors: view.form(config, numpy.asarray(colors, dtype=numpy.float32)))
 
 
-def _patch_layers(corners: NDArray[numpy.float64], edges: NDArray[numpy.float32], fills: Option[NDArray[numpy.float32]], opacity: float, /) -> tuple[Geometry, ...]:
+def _patch_layers(corners: NDArray[numpy.float64], edges: NDArray[numpy.float32], fills: NDArray[numpy.float32] | None, opacity: float, /) -> tuple[Geometry, ...]:
     """Builds the edges of each patch in one color, over its fill in another where there is one."""
     count, vertices, _ = corners.shape
     positions = corners.reshape(-1, 2)
@@ -495,8 +463,8 @@ def _patch_layers(corners: NDArray[numpy.float64], edges: NDArray[numpy.float32]
         parts = numpy.asarray(elements, numpy.uint32)
         return (starts + parts).reshape(-1, parts.shape[1])
 
-    filled = fills.map(lambda colors: Geometry.of("TRIS", positions, shaded(colors, opacity), indices=indexed(((0, 1, 2), (0, 2, 3)))))
-    return (*filled.to_list(), Geometry.of("LINES", positions, shaded(edges, 1.0), indices=indexed(((0, 1), (1, 2), (2, 3), (3, 0)))))
+    outline = Geometry.of("LINES", positions, shaded(edges, 1.0), indices=indexed(((0, 1), (1, 2), (2, 3), (3, 0))))
+    return (outline,) if fills is None else (Geometry.of("TRIS", positions, shaded(fills, opacity), indices=indexed(((0, 1, 2), (0, 2, 3)))), outline)
 
 
 def _draw_patches(layers: tuple[Geometry, ...], canvas: Canvas, /) -> None:

@@ -437,7 +437,7 @@ def from_polar[V: Elementwise, B](point: ImagePoint[V], ns: Namespace[V, B]) -> 
 # --- [ARITHMETIC]
 
 
-def over[V: Elementwise, B](ns: Namespace[V, B], numerator: V, denominator: V, defined: B) -> V:
+def over[V: Elementwise, B](ns: Namespace[V, B], numerator: V | float, denominator: V, defined: B) -> V:
     """Divides `numerator` by `denominator` where `defined`, returning zero otherwise."""
     return ns.where(defined, numerator / ns.where(defined, denominator, 1.0), 0.0)
 

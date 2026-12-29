@@ -65,22 +65,18 @@ class RenderCall(msgspec.Struct, frozen=True, kw_only=True):
 
     def spans(self, scene: bpy.types.Scene, /) -> Outcome[tuple[range | None, ...]]:
         """Returns the runs of frames Blender renders in one go, `None` for a still, or an `OUTSIDE` fault for a movie of frames at uneven steps."""
-        match self.frames:
-            case None:
-                return Ok((None,))
-            case frames if not frames:
-                return Error(Fault.of(Reason.OUTSIDE, scene, frames, member="at least one frame"))
-            case frames:
-                steps = {after - before for before, after in pairwise(frames)} or {1}
-                even = range(frames[0], frames[-1] + 1, min(steps)) if len(steps) == 1 and min(steps) > 0 else None
-                movie = scene.render.is_movie_format and (scene.render.save_output if self.write is None else self.write)
-                match even:
-                    case range() if movie or self.passes is None:
-                        return Ok((even,))
-                    case None if movie:
-                        return Error(Fault.of(Reason.OUTSIDE, scene, tuple(frames), member="movie frames at one step"))
-                    case _:
-                        return Ok(tuple(range(frame, frame + 1) for frame in frames))
+        frames = self.frames
+        if frames is None:
+            return Ok((None,))
+        if not frames:
+            return Error(Fault.of(Reason.OUTSIDE, scene, frames, member="at least one frame"))
+        movie = scene.render.is_movie_format and (scene.render.save_output if self.write is None else self.write)
+        step = frames[1] - frames[0] if len(frames) > 1 else 1
+        if (movie or self.passes is None) and step > 0 and (isinstance(frames, range) or all(after - before == step for before, after in pairwise(frames))):
+            return Ok((range(frames[0], frames[-1] + 1, step),))
+        if movie:
+            return Error(Fault.of(Reason.OUTSIDE, scene, tuple(frames), member="movie frames at one step"))
+        return Ok(tuple(range(frame, frame + 1) for frame in frames))
 
 
 class NativeRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -114,18 +110,13 @@ class NativeRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """
         if self.instant or not job:
             return self._run("EXEC_DEFAULT")
-        cancelled = list[bpy.types.Scene]()
-
-        def heard(scene: bpy.types.Scene) -> Outcome[None]:
-            cancelled.append(scene)
-            return Ok(None)
-
-        with render_handlers(self.scene, (bpy.app.handlers.render_cancel, heard)):
+        with render_handlers(self.scene, (bpy.app.handlers.render_cancel, lambda scene: Error(Fault.of(BlenderReason.CANCELLED, scene)))) as cancelled:
             started = self._run("INVOKE_DEFAULT")
             while bpy.app.is_job_running("RENDER"):
                 yield 0.0
-        shown = active_slot(self.scene).map(lambda slot: slot.is_animation).default_value(value=False)
-        return Error(Fault.of(BlenderReason.CANCELLED, self.scene)) if started.is_ok() and (cancelled or (self.silent and not shown)) else started
+        if cancelled and started.is_ok():
+            return Error((cancelled[0], *cancelled[1:]))
+        return started.filter_with(lambda _: not self.silent or active_slot(self.scene).filter(lambda slot: slot.is_animation).is_some(), lambda _: Fault.of(BlenderReason.CANCELLED, self.scene))
 
 
 type RenderSteps[T] = Generator[NativeRender, Outcome[object], Outcome[T]]
@@ -269,12 +260,14 @@ def _rendered(scene: bpy.types.Scene, call: RenderCall, namespace: str, finished
     settings, handlers = scene.render, bpy.app.handlers
     files: list[Written] = []
     before: dict[str, tuple[int, ...] | None] = {}
+    bounds = {} if span is None else {"frame_start": span[0], "frame_end": span[-1]}
 
     def expected() -> Outcome[tuple[Written, ...]]:
         found = frame_files(scene, namespace, animation=span is not None, own=call.write is True if span is None else None)
         return found.map(lambda files: tuple({file.path: file for file in files}.values()))
 
     def begun(_: bpy.types.Scene) -> Outcome[None]:
+        before.clear()
         return expected().map(lambda wanted: before.update((file.path, _stamp(file.path)) for file in wanted))
 
     def ended(_: bpy.types.Scene) -> Outcome[object]:
@@ -289,8 +282,7 @@ def _rendered(scene: bpy.types.Scene, call: RenderCall, namespace: str, finished
         writing = call.write is True if span is None else settings.save_output
         if writing and settings.image_settings.file_format in EXR and not scene.compositor_effects and not rendered_layers(scene):
             return Error(Fault.of(Reason.ABSENT, scene, member="view layer for OpenEXR"))
-        ranged = {} if span is None else {"animation": True, "frame_start": span[0], "frame_end": span[-1]}
-        done = yield NativeRender(scene=scene, operator=bpy.ops.render.render, properties={**ranged, "write_still": span is None and call.write is True})
+        done = yield NativeRender(scene=scene, operator=bpy.ops.render.render, properties={**bounds, "animation": span is not None, "write_still": span is None and writing})
         movies = movie_files(scene) if span is not None and settings.save_output and settings.is_movie_format else Ok(())
         return combined(done, movies).bind(lambda _, movie: Error((faults[0], *faults[1:])) if faults else Ok((*files, *movie)))
 
@@ -298,7 +290,7 @@ def _rendered(scene: bpy.types.Scene, call: RenderCall, namespace: str, finished
         done = handlers.render_complete if span is None else handlers.render_post
         faults = scope.enter_context(render_handlers(scene, (handlers.render_pre, begun), (done, ended)))
         saved = Ok(None) if call.write is None or span is None else write(settings, {"save_output": call.write}, scope=scope)
-        movie = {"frame_start": span[0], "frame_end": span[-1]} if span is not None and settings.is_movie_format else {}
+        movie = bounds if settings.is_movie_format else {}
         stepped = Ok(None) if span is None else write(scene, {**movie, "frame_step": span.step}, scope=scope)
         return (yield from continued(combined(saved, stepped).outcome, lambda _: operated(faults)))
 
@@ -384,7 +376,7 @@ def render_overrides(scene: bpy.types.Scene, call: RenderCall, /) -> Generator[O
             seq.iter(partial(SceneFrame.preserve, scope))(sources)
             locked = accumulated(hold_settings(scope, source, {"render.use_lock_interface": True}) for source in sources)
             region = Ok(None) if call.region is None else framed_region(scope, settings, call.region)
-            sized = region.bind(lambda _: accumulated(_sized(scope, source, Framing.of(settings)) for source in sources if source != scene))
+            sized = region.bind(lambda _: _sized(scope, sources[1:], Framing.of(settings)) if len(sources) > 1 else Ok(None))
             return combined(locked, sized, Ok(None) if call.camera is None else filmed(call.camera)).map(lambda *_: None)
 
         def chosen(_: object) -> Outcome[tuple[bpy.types.ViewLayer, ...]]:
@@ -412,10 +404,10 @@ def rendered_scenes(scene: bpy.types.Scene) -> tuple[bpy.types.Scene, ...]:
     return tuple(reachable((scene,), lambda owner: (source for tree in render_trees(owner) for node in tree.nodes if not node.mute and reads_render(node) and (source := node.scene) is not None)))
 
 
-def _sized(scope: ExitStack, source: bpy.types.Scene, framing: Framing, /) -> Outcome[None]:
+def _sized(scope: ExitStack, sources: tuple[bpy.types.Scene, ...], framing: Framing, /) -> Outcome[None]:
     width, height = framing.size
-    size = {"resolution_x": width, "resolution_y": height, "resolution_percentage": 100}
-    return write(source.render, {**size, **bordered(framing.border, crop=framing.crop)}, scope=scope).map(lambda _: None)
+    size = {"resolution_x": width, "resolution_y": height, "resolution_percentage": 100, **bordered(framing.border, crop=framing.crop)}
+    return accumulated(write(source.render, size, scope=scope) for source in sources).map(lambda _: None)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

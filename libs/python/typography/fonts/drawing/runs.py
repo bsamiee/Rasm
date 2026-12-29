@@ -100,13 +100,12 @@ class MarkRuns(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             held = sorted(run, key=lambda character: (character not in shaddas, unicodedata.combining(character)))
             return tuple(source.key(ord(character)) for character in held if Side.of(ord(character)) is side)
 
-        forms = grouped((glyph.name.base, glyph.name.text) for glyph in source.glyphs)
         typed = tuple(run for text in (*corpus.vowels, *corpus.mark_stacks, *corpus.word_runs) for marked, run in mark_runs(text) if marked)
         runs = {(source.key(code),) for code in face.script.marks} | {stacked(run)[:depth] for run in typed}
         vowels = tuple(ord(vowel) for vowel in corpus.vowels if len(vowel) == 1 and vowel not in shaddas)
         return cls(
             line=line,
-            spelled=tuple(forms[name] for name in line.names),
+            spelled=tuple(map(source.forms.__getitem__, line.names)),
             forms=dots.shown(source, line),
             drawing=lambda name: source.drawn(name).outline.region,
             side=side,
@@ -248,7 +247,7 @@ class MarkRuns(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         varied = {index for index, forms in enumerate(self.spelled) if self._kinds[forms[0]] != forms}
         if not varied:
             return ()
-        beside = ((letter, owner, after) for owner in range(len(self.line.glyphs)) for after in (False, True) for letter in self.line.beside(owner, after=after)[0].tolist() if letter in varied)
+        beside = ((letter, owner, after) for owner in range(len(self.line.glyphs)) for after in (False, True) for letter in self.line.neighbors(owner, after=after)[0].tolist() if letter in varied)
         return tuple(sorted({(letter, kind) for letter, owner, after in beside for kinds in (self.kinds(letter, owner, after=after),) if len(kinds) > 1 for kind in kinds}))
 
     def kinds(self, letter: int, beside: int, /, *, after: bool) -> tuple[Names, ...]:
@@ -306,14 +305,14 @@ class MarkRuns(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
         return tuple(
             (
-                standing(owner, ("bare", "marked"), before[one], near[False][one]),
-                standing(owner, ("bare",), before[~one], near[False][~one]),
-                standing(owner, ("marked",), before[~one], near[True][~one]),
-                standing(owner, ("after",), after, far[True]),
+                standing(owner, ("bare", "marked"), before[one], bare[one]),
+                standing(owner, ("bare",), before[~one], bare[~one]),
+                standing(owner, ("marked",), before[~one], marked[~one]),
+                standing(owner, ("after",), after, far),
             )
             for owner in range(len(self.line.glyphs))
-            for (before, near), (after, far) in ((self.line.beside(owner, after=False), self.line.beside(owner, after=True)),)
-            for one in ((near[False] == near[True]).all(axis=1),)
+            for (before, marked, bare), (after, far, _) in ((self.line.beside(owner, after=False), self.line.beside(owner, after=True)),)
+            for one in ((bare == marked).all(axis=1),)
         )
 
     def met(self, owner: int, /, *, second: bool) -> tuple[LettersBeside, ...]:
@@ -480,19 +479,15 @@ class MarkGlyphs(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
         """Every mark stacked on another."""
         return tuple(self.twins.values())
 
-    @cached_property
-    def depth(self) -> int:
-        """Marks of the longest run."""
-        return max(map(len, self.runs.runs))
-
     def behind(self, tail: Tail, /) -> tuple[Tail, ...]:
         """What follows the first mark of a run read back from the next one: a tail, and what more can stand on it."""
-        return tuple((*self.stacked(tail), *((self.following,) * more)) for more in range(self.depth - len(tail)))
+        stacked = self.stacked(tail)
+        return tuple((*stacked, *rest) for _, *rest in reversed(self.prefixes[len(tail) :]))
 
     @cached_property
     def prefixes(self) -> tuple[tuple[Names, ...], ...]:
         """First runs of each length before the second one on a ligature."""
-        return tuple((self.starting, *((self.following,) * more)) for more in reversed(range(self.depth)))
+        return tuple((self.starting, *((self.following,) * more)) for more in reversed(range(max(map(len, self.runs.runs)))))
 
     # --- [CHANGES]
 

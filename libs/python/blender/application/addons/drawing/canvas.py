@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager, nullcontext
-from functools import cached_property, reduce
+from functools import cache, cached_property, reduce
 import math
 from typing import Final, Literal, Self
 
@@ -16,7 +16,7 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.addons.drawing.framebuffer import blended, BlendMode, depth_tested, mapped, matrices, read_pixels
-from rasm.addons.drawing.shaders import box_program, floats, Geometry, geometry_program, on_gpu, shaded, Shader, textured_batch, textured_program, TexturedTriangles
+from rasm.addons.drawing.shaders import box_program, compiled, floats, Geometry, geometry_program, on_gpu, Shader, textured_batch, textured_program, TexturedTriangles
 from rasm.addons.drawing.text import line_heights, set_lines, Shadow, TextStyle, typeset, WIDGET_TEXT
 from rasm.addons.drawing.textures import image_texture, TexelEncoding
 from rasm.addons.rectangles import Rect
@@ -198,46 +198,43 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return
         metrics = self.metrics
 
-        def looked(widget: Widget) -> tuple[Color, Color | None, Color, float, Color]:
-            role = widget.role
-            fill, edge, ink = widget_colors(role, selected=widget.selected, hovered=widget.hovered)
-            low, high = (role.shadetop, role.shadedown) if widget.selected else (role.shadedown, role.shadetop)
-            base, peak = (shaded_color(fill, low), shaded_color(fill, high)) if role.show_shaded else (fill, None)
-            return base, peak, edge, role.roundness * metrics.unit, ink
+        @cache
+        def colors(role: bpy.types.ThemeWidgetColors, *, selected: bool, hovered: bool) -> tuple[Color, Color, Color, Color]:
+            fill, edge, ink = widget_colors(role, selected=selected, hovered=hovered)
+            low, high = (role.shadetop, role.shadedown) if selected else (role.shadedown, role.shadetop)
+            return (shaded_color(fill, low), shaded_color(fill, high), edge, ink) if role.show_shaded else (fill, fill, edge, ink)
 
-        def boxed(item: RoundedRect | Widget) -> RoundedRect:
-            match item:
-                case RoundedRect():
-                    return item
-                case Widget(rect=rect, role=role, selected=selected, hovered=hovered):
-                    base, peak, edge, radius, _ = looks[role, selected, hovered]
-                    return RoundedRect(rect=rect, fill=base, top=peak, edge=edge, radius=radius)
+        def record(item: RoundedRect | Widget) -> tuple[float, ...]:
+            rect = item.rect
+            if isinstance(item, Widget):
+                base, peak, edge, _ = colors(item.role, selected=item.selected, hovered=item.hovered)
+                radius, line = item.role.roundness * metrics.unit, metrics.line(1.0)
+            else:
+                base, peak, edge = item.fill, item.fill if item.top is None else item.top, item.edge
+                radius, line = item.radius, metrics.line(item.edge_width) if item.edge_width > 0.0 else 0.0
+            return rect.x, rect.y, rect.width, rect.height, *base, *peak, *edge, max(0.0, radius), line, 0.0, 0.0
 
-        def record(box: RoundedRect) -> tuple[float, ...]:
-            rect, line = box.rect, metrics.line(box.edge_width) if box.edge_width > 0.0 else 0.0
-            return rect.x, rect.y, rect.width, rect.height, *box.fill, *(box.fill if box.top is None else box.top), *box.edge, max(0.0, box.radius), line, 0.0, 0.0
-
-        widgets = tuple(item for item in items if isinstance(item, Widget))
-        looks = {key: looked(widget) for key, widget in {(item.role, item.selected, item.hovered): item for item in widgets}.items()}
         program, quad = box_program()
-        records = gpu.types.GPUStorageBuf(floats(numpy.asarray(tuple(record(boxed(item)) for item in items), dtype=numpy.float32)))
+        records = gpu.types.GPUStorageBuf(floats(numpy.asarray(tuple(map(record, items)), dtype=numpy.float32)))
         with blended("ALPHA_PREMULT"):
             program.storage_block("boxes", records)
             quad.draw_instanced(program, instance_count=len(items))
         with self._typeset(WIDGET_TEXT):
-            for item in widgets:
-                self._placed(item.text, item.rect.center, looks[item.role, item.selected, item.hovered][-1], WIDGET_TEXT, (0.5, 0.5), item.rect.width)
+            for item in items:
+                if isinstance(item, Widget):
+                    ink = colors(item.role, selected=item.selected, hovered=item.hovered)[-1]
+                    self._placed(item.text, item.rect.center, ink, WIDGET_TEXT, (0.5, 0.5), item.rect.width)
 
     def checkered(self, rect: Rect, checker: Checker | None = None) -> None:
         """Draws the theme's transparency checker, or another one."""
         style = self.metrics.checker() if checker is None else checker
         if min(rect.width, rect.height, style.cell) > 0:
-            shaded(_CHECKER, rect, blend="ALPHA", firstColor=style.secondary, secondColor=style.primary, cellSize=float(style.cell))
+            self.shade(_CHECKER, rect, blend="ALPHA", firstColor=style.secondary, secondColor=style.primary, cellSize=float(style.cell))
 
     @staticmethod
     def gradient(rect: Rect, bottom: Color, top: Color = CLEAR) -> None:
         """Draws a vertical fade between two colors, or out to nothing."""
-        shaded(_GRADIENT, rect, blend="ALPHA_PREMULT", lowColor=bottom, highColor=top)
+        Canvas.shade(_GRADIENT, rect, lowColor=bottom, highColor=top)
 
     # --- [IMAGES]
 
@@ -264,7 +261,21 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @staticmethod
     def shade(shader: Shader, rect: Rect, /, *, blend: BlendMode = "ALPHA_PREMULT", **values: float | Sequence[float] | gpu.types.GPUTexture) -> None:
         """Draws a shader over a rectangle with a value for each of its uniforms and textures."""
-        shaded(shader, rect, blend=blend, **values)
+        program, quad = compiled(shader)
+        with mapped(rect), blended(blend):
+            for name, value in values.items():
+                if isinstance(value, gpu.types.GPUTexture):
+                    program.uniform_sampler(name, value)
+                    continue
+                numbers = (value,) if isinstance(value, float | int) else value
+                match shader.uniforms[name]:
+                    case "BOOL":
+                        program.uniform_bool(name, tuple(map(bool, numbers)))
+                    case "INT" | "IVEC2" | "IVEC3" | "IVEC4":
+                        program.uniform_int(name, tuple(map(int, numbers)))
+                    case _:
+                        program.uniform_float(name, value)
+            quad.draw(program)
 
     @staticmethod
     def image(
@@ -277,7 +288,7 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             marks = tint[3], float(TexelEncoding.STRAIGHT_ALPHA in texels), float(bool(texels & (TexelEncoding.SCENE_LINEAR | TexelEncoding.LINEAR_REC709)))
             rows = ((red.r, green.r, blue.r), (red.g, green.g, blue.g), (red.b, green.b, blue.b))
             red_row, green_row, blue_row = ((of_red * tint[0], of_green * tint[1], of_blue * tint[2], mark) for (of_red, of_green, of_blue), mark in zip(rows, marks, strict=True))
-            shaded(_IMAGE, rect, blend=blend, image=texture, redRow=red_row, greenRow=green_row, blueRow=blue_row)
+            Canvas.shade(_IMAGE, rect, blend=blend, image=texture, redRow=red_row, greenRow=green_row, blueRow=blue_row)
 
     # --- [TEXT]
 

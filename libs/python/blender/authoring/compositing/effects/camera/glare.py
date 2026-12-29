@@ -1,5 +1,6 @@
 """Light scattered inside a lens: bloom, veiling glare, streaks, aperture diffraction and ghosts."""
 
+from functools import partial
 from math import cos, hypot, pi, sin, tau
 from typing import Annotated, Final, override
 
@@ -8,7 +9,6 @@ from expression import NOTHING, Ok, Option, Some
 from mathutils import Matrix
 import msgspec
 import numpy
-from numpy.typing import NDArray
 import PyOpenColorIO
 import scipy
 
@@ -126,7 +126,7 @@ class Glare(CompositorRecord, frozen=True, kw_only=True):
         sides = dimensions(inputs.color)
         spanned = math("MULTIPLY", self.view_angle, math("MAXIMUM", sides["X"], sides["Y"]) / inputs.space.greater)
         size = math("DIVIDE", pi - spanned, pi * 17.0 / 18.0, clamp=True) ** 3.0
-        return Ok(scattered(inputs.color, lambda light: filters.glare(light, "Fog Glow", inputs={"Size": size})))
+        return Ok(scattered(inputs.color, lambda light: filters.glare(light, inputs={"Size": size})))
 
 
 class ApertureDiffraction(StagedEffect, frozen=True, kw_only=True):
@@ -145,15 +145,9 @@ class ApertureDiffraction(StagedEffect, frozen=True, kw_only=True):
 
         def starred(rasters: tuple[Raster, Raster]) -> Expr:
             kernel = pupil_kernel(self.pupil, inputs.context.config, rasters)
-            controls = {
-                "Highlights Threshold": self.highlights.threshold,
-                "Highlights Smoothness": self.highlights.smoothness,
-                "Strength": self.strength * math("POWER", 2.0, self.recovery),
-                "Kernel Data Type": "Color",
-                "Color Kernel": image_texture(kernel),
-            }
+            controls = {"Strength": self.strength * math("POWER", 2.0, self.recovery), "Kernel Data Type": "Color", "Color Kernel": image_texture(kernel)}
             whole = mix(self.strength, inputs.color, scattered(inputs.color, lambda light: convolved(light, kernel)))
-            return switch(self.highlights.use, whole, add_light(inputs.color, filters.glare(inputs.color, "Kernel", inputs=controls)))
+            return switch(self.highlights.use, whole, add_light(inputs.color, filters.glare(inputs.color, "Kernel", highlights=self.highlights, inputs=controls)))
 
         return Ok(inputs.color if inputs.context.rasters is None else starred(inputs.context.rasters))
 
@@ -239,9 +233,7 @@ def pupil_kernel(pupil: Pupil, config: PyOpenColorIO.Config, rasters: tuple[Rast
     working = working_space()
     content = content_hash(Pupil, pupil, config.getCacheID(), working, rasters, providers=(numpy, scipy, PyOpenColorIO))
 
-    def plane() -> Outcome[Option[NDArray[numpy.float32]]]:
-        return pupil.kernel(config, data, camera=camera, working=working)
-
+    plane = partial(pupil.kernel, config, data, camera=camera, working=working)
     return GeneratedImage(ownership=KERNELS, content=content, name="Spectral Pupil", pixels=plane, settings=ImageSettings(colorspace=PyOpenColorIO.ROLE_DATA))
 
 

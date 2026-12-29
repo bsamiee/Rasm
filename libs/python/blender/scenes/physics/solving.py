@@ -3,7 +3,7 @@
 from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass, field
 from functools import partial
-from itertools import accumulate
+from itertools import accumulate, chain
 from pathlib import Path
 import shutil
 from typing import Final
@@ -14,7 +14,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.physics.grids import Grid, grid_mark, GRIDS, write_grids
+from rasm.physics.grids import Grid, grid_mark, Quantity, write_grids
 from rasm.physics.recording import Recording
 from rasm.physics.shapes import MeshField, solver_library
 from rasm.records.faults import accumulated, keyed, Outcome
@@ -29,15 +29,6 @@ from rasm.solvers.timelines import SolverSettings, Timeline
 _FLUID: Final = "fluid"
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-
-class _Plan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Frames of a recording: the folder they go to, what each step was solved from, and those no earlier folder holds."""
-
-    recording: Recording
-    folder: Path
-    marks: tuple[str, ...]
-    missing: Mapping[Path, int]
 
 
 @dataclass(slots=True, eq=False)
@@ -63,30 +54,30 @@ class FluidSolver:
         Yields:
             Share of the steps solved.
         """
-        opened = solver_library().bind(lambda library: library.identity.bind(lambda identity: _planned(recording, folder, earlier, identity, remember)).map(lambda plan: (library, plan)))
-        return (yield from continued(opened, lambda pair: self._solved(*pair)))
 
-    def _solved(self, library: SolverLibrary, plan: _Plan, /) -> Generator[float, None, Outcome[Path]]:
-        """Solves what is missing in the order of its time, a step of the lead at a time in a box that never ran."""
-        if not plan.missing:
-            yield 1.0
-            return Ok(plan.folder)
-        recording = plan.recording
-        timeline = self._timed(library, recording)
-        if isinstance(timeline, Error):
-            return timeline
-        held, count = timeline.ok, len(recording.moments)
-        for index in range(0 if held.solvers else min(plan.missing.values())):
-            reached = held.at(index * recording.step)
-            if isinstance(reached, Error):
-                return reached
-            yield index / count
-        for path, index in plan.missing.items():
-            stored = held.at(index * recording.step).bind(partial(_stored, held.solvers, recording, path, plan.marks[index]))
-            if isinstance(stored, Error):
-                return stored
-            yield (index + 1) / count
-        return Ok(plan.folder)
+        def solved(library: SolverLibrary) -> Generator[float, None, Outcome[Path]]:
+            planned = library.identity.bind(lambda identity: _planned(recording, folder, earlier, identity, remember))
+            if isinstance(planned, Error):
+                return planned
+            target, missing = planned.ok
+            if not missing:
+                yield 1.0
+                return Ok(target)
+            timeline = self._timed(library, recording)
+            if isinstance(timeline, Error):
+                return timeline
+            held, count = timeline.ok, len(recording.moments)
+            lead = range(0 if held.solvers else min(missing))
+            for index in chain(lead, missing):
+                reached = held.at(index * recording.step)
+                frame = missing.get(index)
+                result = reached if frame is None else reached.bind(partial(_stored, held.solvers, recording, *frame))
+                if isinstance(result, Error):
+                    return result
+                yield (index + (frame is not None)) / count
+            return Ok(target)
+
+        return (yield from continued(solver_library(), solved))
 
     def _timed(self, library: SolverLibrary, recording: Recording, /) -> Outcome[Timeline]:
         """Hands the recording to the simulation of before, or starts one where the length of a step is another."""
@@ -106,7 +97,7 @@ class FluidSolver:
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _planned(recording: Recording, folder: Path, earlier: tuple[Path, ...], identity: ContentHash, remember: Callable[[Path], None] | None, /) -> Outcome[_Plan]:
+def _planned(recording: Recording, folder: Path, earlier: tuple[Path, ...], identity: ContentHash, remember: Callable[[Path], None] | None, /) -> Outcome[tuple[Path, Mapping[int, tuple[Path, str]]]]:
     """States what each frame is solved from, which is all that came before it, and links those an earlier folder holds."""
     first = content_hash(Recording, identity, msgspec.structs.astuple(recording.box), recording.made, recording.step, recording.quantities)
     scenes = (_meshes(moment, lambda mesh: mesh.mark) for moment in recording.moments)
@@ -131,7 +122,7 @@ def _planned(recording: Recording, folder: Path, earlier: tuple[Path, ...], iden
         remember(target)
     frames = {target / name: index for name, index in names.items()}
     taken = make_folder(target).bind(lambda _: accumulated(_linked(held[mark], path) for path, index in frames.items() if (mark := marks[index]) in held and held[mark] != path))
-    return taken.map(lambda _: _Plan(recording=recording, folder=target, marks=marks, missing={path: index for path, index in frames.items() if marks[index] not in held}))
+    return taken.map(lambda _: (target, {index: (path, marks[index]) for path, index in frames.items() if marks[index] not in held}))
 
 
 def _linked(source: Path, target: Path, /) -> Outcome[Path]:
@@ -152,21 +143,21 @@ def _stored(solvers: Mapping[str, Solver], recording: Recording, path: Path, mar
     box, solver = recording.box, solvers[_FLUID]
     unit, across = numpy.asarray(box.unit), float(numpy.linalg.norm(box.size))
 
-    def grid(name: str, values: NDArray[numpy.float32]) -> Grid:
+    def grid(name: Quantity, values: NDArray[numpy.float32]) -> Grid:
         match name:
-            case "smoke":
+            case Quantity.SMOKE:
                 return Grid(values=values, tolerance=1e-7 / across)
-            case "temperature":
+            case Quantity.TEMPERATURE:
                 return Grid(values=values, outside=recording.air, tolerance=0.5)
-            case "burning":
+            case Quantity.BURNING:
                 return Grid(values=values, tolerance=1e-5)
-            case "color":
+            case Quantity.COLOR:
                 return Grid(values=numpy.where(values.any(axis=-1, keepdims=True), values, numpy.float32(1.0)), outside=1.0)
-            case _:
+            case Quantity.MOTION:
                 return Grid(values=(values / unit).astype(numpy.float32), tolerance=1e-3)
 
-    read = keyed((name, frame.field(solver, name).map(lambda volume: volume.read())) for name in recording.quantities)
-    grids = read.map(lambda held: {GRIDS[name]: grid(name, values) for name, values in held.items()})
+    read = keyed((name, frame.field(solver, name.value).map(lambda volume: volume.read())) for name in recording.quantities)
+    grids = read.map(lambda held: {name.grid: grid(name, values) for name, values in held.items()})
     return grids.bind(lambda held: write_grids(path, held, numpy.asarray(box.origin) / unit, numpy.asarray(box.size) / unit, mark))
 
 

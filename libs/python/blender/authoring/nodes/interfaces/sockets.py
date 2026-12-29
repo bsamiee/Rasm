@@ -21,7 +21,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.interfaces.items import MenuItem, MenuItems
-from rasm.nodes.interfaces.socket_types import base_socket, declared_type, DefaultInput, StructureType
+from rasm.nodes.interfaces.socket_types import base_socket, declared_sockets, DefaultInput, StructureType
 from rasm.nodes.settings.contents import EditorSettings
 from rasm.nodes.settings.curves import EDITORS
 from rasm.nodes.trees.declarations import writable_members
@@ -53,22 +53,16 @@ UNITS: Final[Mapping[object, type[bpy.types.NodeSocket]]] = MappingProxyType({
 })
 
 VECTORS: Final[Mapping[tuple[type[bpy.types.NodeSocket], int], type[bpy.types.NodeSocket]]] = MappingProxyType({
-    (bpy.types.NodeSocketFloat, 2): bpy.types.NodeSocketVector2D,
-    (bpy.types.NodeSocketFloat, 3): bpy.types.NodeSocketVector,
-    (bpy.types.NodeSocketFloat, 4): bpy.types.NodeSocketVector4D,
-    (bpy.types.NodeSocketColor, 3): bpy.types.NodeSocketColor,
-    (bpy.types.NodeSocketColor, 4): bpy.types.NodeSocketColor,
-    (bpy.types.NodeSocketFloatAngle, 2): bpy.types.NodeSocketVectorEuler2D,
-    (bpy.types.NodeSocketFloatAngle, 3): bpy.types.NodeSocketVectorEuler,
-    (bpy.types.NodeSocketFloatAngle, 4): bpy.types.NodeSocketVectorEuler4D,
-    (bpy.types.NodeSocketFloatDistance, 2): bpy.types.NodeSocketVectorTranslation2D,
-    (bpy.types.NodeSocketFloatDistance, 3): bpy.types.NodeSocketVectorTranslation,
-    (bpy.types.NodeSocketFloatDistance, 4): bpy.types.NodeSocketVectorTranslation4D,
-    (bpy.types.NodeSocketFloatFactor, 2): bpy.types.NodeSocketVectorFactor2D,
-    (bpy.types.NodeSocketFloatFactor, 3): bpy.types.NodeSocketVectorFactor,
-    (bpy.types.NodeSocketFloatFactor, 4): bpy.types.NodeSocketVectorFactor4D,
-    (bpy.types.NodeSocketInt, 2): bpy.types.NodeSocketIntVector2D,
-    (bpy.types.NodeSocketInt, 3): bpy.types.NodeSocketIntVector3D,
+    (scalar, lanes): shape
+    for scalar, shapes in (
+        (bpy.types.NodeSocketFloat, (bpy.types.NodeSocketVector2D, bpy.types.NodeSocketVector, bpy.types.NodeSocketVector4D)),
+        (bpy.types.NodeSocketFloatAngle, (bpy.types.NodeSocketVectorEuler2D, bpy.types.NodeSocketVectorEuler, bpy.types.NodeSocketVectorEuler4D)),
+        (bpy.types.NodeSocketFloatDistance, (bpy.types.NodeSocketVectorTranslation2D, bpy.types.NodeSocketVectorTranslation, bpy.types.NodeSocketVectorTranslation4D)),
+        (bpy.types.NodeSocketFloatFactor, (bpy.types.NodeSocketVectorFactor2D, bpy.types.NodeSocketVectorFactor, bpy.types.NodeSocketVectorFactor4D)),
+        (bpy.types.NodeSocketInt, (bpy.types.NodeSocketIntVector2D, bpy.types.NodeSocketIntVector3D)),
+        (bpy.types.NodeSocketColor, (bpy.types.NodeSocketColor, bpy.types.NodeSocketColor)),
+    )
+    for lanes, shape in enumerate(shapes, 3 if scalar is bpy.types.NodeSocketColor else 2)
 })
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -95,7 +89,7 @@ class NodeInput(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def socket_type(self) -> type[bpy.types.NodeSocket]:
         """Socket class the node class states for the input, else the one Blender gives it under its members."""
-        return (None if self.members else declared_type(self.node, self.input, output=False)) or _declared(self).refined
+        return (None if self.members else declared_sockets(self.node, output=False).get(self.input)) or _declared(self).refined
 
     def declared(self) -> Outcome["Socket"]:
         """Returns the socket Blender declares for the input, with its description, limits and default, read once per process."""
@@ -144,7 +138,9 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
         stated = next(filter(states_socket, entries), None)
         ports = {get_origin(kind) or kind: port for kind, metadata in members if (port := cls._typed(key, kind, metadata, stated)) is not None}
         port = ports.get(type(default)) or (next(iter(ports.values())) if len(ports) == 1 else cls._typed(key, stated, members[0][1], stated))
-        opaque = (1.0,) if port is not None and port.kind is bpy.types.NodeSocketColor and isinstance(default, tuple) and len(default) == 3 else ()
+        if port is None or Fixed in entries:
+            return NOTHING
+        opaque = (1.0,) if port.kind is bpy.types.NodeSocketColor and isinstance(default, tuple) and len(default) == 3 else ()
         value = (
             MenuItem.of(default).name
             if isinstance(default, Enum)
@@ -154,7 +150,7 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
             if isinstance(default, bool | int | float | str | IdName)
             else None
         )
-        return NOTHING if port is None or Fixed in entries else Some(msgspec.structs.replace(port, default_value=value, control=try_downcast(EditorSettings, default)))
+        return Some(msgspec.structs.replace(port, default_value=value, control=try_downcast(EditorSettings, default)))
 
     @classmethod
     def _typed(cls, key: Identifier, kind: object, metadata: tuple[object, ...], stated: type[bpy.types.NodeSocket] | NodeInput | None, /, lanes: int = 0) -> Self | None:

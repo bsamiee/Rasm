@@ -4,7 +4,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from functools import partial
 from hashlib import blake2s
-from typing import override, TYPE_CHECKING
+from itertools import compress
+from typing import TYPE_CHECKING
 
 from bl_ui import UI_MT_list_item_context_menu
 import bpy
@@ -55,21 +56,6 @@ class _Drag:
             self.current = target
 
         return Ok(None) if target == self.current else bpy_call("list", self.move, context, self.current, target).bind(identity).map(kept)
-
-
-class _RowMenu(Condition, frozen=True, kw_only=True):
-    """Holds in the right-click menu of a row of one list."""
-
-    name: str
-
-    @override
-    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
-        return (ui := context.ui_list) is not None and ui.bl_idname == self.name
-
-    @property
-    @override
-    def message(self) -> str:
-        return "a row of the list"
 
 
 class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
@@ -144,7 +130,7 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
             index = None if active is None else self._index_path(addon, collection, active)
             pointed = () if index is None or active is None or not isinstance(index.root, type) else (attached_property(index.root, index.path, _pointer_index(collection, active)),)
             drag = self._dragging(addon, collection, name) if self._draggable(collection) else None
-            menu = (Append(target=UI_MT_list_item_context_menu, items=self.menu, condition=_RowMenu(name=name)),) if self.menu else ()
+            menu = (Append(target=UI_MT_list_item_context_menu, items=self.menu, condition=lambda context: (ui := context.ui_list) is not None and ui.bl_idname == name),) if self.menu else ()
             return (*pointed, *(() if drag is None else (drag,)), Interface(lambda: self._class(addon, name, collection, drag).map(lambda kind: (kind,))), *menu)
 
         content = declared_by((self.collection, self.active, *self.cells, *self.side, *self.absent, *self.empty))
@@ -221,8 +207,9 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
             Button(OperatorCall(bpy.ops.uilist.entry_remove, paths), text="", icon="REMOVE").draw(removal, context, addon)
             column.separator()
         if self.move_operators and occupied:
-            Button(OperatorCall(bpy.ops.uilist.entry_move, {**paths, "direction": "UP"}), text="", icon="TRIA_UP").draw(column, context, addon)
-            Button(OperatorCall(bpy.ops.uilist.entry_move, {**paths, "direction": "DOWN"}), text="", icon="TRIA_DOWN").draw(column, context, addon)
+            arrows: tuple[tuple[str, rna_enums.IconItems], ...] = (("UP", "TRIA_UP"), ("DOWN", "TRIA_DOWN"))
+            for direction, icon in arrows:
+                Button(OperatorCall(bpy.ops.uilist.entry_move, {**paths, "direction": direction}), text="", icon=icon).draw(column, context, addon)
 
     # --- [CLASS]
 
@@ -254,8 +241,7 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
                 if ui.layout_type != "DEFAULT":
                     return
                 cells(row, context, item, addon)
-                selection = _selection(context, name, ui.list_id, None if active is None else (active, active_name))
-                if grip is not None and selection.map(lambda held: held[0]()).default_value(-1) == index:
+                if grip is not None and _selection(context, name, ui.list_id, None if active is None else (active, active_name)).map(lambda held: held[0]()).default_value(-1) == index:
                     row.context_pointer_set(name, data)
                     if active is not None:
                         row.context_pointer_set(f"{name}_active", active)
@@ -301,8 +287,8 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
         """Returns the items that `where` and the typed name leave, none where the filter refuses."""
         size = len(items)
         named = [] if title is None else bpy.types.UI_UL_list.filter_items_by_name(ui.filter_name, 1, items, title.identifier, reverse=ui.use_filter_invert) or []
-        held = [True] * size if self.where is None else addon.log.to_option(bpy_call(ui.bl_idname, self.where, addon, context, ui, items).bind(identity)).default_value(())
-        return tuple(row for row, shown in zip(range(size), held, strict=False) if shown and (not named or named[row]))
+        rows = range(size) if self.where is None else compress(range(size), addon.log.to_option(bpy_call(ui.bl_idname, self.where, addon, context, ui, items).bind(identity)).default_value(()))
+        return tuple(row for row in rows if not named or named[row])
 
     # --- [DRAGGING]
 

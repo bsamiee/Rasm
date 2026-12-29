@@ -39,27 +39,6 @@ class Machine(msgspec.Struct, frozen=True, kw_only=True):
         """Command that reaches the machine, for people to tell it by."""
         return shlex.join(self.command) or "This machine"
 
-    def launch(self, run: Run, host: HostCommands, folders: tuple[Path, ...]) -> Outcome[Callable[[], Outcome[None]]]:
-        """Starts a supervisor that is on its own from then on, and answers at once with what waits for its start, so one machine that is away holds up no other.
-
-        What it prints is added to `QueueFile.supervisors`. It writes to the trace that first submitted the run. Another machine starts in the first of `folders` it finds, the folder of the run at each
-        place it may be mounted, and reads the queue beside that.
-
-        Returns:
-            What answers Ok once the supervisor has started, or a `FAILED` fault holding what the command said, as for a machine it does not reach or one that sees none of the folders.
-        """
-        there = msgspec.structs.replace(host, binary=self.blender or host.binary)
-        file = run.file
-        log = file.supervisors
-        with use_span(file.progress.read().map(lambda held: held.submitted).default_with(lambda _: get_current_span())):
-            if not self.command:
-                return there.launch(there.argv(there.supervise, run), detached=True, output=log).map(lambda _: lambda: Ok(None))
-            beside = msgspec.structs.replace(run, queue=f"../{file.path.name}")
-            program = shell_line(there.argv(there.supervise, beside), host.environment or {})
-        found = " || ".join(f"cd {shlex.quote(folder.as_posix())}" for folder in folders)
-        argv = (*self.command, f"{found} && {{ nohup {program} >>{log.name} 2>&1 </dev/null & }}")
-        return spawn(argv).map(lambda child: partial(attended, argv, child, lambda _: Ok(None), owned=False))
-
 
 class MachinePool(Case, frozen=True, kw_only=True):
     """Machines that share a queue, each taking the next task once it is free.
@@ -100,12 +79,31 @@ class MachinePool(Case, frozen=True, kw_only=True):
         return file.resume().bind(resumed)
 
     def start(self, file: QueueFile, host: HostCommands) -> "Outcome[Submission]":
-        """Has every machine take part in a saved queue. One that already does stays as it is."""
+        """Starts all supervisors in the original trace before waiting on any machine. One already taking part stays as it is.
+
+        Remote supervisors start at the first mount they find and read the queue beside their folder. Output goes to `QueueFile.supervisors`.
+
+        Returns:
+            The submission with each unreachable machine's last words, or the faults of every machine when none starts.
+        """
 
         def started(root: Path | None) -> "Outcome[Submission]":
-            run, folder = Run(queue=str(file.path), settings=self.settings), file.folder
-            folders = (folder,) if root is None else tuple(Path(other) / folder.relative_to(root) for other in self.roots)
-            launched = tuple(machine.launch(run, host, folders) for machine in self.machines)
+            run = Run(queue=str(file.path), settings=self.settings)
+            log = run.file.supervisors
+            folders = (file.folder,) if root is None else tuple(Path(other) / file.folder.relative_to(root) for other in self.roots)
+            found = " || ".join(f"cd {shlex.quote(folder.as_posix())}" for folder in folders)
+
+            def launch(machine: Machine) -> Outcome[Callable[[], Outcome[None]]]:
+                there = msgspec.structs.replace(host, binary=machine.blender or host.binary)
+                if not machine.command:
+                    return there.launch(there.argv(there.supervise, run), detached=True, output=log).map(lambda _: lambda: Ok(None))
+                beside = msgspec.structs.replace(run, queue=f"../{file.path.name}")
+                program = shell_line(there.argv(there.supervise, beside), host.environment or {})
+                argv = (*machine.command, f"{found} && {{ nohup {program} >>{log.name} 2>&1 </dev/null & }}")
+                return spawn(argv).map(lambda child: partial(attended, argv, child, lambda _: Ok(None), owned=False))
+
+            with use_span(file.progress.read().map(lambda held: held.submitted).default_with(lambda _: get_current_span())):
+                launched = tuple(map(launch, self.machines))
             answers = tuple(answer.bind(lambda confirmed: confirmed()) for answer in launched)
             away = tuple(f"{machine.name}: {last_words(faults)}" for machine, answer in zip(self.machines, answers, strict=True) for faults in answer.swap().to_option().to_list())
             submission = Submission(target=self, file=str(file.path), away=away)
@@ -160,13 +158,6 @@ class Renderon(Case, frozen=True, kw_only=True):
             for start, end in ranges(job)
         )
 
-        def launch(written: Path) -> Outcome[Submission]:
-            submission, log = Submission(target=self, file=str(written)), saved.log(host.machine).absolute()
-            if self.executable is None:
-                return Ok(submission)
-            argv = (self.executable, "-sq", submission.file)
-            return make_folder(log.parent).bind(lambda _: host.launch(argv, detached=True, output=log)).map(lambda _: submission)
-
         return (
             accumulated(
                 Error(Fault.of(Reason.OUTSIDE, type(self), cause, member=member))
@@ -178,7 +169,7 @@ class Renderon(Case, frozen=True, kw_only=True):
                 if cause
             )
             .bind(lambda _: atomic_write((saved.folder / "renderon.json").absolute(), msgspec.json.Encoder().encode_lines(items)))
-            .bind(launch)
+            .bind(partial(_submitted, self, host, saved))
         )
 
 
@@ -193,15 +184,7 @@ class JobFile(Case, frozen=True, kw_only=True):
         """Writes the queue file into the folder when set, then runs the command over it when set, its output written to the run's log."""
         file = QueueFiles(folder=Path(self.folder or host.files.folder).absolute()).queue(key or queue.key)
 
-        def submitted(path: Path) -> Outcome[Submission]:
-            submission = Submission(target=self, file=str(path))
-            if self.command is None:
-                return Ok(submission)
-            argv = (self.command, *self.arguments, submission.file)
-            log = host.files.queue(file.key).log(host.machine)
-            return make_folder(log.parent).bind(lambda _: host.run(log, argv)).map(lambda _: submission)
-
-        return file.jobs.write(queue).bind(submitted)
+        return file.jobs.write(queue).bind(partial(_submitted, self, host, host.files.queue(file.key)))
 
 
 type Target = MachinePool | Renderon | JobFile
@@ -218,6 +201,23 @@ class Submission(msgspec.Struct, frozen=True, kw_only=True):
     def queue(self) -> QueueFile | None:
         """Saved queue to watch and direct, none for B-Renderon, which keeps its own."""
         return None if isinstance(self.target, Renderon) else QueueFile(path=Path(self.file))
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _submitted(target: JobFile | Renderon, host: HostCommands, saved: QueueFile, path: Path, /) -> Outcome[Submission]:
+    """Launches the configured program over the written file and keeps its output in this machine's log."""
+    submission, log = Submission(target=target, file=str(path)), saved.log(host.machine)
+    started: Outcome[object]
+    match target:
+        case Renderon(executable=str(program)):
+            started = make_folder(log.parent).bind(lambda _: host.launch((program, "-sq", submission.file), detached=True, output=log.absolute()))
+        case JobFile(command=str(program), arguments=arguments):
+            started = make_folder(log.parent).bind(lambda _: host.run(log, (program, *arguments, submission.file)))
+        case _:
+            return Ok(submission)
+    return started.map(lambda _: submission)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

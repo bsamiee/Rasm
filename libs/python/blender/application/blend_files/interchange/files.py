@@ -75,12 +75,15 @@ class ExportedFile(msgspec.Struct, frozen=True, kw_only=True):
             A fault for each lost layer, group, modifier, custom property or surface input by object and material, and one naming the file for each it lost whole.
         """
 
-        def lost(held: Mapping[str, Counter[str]], name: str, counted: Mapping[str, int]) -> tuple[Fault, ...]:
-            return tuple(fault for part in Counter(counted) - held[name] for fault in Fault.of(Reason.ABSENT, name, member=part)) if name in held else Fault.of(Reason.ABSENT, self.path, member=name)
-
         def compared(read: ImportedFile) -> Outcome[Mapping[str, tuple[Fault, ...]]]:
             held = _contents(read.blocks)
-            rows = {name: faults for name, counted in self.contents.items() if (faults := lost(held, name, counted))}
+
+            def lost(name: str, counted: Mapping[str, int]) -> tuple[Fault, ...]:
+                if name not in held:
+                    return Fault.of(Reason.ABSENT, self.path, member=name)
+                return tuple(fault for part in Counter(counted) - held[name] for fault in Fault.of(Reason.ABSENT, name, member=part))
+
+            rows = {name: faults for name, counted in self.contents.items() if (faults := lost(name, counted))}
             return remove_ids(read.blocks).map(lambda _: MappingProxyType(rows))
 
         with ExitStack() as scope:
@@ -175,11 +178,10 @@ def configure_exporters(collection: bpy.types.Collection, exporters: Mapping[str
     name_field = Descriptor.of(bpy.types.CollectionExport, "name", bpy.types.StringProperty).prop
 
     def added(rollback: ExitStack, name: str, settings: HandlerSettings) -> Outcome[bpy.types.CollectionExport]:
-        def requested(_: str) -> Outcome[object]:
-            return call_operator(bpy.ops.collection.exporter_add, {"name": settings.handler}, override=bpy.context.temp_override(collection=collection), accept=frozenset({"FINISHED"}))
-
-        made = storable(name_field, name).bind(requested).map(lambda _: held[-1])
-        return remove_on_exit(rollback, held.remove, made).bind(settings.apply)
+        if isinstance(allowed := storable(name_field, name), Error):
+            return allowed
+        made = call_operator(bpy.ops.collection.exporter_add, {"name": settings.handler}, override=bpy.context.temp_override(collection=collection), accept=frozenset({"FINISHED"}))
+        return remove_on_exit(rollback, held.remove, made.map(lambda _: held[-1])).bind(settings.apply)
 
     def replaced(rows: tuple[bpy.types.CollectionExport, ...]) -> None:
         seq.iter(held.remove)(earlier)
@@ -216,7 +218,8 @@ def run_exporters(
         properties, label, filepath = item.export_properties, item.name, item.filepath
         if properties is None:
             return Error(Fault.of(Reason.ABSENT, item, member="export_properties"))
-        operator = rna_definition(properties).identifier.replace("_OT_", ".").lower()
+        definition = rna_definition(properties)
+        operator = definition.identifier.replace("_OT_", ".").lower()
         if not filepath and hook is not None and operator == operator_idname(bpy.ops.wm.usd_export):
             return Error(Fault.of(Reason.ABSENT, item, member="filepath"))
 
@@ -226,7 +229,7 @@ def run_exporters(
                 override = bpy.context.temp_override(collection=collection, scene=scene, view_layer=layer)
                 return placed.bind(lambda _: call_operator(bpy.ops.collection.exporter_export, {"index": index}, override=override))
 
-        settings = {prop.identifier: getattr(properties, prop.identifier) for prop in rna_definition(properties).properties}
+        settings = {prop.identifier: getattr(properties, prop.identifier) for prop in definition.properties}
         return _export(operator, Path(filepath) if filepath else None, settings, run, scene=scene, objects=collection.all_objects, hook=hook).map(lambda file: (label, file))
 
     match range(len(collection.exporters)) if name is None else (collection.exporters.find(name),):
@@ -340,7 +343,7 @@ def _settings(operator: OperatorFunction, options: Mapping[str, OperatorValue], 
 
 def _contents(blocks: Iterable[bpy.types.ID], /) -> Mapping[str, Counter[str]]:
     """Counts the parts of each object and material by its name: its layers, groups, modifiers, slots and custom properties, and the inputs of its surface."""
-    rows = grouped((_key(block.name), tuple(_parts(block))) for block in blocks if isinstance(block, bpy.types.Object | bpy.types.Material))
+    rows = grouped((_key(block.name), _parts(block)) for block in blocks if isinstance(block, bpy.types.Object | bpy.types.Material))
     return MappingProxyType({name: Counter(chain.from_iterable(parts)) for name, parts in rows.items()})
 
 

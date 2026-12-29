@@ -15,6 +15,7 @@ from mathutils.geometry import intersect_point_line_segment, intersect_point_tri
 import msgspec
 
 from rasm.addons.addon import Addon
+from rasm.addons.drawing.shaders import Primitive
 from rasm.addons.icons import Icon, icon_declarations, LayoutIcon
 from rasm.addons.keymaps import Location, nesting
 from rasm.addons.layout.properties import DataPath, Finder
@@ -48,7 +49,6 @@ _DATA: Final = Resource[object](made=lambda _addon: nullcontext(object()), file_
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Target[S] = DataPath | TargetHandler[S, float] | TargetHandler[S, tuple[float, ...]]
-type Binding[S] = Callable[[Option[S]], Outcome[None]]
 
 
 @final
@@ -62,7 +62,7 @@ class TargetHandler[S, V: (float, tuple[float, ...])](msgspec.Struct, frozen=Tru
     set: Callable[[S, V], Outcome[None]]
     range: Callable[[S], tuple[float, float]] | None = None
 
-    def bound(self, gizmo: bpy.types.Gizmo, name: str, addon: Addon, /) -> Binding[S]:
+    def bound(self, gizmo: bpy.types.Gizmo, name: str, addon: Addon, /) -> Callable[[Option[S]], Outcome[None]]:
         """Returns what shows a new state on the gizmo's target."""
         held: tuple[S, V, Option[object]]
         shown: V | None = None
@@ -77,18 +77,20 @@ class TargetHandler[S, V: (float, tuple[float, ...])](msgspec.Struct, frozen=Tru
             held, shown = (held[0], changed, held[2]), None
             addon.log.faults(self.set(held[0], changed))
 
-        def extent() -> tuple[float, float]:
-            return (0.0, 0.0) if self.range is None else self.range(held[0])
+        limits = self.range
+        extent = None if limits is None else lambda: limits(held[0])
 
         def show(state: Option[S]) -> Outcome[None]:
             nonlocal held, shown
-            for holder in state.to_list():
-                value = self.get(holder)
-                held = holder, value, _DATA.get(addon)
-                if shown != value:
-                    shown = value
-                    return bpy_call(name, gizmo.target_set_handler, name, get=lambda: held[1], set=moved, range=None if self.range is None else extent)
-            return Ok(None)
+            if not isinstance(state, Some):
+                return Ok(None)
+            value = self.get(state.value)
+            held = state.value, value, _DATA.get(addon)
+            if shown == value:
+                return Ok(None)
+            attached = bpy_call(name, gizmo.target_set_handler, name, get=lambda: held[1], set=moved, range=extent)
+            shown = value if attached.is_ok() else None
+            return attached
 
         return show
 
@@ -103,7 +105,7 @@ class Drag(msgspec.Struct, frozen=True, kw_only=True):
 class GizmoShape(Keyed, frozen=True, kw_only=True):
     """Gizmo drawn and picked by its own vertices, with named targets by length or a drag it handles itself."""
 
-    primitive: Literal["POINTS", "LINES", "TRIS", "LINE_STRIP"]
+    primitive: Primitive
     vertices: tuple[tuple[float, ...], ...]
     targets: Mapping[str, int] = MappingProxyType({})
     drag: Callable[[Addon, bpy.types.Context, bpy.types.Gizmo], Outcome[Option[Drag]]] | None = None
@@ -289,16 +291,13 @@ class GizmoGroup[S](Keyed, frozen=True, kw_only=True):
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Icons, shapes, settings and operators the gizmos reach."""
-        reached = (
-            held
-            for gizmo in self.gizmos
-            for held in (
-                *icon_declarations(gizmo.icon),
-                gizmo.kind,
-                *(gizmo.target if isinstance(gizmo.target, tuple) else gizmo.target.values() if isinstance(gizmo.target, Mapping) else (gizmo.target,)),
-            )
-        )
-        return (_DATA, *declared_by(reached))
+
+        def reached(gizmo: Gizmo[S]) -> Declarations:
+            target = gizmo.target
+            values = target.values() if isinstance(target, Mapping) else target if isinstance(target, tuple) else (target,)
+            return declared_by((*icon_declarations(gizmo.icon), gizmo.kind, *values))
+
+        return (_DATA, *(item for gizmo in self.gizmos for item in reached(gizmo)))
 
     def declarations(self, addon: Addon, /) -> Outcome[Declarations]:
         """Acquires the group class."""
@@ -331,11 +330,8 @@ class GizmoGroup[S](Keyed, frozen=True, kw_only=True):
                 theme = Theme(space=group.space, region=group.region, preferences=metrics.preferences)
                 for _, held in self._live.values():
                     held.draw(addon, theme, metrics.theme.user_interface, state)
-                if group.highlighted is not None:
-                    self._told(context, group.highlighted)
-
-            def _told(self, context: bpy.types.Context, hears: Callable[[Addon, AreaRef, int | None], Outcome[None]]) -> None:
-                """Passes a change of the highlight on once the drawing is over, as nothing drawn now can redraw a region."""
+                if (hears := group.highlighted) is None:
+                    return
                 lit = next((place for place, held in self._live.values() if held.gizmo.is_highlight and not held.gizmo.hide), None)
                 if lit == self._lit:
                     return
@@ -370,7 +366,7 @@ class _LiveGizmo[S]:
     gizmo: bpy.types.Gizmo
     model: Gizmo[S]
     paths: tuple[tuple[str, Finder], ...]
-    computed: tuple[Binding[S], ...]
+    computed: tuple[Callable[[Option[S]], Outcome[None]], ...]
     operators: tuple[bpy.types.OperatorProperties, ...]
     icon: LayoutIcon
     attached: bool = True

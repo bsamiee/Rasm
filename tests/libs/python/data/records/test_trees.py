@@ -83,9 +83,16 @@ def test_tree_diff_handles_simultaneous_parent_delete_promotion_and_new_parent_a
         rows=(("new_parent", Node(rows=(("x", 9),), children=("mover", "fresh"))), ("mover", Node(rows=(("x", 30),))), ("fresh", Node(rows=(("x", 4),))), ("promoted", Node(rows=(("x", 2),)))),
     )
     edits = before.diff(after)
-    assert any(isinstance(edit, Deleted) and edit.key == "old_parent" for edit in edits)
-    assert any(isinstance(edit, Inserted) and edit.key == "new_parent" for edit in edits)
-    assert any(isinstance(edit, Moved) and edit.key == "mover" and edit.position == Position(parent=Some("new_parent"), index=0) for edit in edits)
+    first = Position(parent=NOTHING, index=0)
+    second = Position(parent=NOTHING, index=1)
+    assert edits == (
+        Deleted(key="old_parent", position=first, rows=(("x", 1),)),
+        Changed(key="mover", before={"x": 3}, after={"x": 30}),
+        Inserted(key="new_parent", position=first, rows=(("x", 9),)),
+        Moved(key="promoted", before=Position(parent=Some("old_parent"), index=0), position=second),
+        Moved(key="mover", before=second, position=Position(parent=Some("new_parent"), index=0)),
+        Inserted(key="fresh", position=Position(parent=Some("new_parent"), index=1), rows=(("x", 4),)),
+    )
     assert _canonical(before.patched(edits)) == _canonical(after)
 
 
@@ -134,14 +141,9 @@ def test_tree_joined_and_merged_enforce_asymmetric_precedence() -> None:
     assert joined.roots == ("a", "b", "b", "d")
     assert joined.nodes["a"].children == ("d",)
 
-    merged = left.merged(right)
-    swapped = right.merged(left)
-    assert merged.roots == ("a", "b", "d")
-    assert swapped.roots == ("b", "d", "a")
-    assert merged.nodes["a"].children == ("d",)
-    assert dict(merged.nodes["a"].values) == {"x": 2, "keep": 10, "added": 20}
-    assert swapped.nodes["a"].children == ("c",)
-    assert dict(swapped.nodes["a"].values) == {"x": 1, "keep": 10, "added": 20}
+    leaves = {"b": ({}, ()), "c": ({}, ()), "d": ({}, ())}
+    assert _canonical(left.merged(right)) == (("a", "b", "d"), {"a": ({"x": 2, "keep": 10, "added": 20}, ("d",)), **leaves})
+    assert _canonical(right.merged(left)) == (("b", "d", "a"), {"a": ({"x": 1, "keep": 10, "added": 20}, ("c",)), **leaves})
 
 
 # --- [VALUES]

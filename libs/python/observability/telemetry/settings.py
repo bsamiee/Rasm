@@ -20,24 +20,22 @@ from rasm.telemetry.logs import formatter, RotatedFile
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
+@dataclass(frozen=True, slots=True)
 class _Variable[T]:
     """Default of a setting: what `LOG_<FIELD>` holds, else the value given."""
 
-    __slots__ = ("_default", "name")
+    field: str
+    default: T
 
-    def __init__(self, name: str, /, default: T) -> None:
-        self.name, self._default = f"LOG_{name.upper()}", default
-
-    def __call__(self) -> T:
+    def __call__(self, log: BoundLogger | None = None, /) -> T:
+        name = f"LOG_{self.field.upper()}"
+        text = os.environ.get(name, "")
         try:
-            return self.stated()
-        except msgspec.ValidationError:
-            return self._default
-
-    def stated(self) -> T:
-        """Returns the value, and raises `msgspec.ValidationError` for a variable that is none of the default's type."""
-        text = os.environ.get(self.name, "")
-        return msgspec.convert(text, type(self._default), strict=False) if text else self._default
+            return msgspec.convert(text, type(self.default), strict=False) if text else self.default
+        except msgspec.ValidationError as error:
+            if log is not None:
+                log.warning("Log variable unreadable", variable=name, value=text, cause=str(error))
+            return self.default
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -66,11 +64,9 @@ class LogSettings:
 
     def warn_unknown(self, log: BoundLogger, /) -> None:
         """Logs one warning for each variable of the wrong type, and for each level name nobody knows with the names accepted."""
-        for variable in (setting.default_factory for setting in fields(self) if isinstance(setting.default_factory, _Variable)):
-            try:
-                variable.stated()
-            except msgspec.ValidationError as error:
-                log.warning("Log variable unreadable", variable=variable.name, value=os.environ[variable.name], cause=str(error))
+        for setting in fields(self):
+            if isinstance(variable := setting.default_factory, _Variable):
+                variable(log)
         named = (("level", self.level, _level(self.level)), *(("filter", f"{name}={text}", level) for name, text, level in _filtered(self.filter)))
         for setting, value, level in named:
             if level is None:

@@ -22,6 +22,7 @@ import msgspec
 from opentelemetry.logs import SeverityNumber
 
 from rasm.blender_host.bootstrap import Launch
+from rasm.records.structs import FieldEnum
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -33,23 +34,16 @@ LOG = "blender.log"
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class RunMode(StrEnum):
-    """What a run is limited to: cases or benchmarks, those that take a window or those that take none."""
+class RunMode(FieldEnum):
+    """Whether a run opens a window and whether it measures benchmarks."""
 
-    HEADLESS = auto()
-    UI = auto()
-    BENCH = auto()
-    VIEWPORT = auto()
+    HEADLESS = auto(), False, False
+    UI = auto(), True, False
+    BENCH = auto(), False, True
+    VIEWPORT = auto(), True, True
 
-    @property
-    def windowed(self) -> bool:
-        """Whether Blender opens a window."""
-        return self in {RunMode.UI, RunMode.VIEWPORT}
-
-    @property
-    def measured(self) -> bool:
-        """Whether the run times benchmarks."""
-        return self in {RunMode.BENCH, RunMode.VIEWPORT}
+    windowed: bool
+    measured: bool
 
 
 class GpuBackend(StrEnum):
@@ -95,8 +89,7 @@ class Host(msgspec.Struct, frozen=True, kw_only=True):
             The process, writing to the terminal for a controller or benchmark, to its own log for a worker.
         """
         running = mode or RunMode.HEADLESS
-        windowed, measured = running.windowed, running.measured
-        environment = _environment(root, measured=measured)
+        environment = _environment(root, measured=running.measured)
         if self.extensions is not None:
             shutil.copytree(self.extensions, root / "user" / "extensions", dirs_exist_ok=True)
         command = (
@@ -104,10 +97,10 @@ class Host(msgspec.Struct, frozen=True, kw_only=True):
             "--quiet",
             "--offline-mode",
             "--factory-startup",
-            *(("--no-window-focus", "-noaudio") if windowed else ("--background",)),
-            *(("--enable-event-simulate",) if windowed and not measured else ()),
+            *(("--no-window-focus", "-noaudio") if running.windowed else ("--background",)),
+            *(("--enable-event-simulate",) if mode is RunMode.UI else ()),
             *(("--console-crash-handler",) if sys.platform == "win32" else ()),
-            *(("--python-use-system-env",) if measured else ()),
+            *(("--python-use-system-env",) if running.measured else ()),
             *(("--threads", str(max(1, (os.process_cpu_count() or 1) // self.sessions))) if self.sessions > 1 else ()),
             *(() if self.gpu_backend is None else ("--gpu-backend", self.gpu_backend, "--debug-gpu-backend-no-fallback")),
             *(("--log", "cycles,render") if self.debug_cycles else ()),
@@ -121,12 +114,12 @@ class Host(msgspec.Struct, frozen=True, kw_only=True):
             f"{__package__}.plugin",
             f"--blender-artifacts={folder}",
             *(() if self.gpu_backend is None else ("--blender-gpu",)),
-            *(("-p", f"{__package__}.windows") if windowed else ()),
+            *(("-p", f"{__package__}.windows") if running.windowed else ()),
             *(() if mode is None else (f"--basetemp={folder / 'cases'}", "-o", "tmp_path_retention_policy=failed", "-o", f"cache_dir={root / 'tmp' / 'pytest-cache'}")),
             *arguments,
         )
-        leads = mode is None or measured
-        return _start(scope, command, {**environment, **display} if windowed else environment, None if leads else folder / LOG, leads=leads)
+        leads = mode is None or running.measured
+        return _start(scope, command, {**environment, **display} if running.windowed else environment, None if leads else folder / LOG, leads=leads)
 
 
 class _ErrorRecord(msgspec.Struct, frozen=True):
@@ -217,19 +210,18 @@ def run_pytest(
             if measured
             else ("-p", f"{__package__}.controller", f"--blender-host={msgspec.json.encode(host).decode()}")
         )
-        main = host.start(
-            scope,
-            profile,
-            evidence,
-            (*plugins, *(() if mode is None else (f"--blender-mode={mode}",)), *arguments),
-            mode=mode if measured else None,
-            display=open_display(scope) if mode is RunMode.VIEWPORT else {},
-        )
-        limit = 600 if measured and timeout is None else timeout
-        try:
-            session = _ended(main.wait(limit if limit is None or measured else limit + 30), ending)
-        except subprocess.TimeoutExpired:
-            session = Session(exit_code=1, faults=(f"Blender was ended after {limit} s",))
+        with ExitStack() as running:
+            main = host.start(
+                running,
+                profile,
+                evidence,
+                (*plugins, *(() if mode is None else (f"--blender-mode={mode}",)), *host.arguments),
+                mode=mode if measured else None,
+                display=open_display(running) if mode is RunMode.VIEWPORT else {},
+            )
+            limit = 600 if measured and timeout is None else timeout
+            status = ended_within(main, limit if limit is None or measured else limit + 30)
+        session = _ended(status, ending) if status is not None else Session(exit_code=1, faults=(f"Blender was ended after {limit} s",))
         stack, errors = collect(profile, collected)
         faults = (*session.faults, *filter(None, (stack,)), *errors)
         code = session.exit_code or int(bool(faults))
@@ -296,7 +288,7 @@ def _start(scope: ExitStack, command: Sequence[str], environment: Mapping[str, s
     return process
 
 
-def ended_within(process: subprocess.Popen[bytes], seconds: float, /) -> int | None:
+def ended_within(process: subprocess.Popen[bytes], seconds: float | None, /) -> int | None:
     """Wait for a program to end, and return its status where it did in time."""
     return catch(process.wait, exception=subprocess.TimeoutExpired)(seconds).to_option().to_optional()
 
@@ -381,7 +373,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         session = run_pytest(forwarded[1:] if forwarded[:1] == ["--"] else forwarded, **vars(options))
     except (OSError, RuntimeError) as refusal:
         parser.exit(1, f"{refusal}\n")
-    sys.stderr.writelines(f"{line}\n" for line in (*session.faults, *(() if session.artifacts is None or not session.exit_code else (f"Logs, scenes and native stacks: {session.artifacts}",))))
+    sys.stderr.writelines(f"{line}\n" for line in session.faults)
+    if session.artifacts is not None and session.exit_code:
+        sys.stderr.write(f"Logs, scenes and native stacks: {session.artifacts}\n")
     return session.exit_code
 
 

@@ -18,6 +18,8 @@ from rasm.testing.outcomes import refused, settled
 
 # --- [FIXTURES] -------------------------------------------------------------------------
 
+_RIM = Some((0.9, 0.6, 0.3))
+
 
 def _reading(
     *,
@@ -54,19 +56,14 @@ def _reading(
 
 
 @pytest.mark.parametrize(
-    "emitter, half, expected_power",
-    [
-        (Area(), math.tan(math.pi / 6.0), math.pi * (3.5**2) * (1.0 + math.tan(math.pi / 6.0) ** 2) * 7.0),
-        (Point(), 0.5, 4.0 * math.pi * (3.5**2) * (1.0 + 0.5**2) * 7.0),
-        (Spot(), 0.5, 4.0 * math.pi * (3.5**2) * (1.0 + 0.5**2) * 7.0),
-        (Sun(), 0.5, 7.0),
-    ],
+    "emitter, width, expected_power",
+    [(Area(), 7.0 / math.sqrt(3.0), 4 * math.pi / 3 * 3.5**2 * 7.0), (Point(), 3.5, 5 * math.pi * 3.5**2 * 7.0), (Spot(), 3.5, 5 * math.pi * 3.5**2 * 7.0), (Sun(), 3.5, 7.0)],
 )
-def test_emitter_power_obeys_solid_angle_radiometry(emitter: Emitter, half: float, expected_power: float) -> None:
+def test_emitter_power_obeys_solid_angle_radiometry(emitter: Emitter, width: float, expected_power: float) -> None:
     """A disk uses pi and spans the tangent of its half angle, sphere emitters use 4*pi and span its sine, and Sun preserves irradiance at any distance and angle."""
     placed = PlacedLight(light=Light(emitter=emitter, size=math.pi / 3.0), distance=3.5, irradiance=7.0)
     assert settled(placed.power) == pytest.approx(expected_power, rel=1e-12)
-    assert placed.light.width(3.5) == pytest.approx(2.0 * 3.5 * half, rel=1e-12)
+    assert placed.light.width(3.5) == pytest.approx(width, rel=1e-12)
 
 
 @given(distance=strategies.floats(min_value=0.1, max_value=1e4), half=strategies.floats(min_value=1e-3, max_value=1.0), irradiance=strategies.floats(min_value=0.0, max_value=1e4))
@@ -137,7 +134,7 @@ def test_measured_rig_states_the_key_in_lux_and_the_rest_in_stops_against_it() -
         settled(PlacedLight.measured(Light(role=role), offset, power=101.0 * math.pi, width=2.0)) for role, offset in ((LightRole.KEY, (0.0, -10.0, 0.0)), (LightRole.FILL, (-20.0, 0.0, 0.0)))
     )
     rig = Rig.measured(key, fill)
-    assert rig.illuminance == pytest.approx(LUMENS_PER_WATT)
+    assert rig.illuminance == pytest.approx(683.0)
     assert [light.stops for light in rig.lights] == pytest.approx([0.0, math.log2(101.0 / 401.0)])
 
 
@@ -169,13 +166,13 @@ def test_matched_lamps_keep_the_width_the_rig_states_whatever_the_picture(contra
     """The steepest edge of a picture does not follow the size of its light, so it sizes no lamp."""
     sizes = {LightRole.KEY: math.radians(30.0), LightRole.RIM: math.radians(12.0)}
     rig = Rig(lights=tuple(Light(role=role, size=size) for role, size in sizes.items()))
-    matched = settled(Matched(rig=rig).arrange(_reading(contrast=contrast, hardness=hardness, rim=Some((0.9, 0.6, 0.3)), backlight=Some(0.5))))
+    matched = settled(Matched(rig=rig).arrange(_reading(contrast=contrast, hardness=hardness, rim=_RIM, backlight=Some(0.5))))
     assert {light.role: light.size for light in matched.lights} == sizes
 
 
 def test_rim_light_places_opposite_key_with_combined_stops() -> None:
     """When the rig holds a rim light and the reading a rim color and a backlight, rim sits opposite key with summed stops."""
-    reading = _reading(direction=(0.5, 0.25), rim=Some((0.9, 0.6, 0.3)), backlight=Some(0.75))
+    reading = _reading(rim=_RIM, backlight=Some(0.75))
     key_light, rim_light = settled(Matched(rig=Rig(lights=(Light(), Light(role=LightRole.RIM, stops=0.5)))).arrange(reading)).lights
     assert rim_light.role is LightRole.RIM
     assert rim_light.azimuth == pytest.approx(math.remainder(key_light.azimuth + math.pi, math.tau), abs=1e-12)
@@ -184,14 +181,19 @@ def test_rim_light_places_opposite_key_with_combined_stops() -> None:
 
 
 @pytest.mark.parametrize(
-    "second, reading_rim, reading_backlight",
-    [(LightRole.FILL, Some((0.9, 0.6, 0.3)), Some(0.75)), (LightRole.RIM, NOTHING, Some(0.75)), (LightRole.RIM, Some((0.9, 0.6, 0.3)), NOTHING), (LightRole.RIM, Some((0.9, 0.6, 0.3)), Some(0.25))],
+    "second, reading_rim, reading_backlight, expected",
+    [
+        pytest.param(LightRole.FILL, _RIM, Some(0.75), (LightRole.KEY, LightRole.FILL), id="no-rim-lamp"),
+        pytest.param(LightRole.RIM, NOTHING, Some(0.75), (LightRole.KEY,), id="no-rim-color"),
+        pytest.param(LightRole.RIM, _RIM, NOTHING, (LightRole.KEY,), id="no-backlight"),
+        pytest.param(LightRole.RIM, _RIM, Some(0.25), (LightRole.KEY,), id="weak-backlight"),
+    ],
 )
-def test_rim_light_is_omitted_when_any_input_is_absent(second: LightRole, reading_rim: Option[tuple[float, float, float]], reading_backlight: Option[float]) -> None:
-    """Omitting the rig's rim light, reading rim color, or reading backlight alone suppresses the rim light, and so does a border under 1.35 times as bright."""
-    reading = _reading(direction=(0.5, 0.25), rim=reading_rim, backlight=reading_backlight)
+def test_rim_light_is_omitted_when_any_input_is_absent(second: LightRole, reading_rim: Option[tuple[float, float, float]], reading_backlight: Option[float], expected: tuple[LightRole, ...]) -> None:
+    """The remaining lamps stay in place when the rig lacks a rim lamp or the picture lacks a bright enough rim."""
+    reading = _reading(rim=reading_rim, backlight=reading_backlight)
     rig = settled(Matched(rig=Rig(lights=(Light(), Light(role=second)))).arrange(reading))
-    assert not any(light.role is LightRole.RIM for light in rig.lights)
+    assert tuple(light.role for light in rig.lights) == expected
 
 
 def test_accents_map_palette_past_key_and_respect_light_count() -> None:
@@ -201,7 +203,7 @@ def test_accents_map_palette_past_key_and_respect_light_count() -> None:
         PaletteEntry(color=numpy.array([0.2, 0.4, 0.2]), position=(1.0, 0.0), share=0.3),
         PaletteEntry(color=numpy.array([0.1, 0.1, 0.2]), position=(0.0, 1.0), share=0.2),
     )
-    reading = _reading(key=(0.8, 0.4, 0.2), rim=Some((0.8, 0.8, 0.8)), backlight=Some(0.5), palette=palette)
+    reading = _reading(rim=Some((0.8, 0.8, 0.8)), backlight=Some(0.5), palette=palette)
     full, truncated = (settled(Matched(count=count).arrange(reading)) for count in (5, 3))
     assert tuple(light.role for light in full.lights) == (LightRole.KEY, LightRole.FILL, LightRole.RIM, LightRole.ACCENT, LightRole.ACCENT)
     assert tuple(light.role for light in truncated.lights) == (LightRole.KEY, LightRole.FILL, LightRole.RIM)
@@ -288,10 +290,11 @@ def test_every_catalog_rig_places_finite_lights_and_power_as_stated_and_after_a_
 
 
 def _outdoors(degrees: float, config: PyOpenColorIO.Config, **air: float) -> tuple[float, float]:
-    placed = settled(Rig.daylight(math.radians(degrees), **air).place(1.0, config))
+    elevation = math.radians(degrees)
+    placed = settled(Rig.daylight(elevation, **air).place(1.0, config))
     assert placed.sky is not None
     assert placed.sky.level is not None
-    return LUMENS_PER_WATT * math.sin(math.radians(degrees)) * placed.lights[0].irradiance, LUMENS_PER_WATT * placed.strength * placed.sky.level
+    return LUMENS_PER_WATT * math.sin(elevation) * placed.lights[0].irradiance, LUMENS_PER_WATT * placed.strength * placed.sky.level
 
 
 @pytest.mark.parametrize("degrees, lux", [(5.0, 1_276.0), (10.0, 6_851.0), (30.0, 41_940.0), (60.0, 86_660.0)])

@@ -4,7 +4,7 @@ from abc import abstractmethod
 from bisect import bisect_right
 from collections.abc import Callable, Mapping
 from enum import auto
-from functools import cache, partial
+from functools import cache, cached_property, partial
 from itertools import chain, count
 from math import inf, log2, radians
 import os
@@ -28,7 +28,7 @@ from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.effects.halftone import HalftoneInks
 from rasm.compositing.operations.coordinates import dimensions, PixelGrid, uv_mapped
-from rasm.compositing.operations.motion import rate
+from rasm.compositing.operations.motion import frame_number, rate
 from rasm.compositing.panels.fields import FilePath
 from rasm.datablocks.animation import animated_paths
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -44,12 +44,12 @@ from rasm.nodes.settings.images import FileImage, image_texture, ImageFrames
 from rasm.rasters.files.buffers import applied, located, pack_array, pixels, reduced, srgb_curve, unpack_array
 from rasm.rasters.files.clips import Clip
 from rasm.rasters.files.images import emitted, opened, read_channels, Subimage
-from rasm.rasters.frames import Raster
 from rasm.rasters.sampling.noise import Seed
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Unit
 from rasm.records.files import read_with, RecordFile, remove_file
 from rasm.records.hashes import content_hash, ContentHash, file_hash
+from rasm.render.cameras import render_views
 from rasm.render.execution.render import is_private_render
 from rasm.visual_effects.library import EffectLibrary
 from rasm.visual_effects.operations import Operation, Result, Stream, StreamResource
@@ -58,7 +58,7 @@ from rasm.visual_effects.operations import Operation, Result, Stream, StreamReso
 
 _HEADER: Final = "drawn"
 _STATE: Final = ".state"
-_TURNS: Final = {"black": 0.0, "cyan": radians(-30.0), "magenta": radians(30.0), "yellow": radians(-45.0)}
+_INKS: Final = (("black", 0.0, 0.6), ("cyan", radians(-30.0), 0.0), ("magenta", radians(30.0), 0.0), ("yellow", radians(-45.0), 0.0))
 _EVERY_FRAME: Final = ImageFrames(frame_start=0, frame_duration=Descriptor.of(bpy.types.ImageUser, "frame_duration", bpy.types.IntProperty).prop.hard_max, frame_offset=-1)
 _DISPLAY_DATA: Final = ImageSettings(colorspace=PyOpenColorIO.ROLE_DATA, alpha_mode="PREMUL", source="SEQUENCE", awaited=True)
 
@@ -72,6 +72,11 @@ class Drawing(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     operation: Operation
     finished: Callable[[NDArray[numpy.float32]], NDArray[numpy.float32]] = identity
+
+    def draw(self, library: EffectLibrary, stream: Stream | None, /) -> Outcome[NDArray[numpy.float32]]:
+        """Draws a frame with the same precision as a stored picture."""
+        operation = msgspec.structs.replace(self.operation, stream=stream)
+        return library.draw(operation).map(lambda textures: self.finished(textures[0][operation.outputs[0]].read().astype(numpy.float32)).astype(numpy.float16).astype(numpy.float32))
 
 
 class _Source(msgspec.Struct, frozen=True, kw_only=True):
@@ -111,13 +116,16 @@ class _State(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     kept: tuple[StreamResource, ...]
 
 
-class _Stored(msgspec.Struct, frozen=True, kw_only=True):
+_DECODE: Final = catch(msgspec.json.Decoder(_Source).decode, exception=msgspec.DecodeError)
+
+
+class _Stored(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """A drawn frame in a file that states what it was drawn from."""
 
     path: Path
     source: _Source
 
-    @property
+    @cached_property
     def state(self) -> RecordFile[_State]:
         """File beside it for the state behind it, under the hash of what it was drawn from, so that a frame drawn again finds none of before."""
         path = self.path.with_name(f"{self.path.stem}_{content_hash(_Source, self.source).hex()}{_STATE}")
@@ -128,9 +136,8 @@ class _Stored(msgspec.Struct, frozen=True, kw_only=True):
         """Reads what a frame was drawn from, nothing where there is no file, and a fault for a picture no effect drew."""
         if path is None or not path.is_file():
             return Ok(None)
-        decode = catch(msgspec.json.Decoder(_Source).decode, exception=msgspec.DecodeError)
         header = opened(path, lambda image: Ok(image.spec().get_string_attribute(_HEADER)))
-        return header.bind(lambda text: decode(text).map_error(lambda _: Fault.of(Reason.OUTSIDE, path.parent, path.name, member="frames of one effect alone"))).map(
+        return header.bind(lambda text: _DECODE(text).map_error(lambda _: Fault.of(Reason.OUTSIDE, path.parent, path.name, member="frames of one effect alone"))).map(
             lambda source: cls(path=path, source=source)
         )
 
@@ -176,15 +183,9 @@ class _Stored(msgspec.Struct, frozen=True, kw_only=True):
 class _Kept(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Last frame of an effect that goes on from picture to picture, without a stream where a stored one was shown."""
 
-    frame: int
-    source: _Source
+    mark: tuple[int, ContentHash]
     picture: NDArray[numpy.float16]
     stream: Stream | None
-
-    @property
-    def mark(self) -> tuple[int, ContentHash]:
-        """What the frame after it states it goes on from."""
-        return self.frame, content_hash(_Source, self.source)
 
 
 class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
@@ -256,14 +257,14 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
         """Shows the frame just prepared, else the stored one, and the entering picture where none is stored."""
         if inputs.context.image is not None or not self.folder:
             return Ok(inputs.color)
-        render, frame = inputs.context.scene.render, Expr(kind=bpy.types.CompositorNodeSceneTime, socket="Frame")
+        frame = frame_number()
 
         def shown(view: str) -> Expr:
             stored = image_texture(FileImage(path=str(PurePosixPath(self.folder, view, f"{1:04}.exr")), settings=_DISPLAY_DATA, frames=_EVERY_FRAME))
             there = math("MULTIPLY", math("GREATER_THAN", dimensions(stored)["X"], 0.0), math("GREATER_THAN", self.started(frame), 0.0))
             return switch(there, inputs.color, uv_mapped(stored, PixelGrid.of(inputs.color).base))
 
-        views = tuple((view.name, shown(view.name)) for view in render.views if view.use) if render.use_multiview else ()
+        views = tuple((view.name, shown(view.name)) for view in render_views(inputs.context.scene.render))
         return Ok(Expr(kind=bpy.types.CompositorNodeSwitchView, inputs=views, socket="Image", socket_type=bpy.types.NodeSocketColor) if views else shown(""))
 
     # --- [PREPARATION]
@@ -303,7 +304,7 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
                 case Ok(effects) if starts or (past is not None and past.stream is not None):
                     return self._delivered(stage, picture, past, effects, wanted, stored, path)
                 case _ if stored is not None and stored.source.near(wanted):
-                    gap = stored.gap(None if past is None else past.mark)
+                    gap = stored.gap(wanted.after)
                     return gap.bind(lambda found: stored.read().bind(partial(self._answered, stage, picture, stored.source, None)) if found is None else missing(found))
                 case _:
                     return missing(number)
@@ -316,11 +317,11 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
 
     def _answered(self, stage: Stage, picture: NDArray[numpy.float32], source: _Source, stream: Stream | None, values: NDArray[numpy.float32], /) -> Outcome[Option[Prepared]]:
         """Hands the drawn picture on, with what the next frame reads of this one."""
-
-        def handed(image: OpenImageIO.ImageBuf) -> Prepared:
-            return Stateful(image=image, state=_Kept(frame=stage.scene.frame_current, source=source, picture=picture.astype(numpy.float16), stream=stream)) if self.keeps else image
-
-        return located(values, stage.image).map(handed).map(Some)
+        image = located(values, stage.image)
+        if not self.keeps:
+            return image.map(Some)
+        mark = stage.scene.frame_current, content_hash(_Source, source)
+        return image.map(lambda found: Some(Stateful(image=found, state=_Kept(mark=mark, picture=picture.astype(numpy.float16), stream=stream))))
 
     def _delivered(
         self, stage: Stage, picture: NDArray[numpy.float32], past: _Kept | None, effects: EffectLibrary, wanted: _Source, stored: _Stored | None, path: Path | None, /
@@ -328,36 +329,47 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
         """Draws the frame and stores it, unless the stored one was drawn from the same."""
         fitting = stored if stored is not None and msgspec.structs.replace(stored.source, effect=wanted.effect) == wanted else None
         if fitting is not None and not self.keeps:
-            return fitting.read().bind(partial(self._answered, stage, picture, fitting.source, None))
+            return fitting.read().bind(lambda values: located(values, stage.image)).map(Some)
         if stored is not None and fitting is None and stored.source.effect != wanted.effect and stored.source.remains:
             owner = "/".join(stored.source.effect)
             return Error(Fault.of(Reason.OUTSIDE, stage.name, stored.path.parent, member=f"a folder of its own, as this one holds the frames of {owner}"))
         frame = fitting or (None if path is None else _Stored(path=path, source=wanted))
 
-        def behind(stream: Stream) -> Outcome[_State]:
-            return effects.stream_resources(stream).map(lambda kept: _State(picture=picture.astype(numpy.float16), kept=kept))
+        def drawn(stream: Stream | None, drawing: Drawing) -> Outcome[Option[Prepared]]:
+            """Rebuilds the stream even on a hit and passes the stored pixels to the next effect."""
+            shown = drawing.draw(effects, stream)
+            if frame is not None:
+                shown = shown.bind(frame.write if fitting is None else lambda _: frame.read())
+            return shown.bind(partial(self._answered, stage, picture, wanted if frame is None else frame.source, stream))
 
-        def kept(stream: Stream | None, values: NDArray[numpy.float32]) -> Outcome[Option[Prepared]]:
-            """Answers with the stored frame where that fits, so effects after this one see the same pixels."""
-            shown = fitting.read() if fitting is not None else Ok(values) if frame is None else frame.write(values)
-            answered = shown.bind(partial(self._answered, stage, picture, wanted if frame is None else frame.source, stream))
-            if frame is None or stream is None:
-                return answered
-            due = partial(behind, stream) if self.states_every and stage.scene.frame_current // stage.scene.frame_step % self.states_every == 0 else None
-            return answered.bind(lambda prepared: frame.keep(due).map(lambda _: prepared))
+        def kept(result: Option[Prepared]) -> Outcome[Option[Prepared]]:
+            match result:
+                case Some(Stateful(state=_Kept(stream=Stream() as stream, picture=previous))) if frame is not None:
+                    due = self.states_every and stage.scene.frame_current // stage.scene.frame_step % self.states_every == 0
 
-        return self._drawn(stage, picture, past, effects).bind(lambda pair: kept(*pair))
+                    def state() -> Outcome[_State]:
+                        return effects.stream_resources(stream).map(lambda kept: _State(picture=previous, kept=kept))
+
+                    return frame.keep(state if due else None).map(lambda _: result)
+                case _:
+                    return Ok(result)
+
+        stream = Ok(None) if not self.keeps else effects.create_stream() if past is None or past.stream is None else Ok(past.stream)
+        drawing = self.drawing(stage, picture, None if past is None else past.picture.astype(numpy.float32), effects.queue)
+        return combined(stream, drawing).bind(drawn).bind(kept)
 
     # --- [EARLIER_FRAMES]
 
     def _past(self, stage: Stage, path: Path | None, before: int, library: Outcome[EffectLibrary], /) -> Outcome[_Kept | None]:
         """Finds what a frame goes on from: the one before it as this render drew it, or the state stored behind that, or as this render showed it. A state that cannot be read counts as none."""
-        held = stage.state if isinstance(stage.state, _Kept) and stage.state.frame == before else None
+        held = stage.state if isinstance(stage.state, _Kept) and stage.state.mark[0] == before else None
 
         def resumed(effects: EffectLibrary, stored: _Stored | None) -> Outcome[_Kept | None]:
             if stored is None:
                 return Ok(held)
-            state = stored.state.read().bind(lambda state: effects.create_stream(state.kept).map(lambda stream: _Kept(frame=before, source=stored.source, picture=state.picture, stream=stream)))
+            state = stored.state.read().bind(
+                lambda state: effects.create_stream(state.kept).map(lambda stream: _Kept(mark=(before, content_hash(_Source, stored.source)), picture=state.picture, stream=stream))
+            )
             return Ok(state.default_value(held))
 
         match library:
@@ -386,8 +398,9 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
 
     def _settings(self, stage: Stage, number: int, /) -> Outcome[ContentHash]:
         """Hashes what every machine reads alike of a frame by its number."""
-        numbers = {key: 0.0 for key, part in controls(self.content) if isinstance(part.value, float | tuple)}
-        plain = msgspec.structs.astuple(replace_controls(self.content, numbers))
+        content = self.content
+        numbers = {key: 0.0 for key, part in controls(content) if isinstance(part.value, float | tuple)}
+        plain = msgspec.structs.astuple(replace_controls(content, numbers))
         timing = (rate(stage.scene), stage.scene.frame_step) if self.keeps else rate(stage.scene)
         return accumulated(map(_file_hash, self.files)).map(
             lambda files: content_hash(type(self), plain, number, tuple(raster.shape for raster in stage.rasters), timing, files, arrays=tuple(stage.pictures.values()))
@@ -408,20 +421,6 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
             )
 
         return combined(reduced(picture, (0.0, 0.0, columns, rows), (min(columns, 32), min(rows, 18))), self._settings(stage, stage.scene.frame_current)).map(sourced)
-
-    def _drawn(self, stage: Stage, picture: NDArray[numpy.float32], past: _Kept | None, effects: EffectLibrary, /) -> Outcome[tuple[Stream | None, NDArray[numpy.float32]]]:
-        """Draws the frame in half floats, as a file holds it, on from the one before where the effect keeps something."""
-        stream = Ok(None) if not self.keeps else effects.create_stream() if past is None or past.stream is None else Ok(past.stream)
-
-        def ran(stream: Stream | None, drawing: Drawing) -> Outcome[tuple[Stream | None, NDArray[numpy.float32]]]:
-            operation = msgspec.structs.replace(drawing.operation, stream=stream)
-
-            def finished(textures: tuple[Mapping[str, Texture], ...]) -> tuple[Stream | None, NDArray[numpy.float32]]:
-                return stream, drawing.finished(textures[0][operation.outputs[0]].read().astype(numpy.float32)).astype(numpy.float16).astype(numpy.float32)
-
-            return effects.draw(operation).map(finished)
-
-        return combined(stream, self.drawing(stage, picture, None if past is None else past.picture.astype(numpy.float32), effects.queue)).bind(ran)
 
 
 # --- [FILM]
@@ -457,7 +456,7 @@ class FilmBurn(DrawnEffect, frozen=True, kw_only=True):
     def drawing(self, stage: Stage, picture: NDArray[numpy.float32], before: NDArray[numpy.float32] | None, queue: Queue, /) -> Outcome[Drawing]:
         """Lays the frame on film of its width and burns it from the start, so any frame is drawn alone."""
         data, camera = stage.rasters
-        (rows, columns), (wide, high), (across, up) = data.shape, _extent(camera), map(float, data.step)
+        (rows, columns), (wide, high), (across, up) = data.shape, camera.bounds.size, map(float, data.step)
         scale = 1000.0 * self.film_width / wide
         pixel = scale * across
         right = camera.bounds.left + self.center[0] * wide - (data.bounds.left + data.bounds.right) / 2.0
@@ -540,10 +539,10 @@ class Datamosh(DrawnEffect, frozen=True, kw_only=True):
             return pictures.map(lambda pair: backward_motion(clip.size, passed, *pair, fit="covering"))
 
         def coded(entering: Texture, own: tuple[Result, Mapping[str, object]] | None, dragged: tuple[Result, Mapping[str, object]] | None) -> Drawing:
-            motions = {role: motion for role, motion in (("motion", own), ("drag", dragged)) if motion is not None}
+            motions = {role: (motion, pace) for role, motion, pace in (("motion", own, 1.0), ("drag", dragged, self.speed)) if motion is not None}
             stream = {
                 "base": "datamosh",
-                **{role: {"field": field, "pace": self.speed if role == "drag" else 1.0} for role, (_, field) in motions.items()},
+                **{role: {"field": field, "pace": pace} for role, ((_, field), pace) in motions.items()},
                 "partition": {"largest": side, "smallest": side},
                 "damage": {
                     "corrections": (self.light_loss, self.color_loss),
@@ -555,7 +554,7 @@ class Datamosh(DrawnEffect, frozen=True, kw_only=True):
                 "time": since / fps,
                 "frame": since // step,
             }
-            inputs = {"picture": entering, **{role: vectors for role, (vectors, _) in motions.items()}}
+            inputs = {"picture": entering, **{role: vectors for role, ((vectors, _), _) in motions.items()}}
             return Drawing(operation=Operation(name="imaging_codec", record={"stream": stream}, size=(columns, rows), inputs=inputs, outputs=("shown",)), finished=to_display)
 
         entering = queue.upload(from_display(picture))
@@ -598,17 +597,12 @@ class ContourHalftone(DrawnEffect, frozen=True, kw_only=True):
         """Lays the rows anew along the folds of this picture and prints each ink on them, so any frame is drawn alone."""
         data, camera = stage.rasters
         rows, columns = data.shape
-        press, meters = self.press.name.lower(), self.print_width / 1000.0 / max(_extent(camera))
-        sheet, turns = tuple(side * meters for side in _extent(data)), {"black": 0.0} if self.inks is HalftoneInks.MONO else _TURNS
+        press, meters = self.press.name.lower(), self.print_width / 1000.0 / max(camera.bounds.size)
+        sheet = tuple(side * meters for side in data.bounds.size)
+        inks = (("black", 0.0, 1.0),) if self.inks is HalftoneInks.MONO else _INKS
         plates = tuple(
-            {
-                "base": None,
-                "ink": f"{press}_{ink}",
-                "press": press,
-                "screen": {"base": self.screen.name.lower(), "ruling": self.ruling, "angle": self.angle + turn, "field": field},
-                "neutral": 0.0 if ink != "black" else 0.6 if len(turns) > 1 else 1.0,
-            }
-            for field, (ink, turn) in enumerate(turns.items())
+            {"base": None, "ink": f"{press}_{ink}", "press": press, "screen": {"base": self.screen.name.lower(), "ruling": self.ruling, "angle": self.angle + turn, "field": field}, "neutral": neutral}
+            for field, (ink, turn, neutral) in enumerate(inks)
         )
         record = {"base": press, "process": {"size": sheet}, "sheet": {"paper": {"size": sheet}}, "plates": plates, "columns": columns, "rows": rows}
 
@@ -638,10 +632,6 @@ def to_display(light: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
     return applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_INVERSE), light)
 
 
-def _extent(raster: Raster, /) -> tuple[float, float]:
-    return raster.bounds.right - raster.bounds.left, raster.bounds.top - raster.bounds.bottom
-
-
 def backward_motion(size: tuple[int, int], seconds: float, first: Texture, second: Texture, /, *, fit: str = "stretched") -> tuple[Result, Mapping[str, object]]:
     """Follows every point of the later picture back into the one `seconds` before it.
 
@@ -649,7 +639,7 @@ def backward_motion(size: tuple[int, int], seconds: float, first: Texture, secon
         Vectors and the field that places them on the picture.
     """
     flow = Operation(name="imaging_flow", record={"base": "footage"}, size=size, inputs={"first": first, "second": second}, outputs=("backward",))
-    return flow.result("backward"), {"across": (1.0, 0.0), "down": (0.0, 1.0), "span": -seconds, "confident": 1, "fit": fit}
+    return flow.result(flow.outputs[0]), {"across": (1.0, 0.0), "down": (0.0, 1.0), "span": -seconds, "confident": 1, "fit": fit}
 
 
 def _is_animated(stage: Stage, /) -> bool:
@@ -672,7 +662,7 @@ def _state_lines(scene: bpy.types.Scene, record: Datamosh, /) -> tuple[str, ...]
         return ("A shot that stops starts over, as no state is stored",)
     render, folder = scene.render, Path(bpy.path.abspath(record.folder))
     area = render.resolution_x * render.resolution_y * (render.resolution_percentage / 100.0) ** 2
-    views = tuple(view.name for view in render.views if view.use) if render.use_multiview else ("",)
+    views = tuple(view.name for view in render_views(render)) if render.use_multiview else ("",)
     stored = tuple(chain.from_iterable(_states(str(folder / view)).default_value(()) for view in views))
     each = f"One state each {record.state_interval} frames, up to {len(views) * area * (3 * 8 + 60 / 64) / 1e6:,.0f} MB. A stopped shot goes back that far at most"
     return (each, f"{len(stored)} stored in {sum(size for _, size in stored) / 1e6:,.0f} MB, the last behind frame {max(number for number, _ in stored)}") if stored else (each,)
@@ -697,7 +687,7 @@ def _read_once[T](read: Callable[[Path], Outcome[T]], /) -> Callable[[str], Outc
 
     def current(path: str) -> Outcome[T]:
         file = Path(bpy.path.abspath(path))
-        return catch(Path.stat, exception=OSError)(file).map_error(partial(Fault.of, Reason.UNREADABLE, file)).bind(lambda found: held(file, found.st_mtime_ns))
+        return read_with(Path.stat, file).bind(lambda found: held(file, found.st_mtime_ns))
 
     return current
 

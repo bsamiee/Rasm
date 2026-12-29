@@ -105,31 +105,19 @@ class ErrorMaterializedTest(Rule):
             """Declarations the targets of an assignment, loop, deletion, or comprehension name."""
             match binder:
                 case AssignmentStmt(lvalues=targets) | GeneratorExpr(indices=targets) | DictionaryComprehension(indices=targets):
-                    return (found.node for target in targets for found in walked(target, NameExpr))
+                    return (found.node for found in walked(targets, NameExpr))
                 case AssignmentExpr(target=target) | OperatorAssignmentStmt(lvalue=target) | ForStmt(index=target) | DelStmt(expr=target):
                     return (found.node for found in walked(target, NameExpr))
                 case _:
                     return ()
 
-        def loops() -> Iterable[tuple[tuple[Node, ...], tuple[Expression, ...]]]:
-            """Parts each loop or comprehension evaluates once per item, with the targets its items bind."""
-            return chain(
-                (((found.body,), (found.index,)) for found in file.nodes(ForStmt)),
-                (((found.expr, found.body), ()) for found in file.nodes(WhileStmt)),
-                ((iteration(found), tuple(found.indices)) for found in file.nodes(GeneratorExpr, DictionaryComprehension)),
-            )
-
         def hoisted(items: Expression, named: RefExpr, parts: tuple[Node, ...], indices: tuple[Expression, ...]) -> bool:
             """Whether a loop builds the same index on every item: an inert build whose names no step of the loop rebinds, over a source no step can change."""
             own = frozenset(chain.from_iterable(map(declared, walked(items, GeneratorExpr, DictionaryComprehension))))
-            written = frozenset(
-                chain(chain.from_iterable(map(declared, chain.from_iterable(walked(part, *_BINDERS) for part in parts))), (found.node for index in indices for found in walked(index, NameExpr)))
-            )
+            written = frozenset(chain.from_iterable(map(declared, walked(parts, *_BINDERS)))) | frozenset(found.node for found in walked(indices, NameExpr))
             fixed = based(named, "typing.Collection") and not based(named, "typing.MutableSequence", "typing.MutableSet", "typing.MutableMapping")
-            mutated = not fixed and any(isinstance(call.callee, MemberExpr) and resolved(call.callee.expr) == resolved(named) for part in parts for call in walked(part, CallExpr))
+            mutated = not fixed and any(isinstance(call.callee, MemberExpr) and resolved(call.callee.expr) == resolved(named) for call in walked(parts, CallExpr))
             return inert(named if captured(items, *_COLLECTIONS) is named else items) and not mutated and not any(found.node in written - own for found in walked(items, NameExpr))
-
-        repeated = tuple((frozenset(chain.from_iterable(walked(part, ComparisonExpr) for part in parts)), parts, indices) for parts, indices in loops())
 
         def counted(count: Expression) -> Expression | None:
             """The collection a count builds, or the generator `sum` adds one for each item of."""
@@ -160,13 +148,13 @@ class ErrorMaterializedTest(Rule):
 
         coerced = {held["value"]: found for found, held in file.matches("bool(value)")}
         tests = tuple(file.matches("item in items", "item not in items"))
-        rebuilt = frozenset(
-            found
-            for found, held in tests
-            if (named := source(held["items"])) is not None
-            for comparisons, parts, indices in repeated
-            if found in comparisons and hoisted(held["items"], named, parts, indices)
+        candidates = {found: (held["items"], named) for found, held in tests if (named := source(held["items"])) is not None}
+        loops = chain(
+            (((found.body,), (found.index,)) for found in file.nodes(ForStmt)),
+            (((found.expr, found.body), ()) for found in file.nodes(WhileStmt)),
+            ((iteration(found), tuple(found.indices)) for found in file.nodes(GeneratorExpr, DictionaryComprehension)),
         )
+        rebuilt = frozenset(found for parts, indices in (loops if candidates else ()) for found in walked(parts, ComparisonExpr) if found in candidates and hoisted(*candidates[found], parts, indices))
         members = ((found, member(held["items"], built)) for found, held in tests if found not in rebuilt and (built := _materialized(held["items"])) is not None)
         counts = ((found, existing(found, held, "" if populated else "not ")) for found, count, populated in file.populations if (held := counted(count)) is not None)
         truths = ((found, existing(coerced.get(found, found), built, "")) for found in file.truths if (built := _materialized(found)) is not None)

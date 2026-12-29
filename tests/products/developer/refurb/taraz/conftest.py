@@ -54,11 +54,11 @@ def version() -> str:
 
 
 @pytest.fixture(scope="module")
-def check_sources(request: pytest.FixtureRequest, version: str) -> Callable[[Path, tuple[Path, ...]], tuple[Error, ...]]:
+def check_sources(request: pytest.FixtureRequest, version: str) -> Callable[[tuple[Path, ...]], tuple[Error, ...]]:
     """Run the selected installed Refurb checks and surface compiler failures before assertions."""
 
-    def run(folder: Path, files: tuple[Path, ...], /) -> tuple[Error, ...]:
-        with _workspace(folder):
+    def run(files: tuple[Path, ...], /) -> tuple[Error, ...]:
+        with _workspace(files[0].parent):
             get_source_lines.cache_clear()
             found = run_refurb(load_settings(_arguments(version, request.module.RULES, files)))
         if failures := tuple(error for error in found if isinstance(error, str)):
@@ -76,14 +76,12 @@ def sources(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFac
 
 
 @pytest.fixture(scope="module")
-def findings(sources: frozendict[str, Path], check_sources: Callable[[Path, tuple[Path, ...]], tuple[Error, ...]]) -> frozendict[str, tuple[Error, ...]]:
+def findings(sources: frozendict[str, Path], check_sources: Callable[[tuple[Path, ...]], tuple[Error, ...]]) -> frozendict[str, tuple[Error, ...]]:
     """Build all source cases together so cross-module rules can see their imports."""
-    files = tuple(sorted(sources.values()))
-    found = check_sources(files[0].parent, files)
-    paths = frozenset(map(str, files))
-    unexpected = tuple(str(error) for error in found if error.filename not in paths)
+    grouped = map_reduce(check_sources(tuple(sorted(sources.values()))), lambda error: error.filename, reducefunc=tuple)
+    paths = frozenset(map(str, sources.values()))
+    unexpected = tuple(str(error) for path, errors in grouped.items() if path not in paths for error in errors)
     assert not unexpected, unexpected
-    grouped = map_reduce(found, lambda error: error.filename, reducefunc=tuple)
     return frozendict({case: grouped.get(str(path), ()) for case, path in sources.items()})
 
 
@@ -109,7 +107,7 @@ def repaired(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFa
 
 
 @pytest.fixture
-def unmatched(request: pytest.FixtureRequest, version: str, findings: frozendict[str, tuple[Error, ...]], case: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+def unmatched(source: str, version: str, findings: frozendict[str, tuple[Error, ...]], case: str) -> str:
     """Match each case's inline expectations by version, line, code, optional column and message.
 
     Each expectation must identify a unique finding. The first expectation to identify a finding claims it.
@@ -122,14 +120,15 @@ def unmatched(request: pytest.FixtureRequest, version: str, findings: frozendict
     by_line = map_reduce(enumerate(found), lambda entry: entry[1].line)
     candidates = tuple(
         (line, item, tuple(index for index, error in by_line.get(line, ()) if _matches(item, error)))
-        for token in generate_tokens(StringIO(request.module.CASES[case]).readline)
+        for token in generate_tokens(StringIO(source).readline)
         if token.type == COMMENT and (marker := _MARKER.match(token.string))
         for line, item in _items(token.start[0], marker["items"].strip(), version)
     )
     claimed = {matches[0]: item for _, item, matches in reversed(candidates) if len(matches) == 1}
-    missing = tuple(_missing(line, item, tuple(map(found.__getitem__, matches))) for line, item, matches in candidates if len(matches) != 1 or claimed[matches[0]] is not item)
-    unexpected = tuple(f"{error.line}:{error.column + 1} {ErrorCode.from_error(type(error))} {error.msg}" for index, error in enumerate(found) if index not in claimed)
-    return missing, unexpected
+    return "\n".join((
+        *(_missing(line, item, tuple(map(found.__getitem__, matches))) for line, item, matches in candidates if len(matches) != 1 or claimed[matches[0]] is not item),
+        *(f"Unexpected {error.line}:{error.column + 1} {ErrorCode.from_error(type(error))} {error.msg}" for index, error in enumerate(found) if index not in claimed),
+    ))
 
 
 def _items(line: int, marker: str, version: str, /) -> Iterator[tuple[int, re.Match[str]]]:
@@ -161,7 +160,7 @@ def _missing(line: int, item: re.Match[str], matches: tuple[Error, ...], /) -> s
         case _:
             column = item["column"]
             location = f"{line}:{int(column)}" if column is not None else str(line)
-            return f"{location} {code}{item['parts']}"
+            return f"Missing {location} {code}{item['parts']}"
 
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
@@ -173,6 +172,6 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
     if module is None:
         return
     if "case" in metafunc.fixturenames:
-        metafunc.parametrize("case", tuple(module.CASES))
+        metafunc.parametrize("case,source", module.CASES.items(), ids=module.CASES)
     if "repair" in metafunc.fixturenames:
-        metafunc.parametrize("repair", tuple(module.REPAIRS))
+        metafunc.parametrize("repair,expected", [(name, expected) for name, (_, expected) in module.REPAIRS.items()], ids=module.REPAIRS)

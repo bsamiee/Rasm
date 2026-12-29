@@ -30,20 +30,24 @@ def test_a_named_face_builds_its_family_to_one_line_and_later_only_what_changed(
     """One face named of a family of two, 400 and 900 units tall, builds both to the taller one's line. A second run keeps both, and a changed original builds its own face alone."""
     declaration = tmp_path / "set.toml"
     declaration.write_text('name="Set"\n[[ornaments]]\nname="Flora"\noriginal="originals"\nfaces=[{style="Regular",original="Regular.ttf"},{style="Bold",original="Bold.ttf"}]\n')
-    (tmp_path / "originals").mkdir()
-    for style, height in (("Regular", 400), ("Bold", 900)):
-        (tmp_path / "originals" / f"{style}.ttf").write_bytes(draw_ttf({"uniE000": (500, ((50, 0, 450, height),))}, ascent=height, descent=-100))
+    originals = tmp_path / "originals"
+    originals.mkdir()
 
-    def states(*names: str) -> set[tuple[str, str]]:
+    def draw(style: str, height: int, /) -> None:
+        (originals / f"{style}.ttf").write_bytes(draw_ttf({"uniE000": (500, ((50, 0, 450, height),))}, ascent=height, descent=-100))
+
+    def states(*names: str) -> list[tuple[str, str]]:
         assert _built(declaration, *names, "--format", "text") == 0
-        return {(face, state) for line in capsys.readouterr().out.splitlines() for face, state, *_ in (line.split(),)}
+        return sorted((face, state) for face, state, *_ in map(str.split, capsys.readouterr().out.splitlines()))
 
-    assert states("Flora-Regular") == {("Flora-Regular", "built"), ("Flora-Bold", "built")}
-    lines = {settled(OpenTypeFont.read(tmp_path / "build" / "Flora" / f"Flora-{style}.ttf")).metrics.ascender for style in ("Regular", "Bold")}
-    assert lines == {900}
-    assert states() == {("Flora-Regular", "current"), ("Flora-Bold", "current")}
-    (tmp_path / "originals" / "Regular.ttf").write_bytes(draw_ttf({"uniE000": (500, ((50, 0, 450, 450),))}, ascent=450, descent=-100))
-    assert states() == {("Flora-Regular", "built"), ("Flora-Bold", "current")}
+    draw("Regular", 400)
+    draw("Bold", 900)
+    assert states("Flora-Regular") == [("Flora-Bold", "built"), ("Flora-Regular", "built")]
+    family = tmp_path / "build" / "Flora"
+    assert [settled(OpenTypeFont.read(family / f"Flora-{style}.ttf")).metrics.ascender for style in ("Regular", "Bold")] == [900, 900]
+    assert states() == [("Flora-Bold", "current"), ("Flora-Regular", "current")]
+    draw("Regular", 450)
+    assert states() == [("Flora-Bold", "current"), ("Flora-Regular", "built")]
 
 
 @pytest.mark.parametrize("name,status", [pytest.param("set.toml", sysexits.EX_DATAERR, id="empty-set-name"), pytest.param("absent.toml", sysexits.EX_NOINPUT, id="missing-file")])
@@ -65,4 +69,5 @@ def test_independent_corpus_and_selection_failures_accumulate(tmp_path: Path, ca
     assert _built(declaration, "Missing") == sysexits.EX_NOINPUT
     corpus, family = capsys.readouterr().err.splitlines()
     assert corpus.startswith(str(tmp_path / "missing.toml"))
-    assert (family.startswith("Set "), "Missing" in family) == (True, True)
+    assert family.startswith("Set ")
+    assert "Missing" in family

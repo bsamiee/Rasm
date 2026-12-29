@@ -52,11 +52,11 @@ class NodeEditor(msgspec.Struct, frozen=True, kw_only=True):
     def frame(self, *, selected: bool = False) -> Outcome[None]:
         """Fits every node, or the selected ones, in the editor once it has drawn them."""
         operator = bpy.ops.node.view_selected if selected else bpy.ops.node.view_all
-        return self._in_editor(lambda at, _: at.run(operator, accept=frozenset({"FINISHED"})))
+        return self._in_editor(lambda at: at.run(operator, accept=frozenset({"FINISHED"})))
 
     def edit[T](self, apply: Callable[[Self], Outcome[T]], /) -> Outcome[T]:
         """Applies an edit in the editor's context, given its current cursor and selection."""
-        return self._in_editor(lambda at, _: self._read(at).bind(apply))
+        return self._in_editor(lambda at: self._read(at).bind(apply))
 
     @classmethod
     def _read(cls, at: EditorArea) -> Outcome[Self]:
@@ -69,14 +69,13 @@ class NodeEditor(msgspec.Struct, frozen=True, kw_only=True):
             case _:
                 return Error(Fault.of(Reason.ABSENT, at.area, member=bpy.types.SpaceNodeEditor))
 
-    def _in_editor[T](self, apply: Callable[[EditorArea, bpy.types.SpaceNodeEditor], Outcome[T]], /) -> Outcome[T]:
+    def _in_editor[T](self, apply: Callable[[EditorArea], Outcome[T]], /) -> Outcome[T]:
         def invoked(at: EditorArea) -> Outcome[T]:
-            match at.area.spaces.active:
-                case bpy.types.SpaceNodeEditor(edit_tree=tree) as space if tree == self.tree:
-                    with at.override:
-                        return apply(at, space)
-                case _:
-                    return Error(Fault.of(Reason.ABSENT, at.area, member=bpy.types.SpaceNodeEditor))
+            space = at.area.spaces.active
+            if not isinstance(space, bpy.types.SpaceNodeEditor) or space.edit_tree != self.tree:
+                return Error(Fault.of(Reason.ABSENT, at.area, member=bpy.types.SpaceNodeEditor))
+            with at.override:
+                return apply(at)
 
         return present(self.target, bpy.types.Region, self.target.resolve()).bind(invoked)
 

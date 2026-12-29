@@ -21,6 +21,8 @@ from rasm.records.iterables import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+type LibrarySelection[T: bpy.types.ID] = Mapping[type[T], Iterable[str] | slice[int | None, int | None, int | None] | None]
+
 
 class _Source(Protocol):
     """What Blender states about a file while loading from it."""
@@ -67,6 +69,7 @@ class LibraryFile(msgspec.Struct, frozen=True):
     """Blend file on disk that data-blocks are linked or appended from.
 
     `link` and `append` load the named data-blocks at once under the options of `bpy.data.libraries.load` and return them in the order named, with a fault for each the file lacks.
+    A type mapped to `None` takes every name of that type. A slice selects names in the order the file offers them.
     """
 
     path: Path
@@ -83,11 +86,11 @@ class LibraryFile(msgspec.Struct, frozen=True):
         except (OSError, RuntimeError, ValueError) as error:
             return Error(Fault.of(Reason.UNREADABLE, path, error))
 
-    def link[T: bpy.types.ID](self, selection: Mapping[type[T], Iterable[str]], /, *, data: bpy.types.BlendData | None = None, **options: Unpack[_Linking]) -> Outcome[tuple[T, ...]]:
+    def link[T: bpy.types.ID](self, selection: LibrarySelection[T], /, *, data: bpy.types.BlendData | None = None, **options: Unpack[_Linking]) -> Outcome[tuple[T, ...]]:
         """Links data-blocks, which follow the file from then on."""
         return self._loaded(selection, data, lambda libraries, path: _library(libraries.load, path, link=True, **options))
 
-    def append[T: bpy.types.ID](self, selection: Mapping[type[T], Iterable[str]], /, *, data: bpy.types.BlendData | None = None, **options: Unpack[_Appending]) -> Outcome[tuple[T, ...]]:
+    def append[T: bpy.types.ID](self, selection: LibrarySelection[T], /, *, data: bpy.types.BlendData | None = None, **options: Unpack[_Appending]) -> Outcome[tuple[T, ...]]:
         """Copies data-blocks into the open file."""
         return self._loaded(selection, data, lambda libraries, path: _library(libraries.load, path, link=False, **options))
 
@@ -95,24 +98,25 @@ class LibraryFile(msgspec.Struct, frozen=True):
     def opened(self) -> Generator[Outcome[bpy.types.BlendData]]:
         """Yields everything the file holds in a database of its own, freed when the scope closes."""
         file = LibraryFile(self._resolved(bpy.data))
-        kinds = tuple(kind for kind in ID_COLLECTIONS if issubclass(kind, bpy.types.ID) and not issubclass(kind, bpy.types.WorkSpace))
+        selection = {kind: None for kind in ID_COLLECTIONS if issubclass(kind, bpy.types.ID) and not issubclass(kind, bpy.types.WorkSpace | bpy.types.Library)}
         with bpy.data.temp_data(filepath="") as data:
-            yield file.contents().bind(lambda contents: file.link({kind: contents.names(kind) for kind in kinds}, data=data)).map(lambda _: data)
+            yield file.link(selection, data=data).map(lambda _: data)
 
     def _resolved(self, data: bpy.types.BlendData, /) -> Path:
         return Path(bpy.path.abspath(str(self.path), start=str(Path(data.filepath).parent))).absolute()
 
     def _loaded[T: bpy.types.ID](
-        self, selection: Mapping[type[T], Iterable[str]], database: bpy.types.BlendData | None, load: Callable[[bpy.types.BlendDataLibraries, str], AbstractContextManager[tuple[_Source, object]]], /
+        self, selection: LibrarySelection[T], database: bpy.types.BlendData | None, load: Callable[[bpy.types.BlendDataLibraries, str], AbstractContextManager[tuple[_Source, object]]], /
     ) -> Outcome[tuple[T, ...]]:
         data = bpy.data if database is None else database
         path = self._resolved(data)
         absent = partial(Fault.of, Reason.ABSENT, path)
-        wanted = tuple((kind, collection_name(kind), name) for kind, names in selection.items() for name in names)
-        requests = {store: tuple(dict.fromkeys(names)) for store, names in grouped((store, name) for _, store, name in wanted).items()}
         try:
             with load(data.libraries, str(path)) as (source, target):
-                offered = {store: frozenset(getattr(source, store, ())) for store in requests}
+                selected = tuple((kind, collection_name(kind), slice(None) if names is None else names) for kind, names in selection.items())
+                offered: dict[str, dict[str, None]] = {store: dict.fromkeys(getattr(source, store, ())) for _, store, _ in selected}
+                wanted = tuple((kind, store, name) for kind, store, names in selected for name in (tuple(offered[store])[names] if isinstance(names, slice) else names))
+                requests = grouped(dict.fromkeys((store, name) for _, store, name in wanted))
                 missing = tuple(name for store, names in requests.items() for name in names if name not in offered[store])
                 if missing:
                     return accumulated(Error(absent(member=name)) for name in missing)
@@ -204,9 +208,11 @@ def resync_overrides(
     Returns:
         What a person still has to settle, or a fault for each hierarchy that was not rebuilt, the others done.
     """
-    local = (held for block in bpy.data.all_ids if block.library is None and (held := block.override_library) is not None and held.is_in_hierarchy)
-    whole = dict.fromkeys(root for held in local if (root := held.hierarchy_root) is not None and root.library is None)
-    readable = (root for root in whole if (own := root.override_library) is not None and own.reference is not None and not own.reference.is_missing)
+
+    def readable() -> Iterable[bpy.types.ID]:
+        local = (held for block in bpy.data.all_ids if block.library is None and (held := block.override_library) is not None and held.is_in_hierarchy)
+        whole = dict.fromkeys(root for held in local if (root := held.hierarchy_root) is not None and root.library is None)
+        return (root for root in whole if (own := root.override_library) is not None and own.reference is not None and not own.reference.is_missing)
 
     def resynced(name: str, root: IdReference[bpy.types.ID]) -> Outcome[bool]:
         def rebuilt(held: bpy.types.IDOverrideLibrary) -> Outcome[bool]:
@@ -214,7 +220,7 @@ def resync_overrides(
 
         return root.resolve().bind(_override).bind(rebuilt).filter_with(bool, lambda _: Fault.of(Reason.ABSENT, name, member="linked reference"))
 
-    roots = tuple((root.name_full, IdReference.of(root)) for root in (readable if blocks is None else blocks))
+    roots = tuple((root.name_full, IdReference.of(root)) for root in (readable() if blocks is None else blocks))
     return accumulated(starmap(resynced, roots)).map(lambda _: OverrideResync.current())
 
 

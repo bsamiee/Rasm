@@ -17,7 +17,7 @@ from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions import array_api
 from rasm.nodes.expressions.conditions import menu_switch, switch, where
 from rasm.nodes.expressions.textures import Noise
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, vector_math, vector_rotate
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, RGB, vector_math, vector_rotate
 from rasm.rasters.arithmetic import smoothstep
 from rasm.rasters.sampling.integration import placement, Population
 from rasm.rasters.sampling.noise import Seed, stream
@@ -102,7 +102,7 @@ class Raindrops(CompositorRecord, frozen=True, kw_only=True):
         falling = vector_rotate(frame.point, slant) + combine_xyz(0.0, self.clock.time() * drops.spacing)
         site = vector_math("FLOOR", falling / drops.spacing)
         first, second = (random_values(self.seed, float(stream(Raindrops, index)), site["X"], site["Y"]) for index in range(2))
-        draws = tuple(draw[channel] for draw in (first, second) for channel in ("Red", "Green", "Blue"))
+        draws = tuple(draw[channel] for draw in (first, second) for channel in RGB)
         x, y, radius, gain = placement(
             (site["X"], site["Y"]), draws, array_api.exp2, spacing=drops.spacing, diameter=math("MULTIPLY", drops.spacing, drops.size), variation=drops.variation, spread=drops.spread
         )

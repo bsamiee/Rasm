@@ -1,18 +1,18 @@
 """Share one folder of renders between open Blenders, and keep what Blender rendered apart."""
 
-from collections.abc import Callable
+from copy import replace
 import datetime
 from pathlib import Path
 
 import bpy
 from expression import NOTHING, Ok, Some
-import numpy
 import OpenImageIO
 import PyOpenColorIO
 import pytest
 
 from rasm.addons.settings.preferences import PreferencesPage
 from rasm.blender_host.addons import Registered
+from rasm.blender_host.pixels import assert_pixels_close, solid_frame
 from rasm.blender_host.scenes import emission_plane
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.rna.writes import write
@@ -44,15 +44,9 @@ def _filled(files: RenderFiles) -> Outcome[int]:
 
 
 @pytest.fixture
-def opened(registered: Registered, tmp_path: Path) -> Callable[[], tuple[StoredRenders, list[frozenset[ContentHash]]]]:
-    """Open the case's folder as one more session, with what it hears is gone."""
-    log = registered(()).log
-
-    def session() -> tuple[StoredRenders, list[frozenset[ContentHash]]]:
-        gone: list[frozenset[ContentHash]] = []
-        return StoredRenders(folder=tmp_path / "history", log=log, changed=gone.append, interval=0.0, patience=datetime.timedelta()), gone
-
-    return session
+def archive(registered: Registered, tmp_path: Path) -> StoredRenders:
+    """Read the case's history on every access and report lock conflicts immediately."""
+    return StoredRenders(folder=tmp_path / "history", log=registered(()).log, changed=lambda _gone: None, interval=0.0, patience=datetime.timedelta())
 
 
 @pytest.fixture
@@ -66,24 +60,25 @@ def history(registered: Registered) -> RenderHistory:
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_two_sessions_keep_each_others_renders_notes_and_removals(opened: Callable[[], tuple[StoredRenders, list[frozenset[ContentHash]]]]) -> None:
+def test_two_sessions_keep_each_others_renders_notes_and_removals(archive: StoredRenders) -> None:
     """Store from both sessions, note in one, store the same picture again and remove in the other. A note written while the picture is stored again is refused, not lost."""
-    (ours, _), (theirs, heard) = opened(), opened()
+    heard: list[frozenset[ContentHash]] = []
+    theirs = replace(archive, changed=heard.append)
     first, second = _render(1), _render(2)
-    settled(ours.add(first, _filled))
+    settled(archive.add(first, _filled))
     settled(theirs.add(second, _filled))
-    assert ours.renders == theirs.renders == (second, first)
+    assert archive.renders == theirs.renders == (second, first)
 
-    noted = settled(ours.annotate(first.key, "client pick"))
+    noted = settled(archive.annotate(first.key, "client pick"))
     assert theirs.get(first.key) == Some(noted)
 
     def noted_meanwhile(files: RenderFiles) -> Outcome[int]:
-        refused(ours.annotate(first.key, "never kept"), Reason.LOCKED)
+        refused(archive.annotate(first.key, "never kept"), Reason.LOCKED)
         return _filled(files)
 
     assert settled(theirs.add(first, noted_meanwhile)).note == "client pick"
 
-    settled(ours.remove((first.key,)))
+    settled(archive.remove((first.key,)))
     assert theirs.renders == (second,)
     assert heard[-1] == {first.key}
     refused(theirs.annotate(first.key, "too late"), Reason.ABSENT)
@@ -91,22 +86,23 @@ def test_two_sessions_keep_each_others_renders_notes_and_removals(opened: Callab
 
 
 @pytest.mark.parametrize("own_scenes", [False, True], ids=["cameras of one scene", "a scene for each camera"])
-def test_render_before_is_of_the_same_camera_and_outlives_the_limit(opened: Callable[[], tuple[StoredRenders, list[frozenset[ContentHash]]]], *, own_scenes: bool) -> None:
+def test_render_before_is_of_the_same_camera_and_outlives_the_limit(archive: StoredRenders, *, own_scenes: bool) -> None:
     """Render twelve cameras twice under a limit of ten, beside another project with a scene and camera of the same names."""
-    renders, _ = opened()
-    elsewhere, picked = _render(0, "Camera 1", "/jobs/other.blend"), _render(1, "Camera 1", "/jobs/other.blend")
+    elsewhere, picked = (_render(minute, "Camera 1", "/jobs/other.blend") for minute in range(2))
     cameras = tuple(f"Camera {number}" for number in range(12))
-    takes = tuple(tuple(_render(2 + 12 * take + index, camera, scene=camera if own_scenes else "Kiosk") for index, camera in enumerate(cameras)) for take in range(2))
-    for render in (elsewhere, picked, *takes[0], *takes[1]):
-        settled(renders.add(render, _filled))
-    settled(renders.annotate(picked.key, "approved"))
+    first, second = (tuple(_render(start + index, camera, scene=camera if own_scenes else "Kiosk") for index, camera in enumerate(cameras)) for start in (2, 2 + len(cameras)))
+    for render in (elsewhere, picked, *first, *second):
+        settled(archive.add(render, _filled))
+    settled(archive.annotate(picked.key, "approved"))
 
-    settled(renders.trim(10, (), takes[1][-1].origin.blend_file))
+    settled(archive.trim(10, (), second[-1].origin.blend_file))
 
-    assert {render.key for render in renders.renders} == {render.key for render in (picked, *takes[0], *takes[1])}
-    assert [renders.before(render) for render in takes[1]] == list(map(Some, takes[0]))
-    assert renders.before(takes[0][1]) == NOTHING
-    assert {held for render in takes[1] for held in renders.latest("", render.origin).values()} == set(takes[1])
+    assert archive.renders == (*reversed(second), *reversed(first), replace(picked, note="approved"))
+    assert list(map(archive.before, second)) == list(map(Some, first))
+    assert archive.before(first[1]) == NOTHING
+    latest = dict(zip(cameras, second, strict=True))
+    for camera, render in latest.items():
+        assert archive.latest("", render.origin) == ({camera: render} if own_scenes else latest)
 
 
 def test_render_history_deduplicates_identical_renders_and_isolates_selected(history: RenderHistory, tmp_path: Path, ocio_config: PyOpenColorIO.Config) -> None:
@@ -115,7 +111,7 @@ def test_render_history_deduplicates_identical_renders_and_isolates_selected(his
     settings, start = Snapshot.of(bpy.types.Scene, {"frame_current": 1}), datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
 
     def record(seconds: int, shade: float, frame: int) -> None:
-        rgba = numpy.full((4, 4, 4), (shade, shade, shade, 1.0), dtype=numpy.float32)
+        rgba = solid_frame(4, shade)
         spec = OpenImageIO.ImageSpec(4, 4, 4, OpenImageIO.FLOAT)
         spec.channelnames = tuple(f"ViewLayer.Combined.{channel}" for channel in "RGBA")
         path = settled(emitted(tmp_path / f"{seconds}.exr", (Subimage(spec=spec, pixels=lambda: Ok(rgba)),)))
@@ -135,7 +131,7 @@ def test_render_history_deduplicates_identical_renders_and_isolates_selected(his
     assert len({render.key for render in (newest, changed_pixels, earliest)}) == 3
     for render, shade in ((newest, 0.8), (changed_pixels, 0.8), (earliest, 0.4)):
         image = settled(settled(history.completed(render)).read())
-        numpy.testing.assert_allclose(image.pixels, numpy.full((4, 4, 4), (shade, shade, shade, 1.0), dtype=numpy.float32), atol=1e-6)
+        assert_pixels_close(image.pixels, solid_frame(4, shade), atol=1e-6)
 
     assert history.key(bpy.data.images.new("PlainImage", width=2, height=2)) == NOTHING
     refused(history.selected(bpy.context), Reason.ABSENT)

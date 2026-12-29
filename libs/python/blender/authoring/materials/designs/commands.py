@@ -51,7 +51,7 @@ _BLENDER_MARKS: Final = frozenset(("crease_edge", "bevel_weight_edge", "freestyl
 class StageChoice(bpy.types.PropertyGroup):
     """What to add as a step: a stage, one of its presets, or a design of this file or the library, and the step it follows."""
 
-    step: Annotated[str, bpy.props.StringProperty(name="Step", options={"SKIP_SAVE"}, search=lambda _owner, context, _text: (*_layable(context), *_offered(surfaces=True)))]
+    step: Annotated[str, bpy.props.StringProperty(name="Step", options={"SKIP_SAVE"}, search=lambda _owner, context, _text: _choices(context, fields=False))]
     after: Annotated[str, bpy.props.StringProperty(name="After", options={"HIDDEN", "SKIP_SAVE"})]
 
 
@@ -62,7 +62,10 @@ class StepChoice(bpy.types.PropertyGroup):
     direction: Annotated[int, bpy.props.IntProperty(name="Direction", min=-1, max=1, options={"HIDDEN"})]
     control: Annotated[str, bpy.props.StringProperty(name="Control", options={"HIDDEN"})]
     field: Annotated[
-        str, bpy.props.StringProperty(name="Field", description="Field already in the design, or a kind to add", options={"SKIP_SAVE"}, search=lambda _owner, context, _text: _fields(context))
+        str,
+        bpy.props.StringProperty(
+            name="Field", description="Field already in the design, or a kind to add", options={"SKIP_SAVE"}, search=lambda _owner, context, _text: _choices(context, fields=True)
+        ),
     ]
 
 
@@ -88,29 +91,22 @@ class InDesignEditor(Condition, frozen=True, kw_only=True):
 # --- [CHOICES]
 
 
-def _offered(*, surfaces: bool) -> tuple[tuple[str, str], ...]:
-    """Lists stages or fields with their presets, each under its role and its source."""
-
-    def rows(listing: Listing, /) -> tuple[tuple[str, str], ...]:
-        return tuple(
-            (name, label(stage.role)) if preset is None else (f"{name}.{preset.name}", " · ".join(filter(None, (label(stage.role), preset.source))))
-            for name, stage in sorted(listing.stages.items(), key=lambda row: (row[1].role, row[0]))
-            if surfaces is (stage.role is not Role.FIELD)
-            for preset in (None, *stage.settings)
-        )
-
-    return offered_listing().map(rows).default_value(())
-
-
-def _layable(context: bpy.types.Context, /) -> tuple[tuple[str, str], ...]:
-    own = MaterialDesign.tree_of(context).default_value(None)
-    trees = ((tree.name_full, "This File" if tree.library is None else tree.library.name) for tree in design_trees() if own is None or not tree.lays(own))
-    return (*trees, *((name, "Library") for name in offered_listing().map(lambda listing: tuple(listing.chains)).default_value(())))
-
-
-def _fields(context: bpy.types.Context, /) -> tuple[tuple[str, str], ...]:
-    held = (node for tree in MaterialDesign.tree_of(context).to_option().to_list() for node in tree.nodes if isinstance(node, StageNode) and node.role is Role.FIELD)
-    return (*((node.name, node.label or label(node.stage)) for node in held), *_offered(surfaces=False))
+def _choices(context: bpy.types.Context, /, *, fields: bool) -> tuple[tuple[str, str], ...]:
+    """Lists existing fields or designs first, then the stages and presets that can stand in their place."""
+    own, listing = MaterialDesign.tree_of(context).default_value(None), offered_listing().default_value(None)
+    if fields:
+        current = ((node.name, node.label or label(node.stage)) for node in (() if own is None else own.nodes) if isinstance(node, StageNode) and node.role is Role.FIELD)
+    else:
+        current = ((tree.name_full, "This File" if tree.library is None else tree.library.name) for tree in design_trees() if own is None or not tree.lays(own))
+    chains = ((name, "Library") for name in (() if fields or listing is None else listing.chains))
+    stages = () if listing is None else sorted(listing.stages.items(), key=lambda row: (row[1].role, row[0]))
+    choices = (
+        (name, label(stage.role)) if preset is None else (f"{name}.{preset.name}", " · ".join(filter(None, (label(stage.role), preset.source))))
+        for name, stage in stages
+        if fields is (stage.role is Role.FIELD)
+        for preset in (None, *stage.settings)
+    )
+    return (*current, *chains, *choices)
 
 
 # --- [LOOKUP]
@@ -137,11 +133,6 @@ def _grown(context: bpy.types.Context, name: str, /) -> Outcome[DesignTree]:
     return MaterialDesign.tree_of(context).map(lambda tree: tree.editable).default_with(lambda _: active_item(context).bind(started))
 
 
-def _known(name: str, /) -> Outcome[str]:
-    """Checks that the listing has a stage or field."""
-    return offered_listing().bind(lambda listing: named("listing", name, listing.stages)).map(lambda stage: stage.name)
-
-
 # --- [STEPS]
 
 
@@ -164,8 +155,10 @@ def add_design_step(call: Call[StageChoice]) -> Outcome[OperatorResult]:
             return Error(Fault.of(Reason.INVALID, tree, f"{laid.name} lays it already"))
         return Ok(tree.add(name, base, after=behind) if laid is None else tree.lay(laid, after=behind)).map(lambda _: Finished())
 
-    shipped = offered_listing().map(lambda listing: form.step in listing.chains).default_value(value=False)
-    step: Outcome[DesignTree | None] = Ok(shared) if shared is not None else LIBRARY[call.addon]().bind(opened) if shipped else _known(name).map(lambda _: None)
+    def listed(listing: Listing, /) -> Outcome[DesignTree | None]:
+        return LIBRARY[call.addon]().bind(opened) if form.step in listing.chains else named("listing", name, listing.stages).map(lambda _: None)
+
+    step = Ok(shared) if shared is not None else offered_listing().bind(listed)
     return step.bind(lambda laid: _grown(call.context, label(name) if laid is None else laid.name).bind(partial(added, laid)))
 
 
@@ -203,7 +196,7 @@ def follow_design_field(call: Call[StepChoice]) -> Outcome[None]:
 
     def followed(tree: DesignTree, node: StageNode | GroupNode, /) -> Outcome[None]:
         held, (name, _, base) = tree.nodes.get(form.field), form.field.partition(".")
-        field = Ok(held) if isinstance(held, StageNode) else _known(name).map(lambda _: tree.add(name, base))
+        field = Ok(held) if isinstance(held, StageNode) else offered_listing().bind(lambda listing: named("listing", name, listing.stages)).map(lambda stage: tree.add(stage.name, base))
         return field.bind(lambda source: tree.follow(node, form.control, source))
 
     return _staged(call).bind(lambda found: followed(*found))

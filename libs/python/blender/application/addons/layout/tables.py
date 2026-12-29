@@ -11,7 +11,7 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.items import Content, drawing, refusal
-from rasm.addons.layout.properties import CURVES, setting_label, template_of, value_columns
+from rasm.addons.layout.properties import CURVES, mixed_label, template_of, value_columns
 from rasm.addons.operators.operator import Draw
 from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.datablocks.ids.scopes import Scoped
@@ -81,7 +81,10 @@ class Table(msgspec.Struct, frozen=True, kw_only=True):
             ) -> tuple[tuple[str, ...], tuple[TableRow, ...]]:
                 titles = tuple(getattr(held, name.identifier) for held in owners)
                 return titles, tuple(
-                    TableRow(label=setting_label(setting, owners), cells=tuple(partial(_draw_setting, setting, added, context, held, addon) for held in owners))
+                    TableRow(
+                        label=mixed_label(setting, owners) or bpy.app.translations.pgettext_iface(setting.prop.name, setting.prop.translation_context),
+                        cells=tuple(partial(_draw_setting, setting, added, context, held, addon) for held in owners),
+                    )
                     for setting, added in settings
                     if owners
                 )
@@ -137,7 +140,7 @@ def _columns(layout: bpy.types.UILayout, count: int, /) -> tuple[bpy.types.UILay
 def _draw_setting(setting: Descriptor, added: Draw[BpyStruct] | None, context: bpy.types.Context, owner: BpyStruct, addon: Addon, layout: bpy.types.UILayout, /) -> None:
     """Draws a value with its added item beside it, or above a curve that needs the width."""
     name, column = setting.prop.identifier, layout.column()
-    template = template_of(setting.prop) if isinstance(setting.prop, bpy.types.PointerProperty) else None
+    template = template_of(setting.prop)
     for held in setting.owner_of(context, owner).to_list():
         line = column.row(align=True)
         if template is None:

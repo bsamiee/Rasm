@@ -1,5 +1,6 @@
 """Output name grammars, root containment, and versioned paths."""
 
+from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from enum import auto, StrEnum
 import functools
@@ -172,17 +173,15 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @functools.cached_property
     def _grammar(self) -> re.Pattern[str]:
-        patterns = self._patterns
-        first = {part: index for index, part in reversed(tuple(enumerate(self.parts))) if not isinstance(part, str)}
+        patterns = self._patterns.copy()
 
-        def named(index: int, part: Part) -> str:
-            match part:
-                case str(literal):
-                    return re.escape(literal)
-                case TextField() | NumberField():
-                    return f"(?P<{part.key}>{patterns[part].pattern})" if first[part] == index else f"(?P={part.key})"
+        def named(part: Part) -> str:
+            if isinstance(part, str):
+                return re.escape(part)
+            pattern = patterns.pop(part, None)
+            return f"(?P={part.key})" if pattern is None else f"(?P<{part.key}>{pattern.pattern})"
 
-        return re.compile("".join(starmap(named, enumerate(self.parts))))
+        return re.compile("".join(map(named, self.parts)))
 
     def parse(self, text: str) -> Outcome[Fields]:
         """Parses relative extensionless name, requiring repeated fields to agree."""
@@ -212,11 +211,12 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         keys = self.keys
         ignored = {NumberKey.VERSION, NumberKey.FRAME}
         widths = {field.key: field.width for field in self.fields if isinstance(field, NumberField) and field.key not in ignored}
-        selections = tuple(
-            (*selection.texts.items(), *((key, _padded(widths[key], count)) for key, count in selection.numbers.items() if key in widths))
-            for selection in ((fields,) if isinstance(fields, Fields) else fields)
-            if selection.texts.keys() <= keys and selection.numbers.keys() - ignored <= widths.keys()
-        )
+        selections = defaultdict[tuple[TextKey | NumberKey, ...], set[tuple[str, ...]]](set)
+        for selection in (fields,) if isinstance(fields, Fields) else fields:
+            if selection.texts.keys() <= keys and selection.numbers.keys() - ignored <= widths.keys():
+                values: dict[TextKey | NumberKey, str] = {**selection.texts, **{key: _padded(widths[key], count) for key, count in selection.numbers.items() if key in widths}}
+                columns = tuple(sorted(values))
+                selections[columns].add(tuple(map(values.__getitem__, columns)))
         if NumberKey.VERSION not in keys or not selections:
             return 1
 
@@ -232,7 +232,7 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 if file.is_file()
                 for text in spellings(file)
                 if (found := self._grammar.fullmatch(text)) is not None
-                if any(all(found[key] == value for key, value in selection) for selection in selections)
+                if any(tuple(found[key] for key in columns) in allowed for columns, allowed in selections.items())
             ),
             default=0,
         )

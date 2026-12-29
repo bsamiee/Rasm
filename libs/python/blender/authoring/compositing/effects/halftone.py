@@ -19,7 +19,7 @@ from rasm.compositing.operations.motion import RandomPattern
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.conditions import menu_switch, switch, where
 from rasm.nodes.expressions.textures import Voronoi
-from rasm.nodes.expressions.values import clamp, combine_color, Component, Expr, Input, math, mix, set_alpha, vector_math, vector_rotate
+from rasm.nodes.expressions.values import clamp, combine_color, Expr, Input, math, mix, RGB, RGBA, set_alpha, vector_math, vector_rotate
 from rasm.nodes.groups.definitions import node_group
 from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import Outcome
@@ -36,11 +36,6 @@ class Dot(DescribedEnum):
     DIAMOND = auto(), "Squares on a corner that meet at half tone"
     SQUARE = auto(), "Squares along the screen"
     LINE = auto(), "Lines that thicken with tone"
-
-    @property
-    def weights(self) -> tuple[float, float, float]:
-        """Weight of the distance across and along the screen, and which outline takes them: 0 weighted, 1 round, 2 square."""
-        return {Dot.ROUND: (1.0, 1.0, 1.0), Dot.ELLIPSE: (0.8, 1.2, 0.0), Dot.DIAMOND: (1.0, 1.0, 0.0), Dot.SQUARE: (1.0, 1.0, 2.0), Dot.LINE: (0.02, 1.98, 0.0)}[self]
 
 
 class HalftoneInks(DescribedEnum):
@@ -112,7 +107,8 @@ class Halftone(CompositorRecord, frozen=True, kw_only=True):
         """
         source, frame, process = inputs.color, inputs.space, self.process
         pitch = math("DIVIDE", 25.4, math("MULTIPLY", self.ruling, self.print_width))
-        centered, weights = frame.point - frame.extent * 0.5, menu_switch(self.dot, {dot: dot.weights for dot in Dot})
+        centered = frame.point - frame.extent * 0.5
+        weights = menu_switch(self.dot, {Dot.ROUND: (1.0, 1.0, 1.0), Dot.ELLIPSE: (0.8, 1.2, 0.0), Dot.DIAMOND: (1.0, 1.0, 0.0), Dot.SQUARE: (1.0, 1.0, 2.0), Dot.LINE: (0.02, 1.98, 0.0)})
 
         def printed(tone: Expr, instance: int, gain: Input[float], *, phase: Input = (0.0, 0.0, 0.0), scale: Input[float] = 1.0, turn: Input[float] = 0.0) -> Expr:
             """Coverage of one plate."""
@@ -131,21 +127,21 @@ class Halftone(CompositorRecord, frozen=True, kw_only=True):
         inked = printed(1.0 - clamp(grayscale(straight(source))), 0, self.mono.dot_gain)
         single = set_alpha(mix(inked, self.paper, mix(self.ink_lift, self.mono.color, self.paper)), source["Alpha"])
 
-        inks: tuple[tuple[Component, ProcessInk], ...] = (("Red", process.cyan), ("Green", process.magenta), ("Blue", process.yellow), ("Alpha", process.black))
+        inks = process.cyan, process.magenta, process.yellow, process.black
 
         def registered(ink: ProcessInk) -> Expr:
             """The picture under a plate shifted on the print."""
             shift = vector_math("SCALE", ink.registration, math("DIVIDE", 1.0, self.print_width))
             return uv_mapped(source, frame.sampled((frame.point - shift) / frame.extent), extension=("Extend", "Extend"))
 
-        beneath = tuple(registered(ink) for _, ink in inks)
+        beneath = tuple(map(registered, inks))
         covered = reduce(partial(math, "MAXIMUM"), (picture["Alpha"] for picture in beneath))
         coverage = tuple(
             printed(separated(straight(picture), process.black_generation, process.total_ink)[channel], instance, ink.dot_gain, phase=ink.phase, scale=ink.scale, turn=ink.angle)
             * (picture["Alpha"] / covered)
-            for instance, (picture, (channel, ink)) in enumerate(zip(beneath, inks, strict=True))
+            for instance, (picture, channel, ink) in enumerate(zip(beneath, RGBA, inks, strict=True))
         )
-        overprint = reduce(lambda stock, layer: mix(layer[0], stock, layer[1].color, blend="MULTIPLY"), zip(coverage, (ink for _, ink in inks), strict=True), self.paper)
+        overprint = reduce(lambda stock, layer: mix(layer[0], stock, layer[1].color, blend="MULTIPLY"), zip(coverage, inks, strict=True), self.paper)
         proof = mix(self.ink_lift, overprint, self.paper)
         shown = set_alpha(menu_switch(process.plate, dict(zip(HalftonePlate, (proof, *(1.0 - plate for plate in coverage)), strict=True))), covered)
         chosen = menu_switch(self.inks, {HalftoneInks.MONO: single, HalftoneInks.PROCESS: shown})
@@ -167,7 +163,7 @@ def separated(image: Annotated[Expr, bpy.types.NodeSocketColor], black_generatio
     Returns:
         Cyan, magenta, yellow and black in the red, green, blue and alpha channels.
     """
-    red, green, blue = (clamp(image[channel]) for channel in ("Red", "Green", "Blue"))
+    red, green, blue = (clamp(image[channel]) for channel in RGB)
     black = math("MINIMUM", (1.0 - math("MAXIMUM", math("MAXIMUM", red, green), blue)) * black_generation, total_ink)
     cyan, magenta, yellow = (math("DIVIDE", 1.0 - light - black, 1.0 - black, clamp=True) for light in (red, green, blue))
     allowed = math("DIVIDE", math("SUBTRACT", total_ink, black), cyan + magenta + yellow, clamp=True)
@@ -194,7 +190,7 @@ def screen(
         pitch: Distance between dots.
         resolution: Pixels per unit of position along the coarser axis.
         irregularity: Random shift of each dot within its cell.
-        weights: `Dot.weights` of the shape.
+        weights: Weights of the two axes, followed by the outline type. Zero uses both weights, one a circle and two a square.
         tone: Share of each cell to cover.
 
     Returns:

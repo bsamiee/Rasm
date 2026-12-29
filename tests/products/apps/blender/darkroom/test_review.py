@@ -11,7 +11,7 @@ import pytest
 from rasm.addons.addon import Addon
 from rasm.addons.screens.areas import AreaQuery
 from rasm.blender_host.compositing import EffectPlacement
-from rasm.blender_host.pixels import assert_pixels_close
+from rasm.blender_host.pixels import assert_pixels_close, solid_frame
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.scenes import assign, emission_plane, use_cycles
 from rasm.compositing.effects.color.exposure import Exposure, gain, LocalExposure
@@ -21,8 +21,8 @@ from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import Reason
 from rasm.render.compositor_effects import Enabled
 from rasm.render.execution.render import RenderCall
-from rasm.review.exposure import Reading
-from rasm.review.frames import Frames, FrameSource
+from rasm.review.exposure import AutoExposure, Reading
+from rasm.review.frames import Frame, Frames, FrameSource
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -60,11 +60,17 @@ def test_each_render_slot_shows_its_own_light_and_the_codes_it_clips(
         _, source = settled(frames.source(addon, bpy.context)).value
         return source
 
-    def holds(stops: float, clipped: float) -> None:
-        frame = settled(frames.decoded(addon, shown()))
-        assert_pixels_close(frame.linear[..., :3], numpy.full((8, 8, 3), light, dtype=numpy.float32) * numpy.float32(2.0**stops), atol=2e-3, label=f"{stops} stops")
+    def displayed(frame: Frame) -> ImageFile:
+        return settled(frame.shown(settled(frames.view(bpy.context))))
+
+    def holds(stops: float, clipped: float) -> tuple[FrameSource, Frame]:
+        source = shown()
+        frame = settled(frames.decoded(addon, source))
+        expected = solid_frame(8, *light)[..., :3] * numpy.float32(2.0**stops)
+        assert_pixels_close(frame.linear[..., :3], expected, atol=2e-3, label=f"{stops} stops")
         clipping = frame.clipping().value
         assert (clipping.percent(clipping.low), clipping.percent(clipping.high)) == (0.0, clipped)
+        return source, frame
 
     with bpy.context.temp_override(window=window, area=area, scene=camera_scene):
         rendered()
@@ -77,14 +83,11 @@ def test_each_render_slot_shows_its_own_light_and_the_codes_it_clips(
         rendered()
         holds(1.0, 100.0)
         slots.active_index = first
-        holds(0.0, 0.0)
-
-        source = shown()
-        frame = settled(frames.decoded(addon, source))
-        plain = settled(frame.shown(settled(frames.view(bpy.context)))).pixels[..., :3]
+        source, frame = holds(0.0, 0.0)
+        plain = displayed(frame).pixels[..., :3]
         camera_scene.view_settings.exposure = 1.0
         assert shown() == source
-        assert (settled(frame.shown(settled(frames.view(bpy.context)))).pixels[..., :3] > plain).all()
+        assert (displayed(frame).pixels[..., :3] > plain).all()
         camera_scene.view_settings.exposure = 0.0
 
         settings = settled(extension.module("rasm.render.execution.slots").RENDER_HISTORY.read(addon))
@@ -101,14 +104,14 @@ def test_each_render_slot_shows_its_own_light_and_the_codes_it_clips(
             source = shown()
             frame = settled(frames.decoded(addon, source))
             before = settled(settled(history.earlier(addon, bpy.context, (source, frame))).formed(frame)).pixels
-            after = settled(frame.shown(settled(frames.view(bpy.context)))).pixels
-            assert_pixels_close(before[..., :3], after[..., :3], atol=2e-2, label="before effects")
+            assert_pixels_close(before[..., :3], displayed(frame).pixels[..., :3], atol=2e-2, label="before effects")
     assert settled(history.view(addon, camera_scene)).exposure == pytest.approx(1.0, abs=1e-5)
 
 
 def test_the_meter_brings_the_picture_to_middle_gray_and_follows_readings_that_agree(extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene) -> None:
     """Without an exposure it refuses. A picture 1.75 stops under takes those and the half stop asked for. After that a reading counts once a second agrees and it is off by more than the band, and goes half the way."""
-    meter, measured = extension.module("review").meter, extension.vendored(gain)
+    meter: AutoExposure = extension.module("review").meter
+    measured = extension.vendored(gain)
     fault, *_ = refused(call_operator(meter.metering.idname(addon), {}), Reason.FAILED, cause=RuntimeError)
     assert "Exposure" in str(fault.cause)
 
@@ -120,7 +123,7 @@ def test_the_meter_brings_the_picture_to_middle_gray_and_follows_readings_that_a
     settings = settled(meter.attachment.read(addon, camera_scene))
     settings.bias, settings.use_region = 0.5, False
     level = 0.18 * 2.0**-1.75
-    dark = numpy.full((8, 8, 4), (level, level, level, 1.0), dtype=numpy.float32)
+    dark = solid_frame(8, level)
     settled(meter.metered(addon, place_effect.held(exposed), extension.vendored(ImageFile)(pixels=dark, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR)))
     assert settled(measured(addon, camera_scene)) == pytest.approx(2.25, abs=1e-4)
 

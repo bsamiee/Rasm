@@ -14,14 +14,9 @@ from rasm.fonts.corpora import Corpus
 from rasm.fonts.faces import Face, OrnamentFace
 from rasm.fonts.opentype import OpenTypeFont, VerticalMetrics
 from rasm.fonts.scripts.languages import Coverage
-from rasm.fonts.sources.importing import imported
 from rasm.fonts.sources.outlines import Box
 from rasm.testing.fonts import draw_ttf, probe_font
 from rasm.testing.outcomes import settled
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-NASKH = Face(family="Probe", style="Regular", coverage=Coverage(texts=Corpus(prose=frozendict(fa=()))))
 
 # --- [FIXTURES] -------------------------------------------------------------------------
 
@@ -29,7 +24,7 @@ NASKH = Face(family="Probe", style="Regular", coverage=Coverage(texts=Corpus(pro
 @pytest.fixture(scope="module")
 def spelled() -> tuple[bytes, tuple[str, ...]]:
     """Returns a probe font and runs covering every letter and medial lam-alef shaping."""
-    data, codes = probe_font(22)
+    data, codes = probe_font()
     return data, ("سلام", *("".join(map(chr, codes[start : start + 5])) for start in range(len(codes))))
 
 
@@ -44,9 +39,10 @@ def test_a_font_shapes_alike_from_its_bytes_its_tables_and_its_woff2() -> None:
     font = settled(OpenTypeFont.of(data))
     run, empty = map(font.shaped, ("ab", ""))
     with TTFont(BytesIO(data)) as tables:
-        wrapped = (OpenTypeFont.of_tables(tables), settled(OpenTypeFont.of(font.woff2)))
-    assert [(held.upem, held.order, held.encoded, held.shaped("ab")) for held in wrapped] == [(font.upem, font.order, font.encoded, run)] * 2
-    assert (run.width, len(run.clusters)) == (850.0, 2)
+        wrapped = (font, OpenTypeFont.of_tables(tables), settled(OpenTypeFont.of(font.woff2)))
+    assert [(held.upem, held.order, held.encoded, held.shaped("ab")) for held in wrapped] == [(1000, (".notdef", "a", "b"), frozendict({97: "a", 98: "b"}), run)] * 3
+    assert (run.width, run.names) == (850.0, ("a", "b"))
+    assert run.clusters == ((run.glyphs[0],), (run.glyphs[1],))
     assert (empty.glyphs, empty.serialized) == ((), "")
 
 
@@ -74,7 +70,7 @@ def test_a_font_that_shaped_text_reaches_another_process() -> None:
     """A font in use copies as its contents, the way a worker process receives it, and shapes there as it did."""
     font = OpenTypeFont(data=draw_ttf({"a": (400, ((0, 0, 350, 500),))}))
     run = font.shaped("a")
-    assert font.tables.keys()
+    assert font.tables.getBestCmap() == {ord("a"): "a"}
     assert copy.deepcopy(font).shaped("a") == run
 
 
@@ -94,26 +90,27 @@ def test_an_ornament_set_builds_to_a_font_its_woff2_reads_back() -> None:
         assert "STAT" in read
 
 
-def test_a_face_builds_to_equal_bytes_and_to_a_ufo_that_shapes_as_its_font(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_face_builds_to_equal_bytes_and_to_a_ufo_that_shapes_as_its_font(naskh: Face, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Two builds of one face are the same bytes, with its glyph classes and mark positions. The UFO beside the font reads as an original of its own that sets the same marks on the same letters, and as the same bytes at any time once it states no date."""
     data, _ = probe_font(2, required=(0x0627, 0x0628))
-    face = copy.replace(NASKH, coverage=Coverage(texts=Corpus(prose=frozendict(fa=("ببا",)))))
+    face = copy.replace(naskh, coverage=Coverage(texts=Corpus(prose=frozendict(fa=("ببا",)))))
     build, again = (settled(Build.from_font(OpenTypeFont(data=data), face)) for _ in range(2))
     assert build.font.data == again.font.data
     assert {"GDEF", "GPOS"} <= set(build.font.tables.keys())
     build.ufo.info.openTypeHeadCreated = None
-    build.ufo.save(tmp_path / "Probe.ufo")
+    path = tmp_path / "Probe.ufo"
+    build.ufo.save(path)
 
     def read(epoch: str, /) -> OpenTypeFont:
         monkeypatch.setenv("SOURCE_DATE_EPOCH", epoch)
-        return settled(OpenTypeFont.read(tmp_path / "Probe.ufo"))
+        return settled(OpenTypeFont.read(path))
 
     font = read("0")
     assert font.shaped("بَبا").serialized == build.font.shaped("بَبا").serialized
     assert read("1000000000") == font
 
 
-def test_a_build_keeps_the_license_its_original_states() -> None:
+def test_a_build_keeps_the_license_its_original_states(naskh: Face) -> None:
     """The designer, license and embedding permission of an original reach the font and the UFO, where a person edits them."""
     with TTFont(BytesIO(draw_ttf({"a": (400, ((0, 0, 350, 500),))}))) as tables, BytesIO() as buffer:
         vars(tables["OS/2"])["fsType"] = 8
@@ -121,17 +118,17 @@ def test_a_build_keeps_the_license_its_original_states() -> None:
             tables["name"].setName(text, number, 3, 1, 0x409)
         tables.save(buffer)
         original = OpenTypeFont(data=buffer.getvalue())
-    build = settled(imported(original, NASKH).bind(Build.of))
+    build = settled(Build.from_font(original, naskh, steps=()))
     assert (build.font.info.embedding, build.font.info.names) == ((3,), frozendict({9: "A Designer", 13: "Licensed to one press"}))
     assert (build.ufo.info.openTypeNameLicense, build.ufo.info.openTypeOS2Type) == ("Licensed to one press", [3])
 
 
-def test_contextual_rules_over_one_class_share_a_subtable() -> None:
+def test_contextual_rules_over_one_class_share_a_subtable(naskh: Face) -> None:
     """Dozens of rules after the same two letters and an exception after one of them compile to two subtables, as one for each rule passes the offsets a layout table can address."""
     before, root, after = ascii_letters[:2], ascii_letters[2], ascii_letters[2:]
     rules = " ".join(f"sub [{' '.join(before)}] {root}' {letter} by {letter};" for letter in after[1:])
     data = draw_ttf(dict.fromkeys(ascii_letters, (300, ((0, 0, 100, 100),))), features=f"feature calt {{ {rules} ignore sub {before[0]} {root}' {root}; }} calt;")
-    lookups = settled(imported(OpenTypeFont(data=data), NASKH).bind(Build.of)).font.tables["GSUB"].table.LookupList.Lookup
+    lookups = settled(Build.from_font(OpenTypeFont(data=data), naskh, steps=())).font.tables["GSUB"].table.LookupList.Lookup
     assert [len(lookup.SubTable) for lookup in lookups if lookup.LookupType == 6] == [2]
 
 
@@ -153,9 +150,9 @@ def test_ornaments_deduplicates_shapes_keeps_tiles_drops_text_and_adds_nbsp() ->
     assert font.outline(font.encoded[0xE101]).bounds == Box(-20, 0, 420, 400)
 
 
-def test_a_family_shares_the_line_of_its_tallest_face() -> None:
+def test_a_family_shares_the_line_of_its_tallest_face(naskh: Face) -> None:
     """A face takes the line of the family's tallest one and its greatest Windows extents, in its font and its UFO alike, its own heights kept."""
-    build = settled(imported(OpenTypeFont(data=draw_ttf({"x": (500, ((50, 0, 450, 512),))})), NASKH).bind(Build.of))
+    build = settled(Build.from_font(OpenTypeFont(data=draw_ttf({"x": (500, ((50, 0, 450, 512),))})), naskh, steps=()))
     tall, wide = VerticalMetrics(ascender=2920, descender=-1280, win_ascent=950, win_descent=1310), VerticalMetrics(ascender=900, descender=-200, win_ascent=3950, win_descent=310)
     moved = build.with_metrics(build.font.metrics.aligned((build.font.metrics, tall, wide)))
     metrics, info = moved.font.metrics, moved.ufo.info

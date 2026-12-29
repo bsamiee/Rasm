@@ -55,27 +55,10 @@ class Codec(FieldEnum):
     writers: frozenset[str]
     lossy: bool
 
-
-class Plain(Case, frozen=True, kw_only=True):
-    """Codec without level."""
-
-    margin = 0
-    codec: Codec = Codec.NONE
-
-    @property
-    def writers(self) -> frozenset[str]:
-        """Writers the codec names."""
-        return self.codec.writers
-
-    @property
-    def lossy(self) -> bool:
-        """Whether codec discards data."""
-        return self.codec.lossy
-
     @property
     def attributes(self) -> tuple[tuple[str, OpenImageIO.TypeDesc, str | int], ...]:
         """Spec attributes the codec sets."""
-        return (("compression", OpenImageIO.TypeString, self.codec.value),)
+        return (("compression", OpenImageIO.TypeString, self.value),)
 
 
 class Deflate(Case, frozen=True, kw_only=True):
@@ -83,7 +66,6 @@ class Deflate(Case, frozen=True, kw_only=True):
 
     writers = frozenset({"openexr", "png", "tiff"})
     lossy = False
-    margin = 0
     level: Annotated[int, msgspec.Meta(ge=1, le=9)] = 6
 
     @property
@@ -121,7 +103,6 @@ class Quality(Case, frozen=True, kw_only=True):
 
     writers = frozenset({"jpeg", "webp"})
     lossy = True
-    margin = 0
     level: Annotated[int, msgspec.Meta(ge=0, le=100)] = 90
 
     @property
@@ -130,7 +111,7 @@ class Quality(Case, frozen=True, kw_only=True):
         return (("CompressionQuality", OpenImageIO.TypeInt, self.level),)
 
 
-type Compression = Plain | Deflate | Dwa | Quality
+type Compression = Codec | Deflate | Dwa | Quality
 
 
 class Storage(msgspec.Struct, frozen=True, kw_only=True):
@@ -148,7 +129,7 @@ class Storage(msgspec.Struct, frozen=True, kw_only=True):
     def stored(self, plane: NDArray[numpy.float32], /, *, alpha_channel: int | None = None, straight: bool = False) -> NDArray[Coded]:
         """Returns associated float values as stored: integer depths coded from unassociated values, half floats clipped to the largest half less compression margin."""
         if self.depth is Depth.HALF:
-            bound = float(numpy.finfo(numpy.float16).max) - (0 if self.compression is None else self.compression.margin)
+            bound = float(numpy.finfo(numpy.float16).max) - (self.compression.margin if isinstance(self.compression, Dwa) else 0)
             plane = numpy.clip(plane, -bound, bound)
         return self.depth.coded(plane, self.coding, alpha_channel=alpha_channel, straight=straight)
 
@@ -205,7 +186,7 @@ class Format(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def compressions(self) -> tuple[Compression, ...]:
         """Compressions the writer accepts: each plain codec, and every other case at its defaults."""
-        cases: tuple[Compression, ...] = (*(Plain(codec=codec) for codec in Codec), Deflate(), Dwa(), Quality())
+        cases: tuple[Compression, ...] = (*Codec, Deflate(), Dwa(), Quality())
         return tuple(form for form in cases if self.name in form.writers)
 
     def stored[T: (Depth, Storage)](self, encoding: T) -> Outcome[T]:
@@ -243,4 +224,4 @@ def jpeg_decoded(data: bytes, /) -> Outcome[NDArray[numpy.uint8]]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Codec", "Compression", "Deflate", "Dwa", "Format", "Plain", "Quality", "Storage", "Subsampling", "generations", "jpeg_decoded", "jpeg_encoded"]
+__all__ = ["Codec", "Compression", "Deflate", "Dwa", "Format", "Quality", "Storage", "Subsampling", "generations", "jpeg_decoded", "jpeg_encoded"]

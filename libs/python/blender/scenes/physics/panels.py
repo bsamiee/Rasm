@@ -1,10 +1,9 @@
 """Smoke and fire in panels: what an object takes part as, the box they are solved in, and the commands that add, solve and remove them."""
 
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Generator, Iterable
 from contextlib import ExitStack, nullcontext
 from functools import partial
 from itertools import product
-from os.path import abspath
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Final
 
@@ -12,7 +11,7 @@ from bl_ui.properties_physics_common import PHYSICS_PT_add
 from bl_ui.space_view3d import VIEW3D_MT_volume_add
 import bpy
 from cachetools import LRUCache
-from expression import Error, Ok, Option, option
+from expression import Error, identity, Ok, Option, option
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -29,7 +28,7 @@ from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.jobs import JOBS
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
-from rasm.addons.panels import EditorRegion, Panel, StructReader
+from rasm.addons.panels import EditorRegion, Panel
 from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.collections import active_collection
 from rasm.datablocks.errors import bpy_call
@@ -37,19 +36,20 @@ from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
 from rasm.datablocks.evaluation.geometry import bound_corners
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.ids.references import IdReference
+from rasm.datablocks.ids.scopes import active_object
 from rasm.datablocks.meshes import write_mesh
 from rasm.datablocks.objects import create_object
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.datablocks.rna.enums import enum_items
-from rasm.datablocks.rna.structs import bpy_type, BpyStruct, context_member
+from rasm.datablocks.rna.structs import bpy_type, context_member
 from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
 from rasm.physics.recording import recorded, Recording
 from rasm.physics.settings import BODY, BoxSide, FluidDomain, FluidRole, Medium, PART, SmokeLook, SOURCE, SourceKind
 from rasm.physics.solving import FluidSolver
-from rasm.physics.volumes import DOMAIN, FOLDERS, forget_frames, frames_folder, MATERIALS, OBJECTS, show_frames, shown_folder, VOLUMES
+from rasm.physics.volumes import absolute_folder, DOMAIN, FOLDERS, forget_frames, frames_folder, MATERIALS, OBJECTS, show_frames, shown_folder, VOLUMES
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.records.progress import continued, portion, threaded
+from rasm.records.progress import chained, continued, threaded
 from rasm.records.transactions import commit
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -69,42 +69,6 @@ class SmokeAround(bpy.types.PropertyGroup):
     kind: Annotated[str, bpy.props.EnumProperty(name="Gives", description="What the selected objects give", items=enum_items(SourceKind), default=SourceKind.SMOKE)]
 
 
-class _Solve(msgspec.Struct, frozen=True, eq=False):
-    """One solve of a box: the scene read, the solver run on a thread of its own, and the frames shown."""
-
-    addon: Addon
-    scene: IdReference[bpy.types.Scene]
-    box: IdReference[bpy.types.Object]
-    path: Path
-    start: int
-    earlier: tuple[Path, ...]
-
-    def steps(self, reading: Generator[float, None, Outcome[Recording]], /) -> Generator[float, None, Outcome[OperatorResult]]:
-        """Reads, solves and shows, the last as one undo step."""
-        recording = yield from portion(reading, start=0.0, share=0.1)
-        if isinstance(recording, Error):
-            return recording
-        solver = SOLVERS[self.addon].setdefault(self.box, FluidSolver())
-        folders = FOLDERS[self.addon]
-        locked = folders.using(self.path)
-        if isinstance(locked, Error):
-            return locked
-        solved = yield from portion(threaded(solver.frames(recording.ok, self.path, *self.earlier, remember=folders.held.add)), start=0.1, share=0.9)
-        yield 1.0
-        return combined(self.scene.resolve(), self.box.resolve(), solved).bind(partial(self._shown, recording.ok))
-
-    def _shown(self, recording: Recording, scene: bpy.types.Scene, box: bpy.types.Object, path: Path, /) -> Outcome[OperatorResult]:
-        count = len(recording.frames)
-
-        def shown(settings: FluidDomain, folder: PurePosixPath) -> Outcome[OperatorResult]:
-            if scene.frame_start != self.start or Path(abspath(bpy.path.abspath(str(folder)))) != self.path or _role(self.addon, box) is not FluidRole.DOMAIN:
-                return Error(Fault.of(Reason.UNMET, box, member="the box, start frame and folder of this solve"))
-            made = show_frames(self.addon, scene, box, settings, folder / path.name, count, recording.quantities)
-            return made.map(lambda _: Finished(reports=(("INFO", f"Solved {count} frames"),)))
-
-        return DOMAIN.read(self.addon, box).bind(lambda settings: frames_folder(box, settings).bind(partial(shown, settings)))
-
-
 class SmokeAndFire(msgspec.Struct, frozen=True, kw_only=True):
     """Settings, commands and panel of solved smoke and fire. The panel stands in the Physics tab and at each further place in `at`."""
 
@@ -120,14 +84,11 @@ class SmokeAndFire(msgspec.Struct, frozen=True, kw_only=True):
         def opened(path: str) -> Outcome[None]:
             return FOLDERS[addon].opened(addon, path)
 
-        def saved(path: str) -> Outcome[None]:
-            return FOLDERS[addon].saved(addon, path)
-
         folders = (
             FOLDERS,
             Handler(bpy.app.handlers.load_post, opened),
             Startup(lambda: Ok(None) if FOLDERS[addon].loaded else opened("" if bpy.data.is_dirty else bpy.data.filepath)),
-            Handler(bpy.app.handlers.save_post, saved),
+            Handler(bpy.app.handlers.save_post, lambda path: FOLDERS[addon].saved(addon, path)),
             Handler(bpy.app.handlers.exit_pre, lambda recover: closing(recover=recover)),
         )
         return bpy_type(bpy.types.Menu, VIEW3D_MT_volume_add.__name__).map(
@@ -149,27 +110,28 @@ class SmokeAndFire(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def panel(self) -> Panel:
         """Commands over the part the active object takes and its settings."""
+        commands = Layout.row(Button(smoke_add, text="Add..."), Button(smoke_solve, text="Solve"), Button(smoke_remove, text="", icon="TRASH"), align=True)
+        box = Panel(
+            key="smoke_box",
+            title="Box",
+            header=(Form(DOMAIN).panel_header,),
+            items=(
+                *properties(DOMAIN, "cells", "refinement", "medium", "closed", "wind"),
+                _group("motion", "drag", "buoyancy", "swirl", "fading", "cooling"),
+                _group("look", "look", "density", "fuel", "brightness", closed=False),
+                _group("frames", "lead", "substeps", "objects", "use_velocity", "folder"),
+            ),
+        )
+        pages: dict[str, tuple[Panel, ...]] = {
+            FluidRole.SOURCE: (Panel(key="smoke_source", title="Source", items=(Form(SOURCE),)),),
+            FluidRole.BODY: (Panel(key="smoke_body", title="In the Way", items=(Form(BODY),)),),
+            FluidRole.DOMAIN: (box,),
+        }
         return Panel(
             key="smoke_and_fire",
-            items=(
-                Layout.row(Button(smoke_add, text="Add..."), Button(smoke_solve, text="Solve"), Button(smoke_remove, text="", icon="TRASH"), align=True),
-                Label(_status),
-                Property(DataPath(PART, "role", owner=_active)),
-                Panel(key="smoke_source", title="Source", data=_taking(FluidRole.SOURCE), items=(Form(SOURCE),)),
-                Panel(key="smoke_body", title="In the Way", data=_taking(FluidRole.BODY), items=(Form(BODY),)),
-                Panel(
-                    key="smoke_box",
-                    title="Box",
-                    data=_taking(FluidRole.DOMAIN),
-                    header=(Form(DOMAIN).panel_header,),
-                    items=(
-                        *properties(DOMAIN, "cells", "refinement", "medium", "closed", "wind"),
-                        _group("motion", "drag", "buoyancy", "swirl", "fading", "cooling"),
-                        _group("look", "look", "density", "fuel", "brightness", closed=False),
-                        _group("frames", "lead", "substeps", "objects", "use_velocity", "folder"),
-                    ),
-                ),
-            ),
+            data=DataPath(bpy.types.ViewLayer, ACTIVE_OBJECT.descriptor.path),
+            items=(commands, Label(_status), Property(DataPath(PART, "role"), pages=pages)),
+            absent=(commands,),
             default_closed=True,
         )
 
@@ -183,26 +145,13 @@ def _group(key: str, /, *names: str, closed: bool = True) -> Panel:
     return Panel(key=f"smoke_{key}", title=key.title(), items=properties(DOMAIN, *names), default_closed=closed)
 
 
-def _active(_addon: Addon, context: bpy.types.Context) -> Option[bpy.types.Object]:
-    return context_member(context, bpy.types.ViewLayer).to_option().bind(lambda layer: option.of_optional(layer.objects.active))
-
-
 def _role(addon: Addon, item: bpy.types.Object, /) -> FluidRole:
     return PART.read(addon, item).map(lambda part: FluidRole(part.role)).default_value(FluidRole.NONE)
 
 
-def _taking(role: FluidRole, /) -> Callable[[Addon], Outcome[StructReader]]:
-    """Finds the active object where it takes one part."""
-
-    def read(addon: Addon, context: bpy.types.Context, _data: BpyStruct) -> tuple[BpyStruct, ...]:
-        return tuple(_active(addon, context).filter(lambda item: _role(addon, item) is role).to_list())
-
-    return lambda addon: Ok(partial(read, addon))
-
-
 def _near(addon: Addon, context: bpy.types.Context, /) -> Option[bpy.types.Object]:
     """Finds the active object where it is a box, or the box whose smoke it is."""
-    held = _active(addon, context).to_list()
+    held = context_member(context, bpy.types.ViewLayer).bind(active_object).to_option().to_list()
     return option.of_optional(next((item for active in held for item in (active, active.parent) if item is not None and _role(addon, item) is FluidRole.DOMAIN), None))
 
 
@@ -297,14 +246,37 @@ def smoke_solve(call: Call) -> Generator[float, None, Outcome[OperatorResult]]:
 
     def prepared(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, box: bpy.types.Object) -> Outcome[Generator[float, None, Outcome[OperatorResult]]]:
         def steps(folder: PurePosixPath) -> Generator[float, None, Outcome[OperatorResult]]:
-            path = Path(abspath(bpy.path.abspath(str(folder))))
-            solve = _Solve(addon, IdReference.of(scene), IdReference.of(box), path, scene.frame_start, tuple(shown_folder(addon, box).to_list()))
-            return solve.steps(recorded(addon, scene, layer, box))
+            solve = partial(_solve, addon, IdReference.of(scene), IdReference.of(box), scene.frame_start, absolute_folder(folder), shown_folder(addon, box))
+            return chained(recorded(addon, scene, layer, box), solve, share=0.1)
 
         return DOMAIN.read(addon, box).bind(lambda settings: frames_folder(box, settings)).map(steps)
 
     held = combined(context_member(context, bpy.types.Scene), context_member(context, bpy.types.ViewLayer), _box(addon, context))
-    return (yield from continued(held.bind(prepared), lambda steps: steps))
+    return (yield from continued(held.bind(prepared), identity))
+
+
+def _solve(
+    addon: Addon, scene: IdReference[bpy.types.Scene], box: IdReference[bpy.types.Object], start: int, path: Path, earlier: Option[Path], recording: Recording, /
+) -> Generator[float, None, Outcome[OperatorResult]]:
+    """Shows the completed solve only if its box, folder and start frame still agree."""
+    folders, solver = FOLDERS[addon], SOLVERS[addon].setdefault(box, FluidSolver())
+    locked = folders.using(path)
+    if isinstance(locked, Error):
+        return locked
+    solved = yield from threaded(solver.frames(recording, path, *earlier.to_list(), remember=folders.held.add))
+    yield 1.0
+
+    def display(current: bpy.types.Scene, domain: bpy.types.Object, result: Path) -> Outcome[OperatorResult]:
+        def shown(settings: FluidDomain, destination: PurePosixPath) -> Outcome[OperatorResult]:
+            if current.frame_start != start or absolute_folder(destination) != path or _role(addon, domain) is not FluidRole.DOMAIN:
+                return Error(Fault.of(Reason.UNMET, domain, member="the box, start frame and folder of this solve"))
+            count = len(recording.frames)
+            made = show_frames(addon, current, domain, settings, destination / result.name, count, recording.quantities)
+            return made.map(lambda _: Finished(reports=(("INFO", f"Solved {count} frames"),)))
+
+        return DOMAIN.read(addon, domain).bind(lambda settings: frames_folder(domain, settings).bind(partial(shown, settings)))
+
+    return combined(scene.resolve(), box.resolve(), solved).bind(display)
 
 
 @Operator.of()

@@ -52,8 +52,7 @@ class PathEdits(msgspec.Struct, frozen=True, kw_only=True):
 
     def undo(self, *, data: bpy.types.BlendData | None = None, reload: bool = False) -> "PathEdits":
         """Writes the original text back wherever the edited text still stands, returning the edits that redo it."""
-        placed = _places(bpy.data if data is None else data)
-        return rewrite_paths(lambda owner, path, _: self.originals.get(placed(owner, path)), data=data, reload=reload, linked=True)
+        return rewrite_paths(self, data=data, reload=reload, linked=True)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -194,7 +193,7 @@ def _respelled(owner: bpy.types.ID, path: str, location: Path, data: bpy.types.B
 
 
 def rewrite_paths(
-    rewrite: Callable[[bpy.types.ID, str, bpy.types.BlendDataPathMeta], Path | str | None],
+    rewrite: PathEdits | Callable[[bpy.types.ID, str, bpy.types.BlendDataPathMeta], Path | str | None],
     /,
     *,
     data: bpy.types.BlendData | None = None,
@@ -205,7 +204,7 @@ def rewrite_paths(
     """Writes what `rewrite` returns for each path, `None` keeping it. A library that another one links keeps its path, as that one's file states it.
 
     Args:
-        rewrite: Text for a path of a data-block, from the text it holds and Blender's facts about it, or the file it is to name, relative to the blend where the path was.
+        rewrite: Text for a path of a data-block, from the text it holds and Blender's facts about it, or the file it is to name, relative to the blend where the path was. Pass earlier edits to undo them.
         data: Database to edit, the open file's by default.
         reload: Whether the edited images and libraries are read again.
         linked: Whether paths of linked data-blocks change as well, which lasts until their library loads again.
@@ -217,12 +216,16 @@ def rewrite_paths(
     database = bpy.data if data is None else data
     edits: dict[tuple[IdReference[bpy.types.ID], str, int], str] = {}
     moved: dict[tuple[IdReference[bpy.types.ID], str, int], str] = {}
-    placed = _places(database)
+    counts: Counter[IdReference[bpy.types.ID]] = Counter()
+    identified = cache(partial(IdReference.of, data=database))
 
     def visited(owner: bpy.types.ID, path: str, meta: bpy.types.BlendDataPathMeta) -> str | None:
         if meta.is_readonly or (isinstance(owner, bpy.types.Library) and owner.parent is not None):
             return None
-        chosen, (held, _, place) = rewrite(owner, path, meta), placed(owner, path)
+        held = identified(owner)
+        counts[held] += 1
+        place = counts[held]
+        chosen = rewrite.originals.get((held, path, place)) if isinstance(rewrite, PathEdits) else rewrite(owner, path, meta)
         text = _respelled(owner, path, chosen, database) if isinstance(chosen, Path) else chosen
         if text is None or text == path:
             return None
@@ -238,19 +241,6 @@ def rewrite_paths(
     answers = {key: read(*key[:2]) for key in moved}
     refused = tuple(fault for answer in answers.values() for fault in answer.swap().default_value(()))
     return PathEdits(originals=edits | {key: path for key, path in moved.items() if answers[key].is_ok()}, refused=refused)
-
-
-def _places(data: bpy.types.BlendData, /) -> Callable[[bpy.types.ID, str], tuple[IdReference[bpy.types.ID], str, int]]:
-    """Names each path of one visit by its data-block, its text and its place among that data-block's paths, as several can hold the same text."""
-    counts: Counter[IdReference[bpy.types.ID]] = Counter()
-    identified = cache(partial(IdReference.of, data=data))
-
-    def placed(owner: bpy.types.ID, path: str) -> tuple[IdReference[bpy.types.ID], str, int]:
-        held = identified(owner)
-        counts[held] += 1
-        return held, path, counts[held]
-
-    return placed
 
 
 def reload_library(library: bpy.types.Library, path: Path | str | None = None, /, *, data: bpy.types.BlendData | None = None) -> Outcome[bpy.types.Library]:

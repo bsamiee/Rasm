@@ -13,6 +13,7 @@ import PyOpenColorIO
 
 from rasm.compositing.color.curves import ramp
 from rasm.compositing.color.working_space import SceneColor
+from rasm.compositing.effects.declaration import stated
 from rasm.compositing.operations.masks import LUMINANCE, luminance_group
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.conditions import menu_switch
@@ -73,11 +74,7 @@ class Coloring(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def spectrum(self) -> Spectrum:
         """Colors of the chosen kind, from a record holding values."""
-        match self.kind:
-            case Expr(kind=node):
-                raise TypeError(f"kind reads {node.__name__}, not a value")
-            case kind:
-                return {SpectrumKind.TINT: self.tint, SpectrumKind.INCANDESCENCE: self.incandescence, SpectrumKind.GRADIENT: self.gradient}[kind]
+        return {SpectrumKind.TINT: self.tint, SpectrumKind.INCANDESCENCE: self.incandescence, SpectrumKind.GRADIENT: self.gradient}[stated(self.kind)]
 
 
 class Emission(Coloring, frozen=True, kw_only=True):

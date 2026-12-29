@@ -6,7 +6,6 @@ from math import pi, radians, tau
 from typing import Annotated, Final
 
 import bpy
-from expression import Some
 import msgspec
 import PyOpenColorIO
 
@@ -15,6 +14,7 @@ from rasm.compositing.operations.coordinates import dimensions, FrameSpace, uv_m
 from rasm.compositing.operations.shapes import box, coverage, ellipse, Region
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.conditions import menu_switch, switch
+from rasm.nodes.expressions.textures import MapRange
 from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, vector_math
 from rasm.nodes.groups.definitions import group_input, node_group, NodeGroup
 from rasm.nodes.interfaces.panels import Interface
@@ -73,7 +73,7 @@ class MaskShape(msgspec.Struct, frozen=True, kw_only=True):
     def coverage(self, frame: FrameSpace, /) -> Expr:
         """Coverage from 1 inside to 0 outside, one half on the outline, inside a graph. A shape narrower than its fade is weaker, as under a blur."""
         area = self.region(frame)
-        return smoothstep(coverage(area.distance, Some(area.width), self.feather, 1.0 / frame.greater)) * (area.width > 0.0)
+        return smoothstep(coverage(area.distance, area.width, self.feather, 1.0 / frame.greater)) * (area.width > 0.0)
 
 
 class HueRange(msgspec.Struct, frozen=True, kw_only=True):
@@ -214,13 +214,8 @@ def centered_stroke(core: Expr, width: Input[float], /) -> Expr:
 @node_group(bpy.types.CompositorNodeTree, key="masks_edge")
 def edge(distance: Expr, softness: Input[float]) -> Expr:
     """Smoothstep edge over a signed distance, an inclusive step at zero softness."""
-    soft = Expr(
-        kind=bpy.types.ShaderNodeMapRange,
-        inputs=(("Value", distance), ("From Min", math("MULTIPLY", softness, -1.0)), ("From Max", 0.0), ("To Min", 0.0), ("To Max", 1.0)),
-        members={"interpolation_type": "SMOOTHSTEP", "clamp": True},
-        socket="Result",
-    )
-    return switch(math("GREATER_THAN", softness, 0.0), 1.0 - (distance < 0.0), soft)
+    soft = MapRange(interpolation_type="SMOOTHSTEP", from_min=math("MULTIPLY", softness, -1.0), from_max=0.0, to_min=0.0, to_max=1.0).node(distance, socket="Result")
+    return switch(math("GREATER_THAN", softness, 0.0), distance >= 0.0, soft)
 
 
 @node_group(bpy.types.CompositorNodeTree, key="masks_band")
@@ -247,7 +242,7 @@ def transition_mask(image: Annotated[Expr, bpy.types.NodeSocketColor], aspect: I
     low, high = (math(operation, corner["X"], 0.0) + math(operation, corner["Y"], 0.0) for operation in ("MINIMUM", "MAXIMUM"))
     travel = (vector_math("DOT_PRODUCT", frame.point, direction) - low) / (high - low)
     soft = math("DIVIDE", math("MULTIPLY", completion, math("ADD", softness, 1.0)) - travel, softness, clamp=True)
-    revealed = switch(math("GREATER_THAN", softness, 0.0), 1.0 - (travel > completion), soft)
+    revealed = switch(math("GREATER_THAN", softness, 0.0), travel <= completion, soft)
     return switch(math("LESS_THAN", completion, 1.0), 1.0, switch(math("GREATER_THAN", completion, 0.0), 0.0, revealed))
 
 

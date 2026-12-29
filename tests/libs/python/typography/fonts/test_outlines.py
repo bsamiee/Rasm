@@ -52,7 +52,7 @@ def _recorded(*points: tuple[tuple[float, float], str | None]) -> RecordingPoint
 @pytest.fixture(scope="module")
 def contours() -> tuple[tuple[tuple[Point, ...], ...], ...]:
     """Returns the contours of every probe glyph that fills any area, drawn outside the budget that reads them."""
-    font = OpenTypeFont(data=probe_font(22)[0])
+    font = OpenTypeFont(data=probe_font()[0])
     return tuple(outline.contours for name in font.order if (outline := font.outline(name)).area > 0)
 
 
@@ -212,7 +212,7 @@ def test_swept_straight_segment_matches_analytic_parallelogram_area_and_perimete
 def test_swept_quadratic_splits_at_nib_parallel_tangent_without_self_folding() -> None:
     """A horizontal 120-unit nib swept along `x=300t, y=600t(1-t)` splits at its horizontal apex with zero self-intersection hole and exact analytic Minkowski area `30240 + 2880 + 1920 = 35040`."""
     ribbon = _outline(((0, 0), (150, 300, False), (300, 0))).swept(120.0, 0.0)
-    ((_,),) = (piece.contours for piece in ribbon.pieces)
+    assert [len(piece.contours) for piece in ribbon.pieces] == [1]
     assert ribbon.area == pytest.approx(35040.0, abs=1.0)
 
 
@@ -246,5 +246,5 @@ def test_round_pen_closed_square_matches_analytic_rounded_frame_area() -> None:
     """A round pen of width `w < S` along a closed square of side `S` produces one frame piece with an inner hole and exact rounded-corner area."""
     side, width = 200.0, 40.0
     frame = Box(0.0, 0.0, side, side).outline.stroked(width, closed=True)
-    ((_, _),) = (piece.contours for piece in frame.pieces)
+    assert [len(piece.contours) for piece in frame.pieces] == [2]
     assert frame.area == pytest.approx((side + width) ** 2 - (4.0 - math.pi) * (width / 2) ** 2 - (side - width) ** 2, rel=1e-2, abs=6.0)

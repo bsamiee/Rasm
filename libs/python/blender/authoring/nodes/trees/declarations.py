@@ -81,16 +81,9 @@ def write_declaration(holder: bpy.types.ID | bpy.types.Node, namespace: str, rec
     name, encoded = property_identifier(namespace, slot), msgspec.msgpack.encode(record, enc_hook=numpy.generic.item)
     prior = holder.get(name)
 
-    def restore() -> None:
-        match prior:
-            case None:
-                holder.pop(name, None)
-            case _:
-                holder[name] = prior
-
     def stored(_: None) -> bool:
         if rollback is not None:
-            rollback.callback(restore)
+            rollback.callback(lambda: holder.pop(name, None) if prior is None else holder.__setitem__(name, prior))
         return True
 
     return Ok(False) if encoded == prior else bpy_call(name, holder.__setitem__, name, encoded).map(stored)

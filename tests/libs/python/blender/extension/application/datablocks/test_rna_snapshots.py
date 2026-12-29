@@ -214,13 +214,14 @@ def test_snapshot_refines_light_subtype_resizes_collections_and_projects_locks(r
     attachment = Attachment(key="rows_probe", form=_RuntimeSettings, owner=bpy.types.Scene)
     active = registered((attachment,))
     settings = settled(attachment.read(active, scene))
-    r0, r1 = settings.rows.add(), settings.rows.add()
-    r0.label, r0.value = "alpha", 11
-    r1.label, r1.value = "beta", 22
+    rows = [("alpha", 11), ("beta", 22)]
+    for label, value in rows:
+        row = settings.rows.add()
+        row.label, row.value = label, value
     two_rows = settled(Snapshot.capture(settings, owned=active.owns))
     settings.rows.clear()
     settled(two_rows.apply(settings).outcome)
-    assert [(row.label, row.value) for row in settings.rows] == [("alpha", 11), ("beta", 22)]
+    assert [(row.label, row.value) for row in settings.rows] == rows
 
     refused(Snapshot.parsed("corrupt", "{not-json"), Reason.UNREADABLE)
     other_spot.energy = 1.0
@@ -255,22 +256,27 @@ def test_recovery_three_way_revert_preserves_user_edits_after_reload(scene: bpy.
     assert settled(edit.revert(scene)) is None
 
 
-@pytest.mark.parametrize("order", [("solo", "sets"), ("sets", "solo")], ids=["first-in", "last-in"])
-def test_edits_of_one_member_come_off_in_any_order(scene: bpy.types.Scene, blend_file: BlendFile, order: tuple[str, str]) -> None:
+@pytest.mark.parametrize("first, second, expected", [("solo", "sets", (300, True, 85.0)), ("sets", "solo", (150, True, 50.0))], ids=["first-in", "last-in"])
+def test_edits_of_one_member_come_off_in_any_order(scene: bpy.types.Scene, blend_file: BlendFile, first: str, second: str, expected: tuple[int, bool, float]) -> None:
     """Two extensions change the same members, the second one after a person moved the frame range. The file is opened again between the edits and the first taken back."""
     camera = bpy.data.cameras.new("Lens")
     camera.lens, scene.frame_start, scene.frame_end = 35.0, 10, 100
-    edits = {name: RevertibleEdit.of(name, "edit") for name in ("solo", "sets")}
-    settled(edits["solo"].apply(scene, ((scene, Snapshot.of(bpy.types.Scene, {"frame_end": 200, "render.use_border": True})), (camera, Snapshot.of(bpy.types.Camera, {"lens": 50.0})))))
+    edits = {name: RevertibleEdit.of(name, "edit") for name in (first, second)}
+
+    def apply(name: str, end: int, lens: float) -> None:
+        framing = Snapshot.of(bpy.types.Scene, {"frame_end": end, "render.use_border": True})
+        settled(edits[name].apply(scene, ((scene, framing), (camera, Snapshot.of(bpy.types.Camera, {"lens": lens})))))
+
+    apply("solo", 200, 50.0)
     scene.frame_end = 150
-    settled(edits["sets"].apply(scene, ((scene, Snapshot.of(bpy.types.Scene, {"frame_end": 300, "render.use_border": True})), (camera, Snapshot.of(bpy.types.Camera, {"lens": 85.0})))))
+    apply("sets", 300, 85.0)
     camera.use_fake_user = True
 
     scene = blend_file.reload()
-    camera, (first, second) = bpy.data.cameras["Lens"], order
+    camera = bpy.data.cameras["Lens"]
     assert settled(edits[first].revert(scene)) is not None
-    assert (scene.frame_end, scene.render.use_border, camera.lens) == ((300, True, 85.0) if first == "solo" else (150, True, 50.0))
-    settled(edits[second].revert(scene))
+    assert (scene.frame_end, scene.render.use_border, camera.lens) == expected
+    assert settled(edits[second].revert(scene)) is not None
     assert (scene.frame_start, scene.frame_end, scene.render.use_border, camera.lens) == (10, 150, False, 35.0)
     assert settled(edits[second].revert(scene)) is None
     assert not any(collection.name.startswith(".") for collection in bpy.data.collections)

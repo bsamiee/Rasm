@@ -258,11 +258,9 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             made = self.maps(channels=asked) if held[1] is None else self.write(held[1], name=bpy.path.clean_name(title), channels=asked)
             return (yield from chained(made, shown, share=0.75))
 
-        return (
-            yield from continued(
-                combined(listed(None if self.library is None else self.library.listing), Ok(folder) if folder is not None else texture_folder() if self.filed else Ok(None)).outcome, baked
-            )
-        )
+        listing = listed(None if self.library is None else self.library.listing)
+        home = texture_folder() if folder is None and self.filed else Ok(folder)
+        return (yield from continued(combined(listing, home).outcome, baked))
 
     # --- [TILES]
 
@@ -272,20 +270,16 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         stated = self._identity(tile, channels) if prior else Ok("")
         if isinstance(stated, Error) or (prior and stated.ok == prior):
             return stated.map(lambda _: path)
+
+        def written(domain: SurfaceDomain, /) -> Generator[float, None, Outcome[Path]]:
+            def streamed(raster: Raster, /) -> Generator[float, None, Outcome[Path]]:
+                read = partial(self._reading, channels, raster)
+                texels = 2**23 if self._lit(domain) else 2**22
+                return continued(self._identity(tile, channels), lambda identity: MaterialMaps.stream(path, raster.shape, read, texels=texels, identity=identity))
+
+            return chained(self._raster(scope, domain), streamed, share=0.05)
+
         with ExitStack() as scope:
-
-            def written(domain: SurfaceDomain, /) -> Generator[float, None, Outcome[Path]]:
-
-                def streamed(raster: Raster, /) -> Generator[float, None, Outcome[Path]]:
-                    read = partial(self._reading, channels, raster)
-                    return (
-                        yield from continued(
-                            self._identity(tile, channels), lambda identity: MaterialMaps.stream(path, self.settings.shape, read, texels=2**23 if self._lit(domain) else 2**22, identity=identity)
-                        )
-                    )
-
-                return (yield from chained(self._raster(scope, domain), streamed, share=0.05))
-
             return (yield from chained(self._measuring(tile), written, share=0.25))
 
     def _measuring(self, tile: int, /) -> Generator[float, None, Outcome[SurfaceDomain]]:
@@ -298,12 +292,13 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def _raster(self, scope: ExitStack, domain: SurfaceDomain, /) -> Generator[float, None, Outcome[Raster]]:
         """Lays everything the object wears over one tile, to be read while the scope is open."""
+        listing = None if self.library is None else self.library.listing
 
         def lit(over: SurfaceDomain, /) -> Outcome[Raster]:
-            listing = None if self.library is None else self.library.listing
             return node_surface(scope, self.context, over, self._lit(over), white_luminance=self.settings.white_luminance, listing=listing)
 
-        return (yield from continued(form_slots(domain, {**dict.fromkeys(self.nodes, lit), **self.surfaces}), partial(self.settings.raster, domain)))
+        formed = form_slots(domain, {**dict.fromkeys(self.nodes, lit), **self.surfaces})
+        return continued(formed, partial(self.settings.raster, domain))
 
     def _reading(self, channels: tuple[str, ...] | None, raster: Raster, window: Window | None = None, /) -> Generator[float, None, Outcome[MaterialMaps]]:
         """Reads the properties asked for, by default all that are stored, with the normals of shader nodes, which say how a surface faces beside its height."""

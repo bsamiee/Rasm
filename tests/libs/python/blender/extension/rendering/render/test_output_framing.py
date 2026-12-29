@@ -41,10 +41,10 @@ from rasm.testing.outcomes import refused, settled
 @pytest.mark.parametrize(
     "sensor_fit, size, aspect, expected",
     [
-        ("AUTO", (200, 100), 1.0, Some(Fraction(240, 200))),
-        ("AUTO", (100, 200), 1.0, Some(Fraction(240, 200))),
-        ("HORIZONTAL", (100, 200), 1.0, Some(Fraction(120, 100))),
-        ("VERTICAL", (200, 100), 2.0, Some(Fraction(120, 100))),
+        ("AUTO", (200, 101), 1.0, Some(Fraction(240, 200))),
+        ("AUTO", (101, 200), 1.0, Some(Fraction(240, 200))),
+        ("HORIZONTAL", (101, 200), 1.0, Some(Fraction(121, 101))),
+        ("VERTICAL", (200, 101), 2.0, Some(Fraction(121, 101))),
         ("AUTO", (10, 15), 2.0, Some(Fraction(12, 10))),
         ("AUTO", (0, 0), 1.0, NOTHING),
     ],
@@ -81,7 +81,9 @@ def test_overscan_widens_a_camera_around_its_center_and_is_taken_back(
     bigger = settled(add_overscan(camera_scene, share, "studio"))
     assert bigger.picture_size == bigger.size == (frame.resolution_x, frame.resolution_y) == grown
     assert {name: getattr(optics, name) for name in lens} == pytest.approx(widened, rel=1e-4)
-    assert settled(base_framing(camera_scene, "studio")) is not None
+    original = settled(base_framing(camera_scene, "studio"))
+    assert original is not None
+    assert (original.size, original.overscan) == (size, share)
 
     assert settled(remove_overscan(camera_scene, "studio"))
     assert (frame.resolution_x, frame.resolution_y) == size
@@ -133,7 +135,7 @@ def test_output_path_composition_versioning_and_file_output_paths(scene: bpy.typ
     assert literal_path == render_output_directory / "ACME" / "sh010" / "v002" / "ViewLayer" / "Image" / "0012.exr"
 
     assert settled(path.file("ViewLayer", Output.BEAUTY, 12, item="Color {camera}", suffix=".exr")) == literal_path.parent.parent / "Color {camera}" / literal_path.name
-    old = literal_path.parent.parent.parent.parent / "v009" / "ViewLayer" / "Diffuse" / literal_path.name
+    old = literal_path.parents[3] / "v009" / "ViewLayer" / "Diffuse" / literal_path.name
     for taken in (literal_path, old):
         taken.parent.mkdir(parents=True)
         taken.touch()
@@ -174,14 +176,14 @@ def test_output_format_held_restoration(scene: bpy.types.Scene) -> None:
     """State how an 8-bit and a float format round, and restore the first once the scope that wrote the other closes."""
     settings = scene.render.image_settings
     settled(write(settings, {"file_format": "PNG", "color_mode": "RGBA", "color_depth": "8"}))
-    assert OutputFormat.stored(settings).code_step == pytest.approx(1.0 / 255.0)
-    assert OutputFormat.stored(settings).rounds_straight
+    png = OutputFormat.stored(settings)
+    assert png.code_step == pytest.approx(1.0 / 255.0)
+    assert png.rounds_straight
 
     with ExitStack() as scope:
         settled(write(settings, settled(OutputFormat.exr(Output.DATA, layered=False)).values, scope=scope))
-        assert settings.file_format == "OPEN_EXR"
-        assert OutputFormat.stored(settings).code_step == 0.0
-        assert not OutputFormat.stored(settings).rounds_straight
+        exr = OutputFormat.stored(settings)
+        assert (settings.file_format, exr.code_step, exr.rounds_straight) == ("OPEN_EXR", 0.0, False)
     assert (settings.file_format, settings.color_depth) == ("PNG", "8")
 
 
@@ -223,17 +225,18 @@ def test_compositor_capacity_enforces_device_limit(camera_scene: bpy.types.Scene
 @pytest.mark.parametrize(
     "display, codec, depth, faults",
     [
-        ("sRGB", "H264", "8", set[RenderReason]()),
-        ("Rec.2100-PQ", "H264", "10", {RenderReason.UNSUPPORTED_FORMAT}),
-        ("Rec.2100-PQ", "H265", "8", {RenderReason.UNSUPPORTED_FORMAT}),
-        ("Rec.2100-PQ", "H265", "10", set[RenderReason]()),
+        ("sRGB", "H264", "8", ()),
+        ("Rec.2100-PQ", "H264", "8", ((RenderReason.UNSUPPORTED_FORMAT, "H264"), (RenderReason.UNSUPPORTED_FORMAT, "8"))),
+        ("Rec.2100-PQ", "H264", "10", ((RenderReason.UNSUPPORTED_FORMAT, "H264"),)),
+        ("Rec.2100-PQ", "H265", "8", ((RenderReason.UNSUPPORTED_FORMAT, "8"),)),
+        ("Rec.2100-PQ", "H265", "10", ()),
     ],
 )
-def test_an_hdr_movie_takes_a_codec_and_a_depth_that_keep_its_range(scene: bpy.types.Scene, display: str, codec: str, depth: str, faults: set[RenderReason]) -> None:
+def test_an_hdr_movie_takes_a_codec_and_a_depth_that_keep_its_range(scene: bpy.types.Scene, display: str, codec: str, depth: str, faults: tuple[tuple[RenderReason, str], ...]) -> None:
     """Refuse a movie for an HDR display in 8 bits or in a codec without HDR, which one for an ordinary display takes."""
     settled(write(scene.render, {"image_settings.media_type": "VIDEO", "image_settings.color_depth": depth, "ffmpeg.format": "MPEG4", "ffmpeg.encoder": "SOFTWARE", "ffmpeg.codec": codec}))
     settled(write(scene, {"display_settings.display_device": display}))
-    assert {fault.reason for fault in preflight(scene).swap().default_value(())} == faults
+    assert tuple((fault.reason, fault.subject) for fault in preflight(scene).swap().default_value(())) == faults
 
 
 def test_preflight_audits_missing_files_empty_slots_nodes_and_measures_geometry(registered: Registered, scene: bpy.types.Scene, tmp_path: Path) -> None:

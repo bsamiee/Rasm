@@ -24,6 +24,7 @@ from rasm.rasters.analysis import temporal
 from rasm.rasters.analysis.temporal import TemporalFrame
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
+from rasm.records.iterables import grouped
 from rasm.render.cameras import view_cameras
 from rasm.render.execution.replay import COLOR_PASS, LayerPasses, MOTION_PASS, PassSource, ScenePasses, Tile
 from rasm.render.paths.templates import OutputPath, ScenePaths
@@ -210,10 +211,8 @@ def reconstructed(passes: PassSource, blend: Blend, /, *, scene: str, frames: Fr
             return blend(source, exposure, previous.get(place), following.get(place)).map(lambda plane: (place[0], Tile(view=place[1], planes=((COLOR_PASS, plane),))))
 
         def replaced(pictures: tuple[tuple[str, Tile], ...]) -> ScenePasses:
-            def colors(layer: str) -> Iterable[Outcome[Tile]]:
-                return (Ok(tile) for owner, tile in pictures if owner == layer)
-
-            return {layer: held.with_color(partial(colors, layer)) for layer, held in found.items()}
+            layers = grouped(pictures)
+            return {layer: held.with_color(partial(map, Ok, layers.get(layer, ()))) for layer, held in found.items()}
 
         return accumulated(starmap(beauty, current.items())).map(replaced)
 

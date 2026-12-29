@@ -18,6 +18,7 @@ from rasm.datablocks.animation import Keyframes
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions import array_api
 from rasm.nodes.expressions.conditions import menu_switches, switch
+from rasm.nodes.expressions.textures import WhiteNoise
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, set_alpha, vector_math
 from rasm.nodes.interfaces.controls import controls, item_key
 from rasm.nodes.interfaces.sockets import Socket
@@ -199,13 +200,7 @@ def frame_number() -> Expr:
 
 def random_values(seed: Input[float], noise: Input[float], pattern: Input[float] = 0, instance: Input[float] = 0) -> Expr:
     """Builds three uniform values from 0 to 1 of one noise, the same for the same seed, pattern and instance."""
-    return Expr(
-        kind=bpy.types.ShaderNodeTexWhiteNoise,
-        inputs=(("Vector", combine_xyz(seed, noise, pattern)), ("W", instance)),
-        members={"noise_dimensions": "4D"},
-        socket="Color",
-        socket_type=bpy.types.NodeSocketColor,
-    )
+    return WhiteNoise(noise_dimensions="4D").node(combine_xyz(seed, noise, pattern), instance, socket="Color")
 
 
 def random_offset(seed: Input[float], noise: Input[float], pattern: Input[float] = 0, instance: Input[float] = 0) -> Expr:

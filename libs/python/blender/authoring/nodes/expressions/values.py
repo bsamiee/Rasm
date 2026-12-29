@@ -10,7 +10,7 @@ import msgspec
 
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
-from rasm.nodes.interfaces.socket_types import base_socket, data_inputs, data_member, DATA_TYPES, declared_type, node_form, StructureType
+from rasm.nodes.interfaces.socket_types import base_socket, data_inputs, data_member, DATA_TYPES, declared_sockets, node_form, StructureType
 from rasm.nodes.settings.contents import NodeContent
 from rasm.records.fields import Identifier
 
@@ -20,7 +20,6 @@ if TYPE_CHECKING:
 # --- [VALUES] ---------------------------------------------------------------------------
 
 BLENDS: Final[Mapping[str, str]] = MappingProxyType({name: name for name in ("ADD", "DIVIDE", "MULTIPLY", "SUBTRACT")} | {"MAXIMUM": "LIGHTEN", "MINIMUM": "DARKEN"})
-ROTATION_AXES: Final[Mapping[object, str]] = MappingProxyType({None: "EULER_XYZ", (1.0, 0.0, 0.0): "X_AXIS", (0.0, 1.0, 0.0): "Y_AXIS", (0.0, 0.0, 1.0): "Z_AXIS"})
 SCALAR_OPERANDS: Final[Mapping[object, int]] = MappingProxyType({"REFRACT": 2, "SCALE": 1})
 SCALAR_SOCKETS: Final = (bpy.types.NodeSocketBool, bpy.types.NodeSocketInt, bpy.types.NodeSocketFloat)
 _VECTOR_OPERATIONS: Final = frozenset(item.identifier for item in Descriptor.of(bpy.types.ShaderNodeVectorMath, "operation", bpy.types.EnumProperty).prop.enum_items)
@@ -28,6 +27,12 @@ _VECTOR_OPERATIONS: Final = frozenset(item.identifier for item in Descriptor.of(
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Component = Literal["X", "Y", "Z", "Red", "Green", "Blue", "Alpha"]
+
+XYZ: Final[tuple[Component, ...]] = ("X", "Y", "Z")
+RGB: Final[tuple[Component, ...]] = ("Red", "Green", "Blue")
+RGBA: Final[tuple[Component, ...]] = (*RGB, "Alpha")
+ROTATION_AXES: Final = MappingProxyType({f"{axis}_AXIS": tuple(float(axis == lane) for lane in XYZ) for axis in XYZ})
+_ROTATIONS: Final[Mapping[object, str]] = MappingProxyType({None: "EULER_XYZ", **{axis: mode for mode, axis in ROTATION_AXES.items()}})
 
 if TYPE_CHECKING:
     type Input[T = Value] = T | Expr
@@ -152,7 +157,7 @@ class Expr(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     def __getitem__(self, component: Component) -> "Expr":
         """Reads one vector or color component."""
         match component:
-            case "X" | "Y" | "Z":
+            case _ if component in XYZ:
                 return self._vector_components.at(component, bpy.types.NodeSocketFloat)
             case "Alpha" if self.kind is bpy.types.ShaderNodeCombineColor:
                 alpha = next((value for address, value in self.inputs if address in {"Alpha", 3}), 1.0)
@@ -262,13 +267,13 @@ def positive(value: Input, /) -> Expr:
 
 def combine_xyz(x: Input[float] = 0.0, y: Input[float] = 0.0, z: Input[float] = 0.0) -> Expr:
     """Builds Combine XYZ vector of three scalars."""
-    return Expr(kind=bpy.types.ShaderNodeCombineXYZ, inputs=(("X", x), ("Y", y), ("Z", z)), socket="Vector", socket_type=bpy.types.NodeSocketVector)
+    return Expr(kind=bpy.types.ShaderNodeCombineXYZ, inputs=tuple(zip(XYZ, (x, y, z), strict=True)), socket="Vector", socket_type=bpy.types.NodeSocketVector)
 
 
 def combine_color(red: Input[float], green: Input[float], blue: Input[float], alpha: Input[float] = 1.0) -> Expr:
     """Combines RGB channels and carries opacity as a separate term for shader trees."""
-    opacity = () if alpha == 1.0 else (("Alpha", alpha),)
-    return Expr(kind=bpy.types.ShaderNodeCombineColor, inputs=(("Red", red), ("Green", green), ("Blue", blue), *opacity), members={"mode": "RGB"}, socket=0, socket_type=bpy.types.NodeSocketColor)
+    channels = (red, green, blue) if alpha == 1.0 else (red, green, blue, alpha)
+    return Expr(kind=bpy.types.ShaderNodeCombineColor, inputs=tuple(zip(RGBA, channels, strict=False)), members={"mode": "RGB"}, socket=0, socket_type=bpy.types.NodeSocketColor)
 
 
 def set_alpha(image: Input, alpha: Input, /, *, mask: bool = False) -> Expr:
@@ -279,7 +284,7 @@ def set_alpha(image: Input, alpha: Input, /, *, mask: bool = False) -> Expr:
 
 def vector_rotate(value: Input, turn: Input, axis: Input = (0.0, 0.0, 1.0), /, *, center: Input = None, inverted: bool = False) -> Expr:
     """Turns a vector counterclockwise by an angle about an axis, or by three XYZ Euler angles about none."""
-    mode = ROTATION_AXES.get(axis, "AXIS_ANGLE")
+    mode = _ROTATIONS.get(axis, "AXIS_ANGLE")
     given = {"Vector": value, "Center": center, "Axis": axis if mode == "AXIS_ANGLE" else None, "Rotation" if mode == "EULER_XYZ" else "Angle": turn}
     return Expr.of(bpy.types.ShaderNodeVectorRotate, inputs=given, socket="Vector", socket_type=bpy.types.NodeSocketVector, rotation_type=mode, invert=inverted)
 
@@ -348,7 +353,7 @@ def socket_type_of(*terms: Input) -> type[bpy.types.NodeSocket]:
 
 def output_type(kind: type[bpy.types.Node], socket: str | int, members: Mapping[str, Value], /) -> type[bpy.types.NodeSocket]:
     """Socket type of an output by the template of its class, else as Blender makes the node under its modes, a number where the node has no such output yet."""
-    template = declared_type(kind, socket, output=True)
+    template = declared_sockets(kind, output=True).get(socket)
     if template is not None:
         return template
     modes = {name: value for name, value in members.items() if isinstance(value, str) and isinstance(kind.bl_rna.properties.get(name), bpy.types.EnumProperty)}
@@ -391,7 +396,12 @@ def broadcast(term: Input, socket_type: type[bpy.types.NodeSocket]) -> Input:
 # --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
+    "BLENDS",
+    "RGB",
+    "RGBA",
+    "ROTATION_AXES",
     "SCALAR_SOCKETS",
+    "XYZ",
     "Component",
     "Expr",
     "Input",

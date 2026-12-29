@@ -254,11 +254,8 @@ class _Hook(msgspec.Struct, frozen=True):
 
     @property
     def site(self) -> tuple[tuple[str, ...], str]:
-        match self.matcher:
-            case _Matcher(has=frozendict() as has):
-                return _values(has.get("component")), "".join(_values(has.get("requestId"))[:1])
-            case _:
-                return (), ""
+        fields = self.matcher.has if self.matcher is not None and self.matcher.has is not None else frozendict()
+        return _values(fields.get("component")), next(iter(_values(fields.get("requestId"))), "")
 
 
 class _Module(msgspec.Struct, frozen=True):
@@ -593,7 +590,7 @@ def _values(match: object, /) -> tuple[str, ...]:
         case {"is": str(value)}:
             return (value,)
         case {"anyOf": list(options)}:
-            return tuple(value for option in options for value in _values(option))
+            return tuple(*_values(option) for option in options)
         case _:
             return ()
 
@@ -609,7 +606,7 @@ def _leaves(value: object, path: str = "", /) -> Iterator[str]:
             yield f"{path}={value if isinstance(value, str) else _ENCODE_JSON.encode(value).decode()}"
             return
     prefix = f"{path}." if path else ""
-    yield from (leaf for key, part in children for leaf in _leaves(part, f"{prefix}{key}"))
+    yield from (*_leaves(part, f"{prefix}{key}") for key, part in children)
 
 
 def _jsx(node: object, /) -> str:
@@ -629,9 +626,9 @@ def _drawn(node: object, /) -> Iterator[str]:
         case str():
             yield node
         case {"children": list(children)}:
-            yield from (text for child in children for text in _drawn(child))
+            yield from (*_drawn(child) for child in children)
         case _:
-            yield from ()
+            return
 
 
 def _labeled(label: str, leaves: Iterable[str], /) -> str:

@@ -5,51 +5,52 @@ from functools import cached_property, partial, reduce
 from itertools import chain, pairwise, repeat, starmap
 from math import e, pi
 from types import MappingProxyType
-from typing import Final
+from typing import Final, TYPE_CHECKING
 
 import bpy
 from msgspec import Struct
 import numpy
 
-from rasm.datablocks.rna.values import Value
-from rasm.materials.interchange.trees import SOCKET_TYPES
+from rasm.materials.interchange.trees import SOCKET_KINDS, SOCKET_TYPES
 from rasm.materials.surfaces.inputs import arithmetic, lanes, product
 from rasm.materials.surfaces.normals import geometry_normal, shading_vector
-from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, is_vector_operation, math, mix, vector_math, vector_rotate
-from rasm.nodes.interfaces.socket_types import DATA_TYPES
+from rasm.nodes.expressions.values import BLENDS, combine_xyz, Expr, Input, is_vector_operation, math, mix, RGB, ROTATION_AXES, vector_math, vector_rotate, XYZ
 from rasm.nodes.settings.curves import ColorRamp, ColorStop, CurvePoints, Points
+from rasm.records.iterables import grouped
 from rasm.textures.materialx.documents import data_library
 from rasm.textures.materialx.networks import Network
+
+if TYPE_CHECKING:
+    from bpy.stub_internal import rna_enums
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Given = Mapping[str, Input[float]]
 
 
-class Operation(Struct, frozen=True, kw_only=True, dict=True):
+class Operation(Struct, frozen=True, dict=True):
     """A Blender node in one mode and the standard MaterialX node with the same result.
 
     Attributes:
         category: MaterialX node category.
-        kind: Blender node class.
-        returns: MaterialX type of the result.
-        members: Settings that select the mode.
+        template: Blender expression selecting the mode and result socket.
         reads: MaterialX types of Blender's inputs in order, the last one repeating.
         order: MaterialX inputs in the order of Blender's enabled inputs, the order of the definition when empty.
         fixed: MaterialX inputs the mode holds at one value.
         constants: Values of Blender's last inputs, which MaterialX has no input for.
-        socket: Blender output, needed where the node has several.
     """
 
     category: str
-    kind: type[bpy.types.Node]
-    returns: str
-    members: Mapping[str, Value] = MappingProxyType({})
-    reads: tuple[str, ...] = ("float",)
+    template: Expr
+    reads: tuple[str, *tuple[str, ...]] = ("float",)
     order: tuple[str, ...] = ()
     fixed: Mapping[str, float | str] = MappingProxyType({})
     constants: tuple[float, ...] = ()
-    socket: str | None = None
+
+    @property
+    def returns(self) -> str:
+        """MaterialX type of the selected output."""
+        return SOCKET_KINDS[self.template.socket_type]
 
     @cached_property
     def ports(self) -> tuple[tuple[str, str], ...]:
@@ -58,11 +59,10 @@ class Operation(Struct, frozen=True, kw_only=True, dict=True):
         return tuple(zip(names, chain(self.reads, repeat(self.reads[-1])), strict=False))
 
     def matches(self, expr: Expr, /) -> bool:
-        """Whether an expression places this node in this mode."""
+        """Whether the expression of this node class selects the same output and settings."""
         return (
-            expr.kind is self.kind
-            and self.socket in {None, expr.socket}
-            and all(expr.members.get(name) == value for name, value in self.members.items())
+            self.template.socket in {0, expr.socket}
+            and all(expr.members.get(name) == value for name, value in self.template.members.items())
             and (not self.constants or tuple(term for _, term in expr.inputs[-len(self.constants) :]) == self.constants)
         )
 
@@ -160,9 +160,7 @@ def _ranged(given: Given, expr: Expr, /) -> Input:
 
 _BLENDS: Final[Mapping[str, Callable[[Input[float], Input[float]], Input]]] = MappingProxyType({
     "MIX": lambda _, b: b,
-    **{name: partial(vector_math, name) for name in ("ADD", "SUBTRACT", "MULTIPLY", "DIVIDE")},
-    "DARKEN": partial(vector_math, "MINIMUM"),
-    "LIGHTEN": partial(vector_math, "MAXIMUM"),
+    **{blend: partial(vector_math, mode) for mode, blend in BLENDS.items() if is_vector_operation(mode)},
     "DIFFERENCE": lambda a, b: abs(a - b),
     "SCREEN": lambda a, b: 1.0 - (1.0 - a) * (1.0 - b),
     "EXCLUSION": lambda a, b: a + b - a * b * 2.0,
@@ -224,10 +222,10 @@ def _ramped(given: Given, expr: Expr, /) -> Input:
 def _curved(points: Points, value: Input[float], /, *, extended: bool) -> Input[float]:
     """States a curve of straight segments as the sum of what each adds."""
     ends = (-1e9, 1e9) if extended else (points[0][0], points[-1][0])
-    lows, highs = (ends[0], *(x for x, _ in points[1:-1])), (*(x for x, _ in points[1:-1]), ends[1])
+    limits = (ends[0], *(x for x, _ in points[1:-1]), ends[1])
     climbs = (
         product(arithmetic("SUBTRACT", _bounded(value, low, high), start), (right - left) / (end - start))
-        for ((start, left), (end, right)), low, high in zip(pairwise(points), lows, highs, strict=True)
+        for ((start, left), (end, right)), (low, high) in zip(pairwise(points), pairwise(limits), strict=True)
     )
     return reduce(partial(arithmetic, "ADD"), climbs, points[0][1])
 
@@ -235,7 +233,10 @@ def _curved(points: Points, value: Input[float], /, *, extended: bool) -> Input[
 def _drawn(given: Given, expr: Expr, /) -> Input:
     """Writes out curve nodes whose segments are straight, three channels each through its own curve and then all through a fourth."""
     curves = expr.content
-    if not isinstance(curves, CurvePoints) or curves.tone == "FILMLIKE" or {handle for row in curves.handle for handle in row} != {"VECTOR"}:
+    if not isinstance(curves, CurvePoints) or curves.tone == "FILMLIKE":
+        return None
+    handles = {curves.handle} if isinstance(curves.handle, str) else set(chain.from_iterable(curves.handle))
+    if handles != {"VECTOR"}:
         return None
     curved = partial(_curved, extended=curves.extend == "EXTRAPOLATED")
     factor, value = given.values()
@@ -250,22 +251,20 @@ def _drawn(given: Given, expr: Expr, /) -> Input:
 
 def _turned(value: Expr, angles: Input[float], /, *, inverse: bool = False) -> Expr:
     """Rotates a vector by XYZ Euler angles, or back."""
-    turns = tuple(zip(lanes(angles), ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)), strict=True))
+    turns = tuple(zip(lanes(angles), ROTATION_AXES.values(), strict=True))
     return reduce(lambda held, turn: vector_rotate(held, *turn), ((product(angle, -1.0), axis) for angle, axis in reversed(turns)) if inverse else turns, value)
 
 
 def _mapped(given: Given, expr: Expr, /) -> Input:
     """Writes out the four kinds of Mapping."""
     point, rotation, scale = (given[name] for name in ("Vector", "Rotation", "Scale"))
-    match expr.members["vector_type"]:
-        case "POINT":
-            return vector_math("ADD", _turned(vector_math("MULTIPLY", point, scale), rotation), given["Location"])
-        case "TEXTURE":
-            return vector_math("DIVIDE", _turned(vector_math("SUBTRACT", point, given["Location"]), rotation, inverse=True), scale)
-        case "VECTOR":
-            return _turned(vector_math("MULTIPLY", point, scale), rotation)
-        case _:
-            return vector_math("NORMALIZE", _turned(vector_math("DIVIDE", point, scale), rotation))
+    mode = expr.members["vector_type"]
+    if mode == "TEXTURE":
+        return vector_math("DIVIDE", _turned(vector_math("SUBTRACT", point, given["Location"]), rotation, inverse=True), scale)
+    if mode in {"POINT", "VECTOR"}:
+        moved = _turned(vector_math("MULTIPLY", point, scale), rotation)
+        return vector_math("ADD", moved, given["Location"]) if mode == "POINT" else moved
+    return vector_math("NORMALIZE", _turned(vector_math("DIVIDE", point, scale), rotation))
 
 
 def _rotated(given: Given, expr: Expr, /) -> Input:
@@ -274,7 +273,7 @@ def _rotated(given: Given, expr: Expr, /) -> Input:
     mode = str(expr.members["rotation_type"])
     if mode == "EULER_XYZ":
         return vector_math("ADD", _turned(offset, given["Rotation"], inverse=inverse), given["Center"])
-    axis = given["Axis"] if mode == "AXIS_ANGLE" else tuple(float(mode[0] == name) for name in "XYZ")
+    axis = given["Axis"] if mode == "AXIS_ANGLE" else ROTATION_AXES[mode]
     return vector_math("ADD", vector_rotate(offset, product(given["Angle"], -1.0 if inverse else 1.0), axis), given["Center"])
 
 
@@ -317,8 +316,10 @@ def _noise(point: Input, detail: float, roughness: Input[float], lacunarity: Inp
 
     def summed(octaves: int, /) -> Expr:
         total = fractal(point, octaves, roughness, lacunarity, dimensions=dimensions)
+        if not normalize:
+            return total
         reach = reduce(lambda held, _: arithmetic("ADD", product(held, roughness), 1.0), range(octaves - 1), 1.0)
-        return total * arithmetic("DIVIDE", 0.5, reach) + 0.5 if normalize else total
+        return total * arithmetic("DIVIDE", 0.5, reach) + 0.5
 
     octaves = int(whole) + 1
     return summed(octaves) if part == 0.0 else _blend(part, summed(octaves), summed(octaves + 1), bpy.types.NodeSocketFloat)
@@ -332,10 +333,9 @@ def _clouded(given: Given, expr: Expr, /) -> Input:
     axes, plain = int(dimensions[0]), vector_math("SCALE", given["Vector"], given["Scale"])
     moved = (product(fractal(vector_math("ADD", plain, _offset(float(seed), axes)), 1, 0.5, 2.0, dimensions=dimensions), distortion) for seed in range(axes))
     point = plain if distortion == 0.0 else vector_math("ADD", plain, combine_xyz(*moved))
-    read = partial(_noise, dimensions=dimensions, normalize=expr.members["normalize"] is True)
-    places = (point, *(vector_math("ADD", point, _offset(float(axes + index), axes)) for index in range(2)))
-    channels = tuple(read(place, detail, given["Roughness"], given["Lacunarity"]) for place in places)
-    return channels[0] if expr.socket == "Fac" else combine_xyz(*channels)
+    offsets = (vector_math("ADD", point, _offset(float(axes + index), axes)) for index in range(2))
+    channels = (_noise(place, detail, given["Roughness"], given["Lacunarity"], dimensions=dimensions, normalize=expr.members["normalize"] is True) for place in chain((point,), offsets))
+    return next(channels) if expr.socket == "Fac" else combine_xyz(*channels)
 
 
 def _steadied(given: Given, /) -> Expr:
@@ -348,14 +348,17 @@ def _waved(given: Given, expr: Expr, /) -> Input:
     detail, distortion, point = given["Detail"], given["Distortion"], _steadied(given)
     if isinstance(detail, Expr):
         return None
-    x, y, z = lanes(point)
     if expr.members["wave_type"] == "BANDS":
-        bands = {"X": x * 20.0, "Y": y * 20.0, "Z": z * 20.0, "DIAGONAL": (x + y + z) * 10.0}[str(expr.members["bands_direction"])]
+        direction = str(expr.members["bands_direction"])
+        x, y, z = lanes(point)
+        components: dict[str, Input[float]] = dict(zip(XYZ, (x, y, z), strict=True))
+        bands = (x + y + z) * 10.0 if direction == "DIAGONAL" else components[direction] * 20.0
     else:
-        bands = vector_math("LENGTH", vector_math("MULTIPLY", point, tuple(float(name != expr.members["rings_direction"]) for name in "XYZ"))) * 20.0
-    cloud = _noise(vector_math("SCALE", point, given["Detail Scale"]), detail, given["Detail Roughness"], 2.0, dimensions="3D", normalize=True)
-    calm = bands + given["Phase Offset"]
-    phase = calm if distortion == 0.0 else calm + (cloud * 2.0 - 1.0) * distortion
+        bands = vector_math("LENGTH", vector_math("MULTIPLY", point, tuple(float(name != expr.members["rings_direction"]) for name in XYZ))) * 20.0
+    phase = bands + given["Phase Offset"]
+    if distortion != 0.0:
+        cloud = _noise(vector_math("SCALE", point, given["Detail Scale"]), detail, given["Detail Roughness"], 2.0, dimensions="3D", normalize=True)
+        phase = phase + (cloud * 2.0 - 1.0) * distortion
     turns = phase / (2.0 * pi)
     return {"SIN": math("SINE", phase - pi / 2.0) * 0.5 + 0.5, "SAW": math("FRACT", turns), "TRI": abs(turns - math("FLOOR", turns + 0.5)) * 2.0}[str(expr.members["wave_profile"])]
 
@@ -448,7 +451,7 @@ def _circled(axis: str, /) -> Input:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-SCALAR_MODES: Final[Mapping[str, str]] = MappingProxyType({
+SCALAR_MODES: Final[Mapping[str, "rna_enums.NodeMathItems"]] = MappingProxyType({
     **{mode.lower(): mode for mode in ("ADD", "SUBTRACT", "MULTIPLY", "DIVIDE", "POWER", "FLOOR", "CEIL", "SQRT", "SIGN", "ROUND", "FRACT")},
     "atan2": "ARCTAN2",
     "absval": "ABSOLUTE",
@@ -462,82 +465,60 @@ SCALAR_MODES: Final[Mapping[str, str]] = MappingProxyType({
     "exp": "EXPONENT",
     "modulo": "FLOORED_MODULO",
 })
-_MEASURES: Final = frozenset(("DISTANCE", "DOT_PRODUCT", "LENGTH"))
-CHANNELS: Final[tuple[Component, ...]] = ("Red", "Green", "Blue")
 
-OPERATIONS: Final[tuple[Operation, ...]] = (
-    *(Operation(category=name, kind=bpy.types.ShaderNodeMath, returns="float", members={"operation": mode, "use_clamp": False}, socket="Value") for name, mode in SCALAR_MODES.items()),
+_OPERATIONS: Final = (
+    *(Operation(name, math(mode)) for name, mode in SCALAR_MODES.items()),
     *(
-        Operation(
-            category=name,
-            kind=bpy.types.ShaderNodeVectorMath,
-            returns="float" if mode in _MEASURES else "vector3",
-            members={"operation": mode},
-            reads=("vector3",),
-            socket="Value" if mode in _MEASURES else "Vector",
+        Operation(name, vector_math(mode), ("vector3",))
+        for name, mode in (
+            *((name, mode) for name, mode in SCALAR_MODES.items() if is_vector_operation(mode)),
+            ("fract", "FRACTION"),
+            ("normalize", "NORMALIZE"),
+            ("distance", "DISTANCE"),
+            ("dotproduct", "DOT_PRODUCT"),
+            ("crossproduct", "CROSS_PRODUCT"),
+            ("magnitude", "LENGTH"),
         )
-        for name, mode in {
-            **{name: mode for name, mode in SCALAR_MODES.items() if is_vector_operation(mode)},
-            "fract": "FRACTION",
-            "normalize": "NORMALIZE",
-            "distance": "DISTANCE",
-            "dotproduct": "DOT_PRODUCT",
-            "crossproduct": "CROSS_PRODUCT",
-            "magnitude": "LENGTH",
-        }.items()
     ),
-    Operation(category="multiply", kind=bpy.types.ShaderNodeVectorMath, returns="vector3", members={"operation": "SCALE"}, reads=("vector3", "float"), socket="Vector"),
-    Operation(category="ifgreater", kind=bpy.types.ShaderNodeMath, returns="float", members={"operation": "GREATER_THAN", "use_clamp": False}, fixed={"in1": 1.0, "in2": 0.0}, socket="Value"),
-    Operation(category="ln", kind=bpy.types.ShaderNodeMath, returns="float", members={"operation": "LOGARITHM", "use_clamp": False}, constants=(e,), socket="Value"),
-    Operation(category="clamp", kind=bpy.types.ShaderNodeClamp, returns="float", members={"clamp_type": "MINMAX"}),
-    Operation(category="remap", kind=bpy.types.ShaderNodeMapRange, returns="float", members={"data_type": "FLOAT", "interpolation_type": "LINEAR", "clamp": False}),
-    Operation(category="smoothstep", kind=bpy.types.ShaderNodeMapRange, returns="float", members={"data_type": "FLOAT", "interpolation_type": "SMOOTHSTEP"}, constants=(0.0, 1.0)),
+    Operation("multiply", vector_math("SCALE"), ("vector3", "float")),
+    Operation("ifgreater", math("GREATER_THAN"), fixed={"in1": 1.0, "in2": 0.0}),
+    Operation("ln", math("LOGARITHM"), constants=(e,)),
+    Operation("clamp", Expr.of(bpy.types.ShaderNodeClamp, socket_type=bpy.types.NodeSocketFloat, clamp_type="MINMAX")),
+    Operation("remap", Expr.of(bpy.types.ShaderNodeMapRange, socket_type=bpy.types.NodeSocketFloat, data_type="FLOAT", interpolation_type="LINEAR", clamp=False)),
+    Operation("smoothstep", Expr.of(bpy.types.ShaderNodeMapRange, socket_type=bpy.types.NodeSocketFloat, data_type="FLOAT", interpolation_type="SMOOTHSTEP"), constants=(0.0, 1.0)),
     *(
         Operation(
-            category="mix",
-            kind=bpy.types.ShaderNodeMix,
-            returns=kind,
-            reads=reads,
+            "mix",
+            mix(None, None, None, socket_type=SOCKET_TYPES[reads[-1]], factor_mode="NON_UNIFORM" if reads[0] == "vector3" else None, clamp_factor=False, clamp_result=False),
+            reads,
             order=("mix", "bg", "fg"),
-            members={
-                "blend_type": "MIX",
-                "clamp_factor": False,
-                "clamp_result": False,
-                "data_type": DATA_TYPES[SOCKET_TYPES[kind]],
-                **({"factor_mode": "NON_UNIFORM"} if reads[0] == "vector3" else {}),
-            },
         )
         for reads in (("float",), ("vector3",), ("float", "vector3"), ("float", "color3"))
-        for kind in (reads[-1],)
     ),
-    *(Operation(category="extract", kind=bpy.types.ShaderNodeSeparateXYZ, returns="float", reads=("vector3",), fixed={"index": index}, socket=lane) for index, lane in enumerate("XYZ")),
+    *(Operation("extract", Expr(kind=bpy.types.ShaderNodeSeparateXYZ, socket=lane), ("vector3",), fixed={"index": index}) for index, lane in enumerate(XYZ)),
+    *(Operation("extract", Expr(kind=bpy.types.ShaderNodeSeparateColor, socket=lane, members={"mode": "RGB"}), ("color3",), fixed={"index": index}) for index, lane in enumerate(RGB)),
+    Operation("combine3", Expr.of(bpy.types.ShaderNodeCombineXYZ, socket_type=bpy.types.NodeSocketVector)),
+    Operation("combine3", Expr.of(bpy.types.ShaderNodeCombineColor, socket_type=bpy.types.NodeSocketColor, mode="RGB")),
+    Operation("power", Expr.of(bpy.types.ShaderNodeGamma, socket_type=bpy.types.NodeSocketColor), ("color3", "float")),
+    Operation("blackbody", Expr.of(bpy.types.ShaderNodeBlackbody, socket_type=bpy.types.NodeSocketColor)),
     *(
-        Operation(category="extract", kind=bpy.types.ShaderNodeSeparateColor, returns="float", members={"mode": "RGB"}, reads=("color3",), fixed={"index": index}, socket=lane)
-        for index, lane in enumerate(CHANNELS)
-    ),
-    Operation(category="combine3", kind=bpy.types.ShaderNodeCombineXYZ, returns="vector3"),
-    Operation(category="combine3", kind=bpy.types.ShaderNodeCombineColor, returns="color3", members={"mode": "RGB"}),
-    Operation(category="power", kind=bpy.types.ShaderNodeGamma, returns="color3", reads=("color3", "float")),
-    Operation(category="blackbody", kind=bpy.types.ShaderNodeBlackbody, returns="color3"),
-    *(
-        Operation(category=category, kind=kind, returns="vector3", fixed={"space": space}, socket=socket)
+        Operation(category, Expr(kind=kind, socket=socket, socket_type=bpy.types.NodeSocketVector), fixed={"space": space})
         for kind, space, position in ((bpy.types.ShaderNodeNewGeometry, "world", "Position"), (bpy.types.ShaderNodeTexCoord, "object", "Object"))
         for category, socket in (("position", position), ("normal", "Normal"))
     ),
     *(
         Operation(
-            category=f"transform{kind.lower()}",
-            kind=bpy.types.ShaderNodeVectorTransform,
-            returns="vector3",
-            members={"vector_type": kind, "convert_from": origin.upper(), "convert_to": target.upper()},
-            reads=("vector3",),
+            f"transform{kind.lower()}",
+            Expr.of(bpy.types.ShaderNodeVectorTransform, socket_type=bpy.types.NodeSocketVector, vector_type=kind, convert_from=origin.upper(), convert_to=target.upper()),
+            ("vector3",),
             fixed={"fromspace": origin, "tospace": target},
         )
         for kind in ("VECTOR", "POINT", "NORMAL")
         for origin, target in (("world", "object"), ("object", "world"))
     ),
 )
-"""Rows of one Blender node are tried in order when writing, and those of one category when reading."""
+BY_NODE: Final = MappingProxyType(grouped((row.template.kind, row) for row in _OPERATIONS))
+BY_CATEGORY: Final = MappingProxyType(grouped((row.category, row) for row in _OPERATIONS))
 
 COMPOSITES: Final[Mapping[type[bpy.types.Node], Callable[[Given, Expr], Input]]] = MappingProxyType({
     **dict.fromkeys((bpy.types.ShaderNodeMath, bpy.types.ShaderNodeVectorMath), _calculated),

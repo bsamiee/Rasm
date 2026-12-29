@@ -15,7 +15,7 @@ from opentelemetry.sdk.resources import get_aggregated_resources, Resource, SERV
 from opentelemetry.sdk.trace import ReadableSpan, SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 
-from rasm.telemetry.logs import leveled, logger, unhandled
+from rasm.telemetry.logs import logger, set_levels, unhandled
 from rasm.telemetry.settings import LogSettings
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -124,7 +124,7 @@ def instrument_package(
         stack.callback(provider.shutdown)
         if exporter is not None:
             provider.add_span_processor(_WaitingSpans(exporter, export_allowed))
-        stack.enter_context(leveled({name: level for name, level in chosen.levels(package).items() if f"{name}.".startswith(f"{package}.")}))
+        set_levels(stack, {name: level for name, level in chosen.levels(package).items() if f"{name}.".startswith(f"{package}.")})
         stack.callback(log.removeHandler, handler)
         log.addHandler(handler)
         stack.enter_context(unhandled(log, package))

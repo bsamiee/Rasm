@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from functools import partial
+import math
 import os
 from types import MappingProxyType
 from typing import Annotated, Final, overload
@@ -80,16 +81,21 @@ def snapshot_value(value: Value | BpyStruct, /) -> Value:
 # --- [STORAGE]
 
 
-def float_bounds(owner: RnaOwner, prop: bpy.types.FloatProperty, /) -> tuple[float, float]:
-    """Uses socket storage limits for standard inputs and declared bounds for group inputs."""
-    match owner, prop.identifier:
-        case bpy.types.NodeSocketStandard(type="VALUE"), "default_value":
+def bounds(owner: RnaOwner, prop: bpy.types.Property | str, /) -> tuple[float, float]:
+    """Returns numeric limits from the custom property, socket or RNA declaration that owns them."""
+    match owner, prop:
+        case bpy.types.bpy_struct() as struct, str(key) if (interface := struct.id_properties_ui(key)) is not None:
+            stated = interface.as_dict()
+            return stated.get("min", -math.inf), stated.get("max", math.inf)
+        case bpy.types.NodeSocketStandard(type="VALUE"), bpy.types.FloatProperty(identifier="default_value", subtype=subtype):
             full = float(numpy.finfo(numpy.float32).max)
-            return (0.0 if prop.subtype == "UNSIGNED" else -full, full)
-        case bpy.types.NodeTreeInterfaceSocket(), "default_value":
-            return getattr(owner, "min_value", prop.hard_min), getattr(owner, "max_value", prop.hard_max)
+            return (0.0 if subtype == "UNSIGNED" else -full, full)
+        case bpy.types.NodeTreeInterfaceSocket() as socket, bpy.types.FloatProperty(identifier="default_value") as number:
+            return getattr(socket, "min_value", number.hard_min), getattr(socket, "max_value", number.hard_max)
+        case _, bpy.types.FloatProperty() | bpy.types.IntProperty() as numeric:
+            return numeric.hard_min, numeric.hard_max
         case _:
-            return prop.hard_min, prop.hard_max
+            return -math.inf, math.inf
 
 
 @overload

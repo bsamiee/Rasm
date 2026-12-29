@@ -22,7 +22,7 @@ lazy from functools import partial, reduce
 lazy from heapq import nsmallest
 lazy from http import HTTPStatus
 lazy import io
-lazy from itertools import accumulate, chain, dropwhile, groupby, islice, repeat, starmap, takewhile, tee
+lazy from itertools import accumulate, chain, dropwhile, groupby, islice, repeat, starmap, takewhile
 lazy from pathlib import Path
 lazy import shlex
 lazy import subprocess
@@ -201,10 +201,6 @@ class _Annotation(msgspec.Struct, frozen=True, gc=False):
     start_line: int
     annotation_level: str
     message: str
-
-
-class _Message(msgspec.Struct, frozen=True, gc=False):
-    message: str = ""
 
 
 # --- [LOGS]
@@ -578,16 +574,15 @@ class _GitHub:
                 code >= HTTPStatus.INTERNAL_SERVER_ERROR or code == HTTPStatus.TOO_MANY_REQUESTS or (code == HTTPStatus.FORBIDDEN and "retry-after" in headers)
             ):
                 header = headers.get("retry-after", "")
-                await anyio.sleep(delay if header.replace(".", "", 1).isdigit() and 0.0 <= (delay := float(header)) <= 60.0 else float(attempt + 1))
-                return await self.request(url, params=params, attempt=attempt + 1)
             case Error() if attempt < 2:
-                await anyio.sleep(attempt + 1)
-                return await self.request(url, params=params, attempt=attempt + 1)
+                header = ""
             case Ok(response):
-                described = catch(msgspec.json.Decoder(_Message).decode, exception=msgspec.DecodeError)(response.content).map(lambda body: body.message.strip()).default_value("")
+                described = catch(_decoded, exception=_ApiError)(response, msgspec.json.Decoder(str), key="message").default_value("").strip()
                 raise _ApiError(url, response.status_code, described or response.text.strip()[:200] or response.reason_phrase)
             case Error(error):
                 raise _ApiError(url, 0, str(error)) from error
+        await anyio.sleep(delay if header.replace(".", "", 1).isdigit() and 0.0 <= (delay := float(header)) <= 60.0 else float(attempt + 1))
+        return await self.request(url, params=params, attempt=attempt + 1)
 
     async def json[T](self, url: str, kind: TypeForm[T], /, *, key: str | None = None, params: Mapping[str, str | int] | None = None) -> T:
         return _decoded(await self.request(url, params=params), msgspec.json.Decoder(kind), key=key)
@@ -704,14 +699,8 @@ def _logged(archive: zipfile.ZipFile, ran: tuple[_Step, ...], failed: frozenset[
                 for step in ran
                 if step.started_at
             )
-            scanned, stamped = tee(map(_stamped, _log_text(archive.read(member)).splitlines()))
-            states = islice(accumulate(scanned, partial(_advanced, bounds), initial=(bounds[:1], 0)), 1, None)
-            yield from (
-                (number, content)
-                for (opened, _), (stamp, content) in zip(states, stamped, strict=True)
-                for number in (next((bound.number for bound in reversed(opened) if bound.holds(stamp)), opened[-1].number),)
-                if number == first or number in failed or content.startswith("Cache ")
-            )
+            states = accumulate(_log_text(archive.read(member)).splitlines(), partial(_advanced, bounds), initial=(bounds[:1], 0, first, ""))
+            yield from ((number, content) for _, _, number, content in islice(states, 1, None) if number == first or number in failed or content.startswith("Cache "))
         case steps:
             yield from ((number, line) for number, member in steps.items() if b"Cache " in (raw := archive.read(member)) or number == first or number in failed for line in _log_lines(raw))
 
@@ -725,21 +714,17 @@ def _log_lines(raw: bytes, /) -> list[str]:
     return _STAMP.sub("", _log_text(raw)).splitlines()
 
 
-def _stamped(line: str, /) -> tuple[str | None, str]:
-    if stamp := _STAMP.match(line):
-        return f"{stamp[1]}.{(stamp[2] or '').ljust(6, '0')[:6]}", line[stamp.end() :]
-    return None, line
-
-
-def _advanced(bounds: tuple[_Bound, ...], state: tuple[tuple[_Bound, ...], int], line: tuple[str | None, str], /) -> tuple[tuple[_Bound, ...], int]:
-    opened, depth = state
-    stamp, content = line
+def _advanced(bounds: tuple[_Bound, ...], state: tuple[tuple[_Bound, ...], int, int, str], line: str, /) -> tuple[tuple[_Bound, ...], int, int, str]:
+    opened, depth, _, _ = state
+    hit = _STAMP.match(line)
+    stamp = f"{hit[1]}.{(hit[2] or '').ljust(6, '0')[:6]}" if hit else None
+    content = line[hit.end() :] if hit else line
     nested = depth + content.startswith("##[start-action") - content.startswith("##[end-action")
-    if nested or not (content.startswith("##[group]Run ") or content == "Post job cleanup."):
-        return opened, nested
-    name = content.removeprefix("##[group]")
-    following = (bound for bound in bounds if bound.number > opened[-1].number and bound.holds(stamp))
-    return (*opened, *nsmallest(1, following, key=lambda bound: (bound.name != name, bound.name == "Wait" or bound.name.startswith("Wait for all background ")))), nested
+    if not nested and (content.startswith("##[group]Run ") or content == "Post job cleanup."):
+        name = content.removeprefix("##[group]")
+        following = (bound for bound in bounds if bound.number > opened[-1].number and bound.holds(stamp))
+        opened = (*opened, *nsmallest(1, following, key=lambda bound: (bound.name != name, bound.name == "Wait" or bound.name.startswith("Wait for all background "))))
+    return opened, nested, next((bound.number for bound in reversed(opened) if bound.holds(stamp)), opened[-1].number), content
 
 
 # --- [HISTORY]

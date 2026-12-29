@@ -11,12 +11,12 @@ from typing import Annotated, ClassVar, Final, Never, TYPE_CHECKING
 import bpy
 from expression import Error, fst, Ok
 from expression.collections import seq
-from expression.extra.result import catch
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler, Startup
 from rasm.addons.registration.declarations import Declarations, declared_by
+from rasm.addons.registration.lifetimes import scoped
 from rasm.addons.settings.definitions import annotated_subclass, hosted, is_stated, property_definitions, PropertyCallbacks, scoped_fields, UpdateCallback
 from rasm.addons.settings.presets import skipped_paths
 from rasm.datablocks.errors import BlenderReason, bpy_call
@@ -314,14 +314,11 @@ def attached_property(owner: type[BpyStruct], name: str, definition: bpy.props._
     """Register a property on a Blender type until scope exit, refusing a name the type already holds."""
     request = f"{owner.__name__}.{name}"
     native = rna_definition(owner)
-    with ExitStack() as stack:
-        yield (
-            Ok(None)
-            .filter_with(lambda _: not (name in native.properties or name in native.functions or hasattr(owner, name)), lambda _: Fault.of(BlenderReason.TAKEN, request, member=owner))
-            .bind(lambda _: catch(setattr, exception=ValueError)(owner, name, hosted(definition)).map_error(partial(Fault.of, BlenderReason.REFUSED, request)))
-            .map(lambda _: stack.callback(delattr, owner, name))
-            .map(lambda _: None)
-        )
+    if name in native.properties or name in native.functions or hasattr(owner, name):
+        yield Error(Fault.of(BlenderReason.TAKEN, request, member=owner))
+        return
+    with scoped(request, partial(setattr, owner, name, hosted(definition)), lambda _: delattr(owner, name), reason=BlenderReason.REFUSED) as result:
+        yield result
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

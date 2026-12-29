@@ -226,25 +226,22 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         def filled(name: str, value: object, /) -> Outcome[None]:
             member, control = layout.members[name], controls.get(name)
             inside = at.member(name, member.offset)
-            match control, value:
-                case Control(kind="field"), {"field": followed}:
-                    held = followed
-                case _:
-                    held = value
-            stored = _within(control, held, inside.text).bind(lambda _: self._stored(member, getattr(record, name), held, inside))
-            return stored.bind(partial(_assigned, record, name, member, inside.text))
+            held = value.get("field", value) if control is not None and control.kind == "field" and isinstance(value, Mapping) else value
+            if control is not None and (found := _outside(control, held)) is not None:
+                limits = " to ".join("any" if limit is None else f"{limit:g}" for limit in (control.least, control.most))
+                return Error(Fault.of(Reason.OUTSIDE, inside.text, found, member=f"{limits} {control.code}" if control.code != "1" else limits))
+            return self._stored(member, getattr(record, name), held, inside).bind(partial(_assigned, record, name, member, inside.text))
 
-        lanes = {str(index): name for index, name in enumerate(layout.members)}
+        lanes = {str(index): name for index, name in enumerate(layout.members)} if any(map(str.isdecimal, values)) else {}
         known = {
             name: (value,) if member.type == "field_node" and not isinstance(value, list | tuple) else value
             for step, value in values.items()
             if (member := layout.members.get(name := lanes.get(step, step))) is not None
         }
-        counts = {
-            counter: len(self._entries(layout.members[name].type, value)) for name, value in known.items() if isinstance(value, list | tuple) and (counter := layout.counters.get(name)) is not None
-        }
+        counted = {name: self._entries(layout.members[name].type, value) for name, value in known.items() if name in layout.counters and isinstance(value, list | tuple)}
+        counts = {layout.counters[name]: len(entries) for name, entries in counted.items()}
         unknown = (named(at.text or kind, name, layout.members) for name in values if name not in layout.members and name not in lanes)
-        return accumulated(chain(unknown, starmap(filled, {**counts, **known}.items()))).map(lambda _: record)
+        return accumulated(chain(unknown, starmap(filled, {**counts, **known, **counted}.items()))).map(lambda _: record)
 
     def _stored(self, member: Field, present: object, value: object, at: _Place, /) -> Outcome[object]:
         """Turns a value into what the member's C type takes, `None` where a record already stands there and was filled in place."""
@@ -259,7 +256,7 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             case int() | float() | None:
                 return Ok(value)
             case list() | tuple() if listed:
-                return self._rows(member, dict(enumerate(self._entries(member.type, value))), at)
+                return self._rows(member, self._entries(member.type, value), at)
             case Mapping() if member.count > 1 and all(map(str.isdecimal, rows := _members(value))):
                 return self._rows(member, {int(index): row for index, row in rows.items()}, at, present)
             case list() | tuple() if cases is not None:
@@ -267,7 +264,7 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                     lambda bits: reduce(operator.or_, (bit for bit in bits if isinstance(bit, int)), 0)
                 )
             case list() | tuple() if layout is not None and (pointer := layout.entries) is not None:
-                entries = dict(enumerate(self._entries(pointer.type, value)))
+                entries = self._entries(pointer.type, value)
                 return self._rows(pointer, entries, at).map(lambda array: self.structure(member.type)(**{pointer.name: array, "count": len(entries)}))
             case list() | tuple() if layout is not None and len(value) <= len(layout.fields):
                 made, places = self.structure(member.type)(), ((lane, held, at.entry(index, lane.offset)) for index, (lane, held) in enumerate(zip(layout.fields, value, strict=False)))
@@ -305,14 +302,14 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             case _:
                 return Ok(value)
 
-    def _entries(self, kind: str, rows: Sequence[object], /) -> tuple[object, ...]:
+    def _entries(self, kind: str, rows: Sequence[object], /) -> Sequence[object]:
         """Divides a list into its entries, plain numbers taken as the lanes of one record after another."""
         layout = self.listing.interface.records.get(kind)
-        return tuple(batched(rows, len(layout.fields))) if layout is not None and layout.fields and rows and isinstance(rows[0], int | float) else tuple(rows)
+        return tuple(batched(rows, len(layout.fields))) if layout is not None and layout.fields and rows and isinstance(rows[0], int | float) else rows
 
-    def _rows(self, member: Field, entries: Mapping[int, object], at: _Place, present: object = None, /) -> Outcome[Buffer | None]:
+    def _rows(self, member: Field, entries: Mapping[int, object] | Sequence[object], at: _Place, present: object = None, /) -> Outcome[Buffer | None]:
         """Builds the entries of a list as one array, or fills those of a preset where they stand."""
-        if not member.pointer and max(entries, default=-1) >= member.count:
+        if not member.pointer and (len(entries) > member.count if isinstance(entries, Sequence) else max(entries, default=-1) >= member.count):
             return Error(Fault.of(Reason.OUTSIDE, at.text, len(entries), member=f"{member.count} entries"))
         single = msgspec.structs.replace(member, pointer=max(member.pointer - 1, 0), count=1)
         kind = self.ctype(single)
@@ -323,7 +320,8 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             inside = at.entry(index, None if member.pointer else index * ctypes.sizeof(kind))
             return self._stored(single, None if existing is None else existing[index], row, inside).bind(partial(_assigned, held, index, single, inside.text))
 
-        return accumulated(starmap(placed, entries.items())).map(lambda _: held if existing is None else None)
+        rows = enumerate(entries) if isinstance(entries, Sequence) else entries.items()
+        return accumulated(starmap(placed, rows)).map(lambda _: held if existing is None else None)
 
     def _fits(self, value: "numpy.typing.NDArray[numpy.generic[object]]", kind: str, /) -> bool:
         """Whether the rows of an array are the entries a pointer reads, member by member or lane by lane."""
@@ -431,22 +429,11 @@ def _members(value: object, /) -> dict[str, object]:
     return {str(name): held for name, held in value.items()} if isinstance(value, Mapping) else {}
 
 
-def _within(control: Control | None, value: object, place: str, /) -> Outcome[None]:
-    """Refuses a number outside the limits of its control."""
-
-    def broken(held: object, /) -> float | None:
-        match held:
-            case list() | tuple():
-                return next((found for lane in held if (found := broken(lane)) is not None), None)
-            case int() | float() if control is not None and not isinstance(held, bool) and control.outside(held):
-                return held
-            case _:
-                return None
-
-    if control is None or (found := broken(value)) is None:
-        return Ok(None)
-    limits = " to ".join("any" if limit is None else f"{limit:g}" for limit in (control.least, control.most))
-    return Error(Fault.of(Reason.OUTSIDE, place, found, member=f"{limits} {control.code}" if control.code != "1" else limits))
+def _outside(control: Control, value: object, /) -> float | None:
+    """Returns the first lane outside the control's limits."""
+    if isinstance(value, list | tuple):
+        return next((found for lane in value if (found := _outside(control, lane)) is not None), None)
+    return value if isinstance(value, int | float) and not isinstance(value, bool) and control.outside(value) else None
 
 
 def _assigned(owner: Buffer, step: str | int, member: NativeType, place: str, held: object, /) -> Outcome[None]:

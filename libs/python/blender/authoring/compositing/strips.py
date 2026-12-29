@@ -1,6 +1,6 @@
 """Effects on strips of the sequencer: placed, changed, moved, copied and removed as on a scene, and the commands an extension offers for them."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from contextlib import ExitStack
 from enum import auto
 from functools import cached_property, partial
@@ -19,11 +19,11 @@ from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.definitions import PropertyCallbacks
-from rasm.compositing.color.working_space import group_users
-from rasm.compositing.effects.catalog import EffectCatalog, EffectSequence, Offer
+from rasm.compositing.effects.catalog import EffectCatalog, EffectSequence, Offer, strip_key
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry
 from rasm.compositing.effects.entries import place_group, PlacedEffect
 from rasm.compositing.effects.graphs import effect_group, GroupContext
+from rasm.compositing.panels.fields import Choice
 from rasm.datablocks.animation import clear_animation, copy_animation
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import Ownership
@@ -34,11 +34,9 @@ from rasm.datablocks.rna.enums import DescribedEnum, enum_items, EnumItem
 from rasm.datablocks.rna.structs import BpyStruct, owning_id, struct_at
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.groups.definitions import NodeGroup
-from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.keys import GroupUser
 from rasm.records.faults import combined, Fault, Outcome, present, Reason, typed
-from rasm.records.fields import Identifier
 from rasm.records.transactions import remove_on_exit
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -61,7 +59,7 @@ class StripEffect[R: CompositorRecord = CompositorRecord](PlacedEffect[R], froze
     @property
     @override
     def ownership(self) -> Ownership[bpy.types.CompositorNodeTree]:
-        return msgspec.structs.replace(self.effect.ownership, key=_strip_key(self.effect.kind, whole=isinstance(self.owner, bpy.types.CompositorStrip)))
+        return msgspec.structs.replace(self.effect.ownership, key=strip_key(self.effect.kind, whole=isinstance(self.owner, bpy.types.CompositorStrip)))
 
     @override
     def definition(self, structure: Entry[R], context: GroupContext, _tree: bpy.types.NodeTree, /, *, scope: ExitStack | None = None) -> Outcome[NodeGroup]:
@@ -71,16 +69,6 @@ class StripEffect[R: CompositorRecord = CompositorRecord](PlacedEffect[R], froze
 @final
 class StripEffects(EffectSequence[bpy.types.Strip], frozen=True, dict=True):
     """Compositor effects of one strip. A modifier of the strip runs each one, and a compositor strip runs one more itself, ahead of them, which stays where it is."""
-
-    @property
-    @override
-    def _users(self) -> Iterable[GroupUser]:
-        return group_users(self.holder)
-
-    @property
-    @override
-    def _slots(self) -> bpy.types.StripModifiers:
-        return self.holder.modifiers
 
     @override
     def _held[R: CompositorRecord](self, effect: CompositorEffect[R], owner: GroupUser | bpy.types.CompositorNodeGroup, /) -> PlacedEffect[R]:
@@ -117,7 +105,7 @@ class StripEffects(EffectSequence[bpy.types.Strip], frozen=True, dict=True):
         return clear_animation(held.owner, shared=False).bind(lambda _: bpy_call(self.holder, modifiers.remove, modifiers[held.owner.name]))
 
     @override
-    def settle(self, *, scope: ExitStack | None = None) -> Outcome[bool]:
+    def settle(self, *, replacing: PlacedEffect | None = None, scope: ExitStack | None = None) -> Outcome[bool]:
         return Ok(False)
 
     def _operated(self, operator: OperatorFunction, name: str, /, *, index: int | None = None) -> Outcome[object]:
@@ -134,10 +122,9 @@ class Placement(DescribedEnum):
     STRIP = auto(), "Compositor strip over the active strip"
 
 
-class StripChoice(bpy.types.PropertyGroup):
+class StripChoice(Choice):
     """Effect to run on the active strip, and by what."""
 
-    kind: Annotated[str, bpy.props.EnumProperty(name="Effect", description="Effect to add", items=())]
     placement: Annotated[str, bpy.props.EnumProperty(name="Placement", items=enum_items(Placement))]
 
 
@@ -194,7 +181,7 @@ class StripCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def declarations(self, _addon: Addon) -> Declarations:
         """Returns the groups strips hold, the command and its menu inside Blender's menu of strip modifiers."""
-        owned = (msgspec.structs.replace(effect.ownership, key=_strip_key(effect.kind, whole=whole)) for effect in self.catalog.effects for whole in (False, True))
+        owned = (msgspec.structs.replace(effect.ownership, key=key) for key, effect in self.catalog.strip_effects.items())
         return (*owned, self.adding, self.menu, Append(target=SEQUENCER_MT_modifier_add, items=(Button(self.menu),)))
 
 
@@ -252,7 +239,7 @@ def add_effect_strip[R: CompositorRecord](
             lambda index, _: place_group(effect, entry, scene, namespace, partial(made, index), define=partial(_strip_group, whole=True, display=display), scope=scope)
         )
 
-    return combined(present(editor, "scene", owning_id(editor, bpy.types.Scene)), catalog.find(type(entry.record))).bind(added)
+    return combined(present(editor, "scene", owning_id(editor, bpy.types.Scene)), catalog.find(entry)).bind(added)
 
 
 def _picture_alone[R: CompositorRecord](effect: CompositorEffect[R], entry: Entry[R], scene: bpy.types.Scene, /) -> Outcome[None]:
@@ -260,16 +247,12 @@ def _picture_alone[R: CompositorRecord](effect: CompositorEffect[R], entry: Entr
     return Ok(None) if entry.record.standalone else Error(Fault.of(Reason.OUTSIDE, scene.sequence_editor, effect.title, member="effects that read a picture alone"))
 
 
-def _strip_key(kind: Identifier, /, *, whole: bool) -> Identifier:
-    return item_key(kind, "strip_effect" if whole else "strip")
-
-
 def _strip_group[R: CompositorRecord](effect: CompositorEffect[R], structure: Entry[R], context: GroupContext, /, *, whole: bool, display: bool, scope: ExitStack | None = None) -> Outcome[NodeGroup]:
     """Builds the group an effect needs on a strip, which hands it scene-linear light. One that reads display color works in the space the sequencer blends its strips in."""
 
     def shaped(group: NodeGroup) -> NodeGroup:
         interface = msgspec.structs.replace(group.interface, inputs=(FADER, *group.interface.inputs)) if whole else group.interface
-        return msgspec.structs.replace(group, key=_strip_key(group.key, whole=whole), interface=interface)
+        return msgspec.structs.replace(group, key=strip_key(group.key, whole=whole), interface=interface)
 
     space = context.scene.sequencer_colorspace_settings.name if display else None
     return effect_group(effect, structure, msgspec.structs.replace(context, space=space), scope=scope).map(shaped)

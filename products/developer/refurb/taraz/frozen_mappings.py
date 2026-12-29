@@ -8,7 +8,7 @@ from mypy.types import CallableType, get_proper_type, Instance
 
 from refurb_taraz.modules import Module
 from refurb_taraz.rules import Form, Rule
-from refurb_taraz.traversal import evaluated
+from refurb_taraz.traversal import in_frame, walked
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -25,7 +25,11 @@ def _exposed(file: Module, found: Expression, held: Mapping[str, Expression], /)
                 for target in statement.lvalues
                 if isinstance(target, NameExpr) and isinstance(target.node, Var)
             ),
-            (function.type.ret_type for function in file.nodes(FuncDef) if isinstance(function.type, CallableType) and any(step.expr is found for step in evaluated(function.body, ReturnStmt))),
+            (
+                function.type.ret_type
+                for function in file.nodes(FuncDef)
+                if isinstance(function.type, CallableType) and any(step.expr is found for step in walked(function.body, ReturnStmt, children=in_frame))
+            ),
         )
         if declared is not None
     )

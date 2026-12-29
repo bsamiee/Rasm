@@ -25,7 +25,7 @@ from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
 from rasm.render.cameras import camera_type
-from rasm.render.view_layers.passes import PassRequest
+from rasm.render.view_layers.passes import PassFlags, PassRequest
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -126,7 +126,7 @@ class Fog(CompositorRecord, frozen=True, kw_only=True):
         light = menu_switch(self.source, {FogLight.AMBIENT: self.ambient.color, FogLight.DIFFUSED: vector_math("MULTIPLY", spread, self.diffused.tint)})
         return Ok(set_alpha(vector_math("SCALE", light, coverage), coverage))
 
-    requested = PassRequest(passes=frozenset({"use_pass_z"}))
+    requested = PassRequest(passes=frozenset({PassFlags.depth.path}))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

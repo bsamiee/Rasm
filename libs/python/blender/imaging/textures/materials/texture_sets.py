@@ -243,11 +243,11 @@ class TextureSet(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def window(self, area: Area | Window | None = None, path: Path | None = None, /) -> Window:
         """Texels of the least detailed file nearest to an area, or the same rectangle of another file. A window counts those texels itself and needs no size."""
+        target = self.native if path is None else self.extents[path]
         size = self.native if isinstance(area, Window) else self.size
         if area is None or size is None:
-            return Window(0, 0, *(self.native if path is None else self.extents[path]))
+            return Window(0, 0, *target)
         spans = ((area.left, area.width), (area.top, area.height))
-        target = self.native if path is None else self.extents[path]
         (left, width), (top, height) = (_snapped(*span, native, meters, count) for span, native, meters, count in zip(spans, self.native, size, target, strict=True))
         return Window(left, top, width, height)
 
@@ -332,7 +332,7 @@ class TextureSet(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return ({Lane("geometry_opacity"): pixels[..., -1]} if clear else {}) | {Lane(lane.name, lane.index): levels.valued(coded) for lane, levels, coded in held if lane.name in listing.channels}
 
         def read(path: Path, file: TextureFile, /) -> Outcome[dict[Lane, Plane]]:
-            fitted = read_plane(path, color=file.color).bind(lambda pixels: _fitted(pixels[self.window(area, path).texels()], shape))
+            fitted = read_plane(path, color=file.color, window=self.window(area, path) if area is not None else None).bind(lambda pixels: _fitted(pixels, shape))
             return fitted.map(partial(split, file, self.fields.get(path, {})))
 
         return completed(starmap(read, self.files.items())).map(lambda rows: {lane: plane for row in reversed(rows) for lane, plane in row.items()})
@@ -371,12 +371,11 @@ class TextureSet(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def stated(lanes: dict[Lane, Plane], held: Listing, /) -> Outcome[MaterialMaps]:
             planes = _planes(lanes, held)
-            shape = next(iter(planes.values())).shape[:2]
+            shape = part.shape()
             surface = _surface(lanes, planes, float(fields.get(BRIGHTNESS, white_luminance)), held) | raised(planes) | {COVERAGE: numpy.broadcast_to(numpy.float32(1.0), (*shape, 1))}
 
             def placed(maps: MaterialMaps, /) -> MaterialMaps:
-                rows, columns = (repeated and whole for repeated, whole in zip(maps.repeats, (part.height == self.native[1], part.width == self.native[0]), strict=True))
-                return msgspec.structs.replace(maps, pitch=None if span is None else max(span[0] / shape[1], span[1] / shape[0]), repeats=(rows, columns))
+                return msgspec.structs.replace(maps, pitch=self.texel, repeats=part.repeats((self.native[1], self.native[0]), maps.repeats))
 
             return MaterialMaps.of(held, surface.items()).described(fields).map(placed)
 
@@ -540,7 +539,7 @@ def _part(image: OpenImageIO.ImageBuf, window: Window, texels: int | None, /) ->
     left, top = image.spec().x + window.left, image.spec().y + window.top
     part = OpenImageIO.ImageBufAlgo.cut(image, OpenImageIO.ROI(left, left + window.width, top, top + window.height))
     rows, columns = window.fitted(texels)
-    return part if (rows, columns) == (window.height, window.width) else OpenImageIO.ImageBufAlgo.resize(part, roi=OpenImageIO.ROI(0, columns, 0, rows))
+    return part if (rows, columns) == window.shape() else OpenImageIO.ImageBufAlgo.resize(part, roi=OpenImageIO.ROI(0, columns, 0, rows))
 
 
 # --- [PLANES]
@@ -552,24 +551,24 @@ def color_config() -> PyOpenColorIO.Config:
     return PyOpenColorIO.Config.CreateFromBuiltinConfig("cg-config-latest")
 
 
-def read_plane(path: Path, /, *, color: bool, page: int = 0, layer: str = "") -> Outcome[Plane]:
-    """Reads one page or named layer as linear Rec.709 color or as stored values."""
+def read_plane(path: Path, /, *, color: bool, page: int = 0, layer: str = "", window: Window | None = None) -> Outcome[Plane]:
+    """Reads a page or named layer, optionally one window, as linear Rec.709 color or as stored values."""
     config = color_config()
 
     def part(file: Multilayer) -> Outcome[int]:
         return present(path, layer, next((held.part for held in file.layers if held.title == layer), None))
 
     def read(index: int) -> Outcome[Plane]:
-        result = read_file(path, config, subimage=index, straight=color, colorspace=None if color else PyOpenColorIO.ROLE_DATA)
-        return result.bind(
-            lambda image: space_processor(config, image.colorspace, "lin_rec709").map(lambda cpu: image.transformed(cpu, "lin_rec709", straight=True).pixels) if color else Ok(image.pixels)
-        )
+        area = None if window is None else msgspec.structs.astuple(window)
+        result = read_file(path, config, subimage=index, straight=color, colorspace=None if color else PyOpenColorIO.ROLE_DATA, window=area)
+        return (result.bind(lambda image: image.converted(config, "lin_rec709", straight=True)) if color else result).map(lambda image: image.pixels)
 
     if path.suffix.lower() in {".pdf", ".ai"}:
         try:
             with pypdfium2.PdfDocument(path) as document:
                 bitmap = document[page].render(rev_byteorder=True)
-                plane = numpy.divide(bitmap.to_numpy(), 255, dtype=numpy.float32)
+                values = bitmap.to_numpy()
+                plane = numpy.divide(values if window is None else values[window.texels()], 255, dtype=numpy.float32)
         except (OSError, IndexError, pypdfium2.PdfiumError) as error:
             return Error(Fault.of(Reason.UNREADABLE, path, error))
         return space_processor(config, "srgb_tx", "lin_rec709").map(lambda cpu: applied(cpu, plane, straight=True)) if color else Ok(plane)

@@ -189,8 +189,7 @@ class Step(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
         start: tuple[Mapping[str, ControlValue | None], Mapping[str, str]] = {}, {}
         found, _ = reduce(given, self.entries.items(), start)
-        usual = ((path, found.get(path, control.unstated)) for path, control in self.controls.items())
-        whole = {path: value for path, value in usual if value is not None}
+        whole = {path: value for path, control in self.controls.items() if (value := found.get(path, control.unstated)) is not None}
         lanes = ((path, whole.get(path.rpartition("[")[0]), path_steps(path)[-1]) for path in self._stated if path not in whole)
         return {**whole, **{path: held[index] for path, held, index in lanes if isinstance(held, tuple) and isinstance(index, int)}}
 
@@ -267,14 +266,18 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         Returns:
             Design, or a fault naming the place refused and what it accepts.
         """
+        planes: Mapping[str, Plane] = {}
         match source:
             case Path():
-                return read_with(Path.read_bytes, source).bind(lambda text: cls._read(library, text, source.parent))
+                text, folder = read_with(Path.read_bytes, source), source.parent
             case str():
-                return cls._read(library, source.encode(), folder)
+                text = Ok(source.encode())
             case Mapping():
-                text, planes = _encoded(source)
-                return cls._read(library, text, folder, planes)
+                encoded, planes = _encoded(source)
+                text = Ok(encoded)
+        native = library.native
+        opened = text.bind(lambda data: native.create("material_design_read", "design", native.handle, data, len(data)))
+        return opened.map(partial(cls._opened, library, folder, planes))
 
     @cached_property
     def substance(self) -> Stage | None:
@@ -425,10 +428,6 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         return completed(map(saved, self.planes)).bind(rebased).bind(lambda design: atomic_write(path, design.text.encode()))
 
     # --- [NATIVE]
-
-    @classmethod
-    def _read(cls, library: MaterialLibrary, text: bytes, folder: Path, planes: Mapping[str, Plane] = MappingProxyType({}), /) -> Outcome[Self]:
-        return library.native.create("material_design_read", "design", library.native.handle, text, len(text)).map(partial(cls._opened, library, folder, planes))
 
     @classmethod
     def _opened(cls, library: MaterialLibrary, folder: Path, planes: Mapping[str, Plane], handle: Handle, /) -> Self:

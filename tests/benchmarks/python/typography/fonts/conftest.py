@@ -27,7 +27,7 @@ def naskh(pytestconfig: pytest.Config) -> OpenTypeFont:
 def probe() -> tuple[OpenTypeFont, Face]:
     """Returns the probe font of the script's required letters and every other the probe draws, and a text Naskh face measured on Persian texts spelled in those letters alone."""
     script = Script()
-    data, codes = probe_font(22, required=(script.stem, script.head, script.teeth, script.dotted))
+    data, codes = probe_font(required=(script.stem, script.head, script.teeth, script.dotted))
     prose = (
         "این کتاب را برای دوستم فرستادم",
         "مردم در کوچه باران را دیدند",

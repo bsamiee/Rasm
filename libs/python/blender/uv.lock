@@ -1585,6 +1585,7 @@ dependencies = [
     { name = "opentelemetry-api" },
     { name = "pytest" },
     { name = "pytest-timeout" },
+    { name = "rasm-records" },
 ]
 
 [package.optional-dependencies]
@@ -1601,7 +1602,6 @@ compositing = [
     { name = "rasm-blender-compositing" },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-render" },
-    { name = "rasm-records" },
     { name = "rasm-testing" },
 ]
 

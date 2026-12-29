@@ -18,44 +18,22 @@ from rasm.rasters.arithmetic import Elementwise, Namespace
 
 LIGHT: Final = frozenset({"emission_color", "emission_luminance"})
 TERMS: Final[Mapping[str, tuple[float, ...]]] = MappingProxyType({
-    "base_weight": (1.0,),
-    "base_color": (0.8, 0.8, 0.8),
-    "base_metalness": (0.0,),
-    "base_diffuse_roughness": (0.0,),
-    "conductor_weight": (1.0,),
-    "specular_weight": (1.0,),
-    "specular_color": (1.0, 1.0, 1.0),
+    **dict.fromkeys(("base_weight", "conductor_weight", "specular_weight", "coat_darkening", "geometry_opacity"), (1.0,)),
+    **dict.fromkeys(("base_color", "subsurface_color"), (0.8,) * 3),
+    **dict.fromkeys(("specular_color", "transmission_color", "coat_color", "fuzz_color", "emission_color"), (1.0,) * 3),
+    **dict.fromkeys(("stretch", "coat_stretch"), (0.0, 0.0)),
+    **dict.fromkeys(("geometry_normal", "geometry_coat_normal"), (0.0, 0.0, 1.0)),
+    **dict.fromkeys(("base_metalness", "base_diffuse_roughness", "dispersion", "geometry_thin_walled", "emission_luminance"), (0.0,)),
+    **dict.fromkeys(("transmission_depth", "transmission_scatter_anisotropy", "subsurface_scatter_anisotropy", "coat_roughness"), (0.0,)),
+    **{f"{lobe}_weight": (0.0,) for lobe in ("transmission", "subsurface", "coat", "fuzz", "thin_film")},
     "specular_roughness": (0.3,),
     "specular_ior": (1.5,),
-    "stretch": (0.0, 0.0),
-    "transmission_weight": (0.0,),
-    "transmission_color": (1.0, 1.0, 1.0),
-    "transmission_depth": (0.0,),
-    "transmission_scatter": (0.0, 0.0, 0.0),
-    "transmission_scatter_anisotropy": (0.0,),
-    "dispersion": (0.0,),
-    "subsurface_weight": (0.0,),
-    "subsurface_color": (0.8, 0.8, 0.8),
+    "transmission_scatter": (0.0,) * 3,
     "subsurface_reach": (1.0, 0.5, 0.25),
-    "subsurface_scatter_anisotropy": (0.0,),
-    "coat_weight": (0.0,),
-    "coat_color": (1.0, 1.0, 1.0),
-    "coat_roughness": (0.0,),
-    "coat_stretch": (0.0, 0.0),
     "coat_ior": (1.6,),
-    "coat_darkening": (1.0,),
-    "fuzz_weight": (0.0,),
-    "fuzz_color": (1.0, 1.0, 1.0),
     "fuzz_roughness": (0.5,),
-    "thin_film_weight": (0.0,),
     "thin_film_thickness": (0.5,),
     "thin_film_ior": (1.4,),
-    "emission_luminance": (0.0,),
-    "emission_color": (1.0, 1.0, 1.0),
-    "geometry_opacity": (1.0,),
-    "geometry_thin_walled": (0.0,),
-    "geometry_normal": (0.0, 0.0, 1.0),
-    "geometry_coat_normal": (0.0, 0.0, 1.0),
 })
 """Every term a part can state with its usual value.
 
@@ -119,8 +97,9 @@ class Mixture[V: Elementwise, B](msgspec.Struct, frozen=True):
             takes `haze_share` of the light in its strongest band, `haze` of that in each. `anisotropy` holds
             the moment of the slopes of a highlight, y up.
         """
-        ns, usual = self.functions, {name: self.constant(lanes) for name, lanes in TERMS.items()}
-        none, one, white = self.constant((0.0,)), self.constant((1.0,)), self.constant((1.0, 1.0, 1.0))
+        ns, constants = self.functions, {lanes: self.constant(lanes) for lanes in dict.fromkeys(TERMS.values())}
+        usual = {name: constants[lanes] for name, lanes in TERMS.items()}
+        none, one, white = constants[0.0,], constants[1.0,], constants[(1.0,) * 3]
         bodies = tuple(part for part in parts if part.terms.keys() - LIGHT) or (Part(one, {"base_weight": none, "specular_weight": none}),)
 
         def held(name: str, among: tuple[Part[V], ...] = bodies, /) -> tuple[V, ...]:

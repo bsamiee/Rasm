@@ -22,7 +22,7 @@ from rasm.datablocks.rna.contents import anchor
 from rasm.datablocks.rna.descriptors import CustomProperty, Descriptor, member_at, member_values
 from rasm.datablocks.rna.paths import beneath, joined
 from rasm.datablocks.rna.structs import BpyStruct, RnaOwner
-from rasm.datablocks.rna.values import DTYPES, float_bounds, Value
+from rasm.datablocks.rna.values import bounds, DTYPES, Value
 from rasm.datablocks.rna.writes import StackEntry, write
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, present, Reason, typed
 from rasm.records.iterables import grouped, reachable
@@ -98,44 +98,28 @@ class _Numbers(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     held = numpy.asarray(items[identifier].value)
                 case _, value:
                     held = numpy.asarray(value)
-            if held.dtype.kind not in "bif":
+            if not numpy.isdtype(held.dtype, ("bool", "signed integer", "real floating")):
                 return None
             (block, base), index = anchor(holder), member.array_index.to_optional()
             return cls(
                 place=(block, joined(base, member.identifier)) if isinstance(block, bpy.types.ID) and (isinstance(member, CustomProperty) or member.prop.is_animatable) else None,
                 channels=tuple(range(held.size)) if index is None else (index,),
                 values=held.reshape(-1),
-                limits=_limits(holder, member),
+                limits=bounds(holder, member.prop if isinstance(member, Descriptor) else member.key),
                 whole=held.ndim > 0,
             )
 
-        return present(root, path, member_at(root, path)).bind(lambda at: present(root, path, read(at)))
+        return present(root, path, member_at(root, path).map(read).to_optional())
 
     def stored(self, evaluated: NDArray[numpy.float32], /) -> NDArray[numpy.float64]:
         """Returns what the member holds once Blender writes an evaluated curve to it."""
-        match self.values.dtype.kind:
-            case "b":
-                return numpy.asarray(evaluated > numpy.float32(1) - numpy.spacing(numpy.float32(1)), dtype=numpy.float64)
-            case "i":
-                return numpy.trunc(evaluated.astype(numpy.float64)).clip(*self.limits)
-            case _:
-                return evaluated.astype(numpy.float64).clip(*self.limits)
+        if numpy.issubdtype(self.values.dtype, numpy.bool_):
+            return numpy.asarray(evaluated > numpy.float32(1) - numpy.spacing(numpy.float32(1)), dtype=numpy.float64)
+        values = evaluated.astype(numpy.float64)
+        return (numpy.trunc(values) if numpy.issubdtype(self.values.dtype, numpy.signedinteger) else values).clip(*self.limits)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _limits(holder: RnaOwner, member: Descriptor | CustomProperty, /) -> tuple[float, float]:
-    match member:
-        case Descriptor(prop=bpy.types.IntProperty() as integer):
-            return integer.hard_min, integer.hard_max
-        case Descriptor(prop=bpy.types.FloatProperty() as real):
-            return float_bounds(holder, real)
-        case CustomProperty(key=key) if isinstance(holder, bpy.types.bpy_struct) and (interface := holder.id_properties_ui(key)) is not None:
-            stated = interface.as_dict()
-            return stated.get("min", -math.inf), stated.get("max", math.inf)
-        case _:
-            return -math.inf, math.inf
 
 
 # --- [EDITING]
@@ -251,13 +235,13 @@ def _keyed(rollback: ExitStack, owner: bpy.types.ID, source: Keyframes, wanted: 
 def _driven(source: Driver, curve: bpy.types.FCurve, /) -> Outcome[bool]:
     def reconciled(driver: bpy.types.Driver) -> Outcome[bool]:
         variables = driver.variables
-        steps: tuple[Callable[[], Outcome[bool]], ...] = (
-            lambda: write(driver, source.values).map(bool),
-            lambda: _reconciled(
+
+        def updated(prior: Mapping[str, Value | BpyStruct]) -> Outcome[bool]:
+            return _reconciled(
                 variables, source.variables, lambda live, row: row.get("name", live.name) == live.name, lambda _: Ok(variables.new()), lambda item, row: write(item, row).map(bool), variables.remove
-            ),
-        )
-        return completed(step() for step in steps).map(any)
+            ).map(lambda changed: changed or bool(prior))
+
+        return write(driver, source.values).bind(updated)
 
     return present(curve, "driver", curve.driver).bind(reconciled)
 
@@ -371,13 +355,6 @@ def clear_animation(owner: BpyStruct, paths: Iterable[str] | None = None, /, *, 
         How many it removed.
     """
 
-    def named(path: str) -> tuple[RnaOwner, tuple[str, int | None]]:
-        for holder, member in member_at(owner, path).to_list():
-            block, base = anchor(holder)
-            return block, (joined(base, member.identifier), member.array_index.to_optional())
-        block, base = anchor(owner)
-        return block, (joined(base, path), None)
-
     def curves(block: bpy.types.ID) -> Iterable[bpy.types.ActionChannelbagFCurves | bpy.types.AnimDataDrivers]:
         used = data.action_slot if slot is None and (data := held_data(block)) is not None else slot
         alone = shared or used is None or all(user == block for user in used.users())
@@ -388,11 +365,20 @@ def clear_animation(owner: BpyStruct, paths: Iterable[str] | None = None, /, *, 
         def picked(curve: bpy.types.FCurve, rows: frozenset[tuple[str, int | None]] | None) -> bool:
             return beneath(curve.data_path, at[1]) if rows is None else not rows.isdisjoint(((curve.data_path, None), (curve.data_path, curve.array_index)))
 
-        chosen: Mapping[RnaOwner, Iterable[tuple[str, int | None]] | None] = {at[0]: None} if paths is None else grouped(map(named, paths))
+        chosen: Mapping[RnaOwner, Iterable[tuple[str, int | None]] | None] = {at[0]: None} if paths is None else grouped(map(partial(curve_path, owner), paths))
         wanted = ((block, None if rows is None else frozenset(rows)) for block, rows in chosen.items() if isinstance(block, bpy.types.ID))
         return sum(_removed(held, tuple(curve for curve in held if picked(curve, rows))) for block, rows in wanted for held in curves(block))
 
     return _anchor(owner).bind(lambda at: bpy_call(owner, removed, at))
+
+
+def curve_path(owner: RnaOwner, path: str, /) -> tuple[RnaOwner, tuple[str, int | None]]:
+    """Returns the block and channels a path names, retaining an unresolved path so obsolete curves can be removed."""
+    for holder, member in member_at(owner, path).to_list():
+        block, base = anchor(holder)
+        return block, (joined(base, member.identifier), member.array_index.to_optional())
+    block, base = anchor(owner)
+    return block, (joined(base, path), None)
 
 
 def _removed(curves: bpy.types.ActionChannelbagFCurves | bpy.types.AnimDataDrivers, chosen: tuple[bpy.types.FCurve, ...], /) -> int:

@@ -84,13 +84,14 @@ class FrameDelivery(msgspec.Struct, frozen=True, kw_only=True):
             )
             return run_render_steps(self.renderer.steps(scene, held, namespace=self.namespace, finished=finished))
 
-        def delivered(routed: tuple[Written, ...]) -> Outcome[tuple[Path, ...]]:
+        def delivered(nodes: tuple[Written, ...]) -> Outcome[tuple[Path, ...]]:
             with ExitStack() as scope:
                 scope.callback(lambda: seq.iter(lambda slot: slot.clear(None))(slots_of(scene)))
-                files = _wanted(scene, call, own=not routed).bind(lambda held: write_aside(scope, scene, folder).bind(lambda _: rendered(held)) if held.frames else Ok(()))
+                wanted = _wanted(scene, call, own=all(file.output is None for file in nodes))
+                files = wanted.bind(lambda held: write_aside(scope, scene, folder).bind(lambda _: rendered(held)) if held.frames else Ok(()))
                 return files.bind(lambda wrote: published(wrote) if movie else Ok(wrote)).map(lambda _: tuple(placed))
 
-        return node_files(scene, self.namespace, animation=True).map(lambda files: tuple(file for file in files if file.output is not None)).bind(delivered)
+        return node_files(scene, self.namespace, animation=True).bind(delivered)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -119,18 +120,18 @@ def open_batch(delivery: FrameDelivery, batch: Batch, /, *, temporal: Blend | No
 
     def opened(scene: bpy.types.Scene, passes: PassSource | None) -> Callable[[Task], Outcome[tuple[str, ...]]]:
         def delivered(task: Task) -> Outcome[tuple[str, ...]]:
+            if task.tile is not None:
+                return stored.store(scene, task.frame, task.tile).map(lambda _: ())
             call = RenderCall(frames=job.frames.numbers if job.whole_output else (task.frame,), layers=None if job.layer is None else (job.layer,), passes=passes)
             files = delivery.deliver(scene, call, f"{task.job[:16]}_{task.frame}", frames=len(job.frames.numbers))
             return files.bind(lambda found: (stored.remove(task.frame) if job.tile is not None and not job.raw_frames else Ok(None)).map(lambda _: tuple(map(str, found))))
 
-        def one(task: Task) -> Outcome[tuple[str, ...]]:
-            return delivered(task) if task.tile is None else stored.store(scene, task.frame, task.tile).map(lambda _: ())
-
-        return one
+        return delivered
 
     def kept(scene: bpy.types.Scene) -> Outcome[bpy.types.Scene]:
         """Keeps the scene the renderer has read between the tiles of a frame."""
-        return accumulated(write(source.render, {"use_persistent_data": True}) for source in rendered_scenes(scene) if job.tile is not None).map(lambda _: scene)
+        scenes = () if job.tile is None else rendered_scenes(scene)
+        return accumulated(write(held.render, {"use_persistent_data": True}) for held in scenes).map(lambda _: scene)
 
     return combined(settle_edits().bind(lambda _: scene_of(job.scene)).bind(kept), _pass_source(batch, stored, temporal)).map(opened)
 
@@ -138,9 +139,9 @@ def open_batch(delivery: FrameDelivery, batch: Batch, /, *, temporal: Blend | No
 def _wanted(scene: bpy.types.Scene, call: RenderCall, /, *, own: bool) -> Outcome[RenderCall]:
     """Leaves out the frames whose picture the scene keeps, and the scene's own picture where nodes write the delivery."""
     settings = scene.render
-    if settings.is_movie_format or not own:
-        return Ok(call if own or settings.is_movie_format else copy.replace(call, write=False))
-    if settings.use_overwrite or not settings.save_output:
+    if not own and not settings.is_movie_format:
+        return Ok(copy.replace(call, write=False))
+    if settings.is_movie_format or settings.use_overwrite or not settings.save_output:
         return Ok(call)
 
     def missing(frame: int) -> Outcome[bool]:
@@ -175,8 +176,8 @@ def write_aside(scope: ExitStack, scene: bpy.types.Scene, folder: str, /) -> Out
         Nothing, or the faults of a path Blender refused.
     """
     path = scene.render.filepath
-    head = path[: len(path) - len(os.path.split(path)[1])]
-    own = write(scene.render, {"filepath": f"{head}{folder}/{path[len(head) :]}"}, scope=scope)
+    _, name = os.path.split(path)
+    own = write(scene.render, {"filepath": f"{path.removesuffix(name)}{folder}/{name}"}, scope=scope)
     routed = accumulated(write(node, {"directory": f"{node.directory}{'' if node.directory.endswith(('/', os.sep)) else '/'}{folder}/"}, scope=scope) for node in file_output_nodes(scene))
     return combined(own, routed).map(lambda *_: None)
 

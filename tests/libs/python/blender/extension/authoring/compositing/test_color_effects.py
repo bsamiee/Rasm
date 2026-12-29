@@ -42,6 +42,9 @@ from rasm.testing.outcomes import settled
 # --- [VALUES] ---------------------------------------------------------------------------
 
 LINEAR, TIMING, REC709 = PyOpenColorIO.ROLE_SCENE_LINEAR, PyOpenColorIO.ROLE_COLOR_TIMING, "lin_rec709_scene"
+TO_REC709 = PyOpenColorIO.ColorSpaceTransform(src=LINEAR, dst=REC709)
+FROM_REC709 = PyOpenColorIO.ColorSpaceTransform(src=REC709, dst=LINEAR)
+TONES = (0.0, 0.04, 0.18, 1.0, 4.0, 16.0)
 LUMA = (0.2126, 0.7152, 0.0722)
 BRIGHTNESS = 1023.0 / 6.25
 GRAY = (0.18, 0.18, 0.18)
@@ -256,12 +259,12 @@ def test_vibrance_strengthens_muted_colors_more_than_vivid_ones(shown: EffectPre
     assert muted > max(1.0, vivid)
 
 
-@pytest.mark.parametrize("form, rows", [("LUT_3D_SIZE 2", 8), ("LUT_1D_SIZE 33", 33)])
-def test_a_table_is_read_between_its_own_spaces(shown: EffectPreview, ocio_config: PyOpenColorIO.Config, tmp_path: Path, form: str, rows: int) -> None:
+@pytest.mark.parametrize("dimensions, size", [(3, 2), (1, 33)], ids=["cube", "curves"])
+def test_a_table_is_read_between_its_own_spaces(shown: EffectPreview, ocio_config: PyOpenColorIO.Config, tmp_path: Path, dimensions: int, size: int) -> None:
     """A cube no plane fits is interpolated in tetrahedra, as grading programs do, and a curve per channel along straight lines, over the colors the file covers."""
-    table = numpy.random.default_rng(3).uniform(size=(rows, 3)).round(4)
+    table = numpy.random.default_rng(3).uniform(size=(size**dimensions, 3))
     path = tmp_path / "show.cube"
-    path.write_text("\n".join((form, *(" ".join(map(str, row)) for row in (table if rows == 8 else numpy.sort(table, axis=0)).tolist()), "")), encoding="ascii")
+    numpy.savetxt(path, numpy.sort(table, axis=0) if dimensions == 1 else table, fmt="%.4f", header=f"LUT_{dimensions}D_SIZE {size}", comments="")
     file = PyOpenColorIO.FileTransform(src=str(path), interpolation=PyOpenColorIO.INTERP_BEST)
     expected = _processed(ocio_config, PyOpenColorIO.GroupTransform([PyOpenColorIO.ColorSpaceTransform(src=LINEAR, dst=TIMING), file]), LIGHT)
     assert_pixels_close(shown(_swatches(*LIGHT), LUT(file=str(path), input_space=TIMING, output_space=LINEAR))[0, :, :3], expected, rtol=1e-3, atol=2e-3)
@@ -325,24 +328,22 @@ def test_color_codes_follow_their_standards(addon: Addon) -> None:
 def test_khronos_neutral_follows_its_published_formula(shown: EffectPreview, ocio_config: PyOpenColorIO.Config) -> None:
     """Khronos PBR Neutral in linear Rec.709, from black to a hundred times white."""
     colors = (_gray(0.0), (0.02, 0.05, 0.08), GRAY, (0.6, 0.25, 0.1), (2.5, 0.8, 0.2), (12.0, 3.0, 0.5), _gray(100.0))
-    entering, leaving = (PyOpenColorIO.ColorSpaceTransform(src=source, dst=target) for source, target in ((LINEAR, REC709), (REC709, LINEAR)))
     start, desaturation = 0.8 - 0.04, 0.15
-    light = numpy.maximum(_processed(ocio_config, entering, colors), 0.0)
+    light = numpy.maximum(_processed(ocio_config, TO_REC709, colors), 0.0)
     low = light.min(axis=-1, keepdims=True)
     color = light - numpy.where(low < 0.08, low - 6.25 * low**2, 0.04)
     peak = color.max(axis=-1, keepdims=True)
     compressed = 1.0 - (1.0 - start) ** 2 / (peak + 1.0 - 2.0 * start)
     pale = 1.0 - 1.0 / (desaturation * (peak - compressed) + 1.0)
     formed = numpy.where(peak < start, color, color * compressed / numpy.where(peak > 0.0, peak, 1.0) * (1.0 - pale) + compressed * pale)
-    assert_pixels_close(shown(_swatches(*colors), KhronosPBRNeutral())[0, :, :3], _processed(ocio_config, leaving, formed), rtol=1e-3, atol=1e-3)
+    assert_pixels_close(shown(_swatches(*colors), KhronosPBRNeutral())[0, :, :3], _processed(ocio_config, FROM_REC709, formed), rtol=1e-3, atol=1e-3)
 
 
 def test_tony_reads_the_published_table_at_its_own_nodes(shown: EffectPreview, ocio_config: PyOpenColorIO.Config) -> None:
     """Nodes (16, 4, 40) and (24, 24, 24) of Tony McMapface, spaced by x / (x + 1), hold the values its author publishes. Brighter gray never gets darker, or past white."""
-    entering, leaving = (PyOpenColorIO.ColorSpaceTransform(src=source, dst=target) for source, target in ((REC709, LINEAR), (LINEAR, REC709)))
     nodes = numpy.array([[16.0, 4.0, 40.0], [24.0, 24.0, 24.0]], dtype=numpy.float32)
-    plane = _swatches(*_processed(ocio_config, entering, nodes / (47.0 - nodes)), *map(_gray, (0.0, 0.04, 0.18, 1.0, 4.0, 16.0)))
-    formed = _processed(ocio_config, leaving, shown(plane, Tony())[0, :, :3])
+    plane = _swatches(*_processed(ocio_config, FROM_REC709, nodes / (47.0 - nodes)), *map(_gray, TONES))
+    formed = _processed(ocio_config, TO_REC709, shown(plane, Tony())[0, :, :3])
     published = numpy.array([[0.3076745, 0.35129821, 0.97265989], [0.56936544, 0.56936777, 0.56936604]], dtype=numpy.float32)
     assert_pixels_close(formed[:2], published, atol=2e-3)
     assert numpy.all(numpy.diff(formed[2:, 0]) >= -1e-4)
@@ -352,9 +353,8 @@ def test_tony_reads_the_published_table_at_its_own_nodes(shown: EffectPreview, o
 @pytest.mark.parametrize("stock", STOCKS.values(), ids=STOCKS)
 def test_film_stock_develops_as_the_film_other_programs_get(shown: EffectPreview, ocio_config: PyOpenColorIO.Config, stock: Film) -> None:
     """The controls a stock starts with give the picture its table holds, black and bright light included."""
-    entering, leaving = (PyOpenColorIO.ColorSpaceTransform(src=source, dst=target) for source, target in ((LINEAR, REC709), (REC709, LINEAR)))
-    colors = (*map(_gray, (0.0, 0.04, 0.18, 1.0, 4.0, 16.0)), (1.0, 0.4, 0.1), (0.1, 0.5, 4.0))
-    expected = _processed(ocio_config, leaving, settled(stock.developed(_processed(ocio_config, entering, colors))))
+    colors = (*map(_gray, TONES), (1.0, 0.4, 0.1), (0.1, 0.5, 4.0))
+    expected = _processed(ocio_config, FROM_REC709, settled(stock.developed(_processed(ocio_config, TO_REC709, colors))))
     assert_pixels_close(shown(_swatches(*colors), settled(FilmStock.of(stock)))[0, :, :3], expected, rtol=2e-3, atol=2e-3)
 
 
@@ -371,14 +371,14 @@ def test_film_stock_develops_as_the_film_other_programs_get(shown: EffectPreview
 )
 def test_tone_curves_keep_their_fixed_point_the_order_of_tones_and_the_hue(shown: EffectPreview, record: ToneCurve, level: float, expected: float) -> None:
     """A sigmoid holds middle gray and the other curves take scene white to display white. The middle channel of a color keeps its place between the others."""
-    tones, colors = sorted({0.0, 0.04, 0.18, 1.0, 4.0, 16.0, level}), numpy.array([[0.18, 0.42, 0.75], [0.9, 0.1, 0.3], [0.05, 0.85, 0.2]])
+    tones, colors = sorted({*TONES, level}), numpy.array([[0.18, 0.42, 0.75], [0.9, 0.1, 0.3], [0.05, 0.85, 0.2]])
     formed = shown(_swatches(*map(_gray, tones), *colors.tolist()), record)[0, :, :3]
     grays, hues = formed[: len(tones), 0], formed[len(tones) :]
     assert numpy.all(numpy.diff(grays) >= -1e-4)
     assert float(grays[tones.index(level)]) == pytest.approx(expected, abs=3e-3)
     numpy.testing.assert_array_equal(numpy.argsort(hues), numpy.argsort(colors))
-    places = tuple((middle - low) / (high - low) for low, middle, high in (numpy.moveaxis(numpy.sort(held), -1, 0) for held in (hues, colors)))
-    numpy.testing.assert_allclose(places[0], places[1], atol=1e-4)
+    before, after = ((middle - low) / (high - low) for low, middle, high in (numpy.sort(held).T for held in (colors, hues)))
+    numpy.testing.assert_allclose(after, before, atol=1e-4)
 
 
 def test_a_tone_curve_takes_light_below_black_toward_the_gray_of_its_color(shown: EffectPreview) -> None:

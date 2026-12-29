@@ -96,7 +96,7 @@ class Catalog(Lookup, frozen=True, kw_only=True):
 
 def _recognize(catalog: Catalog, place: Place, /) -> tuple[Outcome[Subject], ...]:
     if place.path.suffix.lower() == ".wif":
-        return (_material(copy.replace(catalog, folder=place.path.parent), place.path, place).map(lambda subject: copy.replace(subject, name=place.path.stem)),)
+        return (_design(copy.replace(catalog, folder=place.path.parent), place.path, place).map(lambda subject: copy.replace(subject, name=place.path.stem)),)
     manifests = (path for path in (place.path, place.path / COMPARISON_LIST, place.path / CAPTURE_MANIFEST) if path.is_file() and not media_files((path,)))
     if (path := next(manifests, None)) is not None:
         return _entries(catalog, read_with(Path.read_bytes, path), copy.replace(place, path=path))
@@ -169,22 +169,19 @@ def _entry(catalog: Catalog, row: Mapping[str, object], name: str, place: Place,
     return converted_value(Entry, name, own).bind(build)
 
 
-def _design(catalog: Catalog, document: Mapping[str, object], place: Place, /) -> Outcome[Subject]:
-    stages = (stage for key in DESIGN_STAGES if isinstance(rows := document.get(key), (list, tuple)) for stage in rows)
+def _design(catalog: Catalog, document: Path | Mapping[str, object], place: Place, /) -> Outcome[Subject]:
+    row: Mapping[str, object] = {} if isinstance(document, Path) else document
+    stages = (stage for key in DESIGN_STAGES if isinstance(rows := row.get(key), (list, tuple)) for stage in rows)
     if any(isinstance(stage, Mapping) and stage.get("stage") == "print" for stage in stages):
-        edition = converted_value(Edition, place.word, document)
+        edition = converted_value(Edition, place.word, row)
         chosen = edition.bind(lambda held: held.select_variant(place.said)) if place.said else edition
         return chosen.map(lambda held: Subject(word=place.word, source=PrintDesign(document=held, lookup=catalog, press=catalog.press), medium=Medium.PRINT))
-    return _material(catalog, document, place)
 
-
-def _material(catalog: Catalog, document: Path | Mapping[str, object], place: Place, /) -> Outcome[Subject]:
-    row: Mapping[str, object] = {} if isinstance(document, Path) else document
     edits = row.get("variants")
-    variants = {str(name): {**row, "variants": {str(name): change}} for name, change in edits.items()} if isinstance(edits, Mapping) else {}
+    variants = {str(name): change for name, change in edits.items()} if isinstance(edits, Mapping) else {}
 
     def load_variant(library: MaterialLibrary, name: str, /) -> Outcome[tuple[str, Design]]:
-        own = variants.get(name, document)
+        own = {**row, "variants": {name: variants[name]}} if name in variants else document
         read = Design.read(library, own, folder=catalog.folder)
         chosen = read.bind(lambda design: design.edited({"": Reference("variant", name)})) if name else read
         written = own.name if isinstance(own, Path) else msgspec.json.encode({**own, **({"variant": name} if name else {})}).decode()

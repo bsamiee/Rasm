@@ -45,6 +45,7 @@ from mypy.nodes import (
     TryStmt,
     TupleExpr,
     UnaryExpr,
+    Var,
     WhileStmt,
     WithStmt,
 )
@@ -57,7 +58,7 @@ from refurb_taraz.edits import Edit, Source
 from refurb_taraz.patterns import matched, pattern, symbol
 from refurb_taraz.project import Project, project
 from refurb_taraz.symbols import resolved
-from refurb_taraz.traversal import descended, evaluated, paired, walked
+from refurb_taraz.traversal import descended, in_frame, paired, walked
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -101,7 +102,7 @@ class Module(msgspec.Struct, frozen=True, eq=False, dict=True):
     @cached_property
     def outer(self) -> frozenset[Node]:
         """Nodes importing the module evaluates, outside every function body."""
-        return frozenset(evaluated(self.tree, Node))
+        return frozenset(walked(self.tree, Node, children=in_frame))
 
     @cached_property
     def bindings(self) -> tuple[tuple[AssignmentStmt, Expression, Expression | None], ...]:
@@ -261,13 +262,28 @@ class Module(msgspec.Struct, frozen=True, eq=False, dict=True):
         """Whole source a node covers."""
         return self.source.text[slice(*self.source.covered(Edit.of(node)))]
 
+    def called(self, call: CallExpr, callee: str, /) -> str:
+        """Call text with just the callee replaced, keeping parentheses and comments."""
+        start, end = self.source.covered(Edit.of(call))
+        first, last = self.source.covered(Edit.of(call.callee))
+        return self.source.text[start:first] + callee + self.source.text[last:end]
+
     def line(self, node: Context, /) -> str:
         """Source a node covers on its first line."""
         return self.text(node).partition("\n")[0].rstrip()
 
     def spelling(self, name: str, /) -> str | None:
-        """Name this module binds a declaration to."""
-        return next((spelled for spelled, symbol in self.tree.names.items() if symbol.fullname == name), None)
+        """A module binding a repair can use without introducing a shadowed reference."""
+        return next(
+            (
+                spelled
+                for spelled, symbol in self.tree.names.items()
+                if symbol.fullname == name
+                and not any(argument.name == spelled for argument in self.nodes(Var))
+                and all(read.node is symbol.node for read in self.nodes(NameExpr) if read.name == spelled)
+            ),
+            None,
+        )
 
     def inlined(self, declaration: Context, node: SymbolNode, replacement: Expression | FuncDef, /) -> tuple[Edit, ...]:
         """Inlines a private binding only when every read is known and the replacement keeps its name bindings."""

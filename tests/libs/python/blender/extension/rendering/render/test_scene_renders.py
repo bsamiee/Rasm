@@ -88,17 +88,19 @@ def test_render_lists_every_file_blender_writes(lit_scene: bpy.types.Scene, tmp_
     lit_scene.name = "Shot: 7/A"
     lit_scene.render.filepath = str(tmp_path / "{scene_name}_{fps:##.#}_")
     node = add_file_output(lit_scene, tmp_path / "passes", file_name="{{beta}}_{node_name}_###_")
-    heard: list[tuple[int, int]] = []
+    heard: list[tuple[int, tuple[Written, ...]]] = []
 
     def finished(frame: int, files: tuple[Written, ...]) -> Outcome[object]:
-        heard.append((frame, len(files)))
+        heard.append((frame, files))
         return Ok(None)
 
     files = settled(render(lit_scene, RenderCall(frames=frames, write=True), namespace="probe", finished=finished))
 
-    assert {Path(file.path) for file in files} == set(tmp_path.rglob("*.exr"))
-    assert heard == [(frame, 2) for frame in frames or (lit_scene.frame_current,)]
-    assert {file.node for file in files} == {None, node.name}
+    assert sorted(Path(file.path) for file in files) == sorted(tmp_path.rglob("*.exr"))
+    assert tuple(frame for frame, _ in heard) == (frames or (lit_scene.frame_current,))
+    assert tuple(file for _, outputs in heard for file in outputs) == files
+    for _, (first, second) in heard:
+        assert {first.node, second.node} == {None, node.name}
 
 
 # --- [PASSES]
@@ -135,10 +137,12 @@ def test_stored_tiles_meet_where_blender_puts_a_border(lit_scene: bpy.types.Scen
     show_scene(lit_scene, other)
     (whole,) = settled(render(lit_scene, RenderCall(write=True), namespace="probe"))
     expected = read_exr(Path(whole.path))
-    passes = StoredPasses(folder=tmp_path / "tiles", tile=9)
+    captured: list[int] = []
+    passes = StoredPasses(folder=tmp_path / "tiles", tile=9, captured=lambda _scene, _sample, index: captured.append(index))
     for tile in range(6):
         settled(passes.store(lit_scene, lit_scene.frame_current, tile))
-    folders = tuple((tmp_path / "tiles").iterdir())
+    captured.clear()
+    folders = sorted(passes.folder.iterdir())
     missing, short, *kept = sorted(folders[0].glob("*.exr"))
     times = {path: path.stat().st_mtime_ns for path in kept}
     missing.unlink()
@@ -147,6 +151,8 @@ def test_stored_tiles_meet_where_blender_puts_a_border(lit_scene: bpy.types.Scen
     (joined,) = settled(render(lit_scene, RenderCall(write=True, passes=passes.read), namespace="probe"))
 
     numpy.testing.assert_allclose(read_exr(Path(joined.path)), expected, atol=1e-6)
+    assert len(set(captured)) == len(captured) == 2
+    assert (other.render.resolution_x, other.render.resolution_y) == (7, 5)
     assert float(expected[8, 4, 1]) > 0.1
     assert [len(tuple(folder.glob("*.exr"))) for folder in folders] == [6, 6]
     assert {path: path.stat().st_mtime_ns for path in kept} == times

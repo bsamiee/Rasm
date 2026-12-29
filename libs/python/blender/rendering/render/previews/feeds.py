@@ -11,7 +11,7 @@ from time import perf_counter
 from typing import Annotated, Final, Self
 
 import bpy
-from expression import Error, Ok, Option, option
+from expression import Ok, Option, option
 from expression.collections import seq
 import msgspec
 
@@ -22,6 +22,7 @@ from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
 from rasm.records.faults import Outcome
+from rasm.records.iterables import grouped
 from rasm.render.previews.revisions import REVISIONS
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -180,36 +181,23 @@ class PictureFeed[K: Hashable, R: Hashable, V](msgspec.Struct, frozen=True, kw_o
 
     def _missing(self, addon: Addon, context: bpy.types.Context, /) -> Outcome[Mapping[Hashable, PreviewJob]]:
         """Reads what every place wants, and returns the work for the requests without a result, each at the first of its places."""
-        results = self._results[addon]
-
-        def asked(wanted: Mapping[K, R]) -> Outcome[Mapping[Hashable, PreviewJob]]:
-            prior, results.requests = results.requests, dict(wanted)
-            results.finished.update({request: results.finished.pop(request) for request in dict.fromkeys(wanted.values()) if request in results.finished})
-            self._forget(results)
-            places = {wanted[place]: place for place in sorted(wanted, key=self.rank, reverse=True) if wanted[place] not in results.finished}
-            jobs: dict[Hashable, PreviewJob] = {place: PreviewJob(rank=self.rank(place), run=partial(self._make, addon, place, request), playback=self.playback) for request, place in places.items()}
-            return results.changed.fired(changed=prior != results.requests).map(lambda _: jobs)
-
-        match self.wanted(addon, context):
-            case Ok(wanted):
-                return asked(wanted)
-            case Error(faults):
-                return asked({}).bind(lambda _: Error(faults))
+        results, wanted = self._results[addon], self.wanted(addon, context)
+        prior, results.requests = results.requests, dict(wanted.default_value({}))
+        requests = grouped((request, place) for place, request in results.requests.items())
+        results.finished.update({request: results.finished.pop(request) for request in requests if request in results.finished})
+        idle = {request: made for request, made in reversed(results.finished.items()) if request not in requests}
+        sizes = {request: self.size(value) for request, made in idle.items() for value in made.to_option().to_list()}
+        kept = frozenset(request for request, total in zip(sizes, accumulate(sizes.values()), strict=True) if total <= self.limit)
+        seq.iter(results.finished.__delitem__)(idle.keys() - kept)
+        missing = ((request, min(places, key=self.rank)) for request, places in requests.items() if request not in results.finished)
+        jobs: dict[Hashable, PreviewJob] = {place: PreviewJob(rank=self.rank(place), run=partial(self._make, addon, place, request), playback=self.playback) for request, place in missing}
+        return results.changed.fired(changed=prior != results.requests).bind(lambda _: wanted.map(lambda _: jobs))
 
     def _make(self, addon: Addon, place: K, request: R, /) -> Outcome[None]:
         results = self._results[addon]
         results.finished[request] = made = self.make(addon, place, request)
         addon.log.record(made.swap().default_value(()), level=logging.WARNING)
-        self._forget(results)
         return results.changed.fired()
-
-    def _forget(self, results: _Results[K, R, V], /) -> None:
-        """Drops the results nobody shows past the limit, and every failure among them."""
-        shown = frozenset(results.requests.values())
-        idle = {request: made for request, made in reversed(results.finished.items()) if request not in shown}
-        sizes = {request: self.size(value) for request, made in idle.items() for value in made.to_option().to_list()}
-        kept = frozenset(request for request, total in zip(sizes, accumulate(sizes.values()), strict=True) if total <= self.limit)
-        seq.iter(results.finished.__delitem__)(idle.keys() - kept)
 
     # --- [REGISTRATION]
 

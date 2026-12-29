@@ -1,8 +1,8 @@
 """LUT file formats, Hald and KeyShot image LUTs, OCIO 2.5 analytical CLF export, and ASC CDL reading."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from enum import IntEnum
-from functools import partial
+from functools import cache, partial
 from itertools import starmap
 import math
 import pathlib
@@ -74,16 +74,11 @@ class LutLayout(IntEnum):
         return read_file(path, config, colorspace=PyOpenColorIO.ROLE_DATA, straight=True).bind(decoded)
 
 
-class LutFormat(msgspec.Struct, frozen=True, kw_only=True):
+class LutFormat(msgspec.Struct, frozen=True):
     """OCIO format name with file extension."""
 
     name: str
     extension: str
-
-    @classmethod
-    def of(cls, formats: Iterable[tuple[str, str]]) -> tuple[Self, ...]:
-        """Returns records of format pairs in input order."""
-        return tuple(cls(name=name, extension=extension) for name, extension in formats)
 
     @classmethod
     def clf(cls) -> Self:
@@ -93,17 +88,17 @@ class LutFormat(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def bakeable(cls) -> tuple[Self, ...]:
         """Returns formats `Baker` writes."""
-        return cls.of(PyOpenColorIO.Baker.getFormats())
+        return tuple(starmap(cls, PyOpenColorIO.Baker.getFormats()))
 
     @classmethod
     def writable(cls) -> tuple[Self, ...]:
         """Returns formats `GroupTransform` writes exactly."""
-        return cls.of(PyOpenColorIO.GroupTransform.GetWriteFormats())
+        return tuple(starmap(cls, PyOpenColorIO.GroupTransform.GetWriteFormats()))
 
     @classmethod
     def readable(cls) -> tuple[Self, ...]:
-        """Returns formats `FileTransform` reads."""
-        return cls.of(PyOpenColorIO.FileTransform.getFormats())
+        """Returns formats that OCIO reads from files."""
+        return tuple(starmap(cls, PyOpenColorIO.FileTransform.getFormats()))
 
     @classmethod
     def readable_suffixes(cls) -> tuple[str, ...]:
@@ -121,9 +116,11 @@ class LutOutput(msgspec.Struct, frozen=True, kw_only=True):
         """Encodes every source under OCIO 2.5 before publishing each path atomically in mapping order."""
         context = PyOpenColorIO.Config() if config is None else config
 
+        samples = cache(Lattice.samples)
+
         def sampled(source: PyOpenColorIO.GroupTransform, lattice: Lattice) -> Outcome[PyOpenColorIO.GroupTransform]:
             """Holds a source at the nodes of a spaced lattice, as the baker spreads channels that never mix evenly over the whole range."""
-            return Ok(source) if lattice.shaper.shaper.is_none() else lattice.samples().bind(lambda nodes: converted(context, source, nodes)).map(lattice.transform)
+            return Ok(source) if lattice.shaper.shaper.is_none() else samples(lattice).bind(lambda nodes: converted(context, source, nodes)).map(lattice.transform)
 
         def baked(source: PyOpenColorIO.Processor, lattice: Lattice) -> str:
             baking = PyOpenColorIO.Config()

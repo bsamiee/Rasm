@@ -118,34 +118,31 @@ def _variable_value(variable: bpy.types.ProjectVariable, /) -> VariableValue | N
             return None
 
 
-def _variable_fields(value: VariableValue, description: str, /) -> tuple["rna_enums.ProjectVariableTypeItems", dict[str, Value]]:
-    match value:
-        case Path() | str():
-            return "STRING", {"description": description, "subtype": "FILEPATH" if isinstance(value, Path) else "NONE", "value": str(value)}
-        case int():
-            return "INTEGER", {"description": description, "value": value}
-        case float():
-            return "FLOAT", {"description": description, "value": value}
-
-
 def _place_variable(rows: bpy.types.ProjectVariables, scope: ExitStack, name: str, desired: VariableValue | tuple[VariableValue, str], /) -> Outcome[None]:
     """Adds or changes a variable in its place. One that changes type is a new row, and the old one returns when `scope` unwinds."""
     index = rows.find(name)
     prior = rows[index] if index >= 0 else None
     value, description = desired if isinstance(desired, tuple) else (desired, prior.description if prior is not None else "")
-    kind, fields = _variable_fields(value, description)
+    kind: rna_enums.ProjectVariableTypeItems
+    fields: Mapping[str, Value]
+    if isinstance(value, Path | str):
+        kind, fields = "STRING", {"description": description, "subtype": "FILEPATH" if isinstance(value, Path) else "NONE", "value": str(value)}
+    else:
+        kind, fields = "INTEGER" if isinstance(value, int) else "FLOAT", {"description": description, "value": value}
     if prior is not None and prior.type == kind:
         return write(prior, fields, scope=scope).map(lambda _: None)
+
+    def added(variant: "rna_enums.ProjectVariableTypeItems", values: Mapping[str, Value], rollback: ExitStack | None = None) -> Outcome[None]:
+        made = present(rows, name, rows.new(name, type=variant))
+        created = made if rollback is None else remove_on_exit(rollback, rows.remove, made)
+        written = created.bind(lambda row: write(row, values))
+        return written.map(lambda _: rows.move(len(rows) - 1, index if index >= 0 else len(rows) - 1))
+
     if prior is not None:
         held = prior.type, {member: getattr(prior, member) for member in ("description", "subtype", "value") if member in rna_definition(prior).properties}
         rows.remove(prior)
-        scope.callback(lambda: unwrap(_new_variable(rows, ExitStack(), name, *held, index)))
-    return _new_variable(rows, scope, name, kind, fields, index if prior is not None else len(rows))
-
-
-def _new_variable(rows: bpy.types.ProjectVariables, scope: ExitStack, name: str, kind: "rna_enums.ProjectVariableTypeItems", fields: Mapping[str, Value], index: int, /) -> Outcome[None]:
-    made = present(rows, name, rows.new(name, type=kind))
-    return remove_on_exit(scope, rows.remove, made).bind(lambda row: write(row, fields)).map(lambda _: rows.move(len(rows) - 1, index))
+        scope.callback(lambda: unwrap(added(*held)))
+    return added(kind, fields, scope)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

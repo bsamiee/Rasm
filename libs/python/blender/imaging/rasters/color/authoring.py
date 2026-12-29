@@ -4,7 +4,7 @@ import copy
 from functools import partial, reduce
 from itertools import product
 import pathlib
-from typing import Self
+from typing import Final, Self
 
 from expression import option
 from expression.collections import seq
@@ -12,11 +12,15 @@ from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
 
-from rasm.rasters.color.processors import ocio_call, processor
+from rasm.rasters.color.processors import all_spaces, ocio_call, processor
 from rasm.rasters.files.luts import LutFormat
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.files import atomic_write, copy_files
 from rasm.records.hashes import content_hash
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_CONFIG: Final = PyOpenColorIO.OCIO_CONFIG_DEFAULT_NAME + PyOpenColorIO.OCIO_CONFIG_DEFAULT_FILE_EXT
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -49,11 +53,29 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
         """
 
         def built() -> PyOpenColorIO.Config:
-            merged = reduce(partial(absorbed_source, self.merge), ((PyOpenColorIO.Config.CreateFromFile(str(path)), path.parent) for path in self.sources), copy.deepcopy(base))
+            merged = reduce(self._absorbed, ((PyOpenColorIO.Config.CreateFromFile(str(path)), path.parent) for path in self.sources), copy.deepcopy(base))
             merged.upgradeToLatestVersion()
             return merged
 
         return ocio_call(built, self.sources)
+
+    def _absorbed(self, base: PyOpenColorIO.Config, entry: tuple[PyOpenColorIO.Config, pathlib.Path], /) -> PyOpenColorIO.Config:
+        """Supply the source's interchange role and rebase its search paths."""
+        source, folder = entry
+        identifiers = _interop_ids(base, source)
+        interchange = base.getCanonicalName(PyOpenColorIO.ROLE_INTERCHANGE_SCENE)
+        source.addColorSpace(
+            PyOpenColorIO.ColorSpace(
+                name=interchange,
+                toReference=base.getProcessor(interchange, source.getCanonicalName(PyOpenColorIO.ROLE_REFERENCE)).createGroupTransform(),
+                interopID=option.of_optional(base.getColorSpace(interchange)).map(PyOpenColorIO.ColorSpace.getInteropID).default_value(""),
+            )
+        )
+        source.setRole(PyOpenColorIO.ROLE_INTERCHANGE_SCENE, interchange)
+        merged = PyOpenColorIO.ConfigMergingHelpers.MergeConfigs(self.merge, base, source)
+        _restore_interop_ids(merged, identifiers)
+        seq.iter(merged.addSearchPath)(str(folder / path) for path in source.getSearchPaths())
+        return merged
 
     def keeping(self, base: PyOpenColorIO.Config, prior: PyOpenColorIO.Config) -> Outcome[Self]:
         """Adds the view transforms an earlier merged config holds that neither `base` nor the build names, in their earlier order, each resolved into the operations its processor runs so no file it read stays referenced.
@@ -127,10 +149,11 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
             return rows, tuple(text for _, _, texts in tables for text in texts)
 
         def merged(rows: PyOpenColorIO.Config, sources: tuple[PyOpenColorIO.Config, ...]) -> PyOpenColorIO.Config:
-            expected_interops = collect_interop_ids(base, *sources, rows)
-            config = PyOpenColorIO.ConfigMergingHelpers.MergeConfigs(self.merge, reduce(partial(absorbed_source, self.merge), ((source, pathlib.Path()) for source in sources), base), rows)
+            identifiers = _interop_ids(base, *sources, rows)
+            absorbed = reduce(self._absorbed, ((source, pathlib.Path()) for source in sources), base)
+            config = PyOpenColorIO.ConfigMergingHelpers.MergeConfigs(self.merge, absorbed, rows)
             config.upgradeToLatestVersion()
-            restore_interop_ids(config, expected_interops)
+            _restore_interop_ids(config, identifiers)
             built = tuple(space.getName() for space in self.displays)
             names = tuple(view.getName() for view in self.view_transforms)
             seq.iter(lambda name: config.addSharedView(name, name, PyOpenColorIO.OCIO_VIEW_USE_DISPLAY_NAME))(names)
@@ -140,25 +163,20 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
             separator = config.getFamilySeparator()
             inactive = tuple(f"{family}{separator}" for family in self.inactive)
             config.setInactiveColorSpaces(
-                ", ".join(
-                    space.getName()
-                    for space in config.getColorSpaces(PyOpenColorIO.SEARCH_REFERENCE_SPACE_ALL, PyOpenColorIO.COLORSPACE_ALL)
-                    if config.isInactiveColorSpace(space.getName()) or f"{space.getFamily()}{separator}".startswith(inactive)
-                )
+                ", ".join(space.getName() for space in all_spaces(config) if config.isInactiveColorSpace(space.getName()) or f"{space.getFamily()}{separator}".startswith(inactive))
             )
             config.setWorkingDir(str(stage.absolute()))
             return config
 
         @catch(exception=OSError)
         def copies(configs: tuple[PyOpenColorIO.Config, ...]) -> tuple[tuple[pathlib.Path, pathlib.Path], ...]:
-            name = f"{PyOpenColorIO.OCIO_CONFIG_DEFAULT_NAME}{PyOpenColorIO.OCIO_CONFIG_DEFAULT_FILE_EXT}"
             folders = (
                 *((pathlib.Path(working), stage) for working in (base.getWorkingDir(),) if working),
                 *((folder, stage / folder.name) for folder in self.luts),
                 *((path.parent / folder, stage / folder) for path, source in zip(self.sources, configs, strict=True) for folder in source.getSearchPaths()),
             )
             return tuple(
-                pair for source, target in folders for pair in (((entry, target / entry.name) for entry in source.iterdir() if entry.name != name) if target == stage else ((source, target),))
+                pair for source, target in folders for pair in (((entry, target / entry.name) for entry in source.iterdir() if entry.name != _CONFIG) if target == stage else ((source, target),))
             )
 
         return combined(ocio_call(authored, stage), accumulated(ocio_call(PyOpenColorIO.Config.CreateFromFile, path, str(path)) for path in self.sources)).bind(
@@ -183,8 +201,7 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Installed config path, or `FAILED` and `UNWRITABLE` faults.
         """
-        name = f"{PyOpenColorIO.OCIO_CONFIG_DEFAULT_NAME}{PyOpenColorIO.OCIO_CONFIG_DEFAULT_FILE_EXT}"
-        return atomic_write(folder, lambda stage: self.staged(base, stage).bind(lambda config: atomic_write(stage / name, config.serialize().encode()))).map(lambda installed: installed / name)
+        return atomic_write(folder, lambda stage: self.staged(base, stage).bind(lambda config: atomic_write(stage / _CONFIG, config.serialize().encode()))).map(lambda installed: installed / _CONFIG)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -200,50 +217,17 @@ def copy_metadata(source: PyOpenColorIO.FormatMetadata, target: PyOpenColorIO.Fo
     seq.iter(copied)(source.getChildElements())
 
 
-def collect_interop_ids(*configs: PyOpenColorIO.Config) -> dict[str, str]:
-    """Collects non-empty OCIO 2.5 `interop_id` metadata per colorspace name across configs, earlier configs taking precedence."""
-    return {
-        space.getName(): identifier
-        for cfg in reversed(configs)
-        for space in cfg.getColorSpaces(PyOpenColorIO.SEARCH_REFERENCE_SPACE_ALL, PyOpenColorIO.COLORSPACE_ALL)
-        if (identifier := space.getInteropID())
-    }
+def _interop_ids(*sources: PyOpenColorIO.Config) -> dict[str, str]:
+    """Capture interop IDs before a merge, earlier configurations taking precedence."""
+    return {space.getName(): identifier for source in reversed(sources) for space in all_spaces(source) if (identifier := space.getInteropID())}
 
 
-def restore_interop_ids(config: PyOpenColorIO.Config, interop_ids: dict[str, str]) -> None:
-    """Restores any missing `interop_id` metadata on merged colorspaces in `config`."""
-
-    def attach(pair: tuple[PyOpenColorIO.ColorSpace, str]) -> None:
-        space, identifier = pair
+def _restore_interop_ids(config: PyOpenColorIO.Config, identifiers: dict[str, str]) -> None:
+    missing = tuple((space, identifier) for space in all_spaces(config) if not space.getInteropID() and (identifier := identifiers.get(space.getName())) is not None)
+    for space, identifier in missing:
         updated = copy.deepcopy(space)
         updated.setInteropID(identifier)
         config.addColorSpace(updated)
-
-    seq.iter(attach)(
-        tuple(
-            (space, identifier)
-            for space in config.getColorSpaces(PyOpenColorIO.SEARCH_REFERENCE_SPACE_ALL, PyOpenColorIO.COLORSPACE_ALL)
-            if not space.getInteropID() and (identifier := interop_ids.get(space.getName())) is not None
-        )
-    )
-
-
-def absorbed_source(merge: PyOpenColorIO.ConfigMergingParameters, base: PyOpenColorIO.Config, entry: tuple[PyOpenColorIO.Config, pathlib.Path], /) -> PyOpenColorIO.Config:
-    """Merges an entry's source config into `base` after stating the interchange role it lacks, preserving `interop_id` and search paths."""
-    source, folder = entry
-    expected_interops = collect_interop_ids(base, source)
-    interchange = base.getCanonicalName(PyOpenColorIO.ROLE_INTERCHANGE_SCENE)
-    bridge = PyOpenColorIO.ColorSpace(
-        name=interchange,
-        toReference=base.getProcessor(interchange, source.getCanonicalName(PyOpenColorIO.ROLE_REFERENCE)).createGroupTransform(),
-        interopID=option.of_optional(base.getColorSpace(interchange)).map(PyOpenColorIO.ColorSpace.getInteropID).default_value(""),
-    )
-    source.addColorSpace(bridge)
-    source.setRole(PyOpenColorIO.ROLE_INTERCHANGE_SCENE, interchange)
-    merged = PyOpenColorIO.ConfigMergingHelpers.MergeConfigs(merge, base, source)
-    restore_interop_ids(merged, expected_interops)
-    seq.iter(merged.addSearchPath)(str(folder / path) for path in source.getSearchPaths())
-    return merged
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

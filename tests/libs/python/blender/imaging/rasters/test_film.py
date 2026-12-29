@@ -16,7 +16,8 @@ from rasm.testing.outcomes import refused, settled
 def test_film_characteristic_is_c1_continuous_across_toe_and_shoulder_and_monotonic() -> None:
     """Achromatic film development is monotonically non-decreasing and smooth across toe_x and across seams."""
     film = Film(scales=(1.0, 1.0, 1.0), rotations=(0.0, 0.0, 0.0), saturation=1.0, black_point=0.0)
-    stops = numpy.linspace(-8.0, 10.0, 721, dtype=numpy.float64)
+    steps_per_stop = 40
+    stops = numpy.arange(-8 * steps_per_stop, 10 * steps_per_stop + 1) / steps_per_stop
     ramp = numpy.repeat(numpy.exp2(stops).astype(numpy.float32)[:, None], 3, axis=-1)
     out = settled(film.developed(ramp))
     assert numpy.all(numpy.isfinite(out))
@@ -27,12 +28,9 @@ def test_film_characteristic_is_c1_continuous_across_toe_and_shoulder_and_monoto
     assert numpy.all(diffs >= -1e-6)
     assert float(luma[-1] - luma[0]) > 0.8
     doubled = settled(replace(film, pre_exposure=film.pre_exposure + 1.0).developed(ramp))
-    numpy.testing.assert_allclose(doubled[:-40], out[40:], atol=float(numpy.finfo(numpy.float32).eps))
+    numpy.testing.assert_allclose(doubled[:-steps_per_stop], out[steps_per_stop:], atol=float(numpy.finfo(numpy.float32).eps))
 
-    step = float(stops[1] - stops[0])
-    slope = diffs / step
-    second = numpy.abs(numpy.diff(slope)) / step
-    assert float(second.max()) < 1.5
+    assert numpy.abs(numpy.diff(diffs)).max() * steps_per_stop**2 < 1.5
 
 
 def test_film_handles_negative_zero_hdr_and_extreme_values_without_nonfinite_outputs() -> None:
@@ -52,7 +50,7 @@ def test_film_refuses_equal_black_and_white_density_without_explicit_black_point
     sample = numpy.array([[0.18, 0.18, 0.18]], dtype=numpy.float32)
     assert len(refused(collapsed.developed(sample), Reason.OUTSIDE)) == 1
 
-    with_floor = Film(low=50.0, negative=Development(exposure=-50.0, density=0.01), positive=Development(exposure=-50.0), black_point=0.0)
+    with_floor = replace(collapsed, black_point=0.0)
     assert numpy.all(numpy.isfinite(settled(with_floor.developed(sample))))
 
 
@@ -66,7 +64,7 @@ def test_film_black_point_and_saturation_shift_shadow_and_chroma_as_expected() -
     chromatic = numpy.array([[0.25, 0.08, 0.05]], dtype=numpy.float32)
     desat = settled(Film(saturation=0.0).developed(chromatic))
     vivid = settled(Film(saturation=1.5).developed(chromatic))
-    assert float(vivid.max() - vivid.min()) > float(desat.max() - desat.min())
+    assert numpy.ptp(vivid) > numpy.ptp(desat)
 
 
 def test_film_transform_tetrahedral_lut_matches_direct_development(raw_ocio_config: PyOpenColorIO.Config) -> None:
@@ -76,12 +74,8 @@ def test_film_transform_tetrahedral_lut_matches_direct_development(raw_ocio_conf
     cpu = raw_ocio_config.getProcessor(transform).getDefaultCPUProcessor()
 
     nodes = settled(film.lattice.samples())[:, ::97].copy()
-    lut_nodes = nodes.copy()
-    cpu.applyRGB(lut_nodes)
-    numpy.testing.assert_allclose(lut_nodes, settled(film.developed(nodes)), atol=2e-4)
-
-    rng = numpy.random.default_rng(42)
-    interior = numpy.exp2(rng.uniform(-5.0, 5.0, size=(32, 3))).astype(numpy.float32)
-    lut_interior = interior.copy()
-    cpu.applyRGB(lut_interior)
-    numpy.testing.assert_allclose(lut_interior, settled(film.developed(interior)), atol=1.5e-2)
+    interior = numpy.exp2(numpy.random.default_rng(42).uniform(-5.0, 5.0, size=(32, 3))).astype(numpy.float32)
+    for probes, tolerance in ((nodes, 2e-4), (interior, 1.5e-2)):
+        baked = probes.copy()
+        cpu.applyRGB(baked)
+        numpy.testing.assert_allclose(baked, settled(film.developed(probes)), atol=tolerance)

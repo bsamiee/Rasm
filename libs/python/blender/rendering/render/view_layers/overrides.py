@@ -67,14 +67,14 @@ class LayerMaterial(msgspec.Struct, frozen=True, kw_only=True):
     def nodes(self) -> tuple[Expr, tuple[Expr, ...]]:
         """Builds the shader, and the output nodes of its shader passes."""
 
-    def prepare(self, scene: bpy.types.Scene, context: bpy.types.Context, /) -> Outcome[None]:
+    def prepare(self, scene: bpy.types.Scene, context: bpy.types.Context, /, *, scope: ExitStack | None = None) -> Outcome[None]:
         """Gives every object of a scene the positions its mesh has before it deforms, where a node reads them. It reads 0 otherwise."""
         shader, aovs = self.nodes()
         nodes = reachable((shader, *aovs), lambda node: (value for _, value in node.inputs if isinstance(value, Expr)))
         if not any(node.members.get("attribute_name") == _REST_POSITION for node in nodes):
             return Ok(None)
         objects = scope_objects(Scenes(names=(scene.name,)), context)
-        return objects.bind(lambda items: accumulated(write(item, {"add_rest_position_attribute": True}) for item in items)).map(lambda _: None)
+        return objects.bind(lambda items: accumulated(write(item, {"add_rest_position_attribute": True}, scope=scope) for item in items)).map(lambda _: None)
 
     def install(self, namespace: str, /, *, into: bpy.types.Material | None = None, scope: ExitStack | None = None) -> Outcome[bpy.types.Material]:
         """Builds the material, or the nodes of one the caller made, which keeps the nodes somebody added.

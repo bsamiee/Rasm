@@ -40,7 +40,6 @@ from rasm.textures.materials.programs import Atlas, Raster, Supply
 KEPT_TEXELS: Final = 2**24
 """Texels of measured tiles kept for the next bake, all of them together."""
 
-_BAND: Final = 2**22
 _UNFOLDED: Final = "Unfolded"
 _EDGE: Final = 1e-3
 
@@ -183,8 +182,8 @@ class _Paint(msgspec.Struct, frozen=True, eq=False):
             return None
         (rows, columns), (values, corners) = atlas.shape, found
         plane = numpy.zeros((rows, columns, values.shape[-1]), numpy.float32)
-        for window in _bands(atlas.shape):
-            sites, _ = unwrap(atlas.texels(msgspec.structs.astuple(window)).sites())
+        for window in Window.bands(atlas.shape):
+            sites, _ = unwrap(atlas.texels(window).sites())
             there = sites["coverage"] != 0.0
             inner = sites[there]
             shares = numpy.column_stack((1.0 - inner["weights"].sum(axis=1), inner["weights"]))[..., None]
@@ -438,7 +437,7 @@ class UnwrappedObject:
                 return atlas
 
             yield 1.0
-            return atlas.texels(msgspec.structs.astuple(window), scene=self._scene).position_sites(space=self._space).map(written)
+            return atlas.texels(window, scene=self._scene).position_sites(space=self._space).map(written)
 
         def described(atlas: MeshAtlas, /) -> Outcome[_Tile]:
             if not (positions[..., 3] > 0.0).any():
@@ -458,7 +457,7 @@ class UnwrappedObject:
             )
             return Ok(_Tile(atlas, domain))
 
-        return (yield from in_bands(shape, self._shape.atlas(shape, corner=corner, reach=reach), read, texels=_BAND)).bind(described)
+        return (yield from in_bands(shape, self._shape.atlas(shape, corner=corner, reach=reach), read)).bind(described)
 
     def _opened(self, held: _Tile, /) -> Generator[float, None, Outcome[_Tile]]:
         """Shows what is painted and worn now on a tile, and measures its sky, where it was measured before only as far as what moved since can change it."""
@@ -478,12 +477,12 @@ class UnwrappedObject:
                     return Ok(dressed(before, held.whole))
                 plane, windows, whole = before.plane.astype(numpy.float32), changed, held.whole
             case _:
-                plane, windows, whole = numpy.empty((*atlas.shape, 4), numpy.float32), _bands(atlas.shape), None
+                plane, windows, whole = numpy.empty((*atlas.shape, 4), numpy.float32), Window.bands(atlas.shape), None
 
         def seen(entry: tuple[int, Window], /) -> Generator[float, None, Outcome[None]]:
             index, window = entry
             yield (index + 1) / len(windows)
-            found = atlas.texels(msgspec.structs.astuple(window), scene=around.scene).openness(around.openness)
+            found = atlas.texels(window, scene=around.scene).openness(around.openness)
             return found.map(fst).map(partial(numpy.copyto, plane[window.texels()]))
 
         def shown(_: tuple[None, ...], /) -> _Tile:
@@ -577,17 +576,13 @@ def scene_of(context: bpy.types.Context, /) -> tuple[bpy.types.Scene, bpy.types.
 
 def _curvature(atlas: MeshAtlas, radii: tuple[float, ...], /) -> Generator[float, None, Outcome[tuple[Plane, ...]]]:
     """Measures the curvature of a tile within each radius, which holds whatever stands around the object."""
+    planes = numpy.zeros((len(radii), *atlas.shape, 2), numpy.float32)
 
-    def measured(planes: NDArray[numpy.float32], window: Window, /) -> Generator[float, None, Outcome[NDArray[numpy.float32]]]:
-        def filled(bent: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
-            planes[:, *window.texels()] = bent
-            return planes
-
+    def measured(_: None, window: Window, /) -> Generator[float, None, Outcome[None]]:
         yield 1.0
-        return atlas.texels(msgspec.structs.astuple(window)).curvature(radii).map(filled)
+        return atlas.texels(window).curvature(radii).map(partial(numpy.copyto, planes[:, *window.texels()]))
 
-    whole = yield from in_bands(atlas.shape, Ok(numpy.zeros((len(radii), *atlas.shape, 2), numpy.float32)), measured, texels=_BAND)
-    return whole.map(lambda planes: (*planes,))
+    return (yield from in_bands(atlas.shape, Ok(None), measured)).map(lambda _: tuple(planes))
 
 
 # --- [CHARTS]
@@ -711,11 +706,6 @@ def slot_materials(evaluated: bpy.types.Object, mesh: bpy.types.Mesh, /) -> tupl
     """Material of each slot, the object's own choice before that of its mesh, with slots a modifier adds after them."""
     worn = (slot.material if slot is not None and slot.link == "OBJECT" else held for slot, held in zip_longest(evaluated.material_slots, mesh.materials))
     return tuple(held if isinstance(held := None if material is None else material.original, bpy.types.Material) else None for material in worn)
-
-
-def _bands(shape: tuple[int, int], /) -> tuple[Window, ...]:
-    """Full-width windows of a tile that are measured one at a time."""
-    return Window.cut(shape, (max(1, _BAND // shape[1]), shape[1]))
 
 
 def _corner(tile: int, /) -> tuple[int, int]:

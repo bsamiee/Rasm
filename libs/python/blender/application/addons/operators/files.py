@@ -16,6 +16,7 @@ import msgspec
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.operators.operator import Body, Flags, OperatorType
+from rasm.addons.operators.results import OperatorResult
 from rasm.addons.registration.classes import Interface, native_class
 from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.errors import BlenderReason
@@ -213,12 +214,12 @@ def _browser[T: bpy.types.PropertyGroup, O: bpy.types.Operator](
     def execute(operator: O, context: bpy.types.Context) -> Flags:
         """Tests the condition again in the editor the browser returns to."""
 
-        def ran(_: None) -> Outcome[Flags]:
+        def ran(_: None) -> Outcome[Flags | OperatorResult]:
             selected = choose(operator)
             if not isinstance(selected, tuple):
                 return selected
             paths = Ok(selected).filter_with(bool, lambda _: Fault.of(Reason.UNMET, body.definition.label, member="chosen file"))
-            return Ok(body.finished(operator, paths.bind(partial(body.performed, operator, context))))
+            return paths.bind(partial(body.performed, operator, context))
 
         condition = body.definition.condition if operator.options.is_invoke else None
         return body.reported(operator, (Ok(None) if condition is None else condition.check(context)).bind(ran))

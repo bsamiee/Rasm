@@ -7,7 +7,7 @@ from types import MappingProxyType
 from typing import Final, Self
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
 import PyOpenColorIO
 
@@ -101,7 +101,7 @@ class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     @classmethod
     def stored(cls, file: Multilayer, config: PyOpenColorIO.Config, *, space: str | None, raw: RenderSource | None = None, origin: RenderOrigin | None = None) -> Self:
         """Reads an explicitly selected ordinary file under current color definitions without copying the OCIO config."""
-        encodings = {name: captured_scene_source(config, name) for name in dict.fromkeys((space, None if raw is None else raw.space)) if name is not None}
+        encodings = _encodings(config, space, raw)
         return cls(
             file=file,
             config=config,
@@ -126,9 +126,7 @@ class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def read(self, *, view: str | int = 0) -> Outcome[ImageFile]:
         """Reads final pixels in their captured encoding, of a camera view by its name or its place in `views`."""
-        return present(self.file.path, "encoding colorspace", self.space).bind(
-            lambda space: self.layer(view).bind(partial(combined_image, self.file, self.config)).map(lambda file: msgspec.structs.replace(file, colorspace=space))
-        )
+        return present(self.file.path, "encoding colorspace", self.space).bind(lambda space: self.layer(view).bind(partial(combined_image, self.file, self.config, space=space)))
 
     def source(self, *, layer: str | None = None, view: str | int = 0) -> Outcome[ImageFile]:
         """Reads the pixels of a view layer before any effect, of the one the render shows unless a layer is named."""
@@ -136,8 +134,7 @@ class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             lambda raw: (
                 present(self.file.path, "raw render view layer", raw.layer if layer is None else layer)
                 .bind(lambda name: combined_layer(self.file, layer=name, view=view))
-                .bind(partial(combined_image, self.file, self.config))
-                .map(lambda image: msgspec.structs.replace(image, colorspace=raw.space))
+                .bind(partial(combined_image, self.file, self.config, space=raw.space))
             )
         )
 
@@ -148,13 +145,10 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
     number: int
     scene: IdReference[bpy.types.Scene]
     config: PyOpenColorIO.Config
-    output: Option[tuple[str, Option[DisplayView]]]
-    source_space: str
+    output: RenderSource | None
+    source: RenderSource
     encodings: Mapping[str, Outcome[Option[PyOpenColorIO.Processor]]]
-    first_layer: str
     layers: tuple[str, ...]
-    view: DisplayView | None
-    optics: tuple[float, float] | None
     origin: RenderOrigin
     picture: ContentHash | None = None
 
@@ -175,57 +169,47 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             The capture, or an `ABSENT` fault for a configuration without a scene-linear role.
         """
-        view = display_view(scene)
+        view = display_view(scene) if effects is not None else None
 
-        def resolved(origin: str | DisplayView) -> Option[tuple[str, Option[DisplayView]]]:
-            match origin:
-                case DisplayView():
-                    return origin.colorspace(config).map(lambda color: (color.getName(), NOTHING))
-                case space:
-                    return (
-                        color_space(config, space)
-                        .to_option()
-                        .map(lambda color: (space, Some(view) if not color.isData() and color.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_SCENE else NOTHING))
-                    )
+        def resolved(origin: str | DisplayView) -> Option[RenderSource]:
+            if isinstance(origin, DisplayView):
+                return origin.colorspace(config).map(lambda color: RenderSource(space=color.getName()))
+            return (
+                color_space(config, origin)
+                .to_option()
+                .map(lambda color: RenderSource(space=origin, view=view if not color.isData() and color.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_SCENE else None))
+            )
 
-        def evaluated() -> bpy.types.Object | None:
+        def optics() -> tuple[float, float] | None:
             with bpy.context.temp_override(scene=scene):
-                return scene.evaluated_get(bpy.context.evaluated_depsgraph_get()).camera
+                camera = scene.evaluated_get(bpy.context.evaluated_depsgraph_get()).camera
+                data = camera.data if camera is not None else None
+                return (data.lens, data.dof.aperture_fstop) if isinstance(data, bpy.types.Camera) and data.type == "PERSP" else None
 
         def read(space: PyOpenColorIO.ColorSpace) -> Self:
-            linear, known = space.getName(), effects is not None
-            output = output_origin(config, effects).bind(resolved) if effects is not None else NOTHING
-            camera = evaluated() if known else None
-            match camera:
-                case bpy.types.Object(data=bpy.types.Camera(type="PERSP", lens=lens, dof=bpy.types.CameraDOFSettings(aperture_fstop=fstop))):
-                    optics: tuple[float, float] | None = lens, fstop
-                case _:
-                    optics = None
+            output = output_origin(config, effects).bind(resolved).to_optional() if effects is not None else None
+            source = RenderSource(space=space.getName(), layer=layer or scene.view_layers[0].name, view=view, camera=optics() if effects is not None else None)
             return cls(
                 number=number,
                 scene=IdReference.of(scene),
                 config=config,
                 output=output,
-                source_space=linear,
-                encodings=MappingProxyType({name: captured_scene_source(config, name) for name in dict.fromkeys((linear, *(held[0] for held in output.to_list())))}),
-                first_layer=layer or scene.view_layers[0].name,
+                source=source,
+                encodings=_encodings(config, source.space, output),
                 layers=tuple(held.name for held in scene.view_layers if held.use) if layer is None else (layer,),
-                view=view if known else None,
-                optics=optics,
-                origin=origin if known else msgspec.structs.replace(origin, camera_name="", sample=None),
+                origin=origin if effects is not None else msgspec.structs.replace(origin, camera_name="", sample=None),
             )
 
         return color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR).map(read)
 
-    def completed(self, file: Multilayer, /, *, codes: Outcome[Path | None] | None = None, written: tuple[Written, ...] = ()) -> Outcome[CompletedRender]:
+    def completed(self, file: Multilayer, /, *, codes: Outcome[Path | None] = Ok(None), written: tuple[Written, ...] = ()) -> Outcome[CompletedRender]:
         """Joins the capture with its pixels and optional integer file, reusing the picture hash on later reads."""
         owners = owners_of(file)
         finished = None if COMPOSITE in owners else next((name for name in self.layers if name in owners), None)
         raw = tuple(name for name in owners if name and name != COMPOSITE)
-        layer = finished or (self.first_layer if self.first_layer in raw else raw[0] if len(raw) == 1 else None)
-        plain: Option[tuple[str, Option[DisplayView]]] = option.of_optional(self.view).map(lambda view: (self.source_space, Some(view)))
-        output = self.output if COMPOSITE in owners else plain
-        space = output.map(lambda held: held[0]).to_optional()
+        layer = finished or (self.source.layer if self.source.layer in raw else raw[0] if len(raw) == 1 else None)
+        output = self.output if COMPOSITE in owners else self.source if self.source.view is not None else None
+        space = output.space if output is not None else None
         picture = Ok(self.picture) if self.picture is not None else picture_hash(file, finished, owners=owners)
         return picture.map(
             lambda digest: CompletedRender(
@@ -236,18 +220,23 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
                 origin=self.origin,
                 scene=self.scene,
                 space=space,
-                raw=RenderSource(space=self.source_space, layer=layer, view=self.view, camera=self.optics) if raw else None,
-                view=output.bind(lambda held: held[1]).to_optional(),
+                raw=msgspec.structs.replace(self.source, layer=layer) if raw else None,
+                view=output.view if output is not None else None,
                 finished=finished,
                 encoding=present(file.path, "encoding colorspace", space).bind(lambda name: self.encodings[name]),
-                source_encoding=self.encodings[self.source_space],
-                codes=Ok(None) if codes is None else codes,
+                source_encoding=self.encodings[self.source.space],
+                codes=codes,
                 written=written,
             )
         )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _encodings(config: PyOpenColorIO.Config, space: str | None, other: RenderSource | None) -> Mapping[str, Outcome[Option[PyOpenColorIO.Processor]]]:
+    names = dict.fromkeys((space, None if other is None else other.space))
+    return MappingProxyType({name: captured_scene_source(config, name) for name in names if name is not None})
 
 
 def source_file(namespace: str, /) -> RecordProperty[str]:
@@ -286,9 +275,9 @@ def combined_channels(available: tuple[str, ...]) -> tuple[str, ...]:
     return "R", "G", "B", *(channel for channel in available if channel == "A")
 
 
-def combined_image(file: Multilayer, config: PyOpenColorIO.Config, layer: Layer, /) -> Outcome[ImageFile]:
+def combined_image(file: Multilayer, config: PyOpenColorIO.Config, layer: Layer, /, *, space: str | None = None) -> Outcome[ImageFile]:
     """Decodes a Combined layer as RGBA."""
-    return file.image(layer, combined_channels(layer.channels), config).map(lambda image: msgspec.structs.replace(image, pixels=image.rgba()))
+    return file.image(layer, combined_channels(layer.channels), config).map(lambda image: msgspec.structs.replace(image, pixels=image.rgba(), colorspace=image.colorspace if space is None else space))
 
 
 def view_of(file: Multilayer, layer: Layer, /) -> str:
@@ -303,7 +292,7 @@ def combined_layer(file: Multilayer, *, layer: str | None = None, view: str | in
     def selected(owner: str) -> Outcome[Layer]:
         match view, owners.get(owner, ()):
             case int(place), found:
-                return present(file.path, f"{owner}.{COMBINED}", next(iter((*found[place : place + 1], *found)), None))
+                return present(file.path, f"{owner}.{COMBINED}", next(iter(found[place : place + 1] or found), None))
             case name, found:
                 return present(file.path, f"{owner}.{COMBINED} ({name})", next((held for held in found if view_of(file, held) == name), None))
 

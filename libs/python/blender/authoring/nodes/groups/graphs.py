@@ -97,21 +97,14 @@ class Graph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             """Inputs the tree's own node class holds, shader trees combining no opacity."""
             return tuple(row for row in expr.inputs if CHANNELS.get(row[0]) != CHANNELS["Alpha"]) if shader and expr.kind is bpy.types.ShaderNodeCombineColor else expr.inputs
 
-        def menu(expr: Expr) -> tuple[Expr, tuple[MenuItem, ...]] | None:
-            """What a Menu Switch without a key chooses by, and between what."""
-            match expr:
-                case Expr(kind=bpy.types.GeometryNodeMenuSwitch, key=None, content=MenuItems(items=items), inputs=(("Menu", Expr() as read), *cases)) if items and len(cases) == len(items):
-                    return read, items
-                case _:
-                    return None
-
-        def source(read: Expr) -> tuple[object, str | int]:
-            return read.key or read.occurrence, read.socket
-
-        def chooser(readers: tuple[tuple[Expr, tuple[MenuItem, ...]], ...]) -> Expr:
-            """One menu in order of first appearance, even where two switches list its items in different orders."""
-            items = {item.address: item for _, cases in readers for item in cases}
-            return menu_switch(readers[0][0], dict.fromkeys(items.values(), False), socket_type=bpy.types.NodeSocketBool)
+        def menus(order: tuple[Expr, ...]) -> Iterator[tuple[tuple[object, str | int], tuple[Expr, Expr, tuple[MenuItem, ...]]]]:
+            """Index unkeyed switches by the menu output they share."""
+            for expr in order:
+                match expr:
+                    case Expr(kind=bpy.types.GeometryNodeMenuSwitch, key=None, content=MenuItems(items=items), inputs=(("Menu", Expr() as read), *cases)) if items and len(cases) == len(items):
+                        yield (read.key or read.occurrence, read.socket), (expr, read, items)
+                    case _:
+                        continue
 
         def gated(expr: Expr, shared: Expr, items: tuple[MenuItem, ...]) -> Input:
             """Reads the shared choice by item, keeping the branches where their inputs live, including inside a zone."""
@@ -125,8 +118,8 @@ class Graph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         @cache
         def settled(expr: Expr) -> Input:
-            if (read := menu(expr)) is not None and (shared := choosers.get(source(read[0]))) is not None and expr.occurrence is not shared:
-                found = gated(expr, shared, read[1])
+            if (choice := choosers.get(expr.occurrence)) is not None:
+                found = gated(expr, *choice)
                 return settled(found) if isinstance(found, Expr) else found
             match shorter(expr, operands, shader=shader) if expr.key is None else None:
                 case Expr(socket_type=shape) as found if shape is expr.socket_type:
@@ -151,15 +144,23 @@ class Graph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return values
 
         def arranged(seeds: Iterable[Expr], inputs: Inputs) -> tuple[tuple[Expr, ...], tuple[Expr, ...]]:
-            def sources(expr: Expr) -> tuple[Expr, ...]:
-                return (*(term for _, term in inputs(expr.occurrence) if isinstance(term, Expr)), *filter(None, (expr.occurrence.paired,)))
+            @cache
+            def sources(node: Expr) -> tuple[Expr, ...]:
+                return (*(term for _, term in inputs(node) if isinstance(term, Expr)), *filter(None, (node.paired,)))
 
-            views = tuple(reachable(seeds, lambda expr: sources(expr) + expr.kept))
-            return views, tuple(TopologicalSorter({expr.occurrence: tuple(source.occurrence for source in sources(expr)) for expr in views}).static_order())
+            views = tuple(reachable(seeds, lambda expr: sources(expr.occurrence) + expr.kept))
+            graph = {node: tuple(source.occurrence for source in sources(node)) for node in dict.fromkeys(expr.occurrence for expr in views)}
+            return views, tuple(TopologicalSorter(graph).static_order())
 
         views, upstream_first = arranged(roots, stated)
-        read_menus = grouped((source(found[0]), found) for expr in upstream_first if (found := menu(expr)) is not None)
-        choosers = {key: chooser(readers) for key, readers in read_menus.items() if len(readers) > 1}
+        choosers = {
+            expr: (shared, items)
+            for readers in grouped(menus(upstream_first)).values()
+            if len(readers) > 1
+            for choices in ({item.address: item for _, _, cases in readers for item in cases},)
+            for shared in (menu_switch(readers[0][1], dict.fromkeys(choices.values(), False), socket_type=bpy.types.NodeSocketBool),)
+            for expr, _, items in readers
+        }
         simplest = {expr: operands(expr) for expr in upstream_first}
         held = (root for view in views for root in (*view.kept, *(() if view.key is None else (view,))))
         _, order = arranged((*roots, *held), lambda expr: simplest[expr] if expr in simplest else operands(expr))

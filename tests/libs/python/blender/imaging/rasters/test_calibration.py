@@ -1,6 +1,5 @@
 """Published color charts, perspective chart sampling, diagnostic findings, and Cheung 2004 calibration fits."""
 
-from collections.abc import Callable
 import math
 from typing import Literal
 
@@ -12,7 +11,7 @@ import pytest
 
 from rasm.rasters.camera.panoramas import Equirectangular, PanoramaView, Rectilinear
 from rasm.rasters.color.calibration import Calibration, CalibrationReport, converted_colors, PolynomialCalibration
-from rasm.rasters.color.charts import ChartPlacement, Clipped, Finding, PublishedChart, Reversed, Skewed, Wide
+from rasm.rasters.color.charts import ChartPlacement, Clipped, PublishedChart, Reversed, Skewed, Wide
 from rasm.rasters.color.processors import converted, REC709_SCENE, WorkingSpace
 from rasm.rasters.errors import RasterReason
 from rasm.rasters.frames import Quad
@@ -41,19 +40,23 @@ def test_chart_placement_findings_detect_reversed_skewed_wide_and_clipped_geomet
     clean = ChartPlacement(quad=Quad(corners=((0.2, 0.8), (0.8, 0.8), (0.8, 0.2), (0.2, 0.2))))
     assert settled(clean.findings(1.0)).to_list() == [()]
 
-    cases: tuple[tuple[Quad, Callable[[Finding], bool]], ...] = (
-        (Quad(corners=((0.2, 0.2), (0.8, 0.2), (0.8, 0.8), (0.2, 0.8))), lambda item: isinstance(item, Reversed) and item.area == pytest.approx(0.36)),
-        (Quad(corners=((0.45, 0.6), (0.55, 0.6), (0.95, 0.2), (0.05, 0.2))), lambda item: isinstance(item, Skewed) and (item.narrowest < math.radians(60.0) or item.widest > math.radians(120.0))),
-        (Quad(corners=((-0.2, 0.8), (0.8, 0.8), (0.8, 0.2), (-0.2, 0.2))), lambda item: isinstance(item, Clipped) and bool(item.patches)),
-    )
-    for quad, describes in cases:
-        ((finding,),) = settled(ChartPlacement(quad=quad).findings(1.0)).to_list()
-        assert describes(finding), quad.corners
+    inverted = ChartPlacement(quad=Quad(corners=((0.2, 0.2), (0.8, 0.2), (0.8, 0.8), (0.2, 0.8))))
+    ((reversal,),) = settled(inverted.findings(1.0)).to_list()
+    assert isinstance(reversal, Reversed)
+    assert reversal.area == pytest.approx(0.36)
+
+    trapezoid = ChartPlacement(quad=Quad(corners=((0.45, 0.6), (0.55, 0.6), (0.95, 0.2), (0.05, 0.2))))
+    ((skew,),) = settled(trapezoid.findings(1.0)).to_list()
+    assert isinstance(skew, Skewed)
+    assert (skew.narrowest, skew.widest) == pytest.approx((math.pi / 4, 3 * math.pi / 4))
+
+    cropped = ChartPlacement(quad=Quad(corners=((-0.2, 0.8), (0.8, 0.8), (0.8, 0.2), (-0.2, 0.2))))
+    assert settled(cropped.findings(1.0)).to_list() == [(Clipped(patches=(0, 1, 6, 7, 12, 13, 18, 19)),)]
 
     wide_view = PanoramaView(source=Equirectangular(), view=Rectilinear(aspect=1.5, field_of_view=math.radians(135.0)))
     pano_quad = Quad.of(wide_view.to_panorama(clean.quad.samples))
-    (wide_findings,) = settled(ChartPlacement(quad=pano_quad, panorama=wide_view).findings(1.5)).to_list()
-    assert any(isinstance(item, Wide) and item.field_of_view > math.radians(120.0) for item in wide_findings)
+    wide = ChartPlacement(quad=pano_quad, panorama=wide_view)
+    assert settled(wide.findings(1.5)).to_list() == [(Wide(field_of_view=math.radians(135.0)),)]
 
     concave = Quad(corners=((0.0, 1.0), (1.0, 1.0), (0.3, 0.7), (0.0, 0.0)))
     assert settled(ChartPlacement(quad=concave).findings(1.0)) is NOTHING
@@ -79,7 +82,7 @@ def test_chart_placement_recovers_registered_sample_colors_from_perspective() ->
     plane[inside] = numpy.column_stack((truth[6 * numpy.clip(row[inside], 0, 3) + col[inside]], numpy.ones(numpy.count_nonzero(inside))))
 
     placement = ChartPlacement(chart=PublishedChart.COLORCHECKER_CLASSIC, quad=quad, footprint=0.5)
-    (_, measured) = settled(placement.means(plane)).to_list()[0]
+    ((_, measured),) = settled(placement.means(plane)).to_list()
     numpy.testing.assert_allclose(measured, truth, atol=2e-3)
 
     pano_quad = Quad(corners=((0.42, 0.62), (0.58, 0.60), (0.59, 0.44), (0.43, 0.45)))
@@ -97,7 +100,7 @@ def test_calibration_fit_recovers_exact_matrix_inverts_normalizes_and_refuses_si
     reference = numpy.array(settled(PublishedChart.COLORCHECKER_CLASSIC.values(ocio_config, REC709_SCENE)), dtype=numpy.float64)
     truth = numpy.array([[1.15, -0.08, 0.03], [0.05, 0.92, 0.04], [-0.02, 0.07, 1.08]], dtype=numpy.float64)
     measured = reference @ numpy.linalg.inv(truth).T
-    pairs = tuple((tuple(m.tolist()), tuple(r.tolist())) for m, r in zip(measured, reference))
+    pairs = tuple((tuple(m.tolist()), tuple(r.tolist())) for m, r in zip(measured, reference, strict=True))
 
     fit = settled(Calibration.fit(pairs))
     numpy.testing.assert_allclose(fit.color_matrix, truth, atol=1e-9)

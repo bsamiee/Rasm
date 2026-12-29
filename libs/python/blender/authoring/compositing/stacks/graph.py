@@ -76,7 +76,7 @@ def stack_group(
     def grouped(layer: StackLayer, entry: Entry) -> Outcome[Grouped]:
         view_layer = layer.source.layer if isinstance(layer.source, RenderPass | Recombined) else None
         inside = msgspec.structs.replace(context, view_layer=view_layer)
-        return catalog.find(type(entry.record)).bind(lambda effect: effect_group(effect, entry, inside, scope=scope).map(lambda group: (entry, effect, group)))
+        return catalog.find(entry).bind(lambda effect: effect_group(effect, entry, inside, scope=scope).map(lambda group: (entry, effect, group)))
 
     def built(groups: tuple[tuple[Grouped, ...], ...], luminance: NodeGroup) -> Outcome[NodeGroup]:
         interface = Interface(inputs=(COLOR_INPUT, *FRAME_SOCKETS), outputs=(COLOR_RESULT,), panels=tuple(map(layer_panel, stack.layers, groups)))
@@ -115,7 +115,7 @@ def _composed(
             if found is None:
                 return Ok(None)
             entry, record = found
-            blend = replace_controls(Blend() if entry.blend is None else entry.blend, reads, entry.key, Entry.blend)
+            blend = replace_controls(entry.blend or Blend(), reads, entry.key, Entry.blend)
             return replace_controls(record, reads, entry.key).term_filter(source, blend.opacity, luminance)
 
         match layer.source:

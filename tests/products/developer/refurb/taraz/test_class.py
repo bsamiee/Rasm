@@ -130,15 +130,15 @@ REPAIRS = frozendict(
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_only_mutable_fields_forwarding_properties_and_bound_partials_report(unmatched: tuple[tuple[str, ...], tuple[str, ...]]) -> None:
+def test_only_mutable_fields_forwarding_properties_and_bound_partials_report(unmatched: str) -> None:
     """A record lacking `frozen=True` or holding a mutable field, a property returning another object's attribute, and a class attribute holding a `partial` report.
 
     A nontrivial accessor, a property that names a library value or shares its name with a class a function takes beside its own, and a static or local partial pass.
     """
-    assert unmatched == ((), ())
+    assert not unmatched, unmatched
 
 
 @pytest.mark.parametrize("version", ["3.13"], scope="module")
-def test_a_repair_leaves_the_stated_source(repaired: frozendict[str, str], repair: str) -> None:
+def test_a_repair_leaves_the_stated_source(repaired: frozendict[str, str], repair: str, expected: str) -> None:
     """A class attribute holding a `partial` stays unbound below Python 3.14, where `partial` is no method descriptor."""
-    assert repaired[repair] == REPAIRS[repair][1]
+    assert repaired[repair] == expected

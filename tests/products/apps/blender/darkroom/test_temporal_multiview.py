@@ -1,8 +1,8 @@
 """Sparse and dense temporal delivery across view layers and stereo views."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from datetime import timedelta
-from itertools import product, starmap
+from itertools import product
 from pathlib import Path
 
 import bpy
@@ -49,7 +49,7 @@ def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_vie
     optics.stereo.convergence_mode = "PARALLEL"
     optics.stereo.interocular_distance = 4.0
     suffixes = tuple(view.file_suffix for view in camera_scene.render.stereo_views if view.use)
-    assert len(set(suffixes)) == 2, suffixes
+    assert len(suffixes) == len(set(suffixes)) == 2, suffixes
 
     extras = bpy.data.collections.new("Second layer only")
     camera_scene.collection.children.link(extras)
@@ -64,7 +64,7 @@ def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_vie
     dense = range(1, 6)
     sparse = dense[::2]
 
-    def verify_render(mode: str, frames: range) -> Path:
+    def render(mode: str, frames: range) -> Path:
         output = tmp_path / mode
         output.mkdir()
         source = output / "Motion_001.blend"
@@ -75,24 +75,25 @@ def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_vie
         assert progress.ending is succeeded, progress
 
         root = output / source.stem
-        expected = {Path(f"v{version:03}", name, "beauty", f"{frame:04}{suffix}.exr") for version in (1, 2) for name in layers for suffix in suffixes for frame in frames}
+        expected = {Path(f"v{version:03}", name, "beauty", f"{frame:04}{suffix}.exr") for version, name, suffix, frame in product((1, 2), layers, suffixes, frames)}
         actual = {file.relative_to(root) for file in root.rglob("*.exr")}
         assert actual == expected, f"{root}\nmissing: {sorted(expected - actual)}\nunexpected: {sorted(actual - expected)}"
         return root
 
-    sparse_root, dense_root = starmap(verify_render, (("sparse", sparse), ("dense", dense)))
+    sparse_root = render("sparse", sparse)
+    dense_root = render("dense", dense)
     middle = sparse[len(sparse) // 2]
 
-    def checked(name: str, suffix: str, frame: int) -> bytes | None:
-        rel = Path(name, "beauty", f"{frame:04}{suffix}.exr")
-        delivered = read_exr(sparse_root / "v002" / rel)
-        reference = read_exr(dense_root / "v002" / rel)
-        assert_pixels_close(delivered, reference, rtol=0.0, atol=1e-6, artifacts=tmp_path, label=f"{name}-{suffix}-{frame}")
-        if frame != middle:
-            return None
-        base = read_exr(sparse_root / "v001" / rel)
-        assert float(numpy.max(numpy.abs(delivered[..., :3] - base[..., :3]))) > 0.004, rel
-        return (delivered[..., 3] > 0.5).tobytes()
+    def masks() -> Iterator[bytes]:
+        for name, suffix, frame in product(layers, suffixes, sparse):
+            rel = Path(name, "beauty", f"{frame:04}{suffix}.exr")
+            delivered = read_exr(sparse_root / "v002" / rel)
+            reference = read_exr(dense_root / "v002" / rel)
+            assert_pixels_close(delivered, reference, atol=1e-6, artifacts=tmp_path, label=f"{name}-{suffix}-{frame}")
+            if frame == middle:
+                base = read_exr(sparse_root / "v001" / rel)
+                assert float(numpy.max(numpy.abs(delivered[..., :3] - base[..., :3]))) > 0.004, rel
+                yield (delivered[..., 3] > 0.5).tobytes()
 
-    footprints = {mask for mask in starmap(checked, product(layers, suffixes, sparse)) if mask is not None}
+    footprints = set(masks())
     assert len(footprints) == len(layers) * len(suffixes), f"Found {len(footprints)} distinct foreground masks at frame {middle}"

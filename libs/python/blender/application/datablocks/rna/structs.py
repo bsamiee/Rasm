@@ -22,11 +22,13 @@ type RnaOwner = BpyStruct | RnaCollection[BpyStruct]
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+LINEAR_SPACE: Final = bpy.types.ImageFormatSettings.bl_rna.properties["linear_colorspace_settings"].identifier
+
 GATED: Final[tuple[tuple[type, bpy.types.Property, bpy.types.Property, frozenset[object]], ...]] = tuple(
     (kind, properties[member], properties[governor], frozenset(values))
     for kind, governor, values, members in (
-        (bpy.types.ImageFormatSettings, "color_management", ("OVERRIDE",), ("linear_colorspace_settings", "view_settings", "display_settings")),
-        (bpy.types.ImageFormatSettings, "has_linear_colorspace", (True,), ("linear_colorspace_settings",)),
+        (bpy.types.ImageFormatSettings, "color_management", ("OVERRIDE",), (LINEAR_SPACE, "view_settings", "display_settings")),
+        (bpy.types.ImageFormatSettings, "has_linear_colorspace", (True,), (LINEAR_SPACE,)),
         (bpy.types.CompositorNodeImage, "has_layers", (True,), ("layer",)),
         (bpy.types.CompositorNodeImage, "has_views", (True,), ("view",)),
         *(
@@ -83,27 +85,19 @@ def struct_at(root: RnaOwner, path: str, kind: type[object] = object) -> Option[
 
     A collection resolves the path through the struct holding it.
     """
-
-    def resolved(holder: BpyStruct, at: str) -> Option[object]:
-        try:
-            value: object = property_at(holder, at)
-        except (ValueError, ReferenceError):
-            return NOTHING
-        return option.of_optional(try_downcast(kind, value)).filter(lambda held: isinstance(held, bpy.types.bpy_struct | bpy.types.bpy_prop_collection))
-
     if not path:
         return option.of_optional(try_downcast(kind, root))
-    if not is_collection(root):
-        return resolved(root, path)
-    return next(
-        (
-            resolved(holder, joined(prop.identifier, path))
-            for holder in option.of_optional(root.data).to_list()
-            for prop in rna_definition(holder).properties
-            if isinstance(prop, bpy.types.CollectionProperty) and getattr(holder, prop.identifier) == root
-        ),
-        NOTHING,
-    )
+    try:
+        if is_collection(root):
+            holder, prop = root.data, root.rna_type
+            if holder is None or prop is None:
+                return NOTHING
+            value = property_at(holder, joined(prop.identifier, path))
+        else:
+            value = property_at(root, path)
+    except (ValueError, ReferenceError):
+        return NOTHING
+    return option.of_optional(try_downcast(kind, value)).filter(lambda held: isinstance(held, bpy.types.bpy_struct | bpy.types.bpy_prop_collection))
 
 
 def collection_items(owner: RnaOwner, prop: bpy.types.CollectionProperty, /, *, indexed: bool = False) -> tuple[tuple[str, BpyStruct], ...]:
@@ -153,20 +147,12 @@ def path_from_id(struct: RnaOwner) -> Option[str]:
 
 def held_path(struct: BpyStruct, parent: BpyStruct) -> Option[str]:
     """Returns path of the pointer member or collection element of parent holding struct, the first holding member read alone."""
-
-    def paths(prop: bpy.types.PointerProperty | bpy.types.CollectionProperty) -> Iterator[str]:
-        items = getattr(parent, prop.identifier)
-        match prop:
-            case bpy.types.PointerProperty():
-                return (prop.identifier for held in (items,) if held == struct)
-            case bpy.types.CollectionProperty():
-                return (joined(prop.identifier, item(index)) for index, held in enumerate(items) if held == struct)
-
     found = (
-        path
+        joined(prop.identifier, suffix)
         for prop in rna_definition(parent).properties
         if isinstance(prop, bpy.types.PointerProperty | bpy.types.CollectionProperty) and (kind := target_type(prop)) is not None and isinstance(struct, kind)
-        for path in paths(prop)
+        for value in (getattr(parent, prop.identifier),)
+        for suffix in ((item(index) for index, held in enumerate(value) if held == struct) if isinstance(prop, bpy.types.CollectionProperty) else ("",) if value == struct else ())
     )
     return option.of_optional(next(found, None)).bind(lambda path: path_from_id(parent).map(lambda base: joined(base, path)))
 
@@ -208,26 +194,24 @@ def rna_definition(struct: object) -> bpy.types.Struct:
 
 def definition_at(struct: object, path: str) -> Option[bpy.types.Struct]:
     """Returns the definition a data path reaches from a struct or struct type through pointers, collection items, and a collection's own definition, Nothing past a value."""
-    held_steps = steps(path).to_option().to_optional()
-    if held_steps is None:
+    held, parts = defined(struct).to_optional(), steps(path).to_option().to_optional()
+    if parts is None:
         return NOTHING
-
-    def reached(held: bpy.types.Struct, at: int, /) -> Option[bpy.types.Struct]:
-        if at == len(held_steps):
-            return Some(held)
-        (_, name), *following = held_steps[at : at + 2]
+    at = 0
+    while held is not None and at < len(parts):
+        _, name = parts[at]
         if not isinstance(name, str):
             return NOTHING
-        match catch(held.properties.__getitem__, exception=KeyError)(name).to_option(), following:
-            case Some(bpy.types.CollectionProperty(fixed_type=target)), [(_, int() | tuple())]:
-                stride = 2
-            case Some(bpy.types.CollectionProperty(srna=target) | bpy.types.PointerProperty(fixed_type=target)), _:
-                stride = 1
+        at += 1
+        match held.properties.get(name):
+            case bpy.types.CollectionProperty(fixed_type=target) if at < len(parts) and not isinstance(parts[at][1], str):
+                held = target
+                at += 1
+            case bpy.types.CollectionProperty(srna=target) | bpy.types.PointerProperty(fixed_type=target):
+                held = target
             case _:
                 return NOTHING
-        return reached(target, at + stride) if target is not None else NOTHING
-
-    return defined(struct).bind(lambda definition: reached(definition, 0))
+    return option.of_optional(held)
 
 
 def target_type(prop: bpy.types.CollectionProperty | bpy.types.PointerProperty, /) -> type[BpyStruct] | None:
@@ -243,6 +227,11 @@ def bpy_type[T: BpyStruct](base: type[T], identifier: str) -> Outcome[type[T]]:
         lookup: Callable[[str], type | None] | None = getattr(base, "bl_rna_get_subclass_py", None)
         kind = None if lookup is None else lookup(identifier)
     return present(f"bpy.types.{base.__name__}", identifier, kind if isinstance(kind, type) and issubclass(kind, base) and kind is not base else None)
+
+
+def has_linear_space(settings: bpy.types.ImageFormatSettings, /) -> bool:
+    """Whether Blender has initialized the output space whose name can be read, even while the scene's format leaves it inactive."""
+    return settings.has_linear_colorspace or settings.color_management == "OVERRIDE" or not isinstance(settings.id_data, bpy.types.Scene) or settings.linear_colorspace_settings.interop_id != "NONE"
 
 
 def disabled(struct: BpyStruct, /) -> Iterator[bpy.types.Property]:
@@ -274,6 +263,7 @@ def find_struct[K: BpyStruct](holder: BpyStruct, kind: type[K], /) -> Outcome[K]
 # --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
+    "LINEAR_SPACE",
     "BpyStruct",
     "PropertyArray",
     "PropertyCollection",
@@ -284,6 +274,7 @@ __all__ = [
     "context_member",
     "definition_at",
     "find_struct",
+    "has_linear_space",
     "is_collection",
     "owning_id",
     "path_from_context",

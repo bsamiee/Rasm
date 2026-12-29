@@ -178,20 +178,22 @@ class Scopes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def scopes(self) -> tuple[ScopeOverlay, ...]:
         """Each scope, on where its switch is."""
-        return tuple(ScopeOverlay(scope=scope, frames=self.frames, enabled=partial(switched_on, name), anchor=anchor) for name, (scope, anchor) in SCOPES.items())
+        return tuple(
+            ScopeOverlay(scope=scope, frames=self.frames, enabled=lambda addon, context, read=read: SETTINGS.read(addon, context).map(read), anchor=anchor) for scope, anchor, read in SCOPES.values()
+        )
 
     @cached_property
     def clipped(self) -> PictureFeed[Place, FrameSource, Clipped | None]:
         """What the file of each picture clips, `None` for a file without integer codes."""
         return self.frames.feed(
-            lambda _addon, _editor, source, _frame: Ok(source), lambda addon, source: self.frames.read(addon, source).map(lambda frame: frame.clipping().map(Clipped.of).to_optional())
+            lambda _addon, _editor, place, source, _frame: Ok({place: source}), lambda addon, source: self.frames.read(addon, source).map(lambda frame: frame.clipping().map(Clipped.of).to_optional())
         )
 
     @cached_property
     def contours(self) -> PictureFeed[Place, FrameSource, Plane]:
         """Lines of equal exposure, where they are on."""
         return self.frames.feed(
-            lambda addon, editor, source, _frame: SETTINGS.read(addon, editor).map(lambda held: source if held.contours else None),
+            lambda addon, editor, place, source, _frame: SETTINGS.read(addon, editor).map(lambda held: {place: source} if held.contours else {}),
             lambda addon, source: self.frames.read(addon, source).map(lambda frame: Plane(frame.contours())),
         )
 
@@ -233,7 +235,7 @@ class Scopes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def values(self, addon: Addon, context: bpy.types.Context) -> Outcome[Option[tuple[Frame, bool]]]:
         """Returns the frame whose pixel values follow the cursor, and whether the loupe is on beside them."""
-        return SETTINGS.read(addon, context).map(lambda held: self.frames.shown(addon, context).map(lambda shown: (shown[2], held.loupe)) if held.pixel_values else NOTHING)
+        return SETTINGS.read(addon, context).map(lambda held: self.frames.made(self.frames.pictures, addon, context).map(lambda frame: (frame, held.loupe)) if held.pixel_values else NOTHING)
 
     def shares(self, addon: Addon, context: bpy.types.Context) -> Iterable[str]:
         """States how much of the picture the file clips."""
@@ -289,14 +291,6 @@ class Scopes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def switched_on(name: str, addon: Addon, context: bpy.types.Context, /) -> Outcome[bool]:
-    """Reads one switch of the context's screen."""
-    return SETTINGS.read(addon, context).map(lambda held: bool(getattr(held, name)))
-
-
-# --- [SCOPES]
 
 
 def stop_histogram(
@@ -457,7 +451,11 @@ def cycle_loupe(call: Call) -> Outcome[OperatorResult]:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-SCOPES: Final[Mapping[str, tuple[Scope, float]]] = MappingProxyType({"histogram": (stop_histogram, 0.0), vectorscope.__name__: (vectorscope, 1.0), chromaticity.__name__: (chromaticity, 0.5)})
+SCOPES: Final[Mapping[str, tuple[Scope, float, Callable[[ScopeSettings], bool]]]] = MappingProxyType({
+    "histogram": (stop_histogram, 0.0, lambda held: held.histogram),
+    vectorscope.__name__: (vectorscope, 1.0, lambda held: held.vectorscope),
+    chromaticity.__name__: (chromaticity, 0.5, lambda held: held.chromaticity),
+})
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

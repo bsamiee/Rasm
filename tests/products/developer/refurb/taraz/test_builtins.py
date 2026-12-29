@@ -56,12 +56,12 @@ REPAIRS = frozendict(subscripted=("View = memoryview[int]\n", "type View = memor
 
 
 @pytest.mark.parametrize("version", ["3.13", "3.15"], scope="module")
-def test_a_version_gated_finding_reports_on_its_side_of_the_gate_alone(unmatched: tuple[tuple[str, ...], tuple[str, ...]]) -> None:
+def test_a_version_gated_finding_reports_on_its_side_of_the_gate_alone(unmatched: str) -> None:
     """A literal mapping proxy reports on Python 3.15 alone, and a runtime subscript of a class gaining `__class_getitem__` in Python 3.14 reports below it alone."""
-    assert unmatched == ((), ())
+    assert not unmatched, unmatched
 
 
 @pytest.mark.parametrize("version", ["3.13"], scope="module")
-def test_a_repair_leaves_the_stated_source(repaired: frozendict[str, str], repair: str) -> None:
+def test_a_repair_leaves_the_stated_source(repaired: frozendict[str, str], repair: str, expected: str) -> None:
     """A runtime subscript becomes a `type` statement, which evaluates its value at first read."""
-    assert repaired[repair] == REPAIRS[repair][1]
+    assert repaired[repair] == expected

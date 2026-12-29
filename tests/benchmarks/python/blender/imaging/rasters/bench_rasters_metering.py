@@ -20,18 +20,19 @@ from rasm.testing.outcomes import settled
 
 def test_auto_exposure_trimmed(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, render_plate: NDArray[numpy.float32]) -> None:
     """Meters a render without its darkest and brightest tenth, light outside the middle counting half."""
+    run = partial(Meter(low=10.0, high=90.0, center_weight=0.5).stops, ocio_config, render_plate, working=REC709_SCENE)
+    (stops,) = settled(benchmark(run)).to_list()
+    benchmark.extra_info |= {"digest": digest_array(numpy.array((round(stops, 6),))), **traced(run)}
+
     covered = render_plate[..., 3] > 0
     rows, columns = covered.nonzero()
     height, width = covered.shape
-    luminance = (render_plate[covered][:, :3] / render_plate[covered][:, 3:]) @ numpy.asarray(BT709_RGB_TO_XYZ[1])
+    samples = render_plate[covered]
+    luminance = (samples[:, :3] / samples[:, 3:]) @ numpy.asarray(BT709_RGB_TO_XYZ[1])
     kept = numpy.argsort(luminance)[len(luminance) // 10 : -(-9 * len(luminance) // 10)]
     middle = (abs(rows + 0.5 - height / 2) < height / 4) & (abs(columns + 0.5 - width / 2) < width / 4)
     expected = numpy.average(numpy.log2(0.18 / luminance[kept]), weights=numpy.where(middle[kept], 1.0, 0.5))
-
-    run = partial(Meter(low=10.0, high=90.0, center_weight=0.5).stops, ocio_config, render_plate, working=REC709_SCENE)
-    (stops,) = settled(benchmark(run)).to_list()
     assert stops == pytest.approx(expected, abs=1e-6)
-    benchmark.extra_info |= {"digest": digest_array(numpy.array((round(stops, 6),))), **traced(run)}
 
 
 def test_stop_histogram_before_after(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, render_plate: NDArray[numpy.float32]) -> None:

@@ -19,15 +19,14 @@ from rasm.testing.outcomes import refused, settled
 # --- [LATTICES]
 
 
-def test_uniform_logarithmic_and_rational_shapers_satisfy_domain_laws() -> None:
+def test_uniform_logarithmic_and_rational_shapers_satisfy_domain_laws(raw_ocio_config: PyOpenColorIO.Config) -> None:
     """Uniform default has no shaper; Logarithmic maps scene zero to 0; Rational encodes x/(x+1) on half floats."""
     assert Uniform().shaper is NOTHING
     assert Uniform(low=-0.5, high=2.0).shaper.is_some()
 
-    config = PyOpenColorIO.Config.CreateRaw()
     log_spacing = Logarithmic(low=-8.0, span=16.0)
     (log_shaper,) = log_spacing.shaper.to_list()
-    log_out = settled(converted(config, log_shaper, numpy.array([[0.0, 0.0, 0.0], [2.0**8 - 2.0**-8, 1.0, 2.0**-8]], dtype=numpy.float32)))
+    log_out = settled(converted(raw_ocio_config, log_shaper, numpy.array([[0.0, 0.0, 0.0], [2.0**8 - 2.0**-8, 1.0, 2.0**-8]], dtype=numpy.float32)))
     assert log_out[0, 0] == pytest.approx(0.0, abs=1e-5)
     assert log_out[1, 0] == pytest.approx(1.0, abs=1e-4)
 
@@ -36,12 +35,12 @@ def test_uniform_logarithmic_and_rational_shapers_satisfy_domain_laws() -> None:
     assert rat_shaper.getInputHalfDomain()
     subnormal = float(numpy.finfo(numpy.float16).smallest_subnormal)
     probes = numpy.array([[-5.0, -0.01, 0.0], [subnormal, 1.0, 3.0], [100.0, float(numpy.finfo(numpy.float16).max), numpy.inf]], dtype=numpy.float32)
-    rat_out = settled(converted(config, rat_shaper, probes))
+    rat_out = settled(converted(raw_ocio_config, rat_shaper, probes))
     numpy.testing.assert_allclose(rat_out, [[0, 0, 0], [subnormal / (subnormal + 1), 0.5, 0.75], [100 / 101, 65504 / 65505, 1.0]], atol=1e-4)
 
 
-@pytest.mark.parametrize("spacing", [Uniform(), Uniform(low=-0.25, high=1.5), Logarithmic(low=-6.0, span=12.0), Rational()])
-def test_lattice_samples_and_transform_reproduce_node_values_exactly(spacing: Shaper) -> None:
+@pytest.mark.parametrize("spacing", [Uniform(), Uniform(low=-0.25, high=1.5), Logarithmic(low=-6.0, span=12.0), Rational()], ids=repr)
+def test_lattice_samples_and_transform_reproduce_node_values_exactly(spacing: Shaper, raw_ocio_config: PyOpenColorIO.Config) -> None:
     """Sampling a lattice and feeding a linear transform through transform() recovers exact values at every node."""
     lattice = Lattice(size=9, shaper=spacing)
     nodes = settled(lattice.samples())
@@ -51,25 +50,24 @@ def test_lattice_samples_and_transform_reproduce_node_values_exactly(spacing: Sh
     bounded = numpy.where(numpy.isfinite(nodes), numpy.clip(nodes, -10.0, 100.0), 100.0)
     targets = bounded @ mix.T
     group = lattice.transform(targets)
-    config = PyOpenColorIO.Config.CreateRaw()
-    evaluated = settled(converted(config, group, bounded))
+    evaluated = settled(converted(raw_ocio_config, group, bounded))
     finite = numpy.isfinite(nodes).all(axis=-1) & (nodes >= -10.0).all(axis=-1) & (nodes <= 100.0).all(axis=-1)
+    assert finite.any()
     numpy.testing.assert_allclose(evaluated[finite], targets[finite], atol=2e-4)
 
     if spacing == Uniform():
         probes = numpy.array([[0.2, 0.4, 0.7], [0.8, 0.1, 0.3]], dtype=numpy.float32)
-        numpy.testing.assert_allclose(settled(converted(config, group, probes)), probes @ mix.T, atol=1e-5)
+        numpy.testing.assert_allclose(settled(converted(raw_ocio_config, group, probes)), probes @ mix.T, atol=1e-5)
 
 
-def test_cube_split_separates_prefix_from_3d_lut_and_suffix_equivalently() -> None:
+def test_cube_split_separates_prefix_from_3d_lut_and_suffix_equivalently(raw_ocio_config: PyOpenColorIO.Config) -> None:
     """cube_split returns NOTHING without a 3D LUT and an equivalent prefix+lattice split with one."""
-    config = PyOpenColorIO.Config.CreateRaw()
     probes = numpy.array([[0.2, 0.4, 0.6], [0.7, 0.3, 0.1], [0.5, 0.8, 0.2]], dtype=numpy.float32)
 
     linear_only = PyOpenColorIO.GroupTransform([processors.matrix(numpy.diag([0.9, 1.1, 0.8]))])
-    prefix_only, maybe_cube = settled(cube_split(config, linear_only))
+    prefix_only, maybe_cube = settled(cube_split(raw_ocio_config, linear_only))
     assert maybe_cube is NOTHING
-    numpy.testing.assert_allclose(settled(converted(config, prefix_only, probes)), settled(converted(config, linear_only, probes)), atol=1e-6)
+    numpy.testing.assert_allclose(settled(converted(raw_ocio_config, prefix_only, probes)), settled(converted(raw_ocio_config, linear_only, probes)), atol=1e-6)
 
     lattice = Lattice(size=9)
     nodes = settled(lattice.samples())
@@ -79,10 +77,10 @@ def test_cube_split_separates_prefix_from_3d_lut_and_suffix_equivalently() -> No
         lattice.transform(curve),
         processors.matrix(numpy.array([[0.9, 0.1, 0.0], [0.0, 0.95, 0.05], [0.05, 0.0, 0.95]])),
     ])
-    prefix, cube_part = settled(cube_split(config, full))
-    (split_lattice, split_outputs) = cube_part.to_list()[0]
+    prefix, cube_part = settled(cube_split(raw_ocio_config, full))
+    ((split_lattice, split_outputs),) = cube_part.to_list()
     rebuilt = PyOpenColorIO.GroupTransform([prefix, split_lattice.transform(split_outputs)])
-    numpy.testing.assert_allclose(settled(converted(config, rebuilt, probes)), settled(converted(config, full, probes)), atol=1e-4)
+    numpy.testing.assert_allclose(settled(converted(raw_ocio_config, rebuilt, probes)), settled(converted(raw_ocio_config, full, probes)), atol=1e-4)
 
 
 # --- [FILES]
@@ -99,12 +97,9 @@ def test_lut_output_written_exact_and_baked(tmp_path: pathlib.Path, raw_ocio_con
     probes = numpy.array([[0.1, 0.2, 0.3], [0.8, 0.5, 0.2], [0.4, 0.9, 0.6]], dtype=numpy.float32)
     expected = probes @ mat.T
 
-    clf_path = tmp_path / "exact.clf"
-    cube_path = tmp_path / "baked.cube"
-    assert settled(LutOutput(format=clf_fmt).written({clf_path: source})) == (clf_path,)
-    assert settled(LutOutput(format=cube_fmt, lattice=Lattice(size=17)).written({cube_path: source})) == (cube_path,)
-
-    for path in (clf_path, cube_path):
+    for filename, output in (("exact.clf", LutOutput(format=clf_fmt)), ("baked.cube", LutOutput(format=cube_fmt, lattice=Lattice(size=17)))):
+        path = tmp_path / filename
+        assert settled(output.written({path: source})) == (path,)
         actual = probes.copy()
         raw_ocio_config.getProcessor(PyOpenColorIO.FileTransform(src=str(path))).getDefaultCPUProcessor().applyRGB(actual)
         numpy.testing.assert_allclose(actual, expected, atol=2e-6, rtol=0, err_msg=path.name)

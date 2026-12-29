@@ -6,7 +6,7 @@ import sys
 from typing import Annotated, Final, override
 
 import bpy
-from expression import Error, Ok, option, Some, try_downcast
+from expression import Error, Ok, option, try_downcast
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -33,7 +33,6 @@ from rasm.nodes.expressions import array_api
 from rasm.nodes.expressions.conditions import menu_switch, switch, where
 from rasm.nodes.expressions.textures import MapRange
 from rasm.nodes.expressions.values import combine_color, Expr, Input, math, mix, set_alpha
-from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.items import MenuItem
 from rasm.rasters.arithmetic import ARRAYS, smoothstep
 from rasm.rasters.camera.lenses import Radial
@@ -43,7 +42,7 @@ from rasm.rasters.frames import Raster, StMap
 from rasm.records.faults import combined, Fault, Outcome, present, Reason
 from rasm.records.fields import NonNegative, Unit
 from rasm.render.resolution.framing import Framing
-from rasm.render.view_layers.passes import PassRequest
+from rasm.render.view_layers.passes import PassFlags, PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -97,7 +96,7 @@ class Defocus(CompositorRecord, frozen=True, kw_only=True):
         spread = blurred(projected, frame.pixel_size(cap), socket_type=bpy.types.NodeSocketFloat)
 
         beyond = abs(frame.about(band.center, band.rotation)["Y"]) - math("MULTIPLY", band.width, 0.5)
-        sharp = smoothstep(coverage(beyond, Some(band.width), band.feather, 1.0 / frame.greater))
+        sharp = smoothstep(coverage(beyond, band.width, band.feather, 1.0 / frame.greater))
 
         radius = menu_switch(
             self.focus,
@@ -113,7 +112,7 @@ class Defocus(CompositorRecord, frozen=True, kw_only=True):
         seen = switch(radius.at(MenuItem.of(FocusMode.UNIFORM).name), varying, even)
         return Ok(switch(math("LESS_THAN", self.iris.obstruction, 1.0), inputs.color, seen))
 
-    requested = PassRequest(passes=frozenset({"use_pass_z"}))
+    requested = PassRequest(passes=frozenset({PassFlags.depth.path}))
 
     def through(self, camera: bpy.types.CameraDOFSettings) -> Outcome["Defocus"]:
         """Returns the blur by depth through a camera's own f-stop and iris."""
@@ -151,7 +150,7 @@ class LensDistortion(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Samples the picture through the lens map or its inverse, once or for each color, then blurs red and blue through the iris, each with the coverage it had."""
         frame = inputs.space
-        distortion, fit = (inputs.input(item_key(field)) for field in (LensDistortion.distortion, LensDistortion.fit))
+        distortion, fit = (inputs.input(field) for field in (LensDistortion.distortion, LensDistortion.fit))
         lens = Radial.fitted(distortion, fit, shorter(frame.extent), array_api, aspect=1.0)
 
         def seen(color: Input[float]) -> Expr:
@@ -167,8 +166,8 @@ class LensDistortion(CompositorRecord, frozen=True, kw_only=True):
     def st_map(self, camera: Raster) -> StMap:
         """Source position of every pixel of a camera frame, for a compositor that warps by ST map. It holds the distortion alone, as each color would need a map of its own."""
         distortion, borders = stated(self.distortion), (stated(self.sampling.extension_x).wrap, stated(self.sampling.extension_y).wrap)
-        bounds, size = camera.bounds, (camera.shape[1], camera.shape[0])
-        aspect = (bounds.right - bounds.left) / (bounds.top - bounds.bottom)
+        width, height = camera.bounds.size
+        aspect, size = width / height, (camera.shape[1], camera.shape[0])
         lens = Radial.fitted(numpy.asarray(distortion), float(stated(self.fit)), min(aspect, 1.0) / max(aspect, 1.0), ARRAYS, aspect=aspect)
         forward = lens.to_rectilinear if self.direction is DistortionDirection.DISTORT else lens.to_lens
 

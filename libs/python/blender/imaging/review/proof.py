@@ -128,13 +128,8 @@ class SoftProof(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def declarations(self, addon: Addon) -> Declarations:
         """Returns the drawing of the proof, and its refresh on a changed destination."""
-
-        def redirected() -> Outcome[None]:
-            self.proofs.refresh(addon)
-            return Ok(None)
-
         return (
-            *(Subscription(settings, None, redirected) for settings in (DESTINATION, *self.follows)),
+            *(Subscription(settings, None, lambda: Ok(self.proofs.refresh(addon))) for settings in (DESTINATION, *self.follows)),
             Overlay(area=image_editors(PICTURE), read=self.read, draw=draw_proof, triggers=(self.proofs.changed(addon), (DESTINATION, "gamut")), draw_type="POST_VIEW"),
         )
 

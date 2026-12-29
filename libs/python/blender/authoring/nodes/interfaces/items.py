@@ -20,7 +20,7 @@ from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.datablocks.rna.structs import definition_at
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing, write
-from rasm.nodes.interfaces.socket_types import base_socket, carriers, DATA_TYPES, StructureType
+from rasm.nodes.interfaces.socket_types import base_socket, carriers, DATA_TYPES, SOCKET_TYPES, StructureType
 from rasm.nodes.settings.contents import NodeSettings, SocketMap
 from rasm.nodes.trees.declarations import matched_items, read_declaration, writable_members, write_declaration
 from rasm.nodes.trees.links import socket_at
@@ -82,20 +82,19 @@ class NativeItems(Collection[NativeItem], Protocol):
     def move(self, from_index: int, to_index: int, /) -> None: ...
 
 
-class NodeItems(msgspec.Struct, frozen=True, kw_only=True):
+class NodeItems(msgspec.Struct, frozen=True):
     """Items of one node, found again by the socket identifiers that outlive renames, retypes and moves."""
 
     node: bpy.types.Node
     namespace: str
-    slot: str
+    section: "ItemCollection"
     items: NativeItems
     definition: bpy.types.Struct
-    identifiers: Callable[[], tuple[str, ...]]
 
     @property
     def live(self) -> dict[str, NativeItem]:
         """Native items by socket identifier, read again after each edit that moves them in memory."""
-        return dict(zip(self.identifiers(), self.items, strict=True))
+        return dict(zip(self.section.owned(self.node), self.items, strict=True))
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -106,11 +105,11 @@ class NodeItems(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def stored(self) -> tuple[Binding, ...] | None:
         """Bindings of the last write, absent on a node no write has reached."""
-        return read_declaration(self.node, self.namespace, tuple[Binding, ...], slot=self.slot)
+        return read_declaration(self.node, self.namespace, tuple[Binding, ...], slot=self.section.slot)
 
     def bound(self, wanted: tuple[Item, ...], /) -> tuple[Binding, ...]:
         """Bindings the leading native items form with the declared ones."""
-        return tuple(Binding(held, item.address, item.name, native.name) for held, native, item in zip(self.identifiers(), self.items, wanted))
+        return tuple(Binding(held, item.address, item.name, native.name) for held, native, item in zip(self.section.owned(self.node), self.items, wanted))
 
     def holds(self, wanted: tuple[Item, ...], /) -> bool:
         """Whether the declared items lead the collection, whatever a user added behind them."""
@@ -123,7 +122,7 @@ class NodeItems(msgspec.Struct, frozen=True, kw_only=True):
 
         def added(item: Item, /) -> str:
             self.items.new(*item.arguments, item.name)
-            held = self.identifiers()[-1]
+            held = self.section.owned(self.node)[-1]
             rollback.callback(self._remove, (held,))
             return held
 
@@ -141,7 +140,7 @@ class NodeItems(msgspec.Struct, frozen=True, kw_only=True):
                 *((held, given.get((held, item.name), item.name), item.members(self.definition)) for held, item in zip(placed, wanted, strict=True)),
                 *((held, names[held], {}) for held in obsolete),
             )
-            return self._arrange(rows).bind(lambda _: write_declaration(self.node, self.namespace, (*self.bound(wanted), *map(Binding, obsolete)), rollback, slot=self.slot))
+            return self._arrange(rows).bind(lambda _: write_declaration(self.node, self.namespace, (*self.bound(wanted), *map(Binding, obsolete)), rollback, slot=self.section.slot))
         except (LookupError, RuntimeError, TypeError, ValueError) as error:
             return Error(Fault.of(BlenderReason.REFUSED, self.node, error, member=self.definition.identifier))
 
@@ -149,14 +148,16 @@ class NodeItems(msgspec.Struct, frozen=True, kw_only=True):
         """Removes the items the last write found no declaration for, which a rollback could not bring back."""
         stored = self.stored or ()
         self._remove(binding.identifier for binding in stored if binding.address is None)
-        unwrap(write_declaration(self.node, self.namespace, tuple(binding for binding in stored if binding.address is not None), None, slot=self.slot))
+        unwrap(write_declaration(self.node, self.namespace, tuple(binding for binding in stored if binding.address is not None), None, slot=self.section.slot))
 
     def _remove(self, dropped: Iterable[str], /) -> None:
         seq.iter(lambda held: self.items.remove(self.live[held]))(dropped)
 
     def _arrange(self, rows: tuple[tuple[str, str, Mapping[str, Value]], ...], /) -> Outcome[None]:
         """Leads the collection with items in order, each under its name and members, a name one of them gives up freed first."""
-        ordered_items(self.identifiers(), (held for held, _, _ in rows), self.items.move)
+        current = list(self.section.owned(self.node))
+        for index, (held, _, _) in enumerate(rows):
+            move_item(current, self.items.move, held, index)
         live = self.live
         natives = tuple((live[held], name, members) for held, name, members in rows)
         requested = frozenset(name for native, name, _ in natives if native.name != name)
@@ -194,18 +195,17 @@ class ItemCollection(Enum):
     FILE = "file_output_items"
 
     pattern: re.Pattern[str]
+    slot: str
 
     def __new__(cls, collection: str, pattern: str = r"Item_\d+") -> Self:
         """Keys the member by its collection."""
         member = object.__new__(cls)
-        member._value_, member.pattern = collection, re.compile(pattern)
+        member._value_, member.pattern, member.slot = collection, re.compile(pattern), f"bound_{collection}"
         return member
 
     def collection(self, node: bpy.types.Node, namespace: str, /) -> Outcome[NodeItems]:
         """Binds the collection to a live node and the namespace of its declarations."""
-        return present(node, self.value, definition_at(node, f"{self.value}[0]")).map(
-            lambda definition: NodeItems(node=node, namespace=namespace, slot=f"bound_{self.value}", items=getattr(node, self.value), definition=definition, identifiers=partial(self.owned, node))
-        )
+        return present(node, self.value, definition_at(node, f"{self.value}[0]")).map(lambda definition: NodeItems(node, namespace, self, getattr(node, self.value), definition))
 
     def address(self, item: Item, /) -> str:
         """Names a declared address within this native item collection."""
@@ -247,7 +247,7 @@ class SocketItem(Item, frozen=True):
         """Reads the item that declares a native one as it stands, every member it has stated by name."""
         held = writable_members(native)
         carried = held.get("socket_type", held.get("data_type"))
-        return cls(native.name, next((kind for kind in DATA_TYPES if carried in carriers(kind)), bpy.types.NodeSocketFloat), settings=tuple(held.items()))
+        return cls(native.name, SOCKET_TYPES.get(carried, bpy.types.NodeSocketFloat) if isinstance(carried, str) else bpy.types.NodeSocketFloat, settings=tuple(held.items()))
 
     @property
     @override
@@ -424,16 +424,12 @@ class MenuItems(DeclaredItems, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def ordered_items[K](live: Iterable[K], desired: Iterable[K], moved: Callable[[int, int], None]) -> None:
-    """Moves native items into desired identifier order, retaining every item and its identifier."""
-    current = list(live)
-
-    def move(change: tuple[int, int], /) -> None:
-        position, index = change
-        moved(position, index)
+def move_item[K](current: list[K], move: Callable[[int, int], None], key: K, index: int, /) -> None:
+    """Move a key and its native item into the next ordered position, preserving every other item's relative order."""
+    if current[index] != key:
+        position = current.index(key, index)
+        move(position, index)
         current.insert(index, current.pop(position))
-
-    seq.iter(move)((current.index(wanted), index) for index, wanted in enumerate(desired) if current[index] != wanted)
 
 
 def is_zone(node: bpy.types.Node, /) -> TypeIs[ZoneInput]:
@@ -448,4 +444,4 @@ def is_choice(value: object, /) -> TypeIs[MenuItem | Choice]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Choice", "DeclaredItems", "Item", "ItemCollection", "MenuItem", "MenuItems", "NodeItems"]
+__all__ = ["Choice", "DeclaredItems", "Item", "ItemCollection", "MenuItem", "MenuItems", "NodeItems", "move_item"]

@@ -1,6 +1,6 @@
 """JSON lines the handler writes for standard library records and structured entries, the loggers writing them, another program's output as entries, and the levels of the log settings."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from contextlib import closing
 from functools import partial, reduce
 import inspect
@@ -25,20 +25,21 @@ from rasm.telemetry.settings import LogSettings
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-pytestmark = pytest.mark.usefixtures("log_settings")
+_LOG = msgspec.json.Decoder(dict[str, object])
+_CREDENTIALS = ("password", "db.passwd", "client_secret", "Authorization", "Cookie", "apiKey", "private-key", "auth.token", "token")
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 # --- [RECORDS]
 
 
-def test_a_record_is_one_line_in_the_log_record_order(handler: logging.Handler, entries: Callable[[], Iterator[dict[str, object]]], tracing: TracerProvider) -> None:
+def test_a_record_is_one_line_in_the_log_record_order(handler: logging.Handler, written: io.StringIO, tracing: TracerProvider) -> None:
     """A stdlib warning at a fixed time inside a span writes, in order, its UTC time to the millisecond, `WARN` severity 13, interpolated body, logger scope, span context, attributes, and resource."""
     record = logging.LogRecord("suite.part", logging.WARNING, "/srv/part.py", 7, "%d of %s", (3, "frames"), None, func="rendered")
     record.created, record.msecs = 1584713566.123, 123
     with tracing.get_tracer("suite").start_as_current_span("render") as span:
         handler.handle(record)
-    (line,) = entries()
+    line = _LOG.decode(written.getvalue())
     assert list(line) == ["timestamp", "severity_text", "severity_number", "body", "scope", "trace_id", "span_id", "trace_flags", "attributes", "resource"]
     assert (line["timestamp"], line["severity_text"], line["severity_number"], line["body"], line["scope"]) == ("2020-03-20T14:12:46.123Z", "WARN", 13, "3 of frames", "suite.part")
     assert (line["trace_id"], line["span_id"], line["trace_flags"]) == (
@@ -50,48 +51,31 @@ def test_a_record_is_one_line_in_the_log_record_order(handler: logging.Handler, 
     assert line["resource"] == {"service.name": "suite", "service.version": "1.2.3", "host.name": socket.gethostname(), "process.pid": os.getpid()}
 
 
-def test_a_record_outside_a_span_and_without_a_level_holds_neither(handler: logging.Handler, entries: Callable[[], Iterator[dict[str, object]]]) -> None:
+def test_a_record_outside_a_span_and_without_a_level_holds_neither(handler: logging.Handler, written: io.StringIO) -> None:
     """A record with level 0 outside every span is `UNSPECIFIED` severity 0 and writes no trace context."""
     handler.handle(logging.makeLogRecord({"msg": "bare", "levelno": 0, "name": "suite"}))
-    (line,) = entries()
+    line = _LOG.decode(written.getvalue())
     assert (line["severity_text"], line["severity_number"]) == ("UNSPECIFIED", 0)
     assert not {"trace_id", "span_id", "trace_flags"} & line.keys()
 
 
-def test_an_entry_writes_its_fields_its_event_name_and_its_call_site(log: BoundLogger, entries: Callable[[], Iterator[dict[str, object]]]) -> None:
+def test_an_entry_writes_its_fields_its_event_name_and_its_call_site(log: BoundLogger, written: io.StringIO) -> None:
     """A bound logger's entry writes its fields under `attributes` beside the file, line, and function of the call, and its `otel.event.name` as `event_name` after the body."""
     called = inspect.stack(context=0)[0]
     log.info("saved", frames=48, **{"otel.event.name": "Saved"})
-    (line,) = entries()
+    line = _LOG.decode(written.getvalue())
     assert list(line)[:5] == ["timestamp", "severity_text", "severity_number", "body", "event_name"]
     assert (line["body"], line["event_name"], line["scope"]) == ("saved", "Saved", "suite.entries")
     assert line["attributes"] == {"frames": 48, "code.file.path": __file__, "code.line.number": called.lineno + 1, "code.function.name": called.function}
 
 
-@pytest.mark.parametrize(
-    "field,redacted",
-    [
-        ("password", True),
-        ("db.passwd", True),
-        ("client_secret", True),
-        ("Authorization", True),
-        ("Cookie", True),
-        ("apiKey", True),
-        ("private-key", True),
-        ("auth.token", True),
-        ("token", True),
-        ("tokens", False),
-        ("token_count", False),
-        ("keyboard", False),
-        ("passage", False),
-    ],
-)
-def test_a_field_named_like_a_credential_is_redacted(handler: logging.Handler, entries: Callable[[], Iterator[dict[str, object]]], field: str, *, redacted: bool) -> None:
+@pytest.mark.parametrize("field,expected", [*((name, "[redacted]") for name in _CREDENTIALS), *((name, "s3cr3t") for name in ("tokens", "token_count", "keyboard", "passage"))])
+def test_a_field_named_like_a_credential_is_redacted(handler: logging.Handler, written: io.StringIO, field: str, expected: str) -> None:
     """Fields naming a password, secret, credential, authorization, cookie, API or private key, or ending in a token word hold `[redacted]`, other fields their value."""
     handler.handle(logging.makeLogRecord({"msg": "sent", "levelno": logging.INFO, "name": "suite", field: "s3cr3t"}))
-    (line,) = entries()
+    line = _LOG.decode(written.getvalue())
     attributes = msgspec.convert(line["attributes"], dict[str, object])
-    assert attributes[field] == ("[redacted]" if redacted else "s3cr3t")
+    assert attributes[field] == expected
 
 
 @given(
@@ -100,7 +84,7 @@ def test_a_field_named_like_a_credential_is_redacted(handler: logging.Handler, e
         min_size=1,
         max_size=5,
     ),
-    field=strategies.sampled_from(("password", "db.passwd", "client_secret", "Authorization", "Cookie", "apiKey", "private-key", "auth.token", "token")),
+    field=strategies.sampled_from(_CREDENTIALS),
     secret=strategies.text(alphabet="0123456789abcdef", min_size=12, max_size=24).map("s3cr3t-{}".format),
 )
 def test_a_credential_nested_at_any_depth_is_redacted(path: list[tuple[str, Callable[[object], object]]], field: str, secret: str) -> None:
@@ -109,35 +93,36 @@ def test_a_credential_nested_at_any_depth_is_redacted(path: list[tuple[str, Call
     with io.StringIO() as stream, closing(LogSettings().handler(stream, service="suite", version="1.2.3")) as handler:
         handler.handle(logging.makeLogRecord({"msg": "sent", "levelno": logging.INFO, "name": "suite", **nested({field: secret, "frames": 48})}))
         line = stream.getvalue()
-    attributes = msgspec.convert(msgspec.json.decode(line, type=dict[str, object])["attributes"], dict[str, object])
+    attributes = msgspec.convert(_LOG.decode(line)["attributes"], dict[str, object])
     assert secret not in line
     assert msgspec.json.decode(msgspec.json.encode(nested({field: "[redacted]", "frames": 48}))).items() <= attributes.items()
 
 
-def test_a_field_keyed_by_something_else_than_text_is_written(handler: logging.Handler, entries: Callable[[], Iterator[dict[str, object]]]) -> None:
+def test_a_field_keyed_by_something_else_than_text_is_written(handler: logging.Handler, written: io.StringIO) -> None:
     """A mapping JSON has no form for costs no entry, each key written as text."""
     handler.handle(logging.makeLogRecord({"msg": "placed", "levelno": logging.INFO, "name": "suite", "pieces": {(1, 2): "arris"}}))
-    (line,) = entries()
+    line = _LOG.decode(written.getvalue())
     assert line["attributes"] == {"pieces": {"(1, 2)": "arris"}}
 
 
-def test_a_failure_writes_its_type_message_and_whole_cause_chain(handler: logging.Handler, entries: Callable[[], Iterator[dict[str, object]]]) -> None:
+def test_a_failure_writes_its_type_message_and_whole_cause_chain(handler: logging.Handler, written: io.StringIO) -> None:
     """An exception record writes `exception.type`, `exception.message`, and a stack trace holding the cause it was raised from."""
     with pytest.raises(msgspec.DecodeError) as decoded:
         msgspec.json.decode(b"frames", type=int)
     with pytest.raises(LookupError) as raised:
         raise LookupError("no frame count") from decoded.value
     handler.handle(logging.LogRecord("suite", logging.ERROR, __file__, 1, "failed", None, (LookupError, raised.value, raised.value.__traceback__)))
-    (line,) = entries()
+    line = _LOG.decode(written.getvalue())
     attributes = msgspec.convert(line["attributes"], dict[str, object])
     assert (attributes["exception.type"], attributes["exception.message"]) == ("LookupError", "no frame count")
     stack = attributes["exception.stacktrace"]
     assert isinstance(stack, str)
-    assert ("LookupError: no frame count" in stack, "msgspec.DecodeError: JSON is malformed" in stack) == (True, True)
+    assert "LookupError: no frame count" in stack
+    assert "msgspec.DecodeError: JSON is malformed" in stack
     assert "The above exception was the direct cause of the following exception" in stack
 
 
-def test_added_processors_read_redacted_fields_and_write_attributes(written: io.StringIO, entries: Callable[[], Iterator[dict[str, object]]]) -> None:
+def test_added_processors_read_redacted_fields_and_write_attributes(written: io.StringIO) -> None:
     """A processor the handler adds runs after redaction and before fields nest, so it reads `[redacted]` and its field lands under `attributes`."""
 
     def copied(_logger: WrappedLogger, _method: str, event_dict: EventDict, /) -> EventDict:
@@ -145,7 +130,7 @@ def test_added_processors_read_redacted_fields_and_write_attributes(written: io.
 
     with closing(LogSettings().handler(written, copied, service="suite", version="1.2.3")) as handler:
         handler.handle(logging.makeLogRecord({"msg": "sent", "levelno": logging.INFO, "name": "suite", "password": "hunter2"}))
-    (line,) = entries()
+    line = _LOG.decode(written.getvalue())
     attributes = msgspec.convert(line["attributes"], dict[str, object])
     assert (attributes["password"], attributes["copied"]) == ("[redacted]", "[redacted]")
 
@@ -163,7 +148,7 @@ def test_a_path_sink_creates_its_folder_and_rotates_past_its_size(tmp_path: Path
     rotated = sorted(path.name for path in log.parent.iterdir() if path.name.startswith("suite.log."))
     assert len(rotated) == 2
     assert all(name.endswith(".gz") for name in rotated)
-    assert msgspec.json.decode(log.read_bytes().splitlines()[-1], type=dict[str, object])["body"] == "frame 11"
+    assert _LOG.decode(log.read_bytes().splitlines()[-1])["body"] == "frame 11"
 
 
 def test_each_line_of_output_is_one_info_record_written_as_it_is_consumed(caplog: pytest.LogCaptureFixture) -> None:
@@ -179,16 +164,16 @@ def test_each_line_of_output_is_one_info_record_written_as_it_is_consumed(caplog
 # --- [LOGGERS]
 
 
-def test_an_entry_merges_context_local_fields(log: BoundLogger, entries: Callable[[], Iterator[dict[str, object]]]) -> None:
+def test_an_entry_merges_context_local_fields(log: BoundLogger, written: io.StringIO) -> None:
     """Fields bound to the context reach every entry logged inside it beside the entry's own, and no entry logged after it."""
     with bound_contextvars(job="Scene 1-24"):
         log.info("started", frames=48)
     log.info("idle")
-    attributes = (msgspec.convert(line["attributes"], dict[str, object]) for line in entries())
+    attributes = (msgspec.convert(line["attributes"], dict[str, object]) for line in _LOG.decode_lines(written.getvalue()))
     assert [{key: value for key, value in held.items() if not key.startswith("code.")} for held in attributes] == [{"job": "Scene 1-24", "frames": 48}, {}]
 
 
-def test_the_logger_ignores_structlog_process_configuration(log: BoundLogger, entries: Callable[[], Iterator[dict[str, object]]]) -> None:
+def test_the_logger_ignores_structlog_process_configuration(log: BoundLogger, written: io.StringIO) -> None:
     """A process-wide structlog configuration dropping every event leaves the library's logger writing."""
 
     def dropped(_logger: WrappedLogger, _method: str, _event: EventDict, /) -> EventDict:
@@ -196,7 +181,7 @@ def test_the_logger_ignores_structlog_process_configuration(log: BoundLogger, en
 
     structlog.configure(processors=[dropped])
     logger(log.name).info("kept")
-    assert [line["body"] for line in entries()] == ["kept"]
+    assert [line["body"] for line in _LOG.decode_lines(written.getvalue())] == ["kept"]
 
 
 # --- [SETTINGS]
@@ -208,12 +193,12 @@ def test_a_level_name_reads_in_any_case_with_space_around_it(name: str, level: i
     assert LogSettings(level=name, filter=f"httpx={name}").levels("suite") == {"suite": level, "httpx": level}
 
 
-def test_an_unknown_level_name_leaves_the_default_and_is_a_warning(log: BoundLogger, entries: Callable[[], Iterator[dict[str, object]]]) -> None:
+def test_an_unknown_level_name_leaves_the_default_and_is_a_warning(log: BoundLogger, written: io.StringIO) -> None:
     """A name nobody knows leaves the program at `INFO` and a named logger alone, each a warning with its setting, value, and the names accepted."""
     settings = LogSettings(level="loud", filter="httpx=chatty, anyio = debug")
     assert settings.levels("suite") == {"suite": 20, "anyio": 10}
     settings.warn_unknown(log)
-    reported = tuple(msgspec.convert(line["attributes"], dict[str, object]) for line in entries())
+    reported = tuple(msgspec.convert(line["attributes"], dict[str, object]) for line in _LOG.decode_lines(written.getvalue()))
     assert [(held["setting"], held["value"]) for held in reported] == [("level", "loud"), ("filter", "httpx=chatty")]
     assert all({"debug", "warning", "critical"} <= set(str(held["accepted"]).split()) for held in reported)
 
@@ -228,10 +213,10 @@ def test_a_variable_supplies_each_field_an_argument_leaves_out(monkeypatch: pyte
     assert (settings.levels("suite"), settings.files, settings.size) == ({"suite": 40, "httpx": 10}, 5, 8 << 20)
 
 
-def test_a_variable_of_the_wrong_type_leaves_the_default_and_is_a_warning(log: BoundLogger, entries: Callable[[], Iterator[dict[str, object]]], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_variable_of_the_wrong_type_leaves_the_default_and_is_a_warning(log: BoundLogger, written: io.StringIO, monkeypatch: pytest.MonkeyPatch) -> None:
     """A size that is no number keeps the default, so one bad variable stops no program, and its name and value are a warning."""
     monkeypatch.setenv("LOG_SIZE", "8 MB")
     settings = LogSettings()
     settings.warn_unknown(log)
-    (reported,) = (msgspec.convert(line["attributes"], dict[str, object]) for line in entries())
+    reported = msgspec.convert(_LOG.decode(written.getvalue())["attributes"], dict[str, object])
     assert (settings.size, reported["variable"], reported["value"]) == (8 << 20, "LOG_SIZE", "8 MB")

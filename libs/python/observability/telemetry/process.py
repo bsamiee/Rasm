@@ -35,7 +35,7 @@ from structlog.dev import ConsoleRenderer
 from structlog.stdlib import add_log_level, BoundLogger, ExtraAdder, LoggerFactory, ProcessorFormatter
 
 from rasm.telemetry.crashes import captured
-from rasm.telemetry.logs import leveled, logger, PROCESSORS, unhandled
+from rasm.telemetry.logs import logger, PROCESSORS, set_levels, unhandled
 from rasm.telemetry.package import service_resource
 from rasm.telemetry.settings import LogSettings
 
@@ -87,7 +87,47 @@ def instrument_process(
         Call taking other settings, whose levels apply until the scope ends.
     """
     chosen, log = LogSettings() if settings is None else settings, logger(service)
-    with _loggers(sink, chosen, service, version, packages) as apply, captured(sink, service, chosen.files), ExitStack() as stack:
+    root, own = logging.getLogger(), (service, *packages)
+    sdk = logging.Filter(_SDK_NAMESPACE)
+    sites: defaultdict[tuple[str, str, int], count[int]] = defaultdict(count)
+
+    with ExitStack() as stack:
+
+        def attach(handler: logging.Handler, /) -> None:
+            stack.enter_context(closing(handler))
+            root.addHandler(handler)
+            stack.callback(root.removeHandler, handler)
+
+        entries = chosen.handler(
+            sink / f"{service}.log" if isinstance(sink, Path) else sink, service=service, version=version, export=lambda record: None if sdk.filter(record) else get_logger(record.name)
+        )
+        entries.addFilter(lambda record: not sdk.filter(record) or not next(sites[record.name, record.pathname, record.lineno]))
+        attach(entries)
+        if isinstance(sink, Path) and (stderr := sys.stderr) is not None and stderr.isatty():
+            console = logging.StreamHandler(stderr)
+            console.setLevel(logging.WARNING)
+            console.addFilter(lambda record: record.name != service and not sdk.filter(record))
+            console.setFormatter(ProcessorFormatter(foreign_pre_chain=(ExtraAdder(),), processors=(add_log_level, ProcessorFormatter.remove_processors_meta, ConsoleRenderer(colors=False))))
+            attach(console)
+
+        set_levels(stack, {root.name: logging.WARNING})
+        levels = stack.enter_context(ExitStack())
+
+        def apply(settings: LogSettings, /) -> None:
+            levels.close()
+            set_levels(levels, settings.levels(*own))
+
+        apply(chosen)
+        stack.callback(partial(structlog.configure, **structlog.get_config()) if structlog.is_configured() else structlog.reset_defaults)
+        stack.callback(logging.setLoggerClass, logging.getLoggerClass())
+        structlog.configure(processors=PROCESSORS, wrapper_class=BoundLogger, logger_factory=LoggerFactory(), cache_logger_on_first_use=False)
+
+        warning_hook = warnings.showwarning
+        logging.captureWarnings(capture=True)
+        if warnings.showwarning is not warning_hook:
+            stack.callback(logging.captureWarnings, capture=False)
+
+        stack.enter_context(captured(sink, service, chosen.files))
         if _providers(stack, service_resource(service, version), span_processors, log_record_processors, shutdown_timeout, export=export):
             _measure(stack, metrics)
         stack.callback(context.detach, context.attach(propagate.extract(os.environ, context.get_current(), getter=EnvironmentGetter())))
@@ -103,8 +143,7 @@ def _providers(
     stack: ExitStack, resource: Resource, span_processors: Sequence[SpanProcessor], log_record_processors: Sequence[LogRecordProcessor], shutdown_timeout: timedelta, /, *, export: bool
 ) -> bool:
     """Installs the providers the environment configures until the stack closes, and tells whether one exports metrics."""
-    readers = (trace.get_tracer_provider, metrics.get_meter_provider, get_logger_provider)
-    previous = tuple(read() for read in readers)
+    previous = tuple((read, read()) for read in (trace.get_tracer_provider, metrics.get_meter_provider, get_logger_provider))
     propagator, diagnostic = propagate.get_global_textmap(), logging.getLogger(_SDK_NAMESPACE)
     level = diagnostic.level
     exported = _endpoint_exporters("METRICS") if export else []
@@ -125,7 +164,7 @@ def _providers(
             stack.callback(propagate.set_global_textmap, propagator)
         if diagnostic.level != level:
             stack.callback(diagnostic.setLevel, level)
-        installed = (provider for read, before in zip(readers, previous, strict=True) if (provider := read()) is not before)
+        installed = (provider for read, before in previous if (provider := read()) is not before)
         stack.callback(_shutdown, shutdown_timeout, *(provider.shutdown for provider in installed if isinstance(provider, TracerProvider | MeterProvider | LoggerProvider)))
     return export and (bool(exported) or _stated("OTEL_METRICS_EXPORTER") not in {"", "none"} or bool(_stated(OTEL_CONFIG_FILE)))
 
@@ -163,55 +202,6 @@ def _shutdown(timeout: timedelta, /, *shutdowns: Callable[[], None]) -> None:
         thread.start()
     for thread in threads:
         thread.join(max(deadline - monotonic(), 0))
-
-
-# --- [LOGGERS]
-
-
-@contextmanager
-def _loggers(sink: Path | TextIO, settings: LogSettings, service: str, version: str, packages: Iterable[str], /) -> Generator[Callable[[LogSettings], None]]:
-    root, own = logging.getLogger(), (service, *packages)
-    sdk = logging.Filter(_SDK_NAMESPACE)
-    sites: defaultdict[tuple[str, str, int], count[int]] = defaultdict(count)
-
-    with ExitStack() as stack:
-
-        def attach(handler: logging.Handler, /) -> None:
-            stack.enter_context(closing(handler))
-            root.addHandler(handler)
-            stack.callback(root.removeHandler, handler)
-
-        entries = settings.handler(
-            sink / f"{service}.log" if isinstance(sink, Path) else sink, service=service, version=version, export=lambda record: None if sdk.filter(record) else get_logger(record.name)
-        )
-        entries.addFilter(lambda record: not sdk.filter(record) or not next(sites[record.name, record.pathname, record.lineno]))
-        attach(entries)
-        if isinstance(sink, Path) and (stderr := sys.stderr) is not None and stderr.isatty():
-            console = logging.StreamHandler(stderr)
-            console.setLevel(logging.WARNING)
-            console.addFilter(lambda record: record.name != service and not sdk.filter(record))
-            console.setFormatter(ProcessorFormatter(foreign_pre_chain=(ExtraAdder(),), processors=(add_log_level, ProcessorFormatter.remove_processors_meta, ConsoleRenderer(colors=False))))
-            attach(console)
-
-        stack.callback(root.setLevel, root.level)
-        root.setLevel(logging.WARNING)
-        levels = stack.enter_context(ExitStack())
-
-        def apply(chosen: LogSettings, /) -> None:
-            levels.close()
-            levels.enter_context(leveled(chosen.levels(*own)))
-
-        apply(settings)
-        stack.callback(partial(structlog.configure, **structlog.get_config()) if structlog.is_configured() else structlog.reset_defaults)
-        stack.callback(logging.setLoggerClass, logging.getLoggerClass())
-        structlog.configure(processors=PROCESSORS, wrapper_class=BoundLogger, logger_factory=LoggerFactory(), cache_logger_on_first_use=False)
-
-        warning_hook = warnings.showwarning
-        logging.captureWarnings(capture=True)
-        if warnings.showwarning is not warning_hook:
-            stack.callback(logging.captureWarnings, capture=False)
-
-        yield apply
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

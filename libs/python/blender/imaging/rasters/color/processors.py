@@ -60,9 +60,16 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True):
 # --- [COLOR_SPACES]
 
 
-def color_space(config: PyOpenColorIO.Config, space: WorkingSpace | str, /, *, context: PyOpenColorIO.Context | None = None) -> Outcome[PyOpenColorIO.ColorSpace]:
-    """Resolves a stored working space or an OCIO name, role, alias, or fallback interop ID."""
+def all_spaces(config: PyOpenColorIO.Config) -> Iterable[PyOpenColorIO.ColorSpace]:
+    """Iterate scene and display spaces, including inactive entries."""
+    return config.getColorSpaces(PyOpenColorIO.SEARCH_REFERENCE_SPACE_ALL, PyOpenColorIO.COLORSPACE_ALL)
+
+
+def color_space(config: PyOpenColorIO.Config, space: WorkingSpace | str | PyOpenColorIO.ColorSpace, /, *, context: PyOpenColorIO.Context | None = None) -> Outcome[PyOpenColorIO.ColorSpace]:
+    """Keeps a resolved space or resolves a stored working space, OCIO name, role, alias or fallback interop ID."""
     match space:
+        case PyOpenColorIO.ColorSpace():
+            return Ok(space)
         case WorkingSpace():
             return space.resolved(config)
         case str():
@@ -110,22 +117,22 @@ def bracketed(
 
 def xyz(config: PyOpenColorIO.Config, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[PyOpenColorIO.Transform]:
     """Returns `working` conversion to CIE XYZ D65 through OCIO interchange roles, or `INVALID_SPACE` fault."""
-    return color_space(config, working).map(xyz_transform)
+
+    def interchange(space: PyOpenColorIO.ColorSpace) -> PyOpenColorIO.Transform:
+        name = space.getName()
+        if space.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_DISPLAY:
+            return PyOpenColorIO.ColorSpaceTransform(src=name, dst=PyOpenColorIO.ROLE_INTERCHANGE_DISPLAY)
+        return PyOpenColorIO.GroupTransform([
+            PyOpenColorIO.ColorSpaceTransform(src=name, dst=PyOpenColorIO.ROLE_INTERCHANGE_SCENE),
+            PyOpenColorIO.BuiltinTransform(style="UTILITY - ACES-AP0_to_CIE-XYZ-D65_BFD"),
+        ])
+
+    return color_space(config, working).map(interchange)
 
 
-def xyz_transform(space: PyOpenColorIO.ColorSpace) -> PyOpenColorIO.Transform:
-    name = space.getName()
-    if space.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_DISPLAY:
-        return PyOpenColorIO.ColorSpaceTransform(src=name, dst=PyOpenColorIO.ROLE_INTERCHANGE_DISPLAY)
-    return PyOpenColorIO.GroupTransform([
-        PyOpenColorIO.ColorSpaceTransform(src=name, dst=PyOpenColorIO.ROLE_INTERCHANGE_SCENE),
-        PyOpenColorIO.BuiltinTransform(style="UTILITY - ACES-AP0_to_CIE-XYZ-D65_BFD"),
-    ])
-
-
-def matrix(values: NDArray[numpy.float64]) -> PyOpenColorIO.MatrixTransform:
+def matrix(values: NDArray[numpy.float64], *, direction: PyOpenColorIO.TransformDirection = PyOpenColorIO.TRANSFORM_DIR_FORWARD) -> PyOpenColorIO.MatrixTransform:
     """Returns OCIO transform of 3 by 3 color matrix, alpha passed through."""
-    return PyOpenColorIO.MatrixTransform(matrix=block_diag(values, [1.0]).ravel().tolist())
+    return PyOpenColorIO.MatrixTransform(matrix=block_diag(values, [1.0]).ravel().tolist(), direction=direction)
 
 
 def lin_to_log() -> PyOpenColorIO.LogCameraTransform:
@@ -205,27 +212,20 @@ def converted(
     context: PyOpenColorIO.Context | None = None,
 ) -> Outcome[NDArray[numpy.float32]]:
     """Applies `transform` (or converts from `working` to target `WorkingSpace`) on associated colors through its CPU processor."""
-    match transform, working:
-        case WorkingSpace(name=name), None:
-            return Error(Fault.of(RasterReason.INVALID_SPACE, name, member="source working space"))
-        case WorkingSpace() as target, source:
-            return space_processor(config, source, target, context=context).map(lambda cpu: applied(cpu, values))
-        case operation, None:
-            grounded = Ok(operation)
-        case operation, source:
-            grounded = color_space(config, source, context=context).map(lambda space: grounded_transform(operation, space.getName()))
-    return grounded.bind(lambda operation: processor(config, operation, context=context)).map(lambda built: applied(built.getDefaultCPUProcessor(), values))
+    if isinstance(transform, WorkingSpace):
+        if working is None:
+            return Error(Fault.of(RasterReason.INVALID_SPACE, transform.name, member="source working space"))
+        return space_processor(config, working, transform, context=context).map(lambda cpu: applied(cpu, values))
 
+    def grounded(source: PyOpenColorIO.ColorSpace) -> PyOpenColorIO.Transform:
+        if isinstance(transform, PyOpenColorIO.ColorSpaceTransform | PyOpenColorIO.DisplayViewTransform) and not transform.getSrc():
+            operation = deepcopy(transform)
+            operation.setSrc(source.getName())
+            return operation
+        return transform
 
-def grounded_transform(transform: PyOpenColorIO.Transform, space_name: str) -> PyOpenColorIO.Transform:
-    """Fills an empty `src` on a `ColorSpaceTransform` or `DisplayViewTransform` with `space_name`, leaving other transforms unchanged."""
-    match transform:
-        case PyOpenColorIO.ColorSpaceTransform() | PyOpenColorIO.DisplayViewTransform() if not transform.getSrc():
-            grounded = deepcopy(transform)
-            grounded.setSrc(space_name)
-            return grounded
-        case _:
-            return transform
+    operation = Ok(transform) if working is None else color_space(config, working, context=context).map(grounded)
+    return operation.bind(lambda stage: processor(config, stage, context=context)).map(lambda built: applied(built.getDefaultCPUProcessor(), values))
 
 
 # --- [BASES]
@@ -233,10 +233,7 @@ def grounded_transform(transform: PyOpenColorIO.Transform, space_name: str) -> P
 
 def basis(config: PyOpenColorIO.Config, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[NDArray[numpy.float64]]:
     """Returns linear RGB-to-XYZ D65 matrix of explicit `working`, or `INVALID_SPACE`, `FAILED`, and `INVALID` faults."""
-    return xyz(config, working).bind(partial(linear_basis, config, working))
 
-
-def linear_basis(config: PyOpenColorIO.Config, working: WorkingSpace | str, transform: PyOpenColorIO.Transform) -> Outcome[NDArray[numpy.float64]]:
     def held(group: PyOpenColorIO.GroupTransform) -> Outcome[NDArray[numpy.float64]]:
         match tuple(group):
             case ():
@@ -246,7 +243,7 @@ def linear_basis(config: PyOpenColorIO.Config, working: WorkingSpace | str, tran
             case _:
                 return Error(Fault.of(Reason.INVALID, working, group, member="linear RGB geometry"))
 
-    return processor(config, transform).map(optimized_group).bind(held)
+    return xyz(config, working).bind(partial(processor, config)).map(optimized_group).bind(held)
 
 
 def rendering_basis(config: PyOpenColorIO.Config, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[NDArray[numpy.float64]]:
@@ -301,7 +298,7 @@ def interop_space(config: PyOpenColorIO.Config, identifier: str, /) -> Option[Py
     identities = {identifier, standard, f"blender:{standard}"} if ":" not in standard else {identifier}
 
     def declared() -> Option[PyOpenColorIO.ColorSpace]:
-        matches = tuple(space for space in config.getColorSpaces(PyOpenColorIO.SEARCH_REFERENCE_SPACE_ALL, PyOpenColorIO.COLORSPACE_ALL) if space.getInteropID() in identities)
+        matches = tuple(space for space in all_spaces(config) if space.getInteropID() in identities)
         preferred = tuple(space for space in matches if space.getInteropID() == identifier) or matches
         return Some(preferred[0]) if len(preferred) == 1 else NOTHING
 

@@ -217,25 +217,23 @@ class SliceComparison[K: Hashable]:
                 selected = self.highlighted
                 return self.pick(visible[selected] if selected is not None and 0 <= selected < len(visible) else None)
             case "MOUSEMOVE" | "INBETWEEN_MOUSEMOVE" | "LEFTMOUSE", _:
-                self.pointer = x, y = event.mouse_x - region.x, event.mouse_y - region.y
-                match self.presentation, event.type, event.value:
-                    case HitMap() as drawn, "MOUSEMOVE" | "INBETWEEN_MOUSEMOVE", _:
-                        target = drawn.hit(x, y)
-                        self.pointed = next((index for index, picture in enumerate(visible) if picture is target), None)
-                        self.emphasized(context, self.pointed, now)
-                        self.redraw()
-                        return "PASS_THROUGH"
-                    case HitMap() as drawn, "LEFTMOUSE", "PRESS":
-                        match drawn.hit(x, y):
-                            case StripControl.CLOSE:
-                                return "CANCELLED"
-                            case StripControl() as page:
-                                self.set_page(self.page + page.value)
-                                return "RUNNING_MODAL"
-                            case choice:
-                                return self.pick(choice)
-                    case _:
-                        return "PASS_THROUGH"
+                self.pointer = event.mouse_x - region.x, event.mouse_y - region.y
+                if self.presentation is None or (event.type == "LEFTMOUSE" and event.value != "PRESS"):
+                    return "PASS_THROUGH"
+                target = self.presentation.hit(*self.pointer)
+                if event.type != "LEFTMOUSE":
+                    self.pointed = next((index for index, picture in enumerate(visible) if picture is target), None)
+                    self.emphasized(context, self.pointed, now)
+                    self.redraw()
+                    return "PASS_THROUGH"
+                match target:
+                    case StripControl.CLOSE:
+                        return "CANCELLED"
+                    case StripControl() as page:
+                        self.set_page(self.page + page.value)
+                        return "RUNNING_MODAL"
+                    case choice:
+                        return self.pick(choice)
             case _:
                 return "PASS_THROUGH"
 
@@ -370,15 +368,13 @@ class SliceView[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, dict=Tru
         """Registers the operator, with the drawing and refreshes of its open comparisons."""
 
         def reload(session: SliceComparison[K]) -> Outcome[None]:
-            if session.target.resolve().is_none():
-                return session.loaded(())
-            with session.at.override:
-                pictures = self.read(addon, bpy.context) if _shown_in(bpy.context) == session.origin else Ok(())
-                match pictures.bind(session.loaded):
-                    case Error(faults):
-                        return Error((*faults, *session.loaded(()).swap().default_value(())))
-                    case held:
-                        return held
+            def updated(at: EditorArea) -> Outcome[None]:
+                with at.override:
+                    pictures = self.read(addon, bpy.context) if _shown_in(bpy.context) == session.origin else Ok(())
+                    loaded = pictures.bind(session.loaded)
+                    return accumulated((loaded, session.loaded(()))).map(lambda _: None) if isinstance(loaded, Error) else loaded
+
+            return session.target.resolve().map(updated).default_with(lambda: session.loaded(()))
 
         def refreshed() -> Outcome[None]:
             return accumulated(map(reload, tuple(self.sessions[addon].values()))).map(lambda _: None)
@@ -403,13 +399,11 @@ class SliceView[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, dict=Tru
                 with at.override:
                     session = SliceComparison[K](at=at, target=target, scene=at.window.scene, view=self, origin=_shown_in(bpy.context))
                     loaded = self.read(call.addon, bpy.context).bind(session.loaded)
-                match loaded:
-                    case Ok():
-                        sessions[target.address] = session
-                        session.redraw()
-                        return Ok(session)
-                    case Error(faults):
-                        return Error((*faults, *released(call, session).swap().default_value(())))
+                if isinstance(loaded, Error):
+                    return Error((*loaded.error, *released(call, session).swap().default_value(())))
+                sessions[target.address] = session
+                session.redraw()
+                return Ok(session)
 
             def within(at: EditorArea) -> Outcome[SliceComparison[K]]:
                 return present("Comparison", "window and area", at.region_ref).bind(partial(opened, at))

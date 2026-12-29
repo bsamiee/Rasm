@@ -1,10 +1,8 @@
 """Images Cycles bakes of an object: a bake type, an expression or sockets of its materials, each pass leaving the scene as it was."""
 
-from collections import Counter
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import ExitStack
 from functools import cache, partial
-from itertools import chain
 from types import MappingProxyType
 from typing import Literal, TYPE_CHECKING, TypeIs
 
@@ -30,6 +28,7 @@ from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.links import links_of, new_link, socket_at, socket_index
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.records.faults import combined, completed, Fault, Outcome, present, Reason, typed
+from rasm.records.iterables import grouped
 from rasm.records.transactions import commit, remove_on_exit, unwrap
 
 if TYPE_CHECKING:
@@ -147,18 +146,30 @@ def bake_maps(
 
     def baked(name: str, item: Bake, /) -> Outcome[bpy.types.Image]:
         scene, layer = scene_of(context)
+        source = item.source
         with ExitStack() as state:
             for original, copy in copies.items():
                 put_in_place(state, scene, original, copy)
-            measured = item.kind == "EMIT" and not isinstance(item.source, str)
+            measured = item.kind == "EMIT" and not isinstance(source, str)
             prepare_cycles(state, context, scene, layer, *copies.values(), samples=item.samples if measured else None)
-            chosen = {material: held for material, held in worn.items() if not _by_material(item.source) or material in item.source} or worn
+            chosen = ({material: held for material, held in worn.items() if material in source} or worn) if _by_material(source) else worn
             for _, node in worn.values():
                 node.image = None
-            routed = _routed(state, item, name, {material: tree for material, (tree, _) in chosen.items()}, partial(_group_outputs, groups, namespace))
+            field = None if source is None or isinstance(source, str) or _by_material(source) else field_tree(state, {RESULT: source})
+
+            def routed(material: bpy.types.Material | None, tree: bpy.types.ShaderNodeTree, /) -> Outcome[None]:
+                route = partial(_route_signal, state, item, tree, material)
+                if field is not None:
+                    return field.bind(route)
+                if _by_material(source):
+                    return present(material or tree, name, None if material is None else source.get(material)).bind(route)
+                sockets = _group_outputs(groups, namespace, material)
+                return present(material or tree, name, sockets.get(name) or sockets.get(bpy.path.display_name(name))).bind(route)
+
+            ready = completed(routed(material, tree) for material, (tree, _) in chosen.items()) if not isinstance(source, str) else Ok(())
             for tree, target in chosen.values():
                 target.select, tree.nodes.active = True, target
-            return combined(_target_image(context, images, name, item, tiles), routed).bind(
+            return combined(_target_image(context, images, name, item, tiles), ready).bind(
                 lambda image, _: render_image(image, (target for _, target in chosen.values()), {**projection, **item.settings})
             )
 
@@ -292,31 +303,6 @@ def _by_material(source: object, /) -> TypeIs[Mapping[bpy.types.Material, Signal
     return isinstance(source, Mapping)
 
 
-def _routed(
-    scope: ExitStack,
-    item: Bake,
-    name: str,
-    trees: Mapping[bpy.types.Material | None, bpy.types.ShaderNodeTree],
-    ports: Callable[[bpy.types.Material | None], Mapping[str | int, bpy.types.NodeSocket]],
-    /,
-) -> Outcome[None]:
-    """Puts what a pass samples in place of every surface, unshaded, until the scope closes."""
-    source = item.source
-    if isinstance(source, str):
-        return Ok(None)
-    shared = None if source is None or _by_material(source) else field_tree(scope, {RESULT: source})
-
-    def found(material: bpy.types.Material | None, tree: bpy.types.ShaderNodeTree, /) -> Outcome[Signal | bpy.types.ShaderNodeTree]:
-        if shared is not None:
-            return shared
-        if _by_material(source):
-            return present(material or tree, name, None if material is None else source.get(material))
-        sockets = ports(material)
-        return present(material or tree, name, sockets.get(name) or sockets.get(bpy.path.display_name(name)))
-
-    return completed(found(material, tree).bind(partial(_route_signal, scope, item, tree, material)) for material, tree in trees.items()).map(lambda _: None)
-
-
 def render_image(image: bpy.types.Image, targets: Iterable[bpy.types.ShaderNodeTexImage], properties: Mapping[str, OperatorValue | set[str] | None], /) -> Outcome[bpy.types.Image]:
     """Bakes all selected materials into one image using the active texture nodes."""
     for target in targets:
@@ -349,9 +335,8 @@ def _group_outputs(groups: Mapping[bpy.types.Material, bpy.types.ShaderNodeGroup
     preferred = groups.get(material, tree.nodes.active)
     if isinstance(preferred, bpy.types.ShaderNodeGroup):
         return indexed(preferred)
-    candidates = tuple(indexed(node) for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeGroup))
-    counts = Counter(chain.from_iterable(candidates))
-    return {key: socket for ports in candidates for key, socket in ports.items() if counts[key] == 1}
+    candidates = grouped(pair for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeGroup) for pair in indexed(node).items())
+    return {key: sockets[0] for key, sockets in candidates.items() if len(sockets) == 1}
 
 
 def _route_signal(scope: ExitStack, item: Bake, tree: bpy.types.ShaderNodeTree, material: bpy.types.Material | None, signal: Signal | bpy.types.ShaderNodeTree, /) -> Outcome[None]:

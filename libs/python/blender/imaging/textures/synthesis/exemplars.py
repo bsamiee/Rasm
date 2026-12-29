@@ -282,13 +282,14 @@ class Candidates(msgspec.Struct, frozen=True, eq=False, dict=True):
     ) -> Self:
         """Turns each scan every way its exemplar allows, all around where a guide paints a direction, and as each patch `laid` before lies."""
         starts, circle = tuple(accumulate((scan.usable.size for scan in scans), initial=0)), tuple(math.tau * step / 24 for step in range(24)) if turned else (0.0,)
-        ways = [
+        ways = (
             Placement.turned(index, of=(0.0, 0.0), at=(0.0, 0.0), turn=turn, mirrored=mirrored)
             for index, item in enumerate(sources)
             for mirrored in ((False, True) if item.mirrored else (False,))
             for turn in (circle if item.turns is None else item.turns)
-        ]
-        every = {(way.source, way.derivative): way for way in (*ways, *laid)}
+        )
+        searched = {(way.source, way.derivative): way for way in ways}
+        every = searched | {(way.source, way.derivative): way for way in laid}
 
         def lying(way: Placement, /) -> tuple[Placement, NDArray[numpy.int32]]:
             scan = scans[way.source]
@@ -310,7 +311,9 @@ class Candidates(msgspec.Struct, frozen=True, eq=False, dict=True):
             for planes in (values, guided)
         )
         moments = numpy.stack([way.carried(Transform.MOMENT, numpy.eye(2)) for way in middles]).astype(numpy.float32) if turned else None
-        return cls(middles, len(ways), tuple(raster.shape for raster in rasters), tuple(scan.usable.shape for scan in scans), (rows, columns), texels, flat, shown, moments, relief, strength, pitch)
+        return cls(
+            middles, len(searched), tuple(raster.shape for raster in rasters), tuple(scan.usable.shape for scan in scans), (rows, columns), texels, flat, shown, moments, relief, strength, pitch
+        )
 
     def look(self, index: NDArray[numpy.intp], /) -> tuple[Plane, NDArray[numpy.bool]]:
         """Features of oriented texels, and which of them a patch may show."""

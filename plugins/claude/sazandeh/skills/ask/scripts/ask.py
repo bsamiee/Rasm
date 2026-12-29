@@ -18,7 +18,7 @@ lazy from bisect import bisect_left
 lazy from collections import Counter
 lazy from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
 lazy import difflib
-lazy from itertools import accumulate, batched, groupby, islice, pairwise, starmap
+lazy from itertools import accumulate, batched, groupby, islice, pairwise, starmap, takewhile
 lazy import re
 lazy import shlex
 lazy import subprocess
@@ -26,7 +26,7 @@ lazy from types import NoneType
 
 from cyclopts import App
 from cyclopts.types import StdioPath
-from expression import Error, fst, Ok, Result, snd
+from expression import fst, Result, snd
 from expression.extra.result import catch
 import msgspec
 import pyromark
@@ -51,7 +51,9 @@ _NEXT = "More options"
 _PICK = "Let me pick"
 _DIFF = ("diff", "--no-color", "--no-ext-diff")
 _EMOJI_PATTERN = r"\p{Emoji_Presentation}|\ufe0f"
-_MARKDOWN = pyromark.Options.ENABLE_TABLES | pyromark.Options.ENABLE_STRIKETHROUGH
+_MARKDOWN_OPTIONS = pyromark.Options.ENABLE_TABLES | pyromark.Options.ENABLE_STRIKETHROUGH
+_MARKDOWN = pyromark.Markdown(options=_MARKDOWN_OPTIONS)
+_DOCUMENT = pyromark.Markdown(options=_MARKDOWN_OPTIONS | pyromark.Options.ENABLE_YAML_STYLE_METADATA_BLOCKS | pyromark.Options.ENABLE_WIKILINKS)
 
 _REVIEW: frozendict[str, tuple[tuple[str, str], tuple[str, str]]] = frozendict({
     "diff": (("Apply edit", "Writes the change"), ("Leave as is", "Changes nothing")),
@@ -352,7 +354,7 @@ def _units(text: str, /) -> int:
 
 def _flat(text: str, /, *, squash: bool = False) -> str:
     source = _clean(text).expandtabs() if squash else text
-    events = pyromark.events(f"\x01{source.replace('\n', ' ')}", options=_MARKDOWN)
+    events = _MARKDOWN.events(f"\x01{source.replace('\n', ' ')}")
     close = {"End": "Link"}
 
     def rendered(event: object, /) -> str:
@@ -400,11 +402,12 @@ def _fences(markdown: str, /) -> dict[int, str | None]:
                 return None
 
     return {
-        n: None if n in {start, end - 1} else info
-        for event, rng in pyromark.events_with_range(markdown, options=_MARKDOWN)
+        n: None if n in {first, last} else info
+        for event, span in _MARKDOWN.events_with_range(markdown)
         if (info := fenced(event)) is not None
-        for start, end in ((bisect_left(newline, rng["start"]), bisect_left(newline, rng["end"] - raw.endswith(b"\n", rng["start"], rng["end"])) + 1),)
-        for n in range(start, end)
+        for start, stop in ((span["start"], span["end"]),)
+        for first, last in ((bisect_left(newline, start), bisect_left(newline, stop - raw.endswith(b"\n", start, stop))),)
+        for n in range(first, last + 1)
     }
 
 
@@ -645,63 +648,55 @@ def _edited(box: _Box, old: str, new: str, /, *, markdown: bool) -> tuple[tuple[
 
 
 def _decoded(path: Path, source: tuple[str, str], raw: bytes, /) -> _Document | None:
-    match b"\0" in raw, catch(raw.decode, exception=UnicodeDecodeError)().map(lambda decoded: _clean(decoded).expandtabs()), _lexer(path.name):
-        case (True, _, _) | (_, Error(), _):
-            return None
-        case _, Ok(ok=text), str(fence):
-            return _Document(path=path, body=_Cut(pieces=tuple(text.strip("\n").splitlines()), noun="lines", source=source, fence=fence))
-        case _, Ok(ok=text), None:
+    if b"\0" in raw:
+        return None
+    try:
+        text = _clean(raw.decode()).expandtabs()
+    except UnicodeDecodeError:
+        return None
+    if (fence := _lexer(path.name)) is not None:
+        return _Document(path=path, body=_Cut(pieces=tuple(text.strip("\n").splitlines()), noun="lines", source=source, fence=fence))
 
-            def metadata(active: str, event: object, /) -> str:
-                match event:
-                    case {"Start": {"MetadataBlock": _}}:
-                        return "MetadataBlock"
-                    case {"End": {"MetadataBlock": _}}:
-                        return ""
-                    case _:
-                        return active
+    def destination(event: object, /) -> tuple[str, str]:
+        match event:
+            case {"Start": {"Link": {"link_type": {"WikiLink": _}, "dest_url": str(dest)}} | {"Image": {"link_type": {"WikiLink": _}, "dest_url": str(dest)}}}:
+                return "", dest.partition("#")[0].strip()
+            case {"Start": {"Link": {"dest_url": str(dest)}}} if (target := dest.partition("#")[0]) and "://" not in target:
+                return os.path.normpath(path.parent / target), ""
+            case _:
+                return "", ""
 
-            def destinations(event: object, /) -> tuple[str, str, bool]:
-                match event:
-                    case {"Start": ({"Link": {"link_type": {"WikiLink": _}, "dest_url": str(dest)}} | {"Image": {"link_type": {"WikiLink": _}, "dest_url": str(dest)}})}:
-                        return "", dest.partition("#")[0].strip(), False
-                    case {"Start": {"Link": {"dest_url": str(dest)}}}:
-                        relative, _, _ = dest.partition("#")
-                        return (os.path.normpath(path.parent / relative) if relative and "://" not in relative else ""), "", False
-                    case {"Start": {"MetadataBlock": _}}:
-                        return "", "", False
-                    case {"Start": _} | "Rule":
-                        return "", "", True
-                    case _:
-                        return "", "", False
-
-            raw_utf8 = text.encode("utf-8")
-            ranged = tuple(pyromark.events_with_range(text, options=_MARKDOWN | pyromark.Options.ENABLE_YAML_STYLE_METADATA_BLOCKS | pyromark.Options.ENABLE_WIKILINKS))
-            events = tuple(event for event, _ in ranged)
-            depth = accumulate((("Start" in event) - ("End" in event) if isinstance(event, dict) else 0 for event in events), initial=0)
-            addressed = tuple(map(destinations, events))
-            pieces = tuple(raw_utf8[rng["start"] : rng["end"]].decode("utf-8").strip("\n") for (_, rng), level, (_, _, block) in zip(ranged, depth, addressed, strict=False) if level == 0 and block)
-            meta = "".join(
-                content for event, active in zip(events, accumulate(events, metadata, initial=""), strict=False) if active and isinstance(event, dict) and isinstance(content := event.get("Text"), str)
-            )
-            return _Document(
-                path=path,
-                body=_Cut(pieces=pieces, noun="blocks", source=source),
-                leaves=tuple(_leaves(_Spec.read(meta))),
-                paths=frozenset(target for target, _, _ in addressed if target),
-                names=frozenset(name for _, name, _ in addressed if name),
-            )
+    encoded = text.encode()
+    stream = _DOCUMENT.events_with_range(text)
+    match next(stream, None):
+        case {"Start": {"MetadataBlock": _} as opening}, _:
+            header = takewhile(lambda row: row[0] != {"End": opening}, stream)
+            meta = "".join(content for event, _ in header if isinstance(event, dict) and isinstance(content := event.get("Text"), str))
+            events = tuple(stream)
+        case first:
+            meta = ""
+            events = () if first is None else (first, *stream)
+    depth = accumulate((("Start" in event) - ("End" in event) for event, _ in events), initial=0)
+    pieces = tuple(encoded[span["start"] : span["end"]].decode().strip("\n") for (event, span), level in zip(events, depth, strict=False) if level == 0 and ("Start" in event or event == "Rule"))
+    links = tuple(destination(event) for event, _ in events if "Start" in event)
+    return _Document(
+        path=path,
+        body=_Cut(pieces=pieces, noun="blocks", source=source),
+        leaves=tuple(_leaves(_Spec.read(meta))),
+        paths=frozenset(target for target, _ in links if target),
+        names=frozenset(name for _, name in links if name),
+    )
 
 
 def _leaves(tree: object, prefix: str = "", /) -> Iterator[tuple[str, str]]:
     match tree, prefix:
         case dict(), _:
-            return (leaf for k, v in tree.items() for leaf in _leaves(v, f"{prefix}{k}."))
+            yield from (*_leaves(v, f"{prefix}{k}.") for k, v in tree.items())
         case _, "":
-            return iter(())
+            return
         case _:
             value = f"[{', '.join(map(str, tree))}]" if isinstance(tree, list) else str(tree)
-            return iter(((prefix.removesuffix("."), _flat(value, squash=True)),))
+            yield prefix.removesuffix("."), _flat(value, squash=True)
 
 
 def _shown(show: _Show | None, box: _Box, /) -> tuple[_Block, ...]:
@@ -722,7 +717,7 @@ def _shown(show: _Show | None, box: _Box, /) -> tuple[_Block, ...]:
                     case _:
                         return ""
 
-            match hit[0] if (hit := regex.search(_EMOJI_PATTERN, source)) is not None else next((kind for event in pyromark.events(source, options=_MARKDOWN) if (kind := prohibited(event))), ""):
+            match hit[0] if (hit := regex.search(_EMOJI_PATTERN, source)) is not None else next((kind for event in _MARKDOWN.events(source) if (kind := prohibited(event))), ""):
                 case "":
                     return (source,)
                 case banned:

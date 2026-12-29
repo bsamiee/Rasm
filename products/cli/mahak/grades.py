@@ -353,8 +353,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         families = tuple(filter(None, map(words, self.comparison.families)))
 
         def is_recognized(name: str, /) -> bool:
-            called = words(name)
-            return any(family <= called for family in families)
+            return any(map(words(name).issuperset, families))
 
         named = tuple(held.called[Side.CANDIDATE] for held in self.counted.values() if held.called.keys() == set(Side) and is_recognized(held.called[Side.REFERENCE]))
         strange = tuple(name for name in named if not is_recognized(name))
@@ -429,7 +428,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     # --- [GRADE]
 
     def _findings(self, grades: Mapping[Attribute, float], /) -> tuple[_Finding, ...]:
-        comparison, opposite = self.comparison, grouped((own.file, other) for own, other in self.comparison.matching.pairs)
+        comparison = self.comparison
         found = sorted(
             ((judge, held) for judge, judgment in self.counted.items() for held in judgment.differences),
             key=lambda row: (grades.get(row[1].attribute, math.inf), row[1].attribute, row[1].defect.severity.leaves, row[0]),
@@ -450,7 +449,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def locate_finding(judge: str, held: Difference, /) -> _Finding:
             frame, defect = comparison.pictures[held.defect.picture], held.defect
             target = comparison.folder / "defects" / f"{held.attribute.name.lower()}-{content_hash(Difference, held, judge).hex()[:12]}.png"
-            crop = Ok(target) if target.is_file() else write_defect_crop((frame, *opposite.get(frame.file, ())), defect, target)
+            crop = Ok(target) if target.is_file() else write_defect_crop((frame, *comparison.references.get(frame.file, ())), defect, target)
             alike = ((other, mark.defect) for other, judgment in self.counted.items() for mark in judgment.marks if mark.attribute is held.attribute)
             return _Finding(
                 judge=judge,
@@ -508,5 +507,5 @@ def _overall_score(grades: Iterable[float], /) -> float:
 
 def _contest_summary(thing: Compared, wanted: Mapping[Side, _Share], /) -> str:
     own, other = (wanted.get(side, _Share()) for side in Side)
-    beside = "one" if thing.origins.get(Side.REFERENCE, Provenance()).route.recorded else "made thing"
+    beside = "one" if thing.reference_provenance.route.recorded else "made thing"
     return f"the {beside} beside it in {other.held:.3g} and neither in {max(0.0, round(own.of - own.held - other.held, 6)):.3g}"

@@ -4,7 +4,7 @@ import bpy
 
 from rasm.blender_host.addons import Registered
 from rasm.datablocks.operators import call_operator
-from rasm.records.faults import Outcome, Reason
+from rasm.records.faults import Reason
 from rasm.render.sets.controls import RenderSet
 from rasm.render.sets.members import Category
 from rasm.render.sets.setups import SettingSetups
@@ -22,31 +22,28 @@ def test_render_set_sync_unsync_lock_and_copies_layers_conversion(registered: Re
     assert bpy.context.window_manager is not None
     members.sets.struct(bpy.context.window_manager).form = "COPIES"
 
-    def called(key: str, **properties: str) -> Outcome[object]:
-        return call_operator(addon.name(bpy.types.Operator, key), properties)
-
     scene.render.resolution_x, scene.render.resolution_y = 1280, 720
-    settled(called(render_set.add.key))
+    settled(call_operator(render_set.add.idname(addon), {}))
     source, member = settled(members.copies(bpy.context))
     assert source == scene
 
     scene.render.resolution_x = 1920
-    settled(called(sync.key))
+    settled(call_operator(sync.idname(addon), {}))
     assert member.render.resolution_x == 1920
-    settled(called(render_set.unsync.key))
+    settled(call_operator(render_set.unsync.idname(addon), {}))
     assert member.render.resolution_x == 1280
 
     with bpy.context.temp_override(scene=member):
-        settled(called(render_set.lock.key))
+        settled(call_operator(render_set.lock.idname(addon), {}))
     assert members.membership(member).locked
     scene.render.resolution_x = 2560
-    refused(called(sync.key), Reason.FAILED)
+    refused(call_operator(sync.idname(addon), {}), Reason.FAILED)
     assert member.render.resolution_x == 1280
 
-    settled(called(render_set.convert.key, form="LAYERS"))
+    settled(call_operator(render_set.convert.idname(addon), {"form": "LAYERS"}))
     assert tuple(layer.use for layer in scene.view_layers) == (True, True)
-    settled(called(render_set.convert.key, form="COPIES"))
+    settled(call_operator(render_set.convert.idname(addon), {"form": "COPIES"}))
     assert len(settled(members.copies(bpy.context))) == 3
 
-    settled(called(render_set.restore.key))
+    settled(call_operator(render_set.restore.idname(addon), {}))
     assert settled(members.copies(bpy.context)) == (scene,)

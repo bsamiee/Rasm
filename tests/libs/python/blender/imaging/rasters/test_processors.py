@@ -160,18 +160,17 @@ def test_captured_scene_source_converted_image_bracketed_and_hdr_pq_flags(ocio_c
 # --- [TRANSFORMS]
 
 
-def test_lin_to_log_pins_scene_gray_to_zero_and_is_c1_continuous_at_break() -> None:
+def test_lin_to_log_pins_scene_gray_to_zero_and_is_c1_continuous_at_break(raw_ocio_config: PyOpenColorIO.Config) -> None:
     """GRADING_LIN log transform maps GRAY to 0 stops, tracks log2 above break, and is C1 across linSideBreak."""
-    config = PyOpenColorIO.Config.CreateRaw()
     transform = lin_to_log()
     probes = numpy.array([[GRAY, GRAY * 2.0, GRAY * 8.0]], dtype=numpy.float32)
-    out = settled(converted(config, transform, probes))
+    out = settled(converted(raw_ocio_config, transform, probes))
     numpy.testing.assert_allclose(out[0], [0.0, 1.0, 3.0], atol=2e-3)
 
     br = transform.getLinSideBreakValue()[0]
     h = 1e-5
     seam = numpy.array([[br - 2 * h, br - h, br], [br, br + h, br + 2 * h]], dtype=numpy.float32)
-    vals = settled(converted(config, transform, seam))
+    vals = settled(converted(raw_ocio_config, transform, seam))
     assert vals[0, 2] == pytest.approx(vals[1, 0], abs=1e-6)
     left_slope = float((vals[0, 2] - vals[0, 1]) / h)
     right_slope = float((vals[1, 1] - vals[1, 0]) / h)

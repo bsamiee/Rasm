@@ -42,20 +42,15 @@ class TemporalFrame(ArrayRecord, frozen=True, kw_only=True, eq=False):
 
 def reconstruct(settings: TemporalDenoise, center: TemporalFrame, previous: TemporalFrame | None = None, following: TemporalFrame | None = None) -> Outcome[NDArray[numpy.float32]]:
     """Motion-compensated temporal reconstruction of `center` from optional previous/following frames preserving center alpha."""
-    match center.color.shape:
-        case (height, width, 4) if height and width and center.motion.shape == center.color.shape:
-            pass
-        case _:
-            return Error(Fault.of(RasterReason.SHAPE_MISMATCH, reconstruct, (center.color.shape, center.motion.shape), member="nonempty (H, W, 4) RGBA color and XYZW motion planes"))
-
+    shape = center.color.shape
+    if len(shape) != 3 or shape[2] != 4 or not center.color.size or center.motion.shape != shape:
+        return Error(Fault.of(RasterReason.SHAPE_MISMATCH, reconstruct, (shape, center.motion.shape), member="nonempty (H, W, 4) RGBA color and XYZW motion planes"))
+    height, width = shape[:2]
     neighbors = tuple((frame, toward, direction) for frame, toward, direction in ((previous, 0, 1.0), (following, 2, -1.0)) if frame is not None)
-    match next((frame for frame, *_ in neighbors if frame.color.shape != center.color.shape or frame.motion.shape != center.motion.shape), None):
-        case TemporalFrame(color=color, motion=motion):
-            return Error(Fault.of(RasterReason.SHAPE_MISMATCH, reconstruct, (color.shape, motion.shape), member=f"neighbor matching center shape {center.color.shape}"))
-        case None if not neighbors:
-            return Ok(numpy.ascontiguousarray(center.color, dtype=numpy.float32))
-        case None:
-            pass
+    if not neighbors:
+        return Ok(numpy.ascontiguousarray(center.color, dtype=numpy.float32))
+    if mismatch := next((frame for frame, *_ in neighbors if frame.color.shape != shape or frame.motion.shape != shape), None):
+        return Error(Fault.of(RasterReason.SHAPE_MISMATCH, reconstruct, (mismatch.color.shape, mismatch.motion.shape), member=f"neighbor matching center shape {shape}"))
 
     current_straight = unassociated(center.color)[..., :3]
     hue, saturation, value = numpy.moveaxis(applied(_hsv(), current_straight), -1, 0)

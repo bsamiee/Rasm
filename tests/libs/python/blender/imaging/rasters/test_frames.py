@@ -1,5 +1,7 @@
 """Rectangles, rasters, convex quads, projective homographies, ST-map warps, slopes, and samples of a field."""
 
+from typing import Literal
+
 from hypothesis import given, strategies
 import numpy
 from numpy.typing import NDArray
@@ -95,8 +97,8 @@ def test_homography_recovers_known_projective_camera_and_masks_beyond_horizon(u:
 # --- [FIELDS]
 
 
-@pytest.mark.parametrize("wrap", [OpenImageIO.Wrap.Black, OpenImageIO.Wrap.Clamp, OpenImageIO.Wrap.Periodic, OpenImageIO.Wrap.Mirror])
-def test_stmap_warp_honors_all_four_oiio_wrap_modes(wrap: OpenImageIO.Wrap) -> None:
+@pytest.mark.parametrize("wrap, padding", [(OpenImageIO.Wrap.Black, "constant"), (OpenImageIO.Wrap.Clamp, "edge"), (OpenImageIO.Wrap.Periodic, "wrap"), (OpenImageIO.Wrap.Mirror, "symmetric")])
+def test_stmap_warp_honors_all_four_oiio_wrap_modes(wrap: OpenImageIO.Wrap, padding: Literal["constant", "edge", "wrap", "symmetric"]) -> None:
     """Shifting coordinates outside [0, 1] produces exact Black, Clamp, Periodic, and Mirror samples."""
     axis = (numpy.arange(8, dtype=numpy.float32) + 0.5) / 8
     plane = numpy.stack((*numpy.meshgrid(axis, axis), numpy.ones((8, 8), dtype=numpy.float32)), axis=-1)
@@ -105,13 +107,8 @@ def test_stmap_warp_honors_all_four_oiio_wrap_modes(wrap: OpenImageIO.Wrap) -> N
         return samples + numpy.array([1.0, 0.0, 0.0], dtype=numpy.float64)
 
     warped = settled(StMap.bake(8, 8, shifted, (wrap, wrap), source_size=(8, 8)).warp(plane))
-    expected = {
-        OpenImageIO.Wrap.Black: numpy.zeros_like(plane),
-        OpenImageIO.Wrap.Clamp: numpy.repeat(plane[:, -1:], 8, axis=1),
-        OpenImageIO.Wrap.Periodic: plane,
-        OpenImageIO.Wrap.Mirror: plane[:, ::-1],
-    }
-    numpy.testing.assert_allclose(warped, expected[wrap], atol=1e-5)
+    padded = numpy.pad(plane, ((0, 0), (0, 8), (0, 0)), mode=padding)
+    numpy.testing.assert_allclose(warped, padded[:, 8:], atol=1e-5)
 
 
 def test_slope_and_tapped_match_analytic_fields() -> None:
@@ -125,5 +122,4 @@ def test_slope_and_tapped_match_analytic_fields() -> None:
 
     bilinear = 1.5 * x + 0.75 * y - 0.5 * x * y + 3.0
     probes = numpy.array([[0.3, 3.4], [2.7, 4.8], [-0.2, 2.9]], dtype=numpy.float64)
-    expected_tap = 1.5 * probes[:, 0] + 0.75 * probes[:, 1] - 0.5 * probes[:, 0] * probes[:, 1] + 3.0
-    numpy.testing.assert_allclose(raster.tapped(bilinear, probes), expected_tap, atol=1e-12)
+    numpy.testing.assert_allclose(raster.tapped(bilinear, probes), (5.49, 4.17, 5.165), atol=1e-12)

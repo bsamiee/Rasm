@@ -14,10 +14,6 @@ import pytest
 
 from rasm.telemetry.package import instrument_package
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-pytestmark = pytest.mark.usefixtures("log_settings")
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 

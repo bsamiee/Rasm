@@ -33,7 +33,7 @@ class Marker(msgspec.Struct, frozen=True, kw_only=True):
     camera: str
 
 
-class JobCamera(msgspec.Struct, frozen=True, kw_only=True):
+class JobCamera(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Cameras of a job: one for every frame, or those its markers switch between."""
 
     camera: str | None = None
@@ -44,7 +44,7 @@ class JobCamera(msgspec.Struct, frozen=True, kw_only=True):
         """Cameras some frame can render through."""
         return tuple(dict.fromkeys(marker.camera for marker in self.markers)) or tuple(option.of_optional(self.camera).to_list())
 
-    @property
+    @cached_property
     def cuts(self) -> frozenset[int]:
         """Frames a marker switches the camera at. The first marker's camera shows before it too, so it cuts nothing, nor does one that names the camera already shown."""
         shown = sorted({marker.frame: marker.camera for marker in reversed(self.markers)}.items())
@@ -122,6 +122,11 @@ class Job(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Folder of stored frames and tiles, beside this job's file."""
         return Path(self.file).with_suffix(".raw")
 
+    def with_paths(self, place: Callable[[str], str], /) -> Self:
+        """Applies a change of location to the file and every output, preserving directory markers."""
+        outputs = {output: f"{place(path)}{'/' if path.endswith('/') else ''}" for output, path in self.outputs.items()}
+        return msgspec.structs.replace(self, file=place(self.file), output_root=place(self.output_root), outputs=outputs)
+
     @property
     def title(self) -> str:
         """Scene, layer when set, and frame range."""
@@ -130,8 +135,7 @@ class Job(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def tiles(self) -> range:
         """Tiles of a frame by their position in `tile_regions`, none for frames rendered whole."""
-        side = self.tile
-        return range(0 if side is None else math.prod(len(range(0, length, side)) for length in self.pixels))
+        return range(0) if self.tile is None else _tiles(self.pixels, self.tile)
 
     @cached_property
     def weight(self) -> int:
@@ -163,19 +167,21 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def __post_init__(self) -> None:
         """Validates prerequisites as acyclic job indices."""
-        graph = self.dependencies
-        unknown = {part for prerequisites in graph.values() for part in prerequisites} - graph.keys()
-        if unknown:
+        if unknown := set(self._order).difference(range(len(self.jobs))):
             raise ValueError(unknown)
-        TopologicalSorter(graph).prepare()
         orphaned = tuple(source for job in self.jobs if (source := job.raw_source) is not None and (source not in job.prerequisites or not self.jobs[source].raw_frames))
         if orphaned:
             raise ValueError("raw sources must be producer prerequisites", orphaned)
 
-    @property
-    def dependencies(self) -> dict[int, tuple[int, ...]]:
+    @cached_property
+    def _dependencies(self) -> dict[int, tuple[int, ...]]:
         """Job indices and the jobs each depends on."""
         return {part: job.prerequisites for part, job in enumerate(self.jobs)}
+
+    @cached_property
+    def _order(self) -> tuple[int, ...]:
+        """Validates the dependency graph and orders source jobs before the jobs that read them."""
+        return tuple(TopologicalSorter(self._dependencies).static_order())
 
     @cached_property
     def key(self) -> str:
@@ -185,14 +191,14 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def keys(self) -> tuple[str, ...]:
         """Key of each job, read from all that decides its pictures and where they go. A job keeps it, and with it its finished frames, when the queue is reordered or its frame range or tile size changes."""
-
-        def key(job: Job) -> str:
-            frames = job.frames if job.whole_output else Frames(start=0, end=0, step=0)
-            return content_hash(
-                Job, msgspec.structs.replace(job, frames=frames, tile=None, prerequisites=(), raw_frames=(), raw_source=None), None if job.raw_source is None else key(self.jobs[job.raw_source])
-            ).hex()
-
-        return tuple(map(key, self.jobs))
+        keys = [""] * len(self.jobs)
+        still = Frames(start=0, end=0, step=0)
+        for part in self._order:
+            job = self.jobs[part]
+            source = None if job.raw_source is None else keys[job.raw_source]
+            normalized = msgspec.structs.replace(job, frames=job.frames if job.whole_output else still, tile=None, prerequisites=(), raw_frames=(), raw_source=None)
+            keys[part] = content_hash(Job, normalized, source).hex()
+        return tuple(keys)
 
     @cached_property
     def keyed(self) -> Mapping[str, Job]:
@@ -210,7 +216,7 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns every task in render order: a job after its prerequisites, the first `scout_frames` frames of each ready job before the rest of any, and a frame after its tiles."""
 
         def ordered() -> Iterator[Task]:
-            graph = TopologicalSorter(self.dependencies)
+            graph = TopologicalSorter(self._dependencies)
             graph.prepare()
             ready: list[tuple[bool, int, range]] = []
             while graph.is_active():
@@ -259,40 +265,43 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """
         kept = tuple(order)
         places = {part: place for place, part in enumerate(kept)}
-        graph = self.dependencies
+        graph = self._dependencies
         if not kept or len(places) != len(kept) or places.keys() - graph.keys() or any(need not in places for part in kept for need in graph[part]):
             return Error(Fault.of(Reason.OUTSIDE, type(self), kept, member="distinct job positions with the prerequisites of each"))
-        return Ok(
-            msgspec.structs.replace(
-                self,
-                jobs=tuple(
-                    msgspec.structs.replace(job, prerequisites=tuple(places[part] for part in job.prerequisites), raw_source=None if job.raw_source is None else places[job.raw_source])
-                    for job in (self.jobs[part] for part in kept)
-                ),
-            )
+        jobs = tuple(
+            msgspec.structs.replace(job, prerequisites=tuple(map(places.__getitem__, job.prerequisites)), raw_source=None if job.raw_source is None else places[job.raw_source])
+            for job in map(self.jobs.__getitem__, kept)
         )
+        return Ok(msgspec.structs.replace(self, jobs=jobs))
 
     def with_paths(self, place: Callable[[str], str], /) -> Self:
         """Returns the queue with `place` applied to every path of its jobs, a folder keeping its last slash."""
-
-        def placed(job: Job) -> Job:
-            outputs = {output: f"{place(path)}{'/' if path.endswith('/') else ''}" for output, path in job.outputs.items()}
-            return msgspec.structs.replace(job, file=place(job.file), output_root=place(job.output_root), outputs=outputs)
-
-        return msgspec.structs.replace(self, jobs=tuple(map(placed, self.jobs)))
+        return msgspec.structs.replace(self, jobs=tuple(job.with_paths(place) for job in self.jobs))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def tile_regions(pixels: tuple[int, int], side: int, /) -> tuple[tuple[int, int, int, int], ...]:
+def _tiles(pixels: tuple[int, int], side: int, /) -> range:
+    return range(math.prod(len(range(0, length, side)) for length in pixels))
+
+
+def tile_regions(pixels: tuple[int, int], side: int | None, /, *, index: int | None = None) -> tuple[tuple[int, int, int, int], ...]:
     """Divides a picture into square tiles, in rows from the bottom left as render borders count, those at the far edges cut to the picture.
 
     Returns:
-        Left, bottom, width and height of each tile in pixels, a task's `tile` its position.
+        Left, bottom, width and height in pixels for all tiles or just the requested index, empty outside the grid. A frame without a tile size has one region.
     """
     width, height = pixels
-    return tuple((left, bottom, min(side, width - left), min(side, height - bottom)) for bottom in range(0, height, side) for left in range(0, width, side))
+    size = max(1, *pixels) if side is None else side
+    tiles = _tiles(pixels, size)
+    columns = len(range(0, width, size))
+    return tuple(
+        (left, bottom, min(size, width - left), min(size, height - bottom))
+        for position in (tiles if index is None else filter(tiles.__contains__, (index,)))
+        for row, column in (divmod(position, columns),)
+        for left, bottom in ((column * size, row * size),)
+    )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

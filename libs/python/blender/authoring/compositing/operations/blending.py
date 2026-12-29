@@ -139,19 +139,16 @@ def joined(coverage: Expr, cover: Expr, operation: Input[MaskOperation] = MaskOp
 
 def photoshop(name: str, /) -> psdtags.PsdBlendMode:
     """Photoshop mode of a blend mode by the name the Mix node gives it."""
-    match next(item.identifier for item in FORMULAS.enum_items if item.name == name):
-        case "MIX":
-            return psdtags.PsdBlendMode.NORMAL
-        case "ADD":
-            return psdtags.PsdBlendMode.LINEAR_DODGE
-        case "BURN":
-            return psdtags.PsdBlendMode.COLOR_BURN
-        case "DODGE":
-            return psdtags.PsdBlendMode.COLOR_DODGE
-        case "VALUE":
-            return psdtags.PsdBlendMode.LUMINOSITY
-        case identifier:
-            return psdtags.PsdBlendMode[identifier]
+    identifier = next(item.identifier for item in FORMULAS.enum_items if item.name == name)
+    equivalents = {
+        **psdtags.PsdBlendMode.__members__,
+        "MIX": psdtags.PsdBlendMode.NORMAL,
+        "ADD": psdtags.PsdBlendMode.LINEAR_DODGE,
+        "BURN": psdtags.PsdBlendMode.COLOR_BURN,
+        "DODGE": psdtags.PsdBlendMode.COLOR_DODGE,
+        "VALUE": psdtags.PsdBlendMode.LUMINOSITY,
+    }
+    return equivalents[identifier]
 
 
 def mixed_back(key: Identifier, base: Input, result: Input, mode: Input, weight: Input, /, *, over: bool = False) -> Outcome[Expr]:

@@ -25,9 +25,9 @@ class Line(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Letters of a face that take marks, set beside each other at their joints or their kerned distance, and the height they join at."""
 
     glyphs: tuple[Glyph, ...]
-    kerns: Mapping[bool, Mapping[tuple[str, ...], int]]
     clearance: float
     level: float
+    kerns: Mapping[bool, Mapping[tuple[str, ...], int]] | None = None
 
     @staticmethod
     def steps(reach: float, /) -> tuple[int, ...]:
@@ -42,25 +42,42 @@ class Line(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return tuple(glyph.name.text for glyph in self.glyphs)
 
     @cached_property
-    def grown(self) -> NDArray[numpy.object_]:
-        """Area around each letter that a mark of another keeps out of."""
-        return grown([glyph.outline.region for glyph in self.glyphs], self.clearance)
+    def _neighbors(self) -> Mapping[tuple[bool, bool], NDArray[numpy.intp]]:
+        """Letters on either side by whether they join toward the owner, in drawing order."""
+        return {
+            (after, joined): numpy.array([index for index, glyph in enumerate(self.glyphs) if (glyph.name.form.right if after else glyph.name.form.left) == joined], dtype=numpy.intp)
+            for after, joined in product((False, True), repeat=2)
+        }
 
-    def beside(self, owner: int, /, *, after: bool) -> tuple[NDArray[numpy.intp], Mapping[bool, NDArray[numpy.float64]]]:
-        """Letters that can stand on one side of a marked letter by their joining forms, with the place of each from the letter's own origin where it is marked itself and where it is bare."""
-        glyph = self.glyphs[owner]
-        letters = tuple(index for index, other in enumerate(self.glyphs) for first, second in ((glyph, other) if after else (other, glyph),) if second.name.form.right == first.name.form.left)
+    @cached_property
+    def _joints(self) -> Mapping[bool, NDArray[numpy.float64]]:
+        return {after: numpy.array([measures.joint(glyph, self.level, after=after) for glyph in self.glyphs], dtype=numpy.float64) for after in (False, True)}
 
-        def step(first: Glyph, second: Glyph, kerns: Mapping[tuple[str, ...], int], /) -> tuple[float, float]:
-            """Way from the origin of a letter to that of the one after it."""
-            (left, foot), (right, top) = measures.joint(first, self.level, after=True), measures.joint(second, self.level, after=False)
-            return (left - right, foot - top) if first.name.form.left else (-second.advance - kerns.get((first.name.text, second.name.text), 0), 0.0)
+    def neighbors(self, owner: int, /, *, after: bool) -> tuple[NDArray[numpy.intp], bool]:
+        """Letters that can stand on one side of a letter, and whether they join it."""
+        form = self.glyphs[owner].name.form
+        joins = form.left if after else form.right
+        return self._neighbors[after, joins], joins
 
-        def places(kerns: Mapping[tuple[str, ...], int], /) -> NDArray[numpy.float64]:
-            held = (step(glyph, other, kerns) if after else tuple(-way for way in step(other, glyph, kerns)) for other in (self.glyphs[index] for index in letters))
-            return numpy.array(tuple(held), dtype=numpy.float64).reshape(-1, 2)
+    def beside(self, owner: int, /, *, after: bool) -> tuple[NDArray[numpy.intp], NDArray[numpy.float64], NDArray[numpy.float64]]:
+        """Letters beside a marked letter and their origins where marked and bare. Without kerning tables only joined letters take part."""
+        letters, joins = self.neighbors(owner, after=after)
+        tables = self.kerns
+        if joins or tables is None:
+            held = letters if joins else letters[:0]
+            places = self._joints[after][owner] - self._joints[not after][held]
+            return held, places, places
 
-        return numpy.array(letters, dtype=numpy.intp), {marked: places(self.kerns[marked or after]) for marked in (False, True)}
+        def kerned(kerns: Mapping[tuple[str, ...], int], /) -> NDArray[numpy.float64]:
+            glyph = self.glyphs[owner]
+            offsets = [
+                -other.advance - kerns.get((glyph.name.text, other.name.text), 0) if after else glyph.advance + kerns.get((other.name.text, glyph.name.text), 0)
+                for other in (self.glyphs[index] for index in letters)
+            ]
+            return numpy.column_stack((offsets, numpy.zeros(len(letters))))
+
+        marked = kerned(tables[True])
+        return letters, marked, marked if after else kerned(tables[False])
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

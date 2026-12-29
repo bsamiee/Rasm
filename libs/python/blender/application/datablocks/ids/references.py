@@ -1,7 +1,7 @@
 """Data-blocks named past the moment they are read: by session identity, by name and library, and through the data-block that embeds them."""
 
 from collections.abc import Iterable, Iterator, Mapping
-from functools import cache, partial
+from functools import cache
 from itertools import chain
 from types import MappingProxyType
 from typing import Final, final, Self
@@ -11,6 +11,7 @@ from expression import Option, option, try_downcast
 import msgspec
 
 from rasm.records.faults import Outcome, present
+from rasm.records.iterables import grouped
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -37,9 +38,10 @@ class IdName(msgspec.Struct, frozen=True, kw_only=True):
     def resolve[T: bpy.types.ID](self, kind: type[T], *, data: bpy.types.BlendData | None = None) -> Outcome[T]:
         """Returns the named data-block of a type, one packed into this file included, an absent fault where there is none."""
         collection = getattr(bpy.data if data is None else data, collection_name(kind))
-        packed = (block for block in collection if self.library is not None and block.is_linked_packed and self == IdName.of(block))
-        found = (block for block in chain((collection.get((self.name, self.library)),), packed) if isinstance(block, kind))
-        return present(collection, self.name, next(found, None))
+        found = collection.get((self.name, self.library))
+        if self.library is not None and not isinstance(found, kind):
+            found = next((block for block in collection if isinstance(block, kind) and block.is_linked_packed and self == IdName.of(block)), None)
+        return present(collection, self.name, try_downcast(kind, found))
 
 
 class IdReference[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
@@ -64,35 +66,35 @@ class IdReference[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
 
     def resolve(self, *, data: bpy.types.BlendData | None = None) -> Outcome[T]:
         """Returns the data-block this names now, an absent fault once it is removed."""
-        roots = getattr(bpy.data if data is None else data, _collection(self))
-        named = (root for root in roots if _address(root) == (self.uid, self.name))
-        return present(self.kind, self.name or self.uid, next(filter(None, map(partial(_projected, self), named)), None))
+        return present(self.kind, self.name or self.uid, next((block for _, block in _resolved((self,), data)), None))
 
     @staticmethod
     def live[B: bpy.types.ID](references: "Iterable[IdReference[B]]", *, data: bpy.types.BlendData | None = None) -> "dict[IdReference[B], B]":
         """Returns the data-block each reference names now, removed ones left out, reading every collection once."""
-        database, held = bpy.data if data is None else data, tuple(references)
-        roots = {(name, *_address(root)): root for name in dict.fromkeys(map(_collection, held)) for root in getattr(database, name)}
-        found = ((reference, roots.get((_collection(reference), reference.uid, reference.name))) for reference in held)
-        return {reference: block for reference, root in found if root is not None and (block := _projected(reference, root)) is not None}
+        held = tuple(references)
+        found = dict(_resolved(held, data))
+        return {reference: found[reference] for reference in held if reference in found}
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _resolved[T: bpy.types.ID](references: Iterable[IdReference[T]], data: bpy.types.BlendData | None, /) -> Iterator[tuple[IdReference[T], T]]:
+    database = bpy.data if data is None else data
+    collections = grouped((collection_name(reference.kind if reference.owner is None else reference.owner[0]), reference) for reference in references)
+    for name, wanted in collections.items():
+        by_address = grouped(((reference.uid, reference.name), reference) for reference in wanted)
+        matching = ((reference, root) for root in getattr(database, name) for reference in by_address.get(_address(root), ()))
+        for reference, root in matching:
+            value = root if reference.owner is None else getattr(root, reference.owner[1].identifier)
+            if isinstance(value, reference.kind):
+                yield reference, value
 
 
 @cache
 def collection_name(kind: type[bpy.types.ID]) -> str:
     """Returns BlendData collection name for kind's nearest MRO type."""
     return next(ID_COLLECTIONS[parent] for parent in kind.__mro__ if parent in ID_COLLECTIONS)
-
-
-def _collection[T: bpy.types.ID](reference: IdReference[T], /) -> str:
-    return collection_name(reference.owner[0] if reference.owner is not None else reference.kind)
-
-
-def _projected[T: bpy.types.ID](reference: IdReference[T], root: bpy.types.ID, /) -> T | None:
-    value = getattr(root, reference.owner[1].identifier) if reference.owner is not None else root
-    return try_downcast(reference.kind, value)
 
 
 def _address(root: bpy.types.ID, /) -> tuple[int, str | None]:

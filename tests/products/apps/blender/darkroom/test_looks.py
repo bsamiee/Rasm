@@ -94,8 +94,9 @@ def test_a_table_takes_the_effects_that_color_pixels_by_themselves(extension: Ex
 
     steps = chain.steps(addon, camera_scene)
     assert steps.entries == (exposed, mixed, toned)
-    assert all(fault.reason is extension.vendored(Reason).OUTSIDE for fault in steps.left)
-    assert [name for fault in steps.left for name in (masked.name, spatial.name) if name in fault.message] == [masked.name, spatial.name]
+    for fault, excluded in zip(steps.left, (masked, spatial), strict=True):
+        assert fault.reason is extension.vendored(Reason).OUTSIDE
+        assert excluded.name in fault.message
     assert steps.view == extension.vendored(display_view)(camera_scene)
     assert replace(chain, kinds=frozenset({neutral.kind})).steps(addon, camera_scene).entries == (toned,)
     place_effect(camera_scene, ViewTransform)

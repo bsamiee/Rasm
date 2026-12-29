@@ -1,6 +1,6 @@
 """CLI `draw` command: renders subjects at stated widths, lights, or standard study views."""
 
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator
 import copy
 from functools import partial
 from itertools import batched, chain, product
@@ -162,11 +162,10 @@ def _square_frame(across: float, stated: Conditions, /, *, pixels: int, thicknes
 
 
 def _drawings(subject: Subject, /) -> Outcome[tuple[_SubjectDrawing, ...]]:
-    def to_targets(held: Evidence | Mapping[str, Drawing], /) -> Outcome[tuple[_SubjectDrawing, ...]]:
-        match held:
-            case Evidence():
+    match subject.source.load(subject.name):
+        case Error() as refused:
+            return refused
+        case Ok(drawings):
+            if isinstance(drawings, Evidence):
                 return Error(Fault.of(Reason.OUTSIDE, "draw", subject.word, member="a design or a map set"))
-            case drawings:
-                return Ok(tuple(_SubjectDrawing(subject="-".join(filter(None, (subject.name, name))), drawing=drawing) for name, drawing in drawings.items()))
-
-    return subject.source.load(subject.name).bind(to_targets)
+            return Ok(tuple(_SubjectDrawing(subject="-".join(filter(None, (subject.name, name))), drawing=drawing) for name, drawing in drawings.items()))

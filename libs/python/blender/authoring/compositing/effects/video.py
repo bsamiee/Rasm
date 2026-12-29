@@ -214,7 +214,7 @@ class Tape(msgspec.Struct, frozen=True, kw_only=True):
         shake = (near * math("COSINE", turn) + far * math("SINE", turn)) * self.jitter
 
         head = scan.y / self.head_switching
-        torn = math("MINIMUM", head / 0.9, math("MULTIPLY_ADD", head, -10.0, 10.0)) * ((1.0 - (scan.y < 0.0)) * (scan.y < self.head_switching)) * self.skew
+        torn = math("MINIMUM", head / 0.9, math("MULTIPLY_ADD", head, -10.0, 10.0)) * ((scan.y >= 0.0) * (scan.y < self.head_switching)) * self.skew
         climb = math("FRACT", math("MULTIPLY", scan.seconds, self.tracking_rate))
         lost = math("MULTIPLY_ADD", abs(math("WRAP", scan.y - climb, 0.5, -0.5)) / self.tracking_height, -2.0, 1.0, clamp=True)
         jump = math("MULTIPLY_ADD", scan.white(Tape.bounce, combine_xyz()), 2.0, -1.0) * self.bounce
@@ -295,11 +295,6 @@ class Phosphors(DescribedEnum):
     SLOT_MASK = auto(), "Short stripes in staggered columns, as on most televisions"
     SHADOW_MASK = auto(), "Dots in a triangle, as on monitors"
 
-    @property
-    def layout(self) -> tuple[float, float, float]:
-        """Dark share between rows, and the stagger of columns and rows."""
-        return {Phosphors.APERTURE_GRILLE: (0.0, 0.0, 0.0), Phosphors.SLOT_MASK: (1.0 / 3.0, 0.5, 0.0), Phosphors.SHADOW_MASK: (1.0 / 3.0, 0.0, 0.5)}[self]
-
 
 class ShadowMask(msgspec.Struct, frozen=True, kw_only=True):
     """Red, green and blue phosphors, averaged over each pixel so fine ones leave no moire."""
@@ -310,8 +305,8 @@ class ShadowMask(msgspec.Struct, frozen=True, kw_only=True):
     triads: Annotated[Input[int], msgspec.Meta(ge=1, description="Groups of red, green and blue across the width", extra={"usual": (240, 900)})] = 640
 
     def gain(self, scan: Scan, half: tuple[Expr, Expr]) -> Expr:
-        """Light of each channel through the mask, whose mean over the screen is one."""
-        layout = menu_switch(self.phosphors, {kind: kind.layout for kind in Phosphors})
+        """Light of each channel through the mask, normalized to mean one. Each layout gives the dark share between rows and the stagger of columns and rows."""
+        layout = menu_switch(self.phosphors, {Phosphors.APERTURE_GRILLE: (0.0, 0.0, 0.0), Phosphors.SLOT_MASK: (1.0 / 3.0, 0.5, 0.0), Phosphors.SHADOW_MASK: (1.0 / 3.0, 0.0, 0.5)})
         lit, rows = 1.0 - layout["X"], math("DIVIDE", self.triads, scan.frame.extent["X"] / scan.frame.extent["Y"])
         across, down = (scan.x * self.triads, half[0] * self.triads, layout["Z"]), (scan.y * rows, half[1] * rows, layout["Y"])
 

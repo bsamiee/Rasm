@@ -1,5 +1,6 @@
 """Analytic subpixel motion, boundary gates, and Hypothesis convex-combination invariants for `reconstruct`."""
 
+from copy import replace
 from functools import partial
 
 from hypothesis import given, strategies
@@ -14,13 +15,15 @@ from rasm.testing.outcomes import refused, settled
 
 # --- [FIXTURES] -------------------------------------------------------------------------
 
+_FINITE = partial(strategies.floats, allow_nan=False, allow_infinity=False, allow_subnormal=False)
+_CHANNEL = _FINITE(0.01, 2.0)
+_RGB = strategies.tuples(_CHANNEL, _CHANNEL, _CHANNEL)
+_THRESHOLDS = TemporalDenoise(hue=1.0, saturation=1.0, value=1.0)
 
-def _zero_motion(shape: tuple[int, int] = (4, 4)) -> NDArray[numpy.float32]:
-    return numpy.zeros((*shape, 4), dtype=numpy.float32)
 
-
-def _finite_float(low: float, high: float) -> strategies.SearchStrategy[float]:
-    return strategies.floats(low, high, allow_nan=False, allow_infinity=False, allow_subnormal=False)
+def _still(rgba: tuple[float, float, float, float], /) -> TemporalFrame:
+    color = numpy.full((4, 4, 4), rgba, dtype=numpy.float32)
+    return TemporalFrame(color=color, motion=numpy.zeros_like(color))
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -31,33 +34,27 @@ def test_temporal_denoise_matches_analytic_subpixel_edge_and_disocclusion_refere
     blend = partial(reconstruct, TemporalDenoise(value=1.0, max_weight=0.25, tolerance=0.125))
 
     row, column = numpy.mgrid[:9, :12].astype(numpy.float32)
-    current_alpha = numpy.full(row.shape, 0.625, dtype=numpy.float32)
-    previous_alpha = numpy.full(row.shape, 0.5, dtype=numpy.float32)
-    next_alpha = numpy.full(row.shape, 0.75, dtype=numpy.float32)
-    current = numpy.stack((current_alpha * 0.5, current_alpha * 0.5, current_alpha * 0.5, current_alpha), axis=-1)
-    previous_value = previous_alpha * (0.16 + 0.02 * column + 0.025 * row)
-    previous = numpy.stack((previous_value, previous_value, previous_value, previous_alpha), axis=-1)
-    next_value = next_alpha * (0.35 + 0.03 * column + 0.015 * row)
-    following = numpy.stack((next_value, next_value, next_value, next_alpha), axis=-1)
 
-    motion = numpy.broadcast_to(numpy.array((-1.25, 1.5, -2.25, -0.5), dtype=numpy.float32), current.shape)
-    reverse_previous = numpy.broadcast_to(numpy.array((4.0, -3.0, -1.25, 1.5), dtype=numpy.float32), current.shape)
-    reverse_following = numpy.broadcast_to(numpy.array((-2.25, -0.5, 5.0, 2.0), dtype=numpy.float32), current.shape)
+    def frame(level: NDArray[numpy.float32], alpha: float, motion: tuple[float, float, float, float]) -> TemporalFrame:
+        channel = level * alpha
+        color = numpy.stack((channel, channel, channel, numpy.full_like(level, alpha)), axis=-1)
+        return TemporalFrame(color=color, motion=numpy.broadcast_to(numpy.array(motion, dtype=numpy.float32), color.shape))
 
-    center = TemporalFrame(color=current, motion=motion)
-    actual = settled(blend(center, TemporalFrame(color=previous, motion=reverse_previous), TemporalFrame(color=following, motion=reverse_following)))
-    numpy.testing.assert_array_equal(actual[..., 3], current_alpha)
+    center = frame(numpy.full_like(row, 0.5), 0.625, (-1.25, 1.5, -2.25, -0.5))
+    previous = frame(0.16 + 0.02 * column + 0.025 * row, 0.5, (4.0, -3.0, -1.25, 1.5))
+    following = frame(0.35 + 0.03 * column + 0.015 * row, 0.75, (-2.25, -0.5, 5.0, 2.0))
+    actual = settled(blend(center, previous, following))
+    numpy.testing.assert_array_equal(actual[..., 3], center.color[..., 3])
     numpy.testing.assert_allclose(actual[4, 5], (0.3037666015625, 0.3037666015625, 0.3037666015625, 0.625), rtol=0.0, atol=1e-6)
     numpy.testing.assert_allclose(actual[0, 0], (0.3125, 0.3125, 0.3125, 0.625), rtol=0.0, atol=1e-6)
-    numpy.testing.assert_array_equal(settled(blend(center, TemporalFrame(color=previous, motion=reverse_following))), current)
+    numpy.testing.assert_array_equal(settled(blend(center, replace(previous, motion=following.motion))), center.color)
 
 
 def test_temporal_denoise_wraps_hsv_hue_distance_across_red_seam() -> None:
     """Circular hue distance `min(|dh|, 1 - |dh|)` blends `0.98` with `0.02` (distance `0.04 < 0.1`) while rejecting opposite hue `0.50`."""
     settings = TemporalDenoise(saturation=0.5, value=0.5, max_weight=0.25, tolerance=0.1)
     colors = colour.HSV_to_RGB(numpy.array(((0.98, 0.8, 0.6), (0.02, 0.8, 0.6), (0.50, 0.8, 0.6)), dtype=numpy.float64))
-    motion = _zero_motion()
-    center, close, far = (TemporalFrame(color=numpy.full((4, 4, 4), (float(r), float(g), float(b), 1.0), dtype=numpy.float32), motion=motion) for r, g, b in colors)
+    center, close, far = (_still((float(r), float(g), float(b), 1.0)) for r, g, b in colors)
     blended = settled(reconstruct(settings, center, close))
     numpy.testing.assert_allclose(blended[1, 1, :3], 0.85 * colors[0] + 0.15 * colors[1], rtol=0.0, atol=1e-4)
     numpy.testing.assert_array_equal(settled(reconstruct(settings, center, far)), center.color)
@@ -66,69 +63,59 @@ def test_temporal_denoise_wraps_hsv_hue_distance_across_red_seam() -> None:
 @pytest.mark.parametrize(
     "settings",
     [
-        pytest.param(TemporalDenoise(hue=0.0, saturation=1.0, value=1.0), id="zero-hue-threshold"),
-        pytest.param(TemporalDenoise(hue=1.0, saturation=0.0, value=1.0), id="zero-saturation-threshold"),
-        pytest.param(TemporalDenoise(hue=1.0, saturation=1.0, value=0.0), id="zero-value-threshold"),
-        pytest.param(TemporalDenoise(hue=1.0, saturation=1.0, value=1.0, max_weight=0.0), id="zero-max-weight"),
+        pytest.param(replace(_THRESHOLDS, hue=0.0), id="zero-hue-threshold"),
+        pytest.param(replace(_THRESHOLDS, saturation=0.0), id="zero-saturation-threshold"),
+        pytest.param(replace(_THRESHOLDS, value=0.0), id="zero-value-threshold"),
+        pytest.param(replace(_THRESHOLDS, max_weight=0.0), id="zero-max-weight"),
     ],
 )
 def test_temporal_denoise_zero_threshold_or_weight_disables_blending(settings: TemporalDenoise) -> None:
     """Setting any HSV threshold or `max_weight` to zero produces an output bit-identical to the center frame."""
-    motion = _zero_motion()
-    center = TemporalFrame(color=numpy.full((4, 4, 4), (0.4, 0.3, 0.2, 1.0), dtype=numpy.float32), motion=motion)
-    neighbor = TemporalFrame(color=numpy.full((4, 4, 4), (0.42, 0.32, 0.22, 1.0), dtype=numpy.float32), motion=motion)
+    center = _still((0.4, 0.3, 0.2, 1.0))
+    neighbor = _still((0.42, 0.32, 0.22, 1.0))
     numpy.testing.assert_array_equal(settled(reconstruct(settings, center, neighbor, neighbor)), center.color)
 
 
 def test_temporal_denoise_tolerance_zero_boundary_and_nonfinite_motion_and_zero_alpha() -> None:
     """`tolerance == 0` accepts exact velocity agreement and rejects `1e-4` error; NaN/Inf velocities and zero-alpha pixels produce finite outputs without corrupting center."""
-    strict = TemporalDenoise(hue=1.0, saturation=1.0, value=1.0, max_weight=0.25, tolerance=0.0)
-    center = numpy.full((4, 4, 4), (0.2, 0.2, 0.2, 1.0), dtype=numpy.float32)
-    neighbor = numpy.full((4, 4, 4), (0.6, 0.6, 0.6, 1.0), dtype=numpy.float32)
-    zero_v = _zero_motion()
-
-    current = TemporalFrame(color=center, motion=zero_v)
-    adjacent = TemporalFrame(color=neighbor, motion=zero_v)
+    settings = replace(_THRESHOLDS, max_weight=0.25)
+    strict = replace(settings, tolerance=0.0)
+    current = _still((0.2, 0.2, 0.2, 1.0))
+    adjacent = _still((0.6, 0.6, 0.6, 1.0))
     exact = settled(reconstruct(strict, current, adjacent))
     assert float(exact[1, 1, 0]) == pytest.approx(0.26, abs=1e-5)
 
-    drifted = zero_v.copy()
+    drifted = adjacent.motion.copy()
     drifted[..., 2] = 1e-4
-    numpy.testing.assert_array_equal(settled(reconstruct(strict, current, TemporalFrame(color=neighbor, motion=drifted))), center)
+    numpy.testing.assert_array_equal(settled(reconstruct(strict, current, replace(adjacent, motion=drifted))), current.color)
 
-    blend = partial(reconstruct, TemporalDenoise(hue=1.0, saturation=1.0, value=1.0, max_weight=0.25))
-    bad_motion = numpy.full_like(zero_v, numpy.nan)
+    blend = partial(reconstruct, settings)
+    bad_motion = numpy.full_like(current.motion, numpy.nan)
     bad_motion[0, 0] = numpy.inf
     bad_motion[0, 1] = -numpy.inf
-    occluded = TemporalFrame(color=center, motion=bad_motion)
-    transparent = TemporalFrame(color=numpy.full((4, 4, 4), 0.0, dtype=numpy.float32), motion=zero_v)
-    numpy.testing.assert_array_equal(settled(blend(occluded, adjacent, adjacent)), center)
+    occluded = replace(current, motion=bad_motion)
+    transparent = _still((0.0, 0.0, 0.0, 0.0))
+    numpy.testing.assert_array_equal(settled(blend(occluded, adjacent, adjacent)), current.color)
     numpy.testing.assert_array_equal(settled(blend(transparent, adjacent)), transparent.color)
-    numpy.testing.assert_array_equal(settled(blend(current, transparent)), center)
+    numpy.testing.assert_array_equal(settled(blend(current, transparent)), current.color)
 
 
-@given(
-    center_rgb=strategies.tuples(_finite_float(0.01, 2.0), _finite_float(0.01, 2.0), _finite_float(0.01, 2.0)),
-    prev_rgb=strategies.tuples(_finite_float(0.01, 2.0), _finite_float(0.01, 2.0), _finite_float(0.01, 2.0)),
-    next_rgb=strategies.tuples(_finite_float(0.01, 2.0), _finite_float(0.01, 2.0), _finite_float(0.01, 2.0)),
-    alpha=_finite_float(0.05, 1.0),
-    max_weight=_finite_float(0.0, 1.0 / 3.0),
-)
+@given(center_rgb=_RGB, prev_rgb=_RGB, next_rgb=_RGB, alpha=_FINITE(0.05, 1.0), max_weight=_FINITE(0.0, 1.0 / 3.0))
 def test_temporal_denoise_convex_combination_and_exact_alpha_invariants(
     center_rgb: tuple[float, float, float], prev_rgb: tuple[float, float, float], next_rgb: tuple[float, float, float], alpha: float, max_weight: float
 ) -> None:
-    """Blended straight RGB lies strictly within the convex hull of center and neighbors with center retaining at least `1 - 2 * max_weight >= 1/3` weight, and alpha is bit-exact."""
+    """Every straight channel stays in its input range and within the shift allowed by the neighbor weights. Center alpha is exact."""
     settings = TemporalDenoise(hue=1.0, saturation=5.0, value=5.0, max_weight=max_weight)
     center = numpy.full((2, 2, 4), (*(channel * alpha for channel in center_rgb), alpha), dtype=numpy.float32)
     previous = numpy.full((2, 2, 4), (*prev_rgb, 1.0), dtype=numpy.float32)
     following = numpy.full((2, 2, 4), (*next_rgb, 1.0), dtype=numpy.float32)
-    motion = _zero_motion(shape=(2, 2))
+    motion = numpy.zeros_like(center)
 
     blended = settled(reconstruct(settings, *(TemporalFrame(color=plane, motion=motion) for plane in (center, previous, following))))
     assert numpy.isfinite(blended).all()
-    assert numpy.array_equal(blended[..., 3], center[..., 3])
+    numpy.testing.assert_array_equal(blended[..., 3], center[..., 3])
 
-    straight = blended[0, 0, :3] / numpy.float32(alpha)
+    straight = blended[..., :3] / numpy.float32(alpha)
     c, p, n = (numpy.asarray(rgb, dtype=numpy.float64) for rgb in (center_rgb, prev_rgb, next_rgb))
     lo = numpy.minimum.reduce((c, p, n))
     hi = numpy.maximum.reduce((c, p, n))

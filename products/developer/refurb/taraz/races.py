@@ -31,7 +31,7 @@ from mypy.nodes import (
 from refurb_taraz.modules import Module
 from refurb_taraz.rules import Rule
 from refurb_taraz.symbols import fullname, resolved
-from refurb_taraz.traversal import descended, evaluated, inert, same
+from refurb_taraz.traversal import descended, in_frame, inert, same, walked
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -120,7 +120,7 @@ class ErrorRacingTest(Rule):
 
         def operated(scopes: Iterable[Node], path: Expression) -> bool:
             """Whether a resolved filesystem operation reads the tested path before an assignment changes it."""
-            found = tuple(chain.from_iterable(evaluated(scope, CallExpr, AssignmentStmt, AssignmentExpr) for scope in scopes))
+            found = walked(scopes, CallExpr, AssignmentStmt, AssignmentExpr, children=in_frame)
             changed = min(
                 (
                     (assignment.end_line or assignment.line, assignment.end_column or assignment.column)
