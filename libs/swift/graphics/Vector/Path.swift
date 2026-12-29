@@ -135,7 +135,7 @@ public struct VectorPath: Hashable, Sendable {
             let rows = unsafe field_knot_rows(first: arena.list(knots).map { first in unsafe UnsafePointer(first) }, count: UInt32(knots.count), offset: 0)
             return unsafe field_control(
                 response: field_response(knots: rows, blend: response.blend, measure: response.measure), field: driver.rawValue, lane: lane, reach: .strand,
-                offset: target.rawValue, lanes: target == .left && bothSides ? 2 : 1, scalar: parameter_scalar_float32, rows: 0, row: draw)
+                offset: target.rawValue, lanes: target == .left && bothSides ? 2 : 1, scalar: parameter_scalar_float32, rows: 0, row: draw, least: 0, most: 0)
         }
     }
 

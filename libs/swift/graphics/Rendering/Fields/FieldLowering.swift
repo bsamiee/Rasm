@@ -199,7 +199,8 @@ private struct RecordWriter {
             let rows = unsafe field_knot_rows(first: arena.list(knots).map { first in unsafe UnsafePointer(first) }, count: UInt32(knots.count), offset: 0)
             return unsafe field_control(
                 response: field_response(knots: rows, blend: response.blend, measure: response.measure), field: number(of: following.field), lane: following.lane, reach: following.reach,
-                offset: UInt32(member.offset), lanes: UInt32(lanes), scalar: scalar, rows: member.row.map { row in UInt32(row.list + 1) } ?? 0, row: member.row.map { row in UInt32(row.index) } ?? 0)
+                offset: UInt32(member.offset), lanes: UInt32(lanes), scalar: scalar, rows: member.row.map { row in UInt32(row.list + 1) } ?? 0, row: member.row.map { row in UInt32(row.index) } ?? 0,
+                least: 0, most: 0)
         }
     }
 
