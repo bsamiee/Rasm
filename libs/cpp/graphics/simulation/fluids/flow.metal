@@ -291,7 +291,7 @@ static inline auto capillary(const Grid grid, const metal::texture3d<float, meta
         drains.write(float4(drain + metal::select(float3(0.0F), float3(plates), mobile), pin), index);
         output.write(float4(start, 0.0F), index);
     };
-    metal::is_null_texture(source) ? output.write(dithered(float4(speed, 0.0F), uint4(0U), step.turn), index) : viscous();
+    metal::is_null_texture(source) ? output.write(float4(speed, 0.0F), index) : viscous();
 }
 
 // --- [PROJECTION]

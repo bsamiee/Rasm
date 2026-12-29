@@ -532,7 +532,7 @@ auto fed(const Stage& stage, simulation_fluid_frame frame, const Rows& rows, std
 }
 
 auto pressed(Plan& plan, const Stage& stage, const simulation_fluid_frame& frame, Resource loads, const Multigrid::Equation& equation, Resource guess) -> void {
-    const auto weights = plan.scratch(grid_of(scheduling_format_rgba16_float, stage.coarse));
+    const auto weights = plan.scratch(grid_of(scheduling_format_rgba32_float, stage.coarse));
     run(plan, "simulation_weights", stage.coarse, {weights, guess != Resource::none ? equation.solution : Resource::none}, {.resources = {loads, stage.faces, guess}, .records = {Record{frame}}});
     const Multigrid grid{plan, box_of(stage.domain), {.cells = stage.coarse, .kind = scheduling_resource_kind_volume, .faces = weights}};
     frame.sealed != 0U ? grid.solve(plan, equation, stage.cycles) : grid.steer(plan, equation, stage.cycles);
@@ -626,7 +626,7 @@ auto divided(Plan& plan, const Stage& stage, const Lowered& given, const simulat
         run(plan, "simulation_velocity_predict", coarse, {predicted}, {.resources = {velocity, stage.faces, path}, .records = {Record{step}}});
         const float viscosity = step.numbers.fluid.viscosity;
         const bool viscous = stage.varying_viscosity || viscosity > 0.0F;
-        const auto provisional = made(viscous ? scheduling_format_rgba32_float : scheduling_format_rgba16_float, coarse);
+        const auto provisional = made(scheduling_format_rgba32_float, coarse);
         const auto source = made(scheduling_format_rgba32_float, coarse, viscous);
         const auto drains = made(scheduling_format_rgba32_float, coarse, viscous);
         run(plan, "simulation_velocity", coarse, {provisional, source, drains}, fed(stage, step, force_rows, {velocity, stage.faces, predicted, acceleration, loads, stage.walls, path, skin}));
