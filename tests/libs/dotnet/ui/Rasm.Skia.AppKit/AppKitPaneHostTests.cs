@@ -186,11 +186,11 @@ public sealed class AppKitPaneHostTests {
 
             host.Present(host.Pane(s_pane, PanePlane.Above, s_frame) with { Accessibility = AccessibilityTree.Empty with { Roots = [label, field] } });
 
-            (NSAccessibilityElement Caption, NSAccessibilityElement Field) spoken = Assert.Single(window.Panes).AccessibilityChildren switch {
+            (NSAccessibilityElement captionElement, NSAccessibilityElement fieldElement) = Assert.Single(window.Panes).AccessibilityChildren switch {
                 [NSAccessibilityElement titling, NSAccessibilityElement titled] => (titling, titled),
                 var other => throw FailException.ForFailure(string.Create(CultureInfo.InvariantCulture, $"expected the caption and its field as two elements, got {other?.Length ?? 0}")),
             };
-            Assert.Same(spoken.Caption, spoken.Field.AccessibilityTitleUIElement);
-            Assert.Same(spoken.Field, Assert.Single(spoken.Caption.AccessibilityServesAsTitleForUIElements ?? []));
+            Assert.Same(captionElement, fieldElement.AccessibilityTitleUIElement);
+            Assert.Same(fieldElement, Assert.Single(captionElement.AccessibilityServesAsTitleForUIElements ?? []));
         });
 }
