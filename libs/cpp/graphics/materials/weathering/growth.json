@@ -370,6 +370,7 @@
             "years": { "age": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "years", "span": [1998.0, 0.0] } } }
         },
         "ivy": {
+            "foot": 2.0,
             "spacing": 0.25,
             "forking": 0.6,
             "forks": 4,

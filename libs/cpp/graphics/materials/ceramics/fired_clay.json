@@ -835,6 +835,7 @@
                 { "stage": "material_pointing", "base": "sanded" }
             ]
         },
+        "spalled_stock_brick": [{ "chain": "stock_brick" }, { "stage": "material_lost_units", "base": "broken_back" }],
         "stock_brick": {
             "width": 2.0,
             "synonyms": ["London stock", "yellow stock"],
