@@ -450,65 +450,77 @@ inline auto material_indenter::measured() const -> Outline_measure {
     return rolling() ? Outline_measure{width, 2.0F, 0.5F * width, width} : outline.stated() ? outline.measured(length) : whole;
 }
 
+[[gnu::always_inline]] static inline auto indented(const material_indenter& tool,
+    const Impression& before,
+    const Bearing_ground& ground,
+    const material_bearing::Section& section,
+    const Dual_vector<2, 2>& place,
+    const Outline_sample& found,
+    const Dual<2>& edge,
+    const Dual<2>& rest,
+    const uint name) -> Impression {
+    return by_reference<true>([&]() __attribute__((always_inline)) -> Impression {
+        constexpr float told_apart = 0.15F;
+        const auto engraved = [&] {
+            const float height = tool.page().y;
+            const float turned = tool.rolling() ? height * metal::rint(safe_div(place[1].value, height)) : 0.0F;
+            return max(tool.face(material_silhouette::page({{{place[0], place[1] - turned}}}, safe_div(tool.face.extent.y, height, 1.0F))), 0.0F);
+        };
+        const auto lugged = [&]() __attribute__((always_inline)) {
+            const auto run = tool.outline.around(place, found.edge, float2(ground.print.area / tool.length, tool.length), tool.rim.pitch);
+            return with<&material_tread::pitch>(tool.rim, run.pitch).cut(run.along, tool.rim_width + found.edge).share * tool.rim.depth;
+        };
+        const Dual<2> domed = tool.outline.crown * squared(saturate(1.0F + found.edge / max(found.radius, finest_relief)));
+        const bool drawn = !tool.rolling() && tool.outline.stated();
+        const bool bordered = drawn && tool.rim_width * tool.rim.pitch > 0.0F && found.edge.value > -tool.rim_width;
+        const Dual<2> relief = (bordered                     ? lugged()
+                                   : tool.tread.depth > 0.0F ? tool.tread.cut(place[1], place[0]).share * tool.tread.depth
+                                                             : Dual<2>())
+                               + (tool.face.field != 0U ? engraved() : Dual<2>());
+        const Dual<2> kept = min(section.depth * (1.0F - found.load * (1.0F - domed)) + relief, section.depth);
+        const bool walled = tool.rolling() || drawn;
+        const Impression made = section.over(before, edge, kept, rest).bounded(walled ? edge : Dual<2>(INFINITY), section.depth.value, walled && edge.value < 0.0F ? name | 1U : 0U);
+        const auto narrowed = [&]() __attribute__((always_inline)) {
+            constexpr uint side = 3U;
+            const float area = fold(Steps<side * side>(), 0.0F, [&](const uint tap, const float sum) {
+                const float2 aside = (float2(tap % side, tap / side) - 1.0F) / float(side);
+                const auto part = Dual_vector<2, 2>::made([&](const int axis) { return Dual<2>(place[axis].value + metal::dot(place[axis].slope, aside), place[axis].slope / float(side)); });
+                return sum + shape_coverage(tool.outline(part, tool.length).edge).value / float(side * side);
+            });
+            const float share = metal::min(safe_div(area, shape_coverage(found.edge).value, 1.0F), 1.0F);
+            const Dual<2> held(share, float2(0.0F), metal::float2x2(0.0F), share * (1.0F - share));
+            return with<&Impression::rise, &Impression::pressed>(made, mix(before.rise, made.rise, held), mix(before.pressed, made.pressed, held));
+        };
+        const bool blurred = drawn && tool.outline.parts.count > 0U && ground.at.footprint() > told_apart * tool.length;
+        return blurred ? narrowed() : made;
+    });
+}
+
 template <typename Level>
 [[gnu::always_inline]] inline auto material_indenter::pressed(
     const Impression& before, const Bearing_ground& ground, const Dual_vector<2, 2>& place, const float2 ahead, const float load, const uint name, const Level level) const -> Impression {
-    return by_reference<true>([&]() __attribute__((always_inline)) -> Impression {
-        constexpr float told_apart = 0.15F;
-        const auto& print = ground.print;
-        const float crumb = ground.strength.crumb;
-        const float pixel = ground.at.footprint();
-        const auto section = ground.strength.under(pressure * load, print.breadth, ground.damp, before.pressed);
-        const float beyond = print.reach + section.reach() + material_bearing::strewn * crumb + pixel;
-        const auto landed = [&]() __attribute__((always_inline)) {
-            const float2 sides = page();
-            const bool drawn = !rolling() && outline.stated();
-            const auto boxed = [&]() __attribute__((always_inline)) {
-                const float2 bounds = rolling() ? float2(width, INFINITY) : sides;
-                return Outline_sample{max(abs(place[0]) - 0.5F * bounds.x, abs(place[1]) - 0.5F * bounds.y), 1.0F, 0.5F * metal::min(bounds.x, bounds.y)};
-            };
-            const Outline_sample found = drawn ? outline(place, length) : boxed();
-            const Dual<2> edge = crumb > 0.0F ? found.edge + rough(ground.at, print.breadth, brownian, name) * (0.5F * crumb) : found.edge;
-            const auto resting = [&] {
-                const float2 span = rolling() ? float2(width, 0.0F) : float2(print.area / length, length);
-                const float2 share = ahead * ahead;
-                const float sharpest = 1.0F / print.reach;
-                const float2 bend = metal::clamp(float2(metal::dot(share.yx, ground.convexity), rolling() ? 0.0F : metal::dot(share, ground.convexity)), -sharpest, sharpest);
-                return 0.5F * (bend.x * (squared(place[0]) - span.x * span.x / 12.0F) + bend.y * (squared(place[1]) - span.y * span.y / 12.0F)) + level();
-            };
-            const auto engraved = [&] {
-                const float turned = rolling() ? sides.y * metal::rint(safe_div(place[1].value, sides.y)) : 0.0F;
-                return max(face(material_silhouette::page({{{place[0], place[1] - turned}}}, safe_div(face.extent.y, sides.y, 1.0F))), 0.0F);
-            };
-            const auto lugged = [&]() __attribute__((always_inline)) {
-                const auto run = outline.around(place, found.edge, float2(print.area / length, length), rim.pitch);
-                return with<&material_tread::pitch>(rim, run.pitch).cut(run.along, rim_width + found.edge).share * rim.depth;
-            };
-            const auto borne = [&]() __attribute__((always_inline)) {
-                const Dual<2> domed = outline.crown * squared(saturate(1.0F + found.edge / max(found.radius, finest_relief)));
-                const bool bordered = drawn && rim_width * rim.pitch > 0.0F && found.edge.value > -rim_width;
-                const Dual<2> relief = (bordered ? lugged() : tread.depth > 0.0F ? tread.cut(place[1], place[0]).share * tread.depth : Dual<2>()) + (face.field != 0U ? engraved() : Dual<2>());
-                const Dual<2> kept = min(section.depth * (1.0F - found.load * (1.0F - domed)) + relief, section.depth);
-                const bool walled = rolling() || drawn;
-                return section.over(before, edge, kept, resting()).bounded(walled ? edge : Dual<2>(INFINITY), section.depth.value, walled && edge.value < 0.0F ? name | 1U : 0U);
-            };
-            const auto narrowed = [&](const Impression& made) __attribute__((always_inline)) {
-                constexpr uint side = 3U;
-                const float area = fold(Steps<side * side>(), 0.0F, [&](const uint tap, const float sum) {
-                    const float2 aside = (float2(tap % side, tap / side) - 1.0F) / float(side);
-                    const auto part = Dual_vector<2, 2>::made([&](const int axis) { return Dual<2>(place[axis].value + metal::dot(place[axis].slope, aside), place[axis].slope / float(side)); });
-                    return sum + shape_coverage(outline(part, length).edge).value / float(side * side);
-                });
-                const float share = metal::min(safe_div(area, shape_coverage(found.edge).value, 1.0F), 1.0F);
-                const Dual<2> held(share, float2(0.0F), metal::float2x2(0.0F), share * (1.0F - share));
-                return with<&Impression::rise, &Impression::pressed>(made, mix(before.rise, made.rise, held), mix(before.pressed, made.pressed, held));
-            };
-            const bool blurred = drawn && outline.parts.count > 0U && pixel > told_apart * length;
-            const auto shown = [&]() __attribute__((always_inline)) { return blurred ? narrowed(borne()) : borne(); };
-            return edge.value < section.reach() + metal::length(edge.slope) ? shown() : before;
+    const auto& print = ground.print;
+    const float crumb = ground.strength.crumb;
+    const auto section = ground.strength.under(pressure * load, print.breadth, ground.damp, before.pressed);
+    const float beyond = print.reach + section.reach() + material_bearing::strewn * crumb + ground.at.footprint();
+    const auto landed = [&]() __attribute__((always_inline)) {
+        const bool drawn = !rolling() && outline.stated();
+        const auto boxed = [&]() __attribute__((always_inline)) {
+            const float2 bounds = rolling() ? float2(width, INFINITY) : page();
+            return Outline_sample{max(abs(place[0]) - 0.5F * bounds.x, abs(place[1]) - 0.5F * bounds.y), 1.0F, 0.5F * metal::min(bounds.x, bounds.y)};
         };
-        return section.depth.value > 0.0F && (rolling() ? metal::abs(place[0].value) : metal::length(place.value())) < beyond ? landed() : before;
-    });
+        const Outline_sample found = drawn ? outline(place, length) : boxed();
+        const Dual<2> edge = crumb > 0.0F ? found.edge + rough(ground.at, print.breadth, brownian, name) * (0.5F * crumb) : found.edge;
+        const auto resting = [&] {
+            const float2 span = rolling() ? float2(width, 0.0F) : float2(print.area / length, length);
+            const float2 share = ahead * ahead;
+            const float sharpest = 1.0F / print.reach;
+            const float2 bend = metal::clamp(float2(metal::dot(share.yx, ground.convexity), rolling() ? 0.0F : metal::dot(share, ground.convexity)), -sharpest, sharpest);
+            return 0.5F * (bend.x * (squared(place[0]) - span.x * span.x / 12.0F) + bend.y * (squared(place[1]) - span.y * span.y / 12.0F)) + level();
+        };
+        return edge.value < section.reach() + metal::length(edge.slope) ? indented(*this, before, ground, section, place, found, edge, resting(), name) : before;
+    };
+    return section.depth.value > 0.0F && (rolling() ? metal::abs(place[0].value) : metal::length(place.value())) < beyond ? landed() : before;
 }
 
 // --- [BEARING]

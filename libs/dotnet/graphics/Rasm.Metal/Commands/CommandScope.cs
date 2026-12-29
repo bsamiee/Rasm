@@ -507,14 +507,16 @@ internal sealed class CommandScope {
            from image in Produced(node, size, destination => encode(source, destination))
            select image;
 
+    private static ulong TextureVersion(XxHash128 hash) => ulong.CreateTruncating(hash.GetCurrentHashAsUInt128()) | 1UL;
+
     private IMTLTexture Dated(IMTLTexture texture, UInt128 digest, UInt128 content = default) {
-        _versions[texture.Handle] = (ulong)new XxHash128().Integer(digest).Integer(content).GetCurrentHashAsUInt128() | 1UL;
+        _versions[texture.Handle] = TextureVersion(new XxHash128().Integer(digest).Integer(content));
         return texture;
     }
 
     private ulong VersionOf(IMTLTexture texture)
         => _versions.TryGetValue(texture.Handle, out ulong own) ? own : Optional(texture.ParentTexture).Map(VersionOf).Filter(static held => held is not 0UL)
-            .Map(held => (ulong)new XxHash128().Integer(held).Integer((ulong)texture.ParentRelativeLevel).Integer((ulong)texture.ParentRelativeSlice).GetCurrentHashAsUInt128() | 1UL)
+            .Map(held => TextureVersion(new XxHash128().Integer(held).Integer((ulong)texture.ParentRelativeLevel).Integer((ulong)texture.ParentRelativeSlice)))
             .IfNone(0UL);
 
     private IMTLTexture Following(IMTLTexture copy, Seq<IMTLTexture> sources) {

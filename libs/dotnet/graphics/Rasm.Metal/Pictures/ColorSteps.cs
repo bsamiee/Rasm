@@ -55,7 +55,7 @@ internal static unsafe class ColorSteps {
             steps = pins.Of(program.Bytes),
             bytes = (nuint)program.Bytes.Length,
             step_count = (uint)steps.Count,
-            functions = pins.Of<imaging_color_function>(library.Map(_ => steps.Map(step => Named(step, pins)).ToArray()).IfNone([])),
+            functions = library.IsSome ? pins.Of<imaging_color_function>(steps.Map(step => Named(step, pins)).ToArray()) : null,
             textures = pins.Of<imaging_color_texture>(program.Handles.Map(static handle => new imaging_color_texture {
                 offset = (uint)handle.Offset, solid = (handle.Source is KernelVolume).Flag,
             }).ToArray()),
