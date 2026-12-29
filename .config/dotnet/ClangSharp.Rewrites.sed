@@ -3,7 +3,6 @@
 /^ *\[DllImport\(/,/;$/s/^( *)public static extern /\1internal static extern /
 s/^( *(public|internal) static )(partial class )/\1unsafe \3/
 s/^( *(public|internal) const )uint ([A-Za-z0-9_]+ = [0-9]{1,9};)$/\1int \3/
-s/ \? 1 : 0 \? / ? /g
 /partial struct _[A-Za-z0-9_]+_e__FixedBuffer$/ {
 N
 N
@@ -36,6 +35,7 @@ s/new ([A-Za-z0-9_.]*Vector[234])\n *\{/new \1(/
 s/\n *([xyzwXYZW]|GetElement\([0-3]\)) = ([^,]*),/ \2,/g
 s/,\n *\}/)/
 }
+s/ \? 1 : 0 \? / ? /g
 s/(^ +|\.|->)(as|base|checked|decimal|event|explicit|fixed|implicit|in|interface|internal|is|lock|object|operator|out|override|params|readonly|ref|string)([^A-Za-z0-9_ (]| [^A-Za-z0-9_ (@"[]|$)/\1@\2\3/g
 s/^( +)([A-Za-z0-9_.]+)\[\] (@?[A-Za-z0-9_]+ = )new (\2\[[0-9]+\])$/\1\2* \3stackalloc \4/
 s/(\([^()]* ([<>]|[<>=!]=) [^()]*\)) == 0/!\1/g
