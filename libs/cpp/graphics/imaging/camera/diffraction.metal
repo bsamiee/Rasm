@@ -124,7 +124,7 @@ template <typename Power>
     const auto power = [&](const float4 frequency, const metal::float2x4 axes) {
         const float4 closer = frequency / narrowest;
         const float4 seen = lanes_of<4, float>([&](const int lane) {
-            const float3 wave = graphics::shading::sampled(waves, (middle + closer[lane] * float2(axes[0][lane], axes[1][lane])) * float2(texture_extent(waves)) / float2(extent), filter).xyz;
+            const float3 wave = sampled(waves, (middle + closer[lane] * float2(axes[0][lane], axes[1][lane])) * float2(texture_extent(waves)) / float2(extent), filter).xyz;
             return safe_div(metal::length_squared(wave.xy), wave.z);
         });
         return seen * frequency * frequency * (side * side / star.iris.squeeze);

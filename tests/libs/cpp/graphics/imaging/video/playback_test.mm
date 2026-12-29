@@ -27,7 +27,7 @@ using test::metal::Operation_stage;
 // --- [SIGNALS]
 
 auto through(const imaging_video_standard& standard, imaging_video_wiring wiring) -> imaging_video_path {
-    imaging_video_path path{.standard = standard, .receiver = imaging_video_receiver_pal, .seed = 1U};
+    imaging_video_path path{.standard = standard, .receiver = standard.carrier.system == imaging_video_color_system_ntsc ? imaging_video_receiver_comb : imaging_video_receiver_pal, .seed = 1U};
     path.links[0] = {.channel = {.wiring = wiring}, .copies = 1U};
     path.receiver.gamma = standard.gamma;
     return path;
