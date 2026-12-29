@@ -145,14 +145,16 @@ auto closed_from(const Closing& pattern, Side side, double from, float stretch, 
     const auto counted = [&](double distance) {
         const auto toward = longer ? 1.0 : -1.0;
         const auto edge = 1.0 - toward * std::min(double{stretch}, 0.5);
-        const auto times = longer ? std::floor(from / distance) : std::ceil(from / distance);
-        return first(std::array{from, times * distance * edge, times * distance, (times + toward) * distance * edge, (times + toward) * distance, (times + 2.0 * toward) * distance});
+        const auto multiples = [&](double times) {
+            return first(std::array{from, times * distance * edge, times * distance, (times + toward) * distance * edge, (times + toward) * distance, (times + 2.0 * toward) * distance});
+        };
+        return distance > 0.0 ? multiples(longer ? std::floor(from / distance) : std::ceil(from / distance)) : std::optional{from};
     };
     const auto scanned = [&] {
         const auto place = [&](std::size_t index) { return from + static_cast<double>(index) * (longer ? pattern.finest : -pattern.finest); };
         return first(std::views::indices(places) | std::views::transform(place));
     };
-    return pattern.straight ? *pattern.straight > 0.0 ? counted(*pattern.straight) : std::optional{from} : scanned();
+    return pattern.straight ? counted(*pattern.straight) : scanned();
 }
 
 auto sizes_near(std::span<const shading_pattern_steps> stated, Side side, float from, float stretch) -> material_tile_sizes {

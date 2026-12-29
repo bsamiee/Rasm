@@ -145,7 +145,7 @@ auto spans_of(const Library& library, std::span<const Node> nodes) -> std::expec
         const auto before = questions.size();
         questions.append_range(parts | std::views::transform([&](const Part& part) -> std::optional<Question> {
             auto kernel = part.definition->name + "_span";
-            return library.queue->library(kernel) != nil ? std::optional{Question{.kernel = std::move(kernel), .record = node.made, .at = part.at}} : std::nullopt;
+            return library.queue->library(kernel) != nil ? std::optional<Question>{std::in_place, std::move(kernel), std::cref(node.made), part.at} : std::nullopt;
         }) | std::views::join);
         owners.insert(owners.end(), questions.size() - before, static_cast<std::size_t>(index));
     });

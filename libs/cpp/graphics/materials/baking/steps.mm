@@ -93,11 +93,13 @@ auto Recorder::enqueue(const Pass& pass) -> void {
 }
 
 auto Recorder::encode(Operation operation,
+    Planned& bindings,
     MTLSize extent,
     const std::map<std::uint32_t, id<MTLResource> _Nullable>& given,
     const std::map<std::uint32_t, id<MTLResource> _Nullable>& outputs,
     std::initializer_list<std::uint32_t> allocated) -> void {
-    std::ranges::for_each(std::views::concat(given, outputs), [&](const auto& entry) { operation.resources[entry.first].resource = entry.second; });
+    operation.resources = bindings.bound;
+    std::ranges::for_each(std::views::concat(given, outputs), [&](const auto& entry) { bindings.bound[entry.first].resource = entry.second; });
     operation.request = request_over(extent, held_roles(given), roles_of(outputs | std::views::keys) | roles_of(allocated));
     storing.outcome = storing.outcome.and_then([&] { return queue->steps(std::span{&operation, 1UZ}); }).and_then([&](const Recording& recording) { return send(recording.steps); });
 }

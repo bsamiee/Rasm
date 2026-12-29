@@ -12,6 +12,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "domain.hxx"
@@ -161,7 +162,11 @@ struct Surveys {
 
     auto plan(const Program& program, const Evaluations& evaluations, std::span<const Forming_plan> formings) -> void;
 
-    auto ask(Wanted_measures more) -> bool;
+    auto ask(Wanted_measures more) {
+        const Wanted_measures joined{.sky = wanted.sky || more.sky, .shape = wanted.shape || more.shape};
+        const bool changed = std::exchange(wanted, joined) != joined;
+        return held | std::views::filter([changed](const Relief_survey& survey) { return changed && survey.external; });
+    }
 
     auto forget() -> void;
 

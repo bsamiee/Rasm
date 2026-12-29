@@ -543,8 +543,10 @@ auto Bake::begin(const Output& wanted) -> std::expected<void, Failure> {
         return recorder->storing.outcome;
     };
     abandon();
-    const auto changed = domain.relief.texel_size.x > 0.0F && surveys.ask(wanted.measures()) ? std::optional{stages.program->surfaces.graph.formed} : std::nullopt;
-    std::ranges::for_each(changed, [this](std::size_t surface) { stages.drop(surface); });
+    std::ranges::for_each(surveys.ask(domain.relief.texel_size.x > 0.0F ? wanted.measures() : Wanted_measures{}), [this](Relief_survey& survey) {
+        survey.forget();
+        stages.drop(survey.source);
+    });
     return fitted(wanted.reduction, delivery.padding_bytes(wanted)).and_then([&] { return contain(queued).or_else(std::bind_front(&Bake::undone, this)); });
 }
 

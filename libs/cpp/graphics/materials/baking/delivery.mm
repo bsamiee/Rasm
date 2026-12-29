@@ -151,10 +151,24 @@ auto Delivery::write(const Output& output, id<MTLBuffer> state, const Tile& tile
         const auto at = (tile.lattice - base) / reduction;
         return Tile{.first = {.x = static_cast<std::uint32_t>(at.x), .y = static_cast<std::uint32_t>(at.y)}, .width = tile.width / reduction, .height = tile.height / reduction, .points = tile.points};
     };
-    const auto write_rows = [&](const Tile& stored, id<MTLTexture> into, std::uint64_t mask, bool whole) {
+    const auto mask = std::ranges::fold_left(output.planes, std::uint64_t{0U}, [](std::uint64_t held, const Plane& plane) static { return held | plane.rows(); });
+    const id<MTLTexture> _Nullable rows = mask != 0U ? row_tile(mask, step) : nil;
+
+    struct Destination {
+        id<MTLTexture> _Nullable texture;
+        Texels base;
+        std::uint64_t mask;
+        bool whole;
+    };
+
+    const std::array destinations{
+        Destination{.texture = output.rows, .base = output.window.first, .mask = output.row_mask, .whole = true}, Destination{.texture = rows, .base = output.base, .mask = mask, .whole = false}
+    };
+    const auto write_rows = [&](const Destination& target) {
+        const auto stored = placed(target.base);
         auto settings = stages_.domain.region(stored, stages_.side, tile.first);
-        settings.rows = mask;
-        settings.whole = whole ? 1U : 0U;
+        settings.rows = target.mask;
+        settings.whole = target.whole ? 1U : 0U;
         settings.words = reduction;
         const auto samples = reduction * reduction;
         const id<MTLBuffer> partials = samples > material_reduction_texels ? stages_.scratch_buffer("reduced area " + std::to_string(reduction), sizeof(Reduced_area) * step * step) : nil;
@@ -162,31 +176,28 @@ auto Delivery::write(const Output& output, id<MTLBuffer> state, const Tile& tile
             settings.word = index * material_reduction_texels;
             auto writing = stored.placed(Recorder::pass({.name = reduction > 1U ? "material_reduce" : "material_rows"},
                 stored,
-                {into, id<MTLTexture>{bounds.positions}, id<MTLTexture>{bounds.slots}},
+                {target.texture, id<MTLTexture>{bounds.positions}, id<MTLTexture>{bounds.slots}},
                 {{3U, state}, {4U, partials}},
                 settings));
             writing.weight = static_cast<double>(std::min<std::uint32_t>(material_reduction_texels, samples - settings.word));
             recorder.enqueue(writing);
         });
     };
-    const auto mask = std::ranges::fold_left(output.planes, std::uint64_t{0U}, [](std::uint64_t held, const Plane& plane) static { return held | plane.rows(); });
-    const auto write_planes = [&](id<MTLTexture> rows) {
-        const auto stored = placed(output.base);
-        auto settings = stages_.domain.region(stored, stages_.side);
-        settings.rows = mask;
-        write_rows(stored, rows, mask, false);
-        std::ranges::for_each(output.planes, [&](const Plane& plane) {
-            auto writing = stored.placed(Recorder::pass({.name = plane_kernel("material_export", plane.texture.pixelFormat)}, stored, {plane.texture, rows}, {}, settings));
-            writing.arguments.push_back({.slot = 0U, .value = bytes(plane.lanes)});
-            recorder.enqueue(writing);
-        });
+    std::ranges::for_each(destinations | std::views::filter([](const Destination& target) static { return target.texture != nil; }), write_rows);
+    const auto stored = placed(output.base);
+    auto settings = stages_.domain.region(stored, stages_.side);
+    settings.rows = mask;
+    const auto planes = rows != nil ? std::span<const Plane>{output.planes} : std::span<const Plane>{};
+    const auto exported = [&](const Plane& plane) {
+        auto writing = stored.placed(Recorder::pass({.name = plane_kernel("material_export", plane.texture.pixelFormat)}, stored, {plane.texture, rows}, {}, settings));
+        writing.arguments.push_back({.slot = 0U, .value = bytes(plane.lanes)});
+        return writing;
     };
-    std::ranges::for_each(filled(output.rows), [&](id<MTLTexture> into) { write_rows(placed(output.window.first), into, output.row_mask, true); });
-    std::ranges::for_each(mask != 0U ? filled(row_tile(mask, step)) : std::nullopt, write_planes);
-    std::ranges::for_each(std::views::indices(output.ranged ? 1 : 0), [&](int) {
-        recorder.enqueue(tile.placed(Recorder::pass(
-            {.name = "material_rows_measured"}, tile, {id<MTLTexture>{bounds.positions}, id<MTLTexture>{bounds.slots}}, {{0U, range_}, {3U, state}}, stages_.domain.region(tile, stages_.side))));
+    const auto measured = filled(output.ranged ? range_ : nil).transform([&](id<MTLBuffer> range) {
+        return tile.placed(Recorder::pass(
+            {.name = "material_rows_measured"}, tile, {id<MTLTexture>{bounds.positions}, id<MTLTexture>{bounds.slots}}, {{0U, range}, {3U, state}}, stages_.domain.region(tile, stages_.side)));
     });
+    std::ranges::for_each(std::views::concat(planes | std::views::transform(exported), measured), [&](const scheduling::Pass& pass) { recorder.enqueue(pass); });
 }
 
 auto Delivery::measured() const -> material_measure {

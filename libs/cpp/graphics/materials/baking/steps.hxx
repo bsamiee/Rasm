@@ -91,17 +91,18 @@ struct Recorder {
     template <auto Plan>
     auto enqueue(const auto& asked, MTLSize extent, const std::map<std::uint32_t, id<MTLResource> _Nullable>& given, const std::map<std::uint32_t, id<MTLResource> _Nullable>& wanted) -> void {
         Planned outputs{};
-        encode({.planner = scheduling::planner_of<Plan>, .record = &asked, .resources = outputs.bound}, extent, given, wanted);
+        encode({.planner = scheduling::planner_of<Plan>, .record = &asked}, outputs, extent, given, wanted);
     }
 
     template <auto Plan>
     auto run(const auto& asked, MTLSize extent, const std::map<std::uint32_t, id<MTLResource> _Nullable>& given, std::initializer_list<std::uint32_t> roles) -> Planned {
         Planned outputs{};
-        encode({.planner = scheduling::planner_of<Plan>, .record = &asked, .resources = outputs.bound}, extent, given, {}, roles);
+        encode({.planner = scheduling::planner_of<Plan>, .record = &asked}, outputs, extent, given, {}, roles);
         return outputs;
     }
 
     auto encode(scheduling::Operation operation,
+        Planned& bindings,
         MTLSize extent,
         const std::map<std::uint32_t, id<MTLResource> _Nullable>& given,
         const std::map<std::uint32_t, id<MTLResource> _Nullable>& outputs,

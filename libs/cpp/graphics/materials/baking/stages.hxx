@@ -41,6 +41,7 @@ struct Surface_cut {
 struct Cut_place {
     Window source{};
     std::uint32_t reduction{};
+    bool identifying{};
     std::vector<std::array<std::uint32_t, 4U>> tiles{};
 
     auto operator==(const Cut_place&) const -> bool = default;

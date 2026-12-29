@@ -72,32 +72,38 @@ auto pieces_side(double texels) -> std::uint32_t {
 }
 
 auto planes_of(const Relief_requests& requests, const Relief_survey& survey) -> std::map<Formed_map, Formed_plane> {
-    std::map<Formed_map, Formed_plane> made{};
     const auto lanes = [](material_property property, std::uint32_t count) static { return lanes_of(std::array{material_lane{.property = property}}, 0U, count); };
-    const auto state = [&](Formed_map map, MTLPixelFormat format, std::vector<material_lane> held) { made.emplace(map, Formed_plane{.format = format, .lanes = std::move(held)}); };
-    const auto stated = [&](Formed_map map, MTLPixelFormat format, material_property property) { state(map, format, lanes(property, material_property_lanes(property))); };
-    std::ranges::for_each(requests.weathering, [&](const imaging_relief_erosion& weather) {
+    const auto plane = [](Formed_map map, MTLPixelFormat format, std::vector<material_lane> held) static { return std::pair{map, Formed_plane{.format = format, .lanes = std::move(held)}}; };
+    const auto stated = [&](Formed_map map, MTLPixelFormat format, material_property property) { return plane(map, format, lanes(property, material_property_lanes(property))); };
+    const auto weathered = [&] {
         const auto colored = [&](material_property color, material_property beside) {
             auto held = lanes(color, 3U);
             held.push_back({.property = beside});
             return held;
         };
-        state(Formed_map::matter,
-            MTLPixelFormatRGBA16Float,
-            {{.property = material_property_hardness}, {.property = material_property_pores}, {.property = material_property_moisture}, {.property = material_property_loose}});
-        state(Formed_map::bed, MTLPixelFormatRGBA16Float, colored(material_property_base, material_property_visibility));
-        state(Formed_map::grains, MTLPixelFormatRGBA16Float, lanes(material_property_matter, 3U));
-        state(Formed_map::falls, MTLPixelFormatRG16Float, {{.property = material_property_rain}, {.property = material_property_dustfall}});
-        state(Formed_map::stance, MTLPixelFormatRGBA16Float, colored(material_property_facing, material_property_splash));
-        const auto sources = carries(weather) ? std::optional{material_property_deposit} : std::nullopt;
-        std::ranges::for_each(sources, [&](material_property property) { state(Formed_map::sources, MTLPixelFormatR32Float, lanes(property, 1U)); });
-    });
-    const auto relief = reads_heights(requests, survey) ? std::optional{material_property_coat_height} : std::nullopt;
-    const auto pieces = std::ranges::any_of(survey.fields, &Relief_field::pieces) ? std::optional{material_property_element} : std::nullopt;
-    std::ranges::for_each(relief, [&](material_property property) { state(Formed_map::relief, MTLPixelFormatR32Float, lanes(property, 1U)); });
-    std::ranges::for_each(pieces, [&](material_property property) { state(Formed_map::pieces, MTLPixelFormatR32Uint, lanes(property, 1U)); });
-    std::ranges::for_each(requests.wash, [&](const material_wash& wash) { stated(Formed_map::taken, wash.lane == 0U ? MTLPixelFormatR32Float : MTLPixelFormatRGBA32Float, wash.property); });
-    std::ranges::for_each(requests.grouping, [&](const material_grouping& rule) { stated(Formed_map::divided, MTLPixelFormatRGBA32Float, rule.property); });
+        return std::array{
+                   plane(Formed_map::matter,
+                       MTLPixelFormatRGBA16Float,
+                       {{.property = material_property_hardness}, {.property = material_property_pores}, {.property = material_property_moisture}, {.property = material_property_loose}}),
+                   plane(Formed_map::bed, MTLPixelFormatRGBA16Float, colored(material_property_base, material_property_visibility)),
+                   plane(Formed_map::grains, MTLPixelFormatRGBA16Float, lanes(material_property_matter, 3U)),
+                   plane(Formed_map::falls, MTLPixelFormatRG16Float, {{.property = material_property_rain}, {.property = material_property_dustfall}}),
+                   plane(Formed_map::stance, MTLPixelFormatRGBA16Float, colored(material_property_facing, material_property_splash))
+               }
+               | std::views::as_rvalue
+               | std::ranges::to<std::map<Formed_map, Formed_plane>>();
+    };
+    auto made = requests.weathering ? weathered() : std::map<Formed_map, Formed_plane>{};
+    made.insert_range(
+        std::array{
+            requests.weathering && carries(*requests.weathering) ? std::optional{plane(Formed_map::sources, MTLPixelFormatR32Float, lanes(material_property_deposit, 1U))} : std::nullopt,
+            reads_heights(requests, survey) ? std::optional{plane(Formed_map::relief, MTLPixelFormatR32Float, lanes(material_property_coat_height, 1U))} : std::nullopt,
+            std::ranges::any_of(survey.fields, &Relief_field::pieces) ? std::optional{plane(Formed_map::pieces, MTLPixelFormatR32Uint, lanes(material_property_element, 1U))} : std::nullopt,
+            requests.wash.transform([&](const material_wash& wash) { return stated(Formed_map::taken, wash.lane == 0U ? MTLPixelFormatR32Float : MTLPixelFormatRGBA32Float, wash.property); }),
+            requests.grouping.transform([&](const material_grouping& rule) { return stated(Formed_map::divided, MTLPixelFormatRGBA32Float, rule.property); })
+        }
+        | std::views::join
+        | std::views::as_rvalue);
     return made;
 }
 
@@ -223,13 +229,6 @@ auto Surveys::maps_of(std::size_t evaluation) const -> std::map<std::uint32_t, F
     return readings[evaluation]
            | std::views::transform([this](const Field_reading& read) { return std::pair{read.field, Field_maps{.relief = map_at(read.relief), .pieces = map_at(read.pieces)}}; })
            | std::ranges::to<std::map<std::uint32_t, Field_maps>>();
-}
-
-auto Surveys::ask(Wanted_measures more) -> bool {
-    const Wanted_measures joined{.sky = wanted.sky || more.sky, .shape = wanted.shape || more.shape};
-    const bool changed = std::exchange(wanted, joined) != joined;
-    std::ranges::for_each(held | std::views::filter([=](const Relief_survey& survey) { return changed && survey.external; }), &Relief_survey::forget);
-    return changed;
 }
 
 auto Surveys::forget() -> void {

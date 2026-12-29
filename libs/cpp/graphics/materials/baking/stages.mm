@@ -495,7 +495,7 @@ auto Stages::forget() -> void {
 // --- [KEPT_SURFACES]
 
 auto Stages::keep(const Window& source, std::uint32_t reduction, std::span<const Tile> tiles, double room) -> void {
-    const Cut_place place{.source = source, .reduction = reduction, .tiles = tiles | std::views::transform([](const Tile& tile) static {
+    const Cut_place place{.source = source, .reduction = reduction, .identifying = identifying, .tiles = tiles | std::views::transform([](const Tile& tile) static {
                               return std::array{tile.first.x, tile.first.y, tile.width, tile.height};
                           }) | std::ranges::to<std::vector>()};
     const auto rows = std::ranges::fold_left(tiles | std::views::transform(&Tile::height), 0UZ, std::plus{});
