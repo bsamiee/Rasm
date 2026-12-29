@@ -1184,7 +1184,7 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
 
  OIDN_NAMESPACE_BEGIN
 
-@@ -103,14 +104,14 @@
+@@ -103,14 +104,15 @@
        weightDataType = DataType::Float16;
        tensorLayout   = TensorLayout::hwc;
        weightLayout   = TensorLayout::oihw;
@@ -1193,6 +1193,7 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
 +      streamRows     = 32;
  
 -      minTileAlignment = 32; // MPS convolution seems to require this for consistent output
++      minTileAlignment = 32;
  
        systemMemorySupported  = false;
        managedMemorySupported = false; // unsupported due to manual synchronization
