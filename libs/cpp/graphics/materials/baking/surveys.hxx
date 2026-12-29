@@ -73,7 +73,7 @@ struct Field_reading {
 enum class Formed_map : std::uint8_t { relief, matter, bed, grains, falls, stance, sources, taken, divided, pieces };
 
 struct Formed_plane {
-    MTLPixelFormat format;
+    MTLPixelFormat format{};
     std::vector<material_lane> lanes;
     id<MTLTexture> _Nullable texture{};
 };

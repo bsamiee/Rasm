@@ -92,14 +92,14 @@ auto planned(const effect_population& asked, const scheduling_request& request) 
         const auto content = scheduling::counts(threads);
         scheduling::Reads driven;
         driven.records.emplace_back(emission);
+        auto chain = chain_of(fields);
         const auto followed = [&] {
-            auto chain = chain_of(fields);
             driven.constants = {chain.form, chain.kinds};
             driven.handles = chain.handles(plan, effect_population_role_followed, driven.records.size());
-            driven.records.emplace_back().bytes = std::move(chain.bytes);
             return std::array{"population_count", "population_emit", "population_part"};
         };
         const auto [count_sites, emit_sites, part_sites] = header.steps > 0U ? followed() : std::array{"population_count_plain", "population_emit_plain", "population_part_plain"};
+        driven.records.emplace_back().bytes = std::move(chain.bytes);
         const auto over = [&](const char* function) {
             return scheduling_pass{.function = function, .grid = {emission.tiles, emission.tiles, deep}, .cut = scheduling_axis_flags_all, .weight = weights.tile};
         };

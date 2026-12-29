@@ -518,12 +518,12 @@ struct Sprite {
         return float2(soft_disc_coverage(stamp.element.size, along, drawn.softness, float2(pixel / facing.squeeze, pixel)), 0.0F);
     }
 
-    MEANING("Shares its fill and its outline cover") auto outlined(const Stamp stamp) const -> float2 {
-        const effect_population_style style = drawn.style;
+    MEANING("Shares its fill and its outline cover") [[gnu::noinline]] auto outlined(const thread Stamp& stamp) const -> float2 {
+        const auto& style = drawn.style;
         const Facing facing(stamp.attitude, drawn.thinness);
         const float size = metal::max(stamp.element.size, pixel);
         const float scale = drawn.program.count == 0U ? 1.0F : size / drawn.radius;
-        const auto sampled = [&](const float2 offset) {
+        const auto sampled = [&](const float2 offset) __attribute__((noinline)) {
             const float2 local = facing.local(offset);
             const Shape_sample<float> shape =
                 drawn.program.count == 0U ? Shape_sample<float>{metal::length(local) - size, INFINITY} : Shape_program{outline, drawn.program}(local.x / scale, local.y / scale).scaled(scale);
@@ -534,7 +534,7 @@ struct Sprite {
         const float outer = style.outline_offset + style.outline_width;
         const float margin = metal::abs(style.roughness) + 0.5F * band;
         const bool torn = style.roughness != 0.0F && shape.distance >= metal::min(style.outline_offset, 0.0F) - margin && shape.distance <= metal::max(outer, 0.0F) + margin;
-        const auto strayed = [&] {
+        const auto strayed = [&]() __attribute__((noinline)) {
             const Field_site place(Surface_location{float3(facing.local(stamp.offset), 0.0F), float3(pixel, 0.0F, 0.0F), float3(0.0F, pixel, 0.0F)});
             return style.roughness * (1.0F - 2.0F * metal::saturate(with<&field_noise::seed>(style.edge, branch(style.edge.seed, stamp.element.key)).share(place).value));
         };
