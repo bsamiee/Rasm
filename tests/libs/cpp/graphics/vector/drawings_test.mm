@@ -121,7 +121,7 @@ auto check_colors(const Drawing& drawing, const auto& color, Tolerance tolerance
 
 auto painted(std::uint32_t width, std::uint32_t height, vector_paint ink) -> Drawing {
     ink.tint = {1, 1, 1, 1};
-    ink.mixing = shading_color_mixing_encoded;
+    ink.mixing = shading_color_mixing_linear;
     Drawing drawing{width, height};
     drawing.draw(drawing.path(Outline::rectangle(0, 0, width, height)), drawing.paint(ink));
     return drawing;
@@ -184,7 +184,7 @@ auto bounded_drawings() -> std::vector<Bounded> {
 
 // --- [OUTLINES]
 
-TEST_CASE("Fill and stroke share the exact area their edges cut from a pixel", "[gpu][vector]") {
+TEST_CASE("Fill and stroke share the exact area their edges cut from a pixel", "[native][gpu][vector]") {
     const float width = GENERATE(0.25F, 1.0F, 3.0F);
     const float edge = GENERATE(2.0F, 2.25F, 2.5F);
     CAPTURE(width, edge);
@@ -213,7 +213,7 @@ TEST_CASE("A fill covers what its rule says of its outline", "[gpu][vector]") {
 
 // --- [STROKES]
 
-TEST_CASE("A path drawn over itself is covered once, level runs included", "[gpu][vector]") {
+TEST_CASE("A path drawn over itself is covered once, level runs included", "[native][gpu][vector]") {
     constexpr std::array<simd_double2, 4> bend{{{2, 7.1}, {11.4, 8.47}, {20, 8.47}, {29, 12}}};
     Drawing drawing{32U, 16U};
     drawing.draw(drawing.path(Outline::line(bend) + Outline::line(bend)), drawing.solid()).stroke =
@@ -223,7 +223,7 @@ TEST_CASE("A path drawn over itself is covered once, level runs included", "[gpu
     });
 }
 
-TEST_CASE("Strokes set to one side of a sharp outline fill the band between it and its parallel", "[gpu][vector]") {
+TEST_CASE("Strokes set to one side of a sharp outline fill the band between it and its parallel", "[native][gpu][vector]") {
     const double side = GENERATE(1.0, -1.0);
     CAPTURE(side);
     constexpr std::array<simd_double2, 3> corners{{{4.3, 5.2}, {59.6, 9.1}, {8.7, 30.4}}};
@@ -238,7 +238,7 @@ TEST_CASE("Strokes set to one side of a sharp outline fill the band between it a
     });
 }
 
-TEST_CASE("Dashes keep their arc length around a circle", "[gpu][vector]") {
+TEST_CASE("Dashes keep their arc length around a circle", "[native][gpu][vector]") {
     constexpr simd_double2 center{24.3, 23.8};
     constexpr double radius = 20;
     constexpr double period = 2 * std::numbers::pi * radius / 12;
@@ -256,7 +256,7 @@ TEST_CASE("Dashes keep their arc length around a circle", "[gpu][vector]") {
         Tolerance{.absolute = 0.05});
 }
 
-TEST_CASE("Dashes follow arc length along a curve, drawing nothing where only its hull is in view", "[gpu][vector]") {
+TEST_CASE("Dashes follow arc length along a curve, drawing nothing where only its hull is in view", "[native][gpu][vector]") {
     const auto controls =
         GENERATE(values<std::array<simd_double2, 4>>({{{{-30, 40}, {-30, -30}, {-30, -30}, {40, -30}}}, {{{-6, 64}, {-6, -6}, {-6, -6}, {64, -6}}}, {{{2, 8}, {4, 8}, {6, 8}, {62, 8}}}}));
     constexpr double on = 5;
@@ -281,7 +281,7 @@ TEST_CASE("Dashes follow arc length along a curve, drawing nothing where only it
         Tolerance{.absolute = 0.08});
 }
 
-TEST_CASE("Dashes of no length leave a round dot at every period, corners included", "[gpu][vector]") {
+TEST_CASE("Dashes of no length leave a round dot at every period, corners included", "[native][gpu][vector]") {
     Drawing drawing{24U, 24U};
     drawing.dashes = {0, 6};
     drawing.draw(drawing.path(Outline::rectangle(6, 6, 12, 12)), drawing.solid()).stroke =
@@ -296,7 +296,7 @@ TEST_CASE("Dashes of no length leave a round dot at every period, corners includ
 
 // --- [GROUPS]
 
-TEST_CASE("Overlapping shapes give the formulas of ISO 32000 in each kind of group", "[gpu][vector]") {
+TEST_CASE("Overlapping shapes give the formulas of ISO 32000 in each kind of group", "[native][gpu][vector]") {
     struct Element {
         simd_double4 box;
         simd_double3 color;
@@ -352,7 +352,7 @@ TEST_CASE("Overlapping shapes give the formulas of ISO 32000 in each kind of gro
     });
 }
 
-TEST_CASE("A mask of colors weighs them as PDF, as CSS or as its group says", "[gpu][vector]") {
+TEST_CASE("A mask of colors weighs them as PDF, as CSS or as its group says", "[native][gpu][vector]") {
     struct Weighed {
         simd_double3 share;
         packed_float3 weights;
@@ -379,7 +379,7 @@ TEST_CASE("A mask of colors weighs them as PDF, as CSS or as its group says", "[
     check_colors(drawing, [=](float, float) { return std::array{expected, expected, expected, expected}; }, Tolerance{.absolute = 1e-4});
 }
 
-TEST_CASE("Masks multiply their opacity over the area all shapes share", "[gpu][vector]") {
+TEST_CASE("Masks multiply their opacity over the area all shapes share", "[native][gpu][vector]") {
     const float opacity = GENERATE(0.0F, 0.375F, 1.0F);
     CAPTURE(opacity);
     Drawing drawing{12U, 8U, simd_float4{0, 0, 1, 0.25F}};
@@ -399,7 +399,7 @@ TEST_CASE("Masks multiply their opacity over the area all shapes share", "[gpu][
         Tolerance{.absolute = 0.012});
 }
 
-TEST_CASE("Shapes show nothing in tiles their mask surrounds without reaching", "[gpu][vector]") {
+TEST_CASE("Shapes show nothing in tiles their mask surrounds without reaching", "[native][gpu][vector]") {
     Drawing drawing{40U, 40U};
     const auto ink = drawing.solid();
     drawing.group({.clip = vector_none, .mask_count = 1U}, [&] {
@@ -415,7 +415,7 @@ TEST_CASE("Shapes show nothing in tiles their mask surrounds without reaching", 
         Tolerance{.absolute = 0.012});
 }
 
-TEST_CASE("Strokes stay above an opaque layer in tiles their fill leaves empty", "[gpu][vector]") {
+TEST_CASE("Strokes stay above an opaque layer in tiles their fill leaves empty", "[native][gpu][vector]") {
     Drawing drawing{40U, 24U};
     drawing.draw(drawing.path(Outline::rectangle(0, 0, 40, 24)), drawing.solid(0, 0, 1));
     const auto box = drawing.path(Outline::rectangle(16, 8, 8, 8));
@@ -427,7 +427,7 @@ TEST_CASE("Strokes stay above an opaque layer in tiles their fill leaves empty",
     });
 }
 
-TEST_CASE("Painter order holds past the shapes of one group, the steps of one dispatch and tiles an opaque shape hides", "[gpu][vector]") {
+TEST_CASE("Painter order holds past the shapes of one group, the steps of one dispatch and tiles an opaque shape hides", "[native][gpu][vector]") {
     constexpr std::uint32_t strong = 33;
     const auto layers = GENERATE(31U, 33U, 16'384U);
     CAPTURE(layers);
@@ -452,7 +452,7 @@ TEST_CASE("Painter order holds past the shapes of one group, the steps of one di
         Tolerance{.absolute = 1e-5 + 0x1p-24 * layers});
 }
 
-TEST_CASE("Dissolve shows whole ink or the untouched page, at the rate of its opacity", "[gpu][vector]") {
+TEST_CASE("Dissolve shows whole ink or the untouched page, at the rate of its opacity", "[native][gpu][vector]") {
     Drawing drawing{64U, 64U, simd_float4{0, 0, 1, 1}};
     drawing.draw(drawing.path(Outline::rectangle(0, 0, 64, 64)), drawing.solid(1, 0, 0, 0.25F), shading_blend_mode_dissolve);
     const auto pixels = rendered(drawing);
@@ -463,7 +463,7 @@ TEST_CASE("Dissolve shows whole ink or the untouched page, at the rate of its op
 
 // --- [PAINTS]
 
-TEST_CASE("Radial gradients take the larger circle through each point, focus inside or outside", "[gpu][vector]") {
+TEST_CASE("Radial gradients take the larger circle through each point, focus inside or outside", "[native][gpu][vector]") {
     constexpr double unit = 0.0625;
     constexpr double least = 0.1;
     constexpr double growth = 1 - least;
@@ -497,7 +497,7 @@ TEST_CASE("Radial gradients take the larger circle through each point, focus ins
     });
 }
 
-TEST_CASE("Gradients average a hard stop and the seam of a turn over the pixels they cross", "[gpu][vector]") {
+TEST_CASE("Gradients average a hard stop and the seam of a turn over the pixels they cross", "[native][gpu][vector]") {
     struct Edged {
         std::vector<vector_stop> stops;
         packed_float3x2 frame;
@@ -518,7 +518,7 @@ TEST_CASE("Gradients average a hard stop and the seam of a turn over the pixels 
     CHECK_THAT(column, RangeEquals(levels, Tolerance{.absolute = 0.01}));
 }
 
-TEST_CASE("Mesh gradients return the color of the patch point under each pixel", "[gpu][vector]") {
+TEST_CASE("Mesh gradients return the color of the patch point under each pixel", "[native][gpu][vector]") {
     constexpr std::array<simd_float2, 4> corners{{{2, 3}, {30, 1}, {4, 29}, {27, 31}}};
     constexpr simd_float2 bulge{3, 5};
     const auto point = [&](std::size_t index) {
@@ -559,7 +559,7 @@ TEST_CASE("Mesh gradients return the color of the patch point under each pixel",
 
 // --- [RESULTS]
 
-TEST_CASE("Distance, direction and coverage are those of the outline all nodes leave together", "[gpu][vector]") {
+TEST_CASE("Distance, direction and coverage are those of the outline all nodes leave together", "[native][gpu][vector]") {
     constexpr std::uint32_t side = 48;
     constexpr double reach = 24;
     const auto [name, draw, depth] = GENERATE(from_range(bounded_drawings()));

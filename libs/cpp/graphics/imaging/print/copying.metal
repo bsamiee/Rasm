@@ -67,7 +67,7 @@ struct Open_page {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto softened(const metal::texture2d<float, metal::access::sample> picture, const float2 uv, const float deviation) -> float4 {
-    constexpr uint reads = 12U;
+    constexpr uint reads = 48U;
     const float2 extent = float2(texture_extent(picture));
     const float variance = deviation * deviation;
     return graphics::imaging::softened(graphics::imaging::Overlapping_levels{picture, extent}, uv * extent, float3(variance, variance, 0.0F), reads, imaging_blur_edge_clamp);

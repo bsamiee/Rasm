@@ -255,7 +255,8 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Random stacks reflect the same ligh
     std::ranges::for_each(albedo, [](const auto& sum) static { CHECK(std::ranges::max(sum | std::views::take(3)) <= 1.05); });
 }
 
-TEST_CASE_METHOD(graphics::shading::Probes, "One evaluation lights metal, plaster and lacquer as sampling a small lamp does, at grazing and across a brushed face too", "[gpu][shading][reflectance]") {
+TEST_CASE_METHOD(
+    graphics::shading::Probes, "One evaluation lights metal, plaster and lacquer as sampling a small lamp does, at grazing and across a brushed face too", "[native][gpu][shading][reflectance]") {
     constexpr std::uint32_t repeats = 64;
     const auto struck = [](const Strike& strike) static {
         auto surface = Finish{.dusty = 0.5F, .metal = strike.metal, .brushed = strike.brushed, .coat = strike.coat, .coat_roughness = 0.1F, .coat_ior = 1.5F}.surface(strike.roughness);
@@ -285,7 +286,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "One evaluation lights metal, plaste
     });
 }
 
-TEST_CASE_METHOD(graphics::shading::Probes, "A metal under a clear coat mirrors its surroundings where the coat bends them", "[gpu][shading][reflectance]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "A metal under a clear coat mirrors its surroundings where the coat bends them", "[native][gpu][shading][reflectance]") {
     constexpr std::uint32_t repeats = 64;
 
     struct Divide {
@@ -308,7 +309,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "A metal under a clear coat mirrors 
     });
 }
 
-TEST_CASE_METHOD(graphics::shading::Probes, "Gloss lacquer mirrors the bars of a window where they stand", "[gpu][shading][reflectance]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "Gloss lacquer mirrors the bars of a window where they stand", "[native][gpu][shading][reflectance]") {
     constexpr std::uint32_t repeats = 256;
     constexpr std::size_t side = 128;
     constexpr std::size_t bar = 4;
@@ -348,7 +349,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Gloss lacquer mirrors the bars of a
 }
 
 TEST_CASE_METHOD(
-    graphics::shading::Probes, "A crack in glass mirrors what lies behind over the band Snell's law gives it, from both faces of a pane and inside a body", "[gpu][shading][reflectance]") {
+    graphics::shading::Probes, "A crack in glass mirrors what lies behind over the band Snell's law gives it, from both faces of a pane and inside a body", "[native][gpu][shading][reflectance]") {
     constexpr float thickness = 0.006F;
     constexpr float through = std::numeric_limits<float>::max();
     const auto glass = Finish{.transmission = 1, .thickness = thickness}.surface(0.1F);

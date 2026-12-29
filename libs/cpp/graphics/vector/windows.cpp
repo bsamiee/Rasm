@@ -130,7 +130,7 @@ struct Shared_buffer {
         });
     }
 
-    auto content(bool zeroed = false) const -> scheduling_resource { return buffer(bytes, zeroed); }
+    auto content() const -> scheduling_resource { return buffer(bytes); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -591,7 +591,7 @@ private:
     }
 
     auto made(const Shared_buffer& held) -> Resource {
-        return held.empty ? plan_.get().scratch(held.content(true)) : plan_.get().holds(held.role) ? plan_.get().supplied(held.role, held.content()) : plan_.get().result(held.role, held.content());
+        return held.empty ? plan_.get().scratch(held.content()) : plan_.get().holds(held.role) ? plan_.get().supplied(held.role, held.content()) : plan_.get().result(held.role, held.content());
     }
 
     auto ramp_rows() -> std::array<Slice, 4> {

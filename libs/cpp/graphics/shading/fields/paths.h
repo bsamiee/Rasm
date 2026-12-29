@@ -309,7 +309,7 @@ struct Path_tree {
             const float gone = metal::length(at);
             const float lead = best.leaning - place.leaning;
             const bool tied = !joined || metal::abs(lead) * gone <= apart + rounding * gone;
-            const bool shared = !own && (joined || metal::max(place.leaning, best.leaning) == 0.0F) && place.side != best.side;
+            const bool shared = !own && ((joined && place.ended() && best.ended()) || metal::max(place.leaning, best.leaning) == 0.0F) && place.side != best.side;
             return (!tied ? lead > 0.0F : shared ? place.side < best.side : closer) ? place : best;
         };
         const auto cornered = [&] {

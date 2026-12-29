@@ -571,7 +571,15 @@ struct Placed_stroke {
         const float rounding = metal::max(0x1p-14F * metal::abs(reach), 8.0F * FLT_EPSILON * metal::length(arriving.end));
         return metal::distance(arriving.parallel(at.x, reach).point, leaving.parallel(at.y, reach).point) <= rounding ? at : untrimmed;
     };
-    return metal::sign(reach) * wedge(arriving.direction(1.0F), leaving.direction(0.0F)) > smooth ? solved() : untrimmed;
+    const float2 before = arriving.direction(1.0F);
+    const float2 after = leaving.direction(0.0F);
+    const float turn = wedge(before, after);
+    const auto straight = [&] {
+        const float inset_length = reach * turn / (1.0F + metal::dot(before, after));
+        const float2 lengths(metal::length(arriving.end - arriving.start), metal::length(leaving.end - leaving.start));
+        return metal::all(inset_length <= lengths) ? untrimmed + float2(-inset_length, inset_length) / lengths : untrimmed;
+    };
+    return metal::sign(reach) * turn > smooth ? (arriving.straight() && leaving.straight() ? straight() : solved()) : untrimmed;
 }
 
 // --- [TRACING]

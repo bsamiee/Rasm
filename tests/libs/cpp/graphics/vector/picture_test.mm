@@ -195,7 +195,7 @@ TEST_CASE("A picture has the exact area of its outline in every pixel by every r
     }
 }
 
-TEST_CASE("New paint shows without a new outline", "[gpu][vector]") {
+TEST_CASE("New paint shows without a new outline", "[native][gpu][vector]") {
     @autoreleasepool {
         const Canvas canvas{side, side};
         const auto red = square();
@@ -242,7 +242,7 @@ TEST_CASE("A drawing is refused by the row that cannot be drawn", "[vector]") {
     CHECK(refusal.row == row);
 }
 
-TEST_CASE("A picture refuses a drawing, a view or a result it cannot draw, and draws after it", "[gpu][vector]") {
+TEST_CASE("A picture refuses a drawing, a view or a result it cannot draw, and draws after it", "[native][gpu][vector]") {
     @autoreleasepool {
         const Canvas canvas{side, side};
         const auto drawing = square();

@@ -120,7 +120,7 @@ auto each_pixel(std::span<const std::array<float, 4>> pixels, std::uint32_t widt
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("A picture one map pushes past its edge comes back whole, unless that map ends at its edge", "[gpu][warp]") {
+TEST_CASE("A picture one map pushes past its edge comes back whole, unless that map ends at its edge", "[native][gpu][warp]") {
     const auto edge = GENERATE(imaging_warp_edge_open, imaging_warp_edge_black);
     CAPTURE(edge);
     @autoreleasepool {
