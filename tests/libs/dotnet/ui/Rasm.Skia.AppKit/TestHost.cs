@@ -35,15 +35,8 @@ public sealed class TestHost {
     }).GetAwaiter().GetResult();
 
     internal static Task RunAsync(Action work) {
-        TaskCompletionSource done = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        DispatchQueue.MainQueue.DispatchAsync(() => {
-            try {
-                work();
-                done.SetResult();
-            } catch (Exception error) {
-                done.SetException(error);
-            }
-        });
-        return done.Task;
+        Task done = new(work, TaskCreationOptions.RunContinuationsAsynchronously);
+        DispatchQueue.MainQueue.DispatchAsync(() => done.RunSynchronously(TaskScheduler.Default));
+        return done;
     }
 }

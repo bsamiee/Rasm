@@ -27,7 +27,8 @@ public sealed class MetalImagesTests {
         IMTLDevice device = GraphiteDevice.Shared.ThrowIfFail().Device;
         byte[] texels = Texels(texel);
         using IMTLTexture texture = Private(device, format, MTLTextureUsage.ShaderRead, texels, texel);
-        using ImageSource source = MetalImages.Backed(texture, new Owner()).ThrowIfFail();
+        using Owner owner = new();
+        using ImageSource source = MetalImages.Backed(texture, owner).ThrowIfFail();
         ImageSource.Backed backed = Assert.IsType<ImageSource.Backed>(source);
 
         using SKImage first = backed.Open(new PaintDevice.Raster()).ThrowIfFail();
@@ -52,7 +53,7 @@ public sealed class MetalImagesTests {
             PixelFormat = MTLPixelFormat.RGBA8Unorm, Width = (nuint)s_size.Width, Height = (nuint)s_size.Height, StorageMode = MTLStorageMode.Shared, Usage = MTLTextureUsage.ShaderRead,
         };
         using IMTLTexture texture = Assert.IsType<IMTLTexture>(storage.CreateTexture(descriptor, 0, stride), exactMatch: false);
-        Owner owner = new();
+        using Owner owner = new();
         ImageSource source = MetalImages.Backed(texture, owner).ThrowIfFail();
         ImageSource.Backed backed = Assert.IsType<ImageSource.Backed>(source);
         SKImage first = backed.Open(new PaintDevice.Raster()).ThrowIfFail();
@@ -73,7 +74,7 @@ public sealed class MetalImagesTests {
     public void AFormatWithoutASkiaEncodingIsRefusedAndItsOwnerLetGo() {
         IMTLDevice device = GraphiteDevice.Shared.ThrowIfFail().Device;
         using IMTLTexture depth = Private(device, MTLPixelFormat.R32Float, MTLTextureUsage.ShaderRead, new byte[4 * s_size.Width * s_size.Height], 4);
-        Owner owner = new();
+        using Owner owner = new();
 
         Fin<ImageSource> refused = MetalImages.Backed(depth, owner);
 
@@ -91,8 +92,10 @@ public sealed class MetalImagesTests {
         byte[] texels = Texels(texel);
         using IMTLTexture sampled = Private(shared.Device, format, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite, texels, texel);
         using IMTLTexture written = Private(shared.Device, format, MTLTextureUsage.ShaderWrite, texels, texel);
-        using ImageSource wrapping = MetalImages.Backed(sampled, new Owner()).ThrowIfFail();
-        using ImageSource reading = MetalImages.Backed(written, new Owner()).ThrowIfFail();
+        using Owner first = new();
+        using Owner second = new();
+        using ImageSource wrapping = MetalImages.Backed(sampled, first).ThrowIfFail();
+        using ImageSource reading = MetalImages.Backed(written, second).ThrowIfFail();
 
         using SKImage wrapped = Assert.IsType<ImageSource.Backed>(wrapping).Open(device).ThrowIfFail();
         using SKImage read = Assert.IsType<ImageSource.Backed>(reading).Open(device).ThrowIfFail();
