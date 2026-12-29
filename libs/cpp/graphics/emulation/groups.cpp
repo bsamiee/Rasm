@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "graphics/emulation/memory/bytes.hxx"
 
 namespace {
 
@@ -51,10 +52,6 @@ struct Lane {
         const bool near = at.scope != emulation_scope_quadgroup || place.lane / 4U == other.place.lane / 4U;
         return state == State::waiting && other.state == State::waiting && at.scope == other.at.scope && at.site == other.at.site && near;
     }
-};
-
-struct alignas(64) Block {
-    std::array<std::byte, 64> bytes;
 };
 
 class Group {
@@ -100,9 +97,9 @@ public:
         settle(own);
     }
 
-    auto memory(std::uintptr_t key, std::size_t size) -> std::span<Block> {
+    auto memory(std::uintptr_t key, std::size_t size) -> std::span<graphics::emulation::Block> {
         const std::scoped_lock held{guard_};
-        return memory_.try_emplace(key, (size + sizeof(Block) - 1U) / sizeof(Block)).first->second;
+        return memory_.try_emplace(key, graphics::emulation::Block::count(size)).first->second;
     }
 
 private:
@@ -115,9 +112,8 @@ private:
 
     auto join(const std::span<Lane> beside, const Lane& first) -> void {
         std::array<std::size_t, most_lanes> storage{};
-        const auto end = std::ranges::copy_if(std::views::indices(beside.size()), storage.begin(), [&](std::size_t at) { return first.meets(beside[at]); }).out;
-        const auto indices = std::span{storage}.first(static_cast<std::size_t>(end - storage.begin()));
-        const auto members = indices | std::views::transform([beside](std::size_t at) -> Lane& { return beside[at]; });
+        const auto copied = std::ranges::copy_if(std::views::indices(beside.size()), storage.begin(), [&](std::size_t at) { return first.meets(beside[at]); });
+        const auto members = std::ranges::subrange(storage.begin(), copied.out) | std::views::transform([beside](std::size_t at) -> Lane& { return beside[at]; });
         const auto met = std::ranges::fold_left(members, std::uint64_t{0U}, [](std::uint64_t held, const Lane& lane) static { return held | (std::uint64_t{1U} << lane.position()); });
         const auto sends = [](const Lane& lane) static { return !lane.at.value.empty(); };
         std::ranges::for_each(members | std::views::filter(sends), [&](const Lane& stated) {
@@ -149,7 +145,7 @@ private:
     std::uint32_t width_;
     bool whole_ = true;
     std::mutex guard_{};
-    std::unordered_map<std::uintptr_t, std::vector<Block>> memory_{};
+    std::unordered_map<std::uintptr_t, std::vector<graphics::emulation::Block>> memory_{};
 };
 
 struct Seat {
