@@ -14,6 +14,7 @@ from opentelemetry.instrumentation.httpx import HTTPX2ClientInstrumentor
 from tenacity import retry_if_result, RetryCallState, Retrying, stop_after_attempt, stop_before_delay, wait_exponential_jitter
 
 from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.fields import Count
 from rasm.render_jobs.queues.jobs import RenderQueue
 from rasm.render_jobs.queues.progress import Progress, Status
 
@@ -97,13 +98,13 @@ class Listener(msgspec.Struct, frozen=True, kw_only=True):
         if min(self.timeout, self.deadline) <= datetime.timedelta():
             raise ValueError(self.timeout, self.deadline)
 
-    def publish(self, notice: Notice, *, client: httpx2.Client | None = None) -> Outcome[None]:
-        """Posts to a configured topic, retrying rate limits and temporary outages until the deadline."""
+    def publish(self, notice: Notice, *, client: httpx2.Client | None = None, attempts: Count = 6) -> Outcome[None]:
+        """Posts to a configured topic, retrying rate limits and temporary outages until the deadline or attempt limit."""
         if self.topic is None:
             return Ok(None)
         payload = {"topic": self.topic, **msgspec.structs.asdict(notice)}
         attempted = Retrying(
-            stop=stop_after_attempt(6) | stop_before_delay(self.deadline.total_seconds()),
+            stop=stop_after_attempt(attempts) | stop_before_delay(self.deadline),
             retry=retry_if_result(lambda response: response.status_code in {httpx2.codes.TOO_MANY_REQUESTS, httpx2.codes.SERVICE_UNAVAILABLE}),
             wait=_awaited,
             retry_error_callback=lambda state: state.outcome and state.outcome.result(),

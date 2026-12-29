@@ -1,13 +1,11 @@
 """Unlinking the selected objects from a light, in the menus beside Blender's lists of what it lights and what casts its shadows."""
 
-from typing import Annotated
+from typing import Annotated, Final
 
 from bl_ui.properties_object import OBJECT_MT_light_linking_context_menu, OBJECT_MT_shadow_linking_context_menu
 import bpy
 from expression import Ok
-import msgspec
 
-from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
 from rasm.addons.menus import Append
 from rasm.addons.operators.calls import OperatorCall
@@ -32,16 +30,6 @@ class Unlinking(bpy.types.PropertyGroup):
     ]
 
 
-class LightLinks(msgspec.Struct, frozen=True, kw_only=True):
-    """Command that unlinks what is selected, in Blender's menu of each linking set."""
-
-    @staticmethod
-    def declarations(_addon: Addon) -> Declarations:
-        """Returns set ownerships and the menu entries."""
-        menus = ((RECEIVERS, OBJECT_MT_light_linking_context_menu), (BLOCKERS, OBJECT_MT_shadow_linking_context_menu))
-        return (*LINK_SETS.values(), *(Append(target=menu, items=(Button(OperatorCall(light_linking_unlink, {"collection": link.prop.identifier}), text="Unlink Selected"),)) for link, menu in menus))
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -62,6 +50,16 @@ def light_linking_unlink(call: Call[Unlinking]) -> Outcome[OperatorResult]:
     return context_member(call.context, bpy.types.ViewLayer).bind(lambda layer: active_object(layer).bind(lambda emitter: unlink(layer, emitter)))
 
 
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+LIGHT_LINKS: Final[Declarations] = (
+    *LINK_SETS.values(),
+    *(
+        Append(target=menu, items=(Button(OperatorCall(light_linking_unlink, {"collection": link.prop.identifier}), text="Unlink Selected"),))
+        for link, menu in ((RECEIVERS, OBJECT_MT_light_linking_context_menu), (BLOCKERS, OBJECT_MT_shadow_linking_context_menu))
+    ),
+)
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LightLinks"]
+__all__ = ["LIGHT_LINKS"]

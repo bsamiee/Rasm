@@ -16,7 +16,7 @@ from rasm.bindings.values import Records
 from rasm.nodes.expressions import values
 from rasm.nodes.expressions.values import combine_xyz, elementwise, Expr, vector_math
 from rasm.nodes.geometry.fields import shader_attribute
-from rasm.physics.grids import GRIDS
+from rasm.physics.grids import Quantity
 from rasm.physics.settings import FluidFuel, SmokeLook
 from rasm.rasters.color.colorimetry import observer
 from rasm.rasters.color.processors import rgb
@@ -52,8 +52,8 @@ def smoke_volume(look: SmokeLook, fuel: FluidFuel | None, /, *, dyed: bool, dens
         taken = read("medium.smoke.extinction") * numpy.power(0.55 / numpy.asarray((0.6114, 0.5491, 0.4642)), read("medium.smoke.exponent"))
         albedo, share = _lanes(medium, "medium.smoke.albedo"), read("medium.phase.share")
         asymmetry = (1.0 - share) * read("medium.phase.first.asymmetry") + share * read("medium.phase.second.asymmetry")
-        smoke = shader_attribute(GRIDS["smoke"]) * (density * scale)
-        tint = shader_attribute(GRIDS["color"], bpy.types.NodeSocketVector) if dyed else combine_xyz(*_lanes(medium, "tint").tolist())
+        smoke = shader_attribute(Quantity.SMOKE.grid) * (density * scale)
+        tint = shader_attribute(Quantity.COLOR.grid, bpy.types.NodeSocketVector) if dyed else combine_xyz(*_lanes(medium, "tint").tolist())
         extinction = vector_math("SCALE", _vector(taken), smoke)
         dye = read("dyeing") > 0.0
         total = vector_math("MULTIPLY", extinction, _absorbing(tint)) if dye else extinction
@@ -78,7 +78,7 @@ def smoke_volume(look: SmokeLook, fuel: FluidFuel | None, /, *, dyed: bool, dens
 
 def _glow(absorption: Expr, /) -> Expr:
     """Light hot soot gives, which is what it takes times that of a black body as hot, in the watts Blender's lights are stated in."""
-    kelvin = shader_attribute(GRIDS["temperature"])
+    kelvin = shader_attribute(Quantity.TEMPERATURE.grid)
     constant, *slopes = glow_curve()
     warmth = values.math("MAXIMUM", kelvin, 1.0)
     power = sum((slope / warmth**order for order, slope in enumerate(slopes, 1)), start=values.math("ADD", constant, 0.0))
@@ -116,7 +116,7 @@ def _burning(records: Records, fuel: FluidFuel, config: PyOpenColorIO.Config, /)
         return numpy.asarray(read(f"{band}.energy") * numpy.trapezoid(shape[:, None] * rows[:, 1:], micrometers, axis=0), dtype=numpy.float64)
 
     light = numpy.sum([seen(band) for band in sorted(bands)], axis=0) / (4.0 * math.pi)
-    return rgb(config, PyOpenColorIO.ROLE_SCENE_LINEAR, light).map(lambda color: vector_math("SCALE", _vector(color.clip(0.0)), shader_attribute(GRIDS["burning"])))
+    return rgb(config, PyOpenColorIO.ROLE_SCENE_LINEAR, light).map(lambda color: vector_math("SCALE", _vector(color.clip(0.0)), shader_attribute(Quantity.BURNING.grid)))
 
 
 # --- [NUMBERS]

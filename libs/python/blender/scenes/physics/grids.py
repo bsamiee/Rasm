@@ -1,6 +1,7 @@
 """Volumes in OpenVDB files as Blender reads them, and the distance to a mesh over a grid, by the library Blender brings with its Python."""
 
 from collections.abc import Mapping
+from enum import auto
 from itertools import starmap
 from pathlib import Path
 from typing import Final
@@ -12,16 +13,25 @@ import openvdb
 
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.files import atomic_write
-from rasm.records.structs import ArrayRecord
+from rasm.records.structs import ArrayRecord, FieldEnum
 
 # --- [VALUES] ---------------------------------------------------------------------------
-
-GRIDS: Final[Mapping[str, str]] = {"smoke": "density", "temperature": "temperature", "burning": "burning", "color": "color", "motion": "velocity"}
-"""Name of each quantity of the solver in the files."""
 
 _MARK: Final = "solved_from"
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+
+class Quantity(FieldEnum):
+    """Solver field and the name Blender reads from the volume."""
+
+    SMOKE = auto(), "density"
+    TEMPERATURE = auto(), "temperature"
+    BURNING = auto(), "burning"
+    COLOR = auto(), "color"
+    MOTION = auto(), "velocity"
+
+    grid: str
 
 
 class Grid(ArrayRecord, frozen=True, kw_only=True, eq=False):
@@ -116,4 +126,4 @@ def _placement(step: NDArray[numpy.float64], origin: NDArray[numpy.float64], /) 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["GRIDS", "Grid", "grid_mark", "mesh_distances", "write_grids"]
+__all__ = ["Grid", "Quantity", "grid_mark", "mesh_distances", "write_grids"]

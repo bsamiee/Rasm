@@ -31,6 +31,7 @@ from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.trees.editing import emptied
 from rasm.nodes.trees.reconciliation import reconcile_tree
+from rasm.physics.grids import Quantity
 from rasm.physics.settings import FluidDomain, FluidFuel, FluidRole, PART, SmokeLook
 from rasm.physics.shading import smoke_volume
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
@@ -67,6 +68,11 @@ def frames_folder(domain: bpy.types.Object, settings: FluidDomain, /) -> Outcome
     return Ok(PurePosixPath(stated, owner)).filter_with(
         lambda _: bool(bpy.data.filepath) or not stated.startswith("//"), lambda _: Fault.of(Reason.UNMET, domain, member="a saved file or an absolute folder for its smoke frames")
     )
+
+
+def absolute_folder(folder: PurePosixPath, /) -> Path:
+    """Resolves a blend-relative folder and normalizes parent components for locks and path comparisons."""
+    return Path(abspath(bpy.path.abspath(str(folder))))
 
 
 def shown_folder(addon: Addon, domain: bpy.types.Object, /) -> Option[Path]:
@@ -108,11 +114,11 @@ class _Frames:
         with self.readers:
             self.readers, self.roots = ExitStack(), set()
             locked = accumulated(self.using(root) for root in {folder.parent for folder in volumes} if root.is_dir())
-            noted = self.saved(addon, path) if path and path == bpy.data.filepath else Ok(None)
+            noted = _noted(path, self.held, set()) if path and path == bpy.data.filepath else Ok(None)
         if bpy.data.filepath:
             domains = combined(DOMAIN.bound(addon), PART.bound(addon)).outcome
             roots = {folder.parent for folder in volumes if folder.parent.name == _file(bpy.data.filepath)} | {
-                Path(abspath(bpy.path.abspath(str(folder))))
+                absolute_folder(folder)
                 for settings, parts in domains.to_option().to_list()
                 for box in bpy.data.objects
                 if box.library is None and (settings.stored(box) or (parts.stored(box) and parts.struct(box).role == FluidRole.DOMAIN))
@@ -214,7 +220,9 @@ def _worked_in(addon: Addon) -> Generator[_Frames]:
 # --- [VOLUMES]
 
 
-def show_frames(addon: Addon, scene: bpy.types.Scene, domain: bpy.types.Object, settings: FluidDomain, folder: PurePosixPath, frames: int, quantities: tuple[str, ...], /) -> Outcome[bpy.types.Object]:
+def show_frames(
+    addon: Addon, scene: bpy.types.Scene, domain: bpy.types.Object, settings: FluidDomain, folder: PurePosixPath, frames: int, quantities: tuple[Quantity, ...], /
+) -> Outcome[bpy.types.Object]:
     """Shows solved frames in the place of their box, in a volume made once, whose settings and material an artist can change.
 
     Args:
@@ -251,7 +259,7 @@ def show_frames(addon: Addon, scene: bpy.types.Scene, domain: bpy.types.Object, 
         made = acquire_object((OBJECTS, VOLUMES), name, partial(bpy.data.volumes.new, name), collection, namespace, source=domain, scope=rollback, fill=begun)
         done = commit(made.bind(lambda pair: filled(*pair)), rollback)
     if done.is_ok():
-        FOLDERS[addon].missing.discard(Path(abspath(bpy.path.abspath(str(folder)))))
+        FOLDERS[addon].missing.discard(absolute_folder(folder))
     return done
 
 
@@ -270,16 +278,11 @@ def forget_frames(addon: Addon, domain: bpy.types.Object, /) -> Outcome[int]:
 # --- [MATERIAL]
 
 
-def _shaded(domain: bpy.types.Object, volume: bpy.types.Volume, settings: FluidDomain, namespace: str, scope: ExitStack, quantities: tuple[str, ...], /) -> Outcome[None]:
+def _shaded(domain: bpy.types.Object, volume: bpy.types.Volume, settings: FluidDomain, namespace: str, scope: ExitStack, quantities: tuple[Quantity, ...], /) -> Outcome[None]:
     """Builds the material of a volume from the look of its box, and lays it on where the volume wears none."""
-    name = volume.name
-    if any(volume.materials) and MATERIALS.find(namespace, source=domain).filter(lambda owned: owned in tuple(volume.materials)).is_none():
+    name, materials = volume.name, tuple(volume.materials)
+    if any(materials) and MATERIALS.find(namespace, source=domain).filter(materials.__contains__).is_none():
         return Ok(None)
-
-    def shaped() -> Outcome[Expr]:
-        fuel = FluidFuel(settings.fuel) if "burning" in quantities else None
-        shown = {"dyed": "color" in quantities, "density": settings.density, "brightness": settings.brightness, "scale": length_scale(_scene_of(domain))}
-        return smoke_volume(SmokeLook(settings.look), fuel, **shown)
 
     def written(shader: Expr) -> Outcome[bpy.types.Material]:
         output = Expr(kind=bpy.types.ShaderNodeOutputMaterial, inputs=(("Volume", shader),), members={"is_active_output": True})
@@ -290,9 +293,14 @@ def _shaded(domain: bpy.types.Object, volume: bpy.types.Volume, settings: FluidD
         return MATERIALS.acquire(namespace, lambda: bpy_call(name, bpy.data.materials.new, name).bind(emptied), source=domain, fill=fill, scope=scope)
 
     def worn(material: bpy.types.Material) -> Outcome[None]:
-        return Ok(None) if any(volume.materials) else bpy_call(volume, volume.materials.append, material).map(lambda _: None)
+        if any(materials):
+            return Ok(None)
+        return bpy_call(volume, volume.materials.append, material).map(lambda _: scope.callback(volume.materials.pop, index=len(materials))).map(lambda _: None)
 
-    return shaped().bind(written).bind(worn)
+    fuel = FluidFuel(settings.fuel) if Quantity.BURNING in quantities else None
+    scale = length_scale(next(iter(domain.users_scene), None))
+    shader = smoke_volume(SmokeLook(settings.look), fuel, dyed=Quantity.COLOR in quantities, density=settings.density, brightness=settings.brightness, scale=scale)
+    return shader.bind(written).bind(worn)
 
 
 def _reshaded(reference: IdReference[bpy.types.Object], addon: Addon, /) -> Outcome[Option[str]]:
@@ -311,13 +319,9 @@ def _reshaded(reference: IdReference[bpy.types.Object], addon: Addon, /) -> Outc
     return reference.resolve().bind(lambda domain: DOMAIN.read(addon, domain).bind(partial(shaded, domain)))
 
 
-def _held(namespace: str, /) -> RecordProperty[tuple[str, ...]]:
+def _held(namespace: str, /) -> RecordProperty[tuple[Quantity, ...]]:
     """What the files of a volume hold, kept on it."""
-    return RecordProperty.of(namespace, _KEY, msgspec.msgpack.Decoder(tuple[str, ...]))
-
-
-def _scene_of(item: bpy.types.Object, /) -> bpy.types.Scene | None:
-    return next(iter(item.users_scene), None)
+    return RecordProperty.of(namespace, _KEY, msgspec.msgpack.Decoder(tuple[Quantity, ...]))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

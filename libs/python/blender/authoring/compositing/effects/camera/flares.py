@@ -2,11 +2,12 @@
 
 from collections.abc import Callable
 from enum import auto
+from itertools import starmap
 from math import tau
 from typing import Annotated, Final, override
 
 import bpy
-from expression import Error, Ok, Some
+from expression import Error, Ok
 import msgspec
 
 from rasm.compositing.color.working_space import SceneColor
@@ -16,7 +17,7 @@ from rasm.compositing.operations.coordinates import dimensions, uv_mapped
 from rasm.compositing.operations.emission import Emission, Gradient, SpectrumKind, Tint
 from rasm.compositing.operations.filters import add_light, blurred, glare, Highlights, statistic
 from rasm.compositing.operations.motion import random_values
-from rasm.compositing.operations.optics import Iris, ProjectedPoint
+from rasm.compositing.operations.optics import Iris, projected_object
 from rasm.compositing.operations.procedural import Perlin, TextureBasis
 from rasm.compositing.operations.shapes import coverage
 from rasm.datablocks.ids.references import IdName
@@ -32,7 +33,7 @@ from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Unit
 from rasm.render.cameras import camera_type
-from rasm.render.view_layers.passes import PassRequest
+from rasm.render.view_layers.passes import PassFlags, PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -59,9 +60,9 @@ class LightSource(msgspec.Struct, frozen=True, kw_only=True):
         """Returns the source's frame fractions, whether it lies ahead of the camera, and the pixels with a surface in front of it."""
         kinds = menu_switch(self.kind, dict.fromkeys(SourceKind, 0.0))
         placed, distant = (kinds.at(MenuItem.of(kind).name, bpy.types.NodeSocketBool) for kind in (SourceKind.FRAME_POSITION, SourceKind.SUN))
-        sighted = ProjectedPoint.of(self.object, distant)
-        occluded = switch(placed, (inputs.layer("Depth", bpy.types.NodeSocketFloat) < sighted.depth) * self.occlusion, 0.0)
-        return switch(placed, sighted.position, self.position), switch(placed, sighted.ahead, 1.0), occluded
+        position, depth = projected_object(self.object, distant)
+        occluded = switch(placed, (inputs.layer("Depth", bpy.types.NodeSocketFloat) < depth) * self.occlusion, 0.0)
+        return switch(placed, position, self.position), switch(placed, position["Z"], 1.0), occluded
 
     def checked(self, scene: bpy.types.Scene) -> Outcome[None]:
         """Refuses a source without its object, and a camera that cannot see it."""
@@ -96,7 +97,7 @@ class LightRays(CompositorRecord, frozen=True, kw_only=True):
         rays = glare(light, "Sun Beams", inputs={"Sun Position": frame.sampled(position), "Size": size, "Jitter": self.jitter})
         return Ok(add_light(source, rays, color=self.color, strength=ahead))
 
-    requested = PassRequest(passes=frozenset({"use_pass_z"}))
+    requested = PassRequest(passes=frozenset({PassFlags.depth.path}))
 
 
 # --- [FLARE]
@@ -232,7 +233,7 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
             left = math("MAXIMUM", math("SUBTRACT", length, reach), 0.0) / length
             return math("MINIMUM", math("DIVIDE", reach, length), 1.0), left * left
 
-        edge, diameter = distance - self.radius, Some(math("MULTIPLY", self.radius, 2.0))
+        edge, diameter = distance - self.radius, math("MULTIPLY", self.radius, 2.0)
         disc = coverage(edge, diameter, 0.0, pixel)
         visible = ahead * (1.0 - statistic(disc * occluded, "Mean") / statistic(disc, "Mean"))
 
@@ -245,19 +246,18 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
         drawn = (
             (self.hotspot, coverage(edge, diameter, self.hotspot.feather, pixel), fading(distance, self.radius)[0]),
             (burst, math("MAXIMUM", math("MULTIPLY_ADD", streak, 2.0, -1.0), 0.0) ** burst.sharpness * burst_left, burst_tone),
-            (line, coverage(math("MULTIPLY_ADD", line.width, -0.5, abs(turned["Y"])), Some(line.width), 0.0, pixel) * line_left, line_tone),
-            (ring, coverage(math("MULTIPLY_ADD", ring.width, -0.5, abs(across)), Some(ring.width), ring.feather, pixel), math("ADD", across / ring.width, 0.5, clamp=True)),
+            (line, coverage(math("MULTIPLY_ADD", line.width, -0.5, abs(turned["Y"])), line.width, 0.0, pixel) * line_left, line_tone),
+            (ring, coverage(math("MULTIPLY_ADD", ring.width, -0.5, abs(across)), ring.width, ring.feather, pixel), math("ADD", across / ring.width, 0.5, clamp=True)),
         )
 
-        def summed(emitters: tuple[Callable[[Expr], Expr], ...]) -> Expr:
-            *emits, ghost = emitters
-            first, *rest = (switch(part.use, (0.0, 0.0, 0.0), vector_math("SCALE", emit(tone), weight)) for (part, weight, tone), emit in zip(drawn, emits, strict=True))
-            ghosts = switch(self.ghosts.use, (0.0, 0.0, 0.0), self.ghosts.lit(axis, frame.about(), ghost))
-            return add_light(inputs.color, sum(rest, first) + ghosts, strength=visible)
+        def lit(part: Hotspot | Starburst | AnamorphicStreak | Halo, weight: Expr, tone: Expr) -> Outcome[Expr]:
+            return part.light.emitter(inputs.context.config).map(lambda emit: switch(part.use, (0.0, 0.0, 0.0), vector_math("SCALE", emit(tone), weight)))
 
-        return accumulated(part.light.emitter(inputs.context.config) for part in (self.hotspot, burst, line, ring, self.ghosts)).map(summed)
+        parts = starmap(lit, drawn)
+        ghosts = self.ghosts.light.emitter(inputs.context.config).map(lambda emit: switch(self.ghosts.use, (0.0, 0.0, 0.0), self.ghosts.lit(axis, frame.about(), emit)))
+        return accumulated((*parts, ghosts)).map(lambda lights: add_light(inputs.color, sum(lights[1:], lights[0]), strength=visible))
 
-    requested = PassRequest(passes=frozenset({"use_pass_z"}))
+    requested = PassRequest(passes=frozenset({PassFlags.depth.path}))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

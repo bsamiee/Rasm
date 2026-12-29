@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import Error, Ok, Option
 from expression.collections import seq
 import msgspec
 import numpy
@@ -18,10 +18,10 @@ import OpenImageIO
 import PyOpenColorIO
 
 from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
-from rasm.compositing.effects.declaration import needs_preparation, Prepared, Stage, StagedEffect, Stateful
-from rasm.compositing.effects.entries import entry_codec, PlacedEffect
+from rasm.compositing.effects.declaration import Prepared, Stage, StagedEffect, Stateful
+from rasm.compositing.effects.entries import entry_codec, staged
 from rasm.compositing.effects.graphs import CameraFrame, effect_group, GroupContext
-from rasm.compositing.preparation.graph import Authored, evaluated_scene, Owner, Preparation, stack_stages, StagedScene
+from rasm.compositing.preparation.graph import Authored, evaluated_scene, Owner, Preparation, stack_stages, staged_entry, StagedScene
 from rasm.compositing.stacks.store import SceneStacks
 from rasm.datablocks.animation import animated_paths
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
@@ -35,7 +35,6 @@ from rasm.nodes.expressions.values import Expr
 from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.trees.editing import set_group_tree
 from rasm.nodes.trees.keys import KeyedTree
-from rasm.nodes.trees.links import nested
 from rasm.rasters.color.processors import color_space
 from rasm.rasters.files.buffers import checked, pixels
 from rasm.rasters.files.images import emitted, Subimage
@@ -97,34 +96,31 @@ class _StagedJob:
             found = (yield from passes.steps(source, sample)) if isinstance(passes, StoredPasses) else passes(source, sample.frame)
             return found.map(lambda held: self.passes.update({(sample.frame, source.session_uid): held}))
 
-        def selected(targets: tuple[Preparation, ...]) -> Outcome[None]:
-            if not targets:
-                self.prepared[sample.frame] = original
-                return Ok(None)
-
-            def prepare(camera: CameraFrame, rasters: tuple[Raster, Raster]) -> Outcome[None]:
-                prepared = {held.entry: held for held in original}
-
-                def staged_entry(target: Preparation) -> Outcome[None]:
-                    return self.staging.prefix(target, path, camera).bind(partial(self.stage, target, path, rasters[1])).map(lambda held: prepared.update({held.entry: held}))
+        def selected(targets: tuple[Preparation, ...]) -> Outcome[tuple[Authored, ...]]:
+            def prepare(camera: CameraFrame, rasters: tuple[Raster, Raster]) -> Outcome[tuple[Authored, ...]]:
+                def stage(target: Preparation) -> Outcome[Authored]:
+                    return self.staging.prefix(target, path, camera).bind(partial(self.stage, target, path, rasters[1]))
 
                 with replaying(f"{namespace}_prefix", self.staging.sources, lambda source, layer: self.held_passes(source, sample.frame).map(lambda found: found.get(layer))) as entered:
-                    return entered.bind(lambda _: completed(map(staged_entry, targets))).map(lambda _: self.prepared.update({sample.frame: tuple(prepared.values())}))
+                    return entered.bind(lambda _: completed(map(stage, targets)))
 
-            return combined(CameraFrame.of(scene, namespace), render_rasters(scene, namespace)).bind(prepare)
+            return combined(CameraFrame.of(scene, namespace), render_rasters(scene, namespace)).bind(prepare) if targets else Ok(())
+
+        def retained(changed: tuple[Authored, ...]) -> None:
+            self.prepared[sample.frame] = tuple({held.entry: held for held in chain(original, changed)}.values())
 
         ready = self.restored(original).map(lambda _: seq.iter(sample.apply)(self.staging.sources))
         held = yield from continued(ready, lambda _: each(self.staging.sources, read))
-        return held.bind(lambda _: self.targets(evaluated_scene(scene))).bind(selected)
+        return held.bind(lambda _: self.targets(evaluated_scene(scene))).bind(selected).map(retained).bind(lambda _: self.freed(scene))
 
-    def rendered(self, call: RenderCall, staged: tuple[Preparation, ...], finished: FrameFinished | None, /) -> RenderSteps[tuple[Written, ...]]:
+    def rendered(self, call: RenderCall, targets: tuple[Preparation, ...], finished: FrameFinished | None, /) -> RenderSteps[tuple[Written, ...]]:
         """Prepares and renders one frame after another, or every frame of a movie before its render."""
         scene, namespace = self.staging.scene, self.staging.namespace
         replayed = msgspec.structs.replace(call, passes=self.held_passes)
 
         def prepared(spans: tuple[range | None, ...], authored: tuple[Authored, ...]) -> RenderSteps[tuple[Written, ...]]:
             hooks = ((bpy.app.handlers.frame_change_pre, self.selected), (bpy.app.handlers.render_post, self.freed))
-            with self.staging.held(), ExitStack() as rollback, render_handlers(scene, *hooks) as faults:
+            with staged(*self.staging.sources), self.staging.scope, ExitStack() as rollback, render_handlers(scene, *hooks) as faults:
                 rollback.callback(lambda: unwrap(self.restored(authored)))
 
                 def run(span: range | None) -> RenderSteps[tuple[Written, ...]]:
@@ -134,20 +130,17 @@ class _StagedJob:
                     with TemporaryDirectory(dir=bpy.app.tempdir) as folder:
                         passes = call.passes or StoredPasses(folder=Path(folder, "passes"))
 
-                        def stage(sample: SceneFrame) -> RenderSteps[None]:
-                            made = yield from self.frame(Path(folder), sample, passes, authored)
-                            return made.bind(lambda _: self.freed(scene))
-
                         def framed(_: object) -> RenderSteps[tuple[Written, ...]]:
                             seq.iter(samples[0].apply)(self.staging.sources)
                             return NATIVE_RENDERER.steps(scene, msgspec.structs.replace(replayed, frames=span), namespace=namespace, finished=finished)
 
-                        return (yield from continued((yield from each(samples, stage)), framed))
+                        made = yield from each(samples, lambda sample: self.frame(Path(folder), sample, passes, authored))
+                        return (yield from continued(made, framed))
 
                 files = (yield from each(spans, run)).map(lambda groups: tuple(chain.from_iterable(groups)))
                 return files.bind(lambda wrote: Error((faults[0], *faults[1:])) if faults else Ok(wrote))
 
-        entries = accumulated(Authored.of(entry) for entry in dict.fromkeys(target.entry for target in staged))
+        entries = accumulated(Authored.of(entry) for entry in dict.fromkeys(target.entry for target in targets))
         return (yield from continued(combined(replayed.spans(scene), entries).outcome, lambda held: prepared(*held)))
 
     def image(self, path: Path, buffers: tuple[tuple[str, OpenImageIO.ImageBuf], ...]) -> Outcome[bpy.types.Image]:
@@ -164,17 +157,18 @@ class _StagedJob:
             for name, buffer in buffers
         )
 
+        def loaded(space: PyOpenColorIO.ColorSpace) -> Outcome[bpy.types.Image]:
+            settings = ImageSettings(colorspace=space.getName(), alpha_mode="PREMUL")
+            return emitted(path, parts).bind(lambda held: load_image(held, settings, check_existing=False, scope=self.staging.scope))
+
         def recorded(live: bpy.types.Image) -> bpy.types.Image:
             self.images.setdefault(SceneFrame.of(self.staging.scene), []).append(live)
             return live
 
-        def tagged(live: bpy.types.Image) -> Outcome[bpy.types.Image]:
-            return (write(live, {"use_multiview": True, "views_format": "INDIVIDUAL"}) if headed else Ok(None)).map(lambda _: live)
-
-        def loaded(held: Path, space: PyOpenColorIO.ColorSpace) -> Outcome[bpy.types.Image]:
-            return load_image(held, ImageSettings(colorspace=space.getName(), alpha_mode="PREMUL"), check_existing=False, scope=self.staging.scope).bind(tagged)
-
-        return color_space(self.staging.config, PyOpenColorIO.ROLE_DATA).bind(lambda space: emitted(path, parts).bind(lambda held: loaded(held, space))).map(recorded)
+        image = color_space(self.staging.config, PyOpenColorIO.ROLE_DATA).bind(loaded)
+        if headed:
+            image = image.bind(lambda live: write(live, {"use_multiview": True, "views_format": "INDIVIDUAL"}).map(lambda _: live))
+        return image.map(recorded)
 
     def stage(self, target: Preparation, path: Path, camera: Raster, keys: tuple[Identifier, ...]) -> Outcome[Authored]:
         """Prepares every view of an effect from the captured pixels, its values at this frame, and its camera frame."""
@@ -188,21 +182,17 @@ class _StagedJob:
             return found.bind(lambda selected: file.planes(layer.picked(("R", "G", "B", "A")) for layer in selected))
 
         def views(evaluated: bpy.types.Scene, owner: Owner, file: Multilayer, geometry: Multilayer, pictures: Multilayer | None) -> Outcome[Authored]:
-            def view(layer: Layer) -> Outcome[tuple[str, Option[Prepared], tuple[Raster, Raster]]]:
+            def view(layer: Layer) -> Outcome[tuple[str, OpenImageIO.ImageBuf | None, tuple[Raster, Raster], Mapping[Identifier, Value]]]:
                 spec = file.parts[layer.part]
                 name = spec.get_string_attribute("view")
 
-                def prepared(image: OpenImageIO.ImageBuf, bounds: NDArray[numpy.float32], values: tuple[NDArray[numpy.float32], ...]) -> Outcome[tuple[str, Option[Prepared], tuple[Raster, Raster]]]:
-                    left, bottom, right, top = bounds[0, 0]
-                    region = Rectangle(left=float(left), bottom=float(bottom), right=float(right), top=float(top))
-
-                    def projected(source: Rectangle) -> Rectangle:
-                        factor = max(source.right - source.left, source.top - source.bottom)
-                        return Rectangle(
-                            left=source.left + region.left * factor, bottom=source.bottom + region.bottom * factor, right=source.left + region.right * factor, top=source.bottom + region.top * factor
-                        )
-
-                    covered = region if self.rasters is None else projected(self.rasters[0].bounds)
+                def prepared(
+                    image: OpenImageIO.ImageBuf, bounds: NDArray[numpy.float32], values: tuple[NDArray[numpy.float32], ...]
+                ) -> Outcome[tuple[str, OpenImageIO.ImageBuf | None, tuple[Raster, Raster], Mapping[Identifier, Value]]]:
+                    left, bottom, right, top = map(float, bounds[0, 0])
+                    source = Rectangle() if self.rasters is None else self.rasters[0].bounds
+                    factor = max(source.size)
+                    covered = Rectangle(left=source.left + left * factor, bottom=source.bottom + bottom * factor, right=source.left + right * factor, top=source.bottom + top * factor)
                     rasters = (Raster(bounds=covered, shape=(spec.height, spec.width)), camera)
                     stage = Stage(
                         namespace=namespace,
@@ -217,17 +207,21 @@ class _StagedJob:
                         pictures=dict(zip(keys, values, strict=True)),
                     )
 
-                    held: Outcome[Option[Prepared]] = record.prepare(stage) if isinstance(record, StagedEffect) else Ok(NOTHING)
-
-                    def stateless(found: Option[Prepared]) -> Option[Prepared]:
+                    def measured(found: Option[Prepared]) -> tuple[str, OpenImageIO.ImageBuf | None, tuple[Raster, Raster], Mapping[Identifier, Value]]:
                         match found.to_optional():
                             case Stateful(image=picture, state=state):
                                 self.states[place, name] = state
-                                return Some(picture)
+                                return name, picture, rasters, {}
+                            case (OpenImageIO.ImageBuf() as picture) | Estimate(value=OpenImageIO.ImageBuf() as picture):
+                                return name, picture, rasters, {}
+                            case (Raster() as data, Raster() as frame):
+                                return name, None, (data, frame), {}
+                            case Mapping() as members:
+                                return name, None, rasters, members
                             case _:
-                                return found
+                                return name, None, rasters, {}
 
-                    return held.map(lambda found: (name, stateless(found), rasters))
+                    return record.prepare(stage).map(measured)
 
                 values = Ok(()) if pictures is None else planes(pictures, name, keys)
                 bounds = planes(geometry, name, ("bounds",)).map(lambda held: held[0])
@@ -242,38 +236,18 @@ class _StagedJob:
 
         return self.staging.resolved(target.entry, target.nodes, scope=self.staging.scope if target.nodes else None).bind(ready)
 
-    def published(self, path: Path, target: Preparation, owner: Owner, views: tuple[tuple[str, Option[Prepared], tuple[Raster, Raster]], ...]) -> Outcome[Authored]:
+    def published(
+        self, path: Path, target: Preparation, owner: Owner, plan: tuple[tuple[str, OpenImageIO.ImageBuf | None, tuple[Raster, Raster], Mapping[Identifier, Value]], ...]
+    ) -> Outcome[Authored]:
         """Enters measured values into the entry, or builds and assigns its job-owned group over the prepared image, answering the group and inputs each frame assigns."""
         namespace, effect, structure = self.staging.namespace, target.effect, target.effect.structure(target.record)
-
-        def measured(prepared: Option[Prepared], rasters: tuple[Raster, Raster]) -> tuple[OpenImageIO.ImageBuf | None, tuple[Raster, Raster], Mapping[Identifier, Value]]:
-            match prepared.to_optional():
-                case OpenImageIO.ImageBuf() as image:
-                    return image, rasters, {}
-                case Estimate(value=OpenImageIO.ImageBuf() as image):
-                    return image, rasters, {}
-                case (Raster() as data, Raster() as camera):
-                    return None, (data, camera), {}
-                case Mapping() as members:
-                    return None, rasters, members
-                case _:
-                    return None, rasters, {}
-
-        plan = tuple((name, *measured(prepared, rasters)) for name, prepared, rasters in views)
         images = tuple((name, image) for name, image, _, _ in plan if image is not None)
-
-        def owned_tree(group: bpy.types.NodeTree) -> bpy.types.NodeTree:
-            def release(tree: bpy.types.NodeTree) -> None:
-                self.staging.scope.callback(bpy.data.node_groups.remove, tree)
-
-            seq.iter(release)(tree for tree in nested((group,)) if tree.is_runtime_data)
-            return group
 
         def grouped_tree(image: bpy.types.Image | None) -> Outcome[bpy.types.NodeTree]:
             def view(name: str, buffer: OpenImageIO.ImageBuf | None, rasters: tuple[Raster, Raster]) -> Outcome[NodeGroup]:
                 shown = None if buffer is None or image is None else IdName.of(image)
                 context = GroupContext(scene=self.staging.scene, namespace=namespace, config=self.staging.config, view_layer=target.view_layer, rasters=rasters, image=shown)
-                return effect_group(effect, structure, context).map(
+                return effect_group(effect, target.record, context, scope=self.staging.scope).map(
                     lambda group: msgspec.structs.replace(group, key=f"{group.key}_{name}", name=f"{group.name} {name}", single=False, saved=Persistence.RUNTIME)
                 )
 
@@ -287,8 +261,7 @@ class _StagedJob:
                     NodeGroup
                     .of(effect.kind, render_groups[0].interface, {COLOR_RESULT.key: result}, bpy.types.CompositorNodeTree, name=effect.title)
                     .map(lambda group: msgspec.structs.replace(group, single=False, saved=Persistence.RUNTIME))
-                    .bind(lambda group: group.install(namespace, source=self.staging.scene))
-                    .map(owned_tree)
+                    .bind(lambda group: group.install(namespace, source=self.staging.scene, scope=self.staging.scope))
                     .bind(lambda tree: entry_codec(namespace, effect).write(tree, structure).map(lambda _: tree))
                 )
 
@@ -330,10 +303,6 @@ class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
         """Finds the effects to prepare, nested ones included: what runs in an evaluated copy of the scene, or without one all that could at some frame."""
         effects = SceneEffects(scene, self.catalog, namespace)
 
-        def direct(held: PlacedEffect, owner: bpy.types.SceneCompositorEffect, paths: tuple[str, ...]) -> Outcome[tuple[Preparation, ...]]:
-            now = held.read() if evaluated is None else held.at(evaluated).read()
-            return now.map(lambda entry: (Preparation(entry=owner, effect=held.effect, record=entry),) if paths or needs_preparation(entry.record) else ())
-
         placed = {held.owner: held for held in effects.entries() if issubclass(held.effect.record, StagedEffect)}
         stacks = {held.owner: held for held in SceneStacks(effects).entries()}
 
@@ -341,7 +310,11 @@ class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
             flagged = owner if evaluated is None else evaluated.compositor_effects[owner.name]
             if not flagged.enable_for_render and Enabled.RENDER not in paths:
                 return Ok(())
-            return stack_stages(stacks[owner], owner, evaluated) if owner in stacks else direct(placed[owner], owner, paths)
+            if owner in stacks:
+                return stack_stages(stacks[owner], owner, evaluated)
+            held = placed[owner]
+            now = (held if evaluated is None else held.at(evaluated)).read()
+            return now.map(lambda entry: (Preparation(entry=owner, effect=held.effect, record=entry),) if staged_entry(entry, animated=bool(paths)) else ())
 
         def animated(owner: bpy.types.SceneCompositorEffect) -> Outcome[tuple[Preparation, ...]]:
             return (animated_paths(owner) if evaluated is None else Ok(())).bind(partial(found, owner))
@@ -368,9 +341,9 @@ class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
         part = call or RenderCall()
         held = msgspec.structs.replace(part, layers=None, camera=None, region=None, values=())
 
-        def prepared(_: None, staged: tuple[Preparation, ...], rasters: tuple[Raster, Raster] | None) -> RenderSteps[tuple[Written, ...]]:
+        def prepared(_: None, targets: tuple[Preparation, ...], rasters: tuple[Raster, Raster] | None) -> RenderSteps[tuple[Written, ...]]:
             job = _StagedJob(StagedScene(scene, namespace), self.precision, rasters, partial(self._targets, scene, namespace))
-            ready = job.targets(evaluated_scene(scene)) if staged and part.frames is None else Ok(staged)
+            ready = job.targets(evaluated_scene(scene)) if targets and part.frames is None else Ok(targets)
             return (yield from continued(ready, lambda entries: job.rendered(held, entries, finished) if entries else NATIVE_RENDERER.steps(scene, held, namespace=namespace, finished=finished)))
 
         def entered() -> RenderSteps[tuple[Written, ...]]:

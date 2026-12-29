@@ -210,7 +210,7 @@ def joined_entry(catalog: EffectCatalog, taken: Entry, source: Entry, own: Entry
         held = effect.filled(shape, followed(*(effect.values(state) for state in (taken, source, own))))
         return held.map(lambda entry: msgspec.structs.replace(entry, enables=joined_flags(taken.enables, source.enables, own.enables)))
 
-    return catalog.find(type(own.record)).bind(joined)
+    return catalog.find(own).bind(joined)
 
 
 def joined_stack(catalog: EffectCatalog, taken: LayerStack | None, source: LayerStack | None, own: LayerStack | None, /) -> Outcome[LayerStack | None]:

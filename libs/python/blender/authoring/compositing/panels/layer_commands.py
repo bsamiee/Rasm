@@ -3,7 +3,7 @@
 from collections.abc import Callable, Mapping
 from enum import Enum
 from functools import cached_property, partial
-from typing import Annotated
+from typing import Annotated, Never
 
 import bpy
 from expression import Ok, option
@@ -20,6 +20,7 @@ from rasm.compositing.effects.entries import Toward
 from rasm.compositing.operations.blending import Blend, BlendMask
 from rasm.compositing.operations.masks import TrackMatte
 from rasm.compositing.panels.effect_commands import EffectCommands
+from rasm.compositing.panels.fields import Choice
 from rasm.compositing.stacks.layers import Adjustment, IMAGE_OUTPUT, LayerStack, NestedStack, NodeSource, PictureFile, RenderPass, Source, StackLayer, StackPlace
 from rasm.compositing.stacks.recombination import LightGroups, Lobes, Recombined
 from rasm.compositing.stacks.store import PlacedStack, SceneStacks
@@ -71,12 +72,6 @@ class LayerTarget(bpy.types.PropertyGroup):
     mask: Annotated[str, bpy.props.StringProperty(name="Mask", description="Key of the mask on the blend")]
     action: Annotated[str, bpy.props.EnumProperty(name="Edit", items=enum_items(Edit))]
     output: Annotated[str, bpy.props.StringProperty(name="Output", description="Output of the source node")]
-
-
-class LayerEffectChoice(bpy.types.PropertyGroup):
-    """An effect to add to the selected layer."""
-
-    kind: Annotated[str, bpy.props.EnumProperty(name="Effect", description="Effect to add", items=())]
 
 
 class PassSource(bpy.types.PropertyGroup):
@@ -144,7 +139,7 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def duplicate_stack(self, call: Call) -> Outcome[OperatorResult]:
         """Copy stack with its values and keyframes."""
-        return self.stacks(call).bind(lambda stacks: stacks.find().bind(lambda held: stacks.duplicate(held.owner.name))).map(lambda _: Finished())
+        return self.stacks(call).bind(lambda stacks: stacks.find().bind(stacks.add)).map(lambda _: Finished())
 
     def remove_stack(self, call: Call) -> Outcome[OperatorResult]:
         """Remove stack with its keyframes."""
@@ -243,14 +238,14 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Add mask to layer or effect blend."""
         return self.running(call).bind(lambda stack: stack.change(lambda held: held.added(targeted(call.properties), BlendMask()))).map(lambda _: Finished())
 
-    def add_effect_to_layer(self, call: Call[LayerEffectChoice]) -> Outcome[OperatorResult]:
+    def add_effect_to_layer(self, call: Call[Choice]) -> Outcome[OperatorResult]:
         """Add chosen effect to selected layer, at its place in the processing order."""
 
         def added(stack: PlacedStack, row: Offer) -> Outcome[bool]:
             catalog = self.commands.catalog
 
             def ranked(held: LayerStack, layer: StackLayer, entry: Entry) -> Outcome[LayerStack]:
-                order = accumulated(catalog.find(type(found.record)).map(lambda one: one.kind) for found in layer.effects)
+                order = accumulated(catalog.find(found).map(lambda one: one.kind) for found in layer.effects)
                 return order.bind(lambda kinds: held.added(StackPlace(layer.key), entry, catalog.position(kinds, row.effect)))
 
             return combined(selected_layer(stack), row.entry(stack.scene)).bind(lambda layer, entry: stack.change(lambda held: ranked(held, layer, entry)))
@@ -285,7 +280,7 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         catalog = self.commands.catalog
 
         def seeded(entry: Entry) -> Outcome[Entry]:
-            return catalog.find(type(entry.record)).bind(lambda effect: effect.seeded(stack.scene)).map(lambda record: Entry(record, blend=Blend(), key=entry.key))
+            return catalog.find(entry).bind(lambda effect: effect.seeded(stack.scene)).map(lambda record: Entry(record, blend=Blend(), key=entry.key))
 
         if place.mask is not None:
             return Ok(held.replaced(place, BlendMask(key=place.mask)))
@@ -297,8 +292,8 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     # --- [OPERATORS]
 
     @cached_property
-    def operators(self) -> dict[str, OperatorType]:
-        """Every command by the name of its method."""
+    def operators(self) -> Mapping[Callable[[Call[Never]], object], OperatorType]:
+        """Operators by the commands they run."""
 
         def stacks(_owner: BpyStruct, _context: bpy.types.Context | None, namespace: str) -> tuple[EnumItem, ...]:
             return enum_items((name, name, "") for name in self._every(namespace))
@@ -320,7 +315,7 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         effects = enum_items(row.item for row in self.accepted)
         suffixes = tuple(sorted({*IMAGE_EXTENSIONS, *bpy.path.__dict__["extensions_movie"]}))
-        made: tuple[OperatorType, ...] = (
+        made = (
             *(Operator(run=run) for run in (self.new_stack, self.duplicate_stack, self.remove_stack, self.edit_nested_stack, self.clear_layers, self.add_adjustment_layer)),
             *(choosing(StackChoice, run, Popup.search()) for run in (self.switch_stack, self.copy_all_layers, self.add_nested_stack)),
             choosing(LayerChoice, self.copy_layer, Popup.dialog()),
@@ -329,9 +324,9 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             Operator(form=NodeKind, run=self.add_node_layer, invoke=Popup.search()),
             Operator(run=self.add_media, invoke=OpenFiles(extensions=suffixes)),
             *(Operator(form=LayerTarget, run=run) for run in (self.select_output, self.add_mask, self.edit_layer)),
-            Operator(form=LayerEffectChoice, run=self.add_effect_to_layer, callbacks={"kind": PropertyCallbacks(items=effects)}),
+            Operator(form=Choice, run=self.add_effect_to_layer, callbacks={"kind": PropertyCallbacks(items=effects)}),
         )
-        return {operator.key: operator for operator in made}
+        return {operator.run: operator for operator in made}
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

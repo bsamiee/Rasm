@@ -78,13 +78,6 @@ class WaveVariation(msgspec.Struct, frozen=True, kw_only=True):
     amplitude: Annotated[Input[Unit], msgspec.Meta(description="Share by which a wave may be weaker")] = 0.0
 
 
-class Crests(msgspec.Struct, frozen=True):
-    """Offsets summed over waves, along straight crests and across round ones."""
-
-    linear: Expr
-    circular: Expr
-
-
 class WaveWarp(Warp, frozen=True, kw_only=True):
     """Ripples the picture with straight or round waves, traveling if the clock runs."""
 
@@ -110,7 +103,8 @@ class WaveWarp(Warp, frozen=True, kw_only=True):
         tangent, dying = combine_xyz(-spoke["Y"], spoke["X"]), math("MAXIMUM", 1.0 - distance / self.radius, 0.0)
         several, others = math("GREATER_THAN", self.count, 1.0), math("MAXIMUM", math("SUBTRACT", self.count, 1.0), 1.0)
 
-        def crest(index: Expr, held: Crests) -> Crests:
+        def crest(index: Expr, held: tuple[Expr, Expr]) -> tuple[Expr, Expr]:
+            linear, circular = held
             draw = random_values(self.seed, float(stream(WaveWarp)), 0.0, index)
             wavelength = (1.0 - draw["Red"] * self.variation.wavelength) * self.wavelength
             amplitude = (1.0 - draw["Green"] * self.variation.amplitude) * self.amplitude / self.count
@@ -118,14 +112,12 @@ class WaveWarp(Warp, frozen=True, kw_only=True):
             along, start = combine_xyz(math("COSINE", heading), math("SINE", heading)), draw["Blue"] * several
             eased = smoothstep(math("DIVIDE", distance, wavelength * 0.5, clamp=True))
             straight, ring = self.oscillation.levels(vector_math("DOT_PRODUCT", frame.about(), along) / wavelength + start, distance / wavelength + start)
-            return Crests(
-                linear=held.linear + vector_math("SCALE", combine_xyz(-along["Y"], along["X"]), amplitude * (straight * 2.0 - 1.0)),
-                circular=held.circular + amplitude * (ring * 2.0 - 1.0) * dying * eased,
-            )
+            sideways = vector_math("SCALE", combine_xyz(-along["Y"], along["X"]), amplitude * (straight * 2.0 - 1.0))
+            return linear + sideways, circular + amplitude * (ring * 2.0 - 1.0) * dying * eased
 
-        crests = repeat_zone(self.count, Crests(linear=combine_xyz(), circular=positive(0.0)), crest, key="waves")
+        linear, circular = repeat_zone(self.count, (combine_xyz(), positive(0.0)), crest, key="waves")
         ways = {WaveFront.RADIAL: spoke, WaveFront.ZIGZAG: tangent, WaveFront.POND: (spoke + tangent) * 0.5**0.5}
-        shift = menu_switch(self.front, {WaveFront.LINEAR: crests.linear, **{front: vector_math("SCALE", way, crests.circular) for front, way in ways.items()}})
+        shift = menu_switch(self.front, {WaveFront.LINEAR: linear, **{front: vector_math("SCALE", way, circular) for front, way in ways.items()}})
         return Ok(frame.shifted(vector_math("MULTIPLY", shift, self.axes)))
 
 

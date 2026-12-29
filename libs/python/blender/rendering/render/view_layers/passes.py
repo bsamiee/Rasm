@@ -121,7 +121,8 @@ class CryptomatteKind(PassFlag):
             case CryptomatteKind.OBJECT:
                 blocks = {item.name: item for item in shown}
             case CryptomatteKind.ASSET:
-                blocks = {root.name: root for root in map(_topmost, shown)}
+                hierarchy = reachable(shown, lambda item: option.of_optional(item.parent).to_list())
+                blocks = {root.name: root for root in hierarchy if root.parent is None}
             case _:
                 blocks = {held.name: held for held in ((layer.material_override,) if layer.material_override else (slot.material for item in shown for slot in item.material_slots if slot.material))}
         return tuple(
@@ -281,8 +282,8 @@ def enable_passes(scene: bpy.types.Scene, requests: Iterable[PassRequest], /, *,
         return combined(met, layers).map(lambda _, held: dict.fromkeys(held, request.written_by(engine, groups=groups)))
 
     def enabled(found: tuple[dict[bpy.types.ViewLayer, frozenset[str]], ...]) -> Outcome[None]:
-        passes = grouped(pair for held in found for pair in held.items())
-        flags = ((layer, dict.fromkeys(sorted(frozenset(chain.from_iterable(rows))), True)) for layer, rows in passes.items())
+        passes = grouped((layer, path) for held in found for layer, paths in held.items() for path in paths)
+        flags = ((layer, dict.fromkeys(sorted(paths), True)) for layer, paths in passes.items())
         precision = ((scene, {"render.compositor_precision": "FULL"}),) if any(request.precise for request in wanted) else ()
         with ExitStack() as rollback:
             return commit(accumulated(write(owner, values, scope=rollback) for owner, values in (*flags, *precision) if values).map(lambda _: None), rollback, scope)
@@ -329,10 +330,10 @@ def add_used_passes(scene: bpy.types.Scene, /, *, layers: Iterable[bpy.types.Vie
 
 def add_used_lightgroups(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, /, *, scope: ExitStack | None = None) -> Outcome[tuple[str, ...]]:
     """Adds the light groups that lights and world use to a view layer, and returns the names of all it then has. The scope removes the added ones when it closes."""
-    prior = frozenset(group.name for group in layer.lightgroups)
+    prior = frozenset(layer.lightgroups.keys()) if scope is not None else frozenset()
     result = call_operator(bpy.ops.scene.view_layer_add_used_lightgroups, {}, override=bpy.context.temp_override(scene=scene, view_layer=layer))
     if scope is not None:
-        for group in tuple(group for group in layer.lightgroups if group.name not in prior):
+        for group in (group for group in layer.lightgroups if group.name not in prior):
             scope.callback(layer.lightgroups.remove, group)
     return result.map(lambda _: tuple(layer.lightgroups.keys()))
 
@@ -356,10 +357,6 @@ def _shader_trees(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Iterabl
         else dict.fromkeys(slot.material for block in reachable(rendered_objects(layer), children) if isinstance(block, bpy.types.Object) for slot in block.material_slots if slot.material is not None)
     )
     return (tree for owner in (*materials, layer.world_override or scene.world) if owner is not None and isinstance(tree := owner.node_tree, bpy.types.ShaderNodeTree))
-
-
-def _topmost(item: bpy.types.Object, /) -> bpy.types.Object:
-    return item if item.parent is None else _topmost(item.parent)
 
 
 def located_matte(scene: bpy.types.Scene, matte: Matte, layer: str | None = None) -> Outcome[tuple[bpy.types.ViewLayer, CryptomatteKind]]:

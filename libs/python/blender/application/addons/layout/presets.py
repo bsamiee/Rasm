@@ -14,13 +14,13 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.items import Content, drawing
+from rasm.addons.layout.items import Content, Layout
 from rasm.addons.layout.properties import DataPath, icon_view, Property
 from rasm.addons.menus import Menu
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.files import OpenFiles, SaveFile
-from rasm.addons.operators.operator import Call, Draw, Invoke, Operator
+from rasm.addons.operators.operator import Call, documented, Draw, Invoke, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.attachments import Attachment
@@ -70,17 +70,6 @@ class PickedPreset(bpy.types.PropertyGroup):
 
     picked: Annotated[str, bpy.props.StringProperty(name="Picked", description="Stem of the preset the gallery shows", options={"HIDDEN"})]
     preset: str
-
-
-class _PresetCommands(msgspec.Struct, frozen=True, kw_only=True):
-    apply: Operator[PresetForm]
-    step: Operator[StepForm]
-    save: Operator[NamedPresetForm]
-    replace: Operator[PresetForm]
-    rename: Operator[NamedPresetForm]
-    delete: Operator[PresetForm]
-    load: Operator
-    export: Operator[PresetForm]
 
 
 class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -135,9 +124,14 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
     # --- [COMMANDS]
 
     @cached_property
-    def commands(self) -> _PresetCommands:
-        """Operators over the presets, one set per preset key."""
-        key = self.preset.key
+    def applying(self) -> Operator[PresetForm]:
+        """Apply command shared by the list and gallery."""
+        return settings_command(self.preset.key, PresetForm, self._apply, icon="PRESET", undo=True)
+
+    @cached_property
+    def layout(self) -> Layout:
+        """Preset rows and footer with the operators their buttons run."""
+        key, apply = self.preset.key, self.applying
 
         def asked(template: str, call: Call[PresetForm]) -> Outcome[str]:
             return Ok(bpy.app.translations.pgettext_iface(template).format(file_label(call.properties.preset)))
@@ -145,21 +139,36 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
         def named(call: Call[NamedPresetForm], _event: bpy.types.Event) -> Mapping[str, Value]:
             return {"name": file_label(call.properties.preset)}
 
-        return _PresetCommands(
-            apply=settings_command(f"apply_{key}", PresetForm, self._apply, icon="PRESET", undo=True),
-            step=settings_command(f"step_{key}", StepForm, self._step, icon="FORWARD", undo=True),
-            save=settings_command(f"save_{key}", NamedPresetForm, self._save, icon="ADD", invoke=Popup[NamedPresetForm].dialog()),
-            replace=settings_command(
-                f"replace_{key}",
-                PresetForm,
-                self._replace,
-                icon="FILE_REFRESH",
-                invoke=Popup[PresetForm].confirm(confirm_text="Replace", message=partial(asked, "Replace preset {} with current values?")),
-            ),
-            rename=settings_command(f"rename_{key}", NamedPresetForm, self._rename, icon="GREASEPENCIL", invoke=Popup[NamedPresetForm].dialog(), seed=named),
-            delete=settings_command(f"delete_{key}", PresetForm, self._delete, icon="X", invoke=Popup[PresetForm].confirm(confirm_text="Remove", icon="WARNING", message=partial(asked, "Remove {}"))),
-            load=settings_command(f"import_{key}", None, self._import, icon="IMPORT", invoke=OpenFiles(extensions=(".json",))),
-            export=settings_command(f"export_{key}", PresetForm, self._export, icon="EXPORT", invoke=SaveFile[PresetForm](extensions=(".json",))),
+        step = settings_command(key, StepForm, self._step, icon="FORWARD", undo=True)
+        save = settings_command(key, NamedPresetForm, self._save, icon="ADD", invoke=Popup[NamedPresetForm].dialog())
+        replace = settings_command(
+            key, PresetForm, self._replace, icon="FILE_REFRESH", invoke=Popup[PresetForm].confirm(confirm_text="Replace", message=partial(asked, "Replace preset {} with current values?"))
+        )
+        rename = settings_command(key, NamedPresetForm, self._rename, icon="GREASEPENCIL", invoke=Popup[NamedPresetForm].dialog(), seed=named)
+        delete = settings_command(key, PresetForm, self._delete, icon="X", invoke=Popup[PresetForm].confirm(confirm_text="Remove", icon="WARNING", message=partial(asked, "Remove {}")))
+        load = settings_command(key, None, self._import, icon="IMPORT", invoke=OpenFiles(extensions=(".json",)))
+        export = settings_command(key, PresetForm, self._export, icon="EXPORT", invoke=SaveFile[PresetForm](extensions=(".json",)))
+
+        def rows(layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
+            entries = self.preset.entries(addon)
+            read = tuple((entry[0], held) for entry, value, _ in entries for held in value.to_option().to_list())
+            marks = addon.log.to_option(self._matched(addon, context, tuple(value for _, value in read))).default_value(())
+            matched = frozenset(stem for (stem, _), held in zip(read, marks, strict=False) if held)
+
+            for (stem, name, *_), value, owned in entries:
+                line, chosen = layout.row(align=True), {"preset": stem}
+                if addon.log.to_option(value).is_some():
+                    Button(OperatorCall(apply, chosen), text=name, translate=False, icon="CHECKMARK" if stem in matched else "BLANK1").draw(line, context, addon)
+                else:
+                    line.label(text=name, translate=False, icon="ERROR")
+                for command in (replace, rename, export, delete) if owned else (export,):
+                    Button(OperatorCall(command, chosen), text="").draw(line, context, addon)
+
+        return Layout(
+            rows,
+            Layout.separator(),
+            Layout.row(*step_buttons(step, -1, text=""), Button(save, text=""), Button(load, text=""), align=True),
+            prerequisites=(self.preset, apply, step, save, replace, rename, delete, load, export),
         )
 
     def _apply(self, call: Call[PresetForm]) -> Outcome[OperatorResult]:
@@ -219,32 +228,11 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
 
     def declarations(self, _addon: Addon, /) -> Declarations:
         """Acquires the presets and their operators."""
-        return (self.preset, *msgspec.structs.astuple(self.commands))
-
-    # --- [DRAWING]
+        return self.layout.prerequisites
 
     def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Realizes the buttons under the presets."""
-        commands = self.commands
-        footer = (*step_buttons(commands.step, -1, text=""), Button(commands.save, text=""), Button(commands.load, text=""))
-        return Ok(partial(self._shown, drawing(addon, footer)))
-
-    def _shown(self, footer: Draw[BpyStruct], layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, addon: Addon) -> None:
-        commands, entries = self.commands, self.preset.entries(addon)
-        read = tuple((entry[0], held) for entry, value, _ in entries for held in value.to_option().to_list())
-        marks = addon.log.to_option(self._matched(addon, context, tuple(value for _, value in read))).default_value(())
-        matched = frozenset(stem for (stem, _), held in zip(read, marks, strict=False) if held)
-
-        for (stem, name, *_), value, owned in entries:
-            line, chosen = layout.row(align=True), {"preset": stem}
-            if addon.log.to_option(value).is_some():
-                Button(OperatorCall(commands.apply, chosen), text=name, translate=False, icon="CHECKMARK" if stem in matched else "BLANK1").draw(line, context, addon)
-            else:
-                line.label(text=name, translate=False, icon="ERROR")
-            for command in (commands.replace, commands.rename, commands.export, commands.delete) if owned else (commands.export,):
-                Button(OperatorCall(command, chosen), text="").draw(line, context, addon)
-        layout.separator()
-        footer(layout.row(align=True), context, data, addon)
+        return self.layout.drawn(addon)
 
 
 @dataclass(frozen=True, eq=False)
@@ -263,7 +251,7 @@ class PresetGallery[T: msgspec.Struct]:
 
     @contextmanager
     def _picking(self, addon: Addon) -> Generator[Mapping[str, PropertyCallbacks[PickedPreset]]]:
-        title = self.presets.commands.apply.label
+        title = self.presets.applying.label
 
         def applied(stem: str) -> Outcome[Option[str]]:
             answer = self.presets.preset.loaded(addon, stem).bind(partial(self.presets.apply, addon, bpy.context))
@@ -276,16 +264,12 @@ class PresetGallery[T: msgspec.Struct]:
             entries = self.presets.preset.entries(addon)
             return tuple((stem, name, about, partial(pictured, value), number) for (stem, name, about, _, number), found, _ in entries for value in found.to_option().to_list())
 
-        def current(owner: PickedPreset) -> str | None:
-            stems = tuple(stem for stem, *_ in rows(owner))
-            return owner.picked if owner.picked in stems else next(iter(stems), None)
-
         def picked(owner: PickedPreset, stem: str) -> None:
             owner.picked = stem
             deferred(stem)
 
         with addon.scheduler.deferred(applied) as deferred:
-            yield {"preset": shown_choice(rows, current, picked)}
+            yield {"preset": shown_choice(rows, lambda owner: owner.picked, picked, first=True)}
 
     def declarations(self, _addon: Addon, /) -> Declarations:
         """Acquires the presets and the pick."""
@@ -302,7 +286,7 @@ class PresetGallery[T: msgspec.Struct]:
 
 
 def settings_command[F: bpy.types.PropertyGroup](
-    key: Identifier,
+    scope: Identifier,
     form: type[F] | None,
     run: Callable[[Call[F]], Outcome[OperatorResult]],
     /,
@@ -312,7 +296,8 @@ def settings_command[F: bpy.types.PropertyGroup](
     invoke: Invoke[F] | None = None,
     seed: Callable[[Call[F], bpy.types.Event], Mapping[str, Value]] | None = None,
 ) -> Operator[F]:
-    """Builds an operator only the package's own buttons run."""
+    """Names an internal operator after its action and the settings it acts on."""
+    key = f"{documented(run)[0].removeprefix('_')}_{scope}"
     options: frozenset[rna_enums.OperatorTypeFlagItems] = frozenset({"INTERNAL", "UNDO"}) if undo else frozenset({"INTERNAL"})
     return Operator(form=form, run=run, key=key, icon=icon, options=options, invoke=invoke, seed=seed)
 

@@ -1,11 +1,13 @@
 """Compare authored Geometry Nodes expressions with independent array results."""
 
+from copy import replace
 from enum import auto, Enum
 from typing import Annotated
 
 import bpy
 import msgspec
 import numpy
+from numpy.typing import NDArray
 
 from rasm.addons.addon import Addon
 from rasm.nodes.expressions import array_api
@@ -65,83 +67,63 @@ def test_expr_arithmetic_vector_color_and_where_nan_suppression_match_numpy(addo
     ys[ys == 0.0] = 1.0
     vecs = rng.uniform(-2.0, 2.0, size=(32, 3)).astype(numpy.float32)
     positive = xs > 0.0
-    gate_arr = positive.astype(numpy.float32)
     off_values = numpy.where(positive, numpy.float32(numpy.nan), -3.0 * xs)
-
-    x = named_attribute("x")
-    y = named_attribute("y")
-    v = named_attribute("v", bpy.types.NodeSocketVector)
-    g = named_attribute("g")
-    off = named_attribute("off")
-
-    poly = (x * y - (x + 2.0) / y) + (abs(x) % 1.5) - (-x)
-    vec_out = (v * 2.0 + (1.0, -0.5, 0.25))["X"] + vector_math("DOT_PRODUCT", v, (0.5, -1.0, 2.0))
-    safe_branch = where(g, math("LOGARITHM", math("MAXIMUM", x, 0.0), numpy.e), math("SQRT", math("MAXIMUM", -x, 0.0)))
-    nan_dropped = where(g, x * 2.0, off)
-    vec_where = where(g, v * 2.0, v * -1.0)
-    eq_expr = compare("EQUAL", x, y, epsilon=0.0)
-    mix_expr = mix(0.25, x, y)
-    sw_expr = switch(g, x, y)
-    col_expr = combine_color(x, y, x + y, 0.5)
-
-    out_poly, out_vec, out_safe, out_nan, out_off, out_vwhere, out_eq, out_mix, out_sw, out_col = settled(
-        evaluate_fields(
-            addon.manifest.id, {"x": xs, "y": ys, "v": vecs, "g": gate_arr, "off": off_values}, poly, vec_out, safe_branch, nan_dropped, off, vec_where, eq_expr, mix_expr, sw_expr, col_expr
-        )
-    )
-
-    numpy.testing.assert_allclose(out_poly, (xs * ys - (xs + 2.0) / ys) + numpy.mod(numpy.abs(xs), 1.5) + xs, rtol=1e-4, atol=1e-5)
-    numpy.testing.assert_allclose(out_vec, (vecs[:, 0] * 2.0 + 1.0) + (vecs[:, 0] * 0.5 - vecs[:, 1] + vecs[:, 2] * 2.0), rtol=1e-4, atol=1e-5)
-    expected_safe = numpy.where(xs > 0.0, numpy.log(numpy.maximum(xs, 1e-30)), numpy.sqrt(numpy.maximum(-xs, 0.0)))
-    numpy.testing.assert_allclose(out_safe, expected_safe, rtol=1e-4, atol=1e-5)
-    numpy.testing.assert_array_equal(out_off, off_values)
-    numpy.testing.assert_allclose(out_nan, numpy.where(positive, xs * 2.0, -3.0 * xs), rtol=1e-4, atol=1e-5, equal_nan=False)
-    numpy.testing.assert_allclose(out_vwhere, numpy.where(xs[:, None] > 0.0, vecs * 2.0, -vecs), rtol=1e-4, atol=1e-5)
-    numpy.testing.assert_array_equal(out_eq, xs == ys)
-    numpy.testing.assert_allclose(out_mix, 0.75 * xs + 0.25 * ys, rtol=1e-4, atol=1e-5)
-    numpy.testing.assert_allclose(out_sw, numpy.where(xs > 0.0, ys, xs), atol=1e-6)
-    numpy.testing.assert_allclose(out_col, numpy.stack([xs, ys, xs + ys, numpy.full_like(xs, 0.5)], axis=-1), rtol=1e-4, atol=1e-5)
+    columns = {"x": xs, "y": ys, "v": vecs, "g": positive.astype(numpy.float32), "off": off_values}
+    x, y, gate, off = map(named_attribute, ("x", "y", "g", "off"))
+    vector = named_attribute("v", bpy.types.NodeSocketVector)
+    cases: dict[str, tuple[Expr, NDArray[numpy.float32 | numpy.float64]]] = {
+        "arithmetic": ((x * y - (x + 2.0) / y) + (abs(x) % 1.5) - (-x), xs * ys - (xs + 2.0) / ys + numpy.mod(numpy.abs(xs), 1.5) + xs),
+        "dot product": ((vector * 2.0 + (1.0, -0.5, 0.25))["X"] + vector_math("DOT_PRODUCT", vector, (0.5, -1.0, 2.0)), vecs[:, 0] * 2.0 + 1.0 + vecs @ numpy.array((0.5, -1.0, 2.0))),
+        "log or root": (
+            where(gate, math("LOGARITHM", math("MAXIMUM", x, 0.0), numpy.e), math("SQRT", math("MAXIMUM", -x, 0.0))),
+            numpy.where(positive, numpy.log(numpy.maximum(xs, 1e-30)), numpy.sqrt(numpy.maximum(-xs, 0.0))),
+        ),
+        "unselected NaN": (where(gate, x * 2.0, off), numpy.where(positive, xs * 2.0, -3.0 * xs)),
+        "vector selection": (where(gate, vector * 2.0, vector * -1.0), numpy.where(positive[:, None], vecs * 2.0, -vecs)),
+        "mix": (mix(0.25, x, y), 0.75 * xs + 0.25 * ys),
+        "color": (combine_color(x, y, x + y, 0.5), numpy.column_stack((xs, ys, xs + ys, numpy.full_like(xs, 0.5)))),
+    }
+    roots = (term for term, _ in cases.values())
+    *values, unselected, equal, switched = settled(evaluate_fields(addon.manifest.id, columns, *roots, off, compare("EQUAL", x, y, epsilon=0.0), switch(gate, x, y)))
+    for (name, (_, expected)), found in zip(cases.items(), values, strict=True):
+        numpy.testing.assert_allclose(found, expected, rtol=1e-4, atol=1e-5, equal_nan=False, err_msg=name)
+    numpy.testing.assert_array_equal(unselected, off_values)
+    numpy.testing.assert_array_equal(equal, xs == ys)
+    numpy.testing.assert_allclose(switched, numpy.where(positive, ys, xs), atol=1e-6)
 
 
 def test_matrices_expressions_namespace_menus_and_grouped_match_numpy(addon: Addon) -> None:
     """Compare noncommuting matrices, array functions, and native group outputs."""
-    pts = numpy.array([[1.0, 2.0, 3.0], [-2.0, 0.5, 4.0], [0.0, -3.0, 1.5]], dtype=numpy.float32)
+    points = numpy.array([[1.0, 2.0, 3.0], [-2.0, 0.5, 4.0], [0.0, -3.0, 1.5]], dtype=numpy.float32)
     angles = numpy.array([-0.8, 0.0, 0.9], dtype=numpy.float32)
-
-    m_vals = numpy.array([[2.0, 0.5, 0.0, 1.0], [-0.5, 1.5, 0.2, -2.0], [0.0, 0.3, 3.0, 0.5], [0.0, 0.0, 0.0, 1.0]], dtype=numpy.float64)
-    mat_expr = combine_matrix({(r + 1, c + 1): float(m_vals[r, c]) for r in range(4) for c in range(4)})
-    inv_expr = invert_matrix(mat_expr)
+    matrix = numpy.array([[2.0, 0.5, 0.0, 1.0], [-0.5, 1.5, 0.2, -2.0], [0.0, 0.3, 3.0, 0.5], [0.0, 0.0, 0.0, 1.0]])
+    linear, origin = matrix[:3, :3], matrix[:3, 3]
     translation = (4.0, -1.5, 2.0)
-    prod_expr = mat_expr @ combine_transform(translation=translation)
-
-    p = named_attribute("p", bpy.types.NodeSocketVector)
-    a = named_attribute("a")
-    xf_p = mat_expr @ p
-    rt_p = inv_expr @ xf_p
-    dir_p = transform_direction(p, mat_expr)
-    composition = prod_expr @ p
-    matrix_offset = combine_xyz(separate_matrix(prod_expr, 1, 4), separate_matrix(prod_expr, 2, 4), separate_matrix(prod_expr, 3, 4))
-
-    math_terms = (array_api.hypot(array_api.sin(a), 2.0 * array_api.cos(a)), array_api.exp2(a), array_api.log(a + 1.0), array_api.less_equal(a, 0.0), array_api.greater_equal(a, 0.0))
-    m_a, m_b = MenuItem(name="First"), MenuItem(name="Second")
-    selected = menu_switches(m_b, {m_a: (10.0, 20.0), m_b: (30.0, 40.0)})
-    grp_out = _quadratic(a)
-
-    out_xf, out_rt, out_dir, out_composed, offset, *math_values, first, second, out_grp = settled(
-        evaluate_fields(addon.manifest.id, {"p": pts, "a": angles}, xf_p, rt_p, dir_p, composition, matrix_offset, *math_terms, *selected, grp_out)
-    )
-
-    linear, origin = m_vals[:3, :3], m_vals[:3, 3]
-    numpy.testing.assert_allclose(out_xf, pts @ linear.T + origin, atol=1e-5)
-    numpy.testing.assert_allclose(out_rt, pts, atol=1e-5)
-    numpy.testing.assert_allclose(out_dir, pts @ linear.T, atol=1e-5)
-    numpy.testing.assert_allclose(out_composed, (pts + translation) @ linear.T + origin, atol=1e-5)
-    numpy.testing.assert_allclose(offset, numpy.tile(linear @ translation + origin, (3, 1)), atol=1e-5)
-    expected_math = (numpy.hypot(numpy.sin(angles), 2.0 * numpy.cos(angles)), numpy.exp2(angles), numpy.log1p(angles), angles <= 0.0, angles >= 0.0)
-    numpy.testing.assert_allclose(math_values, expected_math, atol=1e-5)
-    numpy.testing.assert_array_equal(first, [30.0] * len(angles))
-    numpy.testing.assert_array_equal(second, [40.0] * len(angles))
-    numpy.testing.assert_allclose(out_grp, 2.0 * angles * angles - 3.0 * angles + 1.5, atol=1e-5)
+    transform = combine_matrix({(r, c): float(value) for r, row in enumerate(matrix, 1) for c, value in enumerate(row, 1)})
+    composed = transform @ combine_transform(translation=translation)
+    point, angle = named_attribute("p", bpy.types.NodeSocketVector), named_attribute("a")
+    moved = transform @ point
+    first, second = MenuItem(name="First"), MenuItem(name="Second")
+    selected = menu_switches(second, {first: (10.0, 20.0), second: (30.0, 40.0)})
+    cases: dict[str, tuple[Expr, NDArray[numpy.float32 | numpy.float64 | numpy.bool_]]] = {
+        "point": (moved, points @ linear.T + origin),
+        "inverse": (invert_matrix(transform) @ moved, points),
+        "direction": (transform_direction(point, transform), points @ linear.T),
+        "composition": (composed @ point, (points + translation) @ linear.T + origin),
+        "offset": (combine_xyz(*(separate_matrix(composed, row, 4) for row in (1, 2, 3))), numpy.broadcast_to(linear @ translation + origin, points.shape)),
+        "hypot": (array_api.hypot(array_api.sin(angle), 2.0 * array_api.cos(angle)), numpy.hypot(numpy.sin(angles), 2.0 * numpy.cos(angles))),
+        "exp2": (array_api.exp2(angle), numpy.exp2(angles)),
+        "log": (array_api.log(angle + 1.0), numpy.log1p(angles)),
+        "less or equal": (array_api.less_equal(angle, 0.0), angles <= 0.0),
+        "greater or equal": (array_api.greater_equal(angle, 0.0), angles >= 0.0),
+        "quadratic": (_quadratic(angle), 2.0 * angles * angles - 3.0 * angles + 1.5),
+    }
+    roots = (term for term, _ in cases.values())
+    *values, left, right = settled(evaluate_fields(addon.manifest.id, {"p": points, "a": angles}, *roots, *selected))
+    for (name, (_, expected)), found in zip(cases.items(), values, strict=True):
+        numpy.testing.assert_allclose(found, expected, atol=1e-5, equal_nan=False, err_msg=name)
+    numpy.testing.assert_array_equal(left, [30.0] * len(angles))
+    numpy.testing.assert_array_equal(right, [40.0] * len(angles))
 
 
 def test_stock_node_links_keep_unlisted_field_values(addon: Addon) -> None:
@@ -163,8 +145,8 @@ def test_fielded_and_decoded_roundtrip_nested_structs_enums_and_refuse_invalid()
     assert tuple((socket.key, socket.base, socket.default_value) for socket in panel.inputs) == (("inner_gain", bpy.types.NodeSocketFloat, 2.0), ("inner_active", bpy.types.NodeSocketBool, True))
 
     updated = settled(decode_controls(seed, {"mix": 0.75, "steps": 8, "mode": "Far", "offset": (-1.0, 2.5, 0.0), "inner_gain": 4.5, "inner_active": False}))
-    assert updated == _OuterRecord(mix=0.75, steps=8, mode=_Choice.FAR, offset=(-1.0, 2.5, 0.0), inner=_InnerRecord(gain=4.5, active=False))
-
-    assert settled(decode_controls(updated, {"inner_active": True})) == _OuterRecord(mix=0.75, steps=8, mode=_Choice.FAR, offset=(-1.0, 2.5, 0.0), inner=_InnerRecord(gain=4.5))
+    expected = _OuterRecord(mix=0.75, steps=8, mode=_Choice.FAR, offset=(-1.0, 2.5, 0.0), inner=_InnerRecord(gain=4.5, active=False))
+    assert updated == expected
+    assert settled(decode_controls(updated, {"inner_active": True})) == replace(expected, inner=_InnerRecord(gain=4.5))
     refused(decode_controls(seed, {"mix": 5.0}), Reason.INVALID)
     refused(decode_controls(seed, {"inner_gain": -1.0}), Reason.INVALID)

@@ -5,8 +5,8 @@ from contextlib import AbstractContextManager, contextmanager
 from functools import cache
 import graphlib
 from inspect import get_annotations
-from types import FunctionType, MappingProxyType, prepare_class
-from typing import Final, get_args, Literal, Never, ReadOnly, TypedDict, TypeGuard, TypeIs
+from types import FunctionType, MappingProxyType, new_class
+from typing import Final, get_args, get_origin, get_type_hints, Never, ReadOnly, TypedDict, TypeIs
 
 import bpy
 from expression import Option, option, Some
@@ -42,7 +42,7 @@ class PropertyCallbacks[T: BpyStruct = BpyStruct](TypedDict, total=False):
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-CALLBACK_ARITIES: Final[Mapping[str, Literal[1, 2, 3, 4]]] = MappingProxyType({"get": 1, "set": 2, "update": 2, "poll": 2, "get_transform": 3, "search": 3, "set_transform": 4, "items": 2})
+CALLBACK_ARITIES: Final = MappingProxyType({name: len(get_args(hint)[0]) for name, hint in get_type_hints(PropertyCallbacks).items() if get_origin(hint) is Callable})
 
 TEXT_SUBTYPES: Final = frozenset({"FILE_PATH", "DIR_PATH", "FILE_NAME", "BYTE_STRING", "PASSWORD"})
 ARRAY_SUBTYPES: Final = frozenset([
@@ -107,13 +107,10 @@ def redeclared(prop: bpy.types.FloatProperty | bpy.types.IntProperty | bpy.types
             return replaced_keywords(bpy.props.EnumProperty(items=enum_items(prop.enum_items)), text | flags)
 
 
-def subclass[T](base: type[T], name: str, members: Mapping[str, object], /) -> type[T]:
+def subclass[T](base: type[T], name: str, members: Mapping[str, object], /, *mixins: type) -> type[T]:
     """Return a class of a name that derives from another one and has these members."""
-    bases = (base,)
-    factory, namespace, keywords = prepare_class(name, bases)
-    namespace.update(members)
-    derived: object = factory(name, bases, namespace, **keywords)
-    if not isinstance(derived, type) or not issubclass(derived, base):
+    derived = new_class(name, (*mixins, base), exec_body=lambda namespace: namespace.update(members))
+    if not issubclass(derived, base):
         raise TypeError(derived)
     return derived
 
@@ -164,20 +161,26 @@ def hosted(
 
         return {"update": updated}
 
-    def adapted(name: str, callback: Callable[[*tuple[object, ...]], object], /) -> object:
-        match name, CALLBACK_ARITIES[name]:
-            case "items", _:
-                return kept_items(keywords[name])
-            case _, 1:
+    def adapted(arity: int, callback: Callable[[*tuple[object, ...]], object], /) -> object:
+        match arity:
+            case 1:
                 return lambda a, /: callback(a)
-            case _, 2:
+            case 2:
                 return lambda a, b, /: callback(a, b)
-            case _, 3:
+            case 3:
                 return lambda a, b, c, /: callback(a, b, c)
-            case _, 4:
+            case 4:
                 return lambda a, b, c, d, /: callback(a, b, c, d)
+            case _:
+                raise TypeError(arity)
 
-    adapted_keywords = {name: adapted(name, callback) for name, callback in keywords.items() if _callback_needs_hosting(callback, name)}
+    adapted_keywords = {
+        name: adapted(arity, callback)
+        for name, arity in CALLBACK_ARITIES.items()
+        if callable(callback := keywords.get(name)) and (not isinstance(callback, FunctionType) or callback.__code__.co_argcount != arity)
+    }
+    if callable(items := keywords.get("items")) and (not isinstance(items, FunctionType) or items.__code__ not in kept_items.__code__.co_consts):
+        adapted_keywords["items"] = kept_items(items)
     updates = notifying(update) if update is not None and target is None and definition.function is not bpy.props.CollectionProperty else {}
     overrides = {**supplied, **adapted_keywords, **updates, **({"type": pointed} if pointed is not target else {})}
     return replaced_keywords(definition, overrides) if overrides else definition
@@ -192,21 +195,11 @@ def kept_items(callback: Callable[[BpyStruct, bpy.types.Context | None], Iterabl
     return items
 
 
-def _callback_needs_hosting(callback: object, name: str, /) -> TypeGuard[Callable[[*tuple[object, ...]], object]]:
-    """Whether Blender needs function adaptation or retained enum strings for this callback."""
-    match CALLBACK_ARITIES.get(name), callback:
-        case None, _:
-            return False
-        case arity, FunctionType() as function:
-            return function.__code__.co_argcount != arity or (name == "items" and function.__code__ not in kept_items.__code__.co_consts)
-        case _:
-            return callable(callback)
-
-
-def shown_choice[T: BpyStruct](rows: Callable[[T], Iterable[ChoiceRow]], current: Callable[[T], str | None], pick: Callable[[T, str], object], /) -> PropertyCallbacks[T]:
+def shown_choice[T: BpyStruct](rows: Callable[[T], Iterable[ChoiceRow]], current: Callable[[T], str | None], pick: Callable[[T, str], object], /, *, first: bool = False) -> PropertyCallbacks[T]:
     """Return the callbacks of an enum over a choice kept elsewhere, both read and taken by the identifier of a row.
 
-    A row is an enum item whose picture can be a function, called where the enum draws and not where it is read. `current` names the row shown, none where it answers `None`.
+    A row is an enum item whose picture can be a function, called where the enum draws and not where it is read. `current` names the row shown.
+    With `first`, a missing or stale name shows the first available row.
     `pick` runs while Blender sets the enum, so what a choice changes elsewhere goes through `scheduler.deferred`.
     """
 
@@ -215,7 +208,11 @@ def shown_choice[T: BpyStruct](rows: Callable[[T], Iterable[ChoiceRow]], current
 
     def shown(owner: T) -> int:
         name = current(owner)
-        return next((number for held, *_, number in rows(owner) if held == name), 0)
+        choices = iter(rows(owner))
+        head = next(choices, None) if first else None
+        if head is not None and head[0] == name:
+            return head[-1]
+        return next((number for held, *_, number in choices if held == name), 0 if head is None else head[-1])
 
     def picked(owner: T, value: int) -> None:
         for name in (held for held, *_, number in rows(owner) if number == value):

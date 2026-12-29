@@ -12,9 +12,9 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.datablocks.rna.values import Value
-from rasm.nodes.expressions.values import BLENDS, broadcast, combine_color, combine_xyz, Expr, Input, math, SCALAR_OPERANDS
+from rasm.nodes.expressions.values import BLENDS, broadcast, combine_color, combine_xyz, Expr, Input, math, RGBA, SCALAR_OPERANDS, XYZ
 from rasm.records.fields import Identifier
-from rasm.records.iterables import reachable
+from rasm.records.iterables import grouped, reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -43,7 +43,7 @@ CALCULATIONS: Final[Mapping[object, numpy.ufunc]] = MappingProxyType({
     "SQRT": numpy.sqrt,
     "SUBTRACT": numpy.subtract,
 })
-CHANNELS: Final[Mapping[str | int, int]] = MappingProxyType({"X": 0, "Y": 1, "Z": 2, "Red": 0, "Green": 1, "Blue": 2, "Alpha": 3, 0: 0, 1: 1, 2: 2, 3: 3})
+CHANNELS: Final[Mapping[str | int, int]] = MappingProxyType({key: index for names in (XYZ, RGBA) for index, name in enumerate(names) for key in (name, index)})
 KEEPING_BLACK: Final = frozenset({bpy.types.CompositorNodeBlur, bpy.types.CompositorNodeDisplace, bpy.types.CompositorNodeExposure, bpy.types.CompositorNodeMapUV})
 MEASURING: Final = frozenset({bpy.types.CompositorNodeImageCoordinates, bpy.types.CompositorNodeImageInfo, bpy.types.CompositorNodeRelativeToPixel})
 NEUTRAL: Final[Mapping[numpy.ufunc, float]] = MappingProxyType({numpy.add: 0.0, numpy.divide: 1.0, numpy.multiply: 1.0, numpy.power: 1.0, numpy.subtract: 0.0})
@@ -82,19 +82,15 @@ def substituted(expr: Expr, held: Expr, value: Input, suffix: Identifier, /) -> 
     predecessors = {node: sources(node) for node in reachable((expr,), sources)}
     order = tuple(TopologicalSorter(predecessors).static_order())
 
-    def reached(seeds: frozenset[Expr]) -> frozenset[Expr]:
-        """Nodes that read a seed. A zone one of them ends is reached as a whole."""
+    consumers = grouped((source, node) for node, terms in predecessors.items() for source in terms)
+    regions = grouped((node.region, node) for node in order)
 
-        @cache
-        def reads(node: Expr) -> bool:
-            return node in seeds or any(map(reads, predecessors[node]))
+    def affected(node: Expr) -> tuple[Expr, ...]:
+        readers = consumers.get(node, ())
+        return readers if node.paired is None else (*readers, *regions.get(node.paired.region, ()))
 
-        found = frozenset(filter(reads, order))
-        zones = {node.paired.region for node in found if node.paired is not None}
-        opened = frozenset(node for node in order if node.region in zones)
-        return found if opened <= found else reached(seeds | opened)
-
-    changed, region = reached(frozenset({held})), cache(lambda _: object())
+    changed = frozenset(reachable((held,), affected)) if held in predecessors else frozenset()
+    region = cache(lambda _: object())
 
     @cache
     def rebuilt(node: Expr) -> Expr:

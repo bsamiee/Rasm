@@ -5,11 +5,10 @@ from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass, field
 from enum import auto, Enum
-from functools import partial, reduce
+from functools import partial
 from itertools import count
 from pathlib import Path
 from shutil import copyfile
-from tempfile import TemporaryDirectory
 from threading import current_thread, main_thread
 from typing import Final, Self
 
@@ -30,10 +29,10 @@ from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.structs import context_member
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
 from rasm.records.hashes import ContentHash
 from rasm.render.capture.frames import CompletedRender, FrameCapture, RenderOrigin, source_file
-from rasm.render.capture.slots import active_slot, save_lossless, save_render, selected, shown_slot, slot_picture, slots_of
+from rasm.render.capture.slots import active_slot, capture_folder, save_lossless, save_render, saved_slot, selected, shown_slot, slot_picture, slots_of
 from rasm.render.compositor_effects import render_effects
 from rasm.render.execution.render import is_private_render, rendering
 from rasm.render.execution.replay import own_settings
@@ -167,18 +166,10 @@ class Renders:
         """Opens a captured render again from its slot, with the facts it was captured with. Its file goes with the scope, and no reader is called."""
         address = next((place for place, known in self._live().items() if known == number), None)
 
-        def saved(capture: FrameCapture, place: int, folder: Path) -> Outcome[CompletedRender]:
-            def opened(scene: bpy.types.Scene) -> Outcome[Multilayer]:
-                with selected(scene, place) as shown:
-                    return shown.bind(lambda _: save_lossless(scene, folder / "render.exr")).bind(Multilayer.read)
-
-            return capture.scene.resolve().bind(opened).bind(capture.completed)
-
         match self._captures.get(number), address:
             case FrameCapture() as capture, int(place):
                 with ExitStack() as scope:
-                    folder = catch(lambda: scope.enter_context(TemporaryDirectory(dir=bpy.app.tempdir)), exception=OSError)()
-                    yield folder.map_error(partial(Fault.of, Reason.UNWRITABLE, bpy.app.tempdir)).map(Path).bind(partial(saved, capture, place))
+                    yield capture.scene.resolve().bind(lambda scene: saved_slot(scope, scene, place)).bind(capture.completed)
             case _:
                 yield Error(Fault.of(Reason.ABSENT, self.addon, number, member="a render slot holding that render"))
 
@@ -235,8 +226,8 @@ class Renders:
     def _finished(self, scene: bpy.types.Scene, files: tuple[Written, ...], /) -> Outcome[None]:
         finishes = self.registered(Finish)
 
-        def finished(file: Written) -> Outcome[None]:
-            return reduce(lambda done, finish: done.bind(lambda _: finish.run(scene, file, self.addon)), (finish for finish in finishes if finish.accepts(file)), Ok(None))
+        def finished(file: Written) -> Outcome[tuple[None, ...]]:
+            return completed(finish.run(scene, file, self.addon) for finish in finishes if finish.accepts(file))
 
         def displayed(framing: Framing | None) -> Outcome[None]:
             display = None if framing is None else framing.bounds[1]
@@ -248,12 +239,11 @@ class Renders:
         if is_private_render(scene):
             return Ok(None)
         placed = self._finished(scene, files).bind(lambda _: Ok(files) if request.publish is None else request.publish(files))
-        finished, kept = placed.map(lambda _: None), placed.default_value(files)
-        read = active_slot(scene).map(lambda slot: self._captured(scene, slot.as_pointer(), render_effects(scene), request, kept, finished)).default_value(Ok(None))
-        return combined(finished, read).map(lambda *_: None)
+        read = active_slot(scene).map(lambda slot: self._captured(scene, slot.as_pointer(), render_effects(scene), request, files, placed)).default_value(Ok(None))
+        return combined(placed, read).map(lambda *_: None)
 
     def _captured(
-        self, scene: bpy.types.Scene, slot: int, effects: tuple[bpy.types.SceneCompositorEffect, ...] | None, request: _Request, files: tuple[Written, ...], finished: Outcome[None], /
+        self, scene: bpy.types.Scene, slot: int, effects: tuple[bpy.types.SceneCompositorEffect, ...] | None, request: _Request, written: tuple[Written, ...], placed: Outcome[tuple[Written, ...]], /
     ) -> Outcome[None]:
         if not _steady():
             return Error(Fault.of(Reason.UNMET, scene, member="native interface lock for automatic render capture"))
@@ -270,31 +260,30 @@ class Renders:
 
         settings = scene.render.image_settings
         wants_codes = any(codes and reader.is_ok() for codes, reader in prepared) and OutputFormat.stored(settings).depth in {Depth.UINT8, Depth.UINT16}
+        files = placed.default_value(written)
         preview = tuple(file for file in files if file.output is Output.PREVIEW)
 
-        def saved(frame: FrameCapture, temporary: TemporaryDirectory[str]) -> Outcome[None]:
+        def saved(frame: FrameCapture, folder: Path) -> Outcome[None]:
             self._captures[frame.number] = frame
-            with ExitStack() as scope:
-                folder = Path(scope.enter_context(temporary))
-                codes = finished.bind(lambda _: _codes_file(scene, folder, preview, partial(self._finished, scene))) if wants_codes else Ok(None)
-                exr = _lossless_file(scene, folder / "render.exr", preview)
+            codes = placed.bind(lambda _: _codes_file(scene, folder, preview, partial(self._finished, scene))) if wants_codes else Ok(None)
+            exr = _lossless_file(scene, folder / "render.exr", preview)
 
-                def handed(completed: CompletedRender) -> Outcome[None]:
-                    if frame.number in self._captures:
-                        self._captures[frame.number] = msgspec.structs.replace(frame, picture=completed.picture)
-                    return accumulated(reader.bind(lambda take: take(completed)) for _, reader in prepared).map(lambda _: None)
+            def handed(completed: CompletedRender) -> Outcome[None]:
+                if frame.number in self._captures:
+                    self._captures[frame.number] = msgspec.structs.replace(frame, picture=completed.picture)
+                return accumulated(reader.bind(lambda take: take(completed)) for _, reader in prepared).map(lambda _: None)
 
-                def read() -> Outcome[None]:
-                    return exr.bind(Multilayer.read).bind(partial(frame.completed, codes=codes, written=files)).bind(handed)
+            def read() -> Outcome[None]:
+                return exr.bind(Multilayer.read).bind(partial(frame.completed, codes=codes, written=files)).bind(handed)
 
-                if request.queued is not None:
-                    return read()
-                self.defer(read, scope.pop_all(), request.origin)
-                return Ok(None)
+            if request.queued is not None:
+                return read()
+            self.defer(read, scope.pop_all(), request.origin)
+            return Ok(None)
 
-        directory = catch(lambda: TemporaryDirectory(dir=bpy.app.tempdir), exception=OSError)
-        captured = source_file(self.addon.manifest.id).read(scene).bind(numbered)
-        return captured.bind(lambda frame: directory().map_error(partial(Fault.of, Reason.UNWRITABLE, bpy.app.tempdir)).bind(partial(saved, frame)))
+        with ExitStack() as scope:
+            captured = source_file(self.addon.manifest.id).read(scene).bind(numbered)
+            return captured.bind(lambda frame: capture_folder(scope).bind(partial(saved, frame)))
 
     # --- [OTHER RENDERS]
 
@@ -306,14 +295,14 @@ class Renders:
         return self
 
     def _heard(self, scene: bpy.types.Scene, /) -> bool:
-        return bool(self.registered(ResultRead)) and not is_private_render(scene) and not rendering(scene)
+        return not is_private_render(scene) and not rendering(scene) and any(isinstance(taker, ResultRead) for taker in self.takers)
 
     def _observed(self, scene: bpy.types.Scene, slot: int, effects: tuple[bpy.types.SceneCompositorEffect, ...] | None, /) -> Outcome[None]:
         """Reads the picture in a slot, leaving out one removed since it was rendered."""
         if not self._heard(scene):
             return Ok(None)
         with selected(scene, slot) as shown:
-            return self._captured(scene, slot, effects, _Request(), (), Ok(None)) if shown.is_ok() else Ok(None)
+            return self._captured(scene, slot, effects, _Request(), (), Ok(())) if shown.is_ok() else Ok(None)
 
     def begun(self, scene: bpy.types.Scene, /) -> Outcome[None]:
         if self._heard(scene):
@@ -324,13 +313,10 @@ class Renders:
         def later(handle: IdReference[bpy.types.Scene], slot: int) -> Outcome[None]:
             return handle.resolve().bind(lambda live: self._observed(live, slot, render_effects(live)))
 
-        match self._started.pop(scene.session_uid, None):
-            case int(slot) if _steady():
+        if (slot := self._started.pop(scene.session_uid, None)) is not None:
+            if _steady():
                 return self._observed(scene, slot, render_effects(scene))
-            case int(slot):
-                self.defer(partial(later, IdReference.of(scene), slot), ExitStack(), None)
-            case None:
-                pass
+            self.defer(partial(later, IdReference.of(scene), slot), ExitStack(), None)
         return Ok(None)
 
 
@@ -363,13 +349,10 @@ def _codes_file(scene: bpy.types.Scene, folder: Path, files: tuple[Written, ...]
 
 def _lossless_file(scene: bpy.types.Scene, path: Path, files: tuple[Written, ...], /) -> Outcome[Path]:
     """Copies the file a frame was written to where that holds every pixel as it is, or saves the slot."""
+    lossless = OutputFormat.lossless(layered=True).values
     match files:
-        case (file,) if (
-            file.format.layered
-            and file.format.depth is Depth.FLOAT
-            and file.format.values.items() >= {"exr_codec": "ZIP", "use_exr_interleave": False, "color_management": "FOLLOW_SCENE"}.items()
-            and file.view is None
-            and Path(file.path).is_file()
+        case (Written(view=None, format=OutputFormat(layered=True, depth=Depth.FLOAT) as held) as file,) if (
+            all(held.values.get(key) == lossless[key] for key in ("exr_codec", "use_exr_interleave", "color_management")) and Path(file.path).is_file()
         ):
             return _copied(file, path)
         case _:

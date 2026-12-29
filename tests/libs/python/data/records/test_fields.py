@@ -31,9 +31,9 @@ _SUBNORMAL = sys.float_info.min / 2.0
         (Identifier, ("a", "rim_light2", "x_9"), ("", "Rim", "_rim", "rim_", "rim__light", "9rim", "rim-light", "rim\n", "نور")),
     ],
 )
-def test_domain_meta_bounds_accept_inclusive_limits_and_reject_outside_values(domain: object, accepted: tuple[object, ...], rejected: tuple[object, ...]) -> None:
-    """Every domain alias accepts values up to and including its documented limits and refuses out-of-range, subnormal, non-finite, or wrong-arity values."""
+def test_domain_meta_bounds_accept_inclusive_limits_and_reject_outside_values(domain: object, accepted: tuple[object, ...], rejected: tuple[object, ...], subtests: pytest.Subtests) -> None:
+    """Each domain accepts its endpoints and rejects values outside its range or syntax."""
     assert tuple(msgspec.convert(value, domain) for value in accepted) == accepted
     for value in rejected:
-        with pytest.raises(msgspec.ValidationError, match=r"^Expected "):
+        with subtests.test(rejected=value), pytest.raises(msgspec.ValidationError, match=r"^Expected "):
             msgspec.convert(value, domain)

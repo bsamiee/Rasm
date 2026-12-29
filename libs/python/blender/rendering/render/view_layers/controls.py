@@ -34,33 +34,17 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write, WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.records.faults import accumulated, combined, Outcome, present
+from rasm.records.faults import accumulated, combined, keyed, Outcome, present
 from rasm.records.names import label
 from rasm.records.transactions import commit
+from rasm.render.view_layers import selection
 from rasm.render.view_layers.freestyle import Freestyle, LINE_STYLES
 from rasm.render.view_layers.line_art import DRAWINGS, INKS, LineArt
 from rasm.render.view_layers.overrides import Clay, LayerMaterial, ShaderAovs
-from rasm.render.view_layers.selection import (
-    Extent,
-    layer_of,
-    LAYER_TAG,
-    LayerTag,
-    Palette,
-    rename_layers,
-    render_alone,
-    rendered_layers,
-    RenderedLayers,
-    restrict_collection,
-    RESTRICTIONS,
-    Role,
-    SATURATION,
-    split_layers,
-    VALUE,
-)
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-FLAGS: Final = enum_items((flag.prop.identifier, flag.prop.name, flag.prop.description) for flag in RESTRICTIONS.values())
+FLAGS: Final = enum_items((flag.prop.identifier, flag.prop.name, flag.prop.description) for flag in selection.RESTRICTIONS.values())
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -79,14 +63,6 @@ class Part(Enum):
     COLLECTIONS = auto()
 
 
-class PasteScope(Enum):
-    """View layers a paste reaches."""
-
-    ACTIVE = auto()
-    USED = auto()
-    ALL = auto()
-
-
 class Renaming(bpy.types.PropertyGroup):
     """Rename of every layer by its list position."""
 
@@ -97,9 +73,9 @@ class Renaming(bpy.types.PropertyGroup):
 class Tinting(bpy.types.PropertyGroup):
     """Tag colors written from a palette."""
 
-    palette: Annotated[str, bpy.props.EnumProperty(name="Palette", description="Palette tags take in list order", items=enum_items(Palette))]
-    saturation: Annotated[float, bpy.props.FloatProperty(name="Saturation", description="Saturation of every spectrum hue", subtype="FACTOR", min=0.0, max=1.0, default=SATURATION)]
-    value: Annotated[float, bpy.props.FloatProperty(name="Value", description="Brightness of every spectrum hue", subtype="FACTOR", min=0.0, max=1.0, default=VALUE)]
+    palette: Annotated[str, bpy.props.EnumProperty(name="Palette", description="Palette tags take in list order", items=enum_items(selection.Palette))]
+    saturation: Annotated[float, bpy.props.FloatProperty(name="Saturation", description="Saturation of every spectrum hue", subtype="FACTOR", min=0.0, max=1.0, default=selection.SATURATION)]
+    value: Annotated[float, bpy.props.FloatProperty(name="Value", description="Brightness of every spectrum hue", subtype="FACTOR", min=0.0, max=1.0, default=selection.VALUE)]
 
 
 class Overriding(bpy.types.PropertyGroup):
@@ -117,7 +93,7 @@ class Copying(bpy.types.PropertyGroup):
 class Pasting(bpy.types.PropertyGroup):
     """Layers a paste writes."""
 
-    scope: Annotated[str, bpy.props.EnumProperty(name="Layers", description="View layers the paste writes", items=enum_items(PasteScope))]
+    scope: Annotated[str, bpy.props.EnumProperty(name="Layers", description="View layers the paste writes", items=enum_items(selection.LayerScope))]
 
 
 class Splitting(bpy.types.PropertyGroup):
@@ -133,7 +109,7 @@ class Restricting(bpy.types.PropertyGroup):
     collection: Annotated[int, bpy.props.IntProperty(name="Collection", description="Session identifier of the collection the edit writes")]
     flag: Annotated[str, bpy.props.EnumProperty(name="Restriction", description="Restriction the edit writes", items=FLAGS)]
     value: Annotated[bool, bpy.props.BoolProperty(name="Value", description="Restriction value written")]
-    extent: Annotated[str, bpy.props.EnumProperty(name="Extent", description="Collections the edit reaches", items=enum_items(Extent))]
+    extent: Annotated[str, bpy.props.EnumProperty(name="Extent", description="Collections the edit reaches", items=enum_items(selection.Extent))]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -144,7 +120,9 @@ class Restricting(bpy.types.PropertyGroup):
 @Operator.of()
 def view_layer_solo(call: Call) -> Outcome[OperatorResult]:
     """Render active view layer alone."""
-    return context_member(call.context, bpy.types.ViewLayer).bind(lambda layer: render_alone(layer).map(lambda changed: Finished() if changed else Cancelled(reason=f"{layer.name} renders alone")))
+    return context_member(call.context, bpy.types.ViewLayer).bind(
+        lambda layer: selection.render_alone(layer).map(lambda changed: Finished() if changed else Cancelled(reason=f"{layer.name} renders alone"))
+    )
 
 
 @Operator.of(Renaming)
@@ -153,7 +131,7 @@ def view_layer_rename(call: Call[Renaming]) -> Outcome[OperatorResult]:
     whole = RenameScope[call.properties.scope] is RenameScope.FILE
     scenes = Ok(tuple(bpy.data.scenes)) if whole else context_member(call.context, bpy.types.Scene).map(lambda scene: (scene,))
     with ExitStack() as rollback:
-        renamed = commit(scenes.bind(lambda found: accumulated(rename_layers(scene, call.properties.template, scope=rollback) for scene in found)), rollback)
+        renamed = commit(scenes.bind(lambda found: accumulated(selection.rename_layers(scene, call.properties.template, scope=rollback) for scene in found)), rollback)
     return renamed.map(sum).map(lambda count: Finished(reports=(("INFO", f"Renamed {count} view layers"),)) if count else Cancelled(reason="View layers hold their composed names"))
 
 
@@ -161,27 +139,33 @@ def view_layer_rename(call: Call[Renaming]) -> Outcome[OperatorResult]:
 def view_layer_tint(call: Call[Tinting]) -> Outcome[OperatorResult]:
     """Set view layer tags from palette in list order."""
     held = call.properties
-    return combined(context_member(call.context, bpy.types.Scene), LAYER_TAG.bound(call.addon)).bind(
-        lambda scene, bound: accumulated(
-            write(bound.struct(layer), {"color": color}) for layer, color in zip(scene.view_layers, Palette[held.palette].colors(len(scene.view_layers), saturation=held.saturation, value=held.value))
-        ).map(lambda priors: Finished() if any(priors) else Cancelled(reason=f"View layers of {scene.name} hold palette tags"))
-    )
+    with ExitStack() as rollback:
+        result = combined(context_member(call.context, bpy.types.Scene), selection.LAYER_TAG.bound(call.addon)).bind(
+            lambda scene, bound: accumulated(
+                write(bound.struct(layer), {"color": color}, scope=rollback)
+                for layer, color in zip(scene.view_layers, selection.Palette[held.palette].colors(len(scene.view_layers), saturation=held.saturation, value=held.value), strict=True)
+            ).map(lambda priors: Finished() if any(priors) else Cancelled(reason=f"View layers of {scene.name} hold palette tags"))
+        )
+        return commit(result, rollback)
 
 
 def view_layer_override(setups: dict[str, LayerMaterial], call: Call[Overriding]) -> Outcome[OperatorResult]:
     """Render the active layer whole in one material, or in its own materials again. The data material also marks the layer as data."""
     setup = setups[call.properties.setup]
 
-    def overridden(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[OperatorResult]:
-        def toggled(paint: bpy.types.Material, tag: LayerTag) -> Outcome[None]:
+    with ExitStack() as rollback:
+
+        def toggled(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, paint: bpy.types.Material, tag: selection.LayerTag) -> Outcome[None]:
             enabled = layer.material_override != paint
-            role = {"role": (Role.DATA if enabled else Role.BEAUTY).name} if isinstance(setup, ShaderAovs) else {}
-            painted = combined(write(layer, {"material_override": paint if enabled else None}), write(tag, role))
-            return painted.bind(lambda *_: setup.prepare(scene, call.context) if enabled else Ok(None))
+            role = {"role": (selection.Role.DATA if enabled else selection.Role.BEAUTY).name} if isinstance(setup, ShaderAovs) else {}
+            painted = combined(write(layer, {"material_override": paint if enabled else None}, scope=rollback), write(tag, role, scope=rollback))
+            return painted.bind(lambda *_: setup.prepare(scene, call.context, scope=rollback) if enabled else Ok(None))
 
-        return combined(setup.install(call.addon.manifest.id), LAYER_TAG.read(call.addon, layer)).bind(toggled).map(lambda _: Finished())
-
-    return combined(context_member(call.context, bpy.types.Scene), context_member(call.context, bpy.types.ViewLayer)).bind(overridden)
+        context = call.context
+        targets = combined(
+            context_member(context, bpy.types.Scene), context_member(context, bpy.types.ViewLayer), setup.install(call.addon.manifest.id, scope=rollback), selection.LAYER_TAG.read(call.addon, context)
+        )
+        return commit(targets.bind(toggled).map(lambda _: Finished()), rollback)
 
 
 def _moved(_addon: Addon, context: bpy.types.Context, start: int, target: int) -> Outcome[None]:
@@ -208,19 +192,10 @@ def view_layer_copy(call: Call[Copying]) -> Outcome[OperatorResult]:
 @Operator.of(Pasting)
 def view_layer_paste(call: Call[Pasting]) -> Outcome[OperatorResult]:
     """Paste copied view layer settings or collection states into the view layers the scope reaches."""
-
-    def reached(scene: bpy.types.Scene, active: bpy.types.ViewLayer) -> tuple[bpy.types.ViewLayer, ...]:
-        match PasteScope[call.properties.scope]:
-            case PasteScope.ACTIVE:
-                return (active,)
-            case PasteScope.USED:
-                return rendered_layers(scene)
-            case PasteScope.ALL:
-                return tuple(scene.view_layers)
-
+    context = call.context
     return (
-        combined(context_member(call.context, bpy.types.WindowManager), context_member(call.context, bpy.types.Scene), context_member(call.context, bpy.types.ViewLayer))
-        .bind(lambda manager, scene, active: Snapshot.pasted(manager, tuple(owner for layer in reached(scene, active) for owner in (layer, layer.layer_collection))))
+        combined(context_member(context, bpy.types.WindowManager), selection.LayerScope[call.properties.scope].owners(context))
+        .bind(lambda manager, reached: Snapshot.pasted(manager, tuple(owner for layer in reached for owner in (layer, layer.layer_collection))))
         .bind(lambda outcomes: Finished.of(WriteReport.join(outcomes), unchanged="View layers match clipboard"))
     )
 
@@ -233,13 +208,13 @@ def view_layer_split(call: Call[Splitting]) -> Outcome[OperatorResult]:
     """Add a view layer per top-level collection no layer isolates, the others under the chosen restriction."""
     return (
         context_member(call.context, bpy.types.Scene)
-        .bind(lambda scene: split_layers(scene, call.properties.others))
+        .bind(lambda scene: selection.split_layers(scene, call.properties.others))
         .map(lambda layers: Finished(reports=tuple(("INFO", f"Added {layer.name}") for layer in layers)) if layers else Cancelled(reason="Each top-level collection has a layer isolating it"))
     )
 
 
 def _seeded_extent(_call: Call[Restricting], event: bpy.types.Event) -> dict[str, Value]:
-    return {"extent": (Extent.ISOLATE if event.ctrl else Extent.CHILDREN if event.shift else Extent.ONE).name}
+    return {"extent": (selection.Extent.ISOLATE if event.ctrl else selection.Extent.CHILDREN if event.shift else selection.Extent.ONE).name}
 
 
 @Operator.of(Restricting, options=frozenset({"INTERNAL", "UNDO"}), seed=_seeded_extent)
@@ -250,12 +225,12 @@ def collection_state(call: Call[Restricting]) -> Outcome[OperatorResult]:
     def restricted(layer: bpy.types.ViewLayer) -> Outcome[int]:
         root = layer.layer_collection
         return present(root, held.collection, next((node for node, _ in layer_collections(root) if node.collection.session_uid == held.collection), None)).bind(
-            lambda target: restrict_collection(layer, target, held.flag, value=held.value, extent=Extent[held.extent])
+            lambda target: selection.restrict_collection(layer, target, held.flag, value=held.value, extent=selection.Extent[held.extent])
         )
 
     return (
         context_member(call.context, bpy.types.Scene)
-        .bind(lambda scene: layer_of(scene, held.layer))
+        .bind(lambda scene: selection.layer_of(scene, held.layer))
         .bind(restricted)
         .map(lambda count: Finished(reports=(("INFO", f"Wrote {count} collection flags"),)) if count else Cancelled(reason="Collection flags hold requested value"))
     )
@@ -268,7 +243,7 @@ def _collection_rows(addon: Addon, context: bpy.types.Context) -> Outcome[tuple[
 
     def toggles(layer: str, cell: bpy.types.LayerCollection, line: bpy.types.UILayout) -> None:
         line.active = cell.is_visible
-        for member in RESTRICTIONS.values():
+        for member in selection.RESTRICTIONS.values():
             on = bool(member.read(cell))
             call = OperatorCall(collection_state, {"layer": layer, "collection": cell.collection.session_uid, "flag": member.prop.identifier, "value": not on})
             Button(call, text="", icon=member.prop.icon, depress=on).draw(line, context, addon)
@@ -297,12 +272,8 @@ def _freestyle_read(_addon: Addon, context: bpy.types.Context, /) -> Outcome[Fre
 
 def _freestyle_written(addon: Addon, context: bpy.types.Context, freestyle: Freestyle, /) -> Outcome[OperatorResult]:
     """Writes Freestyle settings to every layer that renders and holds others."""
-
-    def written(layers: tuple[bpy.types.ViewLayer, ...], held: tuple[Freestyle, ...]) -> Outcome[OperatorResult]:
-        reports = tuple(freestyle.write(layer, addon.manifest.id) for layer, own in zip(layers, held, strict=True) if own != freestyle)
-        return Finished.of(reports, unchanged="Used view layers match Freestyle settings")
-
-    return RenderedLayers.owners(context).bind(lambda layers: accumulated(map(Freestyle.read, layers)).bind(partial(written, layers)))
+    held = selection.LayerScope.USED.owners(context).bind(lambda layers: keyed((layer, Freestyle.read(layer)) for layer in layers))
+    return held.bind(lambda rows: Finished.of((freestyle.write(layer, addon.manifest.id) for layer, own in rows.items() if own != freestyle), unchanged="Used view layers match Freestyle settings"))
 
 
 @Operator.of()
@@ -320,10 +291,6 @@ def _line_art_read(addon: Addon, context: bpy.types.Context) -> Outcome[Option[L
     return context_member(context, bpy.types.Scene).bind(lambda scene: LineArt.drawing(scene, namespace).map(lambda drawing: LineArt.read(drawing, namespace).map(Some)).default_value(Ok(NOTHING)))
 
 
-def _line_art_drawn(addon: Addon, context: bpy.types.Context, drawing: LineArt) -> Outcome[OperatorResult]:
-    return context_member(context, bpy.types.Scene).bind(lambda scene: drawing.write(scene, addon.manifest.id)).map(lambda _: Finished())
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
@@ -334,8 +301,8 @@ class LayerControls(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """
 
     materials: tuple[LayerMaterial, ...] = (Clay(), ShaderAovs())
-    attachment: ClassVar[Attachment[LayerTag]] = LAYER_TAG
-    prerequisites: ClassVar[tuple[Declaration, ...]] = (LAYER_TAG, LINE_STYLES, DRAWINGS, INKS)
+    attachment: ClassVar[Attachment[selection.LayerTag]] = selection.LAYER_TAG
+    prerequisites: ClassVar[tuple[Declaration, ...]] = (selection.LAYER_TAG, LINE_STYLES, DRAWINGS, INKS)
 
     # --- [COMMANDS]
 
@@ -347,11 +314,17 @@ class LayerControls(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return Operator.of(Overriding, callbacks={"setup": PropertyCallbacks(items=enum_items(rows))})(partial(view_layer_override, setups))
 
     def declarations(self, _addon: Addon, /) -> Declarations:
-        """Registers the materials a layer can show and every command, whichever panels are placed."""
-        commands = (view_layer_solo, view_layer_rename, view_layer_tint, self.override, view_layer_copy, view_layer_paste, view_layer_split, collection_state, freestyle_copy)
-        return *(setup.ownership for setup in self.materials), *commands
+        """Registers every layer command whether or not its panel is placed."""
+        return *(setup.ownership for setup in self.materials), self._commands, collection_state, freestyle_copy
 
     # --- [PANELS]
+
+    @cached_property
+    def _commands(self) -> Layout:
+        return Layout.grid(
+            *map(Button, (view_layer_solo, view_layer_rename, view_layer_tint, view_layer_split)),
+            *(Button(command, enum=member) for command, member in ((self.override, "setup"), (view_layer_copy, "part"), (view_layer_paste, "scope"))),
+        )
 
     @cached_property
     def panel(self) -> Panel:
@@ -360,14 +333,10 @@ class LayerControls(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             key="layers",
             collection=DataPath(bpy.types.Scene, "view_layers"),
             active=DataPath(bpy.types.Window, "view_layer"),
-            cells=(*properties(LAYER_TAG, text=""), Property(DataPath(bpy.types.ViewLayer, "use"), text="")),
+            cells=(*properties(selection.LAYER_TAG, text=""), Property(DataPath(bpy.types.ViewLayer, "use"), text="")),
             move=_moved,
         )
-        commands = Layout.grid(
-            *map(Button, (view_layer_solo, view_layer_rename, view_layer_tint, view_layer_split)),
-            *(Button(command, enum=member) for command, member in ((self.override, "setup"), (view_layer_copy, "part"), (view_layer_paste, "scope"))),
-        )
-        return Panel(key="layers", title="View Layers", items=(Layout(layers, prerequisites=(self,)), Layout.separator("LINE"), commands), default_closed=True)
+        return Panel(key="layers", title="View Layers", items=(Layout(layers, prerequisites=(self,)), Layout.separator("LINE"), self._commands), default_closed=True)
 
     @cached_property
     def overrides(self) -> Panel:
@@ -401,7 +370,7 @@ class LayerControls(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         presets = PresetList(
             preset=Preset(key="line_art", decoder=msgspec.json.Decoder(LineArt), stock={"Technical Drawing": LineArt()}),
             current=lambda addon, context: _line_art_read(addon, context).bind(lambda held: present(context.scene, "line drawing", held)),
-            apply=_line_art_drawn,
+            apply=lambda addon, context, drawing: context_member(context, bpy.types.Scene).bind(lambda scene: drawing.write(scene, addon.manifest.id)).map(lambda _: Finished()),
             matches=lambda addon, context, values: _line_art_read(addon, context).map(lambda held: tuple(held == Some(value) for value in values)),
         )
         return Panel(key="line_art", items=(Layout(presets, prerequisites=(self,)),), default_closed=True)

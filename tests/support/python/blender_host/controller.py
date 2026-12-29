@@ -18,7 +18,7 @@ from typing import Literal
 import msgspec
 import pytest
 
-from rasm.blender_host.plugin import FAULTS, takes
+from rasm.blender_host.plugin import case_mode, FAULTS
 from rasm.blender_host.runner import collect, ended_within, Host, LOG, open_display, RunMode, VERDICT
 from rasm.blender_host.worker import CASES, Finished, JOURNAL, Started
 
@@ -216,7 +216,7 @@ def _divided(items: Sequence[pytest.Item], blenders: int, /) -> Iterator[_Share]
     """Divide whole files among Blenders, the longest first and each to the Blender with the fewest cases, those that take a window apart."""
     groups = {mode: defaultdict[Path, list[str]](list) for mode in (RunMode.HEADLESS, RunMode.UI)}
     for item in items:
-        groups[RunMode.UI if "window" in takes(item) else RunMode.HEADLESS][item.path].append(item.nodeid)
+        groups[case_mode(item)][item.path].append(item.nodeid)
     for mode, files in groups.items():
         shares: tuple[list[str], ...] = tuple([] for _ in range(min(blenders, len(files))))
         for cases in sorted(files.values(), key=len, reverse=True):

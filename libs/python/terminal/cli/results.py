@@ -2,7 +2,7 @@
 
 from bisect import bisect_right
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Generator, Iterator, Mapping, Sequence
-from contextlib import aclosing, closing, contextmanager, ExitStack, nullcontext
+from contextlib import aclosing, closing, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from enum import StrEnum
 import inspect
@@ -31,9 +31,7 @@ from rasm.records.faults import Fault, Faults, Reason
 _JSON: Final = msgspec.json.Encoder(enc_hook=str)
 _STATUSES: Final[Mapping[StrEnum, int]] = MappingProxyType({
     Reason.UNMET: 1,
-    Reason.OUTSIDE: sysexits.EX_DATAERR,
-    Reason.INVALID: sysexits.EX_DATAERR,
-    Reason.ABSENT: sysexits.EX_DATAERR,
+    **dict.fromkeys((Reason.OUTSIDE, Reason.INVALID, Reason.ABSENT), sysexits.EX_DATAERR),
     Reason.UNREADABLE: sysexits.EX_NOINPUT,
     Reason.UNWRITABLE: sysexits.EX_CANTCREAT,
 })
@@ -85,7 +83,7 @@ class Output:
     def report(self, faults: Faults, /) -> None:
         """Writes one line on standard error for each distinct fault of one item, and counts and logs each, also where an interrupt ends the writing."""
         distinct = {fault.message: fault for fault in faults}
-        with _uninterrupted():
+        with _interrupting():
             try:
                 if sys.stderr is not None:
                     _refused(sys.stderr, "".join(f"{message}\n" for message in distinct).encode(sys.stderr.encoding, "backslashreplace"), [])
@@ -101,16 +99,10 @@ class Output:
 
         A reason has the status the program gives it, else the one it has in every program, else `EX_SOFTWARE`. A reader that left gives the status of a program its closed pipe ended.
         """
-        match self.refusal:
-            case BrokenPipeError():
-                return 128 + 13
-            case OSError():
-                reason: StrEnum = Reason.UNWRITABLE
-            case None if self.first is not None:
-                reason = self.first.reason
-            case None:
-                return stated
-        return statuses.get(reason, _STATUSES.get(reason, sysexits.EX_SOFTWARE))
+        if isinstance(self.refusal, BrokenPipeError):
+            return 128 + 13
+        reason = Reason.UNWRITABLE if self.refusal is not None else self.first.reason if self.first is not None else None
+        return stated if reason is None else statuses.get(reason, _STATUSES.get(reason, sysexits.EX_SOFTWARE))
 
     async def _awaited(self, returned: object, /) -> int:
         """Reads a coroutine or async iterator.
@@ -197,8 +189,13 @@ def _refused(stream: TextIO, lines: bytes, taken: list[int | None], /) -> OSErro
     with _interrupting(signal.default_int_handler):
         try:
             for flush in (stream.buffer.flush, stream.flush):
-                while _blocked(flush):
-                    select.select((), (stream,), ())
+                while True:
+                    try:
+                        flush()
+                    except BlockingIOError:
+                        select.select((), (stream,), ())
+                    else:
+                        break
             left = memoryview(lines)
             while left:
                 taken.extend(map(unbuffered.write, (left,)))
@@ -213,34 +210,20 @@ def _refused(stream: TextIO, lines: bytes, taken: list[int | None], /) -> OSErro
     return None
 
 
-def _blocked(flush: Callable[[], None], /) -> bool:
-    """Tells whether a stream still holds text the command wrote itself, as its reader is behind."""
-    try:
-        flush()
-    except BlockingIOError:
-        return True
-    return False
-
-
 @contextmanager
-def _interrupting(handler: Callable[[int, FrameType | None], object], /) -> Generator[None]:
-    """Hands an interrupt to a handler while the block runs, in the main thread, which alone receives any."""
-    with ExitStack() as scope:
-        if threading.current_thread() is threading.main_thread() and callable(signal.getsignal(signal.SIGINT)):
-            scope.callback(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, handler))
+def _interrupting(handler: Callable[[int, FrameType | None], object] | None = None, /) -> Generator[None]:
+    """Handles main-thread interrupts during a write, deferring the first until the block ends when no handler is given."""
+    if threading.current_thread() is not threading.main_thread() or isinstance(previous := signal.getsignal(signal.SIGINT), int | None):
         yield
-
-
-@contextmanager
-def _uninterrupted() -> Generator[None]:
-    """Keeps a step whole. An interrupt that arrives meanwhile takes effect right after it."""
+        return
     waiting: list[FrameType | None] = []
     try:
-        with _interrupting(lambda _number, frame: waiting.append(frame)):
-            yield
+        signal.signal(signal.SIGINT, handler if handler is not None else lambda _number, frame: waiting.append(frame))
+        yield
     finally:
-        if waiting and not isinstance(handler := signal.getsignal(signal.SIGINT), int | None):
-            handler(signal.SIGINT, waiting[0])
+        signal.signal(signal.SIGINT, previous)
+        if waiting:
+            previous(signal.SIGINT, waiting[0])
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

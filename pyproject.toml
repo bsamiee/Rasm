@@ -752,6 +752,7 @@ select = ["ALL"]
 
 flake8-bandit             = { check-typed-exception = true }
 flake8-boolean-trap       = { extend-allowed-calls = ["expression.Ok", "expression.Some", "iter", "rasm.nodes.expressions.values.Expr.of"] }
+flake8-bugbear            = { extend-immutable-calls = ["expression.Ok", "expression.Error", "expression.Some"] }
 flake8-import-conventions = { aliases = {}, banned-from = ["builtins"] }
 flake8-pytest-style       = { parametrize-names-type = "csv", raises-extend-require-match-for = ["AttributeError", "KeyError", "RuntimeError", "TypeError", "msgspec.ValidationError"] }
 flake8-self               = { extend-ignore-names = ["_PropertyDeferred"] }                                                                                                              # Blender's deferred property type
@@ -820,11 +821,7 @@ require-lazy         = [
     "xarray",
 ]
 
-# --- [BLENDER]
-
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
-"bpy.utils.register_classes_factory".msg = "Call bpy.utils.register_class per class on the release stack"
-
 # --- [CONCURRENCY]
 
 "asyncio".msg                 = "Use anyio"

@@ -2,7 +2,6 @@
 
 from collections.abc import Generator, Iterable, Mapping
 from contextlib import ExitStack
-from functools import partial
 from itertools import chain, count
 from pathlib import Path
 import re
@@ -21,7 +20,6 @@ from rasm.blend_files.session import BlendFile
 from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.ids.references import collection_name, IdReference
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier
@@ -102,12 +100,10 @@ class AssetMetadata(msgspec.Struct, frozen=True, kw_only=True):
 
     def mark[T: bpy.types.ID](self, block: T, catalogs: CatalogFile, /, *, namespace: str, scope: ExitStack | None = None, preview: bool = True) -> Outcome[T]:
         """Marks a data-block as an asset filed in one of `catalogs`, or changes the metadata it holds, until `scope` closes when given. `preview` renders one where none is held."""
-        method = self.preferred_import_method
-        stated = {"description": self.description, "author": self.author, "copyright": self.copyright, "license": self.license, "preferred_import_method": method}
 
         def marked(catalog: Catalog) -> Outcome[T]:
-            values: dict[str, Value] = {name: value for name, value in stated.items() if value is not None}
-            values |= {"catalog_id": str(catalog.uuid), "use_preferred_import_method": method is not None}
+            values = {name: value for name, value in msgspec.structs.asdict(self).items() if value is not None and name not in {"catalog", "key", "tags"}}
+            values.update(catalog_id=str(catalog.uuid), use_preferred_import_method=self.preferred_import_method is not None)
 
             def filed(data: bpy.types.AssetMetaData) -> Outcome[T]:
                 self._labeled(data, namespace, changes)
@@ -252,15 +248,14 @@ def _written(stage: Path, target: Path, blocks: set[bpy.types.ID], /, *, compres
     """Writes beside the hidden folder of a stage, as Blender counts relative paths from the folder it writes to. A library of the target stands at that path meanwhile, as Blender makes local what links the file it writes."""
     beside = stage.parent.with_suffix(stage.suffix)
 
-    @catch(exception=OSError)
-    def saved() -> Path:
-        bpy.data.libraries.write(str(beside), blocks, path_remap="RELATIVE_ALL", fake_user=True, compress=compress)
-        return beside.replace(stage)
-
     with ExitStack() as places:
-        replaced = tuple(held for held in bpy.data.libraries if not held.is_archive and absolute_path(held, held.filepath).resolve() == target.resolve())
+        destination = target.resolve()
+        replaced = tuple(held for held in bpy.data.libraries if not held.is_archive and absolute_path(held, held.filepath).resolve() == destination)
         placed = completed(write(held, {"filepath": str(beside)}, scope=places) for held in replaced)
-        return placed.bind(lambda _: saved().map_error(partial(Fault.of, Reason.UNWRITABLE, target)))
+        if isinstance(placed, Error):
+            return placed
+        bpy.data.libraries.write(str(beside), blocks, path_remap="RELATIVE_ALL", fake_user=True, compress=compress)
+        return Ok(beside.replace(stage))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

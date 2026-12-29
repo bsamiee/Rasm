@@ -1,6 +1,6 @@
 """What the stages, fields and laid chains of a design hand to each other, read alike from its text and from the nodes of a tree."""
 
-from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
+from collections.abc import Hashable, Iterable, Iterator, Mapping
 import dataclasses
 from functools import cached_property, partial
 from itertools import count
@@ -13,7 +13,6 @@ import msgspec
 from rasm.materials.designs.controls import plain
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.iterables import grouped, reachable
-from rasm.records.names import words
 from rasm.textures.materials.designs import Design, Step
 from rasm.textures.materials.listing import ControlValue, joined, Listing, Role, SlotKind, stated
 
@@ -29,7 +28,7 @@ class Laying(msgspec.Struct, frozen=True, kw_only=True):
     """A chain laid as one step, `times` over, its field `counter` holding the number of the pass. `values` stand in place of its constant fields."""
 
     chain: str
-    role: Role | None = None
+    role: Role
     values: Mapping[str, ControlValue] = MappingProxyType({})
     times: int = 1
     counter: str = ""
@@ -65,13 +64,10 @@ class Wiring[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, eq=False, d
     def steps(self) -> tuple[K, ...]:
         """Steps of the surface, each after those it stands on, and what one joins just before it."""
 
-        def before(key: K, behind: frozenset[K], /) -> Iterator[K]:
-            for name in ("on", "with"):
-                if (source := self.sources[key].get(name)) is not None and source not in behind:
-                    yield from before(source, behind | {source})
-            yield key
+        def before(key: K, /) -> Iterator[K]:
+            return (source for name in ("on", "with") if (source := self.sources[key].get(name)) is not None)
 
-        return () if self.surface is None else tuple(dict.fromkeys(before(self.surface, frozenset({self.surface}))))
+        return () if self.surface is None else tuple(reachable((self.surface,), before, postorder=True))
 
     @cached_property
     def formation(self) -> int:
@@ -91,29 +87,15 @@ class Wiring[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, eq=False, d
         return tuple(key for key in self.roles if self.is_field(key) and (key in followed or self.names[key]))
 
     @cached_property
+    def used(self) -> tuple[K, ...]:
+        """Fields and surface steps in the order they are matched to nodes."""
+        return tuple(dict.fromkeys((*self.fields, *self.steps)))
+
+    @cached_property
     def readers(self) -> Mapping[K, tuple[tuple[K, str], ...]]:
         """What takes each step and field in, and the path it does so at."""
-        held = grouped((source, (key, path)) for key in (*self.fields, *self.steps) for path, source in self.sources[key].items())
+        held = grouped((source, (key, path)) for key in self.used for path, source in self.sources[key].items())
         return {key: held.get(key, ()) for key in self.roles}
-
-    def matched[H: Hashable](self, live: "Wiring[H]", alike: Callable[[K, H], bool], /) -> dict[K, H]:
-        """Finds the live counterpart of each step and field: by name, then by what reads it, then the first free one that is alike."""
-        used = tuple(dict.fromkeys((*live.fields, *live.steps)))
-        named = {(live.is_field(key), live.names[key]): key for key in used}
-        found = {key: named[self.is_field(key), name] for key, name in self.names.items() if name and (self.is_field(key), name) in named}
-
-        def reading(key: K, seen: frozenset[K] = frozenset(), /) -> H | None:
-            for reader, path in self.readers[key]:
-                if reader not in seen and (held := found[reader] if reader in found else reading(reader, seen | {key})) is not None and path in live.sources[held]:
-                    return live.sources[held][path]
-            return None
-
-        for candidates in (lambda key: (reading(key),), lambda _key: used):
-            for key in (key for key in self.roles if key not in found):
-                held = next((held for held in candidates(key) if held is not None and held not in found.values() and alike(key, held)), None)
-                if held is not None:
-                    found[key] = held
-        return found
 
 
 class Text(msgspec.Struct, frozen=True, eq=False):
@@ -123,10 +105,25 @@ class Text(msgspec.Struct, frozen=True, eq=False):
     holds: Mapping[str, Step | Laying]
     borrowed: tuple[str, ...] = ()
 
-    def fits(self, place: str, node: object, /) -> bool:
-        """Whether a node of a tree is of the kind that stands at a place: the same stage, or a laid design."""
-        held, stage = self.holds[place], getattr(node, "stage", None)
-        return stage == held.stage.name if isinstance(held, Step) else stage is None
+    def matched[H: Hashable](self, live: Wiring[H], stages: Mapping[H, str | None], /) -> dict[str, H]:
+        """Finds the live counterpart of each step and field: by name, then by what reads it, then the first free one that is alike."""
+        named = {(live.is_field(key), live.names[key]): key for key in live.used}
+        found = {key: named[self.wiring.is_field(key), name] for key, name in self.wiring.names.items() if name and (self.wiring.is_field(key), name) in named}
+
+        def reading(key: str, seen: frozenset[str] = frozenset(), /) -> H | None:
+            for reader, path in self.wiring.readers[key]:
+                if reader not in seen and (held := found[reader] if reader in found else reading(reader, seen | {key})) is not None and path in live.sources[held]:
+                    return live.sources[held][path]
+            return None
+
+        for candidates in (lambda key: (reading(key),), lambda _key: live.used):
+            for key in (key for key in self.wiring.roles if key not in found):
+                entry = self.holds[key]
+                stage = entry.stage.name if isinstance(entry, Step) else None
+                held = next((held for held in candidates(key) if held is not None and held not in found.values() and stages[held] == stage), None)
+                if held is not None:
+                    found[key] = held
+        return found
 
     @staticmethod
     def read(design: Design, /) -> Outcome[Mapping[str, "Text"]]:
@@ -268,11 +265,6 @@ def distinct_names[T](rows: Iterable[tuple[T, str]], /, *, most: int) -> Mapping
         return name
 
     return {item: named(text) for item, text in rows}
-
-
-def name_key(text: str, /) -> str:
-    """Turns a name into a key."""
-    return "_".join(words(text)).lower()
 
 
 def _surfaces(held: object, place: str, /) -> dict[str, str]:

@@ -37,33 +37,37 @@ class Chain(msgspec.Struct, frozen=True, kw_only=True):
         """Socket a value enters a node by, or leaves it by."""
         return next((socket for socket in (node.outputs if output else node.inputs) if socket.enabled and self.carries(socket)), None)
 
-    def nodes(self, tree: bpy.types.NodeTree, /) -> tuple[bpy.types.Node, ...]:
-        """Nodes a value passes through before the end, first to last, along the first input of a node that takes several."""
-        return self._upstream(tree, self.end(tree))
+    def nodes(self, source: bpy.types.NodeTree | bpy.types.Node, /, *, links: tuple[LinkRow, ...] | None = None) -> tuple[bpy.types.Node, ...]:
+        """Read a tree's main chain or the branch containing a node, optionally over a proposed set of links.
 
-    def run(self, node: bpy.types.Node, /) -> tuple[bpy.types.Node, ...]:
-        """Nodes of the chain a node stands in, up to the end or to the node that joins it to another chain."""
-        tree = node.id_data
-        shown = self.nodes(tree) if isinstance(tree, bpy.types.NodeTree) else ()
-        if node in shown or not isinstance(tree, bpy.types.NodeTree):
-            return shown or (node,)
-        readers = grouped((source, target) for source, target, _ in link_rows(tree))
-
-        def onward(held: bpy.types.Node, /) -> tuple[bpy.types.Node, ...]:
-            outlet = self.socket(held, output=True)
-            led = (target for target in (() if outlet is None else readers.get(outlet, ())) if self.follows(target))
-            joined = (target.node for target in led if target.node is not None and target == self.socket(target.node) and self.socket(target.node, output=True) is not None)
-            return tuple(joined)[:1]
-
-        return (*self._upstream(tree, self.socket(node)), *_visible(reachable((node,), onward)))
-
-    def _upstream(self, tree: bpy.types.NodeTree, inlet: bpy.types.NodeSocket | None, /) -> tuple[bpy.types.Node, ...]:
-        feeding = grouped((target, source.node) for source, target, _ in link_rows(tree) if source.node is not None)
+        Returns:
+            Nodes in order up to the next junction, omitting reroutes. A junction continues the chain on its first matching input.
+        """
+        match source:
+            case (bpy.types.NodeTree() as tree) | bpy.types.Node(id_data=bpy.types.NodeTree() as tree):
+                rows = link_rows(tree) if links is None else links
+            case bpy.types.Node():
+                return (source,)
+        feeding = grouped((target, outlet.node) for outlet, target, _ in rows if outlet.node is not None)
 
         def before(entry: bpy.types.NodeSocket | None, /) -> tuple[bpy.types.Node, ...]:
             return () if entry is None else feeding.get(entry, ())[:1]
 
-        return _visible(reversed(tuple(reachable(before(inlet), lambda node: before(self.socket(node))))))
+        def upstream(entry: bpy.types.NodeSocket | None, /) -> tuple[bpy.types.Node, ...]:
+            return _visible(reversed(tuple(reachable(before(entry), lambda node: before(self.socket(node))))))
+
+        shown = upstream(self.end(tree))
+        if isinstance(source, bpy.types.NodeTree) or source in shown:
+            return shown
+        readers = grouped((outlet, target) for outlet, target, _ in rows)
+
+        def onward(node: bpy.types.Node, /) -> tuple[bpy.types.Node, ...]:
+            outlet = self.socket(node, output=True)
+            led = (target for target in (() if outlet is None else readers.get(outlet, ())) if self.follows(target))
+            joined = (target.node for target in led if target.node is not None and target == self.socket(target.node) and self.socket(target.node, output=True) is not None)
+            return tuple(joined)[:1]
+
+        return (*upstream(self.socket(source)), *_visible(reachable((source,), onward)))
 
     # --- [EDITS]
 
@@ -89,7 +93,8 @@ class Chain(msgspec.Struct, frozen=True, kw_only=True):
             return self.socket(held, output=output) if isinstance(held, bpy.types.Node) else held
 
         def placed(tree: bpy.types.NodeTree, inlet: bpy.types.NodeSocket, outlet: bpy.types.NodeSocket, /) -> Outcome[bpy.types.Node]:
-            prior, rows = self.run(node), _without(link_rows(tree), inlet, outlet, self.follows)
+            held = link_rows(tree)
+            prior, rows = self.nodes(node, links=held), _without(held, inlet, outlet, self.follows)
             target = self.end(tree) if after is None and before is None else port(before, output=False)
             source = port(after, output=True) if after is not None else next((out for out, entry, _ in rows if entry == target), None)
             if (target if after is None else source) is None:
@@ -112,15 +117,10 @@ class Chain(msgspec.Struct, frozen=True, kw_only=True):
 
     def move(self, node: bpy.types.Node, offset: int, /, *, scope: ExitStack | None = None) -> Outcome[bpy.types.Node]:
         """Moves a node by a number of places along its chain, as far as the chain goes."""
-        run = self.run(node)
-        others, at = tuple(held for held in run if held != node), run.index(node)
-        match min(max(at + offset, 0), len(others)):
-            case place if place < at:
-                return self.insert(node, before=others[place], scope=scope)
-            case place if place > at:
-                return self.insert(node, after=others[place - 1], scope=scope)
-            case _:
-                return Ok(node)
+        run = self.nodes(node)
+        at = run.index(node)
+        place = min(max(at + offset, 0), len(run) - 1)
+        return self.insert(node, before=run[place], scope=scope) if place < at else self.insert(node, after=run[place], scope=scope)
 
     def remove(self, node: bpy.types.Node, /) -> Outcome[None]:
         """Takes a node out of its chain and deletes it, whatever read it then reading the node before it."""
@@ -139,7 +139,7 @@ class Chain(msgspec.Struct, frozen=True, kw_only=True):
     def _arranged(
         self, tree: bpy.types.NodeTree, node: bpy.types.Node, prior: tuple[bpy.types.Node, ...], lead: bpy.types.Node | None, follower: bpy.types.Node | None, rollback: ExitStack, /, *, aside: bool
     ) -> Outcome[object]:
-        order = self.run(node)
+        order = self.nodes(node)
         if len(prior) > 1 and frozenset(prior) == frozenset(order):
             places = tuple(held.location_absolute.to_tuple() for held in prior)
             return completed(write(held, {"location_absolute": place}, scope=rollback).map(bool) for held, place, former in zip(order, places, prior, strict=True) if held != former)

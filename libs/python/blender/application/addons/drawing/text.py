@@ -21,6 +21,7 @@ from uniseg.linebreak import line_break_units
 from rasm.addons.rectangles import Rect
 from rasm.addons.theme import Color, display_color, Metrics
 from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.records.iterables import grouped
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -177,12 +178,12 @@ def _joined(text: str, /) -> str:
 def _presentation_forms() -> Mapping[str, Mapping[str, str]]:
     """Returns the characters Unicode gives each Arabic letter, and each pair of lam and alef, by its place in a word."""
     decomposed = ((chr(code), unicodedata.decomposition(chr(code)).split()) for code in chain(range(0xFB50, 0xFC00), range(0xFE80, 0xFEFD)))
-    rows = tuple(
-        ("".join(chr(int(letter, 16)) for letter in letters), form, shape)
+    rows = grouped(
+        ("".join(chr(int(letter, 16)) for letter in letters), (form, shape))
         for shape, (form, *letters) in ((shape, parts) for shape, parts in decomposed if parts)
         if len(letters) == 1 or shape >= "\ufe80"
     )
-    return MappingProxyType({text: MappingProxyType({form: shape for held, form, shape in rows if held == text}) for text, _, _ in rows})
+    return MappingProxyType({text: MappingProxyType(dict(forms)) for text, forms in rows.items()})
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

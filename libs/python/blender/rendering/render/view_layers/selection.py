@@ -3,19 +3,18 @@
 from collections.abc import Mapping
 import colorsys
 from contextlib import ExitStack
-from enum import auto, Enum
+from enum import auto, Enum, nonmember
 from itertools import batched, count, cycle, islice
 from types import MappingProxyType
-from typing import Annotated, ClassVar, Final
+from typing import Annotated, Final
 
 import bpy
-from expression import Ok
 import mathutils
-import msgspec
 
 from rasm.addons.settings.attachments import Attachment
 from rasm.datablocks.animation import animated_paths
 from rasm.datablocks.collections import layer_collections
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member, owning_id
@@ -77,15 +76,20 @@ class LayerTag(bpy.types.PropertyGroup):
     ]
 
 
-class RenderedLayers(msgspec.Struct, frozen=True):
-    """View layers that a render of the scene in context includes."""
+class LayerScope(Enum):
+    """The active view layer, the layers that render, or every layer in the current scene."""
 
-    owner_type: ClassVar[type[bpy.types.ViewLayer]] = bpy.types.ViewLayer
+    ACTIVE = auto()
+    USED = auto()
+    ALL = auto()
 
-    @staticmethod
-    def owners(context: bpy.types.Context, /) -> Outcome[tuple[bpy.types.ViewLayer, ...]]:
-        """Returns the layers in list order."""
-        return context_member(context, bpy.types.Scene).map(rendered_layers)
+    owner_type = nonmember(bpy.types.ViewLayer)
+
+    def owners(self, context: bpy.types.Context, /) -> Outcome[tuple[bpy.types.ViewLayer, ...]]:
+        """Returns the selected layers in scene order."""
+        if self is LayerScope.ACTIVE:
+            return context_member(context, self.owner_type).map(lambda layer: (layer,))
+        return context_member(context, bpy.types.Scene).map(lambda scene: rendered_layers(scene) if self is LayerScope.USED else tuple(scene.view_layers))
 
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -120,7 +124,8 @@ def layer_of(scene: bpy.types.Scene, name: str) -> Outcome[bpy.types.ViewLayer]:
 def render_alone(layer: bpy.types.ViewLayer, /, *, scope: ExitStack | None = None) -> Outcome[bool]:
     """Turns `use` on for one layer of its scene and off for the others, answering whether any changed. The scope turns them back when it closes."""
     layers = (held for scene in owning_id(layer, bpy.types.Scene).to_list() for held in scene.view_layers)
-    return accumulated(write(held, {"use": held == layer}, scope=scope) for held in layers).map(any)
+    with ExitStack() as rollback:
+        return commit(accumulated(write(held, {"use": held == layer}, scope=rollback) for held in layers).map(any), rollback, scope)
 
 
 def rename_layers(scene: bpy.types.Scene, template: str, /, *, scope: ExitStack | None = None) -> Outcome[int]:
@@ -200,7 +205,7 @@ def split_layers(scene: bpy.types.Scene, others: str = "indirect_only", /, *, sc
                         .map(lambda _: layer)
                     )
 
-                return remove_on_exit(rollback, scene.view_layers.remove, Ok(scene.view_layers.new(collection.name))).bind(configured)
+                return remove_on_exit(rollback, scene.view_layers.remove, bpy_call(scene, scene.view_layers.new, collection.name)).bind(configured)
 
             return commit(accumulated(made(collection) for collection in scene.collection.children if collection not in isolated), rollback, scope)
 
@@ -214,4 +219,4 @@ LAYER_TAG: Final = Attachment(key="layer", form=LayerTag, owner=bpy.types.ViewLa
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Extent", "rename_layers", "render_alone", "rendered_layers", "rendered_objects", "restrict_collection", "split_layers"]
+__all__ = ["Extent", "LayerScope", "rename_layers", "render_alone", "rendered_layers", "rendered_objects", "restrict_collection", "split_layers"]

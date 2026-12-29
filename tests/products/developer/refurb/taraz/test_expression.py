@@ -67,7 +67,7 @@ CASES = frozendict(
         def total(values: Iterable[int]) -> int:
             return sum(values)
 
-        def read(found: Option[int], outcome: Result[int, int]) -> None:
+        def read(found: Option[int], outcome: Result[int, int], origin: tuple[int, ...] | Option[str]) -> None:
             for value in found:  # expect: TRZ117 `found` `Nothing`
                 print(value)
             print(*outcome, tuple(found))  # expect: TRZ117 `outcome` `Error`; TRZ117 `found` `Nothing`
@@ -77,6 +77,9 @@ CASES = frozendict(
             print(1 in found, 2 not in outcome)  # expect: TRZ117 `found` `Nothing`; TRZ117 `outcome` `Error`
             first, second = found  # expect: TRZ117 `found` `Nothing`
             print(first, second)
+            if isinstance(origin, tuple):
+                first, *rest = origin
+                print(first, rest)
             match found:
                 case Some() as held:
                     print(*held, *found.to_list())
@@ -94,10 +97,10 @@ CASES = frozendict(
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_a_misused_result_or_option_reports_where_it_is_declared_or_iterated(unmatched: tuple[tuple[str, ...], tuple[str, ...]]) -> None:
+def test_a_misused_result_or_option_reports_where_it_is_declared_or_iterated(unmatched: str) -> None:
     """Text and exception errors report where declared, and an `Option` or `Result` reports where iterated.
 
     Each rejected type reports once at the alias or function stating it, an alias reporting only the types it adds to the alias it specializes, and a function returning a reported alias, the package fault, or a recursive fault union passes.
     A loop, a star unpacking, and an iterable parameter over an `Option` or `Result` report, and a parameter taking the `Option` itself, a value a pattern narrowed, or an iteration expected to raise passes.
     """
-    assert unmatched == ((), ())
+    assert not unmatched, unmatched

@@ -21,7 +21,7 @@ import threading
 import time
 from typing import Annotated, Final
 
-from expression import Error, identity, Ok, Some
+from expression import Error, identity, Ok
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
@@ -32,9 +32,9 @@ from rasm.records.faults import combined, Fault, Faults, Outcome, Reason
 from rasm.records.files import make_folder, remove_file, Update
 from rasm.records.locks import hold_lock, with_lock
 from rasm.render_jobs.errors import JobReason
-from rasm.render_jobs.queues.files import LOCKS, QueueFile, QueueFiles
+from rasm.render_jobs.queues.files import LOCKS, QueueFile, QueueFiles, Watched
 from rasm.render_jobs.queues.jobs import RenderQueue, Task
-from rasm.render_jobs.queues.progress import Failure, Heartbeats, Progress, Rendered, Status
+from rasm.render_jobs.queues.progress import Failure, Progress, Rendered, Status
 from rasm.render_jobs.workers.batches import Batch, FinishedTask
 from rasm.render_jobs.workers.processes import attended, last_words, spawn
 from rasm.telemetry.logs import relay_output
@@ -207,8 +207,8 @@ class _Turns:
 class _Supervisor:
     """What this machine knows between two looks at the queue. Its worker's output arrives on a thread of its own, under `signal`."""
 
-    def __init__(self, run: Run, host: HostCommands, changed: Callable[[RenderQueue, Update[Progress]], object]) -> None:
-        self.settings, self.file, self.host, self.changed = run.settings, run.file, host, changed
+    def __init__(self, file: QueueFile, settings: RunSettings, host: HostCommands, changed: Callable[[RenderQueue, Update[Progress]], object]) -> None:
+        self.settings, self.file, self.host, self.changed = settings, file, host, changed
         self.signal = threading.Condition()
         self.finished = dict[Task, Rendered]()
         self.handed = dict[Task, None]()
@@ -217,8 +217,8 @@ class _Supervisor:
         self.crashes = Counter[Task]()
         self.failing = set[str]()
         self.failures: tuple[Failure, ...] = ()
-        self.heartbeats = Heartbeats()
-        self.interrupted = self.productive = False
+        self.watched: Watched | None = None
+        self.interrupted = False
         self.away: float | None = None
         self.queue: RenderQueue | None = None
         self.progress = Progress()
@@ -231,11 +231,6 @@ class _Supervisor:
     def present(self) -> bool:
         """Whether this machine is in the run, as far as it could read."""
         return self.away is not None or self.host.machine in self.progress.machines
-
-    @property
-    def wanted(self) -> bool:
-        """Whether the run has a task this machine can render, as the last look left it."""
-        return self.away is None and self.queue is not None and bool(self.progress.advanced(self.queue, self.host.machine, room=1).machines.get(self.host.machine))
 
     # --- [QUEUE]
 
@@ -253,9 +248,10 @@ class _Supervisor:
             rendered, running = self.finished.copy(), tuple(self.handed)
         room = 0 if not takes else 1 if self.pace is None else max(1, math.ceil(self.settings.interval / max(self.pace, timedelta(milliseconds=1))))
 
-        def advanced(queue: RenderQueue, seen: Progress, beats: Mapping[str, bytes]) -> Outcome[None]:
-            self.heartbeats = self.heartbeats.heard(beats, now)
-            silent = self.heartbeats.silent(self.settings.machine_timeout, now)
+        def advanced(watched: Watched) -> Outcome[None]:
+            self.watched = watched
+            queue, seen = watched.queue, watched.progress
+            silent = watched.heartbeats.silent(self.settings.machine_timeout, now)
 
             def change(held: Progress) -> Progress:
                 return held.advanced(queue, self.host.machine, rendered=rendered, failures=self.failures, running=running, room=room, silent=silent, scout_frames=self.settings.scout_frames)
@@ -268,31 +264,25 @@ class _Supervisor:
                 if update.after != update.before:
                     self.changed(queue, update)
 
-            return (Ok(Update(before=seen, after=seen)) if change(seen) == seen else self.file.progress.update(lambda held: Ok(change(held)), timeout=self.settings.interval)).map(recorded)
+            proposed = change(seen)
+            if proposed == seen:
+                return Ok(Update(before=seen, after=seen)).map(recorded)
+            return self.file.progress.update(lambda held: Ok(proposed if held == seen else change(held)), timeout=self.settings.interval).map(recorded)
 
-        def read(state: tuple[RenderQueue, Progress]) -> Outcome[None]:
-            queue, seen = state
-            return self.file.beats(seen.machines.keys() - {self.host.machine}).bind(partial(advanced, queue, seen))
-
-        answer = self.file.beat(self.host.machine).bind(lambda _: self.file.read()).bind(read)
+        answer = self.file.watch(self.watched, machine=self.host.machine).bind(advanced)
         if time.monotonic() - now > self.settings.machine_timeout.total_seconds():
-            self.heartbeats = Heartbeats()
+            self.watched = None
         match answer:
             case Error(faults) if all(fault.reason is Reason.LOCKED or (self.queue is not None and fault.reason in {Reason.UNREADABLE, Reason.UNWRITABLE}) for fault in faults):
                 if self.file.cleared:
                     return Error(Fault.of(JobReason.CANCELLED, self.file.path))
                 self.away = now if self.away is None else self.away
                 if any(fault.reason is not Reason.LOCKED for fault in faults):
-                    self.interrupted, self.heartbeats = True, Heartbeats()
+                    self.interrupted, self.watched = True, None
                 return Error(faults) if now - self.away > self.settings.drive_timeout.total_seconds() and self.queue is not None else Ok(None)
             case _:
                 self.away = None
                 return answer
-
-    def wait(self, limit: timedelta, ready: Callable[[], bool] = lambda: False) -> None:
-        """Waits for the next look, or until `ready` holds after a word from the worker."""
-        with self.signal:
-            self.signal.wait_for(ready, limit.total_seconds())
 
     # --- [WORKER]
 
@@ -321,55 +311,50 @@ class _Supervisor:
             path = PurePath(os.path.normpath(file))
             return path.relative_to(root).as_posix() if path.is_relative_to(root) else file
 
+        decode = catch(msgspec.json.Decoder(FinishedTask).decode, exception=msgspec.DecodeError)
         for line in lines:
-            match FinishedTask.read(line):
-                case Some(FinishedTask(task=task, elapsed=elapsed, files=files)):
+            match decode(line):
+                case Ok(FinishedTask(task=task, elapsed=elapsed, files=files)):
                     span = self.traced(queue, task, elapsed)
                     mark = Rendered(frame=task.frame, tile=task.tile, elapsed=elapsed, machine=self.host.machine, files=tuple(map(named, files)), span=span)
                     with self.signal:
                         self.handed.pop(task, None)
                         self.finished[task] = mark
-                        self.started, self.productive = time.monotonic(), True
+                        self.started = time.monotonic()
+                        self.failing.discard(task.job)
                         self.signal.notify_all()
                 case _:
                     yield line
 
     def render(self, queue: RenderQueue, key: str, /) -> Outcome[None]:
         """Renders tasks of a job in one worker for as long as this machine has some, then looks at the queue and judges how the worker ended."""
-        jobs = self.file.located(queue).jobs
-        job = jobs[queue.keys.index(key)]
-        batch = Batch(job=job, producer=None if job.raw_source is None else jobs[job.raw_source])
+        job = self.file.located(queue.keyed[key])
+        batch = Batch(job=job, producer=None if job.raw_source is None else self.file.located(queue.jobs[job.raw_source]))
         self.handed, self.started = dict.fromkeys(self.tasks), time.monotonic()
-        self.pace, self.interrupted, self.productive = None, False, False
+        self.pace, self.interrupted = None, False
         argv, reports = self.host.argv(self.host.work, file=job.file), partial(self.reports, queue, job.output_root)
         answer = self.host.run(self.file.log(self.host.machine), argv, partial(self.feed, key, batch), owned=True, lines=reports)
 
         def judged(_: None) -> None:
-            """Counts the end of the worker against the task it was on, unless others took that one over while this machine slept."""
-            lost = tuple(task for task in self.handed if task in self.tasks)
+            """Count only a task still held. Give up every join on a failed join, and the whole job after two failures with no success between."""
+            task = next((task for task in self.handed if task in self.tasks), None)
             self.handed.clear()
-            if self.productive:
-                self.failing.discard(key)
+            if task is None:
+                return
             faults = answer.swap().default_with(lambda _: Fault.of(Reason.UNMET, job.title, member="a report of every task its worker was given"))
+            self.traced(queue, task, timedelta(seconds=time.monotonic() - self.started), faults)
             reason, cause = faults[0].reason, faults[0].cause
-            crashed = reason is JobReason.EXPIRED or (isinstance(cause, subprocess.CalledProcessError) and cause.returncode != 1)
-            if lost:
-                self.traced(queue, lost[0], timedelta(seconds=time.monotonic() - self.started), faults)
-            match lost:
-                case (task, *_) if reason is not JobReason.CANCELLED and not self.interrupted:
-                    self.crashes[task] += crashed
-                    if not crashed or self.crashes[task] > self.settings.retries:
-                        self.give_up(queue, task, faults)
-                case _:
+            if reason is JobReason.CANCELLED or self.interrupted:
+                return
+            if reason is JobReason.EXPIRED or (isinstance(cause, subprocess.CalledProcessError) and cause.returncode != 1):
+                self.crashes[task] += 1
+                if self.crashes[task] <= self.settings.retries:
                     return
+            joins, whole = task.tile is None and bool(job.tiles), key in self.failing
+            self.failing.add(key)
+            self.failures = (*self.failures, Failure(job=key, machine=self.host.machine, reason=last_words(faults), task=None if joins or whole else task, tiles=whole or not joins))
 
         return self.look(takes=False).map(judged)
-
-    def give_up(self, queue: RenderQueue, task: Task, faults: Faults, /) -> None:
-        """Leaves a task to other machines. After a second one in a row, with nothing finished between, the whole job, and where only joining tiles fails, every join of it."""
-        joins, whole = task.tile is None and bool(queue.keyed[task.job].tiles), task.job in self.failing
-        self.failing.add(task.job)
-        self.failures = (*self.failures, Failure(job=task.job, machine=self.host.machine, reason=last_words(faults), task=None if joins or whole else task, tiles=whole or not joins))
 
     def feed(self, key: str, batch: Batch, child: subprocess.Popen[bytes]) -> Outcome[None]:
         """Hands a worker its tasks and looks at the queue while it renders them.
@@ -377,63 +362,55 @@ class _Supervisor:
         Returns:
             Ok once the worker has exited, or the fault that ends it early: a task no longer this machine's, tiles of another size, a stop, a task past its time, or a queue that cannot be read.
         """
-        lines = SimpleQueue[bytes | None]()
+        lines = SimpleQueue[tuple[Batch | Task | None, ...] | None]()
+        limit = self.settings.task_timeout
+        cancelled = Error(Fault.of(JobReason.CANCELLED, batch.job.title))
 
         def written() -> None:
             """Writes on a thread of its own while the worker opens its file."""
             with suppress(OSError, ValueError):
                 if child.stdin is not None:
-                    child.stdin.writelines(iter(lines.get, None))
+                    child.stdin.writelines(msgspec.json.encode(record) + b"\n" for group in iter(lines.get, None) for record in group)
 
         def exited() -> None:
             child.wait()
             with self.signal:
                 self.signal.notify_all()
 
-        def send(record: Batch | Task | None) -> None:
-            lines.put(msgspec.json.encode(record) + b"\n")
-
         def awaited() -> bool:
             return child.returncode is not None or (self.away is None and bool(self.finished) and len(self.finished) >= len(self.handed))
 
-        def ended() -> Outcome[None]:
-            """Reads from the last look whether the worker may go on."""
-            with self.signal:
-                running, overdue = tuple(self.handed), time.monotonic() - self.started
-            progress, limit = self.progress, self.settings.task_timeout
-            regridded = self.queue is not None and key in self.queue.keyed and self.queue.keyed[key].tile != batch.job.tile
-            if regridded or progress.ending is not None or progress.stopping or self.host.machine in progress.leaving or not frozenset(running) <= frozenset(self.tasks):
-                return Error(Fault.of(JobReason.CANCELLED, batch.job.title))
-            return Error(Fault.of(JobReason.EXPIRED, batch.job.title, member=str(limit))) if running and limit is not None and overdue > limit.total_seconds() else Ok(None)
-
-        def given() -> bool:
-            """Sends the tasks taken since, and answers whether more can come."""
-            with self.signal:
-                known = {*self.handed, *self.finished}
-                fresh = tuple(task for task in self.tasks if task.job == key and task not in known)
-                self.started = time.monotonic() if fresh and not self.handed else self.started
-                self.handed.update(dict.fromkeys(fresh))
-            seq.iter(send)(fresh)
-            return bool(known or fresh)
-
         with ExitStack() as scope:
             scope.callback(lines.put, None)
+            lines.put((batch, *self.handed))
             for work in (written, exited):
                 threading.Thread(target=work, daemon=True).start()
-            seq.iter(send)((batch, *self.handed))
-            quitting: float | None = None
+            deadline = math.inf
             while child.returncode is None:
-                self.wait(self.settings.interval, awaited)
-                match self.look(takes=quitting is None).map_error(lambda _: Fault.of(JobReason.CANCELLED, batch.job.title)).bind(lambda _: ended()):
-                    case Error() as fault:
-                        return fault
-                    case _ if quitting is None and self.away is None and not given():
-                        send(None)
-                        quitting = time.monotonic()
-                    case _ if quitting is not None and time.monotonic() - quitting > self.settings.machine_timeout.total_seconds():
-                        return Error(Fault.of(JobReason.CANCELLED, batch.job.title))
-                    case _:
-                        pass
+                with self.signal:
+                    self.signal.wait_for(awaited, self.settings.interval.total_seconds())
+                if self.look(takes=math.isinf(deadline)).is_error() or time.monotonic() > deadline:
+                    return cancelled
+                progress = self.progress
+                regridded = self.queue is not None and key in self.queue.keyed and self.queue.keyed[key].tile != batch.job.tile
+                if regridded or progress.ending is not None or progress.stopping or self.host.machine in progress.leaving:
+                    return cancelled
+                with self.signal:
+                    now = time.monotonic()
+                    if self.handed.keys() - self.tasks:
+                        return cancelled
+                    if self.handed and limit is not None and now - self.started > limit.total_seconds():
+                        return Error(Fault.of(JobReason.EXPIRED, batch.job.title, member=str(limit)))
+                    if self.away is not None or math.isfinite(deadline):
+                        continue
+                    fresh = tuple(task for task in self.tasks if task.job == key and task not in self.handed and task not in self.finished)
+                    if fresh:
+                        self.started = self.started if self.handed else now
+                        self.handed.update(dict.fromkeys(fresh))
+                        lines.put(fresh)
+                    elif not self.handed and not self.finished:
+                        lines.put((None,))
+                        deadline = now + self.settings.machine_timeout.total_seconds()
             return Ok(None)
 
     # --- [RUN]
@@ -441,12 +418,6 @@ class _Supervisor:
     def supervise(self, turns: _Turns, /) -> Outcome[Progress]:
         """Takes part in the run until it has ended or this machine was asked to leave, and renders whenever its turn has come."""
         machine, records = self.host.machine, self.file.progress
-        parted: Outcome[object] = Ok(None)
-
-        def left() -> None:
-            nonlocal parted
-            if machine in self.progress.machines:
-                parted = records.update(lambda held: Ok(held.left(machine)), timeout=self.settings.interval)
 
         def work() -> Outcome[None]:
             """Renders for as long as the run has a task for this machine, one job at a time while runs started earlier may want the machine back."""
@@ -455,18 +426,20 @@ class _Supervisor:
                 outcome = self.render(self.queue, self.tasks[0].job).bind(lambda _: self.look(takes=not turns.earlier) if self.present() else Ok(None))
             return outcome
 
-        with ExitStack() as scope:
-            scope.callback(left)
+        try:
             outcome = (
                 make_folder(self.file.log(machine).parent)
                 .bind(lambda _: records.update(lambda held: Ok(msgspec.structs.replace(held, leaving=held.leaving - {machine})), initial=Progress.begun()))
                 .bind(lambda _: self.look(takes=False))
             )
             while outcome.is_ok() and self.present():
-                outcome = turns.take(work) if self.wanted else Ok(None)
+                if self.away is None and self.queue is not None and self.progress.advanced(self.queue, machine, room=1).machines.get(machine, ()):
+                    outcome = turns.take(work)
                 if outcome.is_ok() and self.present():
-                    self.wait(self.settings.interval)
+                    time.sleep(self.settings.interval.total_seconds())
                     outcome = self.look(takes=False)
+        finally:
+            parted = records.update(lambda held: Ok(held.left(machine)), timeout=self.settings.interval) if machine in self.progress.machines else Ok(None)
         return combined(outcome, parted).map(lambda *_: self.progress)
 
 
@@ -499,7 +472,7 @@ def supervise(
         if awake:
             scope.enter_context(keep.running())
         teller = scope.enter_context(ThreadPoolExecutor(max_workers=1))
-        turns, supervisor = _Turns(host), _Supervisor(run, host, lambda queue, update: told.append(teller.submit(copy_context().run, changed, queue, update)))
+        turns, supervisor = _Turns(host), _Supervisor(file, run.settings, host, lambda queue, update: told.append(teller.submit(copy_context().run, changed, queue, update)))
 
         def joined(queue: RenderQueue) -> Outcome[Progress]:
             if (missing := host.missing(queue)) is None:
@@ -521,7 +494,7 @@ def supervise(
             while (left := deadline - time.monotonic()) > 0:
                 if not turns.may_power_off(progress):
                     return Ok(progress)
-                supervisor.wait(min(run.settings.interval, timedelta(seconds=left)))
+                time.sleep(min(run.settings.interval.total_seconds(), left))
                 progress = file.progress.read().default_value(progress)
             if any(held.exception() is not None for held in told):
                 return Ok(progress)

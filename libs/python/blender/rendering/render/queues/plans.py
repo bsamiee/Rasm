@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping
 import copy
 import datetime
 from enum import auto, Enum
-from functools import partial, reduce
+from functools import partial
 from itertools import chain, product, starmap, takewhile
 from pathlib import Path
 from types import MappingProxyType
@@ -24,13 +24,13 @@ from rasm.records.fields import Count
 from rasm.records.files import RecordFile
 from rasm.records.hashes import content_hash
 from rasm.records.iterables import grouped
-from rasm.render.cameras import camera_cuts
+from rasm.render.cameras import camera_cuts, render_views
 from rasm.render.dependencies import dependencies
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.resolution.framing import Framing
 from rasm.render.sets.members import Members
 from rasm.render.view_layers.selection import rendered_layers
-from rasm.render_jobs.outputs import NumberKey, OutputName, TextKey
+from rasm.render_jobs.outputs import Fields, NumberKey, OutputName, TextKey
 from rasm.render_jobs.queues.files import Watched
 from rasm.render_jobs.queues.jobs import Frames, JobCamera, Marker
 from rasm.render_jobs.queues.progress import Status
@@ -128,8 +128,8 @@ class Plan(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def title(self) -> str:
         """Names the scene and layer of the first job, with how many others there are."""
-        first, *others = self.scopes
-        return f"{first.title} and {len(others)} more" if others else first.title
+        title = self.scopes[0].title
+        return f"{title} and {len(self.scopes) - 1} more" if len(self.scopes) > 1 else title
 
 
 class VersionReservations(msgspec.Struct, frozen=True, kw_only=True):
@@ -139,32 +139,30 @@ class VersionReservations(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class _Claim(msgspec.Struct, frozen=True, kw_only=True):
-    """What a scope needs of the versions under its output folder: names its paths take without number and date, and the first number free on disk."""
+    """Selections a scope writes, their view suffixes and the lowest version it requests."""
 
     index: int
     template: tuple[Path, OutputName]
-    keys: tuple[str, ...]
+    selections: tuple[Fields, ...]
+    suffixes: tuple[str, ...]
     step: int
-    free: int
+    minimum: int
 
     @classmethod
     def of(cls, index: int, scope: JobScope, scene: bpy.types.Scene, path: OutputPath, /) -> Self:
         """Reads the paths a scope writes, one for each camera and layer its template tells apart."""
-        keys, fixed = path.name.keys, path.name.keys - {TextKey.DATE}
+        keys = path.name.keys - {TextKey.DATE}
+        fixed = {key: value for key, value in path.fields.texts.items() if key in keys}
         layers = tuple(layer.name for layer in rendered_layers(scene)) if scope.layer is None else (scope.layer,)
         varied = (tuple((key, name) for name in names) for key, names in ((TextKey.CAMERA, scope.camera.names), (TextKey.LAYER, layers)) if names and key in keys)
-        selections = tuple(copy.replace(path.fields, texts={**path.fields.texts, **dict(row)}) for row in product(*varied))
         return cls(
             index=index,
             template=(path.base.resolve(), path.name),
-            keys=tuple(content_hash(OutputName, path.name, tuple(sorted((key, value) for key, value in fields.texts.items() if key in fixed))).hex() for fields in selections),
+            selections=tuple(Fields(texts={**fixed, **dict(row)}, numbers=path.fields.numbers) for row in product(*varied)),
+            suffixes=tuple(view.file_suffix for view in render_views(scene.render)),
             step=1 + bool(scope.raw_frames),
-            free=max(path.version if scope.version is None else scope.version, path.next_version(scene, selections=selections)),
+            minimum=path.version if scope.version is None else scope.version,
         )
-
-    def needed(self, held: VersionReservations, /) -> int:
-        """Returns the first number nobody took."""
-        return max(self.free, *(held.next.get(key, 1) for key in self.keys))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -282,21 +280,17 @@ def reserved(plan: Plan, addon: Addon, *, source: Path | None = None) -> Outcome
     """
     day = plan.moment.astimezone().date()
 
-    def claimed(index: int, scope: JobScope) -> Outcome[tuple[_Claim, ...]]:
-        def read(scene: bpy.types.Scene, path: OutputPath) -> Outcome[tuple[_Claim, ...]]:
-            match NumberKey.VERSION in path.name.keys, scope.raw_frames:
-                case True, _:
-                    return Ok((_Claim.of(index, scope, scene, path),))
-                case _, ():
-                    return Ok(())
-                case _:
-                    return Error(Fault.of(Reason.ABSENT, scene, member="version field in temporal output template"))
+    def claimed(index: int, scope: JobScope, scene: bpy.types.Scene) -> Outcome[_Claim | None]:
+        def read(path: OutputPath) -> Outcome[_Claim | None]:
+            if NumberKey.VERSION in path.name.keys:
+                return Ok(_Claim.of(index, scope, scene, path))
+            return Error(Fault.of(Reason.ABSENT, scene, member="version field in temporal output template")) if scope.raw_frames else Ok(None)
 
-        return scene_of(scope.scene).bind(lambda scene: ScenePaths.path(addon, scene, day=day, file=source).bind(partial(read, scene))) if scope.raw_source is None else Ok(())
+        return ScenePaths.path(addon, scene, day=day, file=source).bind(read)
 
-    def numbered(claims: tuple[tuple[_Claim, ...], ...]) -> Outcome[Plan]:
-        shared = grouped((claim.template, claim) for held in claims for claim in held)
-        return accumulated(_reserve(base, held) for (base, _), held in shared.items()).map(lambda found: _with_versions(plan, dict(chain.from_iterable(found))))
+    def numbered(claims: tuple[_Claim | None, ...]) -> Outcome[Plan]:
+        shared = grouped((claim.template, claim) for claim in claims if claim is not None)
+        return accumulated(_reserve(base, name, held) for (base, name), held in shared.items()).map(lambda found: _with_versions(plan, dict(chain.from_iterable(found))))
 
     return (
         Ok(plan.scopes)
@@ -304,29 +298,31 @@ def reserved(plan: Plan, addon: Addon, *, source: Path | None = None) -> Outcome
             lambda scopes: {scope.raw_source for scope in scopes} <= {None, *(index for index, scope in enumerate(scopes) if scope.raw_frames)},
             lambda _: Fault.of(Reason.INVALID, plan, member="temporal producer position"),
         )
-        .bind(lambda scopes: accumulated(starmap(claimed, enumerate(scopes))))
+        .bind(lambda scopes: accumulated(scene_of(scope.scene).bind(partial(claimed, index, scope)) for index, scope in enumerate(scopes) if scope.raw_source is None))
         .bind(numbered)
     )
 
 
-def _reserve(base: Path, claims: tuple[_Claim, ...], /) -> Outcome[tuple[tuple[int, int], ...]]:
+def _reserve(base: Path, name: OutputName, claims: tuple[_Claim, ...], /) -> Outcome[tuple[tuple[int, int], ...]]:
     taken = RecordFile(path=base / SNAPSHOTS / ".versions.json", decoder=msgspec.json.Decoder(VersionReservations))
+    selections = grouped((claim.suffixes, fields) for claim in claims for fields in claim.selections)
+    free = max(name.next_version(base, fields, stem_suffixes=suffixes) for suffixes, fields in selections.items())
+    ends: dict[str, int] = {}
+    offsets: dict[int, int] = {}
+    for claim in claims:
+        keys = tuple(content_hash(OutputName, name, tuple(sorted(fields.texts.items()))).hex() for fields in claim.selections)
+        offsets[claim.index] = max(ends.get(key, 0) for key in keys)
+        ends.update(dict.fromkeys(keys, offsets[claim.index] + claim.step))
+        free = max(free, claim.minimum)
 
-    def placed(earlier: tuple[Mapping[str, int], tuple[int, ...]], claim: _Claim) -> tuple[Mapping[str, int], tuple[int, ...]]:
-        """Puts a claim after the ones before it that would write the same paths."""
-        ends, offsets = earlier
-        offset = max((ends.get(key, 0) for key in claim.keys), default=0)
-        return {**ends, **dict.fromkeys(claim.keys, offset + claim.step)}, (*offsets, offset)
-
-    initial: tuple[Mapping[str, int], tuple[int, ...]] = ({}, ())
-    ends, offsets = reduce(placed, claims, initial)
+    def first(held: VersionReservations) -> int:
+        return max(chain((free,), (held.next[key] for key in ends if key in held.next)))
 
     def reserve(held: VersionReservations) -> Outcome[VersionReservations]:
-        first = max(claim.needed(held) for claim in claims)
-        return Ok(VersionReservations(next={**held.next, **{key: first + end for key, end in ends.items()}}))
+        start = first(held)
+        return Ok(VersionReservations(next={**held.next, **{key: start + end for key, end in ends.items()}}))
 
-    key, end = next(iter(ends.items()))
-    return taken.update(reserve, initial=VersionReservations()).map(lambda update: tuple((claim.index, update.after.next[key] - end + offset) for claim, offset in zip(claims, offsets, strict=True)))
+    return taken.update(reserve, initial=VersionReservations()).map(lambda update: first(update.before)).map(lambda start: tuple((index, start + offset) for index, offset in offsets.items()))
 
 
 def _with_versions(plan: Plan, versions: Mapping[int, int], /) -> Plan:

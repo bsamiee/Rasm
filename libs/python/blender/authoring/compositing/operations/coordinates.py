@@ -9,7 +9,6 @@ import msgspec
 import numpy
 import OpenImageIO
 
-from rasm.compositing.color.transforms import AXES
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.conditions import menu_switch, switch, where
 from rasm.nodes.expressions.values import (
@@ -26,6 +25,7 @@ from rasm.nodes.expressions.values import (
     transform_direction,
     vector_math,
     vector_rotate,
+    XYZ,
 )
 from rasm.nodes.interfaces.items import MenuItem
 from rasm.nodes.interfaces.sockets import NodeInput, Socket
@@ -163,7 +163,7 @@ class Placement(msgspec.Struct, frozen=True, kw_only=True):
         """Transform of positions over the greater frame side, inside a graph: scale, shear and turn about the pivot, then the shift."""
         pivot_point = vector_math("MULTIPLY", self.pivot, space.extent)
         scale_x, scale_y, skew_x, skew_y = (
-            term[axis] if isinstance(term, Expr) else Expr(kind=bpy.types.ShaderNodeSeparateXYZ, inputs=(("Vector", term),), socket=axis) for term in (self.scale, self.skew) for axis in AXES[:2]
+            term[axis] if isinstance(term, Expr) else Expr(kind=bpy.types.ShaderNodeSeparateXYZ, inputs=(("Vector", term),), socket=axis) for term in (self.scale, self.skew) for axis in XYZ[:2]
         )
         horizontal, vertical = combine_matrix({(1, 2): math("TANGENT", skew_x)}), combine_matrix({(2, 1): math("TANGENT", skew_y)})
         turn = combine_transform(rotation=Expr(kind=bpy.types.FunctionNodeEulerToRotation, inputs=(("Euler", combine_xyz(z=self.rotation)),), socket="Rotation"))
@@ -237,7 +237,7 @@ def pin_rows(homography: Option[Homography]) -> dict[Identifier, Value]:
 
 def pinned(fraction: Expr, rows: tuple[Expr, Expr, Expr], *, forward: bool) -> Expr:
     """Maps camera frame fractions through a corner pin homography, coverage in Z kept where the position faces the plane."""
-    homography = combine_matrix({(row, column): held[axis] for row, held in zip((1, 2, 4), rows) for column, axis in zip((1, 2, 4), AXES)})
+    homography = combine_matrix({(row, column): held[axis] for row, held in zip((1, 2, 4), rows) for column, axis in zip((1, 2, 4), XYZ)})
     mapping = homography if forward else invert_matrix(homography)
     planar = vector_math("MULTIPLY", fraction, (1.0, 1.0, 0.0))
     last_row = combine_xyz(*(separate_matrix(mapping, 4, column) for column in (1, 2, 4)))
@@ -260,7 +260,7 @@ def uv_mapped(
 def wrapped(border: Border | Input[float], coordinate: Expr, /) -> tuple[Expr, Expr | float]:
     """Folds a coordinate into the unit interval under a border, with coverage for black borders."""
     clamped = Expr(kind=bpy.types.ShaderNodeClamp, inputs=(("Value", coordinate),), socket="Result")
-    inside = (1.0 - (coordinate < 0.0)) * (1.0 - (coordinate > 1.0))
+    inside = (coordinate >= 0.0) * (coordinate <= 1.0)
     folds = {Border.BLACK: clamped, Border.CLAMP: clamped, Border.PERIODIC: math("FRACT", coordinate), Border.MIRROR: math("PINGPONG", coordinate, 1.0)}
     match border:
         case Border.BLACK:
@@ -268,7 +268,7 @@ def wrapped(border: Border | Input[float], coordinate: Expr, /) -> tuple[Expr, E
         case Border():
             return folds[border], 1.0
         case selector:
-            fold = menu_switch(selector, {MenuItem.of(member): held for member, held in folds.items()})
+            fold = menu_switch(selector, folds)
             return fold, switch(fold.at(MenuItem.of(Border.BLACK).name), 1.0, inside)
 
 
@@ -277,12 +277,8 @@ def extended(source: Input[float], uv: Expr, borders: Border | Input[float] | tu
     sides = dimensions(source)
     native = {Border.BLACK: "Extend" if clipped else "Clip", Border.CLAMP: "Extend", Border.PERIODIC: "Repeat", Border.MIRROR: "Extend"}
 
-    def native_border(border: Border | Input[float]) -> Border | Expr:
-        match border:
-            case Border():
-                return border
-            case selector:
-                return menu_switch(selector, {MenuItem.of(member): native[member] for member in Border}, socket_type=bpy.types.NodeSocketMenu)
+    def mode_for(choice: Border | Input[float]) -> Border | Expr:
+        return choice if isinstance(choice, Border) else menu_switch(choice, native, socket_type=bpy.types.NodeSocketMenu)
 
     def axis(name: Literal["X", "Y"], choice: Border | Expr) -> tuple[Expr, Expr | float, Input]:
         coordinate = uv[name]
@@ -294,11 +290,7 @@ def extended(source: Input[float], uv: Expr, borders: Border | Input[float] | tu
             case mode:
                 return switch(mode.at(MenuItem.of(Border.MIRROR).name), coordinate, mirrored), switch(mode.at(MenuItem.of(Border.BLACK).name), 1.0, edge_fade), mode
 
-    match borders:
-        case Border() | Expr() | float() | int() as border:
-            horizontal = vertical = native_border(border)
-        case across, up:
-            horizontal, vertical = native_border(across), native_border(up)
+    horizontal, vertical = map(mode_for, borders) if isinstance(borders, tuple) else (mode_for(borders),) * 2
     (x, x_coverage, x_extension), (y, y_coverage, y_extension) = axis("X", horizontal), axis("Y", vertical)
     image, cov = uv_mapped(source, combine_xyz(x, y, uv["Z"]), interpolation=interpolation, extension=(x_extension, y_extension)), x_coverage * y_coverage
     return set_alpha(image, cov, mask=True) if clipped and isinstance(cov, Expr) else image

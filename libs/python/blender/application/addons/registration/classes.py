@@ -12,7 +12,7 @@ import bpy
 from expression import Error, Ok
 from expression.extra.result import catch
 
-from rasm.addons.addon import Addon
+from rasm.addons.addon import Addon, FORMS
 from rasm.addons.registration.lifetimes import class_name
 from rasm.addons.settings.definitions import annotated_subclass, group_target, hosted, property_definitions, subclass
 from rasm.datablocks.errors import BlenderReason
@@ -23,24 +23,6 @@ from rasm.records.iterables import reachable
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type _RegistrableClass = type[
-    bpy.types.Panel
-    | bpy.types.UIList
-    | bpy.types.Menu
-    | bpy.types.Header
-    | bpy.types.Operator
-    | bpy.types.KeyingSetInfo
-    | bpy.types.RenderEngine
-    | bpy.types.AssetShelf
-    | bpy.types.FileHandler
-    | bpy.types.PropertyGroup
-    | bpy.types.AddonPreferences
-    | bpy.types.NodeTree
-    | bpy.types.Node
-    | bpy.types.NodeSocket
-    | bpy.types.Gizmo
-    | bpy.types.GizmoGroup
-]
 type Groups = dict[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]]
 
 
@@ -152,6 +134,31 @@ def registered_class(stack: ExitStack, target: type, /, *, declaration: type | N
     return Ok(None)
 
 
+def _registrable(
+    kind: type, /
+) -> TypeIs[
+    type[
+        bpy.types.Panel
+        | bpy.types.UIList
+        | bpy.types.Menu
+        | bpy.types.Header
+        | bpy.types.Operator
+        | bpy.types.KeyingSetInfo
+        | bpy.types.RenderEngine
+        | bpy.types.AssetShelf
+        | bpy.types.FileHandler
+        | bpy.types.PropertyGroup
+        | bpy.types.AddonPreferences
+        | bpy.types.NodeTree
+        | bpy.types.Node
+        | bpy.types.NodeSocket
+        | bpy.types.Gizmo
+        | bpy.types.GizmoGroup
+    ]
+]:
+    return issubclass(kind, (*FORMS, bpy.types.Macro, bpy.types.AddonPreferences, bpy.types.KeyConfigPreferences))
+
+
 def _holder(kind: type, /) -> str | None:
     """Module already holding the class's name, for the kinds of class Blender keeps one of under a name."""
     if issubclass(kind, bpy.types.PropertyGroup | bpy.types.AddonPreferences | bpy.types.KeyConfigPreferences):
@@ -159,10 +166,6 @@ def _holder(kind: type, /) -> str | None:
     if issubclass(kind, bpy.types.Operator | bpy.types.Macro):
         return "bpy.ops" if operator_type(kind.bl_idname).is_ok() else None
     return "bpy.types" if hasattr(bpy.types, class_name(kind)) else None
-
-
-def _registrable(kind: type, /) -> TypeIs[_RegistrableClass]:
-    return issubclass(kind, (_RegistrableClass.__value__.__args__[0], bpy.types.Macro, bpy.types.KeyConfigPreferences, bpy.types.USDHook, bpy.types.NodeTreeInterfaceSocket))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

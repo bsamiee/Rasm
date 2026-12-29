@@ -1,7 +1,7 @@
 """Still, Linear Raw DNG, and layered TIFF exports of an owned render."""
 
 from collections.abc import Callable, Mapping
-from functools import cached_property, partial
+from functools import cached_property
 from types import MappingProxyType
 from typing import Annotated, Final
 
@@ -26,16 +26,17 @@ from rasm.datablocks.rna.values import Value
 from rasm.image_data.color import display_view
 from rasm.image_data.images import read_image
 from rasm.rasters.camera.lenses import Optics
-from rasm.rasters.color.processors import basis, color_space, converted
+from rasm.rasters.color.processors import basis, color_space
 from rasm.rasters.color.viewing import captured_scene_source, converted_image, DisplayView
 from rasm.rasters.files.buffers import Coding, Depth
 from rasm.rasters.files.documents import Document, LinearRaw
 from rasm.rasters.files.exif import Camera
-from rasm.rasters.files.formats import Compression, Format, Quality, Storage
+from rasm.rasters.files.formats import Codec, Format, Quality, Storage
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.records.faults import combined, converted_value, Fault, Outcome, present
+from rasm.records.faults import combined, Fault, Outcome, present
 from rasm.records.fields import Identifier
+from rasm.records.names import label
 from rasm.render.capture.frames import CompletedRender, RenderSource
 from rasm.render.capture.results import RENDERS
 
@@ -46,6 +47,7 @@ IDLE: Final = ~JobRunning(kind="RENDER")
 DEPTHS: Final = enum_items((depth.name, depth.name, "") for depth in Depth)
 
 WRITERS: Final = MappingProxyType({row.name: row for row in Format.writable()})
+COMPRESSIONS: Final = MappingProxyType({(form.name if isinstance(form, Codec) else type(form).__name__): form for writer in WRITERS.values() for form in writer.compressions})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -85,7 +87,7 @@ class Encoding(bpy.types.PropertyGroup):
     ]
     use_dither: Annotated[bool, bpy.props.BoolProperty(name="Dither", description="Hide the steps a smooth gradient shows in an integer file", default=True)]
     use_compression: Annotated[bool, bpy.props.BoolProperty(name="Use Compression", description="Write the chosen compression, writer default when off")]
-    compression: Annotated[str, bpy.props.EnumProperty(name="Compression", description="How the writer packs pixels", items=enum_items(Compression))]
+    compression: Annotated[str, bpy.props.EnumProperty(name="Compression", description="How the writer packs pixels", items=enum_items((key, label(key), "") for key in COMPRESSIONS))]
     quality: Annotated[int, bpy.props.IntProperty(name="Quality", description="Quality of a lossy JPEG or WebP file", subtype="PERCENTAGE", min=0, max=100, default=Quality().level)]
 
     @property
@@ -96,9 +98,9 @@ class Encoding(bpy.types.PropertyGroup):
     @property
     def storage(self) -> Outcome[Storage]:
         """How the writer stores pixels, the writer's own compression while none is chosen."""
-        level = {"level": self.quality} if self.compression == Quality.__name__ else {}
-        packed: Outcome[Compression | None] = converted_value(Compression, self.compression, {"kind": self.compression, **level}) if self.use_compression else Ok(None)
-        return packed.map(lambda chosen: Storage(depth=Depth[self.depth], compression=chosen, coding=Coding.BLUE_NOISE if self.use_dither else Coding.ROUNDED))
+        chosen = COMPRESSIONS[self.compression] if self.use_compression else None
+        compression = Quality(level=self.quality) if isinstance(chosen, Quality) else chosen
+        return self.writer.stored(Storage(depth=Depth[self.depth], compression=compression, coding=Coding.BLUE_NOISE if self.use_dither else Coding.ROUNDED))
 
 
 class Still(CameraView, Encoding):
@@ -133,19 +135,13 @@ class Layering(msgspec.Struct, frozen=True, kw_only=True):
         def exported(call: Call[Sheet]) -> Outcome[Finished]:
             """Write the built document of the saved frame as layered TIFF."""
             target = call.paths[0]
-            return (
-                selected(call.addon, call.context)
-                .bind(
-                    lambda source: (
-                        source.scene
-                        .map(lambda handle: handle.resolve())
-                        .default_with(lambda: context_member(call.context, bpy.types.Scene))
-                        .bind(lambda scene: self.document(call.addon, scene, source.file, Depth[call.properties.depth]))
-                        .bind(lambda document: document.written(target, source.config))
-                    )
-                )
-                .map(lambda _: Finished.wrote((target,)))
-            )
+
+            def written(source: CompletedRender) -> Outcome[Finished]:
+                scene = context_member(call.context, bpy.types.Scene) if source.scene is None else source.scene.resolve()
+                document = scene.bind(lambda held: self.document(call.addon, held, source.file, Depth[call.properties.depth]))
+                return document.bind(lambda layers: layers.written(target, source.config)).map(lambda _: Finished.wrote((target,)))
+
+            return selected(call.addon, call.context).bind(written)
 
         return Operator.of(Sheet, condition=IDLE, invoke=SaveFile[Sheet](extensions=(".tif",)), options=frozenset(), key=f"export_{self.key}_tiff")(exported)
 
@@ -173,7 +169,7 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return {
                 "display": PyOpenColorIO.GetCurrentConfig().getDefaultDisplay(),
                 "depth": (depth if depth in writer.depths else writer.depths[0]).name,
-                "use_compression": properties.storage.map(lambda stored: stored.compression is not None and writer.name in stored.compression.writers).default_value(value=False),
+                "use_compression": properties.use_compression and writer.name in COMPRESSIONS[properties.compression].writers,
             }
 
         return Operator.of(Still, condition=IDLE, invoke=SaveFile[Still](extensions=lambda properties: properties.writer.suffixes), seed=seeded, options=frozenset())(self.export_still)
@@ -264,33 +260,21 @@ def encoded(
     def scaled(image: ImageFile) -> Outcome[ImageFile]:
         return image.display_pixels().bind(lambda pixels: msgspec.structs.replace(image, pixels=pixels).fitted((longest_side, longest_side)))
 
-    def formed(view: DisplayView) -> Outcome[Callable[[str], Outcome[ImageFile]]]:
-        return (
-            converted_image(config, PyOpenColorIO.ROLE_SCENE_LINEAR, file, source=program)
-            .bind(lambda linear: view.image(config, linear.pixels, linear.colorspace))
-            .map(lambda image: partial(recolored, config, msgspec.structs.replace(image, header=file.header)))
-        )
-
     def stored(space: str, light: PyOpenColorIO.ColorSpace) -> Outcome[ImageFile]:
-        scene_light = not light.isData() and light.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_SCENE
-        into: Outcome[Callable[[str], Outcome[ImageFile]]] = formed(formation) if formation is not None and scene_light else Ok(lambda target: converted_image(config, target, file, source=program))
-        if not longest_side:
-            return into.bind(lambda convert: convert(space))
-        return into.bind(lambda convert: convert(PyOpenColorIO.ROLE_INTERCHANGE_DISPLAY)).bind(scaled).bind(partial(recolored, config, space=space))
+        target = PyOpenColorIO.ROLE_INTERCHANGE_DISPLAY if longest_side else space
+        if formation is not None and not light.isData() and light.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_SCENE:
+            image = (
+                converted_image(config, PyOpenColorIO.ROLE_SCENE_LINEAR, file, source=program)
+                .bind(lambda linear: formation.image(config, linear.pixels, linear.colorspace))
+                .bind(lambda shown: msgspec.structs.replace(shown, header=file.header).converted(config, target))
+            )
+        else:
+            image = converted_image(config, target, file, source=program)
+        return image.bind(scaled).bind(lambda fitted: fitted.converted(config, space)) if longest_side else image
 
     if program.is_none():
         return scaled(file) if longest_side else Ok(file)
     return combined(DisplayView.encoding(config, display), color_space(config, file.colorspace)).bind(stored)
-
-
-def recolored(config: PyOpenColorIO.Config, image: ImageFile, /, space: str) -> Outcome[ImageFile]:
-    """Converts a picture from its own color space to another, data kept as it is."""
-
-    def converted_from(held: PyOpenColorIO.ColorSpace) -> Outcome[ImageFile]:
-        transform = PyOpenColorIO.ColorSpaceTransform(src=held.getName(), dst=space)
-        return Ok(image) if held.isData() else converted(config, transform, image.pixels).map(lambda pixels: msgspec.structs.replace(image, pixels=pixels, colorspace=space))
-
-    return color_space(config, image.colorspace).bind(converted_from)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

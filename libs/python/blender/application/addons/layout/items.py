@@ -18,6 +18,7 @@ from rasm.datablocks.errors import report
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.records.faults import Fault, Faults, Outcome, Reason
+from rasm.records.transactions import unwrap
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -204,11 +205,8 @@ def drawing(addon: Addon, items: Iterable[Content], /, *, order: Callable[[Addon
     """
 
     def realized(item: Content) -> Draw[BpyStruct]:
-        match item.drawn(addon) if isinstance(item, LayoutItem) else Ok(item):
-            case Ok(draw):
-                return guarded(documented(item)[0], draw)
-            case Error(faults):
-                return refusal(addon, faults)
+        draw: Outcome[Draw[BpyStruct]] = item.drawn(addon) if isinstance(item, LayoutItem) else Ok(item)
+        return draw.map(lambda shown: guarded(documented(item)[0], shown)).default_with(partial(refusal, addon))
 
     def every(layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, held: Addon) -> None:
         for part in parts if order is None else (parts[index] for index in order(held, context) if 0 <= index < len(parts)):
@@ -221,7 +219,7 @@ def drawing(addon: Addon, items: Iterable[Content], /, *, order: Callable[[Addon
 def refusal(addon: Addon, faults: Faults, /) -> Draw[BpyStruct]:
     """Logs why something cannot be drawn and returns the draw saying so."""
     addon.log.record(faults)
-    return partial(_draw_faults, faults)
+    return unwrap(Label(lambda _addon, _context: ((report(fault)[1], "ERROR") for fault in faults)).drawn(addon))
 
 
 def guarded(subject: str, draw: Draw[BpyStruct], /) -> Draw[BpyStruct]:
@@ -230,9 +228,7 @@ def guarded(subject: str, draw: Draw[BpyStruct], /) -> Draw[BpyStruct]:
 
     def shown(layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, addon: Addon) -> None:
         if isinstance(answer := attempted(layout, context, data, addon), Error):
-            faults = Fault.of(Reason.FAILED, subject, answer.error)
-            addon.log.record(faults)
-            _draw_faults(faults, layout, context, data, addon)
+            refusal(addon, Fault.of(Reason.FAILED, subject, answer.error))(layout, context, data, addon)
 
     return shown
 
@@ -246,11 +242,6 @@ def host_draw(subject: str, draw: Draw[BpyStruct], addon: Addon, /) -> Callable[
             shown(layout, context, context, addon)
 
     return method
-
-
-def _draw_faults(faults: Faults, layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, addon: Addon) -> None:
-    for draw in Label(lambda _addon, _context: ((report(fault)[1], "ERROR") for fault in faults)).drawn(addon).to_option().to_list():
-        draw(layout, context, data, addon)
 
 
 def _continued(layout: bpy.types.UILayout, /) -> bpy.types.UILayout:

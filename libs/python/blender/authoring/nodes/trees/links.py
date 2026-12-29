@@ -353,6 +353,7 @@ __all__ = [
     "nested",
     "new_link",
     "predecessors",
+    "preserve_links",
     "set_links",
     "socket_at",
     "socket_index",

@@ -5,15 +5,15 @@ from enum import auto, Enum
 from functools import reduce
 import itertools
 import math
-from typing import Annotated, Final, Self
+from typing import Annotated, ClassVar, Final, Self
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.rectangles import Rect
-from rasm.addons.screens.areas import AreaQuery, EditorArea
+from rasm.addons.screens.areas import AreaQuery
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.theme import Metrics, Spacing
 from rasm.datablocks.ids.references import IdReference
@@ -21,6 +21,7 @@ from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import struct_at
+from rasm.nodes.interfaces.socket_types import base_socket
 from rasm.nodes.trees.editing import group_tree
 from rasm.nodes.trees.links import successors
 from rasm.records.faults import accumulated, Fault, Outcome, present, Reason
@@ -28,8 +29,6 @@ from rasm.records.iterables import grouped, reachable
 from rasm.render.previews.studio import PreviewLighting, PreviewMesh
 
 # --- [VALUES] ---------------------------------------------------------------------------
-
-VALUED_SOCKETS: Final = frozenset({"VALUE", "INT", "BOOLEAN"})
 
 SURFACES: Final = enum_items(item for item in Descriptor.of(bpy.types.Material, "preview_render_type", bpy.types.EnumProperty).prop.enum_items if item.identifier in PreviewMesh.__members__)
 DEFAULT_LIGHTING: Final = PreviewLighting()
@@ -45,13 +44,6 @@ class PreviewScope(Enum):
     ALL = auto()
     SELECTED = auto()
     MARKED = auto()
-
-
-class RenderKind(Enum):
-    """Isolated render a node output takes."""
-
-    FIELD_SWATCH = auto()
-    GEOMETRY_CLAY = auto()
 
 
 class NodeSetting(bpy.types.PropertyGroup):
@@ -75,35 +67,25 @@ class Editor(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def of(cls, space: bpy.types.SpaceNodeEditor, scene: bpy.types.Scene) -> Outcome[Option[Self]]:
         """Reads a unique native group path and its active or sole modifier, refusing ambiguous editor paths."""
-        match space.id_from, space.node_tree:
-            case bpy.types.Object() as item, bpy.types.GeometryNodeTree() as root:
-                using = tuple(modifier for modifier in item.modifiers if isinstance(modifier, bpy.types.NodesModifier) and modifier.node_group == root)
-                match item.modifiers.active, using:
-                    case bpy.types.NodesModifier(node_group=group) as modifier, _ if group == root:
-                        chosen = Some(modifier)
-                    case _, (modifier,):
-                        chosen = Some(modifier)
-                    case _, ():
-                        return Ok(NOTHING)
-                    case _:
-                        return Error(Fault.of(Reason.UNMET, space, tuple(modifier.name for modifier in using), member="explicit preview modifier"))
-                return enclosing(space).map(
-                    lambda groups: chosen.map(lambda modifier: cls(item=IdReference.of(item), scene=IdReference.of(scene), modifier=modifier.name, groups=tuple(node.name for node in groups)))
-                )
-            case _:
-                return Ok(NOTHING)
+        item, root = space.id_from, space.node_tree
+        if not isinstance(item, bpy.types.Object) or not isinstance(root, bpy.types.GeometryNodeTree):
+            return Ok(NOTHING)
+        using = tuple(modifier for modifier in item.modifiers if isinstance(modifier, bpy.types.NodesModifier) and modifier.node_group == root)
+        if not using:
+            return Ok(NOTHING)
+        chosen = using[0] if len(using) == 1 else item.modifiers.active
+        if chosen is None or chosen not in using:
+            return Error(Fault.of(Reason.UNMET, space, tuple(modifier.name for modifier in using), member="explicit preview modifier"))
+        return enclosing(space).map(lambda groups: Some(cls(item=IdReference.of(item), scene=IdReference.of(scene), modifier=chosen.name, groups=groups)))
 
     def tree(self, root: bpy.types.NodeTree) -> Option[bpy.types.NodeTree]:
         """Returns tree group path reaches from root."""
         return reduce(lambda held, name: held.bind(lambda tree: option.of_optional(tree.nodes.get(name))).bind(group_tree), self.groups, Some(root))
 
-    def held(self) -> Outcome[bpy.types.NodeTree]:
+    def held(self, item: bpy.types.Object) -> Outcome[bpy.types.NodeTree]:
         """Resolves the group of the editor's modifier."""
-        return self.item.resolve().bind(
-            lambda item: present(
-                item.modifiers, self.modifier, option.of_optional(try_downcast(bpy.types.NodesModifier, item.modifiers.get(self.modifier))).bind(lambda found: option.of_optional(found.node_group))
-            )
-        )
+        modifier = item.modifiers.get(self.modifier)
+        return present(item.modifiers, self.modifier, modifier.node_group if isinstance(modifier, bpy.types.NodesModifier) else None)
 
 
 class PreviewTarget(msgspec.Struct, frozen=True, kw_only=True):
@@ -112,8 +94,17 @@ class PreviewTarget(msgspec.Struct, frozen=True, kw_only=True):
     editor: Editor
     node: str
     socket: str
-    kind: RenderKind
-    valued: bool
+    kind: type[bpy.types.NodeSocket]
+
+    scalars: ClassVar[tuple[type[bpy.types.NodeSocket], ...]] = (bpy.types.NodeSocketFloat, bpy.types.NodeSocketInt, bpy.types.NodeSocketBool)
+
+    @property
+    def valued(self) -> bool:
+        """A scalar swatch writes a value AOV for the number over its picture."""
+        return self.kind in self.scalars
+
+
+type Targets = Mapping[bpy.types.Node, tuple[tuple[bpy.types.NodeSocket, PreviewTarget], ...]]
 
 
 class NodeView(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -141,6 +132,7 @@ class NodePreviews(bpy.types.PropertyGroup):
     automatic: Annotated[bool, bpy.props.BoolProperty(name="Auto Update", description="Changed nodes render again", default=True)]
     scope: Annotated[str, bpy.props.EnumProperty(name="Scope", description="Nodes that take a thumbnail", items=enum_items(PreviewScope))]
     every: Annotated[bool, bpy.props.BoolProperty(name="All Linked Outputs", description="Every linked output side by side")]
+    columns: Annotated[int, bpy.props.IntProperty(name="Columns", description="Maximum thumbnails per row for linked outputs", min=1, default=2)]
     frames: Annotated[bool, bpy.props.BoolProperty(name="Follow Frame", description="Render again on frame change and during playback")]
     fields: Annotated[bool, bpy.props.BoolProperty(name="Field Nodes", description="Shader nodes of geometry trees as swatches", default=True)]
     surface: Annotated[str, bpy.props.EnumProperty(name="Surface", description="Shader preview surface", items=SURFACES, default=DEFAULT_LIGHTING.surface.name)]
@@ -156,8 +148,8 @@ class NodePreviews(bpy.types.PropertyGroup):
     limit: Annotated[int, bpy.props.IntProperty(name="Cached Thumbnails", description="Thumbnails kept in GPU memory and on disk", min=16, max=4096, default=256)]
 
     def placed(self, node: bpy.types.Node, count: int, metrics: Metrics, /) -> tuple[Rect, float]:
-        """Places a node's pictures beside it, two to a row, and returns their frame in the editor's view with the side of each picture."""
-        tree, columns, gap = node.id_data, min(count, 2), metrics.spaced(Spacing.TEMPLATE)
+        """Places a node's pictures beside it and returns their frame in the editor's view with the side of each picture."""
+        tree, columns, gap = node.id_data, min(count, self.columns), metrics.spaced(Spacing.TEMPLATE)
         grown = self.enlarge if self.use_enlarge and isinstance(tree, bpy.types.NodeTree) and tree.nodes.active == node else 1.0
         side = node.width * metrics.scale * self.scale * grown / columns
         width, height = side * columns, side * math.ceil(count / columns)
@@ -184,83 +176,65 @@ NODE_PREVIEWS: Final = Attachment(key="node_previews", form=NodePreviews, owner=
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def targets(addon: Addon, editor: Editor, tree: bpy.types.NodeTree, settings: NodePreviews) -> Outcome[tuple[tuple[bpy.types.Node, bpy.types.NodeSocket, PreviewTarget], ...]]:
+def targets(addon: Addon, editor: Editor, tree: bpy.types.NodeTree, settings: NodePreviews) -> Outcome[Targets]:
     """Returns in-scope tree nodes outside zones with the targets their outputs and setting choose."""
+    if not isinstance(tree, bpy.types.GeometryNodeTree):
+        return Ok({})
     scope = PreviewScope[settings.scope]
     following = successors(tree, accepts=lambda link: link.is_valid and not link.is_muted)
     zones = frozenset(
         node for start in tree.nodes for end in struct_at(start, "paired_output", bpy.types.Node).to_list() for node in reachable((start,), lambda held: () if held == end else following[held])
     )
 
-    def chosen(node: bpy.types.Node, setting: NodeSetting) -> tuple[bpy.types.NodeSocket, ...]:
-        eligible = (
-            tuple(
-                socket
-                for socket in node.outputs
-                if socket.enabled and not socket.hide and (socket.type == "GEOMETRY" or (isinstance(node, bpy.types.ShaderNode) and socket.type in VALUED_SOCKETS | {"RGBA", "VECTOR"}))
-            )
-            if isinstance(node.id_data, bpy.types.GeometryNodeTree)
-            else ()
+    swatches = (*PreviewTarget.scalars, bpy.types.NodeSocketColor, bpy.types.NodeSocketVector)
+
+    def chosen(node: bpy.types.Node, setting: NodeSetting) -> tuple[tuple[bpy.types.NodeSocket, type[bpy.types.NodeSocket]], ...]:
+        fields = settings.fields and isinstance(node, bpy.types.ShaderNode)
+        eligible = tuple(
+            (socket, kind) for socket in node.outputs if socket.enabled and not socket.hide if (kind := base_socket(type(socket))) is bpy.types.NodeSocketGeometry or (fields and kind in swatches)
         )
-        used_sockets = tuple(socket for socket in eligible if socket.is_linked)
-        picked = tuple(socket for socket in eligible if setting.use_output and socket.name == setting.output)
-        return used_sockets if settings.every else (picked or used_sockets or eligible)[:1]
+        linked = tuple(output for output in eligible if output[0].is_linked)
+        if settings.every:
+            return linked
+        return (tuple(output for output in eligible if setting.use_output and output[0].name == setting.output) or linked or eligible)[:1]
 
-    def shown(node: bpy.types.Node) -> bool:
-        match scope:
-            case PreviewScope.ALL:
-                return True
-            case PreviewScope.SELECTED:
-                return node.select
-            case PreviewScope.MARKED:
-                return node.show_preview
-
-    def isolated(node: bpy.types.Node, socket: bpy.types.NodeSocket) -> Option[PreviewTarget]:
-        kind = Some(RenderKind.GEOMETRY_CLAY) if socket.type == "GEOMETRY" else Some(RenderKind.FIELD_SWATCH) if settings.fields and isinstance(node, bpy.types.ShaderNode) else NOTHING
-        return kind.map(lambda found: PreviewTarget(editor=editor, node=node.name, socket=socket.identifier, kind=found, valued=socket.type in VALUED_SOCKETS))
-
-    candidates = tuple(
-        node for node in tree.nodes if not (isinstance(node, bpy.types.NodeFrame | bpy.types.NodeReroute | bpy.types.NodeGroupInput | bpy.types.NodeGroupOutput) or node.mute or node in zones)
+    candidates = (
+        node
+        for node in tree.nodes
+        if not (isinstance(node, bpy.types.NodeFrame | bpy.types.NodeReroute | bpy.types.NodeGroupInput | bpy.types.NodeGroupOutput) or node.mute or node in zones)
+        if scope is PreviewScope.ALL or (node.select if scope is PreviewScope.SELECTED else node.show_preview)
     )
     return SETTING.bound(addon).map(
-        lambda attached: tuple((node, socket, target) for node in candidates if shown(node) for socket in chosen(node, attached.struct(node)) for target in isolated(node, socket).to_list())
+        lambda attached: {
+            node: tuple((socket, PreviewTarget(editor=editor, node=node.name, socket=socket.identifier, kind=kind)) for socket, kind in outputs)
+            for node in candidates
+            if (outputs := chosen(node, attached.struct(node)))
+        }
     )
 
 
 def node_views(addon: Addon, /) -> Mapping[Editor, NodeView]:
     """Finds the previewed node editors on screen, logging one whose modifier or group path is ambiguous."""
-
-    def read(at: EditorArea) -> tuple[tuple[Editor, NodeView], ...]:
-        match at.area.spaces.active:
-            case bpy.types.SpaceNodeEditor(edit_tree=bpy.types.NodeTree() as tree) as space:
-                scene = at.window.scene
-                editors = addon.log.to_option(Editor.of(space, scene)).to_list()
-                return tuple(
-                    (editor, NodeView(scene=scene, space=space, tree=tree, regions=(region,))) for found in editors for editor in found.to_list() for region in at.region_of().to_option().to_list()
-                )
-            case _:
-                return ()
-
-    shown = grouped(itertools.chain.from_iterable(map(read, NODE_EDITORS.areas())))
-    return {editor: msgspec.structs.replace(views[0], regions=tuple(region for view in views for region in view.regions)) for editor, views in shown.items()}
+    shown = grouped(
+        (editor, (at.window.scene, space, tree, region))
+        for at in NODE_EDITORS.areas()
+        if isinstance(space := at.area.spaces.active, bpy.types.SpaceNodeEditor) and (tree := space.edit_tree) is not None
+        for editor in addon.log.to_option(Editor.of(space, at.window.scene)).default_value(NOTHING).to_list()
+        for region in at.region_of().to_option().to_list()
+    )
+    return {editor: NodeView(scene=scene, space=space, tree=tree, regions=tuple(view[3] for view in views)) for editor, views in shown.items() for scene, space, tree, _ in views[:1]}
 
 
-def enclosing(space: bpy.types.SpaceNodeEditor) -> Outcome[tuple[bpy.types.Node, ...]]:
+def enclosing(space: bpy.types.SpaceNodeEditor) -> Outcome[tuple[str, ...]]:
     """Resolves unique group instances between native adjacent trees; repeated instances require an explicit `Editor.groups` path."""
-    trees = tuple(item.node_tree for item in space.path)
 
-    def entered(parent: bpy.types.NodeTree | None, child: bpy.types.NodeTree | None) -> Outcome[bpy.types.Node]:
-        match parent, child:
-            case bpy.types.NodeTree(), bpy.types.NodeTree():
-                match tuple(node for node in parent.nodes if group_tree(node) == Some(child)):
-                    case (node,):
-                        return Ok(node)
-                    case matches:
-                        return Error(Fault.of(Reason.OUTSIDE, space, tuple(node.name for node in matches), member="explicit Editor.groups for an ambiguous native path"))
-            case _:
-                return Error(Fault.of(Reason.ABSENT, space, member="native node-tree path"))
+    def entered(parent: bpy.types.NodeTree | None, child: bpy.types.NodeTree | None) -> Outcome[str]:
+        if parent is None or child is None:
+            return Error(Fault.of(Reason.ABSENT, space, member="native node-tree path"))
+        matches = tuple(node.name for node in parent.nodes if group_tree(node) == Some(child))
+        return Ok(matches[0]) if len(matches) == 1 else Error(Fault.of(Reason.OUTSIDE, space, matches, member="explicit Editor.groups for an ambiguous native path"))
 
-    return accumulated(itertools.starmap(entered, itertools.pairwise(trees)))
+    return accumulated(itertools.starmap(entered, itertools.pairwise(item.node_tree for item in space.path)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

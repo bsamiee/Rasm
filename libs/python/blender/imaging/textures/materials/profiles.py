@@ -1,14 +1,14 @@
 """Texture files of a surface, packed as another program reads them."""
 
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Generator, Mapping
 from contextlib import ExitStack
-from functools import cached_property, partial
+from functools import cached_property
 import math
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final
 
-from expression import Ok
+from expression import Error, Ok
 from MaterialX.PyMaterialXCore import Document
 from MaterialX.PyMaterialXFormat import writeToXmlString
 import msgspec
@@ -36,44 +36,6 @@ _INCH: Final = 0.0254
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class _Source(msgspec.Struct, frozen=True, eq=False):
-    """A surface to pack: the limits and uniform properties of the whole, the names it states, and its texels window by window."""
-
-    whole: MaterialMaps
-    stated: frozenset[str]
-    fetch: Callable[[tuple[str, ...], Window], Outcome[MaterialMaps]]
-
-    @classmethod
-    def of(cls, surface: MaterialMaps | MaterialFile, texels: int, /) -> Outcome["_Source"]:
-        """Opens maps in memory or in a file."""
-        match surface:
-            case MaterialFile():
-                return surface.surveyed(texels=texels).map(lambda file: cls(file.summary, frozenset((*file.layers, *file.summary.values)), lambda names, window: file.maps(names, window=window)))
-            case maps:
-                whole = maps.surveyed
-                return Ok(cls(whole, frozenset(maps.values), lambda _, window: Ok(whole.window(window))))
-
-    def read(self, wanted: tuple[str, ...], window: Window, /) -> Outcome[MaterialMaps]:
-        """Reads some properties over a window. Normals that heights alone tell take one row more on each side, so no window has an edge in them."""
-        relief = ("height", "coat_height", COVERAGE)
-        told = tuple(name for name, slope in SLOPES.items() if name in wanted and not self.stated & {name, slope} and self.stated.intersection(relief[:2]))
-        source = self.fetch(wanted, window)
-        if not told:
-            return source
-        (rows, columns), wraps = self.whole.extent, self.whole.uv_map is None and self.whole.repeats[0]
-        beyond = tuple(row for row in (window.top - 1, window.top + window.height) if wraps or 0 <= row < rows)
-
-        def turned(maps: MaterialMaps, edges: tuple[MaterialMaps, ...], /) -> MaterialMaps:
-            above = window.top - 1 in beyond
-            bands = tuple(msgspec.structs.replace(band, values={name: plane for name, plane in band.values.items() if name in relief}) for band in (*edges[:above], maps, *edges[above:]))
-            grown = msgspec.structs.replace(_stacked(bands), shape=None, repeats=(False, self.whole.repeats[1]))
-            normals = {name: plane if (plane := grown[name]).shape[:2] == (1, 1) else plane[above : above + window.height] for name in told}
-            return msgspec.structs.replace(maps, values={**maps.values, **normals})
-
-        edges = completed(self.fetch(relief, Window(0, row % rows, columns, 1)) for row in beyond)
-        return combined(source, edges).map(turned)
-
-
 class _Sheet(msgspec.Struct, frozen=True, eq=False):
     """A texture that takes its rows from the top down, each channel a lane of the surface between levels of its own, a color coded for a display."""
 
@@ -89,15 +51,6 @@ class _Sheet(msgspec.Struct, frozen=True, eq=False):
         coded = (levels.coded(planes[lane.name][..., lane.index : lane.index + 1]) for lane, levels in zip(self.lanes, self.levels, strict=True))
         pixels = beside(*coded, shape=maps.extent)
         return self.output.write(top, pixels if self.encode is None else applied(self.encode, pixels, straight=True))
-
-
-class _Work(msgspec.Struct, frozen=True, eq=False):
-    """A surface being packed: its textures, the luminance of a white texel of its light, and some texels of every window behind."""
-
-    source: _Source
-    brightness: float | None
-    sheets: tuple[_Sheet, ...]
-    thin: tuple[MaterialMaps, ...] = ()
 
 
 class Delivery(msgspec.Struct, frozen=True):
@@ -153,25 +106,23 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
         Yields:
             Share done.
         """
-        with ExitStack() as scope:
-            opened = combined(_Source.of(surface, texels), space_processor(color_config(), "lin_rec709", "srgb_tx")).bind(partial(self._opened, scope, folder, stem))
-            shape = surface.summary.extent if isinstance(surface, MaterialFile) else surface.extent
-            packed = yield from portion(in_bands(shape, opened, self._packed, texels=texels), start=0.0, share=0.99)
-            return packed.bind(partial(self._published, folder, stem))
-
-    @property
-    def _joins(self) -> bool:
-        """Whether one highlight stands for the core and the haze of a surface."""
-        return "joined_roughness" in self.properties
-
-    def _opened(self, scope: ExitStack, folder: Path, stem: str, source: _Source, encode: PyOpenColorIO.CPUProcessor, /) -> Outcome[_Work]:
-        """Starts every texture, with what it states of itself as text. A picture of light that no channel says the brightness of is relative to its peak."""
-        whole, lanes = source.whole, {(lane.name, lane.index) for file in self.files for lane in file.lanes}
+        surveyed: Outcome[MaterialMaps | MaterialFile] = surface.surveyed(texels=texels) if isinstance(surface, MaterialFile) else Ok(surface.surveyed)
+        prepared = combined(surveyed, space_processor(color_config(), "lin_rec709", "srgb_tx")).outcome
+        if isinstance(prepared, Error):
+            return prepared
+        source, encode = prepared.ok
+        whole = source.summary if isinstance(source, MaterialFile) else source
+        stated = frozenset(whole.values).union(source.layers if isinstance(source, MaterialFile) else ())
+        lanes = {(lane.name, lane.index) for file in self.files for lane in file.lanes}
         brightness = float(whole.reach("emission_color")[1, 3]) if ("emission_color", 0) in lanes and ("emission_color", 3) not in lanes else None
         density = {} if whole.pitch is None or whole.pitch <= 0.0 else {"XResolution": _INCH / whole.pitch, "YResolution": _INCH / whole.pitch, "ResolutionUnit": "in"}
         folded = {"fluorescence", "fluorescence_band"} if "fluorescence" not in self.properties and whole.reach("fluorescence")[1, 3] > 0.0 else set()
-        shared = {**whole.fields(folded.union(HIGHLIGHT if self._joins else ())), **({} if brightness is None else {BRIGHTNESS: str(brightness)}), **density}
-        outer = {"height": "coat_height"} if "coat_height" in source.stated and "coat_height" not in self.properties else {}
+        shared = {**whole.fields(folded.union(HIGHLIGHT if "joined_roughness" in self.properties else ())), **({} if brightness is None else {BRIGHTNESS: str(brightness)}), **density}
+        outer = {"height": "coat_height"} if "coat_height" in stated and "coat_height" not in self.properties else {}
+        wanted = (*self.sources(whole.listing), *self.properties)
+        relief = ("height", "coat_height", COVERAGE)
+        normals = tuple(name for name, slope in SLOPES.items() if name in wanted and not stated & {name, slope} and stated.intersection(relief[:2]))
+        step = max(1, math.isqrt(math.prod(whole.extent) // 2**20))
 
         def sheet(file: TextureFile, /) -> Outcome[_Sheet]:
             held = tuple(msgspec.structs.replace(lane, name=outer.get(lane.name, lane.name)) for lane in file.lanes)
@@ -184,40 +135,55 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
             opened = BandFile.open(scope, folder / f"{stem}_{file.suffix}.png", whole.extent, channels, texts, storage=Storage(depth=Depth[file.depth]), colorspace=space, config=color_config())
             return opened.map(lambda output: _Sheet(file, held, levels, encode if file.color else None, output))
 
-        return completed(map(sheet, self.files)).map(partial(_Work, source, brightness))
+        def fetch(names: tuple[str, ...], window: Window, /) -> Outcome[MaterialMaps]:
+            return source.maps(names, window=window) if isinstance(source, MaterialFile) else Ok(source.window(window))
 
-    def _packed(self, held: _Work, window: Window, /) -> Generator[float, None, Outcome[_Work]]:
-        """Writes the rows of a window to every texture, and keeps a few of its texels for the document."""
-        whole, brightness = held.source.whole, held.brightness
-        step = max(1, math.isqrt(math.prod(whole.extent) // 2**20))
-        kept = numpy.s_[-window.top % step :: step, ::step]
+        def packed(thin: tuple[MaterialMaps, ...], window: Window, /) -> Generator[float, None, Outcome[tuple[MaterialMaps, ...]]]:
+            """Reads an extra row either side for normals derived from heights, wrapping at periodic edges."""
+            rows, columns = whole.extent
+            wraps = whole.uv_map is None and whole.repeats[0]
+            beyond = tuple(row for row in (window.top - 1, window.top + window.height) if normals and (wraps or 0 <= row < rows))
 
-        def written(maps: MaterialMaps, /) -> Outcome[_Work]:
-            seen = maps if "fluorescence" in self.properties else _daylit(maps)
-            shown = seen if brightness is None else _dimmed(seen, brightness)
-            thin = {name: plane if plane.shape[:2] == (1, 1) else plane[kept].copy() for name, plane in shown.values.items()}
-            sheets = completed(sheet.write(shown, window.top) for sheet in held.sheets)
-            return sheets.map(lambda _: msgspec.structs.replace(held, thin=(*held.thin, msgspec.structs.replace(shown, values=thin, shape=None))))
+            def written(maps: MaterialMaps, edges: tuple[MaterialMaps, ...], /) -> Outcome[tuple[MaterialMaps, ...]]:
+                if normals:
+                    above = window.top - 1 in beyond
+                    bands = (*edges[:above], maps, *edges[above:])
+                    grown = msgspec.structs.replace(_stacked(bands, relief), shape=None, repeats=(False, whole.repeats[1]))
+                    turned = {name: plane if (plane := grown[name]).shape[:2] == (1, 1) else plane[above : above + window.height] for name in normals}
+                    maps = msgspec.structs.replace(maps, values={**maps.values, **turned})
+                seen = _daylit(maps) if folded else maps
+                shown = seen if brightness is None else _dimmed(seen, brightness)
+                kept = numpy.s_[-window.top % step :: step, ::step]
+                samples = {name: plane if plane.shape[:2] == (1, 1) else plane[kept].copy() for name, plane in shown.values.items()}
+                result = completed(sheet.write(shown, window.top) for sheet in sheets)
+                return result.map(lambda _: (*thin, msgspec.structs.replace(shown, values=samples, shape=None)))
 
-        packed = held.source.read((*self.sources(whole.listing), *self.properties), window).bind(written)
-        yield 1.0
-        return packed
+            read = fetch(wanted, window)
+            edges = completed(fetch(relief, Window(0, row % rows, columns, 1)) for row in beyond)
+            result = combined(read, edges).bind(written)
+            yield 1.0
+            return result
 
-    def _published(self, folder: Path, stem: str, held: _Work, /) -> Outcome[Delivery]:
-        """Puts the textures at their paths, then the document that shades with them."""
-        whole, stated = held.source.whole, held.source.stated
-        channels, parents = whole.listing.channels, whole.listing.subchannels
-        document, losses = self._document(_stacked(held.thin), held.sheets, stem, whole.extent)
-        if whole.reach("fluorescence")[1, 3] > 0.0 and "fluorescence" not in self.properties:
-            losses = (*losses, *Fault.of(TextureReason.APPROXIMATED, stem, self.reasons.get("fluorescence"), member="fluorescence"))
-        unstated = (name for name in self.properties if not (channels[name].derived or name in stated or parents.get(name, ("",))[0] in stated))
-        left = tuple(fault for name in unstated for fault in Fault.of(TextureReason.OMITTED, stem, member=name))
-        paths = completed(sheet.output.publish() for sheet in held.sheets)
-        return paths.bind(lambda paths: atomic_write(folder / f"{stem}.mtlx", writeToXmlString(document).encode()).map(lambda path: Delivery((*paths, path), (*left, *losses))))
+        with ExitStack() as scope:
+            opened = completed(map(sheet, self.files))
+            if isinstance(opened, Error):
+                return opened
+            sheets = opened.ok
+            samples = yield from portion(in_bands(whole.extent, Ok(tuple[MaterialMaps, ...]()), packed, texels=texels), start=0.0, share=0.99)
+            if isinstance(samples, Error):
+                return samples
+            document, losses = self._document(_stacked(samples.ok), sheets, stem, whole.extent)
+            channels, parents = whole.listing.channels, whole.listing.subchannels
+            unstated = (name for name in self.properties if not (channels[name].derived or name in stated or parents.get(name, ("",))[0] in stated))
+            omitted = tuple(fault for name in unstated for fault in Fault.of(TextureReason.OMITTED, stem, member=name))
+            glow = Fault.of(TextureReason.APPROXIMATED, stem, self.reasons.get("fluorescence"), member="fluorescence") if folded else ()
+            paths = completed(sheet.output.publish() for sheet in sheets)
+            return paths.bind(lambda paths: atomic_write(folder / f"{stem}.mtlx", writeToXmlString(document).encode()).map(lambda path: Delivery((*paths, path), (*omitted, *losses, *glow))))
 
     def _document(self, maps: MaterialMaps, sheets: tuple[_Sheet, ...], stem: str, extent: tuple[int, int], /) -> tuple[Document, tuple[Fault, ...]]:
         """Shades the packed files with OpenPBR from some texels of a surface of `extent` rows and columns, and lists what neither a file nor one value of an input carries."""
-        listing, surface = maps.listing, (maps.joined() if self._joins else maps).openpbr()
+        listing, joins = maps.listing, "joined_roughness" in self.properties
+        surface = (maps.joined() if joins else maps).openpbr()
         farthest = float(surface.terms["subsurface_radius"].max()) if "subsurface_radius" in surface.terms else 1.0
         losses = list[Fault]()
 
@@ -273,7 +239,7 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
         if "color" in self.properties and ((metal[..., 3:] > 0.0) & (metal[..., 3:] < 1.0) & (abs(apart) > 1.0 / 255.0)).any():
             lost(TextureReason.APPROXIMATED, "base_color", told("base"))
         for name, held in (("haze", maps.reach("haze")[1, 3] > 0.0 and maps.reach("haze_within")[0, 0] < 1.0), ("haze_within", maps.flashes)):
-            if self._joins and held:
+            if joins and held:
                 lost(TextureReason.APPROXIMATED, name, told(name))
         if height is None and maps.outermost.shape[:2] != (1, 1):
             lost(TextureReason.OMITTED, "height", told(""))
@@ -292,8 +258,6 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
 
 def _daylit(maps: MaterialMaps, /) -> MaterialMaps:
     """Bakes the same unit daylight as the native writers into the two colors of a dielectric."""
-    if maps.reach("fluorescence")[1, 3] <= 0.0:
-        return maps
     glow = Illumination().colors(maps, maps.openpbr())["fluoresced"]
     base, scattered = maps["base_color"], maps["subsurface_color"]
     replaced = {
@@ -312,10 +276,17 @@ def _dimmed(maps: MaterialMaps, brightness: float, /) -> MaterialMaps:
     return msgspec.structs.replace(maps, values={**maps.values, "emission_color": beside(light[..., :3] * light[..., 3:] / (brightness or 1.0), white)}, limits={**maps.limits, "emission_color": ends})
 
 
-def _stacked(bands: tuple[MaterialMaps, ...], /) -> MaterialMaps:
-    """Lays bands of one surface below each other."""
+def _stacked(bands: tuple[MaterialMaps, ...], names: tuple[str, ...] | None = None, /) -> MaterialMaps:
+    """Lays bands of one surface below each other, retaining a single sample for its uniform properties."""
     first = bands[0]
-    return msgspec.structs.replace(first, values={name: plane if plane.shape[:2] == (1, 1) else numpy.concatenate([band.values[name] for band in bands]) for name, plane in first.values.items()})
+    values = {
+        name: plane
+        if plane.shape[:2] == (1, 1) and all(band.values[name] is plane or numpy.array_equal(band.values[name], plane, equal_nan=True) for band in bands)
+        else numpy.concatenate([band.values[name] for band in bands])
+        for name, plane in first.values.items()
+        if names is None or name in names
+    }
+    return msgspec.structs.replace(first, values=values)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

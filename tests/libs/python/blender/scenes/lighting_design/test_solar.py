@@ -174,14 +174,15 @@ def test_sun_paths_shapes_unit_vectors_and_quad_faces(year: int, expected_days: 
     site = Site(latitude=math.radians(40.0), longitude=math.radians(-74.0))
     paths = SunPaths.of(site, year)
     assert paths.analemmas.shape == (24, expected_days, 3)
-    assert numpy.allclose(numpy.linalg.norm(paths.analemmas, axis=-1), 1.0, atol=1e-12)
-    assert numpy.allclose(numpy.linalg.norm(paths.sky_band, axis=-1), 1.0, atol=1e-12)
+    for vectors in (paths.analemmas, paths.sky_band):
+        numpy.testing.assert_allclose(numpy.linalg.vector_norm(vectors, axis=-1), 1.0, rtol=0.0, atol=1e-12)
     rows, cols, _ = paths.sky_band.shape
     faces = paths.faces
     assert faces.shape == ((rows - 1) * (cols - 1), 4)
-    assert int(faces.min()) == 0
-    assert int(faces.max()) == rows * cols - 1
-    assert numpy.all(faces[:, 0] != faces[:, 2])
+    first = faces.min(axis=1)
+    cells = numpy.arange(rows - 1)[:, None] * cols + numpy.arange(cols - 1)
+    numpy.testing.assert_array_equal(numpy.sort(first), cells.ravel())
+    numpy.testing.assert_array_equal(numpy.sort(faces, axis=1), first[:, None] + (0, 1, cols, cols + 1))
 
 
 def test_sun_paths_arcs_distinguish_cyclic_daytime_loops_from_open_horizon_crossings() -> None:
@@ -199,23 +200,18 @@ def test_sun_paths_arcs_distinguish_cyclic_daytime_loops_from_open_horizon_cross
 
 
 @pytest.mark.parametrize(
-    "start, step, expected, elapsed",
+    "step, expected, elapsed",
     [
-        (datetime.datetime.combine(datetime.date(2024, 3, 9), datetime.time(9, 0)), datetime.timedelta(days=1), ((3, 9, 9, 0, 0), (3, 10, 9, 0, 0), (3, 11, 9, 0, 0)), (23, 24)),
-        (datetime.datetime.combine(datetime.date(2024, 11, 2), datetime.time(9, 0)), datetime.timedelta(days=1), ((11, 2, 9, 0, 0), (11, 3, 9, 0, 0), (11, 4, 9, 0, 0)), (25, 24)),
-        (datetime.datetime.combine(datetime.date(2024, 3, 10), datetime.time(1, 0)), datetime.timedelta(hours=1), ((3, 10, 1, 0, 0), (3, 10, 3, 0, 0), (3, 10, 4, 0, 0)), (1, 1)),
-        (
-            datetime.datetime.combine(datetime.date(2024, 11, 3), datetime.time(0, 30)),
-            datetime.timedelta(hours=1),
-            ((11, 3, 0, 30, 0), (11, 3, 1, 30, 0), (11, 3, 1, 30, 1), (11, 3, 2, 30, 0)),
-            (1, 1, 1),
-        ),
+        pytest.param(datetime.timedelta(days=1), ((3, 9, 9, 0, 0), (3, 10, 9, 0, 0), (3, 11, 9, 0, 0)), (23, 24), id="spring-days"),
+        pytest.param(datetime.timedelta(days=1), ((11, 2, 9, 0, 0), (11, 3, 9, 0, 0), (11, 4, 9, 0, 0)), (25, 24), id="autumn-days"),
+        pytest.param(datetime.timedelta(hours=1), ((3, 10, 1, 0, 0), (3, 10, 3, 0, 0), (3, 10, 4, 0, 0)), (1, 1), id="missing-hour"),
+        pytest.param(datetime.timedelta(hours=1), ((11, 3, 0, 30, 0), (11, 3, 1, 30, 0), (11, 3, 1, 30, 1), (11, 3, 2, 30, 0)), (1, 1, 1), id="repeated-hour"),
     ],
 )
-def test_study_daily_steps_keep_wall_clock_and_subday_steps_keep_elapsed_time(
-    start: datetime.datetime, step: datetime.timedelta, expected: tuple[tuple[int, int, int, int, int], ...], elapsed: tuple[int, ...]
-) -> None:
-    """Daily steps keep local time through 23h/25h days; hourly steps traverse missing and repeated hours in UTC."""
+def test_study_daily_steps_keep_wall_clock_and_subday_steps_keep_elapsed_time(step: datetime.timedelta, expected: tuple[tuple[int, int, int, int, int], ...], elapsed: tuple[int, ...]) -> None:
+    """Daily steps preserve local time across both clock changes. Elapsed hours skip or repeat local times."""
+    month, day, hour, minute, _ = expected[0]
+    start = datetime.datetime.combine(datetime.date(2024, month, day), datetime.time(hour, minute))
     moments = settled(Study(site=Site(zone="America/New_York"), start=start, step=step, frames=len(expected)).moments())
     assert tuple((m.month, m.day, m.hour, m.minute, m.fold) for m in moments) == expected
     assert tuple(b.astimezone(datetime.UTC) - a.astimezone(datetime.UTC) for a, b in pairwise(moments)) == tuple(datetime.timedelta(hours=hours) for hours in elapsed)

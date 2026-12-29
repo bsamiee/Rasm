@@ -9,7 +9,7 @@ from refurb_taraz.edits import Edit
 from refurb_taraz.modules import Module
 from refurb_taraz.rules import Rule
 from refurb_taraz.symbols import based, fullname, resolved
-from refurb_taraz.traversal import descended, evaluated
+from refurb_taraz.traversal import descended, in_frame, walked
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -41,7 +41,7 @@ class ErrorEnumItemWithoutValue(Rule):
                 case CallExpr(callee=callee, args=[part]) if resolved(callee) in {fullname(list), fullname(tuple)}:
                     return (part,)
                 case CallExpr(callee=RefExpr(node=FuncDef() as function)) | RefExpr(node=FuncDef() as function):
-                    return tuple(step.expr for step in evaluated(function.body, ReturnStmt) if step.expr is not None)
+                    return tuple(step.expr for step in walked(function.body, ReturnStmt, children=in_frame) if step.expr is not None)
                 case RefExpr(node=variable) if variable is not None and (held := file.assigned_once.get(variable)) is not None:
                     return (held,)
                 case _:

@@ -10,11 +10,11 @@ from expression import Ok
 import msgspec
 import numpy
 
-from rasm.compositing.color.transforms import AXES, extreme
+from rasm.compositing.color.transforms import extreme
 from rasm.compositing.color.working_space import Unmanaged
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
 from rasm.compositing.effects.graphs import GraphInputs
-from rasm.nodes.expressions.values import clamp, combine_matrix, combine_xyz, Expr, Input, invert_matrix, math, mix, positive, transform_direction, vector_math
+from rasm.nodes.expressions.values import clamp, combine_matrix, combine_xyz, Expr, Input, invert_matrix, math, mix, positive, transform_direction, vector_math, XYZ
 from rasm.nodes.groups.definitions import node_group
 from rasm.rasters.color.film import Film
 from rasm.rasters.color.processors import REC709_SCENE
@@ -114,7 +114,7 @@ class Characteristic(msgspec.Struct, frozen=True, kw_only=True):
     def __call__(self, light: Expr, speed: Input, /) -> Expr:
         """Density share each layer forms under straight light."""
         exposed = vector_math("SCALE", light, math("POWER", 2.0, speed)) + math("POWER", 2.0, self.low)
-        stops = combine_xyz(*(math("LOGARITHM", exposed[axis], 2.0) for axis in AXES))
+        stops = combine_xyz(*(math("LOGARITHM", exposed[axis], 2.0) for axis in XYZ))
         position = clamp((stops - self.low) / self.span)
         relative = positive(position - self.toe_x) / (1.0 - self.toe_x)
         rise = math("DIVIDE", self.up, self.across)
@@ -182,7 +182,8 @@ def layers(dyes: Dyes) -> Expr:
     sectors = (vector_math("MODULO", vector_math("MULTIPLY_ADD", dyes.hue, (6.0 / tau,) * 3, (5.0 - 2.0 * column, 7.0 - 2.0 * column, 9.0 - 2.0 * column)), (6.0, 6.0, 6.0)) for column in range(3))
     red, green, blue = (1.0 - clamp(vector_math("MINIMUM", sector, 4.0 - sector)) / dyes.purity for sector in sectors)
     total = red + green + blue
-    return combine_matrix({(row, column): (held / total)[axis] for column, held in enumerate((red, green, blue), 1) for row, axis in enumerate(AXES, 1)})
+    normalized = (channel / total for channel in (red, green, blue))
+    return combine_matrix({(row, column): held[axis] for column, held in enumerate(normalized, 1) for row, axis in enumerate(XYZ, 1)})
 
 
 @node_group(bpy.types.CompositorNodeTree)

@@ -284,7 +284,7 @@ REPAIRS = frozendict(
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_a_name_reports_by_the_readers_the_build_graph_gives_it(unmatched: tuple[tuple[str, ...], tuple[str, ...]]) -> None:
+def test_a_name_reports_by_the_readers_the_build_graph_gives_it(unmatched: str) -> None:
     """A name reports by the readers the build graph gives it, each message naming its kind.
 
     A function forwarding its parameters that one unit reads once reports with its callee and the unit to call it from, whatever the nesting of its read, and one read twice in its unit, one two units read, and a stage or per-element decision doing more than forward pass.
@@ -294,10 +294,10 @@ def test_a_name_reports_by_the_readers_the_build_graph_gives_it(unmatched: tuple
     An unread private function reports for deletion.
     A private name another module imports or reads through a module alias reports there, a private module's export no other file reads reports at its `__all__`, and an export read under an import alias or a public module's export passes.
     """
-    assert unmatched == ((), ())
+    assert not unmatched, unmatched
 
 
-def test_pyproject_scripts_and_entry_points_exempt_their_targets(tmp_path: Path, check_sources: Callable[[Path, tuple[Path, ...]], tuple[Error, ...]]) -> None:
+def test_pyproject_scripts_and_entry_points_exempt_their_targets(tmp_path: Path, check_sources: Callable[[tuple[Path, ...]], tuple[Error, ...]]) -> None:
     """Functions named in `[project.scripts]` or `[project.entry-points]` are treated as public roots while unlisted private siblings still report."""
     (tmp_path / "pyproject.toml").write_text(
         dedent("""\
@@ -327,24 +327,24 @@ def test_pyproject_scripts_and_entry_points_exempt_their_targets(tmp_path: Path,
         """),
         encoding="utf-8",
     )
-    found = check_sources(tmp_path, (entry_path,))
+    found = check_sources((entry_path,))
     assert [(error.line, error.msg) for error in found] == [(7, "`_orphan` has no reader, delete it")]
 
 
-def test_reader_index_uses_the_current_mypy_build(tmp_path: Path, check_sources: Callable[[Path, tuple[Path, ...]], tuple[Error, ...]]) -> None:
+def test_reader_index_uses_the_current_mypy_build(tmp_path: Path, check_sources: Callable[[tuple[Path, ...]], tuple[Error, ...]]) -> None:
     """Adding a qualified reader between builds changes which declaration is still unused."""
     provider = tmp_path / "provider.py"
     consumer = tmp_path / "consumer.py"
     provider.write_text("def _supply() -> int:\n    return 7\n", encoding="utf-8")
     consumer.write_text("def received() -> int:\n    return 0\n", encoding="utf-8")
-    before = check_sources(tmp_path, (provider, consumer))
+    before = check_sources((provider, consumer))
     consumer.write_text("import provider\n\ndef received() -> int:\n    return provider._supply()\n", encoding="utf-8")
-    after = check_sources(tmp_path, (provider, consumer))
+    after = check_sources((provider, consumer))
 
     assert tuple((error.filename, error.msg) for error in before) == ((str(provider), "`_supply` has no reader, delete it"),)
     assert tuple((error.filename, error.msg) for error in after) == ((str(consumer), "`_supply` is read outside `provider`, rebuild its reader around the capability the owning module exposes"),)
 
 
-def test_a_repair_leaves_the_stated_source(repaired: frozendict[str, str], repair: str) -> None:
+def test_a_repair_leaves_the_stated_source(repaired: frozendict[str, str], repair: str, expected: str) -> None:
     """An unread declaration and a folded constant go with the imports they alone read, and a value holding state stays."""
-    assert repaired[repair] == REPAIRS[repair][1]
+    assert repaired[repair] == expected

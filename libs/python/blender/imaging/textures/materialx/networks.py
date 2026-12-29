@@ -101,9 +101,9 @@ class Network(msgspec.Struct, frozen=True):
                 held.setInterfaceName(source.getName())
             case value:
                 held.setValueString(_text(value))
-        for name, text in (("output", stated.output), ("colorspace", stated.space), ("unittype", "distance" if stated.unit else ""), ("unit", stated.unit)):
+        for write, text in ((held.setOutputString, stated.output), (held.setColorSpace, stated.space), (held.setUnitType, "distance" if stated.unit else ""), (held.setUnit, stated.unit)):
             if text:
-                held.setAttribute(name, text)
+                write(text)
 
     @staticmethod
     def port(node: Node, name: str, /) -> Input:

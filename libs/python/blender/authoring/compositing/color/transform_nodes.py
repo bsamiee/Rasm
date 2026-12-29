@@ -17,34 +17,24 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.compositing.color.transforms import AXES, gamut_compressed, logged, slope_offset_power, space_item
+from rasm.compositing.color.curves import curve
+from rasm.compositing.color.transforms import gamut_compressed, logged, slope_offset_power, space_item
+from rasm.compositing.operations.coordinates import uv_mapped
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.settings import ImageSettings
 from rasm.nodes.expressions.conditions import where
-from rasm.nodes.expressions.values import clamp, combine_matrix, combine_xyz, Expr, math, positive, vector_math
+from rasm.nodes.expressions.values import clamp, combine_matrix, combine_xyz, Expr, math, positive, vector_math, XYZ
 from rasm.nodes.groups.definitions import node_group
 from rasm.nodes.interfaces.controls import item_key
-from rasm.nodes.settings.curves import CurvePoints, Points
+from rasm.nodes.settings.curves import CurvePoints
 from rasm.nodes.settings.images import image_texture
 from rasm.rasters.color.lattices import Lattice, Logarithmic, Rational, Uniform
 from rasm.rasters.color.processors import converted, optimized_group, processor
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Identifier
+from rasm.records.files import read_with
 from rasm.records.hashes import content_hash
-
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-class LutSession:
-    """Per-session LUT modification stamps, active OCIO-bypass aliases, and managed temporary alias folder."""
-
-    __slots__ = ("files", "folder")
-
-    def __init__(self, folder: Path) -> None:
-        self.folder = folder
-        self.files: dict[str, tuple[tuple[int, int, int, int, int], str]] = {}
-
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -66,24 +56,22 @@ def transform_nodes(key: Identifier, name: str, config: PyOpenColorIO.Config, tr
         Transformed RGB, or the fault of the transform or table that failed to build.
     """
 
-    def runs(operations: Iterable[PyOpenColorIO.Transform]) -> Iterator[tuple[int, tuple[PyOpenColorIO.Transform, ...]]]:
-        def alone(item: tuple[int, PyOpenColorIO.Transform]) -> int | None:
-            index, operation = item
-            return index if isinstance(operation, PyOpenColorIO.Lut3DTransform) or operation_nodes(config, operation) is not None else None
+    def classified(item: tuple[int, PyOpenColorIO.Transform]) -> tuple[int, Callable[[Expr], Outcome[Expr]] | None] | None:
+        index, operation = item
+        nodes = operation_nodes(config, operation)
+        return (index, nodes) if nodes is not None or isinstance(operation, PyOpenColorIO.Lut3DTransform) else None
 
-        return enumerate(tuple(operation for _, operation in held) for _, held in groupby(enumerate(operations), key=alone))
+    def runs(operations: Iterable[PyOpenColorIO.Transform]) -> Iterator[Callable[[Expr], Outcome[Expr]]]:
+        for index, (kind, run) in enumerate(groupby(enumerate(operations), key=classified)):
+            if kind is not None and kind[1] is not None:
+                yield kind[1]
+                continue
+            tables = [operation for _, operation in run]
+            first = tables[0]
+            lattice = Lattice(size=first.getGridSize()) if isinstance(first, PyOpenColorIO.Lut3DTransform) else Lattice(size=size, shaper=Rational())
+            yield partial(latticed, item_key(key, index), name, config, PyOpenColorIO.GroupTransform(tables), lattice)
 
-    def computed(held: Outcome[Expr], run: tuple[int, tuple[PyOpenColorIO.Transform, ...]]) -> Outcome[Expr]:
-        index, operations = run
-        nodes = operation_nodes(config, operations[0])
-        match operations:
-            case (PyOpenColorIO.Lut3DTransform() as table,):
-                lattice = Lattice(size=table.getGridSize())
-            case _:
-                lattice = Lattice(size=size, shaper=Rational())
-        return held.bind(partial(latticed, item_key(key, index), name, config, PyOpenColorIO.GroupTransform(list(operations)), lattice) if nodes is None else nodes)
-
-    return processor(config, transform).map(optimized_group).bind(lambda operations: reduce(computed, runs(operations), Ok(color)))
+    return processor(config, transform).map(optimized_group).bind(lambda operations: reduce(lambda held, step: held.bind(step), runs(operations), Ok(color)))
 
 
 def operation_nodes(config: PyOpenColorIO.Config, operation: PyOpenColorIO.Transform) -> Callable[[Expr], Outcome[Expr]] | None:
@@ -108,23 +96,14 @@ def operation_nodes(config: PyOpenColorIO.Config, operation: PyOpenColorIO.Trans
             cyan, magenta, yellow, cyan_threshold, magenta_threshold, yellow_threshold, power = operation.getParams()
             return lambda color: Ok(gamut_compressed(color, limits=(cyan, magenta, yellow), thresholds=(cyan_threshold, magenta_threshold, yellow_threshold), power=power))
         case PyOpenColorIO.Lut1DTransform() if forward and not operation.getInputHalfDomain() and operation.getHueAdjust() == PyOpenColorIO.HUE_NONE:
-            return lambda color: curved(config, operation, (0.0, 1.0)).map(partial(table_curves, color))
+            return lambda color: curved(config, operation, (0.0, 1.0)).map(lambda shape: curve(shape, color))
         case _:
             return None
 
 
 def per_channel(color: Expr, response: Callable[[Expr, int], Expr]) -> Expr:
     """Joins the response of each channel, given its value and index."""
-    return combine_xyz(*(response(color[axis], index) for index, axis in enumerate(AXES)))
-
-
-def table_curves(color: Expr, maps: tuple[Points, Points, Points]) -> Expr:
-    """Reads each channel from a sampled curve, its ends held outside the samples."""
-    (low, _), (high, _) = maps[0][0], maps[0][-1]
-    heights = tuple(height for points in maps for _, height in points)
-    identity = ((min(0.0, *heights), min(0.0, *heights)), (max(1.0, *heights), max(1.0, *heights)))
-    content = CurvePoints(maps=(*maps, identity), clip=(low, identity[0][1], high, identity[1][1]), extend="HORIZONTAL", tone="STANDARD")
-    return Expr(kind=bpy.types.CompositorNodeCurveRGB, inputs=(("Image", color),), content=content, socket="Image", socket_type=bpy.types.NodeSocketColor)
+    return combine_xyz(*(response(color[axis], index) for index, axis in enumerate(XYZ)))
 
 
 def ranged(operation: PyOpenColorIO.RangeTransform, color: Expr) -> Expr:
@@ -179,7 +158,7 @@ def tabled(key: Identifier, name: str, lattice: Lattice, plane: NDArray[numpy.fl
             encoded = vector_math("DIVIDE", vector_math("SUBTRACT", vector_math("DIVIDE", source, (scale,) * 3), (low / scale,) * 3), (high / scale - low / scale,) * 3)
         case Logarithmic(low=low, span=span):
             tiny = float(numpy.finfo(numpy.float32).tiny)
-            encoded = combine_xyz(*(math("MULTIPLY_ADD", math("LOGARITHM", math("MAXIMUM", source[axis] + 2.0**low, tiny), 2.0), 1.0 / span, -low / span) for axis in AXES))
+            encoded = combine_xyz(*(math("MULTIPLY_ADD", math("LOGARITHM", math("MAXIMUM", source[axis] + 2.0**low, tiny), 2.0), 1.0 / span, -low / span) for axis in XYZ))
         case Rational():
             positive = vector_math("MAXIMUM", source, (0.0,) * 3)
             encoded = positive / (positive + (1.0,) * 3)
@@ -219,12 +198,7 @@ def tetrahedral(encoded: Annotated[Expr, bpy.types.NodeSocketVector], tile: Anno
     vertices = (base, vector_math("MINIMUM", base + toward, limits), vector_math("MINIMUM", opposite - away, limits), vector_math("MINIMUM", opposite, limits))
 
     def lookup(vertex: Expr, weight: Expr) -> Expr:
-        mapped = Expr(
-            kind=bpy.types.CompositorNodeMapUV,
-            inputs=(("Image", tile), ("UV", addressing @ vertex), ("Interpolation", "Nearest"), ("Extension X", "Extend"), ("Extension Y", "Extend")),
-            socket="Image",
-            socket_type=bpy.types.NodeSocketColor,
-        )
+        mapped = uv_mapped(tile, addressing @ vertex, interpolation="Nearest", extension=("Extend", "Extend"))
         return vector_math("SCALE", mapped, weight)
 
     terms = tuple(map(lookup, vertices, (1.0 - high, high - middle, middle - low, low)))
@@ -236,17 +210,18 @@ def latticed(key: Identifier, name: str, config: PyOpenColorIO.Config, transform
     return lattice.samples().bind(lambda samples: converted(config, transform_op, samples)).bind(lambda plane: tabled(key, name, lattice, plane, source, config))
 
 
-def curved(config: PyOpenColorIO.Config, transform_op: PyOpenColorIO.Transform, domain: tuple[float, float], count: int = 257) -> Outcome[tuple[Points, Points, Points]]:
-    """Evaluates an unoptimized OCIO transform on a grey ramp over `domain`, including diagnostic curve values of identity grades."""
+def curved(config: PyOpenColorIO.Config, transform_op: PyOpenColorIO.Transform, domain: tuple[float, float], count: int = 257) -> Outcome[CurvePoints]:
+    """Samples each channel on an unoptimized grey ramp, holding the ends outside the samples and keeping identity grades visible."""
     ramp = numpy.linspace(*domain, count, dtype=numpy.float32)
 
-    def tables(built: PyOpenColorIO.Processor) -> tuple[Points, Points, Points]:
+    def tables(built: PyOpenColorIO.Processor) -> CurvePoints:
         plane = numpy.repeat(ramp[:, None], 3, axis=1)
         if plane.size:
             built.getOptimizedCPUProcessor(PyOpenColorIO.OPTIMIZATION_NONE).applyRGB(plane)
         inputs = tuple(map(float, ramp))
-        red, green, blue = (tuple(zip(inputs, map(float, channel))) for channel in plane.T)
-        return red, green, blue
+        maps = tuple(tuple(zip(inputs, map(float, channel), strict=True)) for channel in plane.T)
+        low, high = min(0.0, float(plane.min())), max(1.0, float(plane.max()))
+        return CurvePoints(maps=(*maps, ((low, low), (high, high))), clip=(inputs[0], low, inputs[-1], high), extend="HORIZONTAL", tone="STANDARD")
 
     return processor(config, transform_op).map(tables)
 
@@ -255,51 +230,43 @@ def curved(config: PyOpenColorIO.Config, transform_op: PyOpenColorIO.Transform, 
 
 
 @cache
-def _session() -> LutSession:
+def _session() -> tuple[Path, dict[str, tuple[tuple[int, int, int, int, int], str]]]:
+    """Keeps the temporary folder and the last stamp and active path of each LUT for this Blender session."""
     base = Path(bpy.app.tempdir) if bpy.app.tempdir and Path(bpy.app.tempdir).is_dir() else None
     folder = TemporaryDirectory(prefix="luts_", dir=base)
     atexit.register(folder.cleanup)
-    return LutSession(Path(folder.name))
+    return Path(folder.name), {}
 
 
 def reloaded(path: str, config: PyOpenColorIO.Config, /) -> Outcome[str]:
     """Returns a resolved LUT path bypassing OCIO's C++ file cache on disk changes via stamp-keyed session aliases without global cache eviction."""
-    resolved, session = Path(bpy.path.abspath(path)).resolve(), _session()
+    resolved = Path(bpy.path.abspath(path)).resolve()
+    folder, files = _session()
     name = str(resolved)
-
-    def link_alias(alias: Path) -> Outcome[str]:
-        if alias.exists():
-            return Ok(str(alias))
-        return (
-            catch(os.symlink, exception=OSError)(resolved, alias)
-            .or_else_with(lambda _: catch(os.link, exception=OSError)(resolved, alias))
-            .or_else_with(lambda _: catch(shutil.copy2, exception=OSError)(resolved, alias))
-            .map(lambda _: str(alias))
-            .map_error(partial(Fault.of, Reason.UNWRITABLE, alias))
-        )
 
     def held(status: os.stat_result) -> Outcome[str]:
         stamp = (status.st_dev, status.st_ino, status.st_mtime_ns, status.st_ctime_ns, status.st_size)
-        match session.files.get(name):
-            case None:
-                session.files[name] = stamp, name
-                return Ok(name)
-            case previous, active if previous == stamp:
-                return Ok(active)
-            case _, prior_alias:
-                pass
+        previous, active = files.setdefault(name, (stamp, name))
+        if previous == stamp:
+            return Ok(active)
         config.clearProcessorCache()
-        alias = session.folder / f"{content_hash(LutSession, name, stamp).hex()}{resolved.suffix}"
+        alias = folder / f"{content_hash(PyOpenColorIO.FileTransform, name, stamp).hex()}{resolved.suffix}"
 
-        def record(active: str) -> str:
-            if prior_alias not in {name, active}:
-                Path(prior_alias).unlink(missing_ok=True)
-            session.files[name] = stamp, active
-            return active
+        def record(_: object) -> str:
+            if active not in {name, str(alias)}:
+                Path(active).unlink(missing_ok=True)
+            files[name] = stamp, str(alias)
+            return str(alias)
 
-        return link_alias(alias).bind(lambda active: catch(record, exception=OSError)(active).map_error(partial(Fault.of, Reason.UNWRITABLE, alias)))
+        linked = Ok(None) if alias.exists() else catch(alias.symlink_to, exception=OSError)(resolved).or_else_with(lambda _: catch(alias.hardlink_to, exception=OSError)(resolved))
+        return (
+            linked
+            .or_else_with(lambda _: catch(shutil.copy2, exception=OSError)(resolved, alias).map(lambda _: None))
+            .bind(catch(record, exception=OSError))
+            .map_error(partial(Fault.of, Reason.UNWRITABLE, alias))
+        )
 
-    return catch(resolved.stat, exception=OSError)().map_error(partial(Fault.of, Reason.UNREADABLE, resolved)).bind(held)
+    return read_with(Path.stat, resolved).bind(held)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -123,13 +123,11 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def viewport(scene: bpy.types.Scene, part: RenderCall) -> RenderSteps[object]:
             still = part.frames is None
 
-            def drawn(effects: tuple[bpy.types.SceneCompositorEffect, ...]) -> RenderSteps[object]:
-                shown = yield NativeRender(scene=scene, operator=bpy.ops.render.opengl, properties={"animation": not still, "write_still": still and bool(part.write)}, instant=still, silent=not still)
-                return shown.bind(lambda _: RENDERS[call.addon].read_active(scene, effects))
-
             with ExitStack() as scope:
                 SceneFrame.preserve(scope, scene)
-                return (yield from drawn(viewport_effects(call.context, scene)))
+                effects = viewport_effects(call.context, scene)
+                shown = yield NativeRender(scene=scene, operator=bpy.ops.render.opengl, properties={"animation": not still, "write_still": still and bool(part.write)}, instant=still, silent=not still)
+                return shown.bind(lambda _: RENDERS[call.addon].read_active(scene, effects))
 
         return (yield from self._launched(call, viewport, None))
 

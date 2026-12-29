@@ -1,9 +1,10 @@
 """Multipart OpenEXR files holding passes under `<layer>.<channel>` names, header metadata, and rewrites that keep every sample."""
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import ExitStack
 from copy import replace
 from enum import IntEnum
-from functools import partial
+from functools import cache, partial
 import itertools
 import pathlib
 from types import MappingProxyType
@@ -18,7 +19,7 @@ import OpenImageIO
 import PyOpenColorIO
 
 from rasm.rasters.files.formats import Codec, Deflate, Format, Storage
-from rasm.rasters.files.images import emitted, encode_subimages, headers, ImageFile, opened, PIXEL_TYPES, PixelSample, read_file, read_window, Subimage
+from rasm.rasters.files.images import emitted, encode_subimages, headers, ImageFile, opened, PixelSample, read_block, read_file, read_window, reader, Subimage
 from rasm.rasters.files.manifests import ID_MANIFEST_ATTRIBUTES, IdManifest
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, present, Reason
 from rasm.records.files import atomic_write
@@ -27,7 +28,6 @@ from rasm.records.iterables import grouped
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_SAMPLES: Final = MappingProxyType({kind: sample for sample, kind in PIXEL_TYPES.items()})
 _LOSSY: Final = frozenset({"dwaa", "dwab", *(codec.value for codec in Codec if codec.lossy)})
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -79,7 +79,7 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
         """Part layers in channel order."""
 
         def layered(index: int, spec: OpenImageIO.ImageSpec) -> Iterator[Layer]:
-            part = spec.get_string_attribute("oiio:subimagename") or spec.get_string_attribute("name")
+            part = _title(spec)
             owners = grouped((owner, leaf) for owner, _, leaf in (channel.rpartition(".") for channel in spec.channelnames))
             return (Layer(part=index, name=owner, channels=channels, title=owner or part) for owner, channels in owners.items())
 
@@ -103,24 +103,16 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
     @staticmethod
     def joined_views(path: pathlib.Path, views: Mapping[str, pathlib.Path], /) -> Outcome[pathlib.Path]:
         """Writes one multipart EXR from a file per view, keeping the channels and sample types of every part."""
-        sources = iter(views.items())
 
-        def collect(parts: tuple[Subimage, ...]) -> Outcome[pathlib.Path]:
-            if (source := next(sources, None)) is None:
-                return emitted(path, parts)
-            view, file = source
+        def parts(view: str, file: pathlib.Path, image: OpenImageIO.ImageInput) -> Iterator[Subimage]:
+            for index, spec in headers(image):
+                name = f"{_title(spec) or index}.{view}"
+                attributes = (("view", view), ("name", name), ("oiio:subimagename", name))
+                yield Subimage(spec=spec, attributes=tuple((key, OpenImageIO.TypeString, value) for key, value in attributes), pixels=partial(_packed, file, image, index))
 
-            def copied(image: OpenImageIO.ImageInput) -> Outcome[pathlib.Path]:
-                def part(index: int, spec: OpenImageIO.ImageSpec) -> Subimage:
-                    title = spec.get_string_attribute("oiio:subimagename") or spec.get_string_attribute("name") or str(index)
-                    attributes = (("view", view), ("name", f"{title}.{view}"), ("oiio:subimagename", f"{title}.{view}"))
-                    return Subimage(spec=spec, attributes=tuple((key, OpenImageIO.TypeString, value) for key, value in attributes), pixels=partial(_packed, file, image, index))
-
-                return collect((*parts, *itertools.starmap(part, headers(image))))
-
-            return opened(file, copied)
-
-        return collect(())
+        with ExitStack() as scope:
+            sources = completed(reader(scope, file).map(lambda image, view=view, file=file: tuple(parts(view, file, image))) for view, file in views.items())
+            return sources.bind(lambda groups: emitted(path, tuple(itertools.chain.from_iterable(groups))))
 
     def metadata(self, part: int = 0) -> Mapping[str, object]:
         """Returns an immutable mapping of header metadata attributes on `part`, empty when `part` is absent."""
@@ -144,13 +136,13 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
 
         return opened(self.path, decoded)
 
-    def plane(self, layer: Layer, channels: tuple[str, ...], /) -> Outcome[NDArray[numpy.float32]]:
-        """Reads named channels of a layer over its part's data window.
+    def plane(self, layer: Layer, channels: tuple[str, ...] | None = None, /, *, window: tuple[int, int, int, int] | None = None) -> Outcome[NDArray[numpy.float32]]:
+        """Reads all or selected channels of a layer over a window, defaulting to the part's data window.
 
         Returns:
             `(height, width, len(channels))` plane, `ABSENT` fault per channel the layer lacks, or `UNREADABLE` fault.
         """
-        return self.planes((layer.picked(channels),)).map(lambda planes: planes[0])
+        return self.planes((layer.picked(layer.channels if channels is None else channels),), window=window).map(lambda planes: planes[0])
 
     def planes(self, selections: Iterable[tuple[tuple[int, str], ...]], /, *, window: tuple[int, int, int, int] | None = None) -> Outcome[tuple[NDArray[numpy.float32], ...]]:
         """Reads channels into one plane for each selection, decoding a part once however many planes it fills.
@@ -162,11 +154,8 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Float32 planes in selection order, signed samples included, or channel and read faults.
         """
-        packs = tuple(selections)
 
-        def read(found: tuple[tuple[int, int], ...], /) -> Outcome[tuple[NDArray[numpy.float32], ...]]:
-            held = iter(found)
-            sources = tuple(tuple(itertools.islice(held, len(pack))) for pack in packs)
+        def read(sources: tuple[tuple[tuple[int, int], ...], ...], /) -> Outcome[tuple[NDArray[numpy.float32], ...]]:
             areas = tuple(self._data(pack[0][0]) if window is None else window for pack in sources)
             planes = tuple(numpy.zeros((height, width, len(pack)), numpy.float32) for pack, (_, _, width, height) in zip(sources, areas, strict=True))
             targets = grouped(
@@ -178,7 +167,7 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
                 self.path, lambda image: completed(read_window(self.path, image, self.parts[part], area, rows, subimage=part) for (part, area), rows in targets.items()).map(lambda _: planes)
             )
 
-        return self._located(itertools.chain.from_iterable(packs)).bind(read)
+        return accumulated(map(self._located, selections)).bind(read)
 
     def image(self, layer: Layer, channels: tuple[str, ...], config: PyOpenColorIO.Config, /) -> Outcome[ImageFile]:
         """Reads selected channels with the part's native metadata and source colorspace, or channel, read, and color faults."""
@@ -220,8 +209,8 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
 
     def picked(self, names: tuple[str, ...], channels: tuple[str, ...], /) -> Outcome[NDArray[numpy.float32]]:
         """Reads named channels of the first layer of `names` the file holds, `ABSENT` fault naming the last name."""
-        layers = self.layers
-        return present(self.path, next(iter(reversed(names)), "layer"), next((layer for name in names for layer in layers if layer.name == name), None)).bind(lambda layer: self.plane(layer, channels))
+        layers = {layer.name: layer for layer in reversed(self.layers)}
+        return present(self.path, next(reversed(names), "layer"), next((layers[name] for name in names if name in layers), None)).bind(lambda layer: self.plane(layer, channels))
 
     @staticmethod
     def written(
@@ -299,9 +288,10 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Path, or the native read, rewrite, or publication fault.
         """
-        shift = ((0, 0) if display is None else (-display.xbegin, -display.ybegin)) if translation is None else translation
+        shift = translation if translation is not None else (0, 0) if display is None else (-display.xbegin, -display.ybegin)
+        window = None if display is None else (0, 0, display.width, display.height)
         try:
-            return _Rewrite(path, None if display is None else (display.width, display.height), shift, channels, compression).run()
+            return _Rewrite(path, window, shift, cache(channels), compression).run()
         except (RuntimeError, ValueError) as error:
             return Error(Fault.of(Reason.UNWRITABLE, path, error))
 
@@ -310,105 +300,100 @@ class _Rewrite(msgspec.Struct, frozen=True):
     """One change of windows, channel names and codec for every part of a file."""
 
     path: pathlib.Path
-    display: tuple[int, int] | None
+    window: tuple[int, int, int, int] | None
     shift: tuple[int, int]
     channels: Callable[[tuple[str, ...]], tuple[str, ...]]
     compression: OpenEXR.Compression | None
 
     def run(self) -> Outcome[pathlib.Path]:
-        """Writes the file anew in the way that decodes least, or leaves it where nothing changes."""
+        """Leaves an unchanged file in place and chooses the writer that decodes least."""
         native = _opened_exr(self.path, lambda source: Ok((tuple(map(_described, source.parts)), all(map(_plain, source.parts)), any(map(_multilevel, source.parts)))), header_only=True)
-
-        def chosen(parts: tuple[_Header, ...], *, plain: bool, levels: bool) -> Outcome[Callable[[pathlib.Path], Outcome[object]] | None]:
-            renamed = tuple(self.channels(names) for names, *_ in parts)
-            if any(len(set(new)) != len(names) or not all(new) for new, (names, *_) in zip(renamed, parts, strict=True)):
-                return Error(Fault.of(Reason.OUTSIDE, self.path, renamed, member="one distinct name for each channel of a part"))
-            decoded = any(self._decodes(names, codec) for names, _, codec in parts)
-            if not decoded and all(window == self._window(window) for _, window, _ in parts):
-                return Ok(None)
-            if not decoded and native.is_ok():
-                return Ok(lambda stage: _opened_exr(self.path, partial(self._reframed, stage), header_only=True))
-            if levels:
-                return Error(Fault.of(Reason.OUTSIDE, self.path, member="single-level tiled OpenEXR for pixel rewrites"))
-            return (opened(self.path, self._streams) if plain else Ok(False)).bind(lambda streams: Ok(self._streamed) if streams else native.map(lambda _: self._decoded))
-
         match native:
             case Error((Fault(cause=RuntimeError() as cause), *_)) if str(cause) == "unsupported attribute type: idmanifest":
                 known = opened(self.path, lambda image: Ok((tuple(_stored(spec) for _, spec in headers(image)), True, False)))
             case _:
                 known = native
-        return known.bind(lambda held: chosen(held[0], plain=held[1], levels=held[2])).bind(lambda encode: Ok(self.path) if encode is None else atomic_write(self.path, encode))
 
-    def _window(self, stored: tuple[int, int, int, int], /) -> tuple[int, int, int, int]:
-        return stored if self.display is None else (0, 0, *self.display)
+        def written(held: tuple[tuple[_Header, ...], bool, bool]) -> Outcome[pathlib.Path]:
+            parts, plain, levels = held
+            renamed = tuple(self.channels(names) for names, *_ in parts)
+            if any(not (len(set(new)) == len(new) == len(names) and all(new)) for new, (names, *_) in zip(renamed, parts, strict=True)):
+                return Error(Fault.of(Reason.OUTSIDE, self.path, renamed, member="one distinct name for each channel of a part"))
+            changed = any(self._decodes(names, codec) for names, _, codec in parts)
+            if not changed and (self.window is None or all(window == self.window for _, window, _ in parts)):
+                return Ok(self.path)
+            if not changed and native.is_ok():
+                return atomic_write(self.path, lambda stage: self._written(stage, header_only=True))
+            if levels:
+                return Error(Fault.of(Reason.OUTSIDE, self.path, member="single-level tiled OpenEXR for pixel rewrites"))
+            if not plain:
+                return atomic_write(self.path, self._written)
+            return atomic_write(self.path, lambda stage: opened(self.path, partial(self._streamed, stage, native)))
 
-    def _codec(self, stored: str, /) -> str:
-        """Names the codec for pixels stored under another, one without loss unless a caller chose it."""
-        return _codec_name(self.compression) if self.compression is not None else "zip" if stored in _LOSSY else stored
+        return known.bind(written)
 
     def _decodes(self, names: tuple[str, ...], codec: str, /) -> bool:
-        return self.channels(names) != names or self.shift != (0, 0) or (self.compression is not None and self._codec(codec) != codec)
+        return self.shift != (0, 0) or self.channels(names) != names or (self.compression is not None and _codec_name(self.compression) != codec)
 
-    def _streams(self, image: OpenImageIO.ImageInput, /) -> Outcome[bool]:
-        """Whether OpenImageIO copies every part that stays as it is stored and holds each band of the others exactly."""
+    def _streamed(self, stage: pathlib.Path, native: Outcome[object], image: OpenImageIO.ImageInput, /) -> Outcome[object]:
+        """Copies compressed parts and streams changed scanlines when one array per band preserves all samples."""
         specs = tuple(spec for _, spec in headers(image))
         manifest = any(field.name.lower() in ID_MANIFEST_ATTRIBUTES for spec in specs for field in spec.extra_attribs)
         levels = any(spec.getattribute("openexr:roundingmode") is not None or (spec.tile_width and spec.get_string_attribute("textureformat")) for spec in specs)
         stale = manifest and any(self.channels(spec.channelnames) != spec.channelnames for spec in specs)
         uniform = all(_uniform(spec) for spec in specs for names, _, codec in (_stored(spec),) if self._decodes(names, codec))
-        return Ok(uniform and not (levels or stale or OpenImageIO.get_int_attribute("openexr:core")))
+        if not uniform or levels or stale or OpenImageIO.get_int_attribute("openexr:core"):
+            return native.bind(lambda _: self._written(stage))
 
-    def _streamed(self, stage: pathlib.Path, /) -> Outcome[object]:
-        """Copies compressed parts as they are, and the rest in bands."""
-
-        def rows(image: OpenImageIO.ImageInput, index: int, spec: OpenImageIO.ImageSpec) -> Iterator[tuple[int, Outcome[NDArray[PixelSample]]]]:
-            bands = _bands(self.path, image, index, spec)
-            return ((top + self.shift[1], band.map(lambda runs: runs[0] if len(runs) == 1 else numpy.concatenate(runs, axis=-1, dtype=numpy.float32))) for top, band in bands)
-
-        def part(image: OpenImageIO.ImageInput, index: int, spec: OpenImageIO.ImageSpec) -> Subimage:
+        def part(index: int, spec: OpenImageIO.ImageSpec) -> Subimage:
             (names, window, codec), (dx, dy), held = _stored(spec), self.shift, OpenImageIO.ImageSpec(spec)
             held.x, held.y, held.channelnames = spec.x + dx, spec.y + dy, self.channels(names)
-            held.full_x, held.full_y, held.full_width, held.full_height = self._window(window)
-            changed = (("compression", OpenImageIO.TypeString, self._codec(codec)), ("openexr:lineOrder", OpenImageIO.TypeString, "increasingY"))
-            return (
-                Subimage(spec=held, attributes=changed, pixels=lambda: Ok(rows(image, index, spec)))
-                if self._decodes(names, codec)
-                else Subimage(spec=held, pixels=partial(_packed, self.path, image, index))
-            )
+            held.full_x, held.full_y, held.full_width, held.full_height = self.window or window
+            if not self._decodes(names, codec):
+                return Subimage(spec=held, pixels=partial(_packed, self.path, image, index))
+            target = _codec_name(self.compression) if self.compression is not None else "zip" if codec in _LOSSY else codec
+            attributes = (("compression", OpenImageIO.TypeString, target), ("openexr:lineOrder", OpenImageIO.TypeString, "increasingY"))
 
-        def copied(image: OpenImageIO.ImageInput) -> Outcome[pathlib.Path]:
-            parts = tuple(part(image, *held) for held in headers(image))
-            return Format.output(self.path.with_suffix(".exr")).bind(lambda held: encode_subimages(self.path, stage, held[1], parts))
+            def rows() -> Iterator[tuple[int, Outcome[NDArray[PixelSample]]]]:
+                for top, band in _bands(self.path, image, index, spec):
+                    yield top + dy, band.map(lambda runs: runs[0] if len(runs) == 1 else numpy.concatenate(runs, axis=-1, dtype=numpy.float32))
 
-        return opened(self.path, copied)
+            return Subimage(spec=held, attributes=attributes, pixels=lambda: Ok(rows()))
 
-    def _reframed(self, stage: pathlib.Path, file: OpenEXR.File, /) -> Outcome[None]:
-        """Writes the display window alone, with every compressed part and attribute as it is."""
-        width, height = self.display or (0, 0)
-        for part in file.parts:
-            part.header["displayWindow"] = ((0, 0), (width - 1, height - 1))
-        return _write_exr(stage, file)
+        parts = tuple(itertools.starmap(part, enumerate(specs)))
+        return Format.output(self.path.with_suffix(".exr")).bind(lambda held: encode_subimages(self.path, stage, held[1], parts))
 
-    def _decoded(self, stage: pathlib.Path, /) -> Outcome[None]:
-        """Writes every part from memory in its own channel types."""
+    def _written(self, stage: pathlib.Path, /, *, header_only: bool = False) -> Outcome[None]:
+        """Changes only the display window or rewrites the native channels and their manifest together."""
 
         def edited(part: OpenEXR.Part) -> OpenEXR.Part:
             original, ((left, top), (right, bottom)), (dx, dy) = tuple(channel.name for channel in part.header["channels"]), part.header["dataWindow"], self.shift
             names = dict(zip(original, self.channels(original), strict=True))
             header: dict[str, object] = {**part.header, "dataWindow": ((int(left) + dx, int(top) + dy), (int(right) + dx, int(bottom) + dy))}
             header["compression"] = self.compression if self.compression is not None else OpenEXR.ZIP_COMPRESSION if _codec_name(part.compression()) in _LOSSY else part.compression()
-            if self.display is not None:
-                header["displayWindow"] = ((0, 0), (self.display[0] - 1, self.display[1] - 1))
             if (manifest := part.header.get("idManifest")) is not None:
                 for index in range(manifest.size()):
                     group = manifest[index]
                     group.setChannels(names.get(name, name) for name in group.getChannels())
             return OpenEXR.Part(header, {names[name]: channel for name, channel in part.channels.items()}, part.name())
 
-        return _opened_exr(self.path, lambda file: _write_exr(stage, OpenEXR.File(list(map(edited, file.parts)))))
+        def encode(file: OpenEXR.File) -> Outcome[None]:
+            if self.window is not None:
+                _, _, width, height = self.window
+                for part in file.parts:
+                    part.header["displayWindow"] = ((0, 0), (width - 1, height - 1))
+            target = file if header_only else OpenEXR.File(list(map(edited, file.parts)))
+            target.write(str(stage))
+            return Ok(None)
+
+        return _opened_exr(self.path, encode, header_only=header_only)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _title(spec: OpenImageIO.ImageSpec) -> str:
+    return spec.get_string_attribute("oiio:subimagename") or spec.get_string_attribute("name")
 
 
 def _packed(path: pathlib.Path, image: OpenImageIO.ImageInput, index: int) -> Outcome[OpenImageIO.ImageInput]:
@@ -417,16 +402,13 @@ def _packed(path: pathlib.Path, image: OpenImageIO.ImageInput, index: int) -> Ou
 
 def _bands(path: pathlib.Path, image: OpenImageIO.ImageInput, index: int, spec: OpenImageIO.ImageSpec, /) -> Iterator[tuple[int, Outcome[tuple[NDArray[PixelSample], ...]]]]:
     """Reads a part in its own channel types from the top, by the first row of each band, one array for each run of channels of one type."""
-    runs = tuple((kind, tuple(run)) for kind, run in itertools.groupby(range(spec.nchannels), lambda channel: _SAMPLES[spec.channelformat(channel).basetype]))
+    kinds = tuple(channel.basetype for channel in spec.get_channelformats())
+    starts = (index for index, kind in enumerate(kinds) if not index or kinds[index - 1] != kind)
+    runs = tuple(itertools.pairwise((*starts, len(kinds))))
     bottom, step = spec.y + spec.height, spec.tile_height or 256
-
-    def read(top: int) -> Outcome[tuple[NDArray[PixelSample], ...]]:
-        height = min(step, bottom - top)
-        held = tuple(numpy.zeros((height, spec.width, len(run)), kind) for kind, run in runs)
-        area = spec.x, top, spec.width, height
-        return completed(read_window(path, image, spec, area, ((plane, tuple(range(len(run))), run),), subimage=index) for plane, (_, run) in zip(held, runs, strict=True)).map(lambda _: held)
-
-    return ((top, read(top)) for top in range(spec.y, bottom, step))
+    for top in range(spec.y, bottom, step):
+        rows = top, min(top + step, bottom)
+        yield top, completed(read_block(path, image, spec, index, 0, (spec.x, spec.x + spec.width), rows, channels, kinds[channels[0]]) for channels in runs)
 
 
 def _opened_exr[T](path: pathlib.Path, use: Callable[[OpenEXR.File], Outcome[T]], *, header_only: bool = False) -> Outcome[T]:
@@ -436,11 +418,6 @@ def _opened_exr[T](path: pathlib.Path, use: Callable[[OpenEXR.File], Outcome[T]]
         return Error(Fault.of(Reason.UNREADABLE, path, error))
     with source:
         return use(source)
-
-
-def _write_exr(path: pathlib.Path, file: OpenEXR.File) -> Outcome[None]:
-    file.write(str(path))
-    return Ok(None)
 
 
 def _codec_name(codec: OpenEXR.Compression) -> str:

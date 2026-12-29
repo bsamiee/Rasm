@@ -3,7 +3,6 @@
 from collections import UserDict
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager, ExitStack
-from copy import copy
 from datetime import datetime, UTC
 from functools import partial
 import logging
@@ -34,6 +33,7 @@ _LOCATION: Final = MappingProxyType({CallsiteParameter.PATHNAME.value: CODE_FILE
 _SENSITIVE: Final = re.compile(r"passw(or)?d|secret|credential|authorization|cookie|(api|private)[._-]?key|(^|[._-])token$", re.IGNORECASE)
 _CALLSITE: Final = CallsiteParameterAdder([CallsiteParameter(key) for key in _LOCATION], additional_ignores=[__name__])
 _CONTEXT_KEYS: Final = ("trace_id", "span_id", "trace_flags")
+_FIELDS: Final = frozenset(("timestamp", "body", OTEL_EVENT_NAME, *_CONTEXT_KEYS))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -48,8 +48,8 @@ class _Entry(UserDict[str, object]):
 
     @override
     def copy(self) -> Self:
-        """Copies the entry for a formatter while its original remains readable."""
-        return copy(self)
+        """Copies the entry without disturbing the message held by other handlers."""
+        return type(self)(self.data)
 
 
 class RotatedFile(ConcurrentTimedRotatingFileHandler):
@@ -158,8 +158,7 @@ def _nested(resource: Mapping[str, str], export: Callable[[logging.LogRecord], L
         if span.is_valid
         else {key: event_dict[key] for key in _CONTEXT_KEYS if key in event_dict}
     )
-    fields = {"timestamp", "body", OTEL_EVENT_NAME, *_CONTEXT_KEYS}
-    attributes = ProcessorFormatter.remove_processors_meta(logger, method, {key: value for key, value in event_dict.items() if key not in fields})
+    attributes = ProcessorFormatter.remove_processors_meta(logger, method, {key: value for key, value in event_dict.items() if key not in _FIELDS})
     if isinstance(attributes.get("exception"), Mapping):
         attributes = {**attributes.pop("exception"), **attributes}
     if export is not None and (target := export(record)) is not None:
@@ -213,15 +212,12 @@ def relay_output(lines: Iterable[bytes], handler: logging.Handler, name: str, /)
         yield message
 
 
-@contextmanager
-def leveled(levels: Mapping[str, int], /) -> Generator[None]:
-    """Sets the level of each logger named, and puts the levels found back on leaving."""
-    with ExitStack() as stack:
-        for name, level in levels.items():
-            target = logger(name)
-            stack.callback(target.setLevel, target.level)
-            target.setLevel(level)
-        yield
+def set_levels(scope: ExitStack, levels: Mapping[str, int], /) -> None:
+    """Applies logger levels until the scope ends."""
+    for name, level in levels.items():
+        target = logging.getLogger(name)
+        scope.callback(target.setLevel, target.level)
+        target.setLevel(level)
 
 
 @contextmanager

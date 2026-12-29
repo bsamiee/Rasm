@@ -166,7 +166,7 @@ class Popup[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct
             return msgspec.structs.replace(result, skipped=(*result.skipped, *silenced.bind(lambda written: written.swap().to_option()).default_value(())))
 
         def execute(operator: _Suppressing, context: bpy.types.Context) -> Flags:
-            return body.finished(operator, body.performed(operator, context).map(partial(answered, operator, context)))
+            return body.reported(operator, body.performed(operator, context).map(partial(answered, operator, context)))
 
         def asked(operator: _Suppressing, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[Flags]:
             asking = _declared(addon, flag).map(lambda held: bool(getattr(held, flag))).default_value(value=True)

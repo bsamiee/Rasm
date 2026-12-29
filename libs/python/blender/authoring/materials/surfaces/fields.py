@@ -22,7 +22,7 @@ from rasm.materials.surfaces.normals import bump, displacement, geometry_normal,
 from rasm.materials.texture_maps.sampling import DATA_SETTINGS, image_texture, ImagePlane, ImageSource
 from rasm.nodes.expressions import array_api
 from rasm.nodes.expressions.simplification import simplified
-from rasm.nodes.expressions.values import combine_color, combine_xyz, Component, Expr, Input, math, vector_math
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Component, Expr, Input, math, RGBA, vector_math
 from rasm.records.faults import accumulated, completed, Outcome
 from rasm.records.files import remove_file
 from rasm.records.names import label
@@ -257,15 +257,14 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
         extension: str,
     ) -> Self:
         """Takes values that are the same everywhere as literals and the rest from the image that holds them. The roughness of a bake already holds the relief a texel hides."""
-        chart, _ = uv_frame(uv_map)
-        coordinates = chart if repeat == (1.0, 1.0) else vector_math("MULTIPLY", chart, (*map(float, repeat), 1.0))
+        coordinates, _ = uv_frame(uv_map, repeat=repeat)
         level = {name: least.tolist() for name, (least, most) in limits.items() if (least == most).all()}
 
         def sampled(names: tuple[str, ...], interpolation: str, /) -> dict[str, Expr]:
             tinted = limits[names[0]].shape[-1] == 3
             settings = _SCENE_SETTINGS if tinted and names[0] not in SIGNED else DATA_SETTINGS
             image = image_texture(source(names, settings), coordinates, settings=settings, members={"interpolation": interpolation, "extension": extension})
-            bands: tuple[Component | None, ...] = (None, "Alpha") if tinted else ("Red", "Green", "Blue", "Alpha")
+            bands: tuple[Component | None, ...] = (None, "Alpha") if tinted else RGBA
             return {name: image if band is None else image[band] for name, band in zip(names, bands, strict=False)}
 
         textures = {name: term for pack, interpolation in packs_of(limits, listing).items() for name, term in sampled(pack, interpolation).items()}

@@ -2,12 +2,11 @@
 
 from collections.abc import Callable
 from functools import partial
-from itertools import islice
 import math
 import sys
 from typing import Annotated, Final, Literal, Self
 
-from expression import Ok
+from expression import Ok, Some
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -110,7 +109,7 @@ class Rig(Case, frozen=True, kw_only=True):
             held, color = sky.clear, _level_color(sky.temperature, sky.gel.color)
             around = msgspec.structs.replace(held, sun=held.sun.turned(0.0, side=stated.side), stops=math.log2(level), color=color, ground=sky.ground, sunlit=sky.sun / sky.level)
         else:
-            around = OvercastSky(horizon=sky.horizon, ground=ground, stops=math.log2(level), color=_gel_color(sky.temperature, sky.gel.color), temperature=sky.temperature or None)
+            around = OvercastSky(horizon=sky.horizon, ground=ground, stops=math.log2(level), color=_level_color(sky.temperature, sky.gel.color, separate=True), temperature=sky.temperature or None)
         start = len(lit) - len(stated.lamps) if matched and any(lamp.role is LightRole.KEY for lamp in stated.lamps) else 0
         lamps = lit[start:] if matched else (*lit, *stated.beside)
         return cls(
@@ -153,9 +152,11 @@ class Rig(Case, frozen=True, kw_only=True):
             return allowed.map(lambda _: cls._outdoors(sun, light, level, held))
 
         def read(picture: SkyPicture) -> Outcome[Self]:
+            if isinstance(found := picture.sun(1.0 if clipped else 20.0), Some):
+                return lit(picture, *found.some)
             glow = picture.glow
             alone = msgspec.structs.replace(sky, sun=msgspec.structs.replace(glow, azimuth=sky.sun.azimuth), bearing=glow.azimuth, level=picture.level(sky.brightest))
-            return picture.sun(1.0 if clipped else 20.0).map(lambda found: lit(picture, *found)).default_with(lambda: Ok(cls(color_strength=1.0, lights=(), sky=alone)))
+            return Ok(cls(color_strength=1.0, lights=(), sky=alone))
 
         return sky.picture(config).bind(read)
 
@@ -274,7 +275,7 @@ class Matched(Case, frozen=True, kw_only=True):
     def arrange(self, reading: LightingReading) -> Outcome[Rig]:
         """Returns the rig with the lamps and sky a reading of the picture gives, a sky alone where the picture has no direction of light."""
         stood = {light.role: light for light in reversed(self.rig.lights)}
-        base = stood[LightRole.KEY].stops if LightRole.KEY in stood else 0.0
+        original = stood.get(LightRole.KEY, Light())
         key = Angle(azimuth=reading.direction[0] * math.pi / 2.0, elevation=reading.direction[1] * math.pi / 2.0)
 
         def luminance(color: NDArray[numpy.float64]) -> float:
@@ -289,7 +290,7 @@ class Matched(Case, frozen=True, kw_only=True):
             return msgspec.structs.replace(light, azimuth=angle.azimuth, elevation=angle.elevation, stops=stops, color=filtered(color), temperature=None)
 
         def standing(light: Light) -> tuple[Light, ...]:
-            stops = light.stops - base
+            stops = light.stops - original.stops
             match light.role:
                 case LightRole.KEY:
                     return (follow(light, key, 0.0, reading.key),)
@@ -309,12 +310,12 @@ class Matched(Case, frozen=True, kw_only=True):
             if reading.hardness <= 0.0:
                 return msgspec.structs.replace(self.rig, color_strength=1.0, lights=(), sky=OvercastSky(horizon=1.0, color=filtered(reading.key)))
             level, sky = math.log2(luminance(reading.key)), self.rig.sky
-            form = stood.get(LightRole.ACCENT, msgspec.structs.replace(stood.get(LightRole.RIM, Light(size=KEY_SIZE)), role=LightRole.ACCENT, stops=base))
+            form = stood.get(LightRole.ACCENT, msgspec.structs.replace(stood.get(LightRole.RIM, Light(size=KEY_SIZE)), role=LightRole.ACCENT, stops=original.stops))
             accents = (
                 follow(
                     form,
                     Angle(azimuth=(swatch.position[0] - 0.5) * math.pi, elevation=(swatch.position[1] - 0.5) * math.pi),
-                    form.stops - base + math.log2(luminance(swatch.color)) - level,
+                    form.stops - original.stops + math.log2(luminance(swatch.color)) - level,
                     swatch.color,
                 )
                 for swatch in reading.palette[1:]
@@ -322,8 +323,8 @@ class Matched(Case, frozen=True, kw_only=True):
             )
             lights = (*(lamp for light in self.rig.lights for lamp in standing(light)), *accents)
             around = sky if sky is None or isinstance(sky, RoomSky) else msgspec.structs.replace(sky, color=filtered(reading.ambient), stops=math.log2(luminance(reading.ambient)) - level)
-            turn = key.azimuth - (stood[LightRole.KEY].azimuth if LightRole.KEY in stood else 0.0)
-            return msgspec.structs.replace(self.rig, color_strength=1.0, lights=tuple(islice(lights, self.count)), sky=around, cards=tuple(card.turned(turn) for card in self.rig.cards))
+            turn = key.azimuth - original.azimuth
+            return msgspec.structs.replace(self.rig, color_strength=1.0, lights=lights[: self.count], sky=around, cards=tuple(card.turned(turn) for card in self.rig.cards))
 
         return lit().map_error(partial(Fault.of, Reason.FAILED, reading))
 
@@ -340,15 +341,11 @@ def _finite(subject: object, unit: str, value: Callable[[], float], /) -> Outcom
 # --- [STATED]
 
 
-def _level_color(temperature: float, gel: ArrayLike, /) -> Rgb:
-    red, green, blue = map(float, shining(temperature, gel))
-    return red, green, blue
-
-
-def _gel_color(temperature: float, gel: ArrayLike, /) -> Rgb:
-    """Returns the color of a gel by which a body of this temperature shines through it at a luminance of 1, as Blender keeps the two apart."""
+def _level_color(temperature: float, gel: ArrayLike, /, *, separate: bool = False) -> Rgb:
+    """Returns the color at unit luminance, leaving the blackbody out where Blender applies its temperature separately."""
     color = numpy.asarray(gel, dtype=numpy.float64)
-    red, green, blue = map(float, color / (float(shining(temperature, (1.0, 1.0, 1.0)) * color @ BT709_RGB_TO_XYZ[1]) or 1.0))
+    light = color / (float(shining(temperature, (1.0, 1.0, 1.0)) * color @ BT709_RGB_TO_XYZ[1]) or 1.0) if separate else shining(temperature, color)
+    red, green, blue = map(float, light)
     return red, green, blue
 
 
@@ -370,7 +367,7 @@ def _light(lamp: StatedLamp, /) -> Light:
         distance=lamp.distance or None,
         size=min(lamp.size, math.pi),
         stops=lamp.stops,
-        color=_gel_color(lamp.temperature, lamp.gel.color),
+        color=_level_color(lamp.temperature, lamp.gel.color, separate=True),
         temperature=lamp.temperature or None,
     )
 

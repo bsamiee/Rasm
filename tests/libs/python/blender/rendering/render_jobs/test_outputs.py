@@ -1,5 +1,6 @@
 """Output name grammar parsing, compose/parse bijection, path containment, versioning, and token stepping."""
 
+import datetime
 from pathlib import Path
 
 from expression import NOTHING, Option, Some
@@ -24,41 +25,23 @@ _SAFE_CHARS = strategies.characters(min_codepoint=33, max_codepoint=126, exclude
     [
         ("{scene", Reason.INVALID),
         ("scene}", Reason.INVALID),
-        ("{{scene}}", Reason.OUTSIDE),
-        ("render}}frame", Reason.OUTSIDE),
-        ("render\x00_{frame:4}", Reason.OUTSIDE),
-        ("{unknown}", Reason.OUTSIDE),
-        ("{unknown:4}", Reason.OUTSIDE),
-        ("{scene:4}", Reason.OUTSIDE),
-        ("{scene!r}", Reason.OUTSIDE),
-        ("{frame!s:4}", Reason.OUTSIDE),
-        ("{frame}", Reason.OUTSIDE),
-        ("{frame:0}", Reason.OUTSIDE),
-        ("{frame:10}", Reason.OUTSIDE),
-        ("{frame:-1}", Reason.OUTSIDE),
-        ("{frame:04}", Reason.OUTSIDE),
-        ("{frame:+4}", Reason.OUTSIDE),
-        ("{frame:²}", Reason.OUTSIDE),
-        ("{frame:٢}", Reason.OUTSIDE),
-        ("{scene}{layer}", Reason.OUTSIDE),
-        ("{scene}x{layer}", Reason.OUTSIDE),
-        ("{frame:4}a{version:3}", Reason.OUTSIDE),
-        ("{frame:4}_{frame:3}", Reason.OUTSIDE),
-        ("{version:2}/{version:3}", Reason.OUTSIDE),
+        *((template, Reason.OUTSIDE) for template in ("{{scene}}", "render}}frame", "render\x00_{frame:4}", "{unknown}", "{unknown:4}", "{scene:4}", "{scene!r}", "{frame!s:4}", "{frame}")),
+        *((f"{{frame:{width}}}", Reason.OUTSIDE) for width in ("0", "10", "-1", "04", "+4", "²", "٢")),
+        *((template, Reason.OUTSIDE) for template in ("{scene}{layer}", "{scene}x{layer}", "{frame:4}a{version:3}", "{frame:4}_{frame:3}", "{version:2}/{version:3}")),
     ],
 )
 def test_output_name_refuses_malformed_or_ambiguous_templates(template: str, expected_reason: Reason) -> None:
     """Templates with syntax errors, literal braces/NUL, unknown fields, conversions, bad widths, unseparated fields, or conflicting widths are refused."""
-    assert refused(OutputName.of(template), expected_reason)[0].reason is expected_reason
+    refused(OutputName.of(template), expected_reason, subject=template)
 
 
 def test_output_name_exposes_parsed_fields_and_keys() -> None:
     """A valid template deduplicates repeated fields in `.fields` and `.keys`."""
     name = settled(OutputName.of("{project}/{scene}_{scene}_{output}_{date}_v{version:3}_{frame:4}"))
-    assert name.keys == frozenset({TextKey.PROJECT, TextKey.SCENE, TextKey.OUTPUT, TextKey.DATE, NumberKey.VERSION, NumberKey.FRAME})
-    assert NumberField(key=NumberKey.VERSION, width=3) in name.fields
-    assert NumberField(key=NumberKey.FRAME, width=4) in name.fields
-    assert TextField(key=TextKey.SCENE) in name.fields
+    fields = {TextField(key=key) for key in (TextKey.PROJECT, TextKey.SCENE, TextKey.OUTPUT, TextKey.DATE)}
+    expected: set[Field] = {*fields, NumberField(key=NumberKey.VERSION, width=3), NumberField(key=NumberKey.FRAME, width=4)}
+    assert name.fields == expected
+    assert name.keys == {field.key for field in expected}
 
 
 # --- [FIELDS]
@@ -68,18 +51,16 @@ def test_output_name_exposes_parsed_fields_and_keys() -> None:
     project=strategies.text(_SAFE_CHARS, min_size=1, max_size=12),
     scene=strategies.text(_SAFE_CHARS, min_size=1, max_size=12),
     output=strategies.sampled_from(tuple(Output)),
-    year=strategies.integers(min_value=1970, max_value=2999),
-    month=strategies.integers(min_value=1, max_value=12),
-    day=strategies.integers(min_value=1, max_value=28),
+    day=strategies.dates(min_value=datetime.date(1970, 1, 1), max_value=datetime.date(2999, 12, 31)),
     version=strategies.integers(min_value=0, max_value=9999),
     frame=strategies.integers(min_value=-99999, max_value=99999),
     order=strategies.integers(min_value=0, max_value=999),
 )
-def test_compose_and_parse_form_an_exact_bijection(project: str, scene: str, output: Output, year: int, month: int, day: int, version: int, frame: int, order: int) -> None:
+def test_compose_and_parse_form_an_exact_bijection(project: str, scene: str, output: Output, day: datetime.date, version: int, frame: int, order: int) -> None:
     """For every valid field assignment, `parse(compose(fields)) == Ok(fields)` including repeated fields and negative frames."""
     name = settled(OutputName.of("{project}/{scene}/{scene}_{output}_{date}_v{version:3}_{order:2}_{frame:4}"))
     fields = Fields(
-        texts={TextKey.PROJECT: project, TextKey.SCENE: scene, TextKey.OUTPUT: str(output), TextKey.DATE: f"{year:04d}-{month:02d}-{day:02d}"},
+        texts={TextKey.PROJECT: project, TextKey.SCENE: scene, TextKey.OUTPUT: str(output), TextKey.DATE: day.isoformat()},
         numbers={NumberKey.VERSION: version, NumberKey.ORDER: order, NumberKey.FRAME: frame},
     )
     rendered = settled(name.compose(fields))
@@ -118,17 +99,13 @@ def test_parse_refuses_mismatched_repeated_fields(name: str) -> None:
         ("{date}", Fields(texts={TextKey.DATE: "2026/01/02"})),
         ("{scene}_{layer}", Fields(texts={TextKey.SCENE: "a_b", TextKey.LAYER: "L"})),
         ("{scene}/{layer}", Fields(texts={TextKey.SCENE: "a/b", TextKey.LAYER: "L"})),
-        ("{scene}", Fields(texts={TextKey.SCENE: "a\\b"})),
-        ("{scene}", Fields(texts={TextKey.SCENE: "bad:name"})),
-        ("{scene}", Fields(texts={TextKey.SCENE: "bad*name"})),
-        ("{scene}", Fields(texts={TextKey.SCENE: "bad\x01name"})),
-        ("{scene}", Fields(texts={TextKey.SCENE: ""})),
+        *(("{scene}", Fields(texts={TextKey.SCENE: scene})) for scene in ("a\\b", "bad:name", "bad*name", "bad\x01name", "")),
     ],
 )
 def test_compose_refuses_invalid_field_values(template: str, fields: Fields) -> None:
     """Negative version/order, invalid enum/date spellings, template separators, slashes, and illegal filename characters are refused."""
     name = settled(OutputName.of(template))
-    assert refused(name.compose(fields), Reason.OUTSIDE)[0].reason is Reason.OUTSIDE
+    assert len(refused(name.compose(fields), Reason.OUTSIDE)) == 1
 
 
 def test_compose_accumulates_every_missing_field_and_supports_written_override() -> None:
@@ -205,8 +182,8 @@ def test_next_version_reads_extensionless_names_ending_in_a_dotted_version(tmp_p
     """A trailing version number is part of the name, never its extension."""
     name = settled(OutputName.of("{scene}.v{version:3}"))
     selection = Fields(texts={TextKey.SCENE: "shot"})
-    for version, suffix in ((7, None), (5, ".exr")):
-        settled(name.path(tmp_path, Fields(texts=selection.texts, numbers={NumberKey.VERSION: version}), suffix=suffix)).touch()
+    (tmp_path / "shot.v007").touch()
+    (tmp_path / "shot.v005.exr").touch()
     assert name.next_version(tmp_path, selection) == 8
 
 

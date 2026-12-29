@@ -31,9 +31,9 @@ from rasm.compositing.effects.declaration import Entry
 from rasm.datablocks.rna.conditions import Contains, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member, rna_definition
-from rasm.lights.panels.groups import LightGroups
-from rasm.lights.panels.linking import LightLinks
-from rasm.lights.panels.lists import LightList
+from rasm.lights.panels.groups import LIGHT_GROUPS
+from rasm.lights.panels.linking import LIGHT_LINKS
+from rasm.lights.panels.lists import LIGHT_LIST
 from rasm.lights.panels.mesh_lights import MeshLights
 from rasm.lights.panels.rig_controls import LightRig
 from rasm.lights.panels.world import SceneSun
@@ -54,7 +54,6 @@ from .catalog import effect_chain
 from .export import delivery, single, slots
 from .looks.commands import apply_film_stock, look_files
 from .review import comparison, history, meter, proof, scopes
-from .views import copy_grade, HAS_VIEWS, views
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -142,10 +141,10 @@ EDITORS: Final = (
     EditorRegion(space=IMAGE_HT_header.bl_space_type, category=CATEGORY),
     EditorRegion(space=NODE_HT_header.bl_space_type, category=CATEGORY, condition=COMPOSITOR),
 )
-sky, lights, rig, mesh_lights, light_groups = SceneSun(), LightList(), LightRig(), MeshLights(), LightGroups()
+sky, rig, mesh_lights = SceneSun(), LightRig(), MeshLights()
 _sidebar: Final = ((Chord(type="D", alt=1, shift=1), show_darkroom),)
 declarations: Final[tuple[Declaration, ...]] = (
-    views.placed(*EDITORS, subpanels=(queue.queue,)),
+    queue.views.placed(*EDITORS),
     Panel(
         key="picture",
         items=(
@@ -198,7 +197,7 @@ declarations: Final[tuple[Declaration, ...]] = (
             Layout.row(
                 Button(look_files.opening, text="Open Look..."), Button(look_files.saving, text="Save Look..."), Button(apply_film_stock, enum="stock", expand=False, text="Film Stock"), align=True
             ),
-            Layout(Button(copy_grade, text="Copy to Other Views"), visible=HAS_VIEWS),
+            Layout(Button(queue.copy_grade, text="Copy to Other Views"), visible=queue.HAS_VIEWS),
         ),
         subpanels=(
             Panel(
@@ -221,12 +220,10 @@ declarations: Final[tuple[Declaration, ...]] = (
     ).placed(*EDITORS),
     delivery.panel.placed(*EDITORS, subpanels=(msgspec.structs.replace(proof.panel, condition=PICTURE), msgspec.structs.replace(single, condition=PICTURE))),
     sky,
-    lights,
     rig,
     mesh_lights,
-    light_groups,
-    LightLinks(),
-    lights.panel.placed(
+    *LIGHT_LINKS,
+    LIGHT_LIST.placed(
         EDITORS[0],
         subpanels=(
             Panel(
@@ -241,7 +238,7 @@ declarations: Final[tuple[Declaration, ...]] = (
             rig.panel,
             rig.references,
             mesh_lights.panel,
-            light_groups.panel,
+            LIGHT_GROUPS,
         ),
     ),
     SmokeAndFire(at=(EDITORS[0],)),

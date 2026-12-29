@@ -26,7 +26,7 @@ def isolated_telemetry() -> Iterator[list[logging.Handler]]:
     """Gives each case its own root handlers, which it yields, and its own OpenTelemetry providers, context and variables, and puts back what the session had."""
     root = logging.getLogger()
     with (
-        patch.dict(os.environ, {name: value for name, value in os.environ.items() if not name.startswith("OTEL_") and name not in {"TRACEPARENT", "BAGGAGE"}}, clear=True),
+        patch.dict(os.environ, {name: value for name, value in os.environ.items() if not name.startswith(("LOG_", "OTEL_")) and name not in {"TRACEPARENT", "BAGGAGE"}}, clear=True),
         patch.object(root, "handlers", root.handlers.copy()),
         ExitStack() as restore,
     ):

@@ -2,6 +2,7 @@
 
 import datetime
 import hashlib
+from itertools import cycle
 from pathlib import Path
 
 import msgspec
@@ -17,10 +18,11 @@ from rasm.testing.outcomes import settled
 
 def test_render_progress_poll(benchmark: BenchmarkFixture, tmp_path: Path) -> None:
     """Read the queue and its run and forecast 48 shots of 120 frames, a third finished, a third begun and a third waiting."""
-    shots, count, camera = 48, 120, JobCamera(camera="Camera")
-    start, step = 1001, 2
+    start, step, count = 1001, 2, 120
+    camera = JobCamera(camera="Camera")
     frames = Frames(start=start, end=start + (count - 1) * step, step=step)
-    samples = tuple(16 << (shot % 3) for shot in range(shots))
+    completed = (done for done in (count, count // 2, 0) for _ in range(16))
+    shots = tuple(zip(cycle((16, 32, 64)), completed, strict=False))
     queue = RenderQueue(
         jobs=tuple(
             Job(
@@ -28,7 +30,7 @@ def test_render_progress_poll(benchmark: BenchmarkFixture, tmp_path: Path) -> No
                 digest=hashlib.sha256(f"shot-{index:04d}".encode()).digest(),
                 scene="Scene",
                 engine="CYCLES",
-                samples=samples[index],
+                samples=samples,
                 pixels=(1920, 1080),
                 frames=frames,
                 camera=camera,
@@ -36,17 +38,15 @@ def test_render_progress_poll(benchmark: BenchmarkFixture, tmp_path: Path) -> No
                 outputs={},
                 passes=("Combined",),
             )
-            for index in range(shots)
+            for index, (samples, _) in enumerate(shots)
         ),
         blender="5.4.0",
         extension="0.1.0",
     )
-    completed = (count,) * (shots // 3) + (count // 2,) * (shots // 3) + (0,) * (shots // 3)
+    progress = tuple(zip(queue.keys, shots, strict=True))
     finished = {
-        queue.keys[shot]: tuple(
-            Rendered(frame=frame, tile=None, elapsed=datetime.timedelta(seconds=samples[shot] + 45 * (index == 0)), machine="render-01") for index, frame in enumerate(frames.numbers[:done])
-        )
-        for shot, done in enumerate(completed)
+        key: tuple(Rendered(frame=frame, tile=None, elapsed=datetime.timedelta(seconds=samples + 45 * (index == 0)), machine="render-01") for index, frame in enumerate(frames.numbers[:done]))
+        for key, (samples, done) in progress
         if done
     }
     file = settled(QueueFiles(folder=tmp_path).record(queue))
@@ -59,8 +59,8 @@ def test_render_progress_poll(benchmark: BenchmarkFixture, tmp_path: Path) -> No
         return watched.progress.remaining(watched.queue), finish
 
     remaining, finish = benchmark(poll)
-    expected = tuple(Task(job=queue.keys[shot], frame=frame) for shot, done in enumerate(completed) for frame in frames.numbers[done:])
-    left = datetime.timedelta(seconds=sum((count - done) * cost for done, cost in zip(completed, samples, strict=True)))
+    expected = tuple(Task(job=key, frame=frame) for key, (_, done) in progress for frame in frames.numbers[done:])
+    left = datetime.timedelta(seconds=sum((count - done) * cost for cost, done in shots))
     assert remaining == expected
     assert abs(finish - now - left) < datetime.timedelta(milliseconds=1)
     benchmark.extra_info.update(digest=digest_bytes(msgspec.json.encode(remaining)), **traced(poll))

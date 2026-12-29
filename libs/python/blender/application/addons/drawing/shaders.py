@@ -1,6 +1,6 @@
 """Points, lines, triangles and rectangles on the GPU, and the shaders that draw them."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from functools import cache
 from types import MappingProxyType
 from typing import Final, Literal, Self
@@ -12,21 +12,26 @@ import msgspec
 import numpy
 from numpy.typing import ArrayLike, NDArray
 
-from rasm.addons.drawing.framebuffer import blended, BlendMode, mapped
-from rasm.addons.rectangles import Rect
+from rasm.addons.drawing.framebuffer import BlendMode
 from rasm.addons.theme import Color
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _PLACEMENTS: Final[Mapping[str, str]] = MappingProxyType({
-    "POINTS": """
-    GeometryVertex mark = vertices[gpu_InstanceIndex];
+    **{
+        primitive: f"""
+    GeometryVertex mark = vertices[{index}];
     vec4 placed = ModelViewProjectionMatrix * vec4(mark.position.xyz, 1.0);
-    placed.xy += (pos * 2.0 - 1.0) * thickness / viewportSize * placed.w;
+    {offset}
     vec3 origin = mark.position.xyz;
     vec4 own = mark.color;
     edge = 0.0;
-""",
+"""
+        for primitive, index, offset in (
+            ("POINTS", "gpu_InstanceIndex", "placed.xy += (pos * 2.0 - 1.0) * thickness / viewportSize * placed.w;"),
+            ("TRIS", "int(gpu_InstanceIndex) * 3 + min(int(pos.x + 2.0 * pos.y), 2)", ""),
+        )
+    },
     **{
         primitive: f"""
     int first = int(gpu_InstanceIndex) * {stride};
@@ -47,13 +52,6 @@ _PLACEMENTS: Final[Mapping[str, str]] = MappingProxyType({
 """
         for primitive, stride in (("LINES", 2), ("LINE_STRIP", 1))
     },
-    "TRIS": """
-    GeometryVertex mark = vertices[int(gpu_InstanceIndex) * 3 + min(int(pos.x + 2.0 * pos.y), 2)];
-    vec4 placed = ModelViewProjectionMatrix * vec4(mark.position.xyz, 1.0);
-    vec3 origin = mark.position.xyz;
-    vec4 own = mark.color;
-    edge = 0.0;
-""",
 })
 
 _TO_FRAMEBUFFER: Final = """
@@ -137,28 +135,9 @@ class TexturedTriangles(msgspec.Struct, frozen=True, kw_only=True, eq=False, wea
 # --- [SHADING]
 
 
-def shaded(shader: Shader, rect: Rect, /, *, blend: BlendMode, **values: float | Sequence[float] | gpu.types.GPUTexture) -> None:
-    """Draws a shader over a rectangle of the active projection."""
-    program, quad = _compiled(shader)
-    with mapped(rect), blended(blend):
-        for name, value in values.items():
-            match value:
-                case gpu.types.GPUTexture():
-                    program.uniform_sampler(name, value)
-                case _:
-                    numbers = (value,) if isinstance(value, float | int) else value
-                    match shader.uniforms[name]:
-                        case "BOOL":
-                            program.uniform_bool(name, tuple(map(bool, numbers)))
-                        case "INT" | "IVEC2" | "IVEC3" | "IVEC4":
-                            program.uniform_int(name, tuple(map(int, numbers)))
-                        case _:
-                            program.uniform_float(name, value)
-        quad.draw(program)
-
-
 @cache
-def _compiled(shader: Shader, /) -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch]:
+def compiled(shader: Shader, /) -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch]:
+    """Compiles a fragment shader and its unit rectangle once for the active GPU context."""
     stage = gpu.types.GPUStageInterfaceInfo("shader_quad")
     stage.smooth("VEC2", "uv")
     info = gpu.types.GPUShaderCreateInfo()
@@ -319,7 +298,7 @@ void main() {{
 
 def release_shaders() -> None:
     """Forgets the programs and uploads, while the GPU context they were made in still stands."""
-    held = (_compiled, box_program, geometry_program, textured_program, uploads, textured_uploads)
+    held = (compiled, box_program, geometry_program, textured_program, _uploads)
     if any(made.cache_info().currsize for made in held):
         gpu.shader.unbind()
     for made in held:
@@ -327,20 +306,14 @@ def release_shaders() -> None:
 
 
 @cache
-def uploads() -> WeakKeyDictionary[Geometry, tuple[gpu.types.GPUStorageBuf, int]]:
-    """Returns the GPU copies of the geometry still in use, each with its number of points, lines or triangles."""
-    return WeakKeyDictionary()
-
-
-@cache
-def textured_uploads() -> WeakKeyDictionary[TexturedTriangles, gpu.types.GPUBatch]:
-    """Returns the GPU copies of the faces still in use."""
-    return WeakKeyDictionary()
+def _uploads() -> tuple[WeakKeyDictionary[Geometry, tuple[gpu.types.GPUStorageBuf, int]], WeakKeyDictionary[TexturedTriangles, gpu.types.GPUBatch]]:
+    """GPU copies live only as long as their source geometry and the GPU context."""
+    return WeakKeyDictionary(), WeakKeyDictionary()
 
 
 def textured_batch(faces: TexturedTriangles, /) -> gpu.types.GPUBatch:
     """Returns the GPU copy of some faces, making it once."""
-    copies = textured_uploads()
+    _, copies = _uploads()
     if (held := copies.get(faces)) is not None:
         return held
     vertices = gpu.types.GPUVertBuf(textured_program(clipped=False).format_calc(), len(faces.positions))
@@ -351,7 +324,7 @@ def textured_batch(faces: TexturedTriangles, /) -> gpu.types.GPUBatch:
 
 def on_gpu(geometry: Geometry, /) -> tuple[gpu.types.GPUStorageBuf, int] | None:
     """Returns the GPU copy of a geometry and how many shapes it holds, making it once, and nothing for one without a whole shape."""
-    copies = uploads()
+    copies, _ = _uploads()
     if (held := copies.get(geometry)) is not None:
         return held
 

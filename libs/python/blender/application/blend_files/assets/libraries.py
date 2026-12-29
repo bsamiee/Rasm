@@ -1,7 +1,6 @@
 """Asset libraries of the project, the preferences and Blender itself, and importing what they hold."""
 
 from collections.abc import Generator
-import copy
 from datetime import timedelta
 from functools import partial
 from pathlib import Path
@@ -22,7 +21,6 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.records.faults import Fault, Outcome, present, Reason
-from rasm.records.progress import continued
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -63,48 +61,47 @@ class AssetLibrary(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def settings(self) -> dict[str, Value]:
         """Import settings the library states, by Blender's member name."""
-        stated = (("import_method", self.import_method), ("enabled", self.enabled), ("use_relative_path", self.use_relative_path))
-        return {name: value for name, value in stated if value is not None}
+        return {name: value for name, value in msgspec.structs.asdict(self).items() if value is not None and name not in {"name", "source", "uuid"}}
 
     @property
     def folder(self) -> Path | None:
         """Folder on disk, `None` for an online library or a path holding project variables."""
-        match self.source:
-            case Path() as source if (text := str(source)) and bpy.path.template_escape(text) == text:
-                return Path(bpy.path.abspath(text))
-            case _:
-                return None
+        if not isinstance(self.source, Path):
+            return None
+        text = str(self.source)
+        return Path(bpy.path.abspath(text)) if bpy.path.template_escape(text) == text else None
 
     def files(self) -> Outcome[tuple[Path, ...]]:
         """Lists the .blend files below the folder, without those a write in progress holds, or answers a fault for a library without a folder on disk."""
         folder = present(self.name, "local folder", option.of_optional(self.folder).filter(Path.is_dir))
         return folder.bind(lambda root: catch(lambda: tuple(sorted(visible_files(root, "*.blend"))), exception=OSError)().map_error(partial(Fault.of, Reason.UNREADABLE, root)))
 
-    def load[T: bpy.types.ID](self, kind: type[T], name: str, /, *, file: Path | None = None) -> Outcome[T]:
-        """Imports a named asset from a file, or the first one below the folder, by the library's import method."""
+    def load[T: bpy.types.ID](self, kind: type[T], name: str, /, *, file: Path | None = None, method: "rna_enums.AssetImportMethodItems | None" = None) -> Outcome[T]:
+        """Imports a named asset from a file, or the first one below the folder. A preferred method takes precedence over the library's."""
 
         def first(paths: tuple[Path, ...]) -> Outcome[Path]:
             """Stops at the asset, so a file nothing can read hides none before it, and answers for each such file where nothing holds the asset."""
             unread: list[Fault] = []
             for path in paths:
-                match LibraryFile(path).contents(assets_only=True):
-                    case Ok(contents) if name in contents.names(kind):
-                        return Ok(path)
-                    case answer:
-                        unread.extend(answer.swap().default_value(()))
+                answer = LibraryFile(path).contents(assets_only=True)
+                if isinstance(answer, Error):
+                    unread.extend(answer.error)
+                elif name in answer.ok.names(kind):
+                    return Ok(path)
             fault, *others = (*unread, *Fault.of(Reason.ABSENT, self.folder, member=name))
             return Error((fault, *others))
 
         def imported(path: Path) -> Outcome[T]:
             library, selection = LibraryFile(path), {kind: (name,)}
-            method = self.import_method or Descriptor.of(bpy.types.UserAssetLibrary, "import_method", bpy.types.EnumProperty).prop.default
-            if method in {"LINK", "PACK"}:
-                blocks = library.link(selection, pack=method == "PACK", relative=bool(self.use_relative_path))
-            else:
-                blocks = library.append(selection, recursive=True, clear_asset_data=True, reuse_local_id=method == "APPEND_REUSE")
+            chosen = method or self.import_method or Descriptor.of(bpy.types.UserAssetLibrary, "import_method", bpy.types.EnumProperty).prop.default
+            blocks = (
+                library.link(selection, pack=chosen == "PACK", relative=bool(self.use_relative_path))
+                if chosen in {"LINK", "PACK"}
+                else library.append(selection, recursive=True, clear_asset_data=True, reuse_local_id=chosen == "APPEND_REUSE")
+            )
             return blocks.map(lambda held: held[0])
 
-        return self.files().bind(first).bind(imported) if file is None else imported(file)
+        return (self.files().bind(first) if file is None else Ok(file)).bind(imported)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -131,40 +128,35 @@ def import_asset[T: bpy.types.ID](asset: bpy.types.AssetRepresentation, kind: ty
     Yields:
         0 while a download is under way.
     """
-    name, full_path, local, path = asset.name, asset.full_path, asset.local_id, Path(asset.full_library_path)
-
-    def imported(library: AssetLibrary) -> Generator[float, None, Outcome[T]]:
-        if asset.is_online and not path.is_file():
-            if bpy.app.background:
-                return Error(Fault.of(Reason.UNMET, full_path, member="downloaded asset"))
-            requested = call_operator(bpy.ops.asset.assets_download, {}, override=bpy.context.temp_override(selected_assets=[asset]))
-            if isinstance(requested, Error):
-                return requested
-            deadline = monotonic() + timeout.total_seconds()
-            while not path.is_file():
-                if monotonic() >= deadline:
-                    return Error(Fault.of(Reason.UNMET, path, timeout, member="completed asset download"))
-                yield 0.0
-        return library.load(kind, name, file=path)
-
+    name, full_path, local, source = asset.name, asset.full_path, asset.local_id, asset.full_library_path
     if isinstance(local, kind):
         return Ok(local)
-    if local is not None or not asset.full_library_path:
+    if local is not None or not source:
         return Error(Fault.of(Reason.ABSENT, full_path, member=name))
-    return (yield from continued(_import_settings(asset), imported))
-
-
-def _import_settings(asset: bpy.types.AssetRepresentation, /) -> Outcome[AssetLibrary]:
-    held: Outcome[AssetLibrary]
     match asset.owner_asset_library:
         case bpy.types.AssetLibrary(type="ESSENTIALS" | "ONLINE_ESSENTIALS"):
             held = AssetLibrary.essentials()
+            if isinstance(held, Error):
+                return held
+            library = held.ok
         case bpy.types.AssetLibrary(user_library=bpy.types.PreferencesAssetLibrary() | bpy.types.ProjectAssetLibrary() as row):
-            held = Ok(AssetLibrary.of(row))
+            library = AssetLibrary.of(row)
         case _:
-            held = Error(Fault.of(Reason.ABSENT, asset.full_path, member="user_library"))
-    preferred = asset.metadata.preferred_import_method if asset.metadata is not None and asset.metadata.use_preferred_import_method else None
-    return held if preferred is None else held.map(lambda library: copy.replace(library, import_method=preferred))
+            return Error(Fault.of(Reason.ABSENT, full_path, member="user_library"))
+    path = Path(source)
+    preferred = metadata.preferred_import_method if (metadata := asset.metadata) is not None and metadata.use_preferred_import_method else None
+    if asset.is_online and not path.is_file():
+        if bpy.app.background:
+            return Error(Fault.of(Reason.UNMET, full_path, member="downloaded asset"))
+        requested = call_operator(bpy.ops.asset.assets_download, {}, override=bpy.context.temp_override(selected_assets=[asset]))
+        if isinstance(requested, Error):
+            return requested
+        deadline = monotonic() + timeout.total_seconds()
+        while not path.is_file():
+            if monotonic() >= deadline:
+                return Error(Fault.of(Reason.UNMET, path, timeout, member="completed asset download"))
+            yield 0.0
+    return library.load(kind, name, file=path, method=preferred)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

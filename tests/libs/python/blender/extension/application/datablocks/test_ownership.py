@@ -1,5 +1,6 @@
 """Owned Blender IDs across creation, replacement, removal, and file and library operations."""
 
+from copy import replace
 from functools import partial
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from rasm.testing.outcomes import refused, settled
 # --- [VALUES] ---------------------------------------------------------------------------
 
 CHARACTERS = Ownership(kind=bpy.types.Collection, key="character", persistence=Persistence.USED, single=False)
+WORLDS = Ownership(kind=bpy.types.World, key="owned_world", persistence=Persistence.FAKE_USER)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -57,7 +59,6 @@ def bodies() -> list[str]:
 
 def test_acquire_rolls_back_only_new_allocation_when_fill_refuses(scene: bpy.types.Scene) -> None:
     """When `fill` refuses, `Ownership.acquire` deletes only the newly allocated block and leaves existing blocks untouched."""
-    worlds = Ownership(kind=bpy.types.World, key="owned_world", persistence=Persistence.FAKE_USER)
     foreign = settled(new_world("Ownership witness"))
     scene.world = foreign
     names_before = frozenset(bpy.data.worlds.keys())
@@ -65,23 +66,22 @@ def test_acquire_rolls_back_only_new_allocation_when_fill_refuses(scene: bpy.typ
     def reject(world: bpy.types.World) -> Outcome[bpy.types.World]:
         assert world != foreign
         assert world.name != foreign.name
-        assert worlds.tag("studio", world).is_some()
+        assert WORLDS.tag("studio", world).is_some()
         return Error(Fault.of(Reason.OUTSIDE, "fixture rejected world", member=world.name))
 
-    refused(worlds.acquire("studio", lambda: new_world(foreign.name), fill=reject), Reason.OUTSIDE)
+    refused(WORLDS.acquire("studio", partial(new_world, foreign.name), fill=reject), Reason.OUTSIDE)
     assert frozenset(bpy.data.worlds.keys()) == names_before
     assert scene.world == foreign
-    assert worlds.find("studio") == NOTHING
+    assert WORLDS.find("studio") == NOTHING
 
 
 def test_saved_always_survives_blend_reload_and_reuses_singleton(scene: bpy.types.Scene, blend_file: BlendFile) -> None:
     """A singleton with a fake user survives `.blend` save/reopen with no other user, stays distinct from unowned blocks, and is reused by later `acquire` calls."""
-    worlds = Ownership(kind=bpy.types.World, key="owned_world", persistence=Persistence.FAKE_USER)
     foreign = settled(new_world("Ownership witness"))
     foreign.color = (0.25, 0.5, 0.75)
     scene.world = foreign
 
-    installed = settled(worlds.acquire("studio", lambda: new_world(foreign.name)))
+    installed = settled(WORLDS.acquire("studio", partial(new_world, foreign.name)))
     assert installed.use_fake_user
     installed.color = (0.125, 0.375, 0.625)
     saved_names = (installed.name, foreign.name)
@@ -90,10 +90,10 @@ def test_saved_always_survives_blend_reload_and_reuses_singleton(scene: bpy.type
 
     owner, unowned = (bpy.data.worlds[name] for name in saved_names)
     assert reloaded.world == unowned
-    assert (unowned.color.r, unowned.color.g, unowned.color.b) == (0.25, 0.5, 0.75)
-    assert (owner.color.r, owner.color.g, owner.color.b) == (0.125, 0.375, 0.625)
-    assert worlds.find("studio") == Some(owner)
-    assert settled(worlds.acquire("studio", lambda: new_world("Unused name"))) == owner
+    assert unowned.color[:] == (0.25, 0.5, 0.75)
+    assert owner.color[:] == (0.125, 0.375, 0.625)
+    assert WORLDS.find("studio") == Some(owner)
+    assert settled(WORLDS.acquire("studio", partial(new_world, "Unused name"))) == owner
     assert "Unused name" not in bpy.data.worlds
 
 
@@ -102,12 +102,12 @@ def test_saved_never_and_used_enforce_runtime_flags_reload_and_zero_user_purge(s
     ephemeral = Ownership(kind=bpy.types.World, key="ephemeral_world", persistence=Persistence.RUNTIME)
     used_row = Ownership(kind=bpy.types.World, key="used_world", persistence=Persistence.USED, single=False)
 
-    runtime_world = settled(ephemeral.acquire("studio", lambda: new_world("Ephemeral")))
+    runtime_world = settled(ephemeral.acquire("studio", partial(new_world, "Ephemeral")))
     assert runtime_world.is_runtime_data
     assert not runtime_world.use_fake_user
 
-    kept = settled(used_row.acquire("studio", lambda: new_world("KeptUsed")))
-    orphan = settled(used_row.acquire("studio", lambda: new_world("OrphanUsed")))
+    kept = settled(used_row.acquire("studio", partial(new_world, "KeptUsed")))
+    orphan = settled(used_row.acquire("studio", partial(new_world, "OrphanUsed")))
     orphan_name, kept_name = orphan.name, kept.name
     assert not kept.is_runtime_data
     assert not kept.use_fake_user
@@ -132,18 +132,17 @@ def test_single_picks_lowest_session_uid_and_multi_serves_per_source(scene: bpy.
     assert {block for block, _ in multi.blocks("studio", source=scene)} == {first, second}
     assert [block for block, _ in multi.blocks("studio", source=other_scene)] == [third]
 
-    single = Ownership(kind=bpy.types.World, key="multi_world", persistence=Persistence.USED)
+    single = replace(multi, single=True)
     expected = min((first, second), key=lambda block: block.session_uid)
     assert single.find("studio", source=scene) == Some(expected)
 
 
 def test_replace_remaps_users_preserves_name_and_refuses_unmarked_or_taken_name(scene: bpy.types.Scene, blend_file: BlendFile) -> None:
     """`replace` remaps users and reclaims the replaced block's name, refuses unmarked blocks (`ABSENT`), and refuses taken local names (`TAKEN`) while changing nothing."""
-    worlds = Ownership(kind=bpy.types.World, key="rebuilt_world", persistence=Persistence.FAKE_USER)
     unmarked = settled(new_world("Unmarked"))
-    refused(worlds.replace("studio", {unmarked: lambda: new_world("Replacement")}), Reason.ABSENT)
+    refused(WORLDS.replace("studio", {unmarked: partial(new_world, "Replacement")}), Reason.ABSENT)
 
-    original = settled(worlds.acquire("studio", lambda: new_world("OriginalWorld")))
+    original = settled(WORLDS.acquire("studio", partial(new_world, "OriginalWorld")))
     scene.world = original
 
     def build_replacement() -> Outcome[bpy.types.World]:
@@ -151,11 +150,11 @@ def test_replace_remaps_users_preserves_name_and_refuses_unmarked_or_taken_name(
         fresh.color = (0.5, 0.25, 0.125)
         return Ok(fresh)
 
-    (replaced,) = settled(worlds.replace("studio", {original: build_replacement}))
+    (replaced,) = settled(WORLDS.replace("studio", {original: build_replacement}))
     assert replaced.name == "OriginalWorld"
     assert scene.world == replaced
-    assert (replaced.color.r, replaced.color.g, replaced.color.b) == (0.5, 0.25, 0.125)
-    assert worlds.find("studio") == Some(replaced)
+    assert replaced.color[:] == (0.5, 0.25, 0.125)
+    assert WORLDS.find("studio") == Some(replaced)
 
     original_name = replaced.name
     library_path = blend_file.detach()
@@ -164,28 +163,27 @@ def test_replace_remaps_users_preserves_name_and_refuses_unmarked_or_taken_name(
     linked_holder = bpy.data.worlds[local_blocker.name, str(library_path)]
     library = linked_holder.library
     assert library is not None
-    assert worlds.tag("studio", linked_holder).is_some()
-    assert not worlds.blocks("studio")
-    assert worlds.find("studio") == NOTHING
-    refused(worlds.replace("studio", {linked_holder: lambda: new_world("UniqueBuilt")}), BlenderReason.TAKEN)
+    assert WORLDS.tag("studio", linked_holder).is_some()
+    assert not WORLDS.blocks("studio")
+    assert WORLDS.find("studio") == NOTHING
+    refused(WORLDS.replace("studio", {linked_holder: partial(new_world, "UniqueBuilt")}), BlenderReason.TAKEN)
     assert linked_holder.library == library
     assert local_blocker.name == original_name
     assert {world.name for world in bpy.data.worlds} == {original_name}
-    assert not worlds.blocks("studio")
+    assert not WORLDS.blocks("studio")
 
 
 def test_appended_scene_remaps_its_world_to_existing_singleton(registered: Registered, scene: bpy.types.Scene, blend_file: BlendFile) -> None:
     """Appending a scene must reuse the world already owned by the file."""
-    worlds = Ownership(kind=bpy.types.World, key="merged_world", persistence=Persistence.FAKE_USER)
-    namespace = registered((worlds,)).manifest.id
+    namespace = registered((WORLDS,)).manifest.id
     scene.name = "Imported scene"
     scene_name = scene.name
-    exported = settled(worlds.acquire(namespace, lambda: new_world("Exported world")))
+    exported = settled(WORLDS.acquire(namespace, partial(new_world, "Exported world")))
     exported.color = (0.1, 0.2, 0.3)
     scene.world = exported
     exported_name = exported.name
     library = blend_file.detach()
-    local = settled(worlds.acquire(namespace, lambda: new_world("Local world")))
+    local = settled(WORLDS.acquire(namespace, partial(new_world, "Local world")))
     local.color = (0.8, 0.7, 0.6)
 
     assert bpy.ops.wm.append(directory=f"{library}/Scene/", filename=scene_name) == {"FINISHED"}

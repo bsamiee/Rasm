@@ -234,9 +234,7 @@ def _merged_shares(distances: NDArray[numpy.float64], shares: NDArray[numpy.floa
         return (*owners, nearest if distances[index, nearest] < separation else index)
 
     owners = functools.reduce(assigned, range(1, shares.size), (0,))
-    merged = numpy.zeros_like(shares)
-    numpy.add.at(merged, list(owners), shares)
-    return merged
+    return numpy.asarray(numpy.bincount(owners, weights=shares, minlength=shares.size), dtype=numpy.float64)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

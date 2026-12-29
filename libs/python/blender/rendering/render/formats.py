@@ -16,7 +16,7 @@ from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import beneath, joined
-from rasm.datablocks.rna.structs import context_member, struct_at
+from rasm.datablocks.rna.structs import context_member, has_linear_space, LINEAR_SPACE, struct_at
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.rasters.files.buffers import Depth
@@ -33,7 +33,6 @@ EXTENSIONS: Final = MappingProxyType({
     if suffix
 })
 SETTINGS: Final = tuple(leaf for setting in Descriptor.saved(bpy.types.ImageFormatSettings) for leaf in setting.leaves() if leaf.valued())
-LINEAR_SPACE: Final = bpy.types.ImageFormatSettings.bl_rna.properties["linear_colorspace_settings"].identifier
 
 IMAGE, MOVIE = (Descriptor.of(bpy.types.Scene, path, bpy.types.Property) for path in ("render.image_settings", "render.ffmpeg"))
 
@@ -81,9 +80,7 @@ class OutputFormat(msgspec.Struct, frozen=True):
     @classmethod
     def stored(cls, settings: bpy.types.ImageFormatSettings, /) -> Self:
         """Reads every setting. A scene's linear color space is left out until Blender has set it up."""
-        ready = (
-            settings.has_linear_colorspace or settings.color_management == "OVERRIDE" or not isinstance(settings.id_data, bpy.types.Scene) or settings.linear_colorspace_settings.interop_id != "NONE"
-        )
+        ready = has_linear_space(settings)
         return cls({
             leaf.path: leaf.read(holder)
             for leaf in SETTINGS

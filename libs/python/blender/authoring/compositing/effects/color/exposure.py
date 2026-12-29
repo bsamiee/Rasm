@@ -14,7 +14,7 @@ from rasm.compositing.effects.declaration import CompositorEffect, CompositorRec
 from rasm.compositing.effects.entries import placed_effects, PlacedEffect
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.blending import Blend
-from rasm.compositing.operations.filters import bilateral
+from rasm.compositing.operations.filters import bilateral, blurred
 from rasm.compositing.operations.masks import luminance
 from rasm.compositing.operations.motion import Clock, random_offset
 from rasm.datablocks.animation import Keyframes, sample
@@ -83,12 +83,7 @@ class LocalExposure(CompositorRecord, frozen=True, kw_only=True):
 
         def built(level: Expr) -> Expr:
             log = math("LOGARITHM", math("MAXIMUM", level, Samples.floor), 2.0)
-            spread = Expr(
-                kind=bpy.types.CompositorNodeBlur,
-                inputs=(("Image", combine_color(alpha * log, alpha, 0.0)), ("Size", frame.pixel_size(combine_xyz(self.reach, self.reach))), ("Type", "Fast Gaussian")),
-                socket="Image",
-                socket_type=bpy.types.NodeSocketColor,
-            )
+            spread = blurred(combine_color(alpha * log, alpha, 0.0), frame.pixel_size(combine_xyz(self.reach, self.reach)), kind="Fast Gaussian")
             smooth = spread["Red"] / spread["Green"]
             base = mix(self.smoothing, bilateral(log, log, alpha, frame, smooth, bounds=(-8.0, 4.0), pairs=16, radius=0.1), smooth)
             detail = (log - base) * math("SUBTRACT", self.clarity, 1.0)

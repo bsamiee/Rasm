@@ -42,6 +42,11 @@ class Context[T](msgspec.Struct, frozen=True, kw_only=True):
     input: tuple[tuple[tuple[str, ...], T], ...]
     lookahead: tuple[tuple[str, ...], ...] = ()
 
+    @property
+    def classes(self) -> tuple[tuple[tuple[str, ...], ...], ...]:
+        """Classes of the backtrack, input and lookahead in text order."""
+        return self.backtrack, tuple(glyphs for glyphs, _ in self.input), self.lookahead
+
 
 class _Lookup(msgspec.Struct, frozen=True, kw_only=True, cache_hash=True, tag_field="kind", tag=str.lower):
     """Lookup under its feature tags and, for each, the script and language systems registering it with whether they require it, none for every system. Lookups apply by ascending order."""

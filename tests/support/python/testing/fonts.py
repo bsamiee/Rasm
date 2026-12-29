@@ -45,7 +45,7 @@ def _drawn(
     descent: int | None,
     /,
 ) -> bytes:
-    drawings: dict[str, _Drawing] = {".notdef": (units_per_em // 2, ()), **dict(glyphs)}
+    drawings: dict[str, _Drawing] = dict(((".notdef", (units_per_em // 2, ())), *glyphs))
     encoding = dict(cmap) if cmap is not None else {ord(code): name for name in drawings if "." not in name and len(code := agl.toUnicode(name)) == 1}
     if missing := {*encoding.values(), *(name for _, name in variations if name is not None)}.difference(drawings):
         raise ValueError(f"Character map names glyphs nobody drew: {', '.join(sorted(missing))}")
@@ -134,10 +134,10 @@ def draw_ttf(
     return _drawn(tuple(glyphs.items()), None if cmap is None else tuple(sorted(cmap.items())), tuple(sorted(variations.items())), features, family, style, revision, units_per_em, ascent, descent)
 
 
-def probe_font(letter_count: int, /, *, required: Iterable[int] = ()) -> tuple[bytes, tuple[int, ...]]:
+def probe_font(letter_count: int = len(_LETTERS), /, *, required: Iterable[int] = ()) -> tuple[bytes, tuple[int, ...]]:
     """Returns a Perso-Arabic font with joining forms, marks and a lam-alef ligature, and its letters in glyph order.
 
-    Required letters come first in repertoire order and can exceed `letter_count`. Additional letters fill the count up to the available repertoire.
+    Required letters come first in repertoire order and can exceed `letter_count`. The full repertoire is drawn by default.
 
     Raises:
         ValueError: A required letter is outside the repertoire.
@@ -164,30 +164,18 @@ def probe_font(letter_count: int, /, *, required: Iterable[int] = ()) -> tuple[b
         "uni0651": (0, ((-50, 0, 50, 60),)),
         "uni0653": (0, ((-150, 0, 150, 45),)),
     }
-    has_lam_alef = {0x0644, 0x0627} <= {*chosen}
-    glyphs = {
-        "space": (300, ()),
-        "x": (500, ((50, 0, 450, 512),)),
-        "H": (600, ((50, 0, 550, 734),)),
-        "uni0640": (250, ((0, 0, 250, 80),)),
-        **forms,
-        **marks,
-        **({"uni0644_uni0627": (680, ((40, 0, 640, 120), (90, 0, 180, 700), (490, 0, 580, 700)))} if has_lam_alef else {}),
-    }
+    ligatures: dict[str, _Drawing] = {"uni0644_uni0627": (680, ((40, 0, 640, 120), (90, 0, 180, 700), (490, 0, 580, 700)))} if 0x0644 in chosen and 0x0627 in chosen else {}
+    glyphs: dict[str, _Drawing] = {"space": (300, ()), "x": (500, ((50, 0, 450, 512),)), "H": (600, ((50, 0, 550, 734),)), "uni0640": (250, ((0, 0, 250, 80),)), **forms, **marks, **ligatures}
     ligature = (
-        (
-            f"table GDEF {{ GlyphClassDef , [uni0644_uni0627], [{' '.join(marks)}], ; }} GDEF;\n"
-            "feature rlig {\n"
-            "  lookupflag IgnoreMarks;\n"
-            "  sub [uni0644.init uni0644.medi] uni0627.fina by uni0644_uni0627;\n"
-            "  subtable;\n"
-            "  sub uni0644 uni0627 by uni0644_uni0627;\n"
-            "} rlig;"
-        )
-        if has_lam_alef
-        else ""
+        f"table GDEF {{ GlyphClassDef , [{' '.join(ligatures)}], [{' '.join(marks)}], ; }} GDEF;\n"
+        "feature rlig {\n"
+        "  lookupflag IgnoreMarks;\n"
+        "  sub [uni0644.init uni0644.medi] uni0627.fina by uni0644_uni0627;\n"
+        "  subtable;\n"
+        "  sub uni0644 uni0627 by uni0644_uni0627;\n"
+        "} rlig;"
     )
-    return draw_ttf(glyphs, features=f"languagesystem arab dflt;\n{ligature}", family="BenchProbe"), chosen
+    return draw_ttf(glyphs, features=f"languagesystem arab dflt;\n{ligature if ligatures else ''}", family="BenchProbe"), chosen
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

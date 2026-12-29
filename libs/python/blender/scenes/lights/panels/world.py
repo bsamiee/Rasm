@@ -26,7 +26,7 @@ from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declarations
-from rasm.addons.settings.attachments import Attachment
+from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.addons.settings.definitions import reconciling
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import Ownership, OwnershipTag, Persistence
@@ -41,7 +41,6 @@ from rasm.lights.environment import active_slots, Backdrop, BackdropSource, Envi
 from rasm.lights.sun import clear_solar_keys, editable_world_trees, place_sun, remove_sun, SolarStudy, SUN, SUN_DATA, SUN_OBJECTS, SunFollower, SunPathStyle
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.trees.editing import emptied, tree_of
-from rasm.nodes.trees.keys import KeyedTree
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.history import Retention
 from rasm.records.names import label
@@ -147,9 +146,9 @@ class SceneSun(msgspec.Struct, frozen=True, kw_only=True):
         """World whose skies and images follow the sun."""
         return WorldEnvironment(retention=self.retention)
 
-    def declarations(self, addon: Addon) -> Declarations:
-        """Returns attachments, ownerships, explicit operators, and panel without Undo-bypassing msgbus subscriptions."""
-        return SUN_SETTINGS, *self.environment.declarations(addon), *SUN_OBJECTS, *SUN_DATA, sun_place, sun_sync, sun_remove, self.panel
+    def declarations(self, _addon: Addon) -> Declarations:
+        """Registers the sun and world settings, their owned data and the panel commands."""
+        return SUN_SETTINGS, self.environment, *SUN_OBJECTS, *SUN_DATA, self.panel
 
     @property
     def panel(self) -> Panel:
@@ -192,6 +191,7 @@ def stated_study(setup: SunSetup) -> Outcome[SolarStudy]:
 def scene_followers(scene: bpy.types.Scene, addon: Addon) -> Outcome[tuple[SunFollower, ...]]:
     """Finds the skies and images that follow the sun in the worlds of a scene, and clears the keys of nodes that no longer do."""
     editable = editable_world_trees(scene)
+    settings: Outcome[Attached[Environment] | None] = ENVIRONMENT.bound(addon) if _registered(ENVIRONMENT, addon) else Ok(None)
 
     def follower(owned: Mapping[str, bpy.types.Node], slot: RaySlot, backdrop: Backdrop) -> tuple[SunFollower, ...]:
         lights = slot is RaySlot.LIGHTING
@@ -206,23 +206,17 @@ def scene_followers(scene: bpy.types.Scene, addon: Addon) -> Outcome[tuple[SunFo
             case _:
                 return ()
 
-    def following(tree: bpy.types.NodeTree, environment: Environment) -> tuple[SunFollower, ...]:
-        owned = KeyedTree.of(tree, addon.manifest.id).nodes
-        return tuple(held for slot, backdrop in active_slots(environment) if backdrop.use_sun for held in follower(owned, slot, backdrop))
+    def following(tree: bpy.types.NodeTree, attached: Attached[Environment] | None) -> Outcome[tuple[SunFollower, ...]]:
+        tagged = tuple((tag.key, node) for node in tree.nodes for tag in OwnershipTag.read(addon.manifest.id, node).to_list())
+        owned = dict(reversed(tagged))
+        slots = active_slots(attached.struct(tree)) if attached is not None and attached.stored(tree) else ()
+        held = tuple(item for slot, backdrop in slots if backdrop.use_sun for item in follower(owned, slot, backdrop))
+        active = frozenset(node for item in held for node in item.nodes)
+        former = (node for _, node in tagged if node not in active)
+        return clear_solar_keys(former if tree in editable else ()).map(lambda _: held)
 
-    def read(tree: bpy.types.NodeTree) -> Outcome[tuple[SunFollower, ...]]:
-        stated: Outcome[tuple[SunFollower, ...]] = (
-            ENVIRONMENT.bound(addon).map(lambda attached: following(tree, attached.struct(tree)) if attached.stored(tree) else ()) if _registered(ENVIRONMENT, addon) else Ok(())
-        )
-
-        def release(held: tuple[SunFollower, ...]) -> Outcome[tuple[SunFollower, ...]]:
-            active = frozenset(node for item in held for node in item.nodes)
-            former = (node for node in tree.nodes if node not in active and OwnershipTag.read(addon.manifest.id, node).is_some())
-            return clear_solar_keys(former if tree in editable else ()).map(lambda _: held)
-
-        return stated.bind(release)
-
-    return accumulated(read(tree) for world in effective_worlds(scene) for tree in option.of_optional(world.node_tree).to_list()).map(lambda rows: tuple(chain.from_iterable(rows)))
+    trees = (tree for world in effective_worlds(scene) if (tree := world.node_tree) is not None)
+    return accumulated(settings.bind(partial(following, tree)) for tree in trees).map(lambda rows: tuple(chain.from_iterable(rows)))
 
 
 def place_from_settings(scene: bpy.types.Scene, addon: Addon, *, draw_paths: bool = True) -> Outcome[bpy.types.Object]:
@@ -248,12 +242,10 @@ def _registered(attachment: Attachment, addon: Addon, /) -> bool:
 
 def solar_caption(addon: Addon, context: bpy.types.Context) -> tuple[str, ...]:
     """Returns sunrise, solar noon, sunset, day length and the sun's position at the start of the scene's study."""
-
-    def read(setup: SunSetup) -> Outcome[tuple[str, ...]]:
-        return stated_study(setup).bind(lambda study: _solar_events(Study(site=study.site, start=study.start, refraction=study.refraction)))
-
-    scene = context_member(context, bpy.types.Scene).to_option()
-    return scene.bind(lambda held: addon.log.to_option(SUN_SETTINGS.read(addon, held).bind(read))).default_value(())
+    if context.scene is None:
+        return ()
+    study = SUN_SETTINGS.read(addon, context.scene).bind(stated_study)
+    return addon.log.to_option(study.bind(lambda held: _solar_events(Study(site=held.site, start=held.start, refraction=held.refraction)))).default_value(())
 
 
 @lru_cache
@@ -272,16 +264,16 @@ def _solar_events(moment: Study, /) -> Outcome[tuple[str, ...]]:
 # --- [ENVIRONMENT]
 
 
+def _build_world(world: bpy.types.World, addon: Addon, /, *, scope: ExitStack | None = None) -> Outcome[None]:
+    settings = tree_of(world).bind(partial(ENVIRONMENT.read, addon))
+    return settings.bind(lambda environment: write_environment(world, environment, addon.manifest.id, scope=scope))
+
+
 def refresh_environment(world: IdReference[bpy.types.World], addon: Addon) -> Outcome[Option[str]]:
-    """Builds a world from its stored environment again and moves the sun of each scene that shows it, naming no undo step."""
+    """Rebuilds a world and moves the sun of each scene that shows it without naming an undo step."""
 
     def rebuilt(held: bpy.types.World) -> Outcome[tuple[None, ...]]:
-        return (
-            tree_of(held)
-            .bind(partial(ENVIRONMENT.read, addon))
-            .bind(lambda environment: write_environment(held, environment, addon.manifest.id))
-            .bind(lambda _: accumulated(synchronize_sun(scene, addon) for scene in bpy.data.scenes if held in effective_worlds(scene)))
-        )
+        return _build_world(held, addon).bind(lambda _: accumulated(synchronize_sun(scene, addon) for scene in bpy.data.scenes if held in effective_worlds(scene)))
 
     return world.resolve().bind(rebuilt).map(lambda _: NOTHING)
 
@@ -357,20 +349,13 @@ def environment_place(call: Call) -> Outcome[None]:
     def place(scene: bpy.types.Scene) -> Outcome[None]:
         shown, name = scene.world, f"{scene.name} {label(ENVIRONMENT.key)}"
         with ExitStack() as rollback:
-
-            def new_world() -> Outcome[bpy.types.World]:
-                return ENVIRONMENT_WORLD.acquire(namespace, lambda: bpy_call(name, bpy.data.worlds.new, name).bind(emptied), source=shown, scope=rollback)
-
-            def show(world: bpy.types.World) -> Outcome[None]:
-                return (
-                    tree_of(world)
-                    .bind(partial(ENVIRONMENT.read, addon))
-                    .bind(lambda environment: write_environment(world, environment, namespace, scope=rollback))
-                    .bind(lambda _: write(scene, {"world": world}, scope=rollback))
-                    .bind(lambda _: synchronize_sun(scene, addon))
-                )
-
-            return commit((Ok(shown) if shown is not None and ENVIRONMENT_WORLD.tag(namespace, shown).is_some() else new_world()).bind(show), rollback)
+            world: Outcome[bpy.types.World] = (
+                Ok(shown)
+                if shown is not None and ENVIRONMENT_WORLD.tag(namespace, shown).is_some()
+                else ENVIRONMENT_WORLD.acquire(namespace, lambda: bpy_call(name, bpy.data.worlds.new, name).bind(emptied), source=shown, scope=rollback)
+            )
+            placed = world.bind(lambda held: _build_world(held, addon, scope=rollback).bind(lambda _: write(scene, {"world": held}, scope=rollback)))
+            return commit(placed.bind(lambda _: synchronize_sun(scene, addon)), rollback)
 
     return context_member(call.context, bpy.types.Scene).bind(place)
 
@@ -398,8 +383,8 @@ def cloud_place(call: Call[CloudLayer]) -> Outcome[None]:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-SUN_SETTINGS: Final[Attachment[SunSetup]] = Attachment(key="sun", form=SunSetup, owner=bpy.types.Scene, update=reconciling(bpy.types.Scene, refresh_sun))
-ENVIRONMENT: Final[Attachment[Environment]] = Attachment(key="environment", form=Environment, owner=bpy.types.NodeTree, update=reconciling(bpy.types.World, refresh_environment))
+SUN_SETTINGS: Final[Attachment[SunSetup]] = Attachment(key=SUN.key, form=SunSetup, owner=bpy.types.Scene, update=reconciling(bpy.types.Scene, refresh_sun))
+ENVIRONMENT: Final[Attachment[Environment]] = Attachment(key=ENVIRONMENT_WORLD.key, form=Environment, owner=bpy.types.NodeTree, update=reconciling(bpy.types.World, refresh_environment))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

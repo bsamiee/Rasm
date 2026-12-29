@@ -149,7 +149,9 @@ class _Target:
         totals, places = map(numpy.concatenate, zip(*starmap(told, costs.items()), strict=True))
         chosen: list[tuple[int, int, int]] = []
         for number, row, column in chain((places[totals.argmin()].tolist(),), places[self.generator.permutation(numpy.flatnonzero(totals <= totals.min() * 1.15 + 0.02))].tolist()):
-            if len(chosen) < count and all(number != other or abs(row - down) + abs(column - across) > 3 for other, down, across in chosen):
+            if len(chosen) >= count:
+                break
+            if all(number != other or abs(row - down) + abs(column - across) > 3 for other, down, across in chosen):
                 chosen.append((number, row, column))
         return chosen
 
@@ -181,10 +183,10 @@ class _Target:
             change = (after - kept).sum(dtype=numpy.float64) + lean[taken].sum() + self.reuse * scale * spent - _BARE * (taken & ~laid).sum()
             return float(change), self.candidates.placed(number, row, column, shape, origin, raised * self.datum), raised, taken, index
 
-        trials = sorted(starmap(tried, self.fits(place, shape, old, laid & ~renewed, count)), key=lambda trial: trial[0])
-        if not trials or trials[0][0] > -1e-3:
+        best = min(starmap(tried, self.fits(place, shape, old, laid & ~renewed, count)), key=lambda trial: trial[0], default=None)
+        if best is None or best[0] > -1e-3:
             return False
-        _, placement, raised, taken, index = trials[0]
+        _, placement, raised, taken, index = best
         self.plan = msgspec.structs.replace(self.plan, placements=(*self.plan.placements, placement))
         self.lay(tuple(numpy.broadcast_to(part, shape)[taken] for part in place), index[taken], len(self.plan.placements) - 1, raised)
         return True
@@ -351,7 +353,8 @@ class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
         finest = self.pitch or min(item.pitch for item in sources)
         longest = max(max(item.maps.extent) * item.pitch for item in sources) / finest
         halvings = next(level for level in range(32) if longest / 2**level <= 384.0 or (min(self.size) / finest / 2 ** (level + 1) < 96.0 and longest / 2**level <= 1024.0))
-        pitch, read = finest * 2**halvings, Scan.of(sources, finest * 2**halvings, names)
+        pitch = finest * 2**halvings
+        read = Scan.of(sources, pitch, names)
         if isinstance(read, Error):
             return read
         yield 0.0
@@ -371,7 +374,10 @@ class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
         near = numpy.ones(inner, numpy.bool) if changed is None else stretched(changed, inner)
         far = distance_transform_edt(~near) > min(patch) / 2.0 if near.any() else ~near
         still = [mask for mask in (guide.kept, far) if mask is not None and earlier is not None]
-        stays = _staying([(plan, mask) for mask in still], pitch, shape)
+        stays = _staying(((plan, mask) for mask in still), pitch, shape)
+        kept = None if earlier is None or guide.kept is None else _exact(earlier, guide.kept, finest)
+        unchanged = None if earlier is None else _exact(earlier, far, finest)
+        settled = tuple(held for held in (kept, unchanged) if held is not None)
         begun = stays if anew else plan.at(pitch, shape=shape).owners
         laid = [plan.placements[number] for number in numpy.unique(begun[begun >= 0])]
         candidates = Candidates.of(sources, scans, values, wanted.ok[2], laid, pitch, turned=guide.direction is not None, relief=features.relief, strength=guide.strength)
@@ -384,7 +390,7 @@ class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
             features=features,
             candidates=candidates,
             plan=msgspec.structs.replace(plan, owners=numpy.full(shape, -1, numpy.int32), pitch=pitch),
-            settled=tuple(held for mask in still if (held := _exact(plan, mask, finest)) is not None),
+            settled=settled,
             shown=numpy.full(shape, -1, numpy.intp),
             raised=numpy.zeros(shape, numpy.float32),
             free=active & (stays < 0),
@@ -403,9 +409,7 @@ class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
         def chosen() -> Outcome[PatchPlan]:
             ends = (extent if wraps else round(length / target.plan.pitch) for extent, wraps, length in zip(target.plan.owners.shape, self.periodic, self.size[::-1], strict=True))
             owners, reach = target.plan.owners[tuple(map(slice, ends))], max(patch) * pitch / 2.0 if self.leveled else 0.0
-            return Ok(
-                msgspec.structs.replace(target.plan, owners=owners, reach=reach, feather=self.feather, held=None if earlier is None or guide.kept is None else _exact(earlier, guide.kept, finest))
-            )
+            return Ok(msgspec.structs.replace(target.plan, owners=owners, reach=reach, feather=self.feather, held=kept))
 
         try:
             yield from portion(target.fill(patch, self.overlap, self.effort), start=0.0, share=0.7)

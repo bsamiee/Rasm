@@ -6,7 +6,7 @@ from typing import Literal, TYPE_CHECKING
 
 import bpy
 
-from rasm.nodes.expressions.values import broadcast, combine_color, elementwise, Expr, Input, math, socket_type_of
+from rasm.nodes.expressions.values import broadcast, combine_color, elementwise, Expr, Input, math, RGBA, socket_type_of
 from rasm.nodes.interfaces.items import Choice, is_choice, MenuItem, MenuItems
 from rasm.nodes.interfaces.socket_types import base_socket, DATA_TYPES
 
@@ -60,7 +60,7 @@ def where(gate: Input, on: Input, off: Input) -> Expr:
     match socket_type_of(on, off):
         case bpy.types.NodeSocketColor as shape:
             sides = tuple(Expr.of(bpy.types.ShaderNodeSeparateColor, broadcast(side, shape), socket_type=bpy.types.NodeSocketFloat, members={"mode": "RGB"}) for side in (on, off))
-            return combine_color(*(chosen(*(side.at(channel) for side in sides)) for channel in ("Red", "Green", "Blue", "Alpha")))
+            return combine_color(*(chosen(*(side.at(channel) for side in sides)) for channel in RGBA))
         case _:
             return chosen(on, off)
 

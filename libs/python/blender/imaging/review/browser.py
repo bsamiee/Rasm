@@ -64,8 +64,8 @@ from rasm.records.progress import continued
 from rasm.render.capture.results import RENDERS
 from rasm.render.previews.feeds import PictureFeed
 from rasm.review.comparison import Captioned, ComparisonSettings, ImageComparison
-from rasm.review.frames import Frame, Frames, FrameSource, PackedPicture, Picture, PictureFile, Place, Plane
-from rasm.review.history import HISTORY
+from rasm.review.frames import Frame, Frames, FrameSource, PackedPicture, PICTURE, Picture, PictureFile, Place, Plane
+from rasm.review.history import HISTORY, RenderHistory
 from rasm.review.stored_renders import StoredRender
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -100,6 +100,20 @@ class Browsing(bpy.types.PropertyGroup):
     files: Annotated[
         str, bpy.props.StringProperty(name="Files", description="Versions on disk to compare beside the renders: a folder, or a path with wildcards such as //v*/hero.exr", subtype="FILE_PATH")
     ]
+
+    def chosen(self, history: RenderHistory, context: bpy.types.Context, /) -> Outcome[StoredRender]:
+        """Finds the render the gallery shows, using the last one from this camera when no explicit choice is needed."""
+
+        def previous() -> Option[StoredRender]:
+            return history.shown(context).bind(history.stored.before)
+
+        baseline = Baseline[self.baseline]
+        if baseline is Baseline.PREVIOUS_RENDER:
+            return present("Render history", "earlier render from this camera", previous())
+        picked = option.of_optional(next((render for render in history.stored.renders if render.key.hex() == self.picked), None))
+        if baseline is Baseline.STORED_RENDER:
+            return present("Render history", "picked render", picked)
+        return present("Render history", "render to compare with", picked.or_else_with(previous))
 
 
 class Finding(bpy.types.PropertyGroup):
@@ -199,8 +213,8 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def browsing(self) -> Attachment[Browsing]:
         """Browser of each window manager, whose gallery picks a stored render."""
 
-        def chosen(addon: Addon, _owner: Browsing) -> str | None:
-            return self.chosen(addon, bpy.context).map(lambda render: render.key.hex()).default_value(None)
+        def chosen(addon: Addon, owner: Browsing) -> str | None:
+            return owner.chosen(HISTORY[addon], bpy.context).map(lambda render: render.key.hex()).default_value(None)
 
         def pick(owner: Browsing, key: str) -> None:
             owner.picked, owner.baseline = key, Baseline.STORED_RENDER.name
@@ -222,21 +236,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def chosen(self, addon: Addon, context: bpy.types.Context) -> Outcome[StoredRender]:
         """Returns the stored render the gallery shows and every command on one reads: the last of the shown one's camera before it, or the picked one."""
-        history = HISTORY[addon]
-
-        def found(browser: Browsing) -> Outcome[StoredRender]:
-            previous = history.shown(context).bind(history.stored.before)
-            picked = option.of_optional(next((render for render in history.stored.renders if render.key.hex() == browser.picked), None))
-            match Baseline[browser.baseline]:
-                case Baseline.PREVIOUS_RENDER:
-                    render, member = previous, "earlier render from this camera"
-                case Baseline.STORED_RENDER:
-                    render, member = picked, "picked render"
-                case Baseline.VIEW_LAYER | Baseline.REFERENCE:
-                    render, member = picked.or_else(previous), "render to compare with"
-            return present("Render history", member, render)
-
-        return self.browsing.read(addon, context).bind(found)
+        return self.browsing.read(addon, context).bind(lambda browser: browser.chosen(HISTORY[addon], context))
 
     def described(self, addon: Addon, context: bpy.types.Context) -> tuple[str, ...]:
         """Returns when the chosen render was made and its note, or why there is none."""
@@ -244,7 +244,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [COMPARING]
 
-    def earlier(self, addon: Addon, context: bpy.types.Context, shown: tuple[FrameSource, Frame] | None, /) -> Outcome[ViewedPicture]:
+    def earlier(self, addon: Addon, context: bpy.types.Context, shown: tuple[FrameSource, Frame] | None, /, *, browsing: Browsing | None = None) -> Outcome[ViewedPicture]:
         """Finds what the picture an editor shows is compared with. It takes the editor's view beside light, and the scene's beside the colors of a file or no picture."""
 
         def viewed(picture: Picture) -> Outcome[ViewedPicture]:
@@ -261,44 +261,47 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     stated = present("Comparison", "reference file", browser.reference or None)
                     return stated.bind(lambda path: PictureFile.of(Path(bpy.path.abspath(path)))).bind(viewed)
                 case _:
-                    return self.chosen(addon, context).bind(lambda render: viewed(render.key))
+                    return browser.chosen(HISTORY[addon], context).bind(lambda render: viewed(render.key))
 
-        return self.browsing.read(addon, context).bind(against)
+        return self.browsing.read(addon, context).bind(against) if browsing is None else against(browsing)
 
     @cached_property
     def pictures(self) -> PictureFeed[Place, ViewedPicture, Plane]:
         """Before frames in display colors, where a screen compares, with the one the next render of a scene is watched beside, as none is made while Blender renders."""
 
-        def asked(addon: Addon, editor: bpy.types.Context, source: FrameSource, frame: Frame, *, upcoming: bool = False) -> Outcome[ViewedPicture | None]:
-            def beside(on: Option[ComparisonSettings], browser: Browsing) -> Outcome[ViewedPicture | None]:
+        def asked(addon: Addon, editor: bpy.types.Context, place: Place, source: FrameSource, frame: Frame) -> Outcome[Mapping[Place, ViewedPicture]]:
+            def beside(on: Option[ComparisonSettings], browser: Browsing) -> Outcome[Mapping[Place, ViewedPicture]]:
                 if on.is_none():
-                    return Ok(None)
-                if upcoming and Baseline[browser.baseline] in {Baseline.PREVIOUS_RENDER, Baseline.VIEW_LAYER}:
-                    return self.frames.view(editor).map(lambda view: ViewedPicture(source=source, view=view))
-                return _unless_absent(self.earlier(addon, editor, (source, frame)))
+                    return Ok({})
+                scene, image, _, eye = place
+                earlier = self.earlier(addon, editor, (source, frame), browsing=browser)
+                if image is not None:
+                    return _requests(earlier, place)
+                upcoming: Place = scene, None, 0, eye
+                if Baseline[browser.baseline] in {Baseline.STORED_RENDER, Baseline.REFERENCE}:
+                    return _requests(earlier, upcoming, place)
+                latest = self.frames.view(editor).map(lambda view: ViewedPicture(source=source, view=view))
+                return combined(latest, _requests(earlier, place)).map(lambda held, shown: {upcoming: held, **shown})
 
             return combined(self.compare.compared(addon, editor), self.browsing.read(addon, editor)).bind(beside)
 
         def formed(addon: Addon, picture: ViewedPicture) -> Outcome[Plane]:
             return self.frames.read(addon, picture.source).bind(picture.formed).map(lambda file: Plane(file.rgba()))
 
-        def wanted(addon: Addon, context: bpy.types.Context) -> Outcome[Mapping[Place, ViewedPicture]]:
-            renders = upcoming.wanted(addon, context).map(lambda found: {(scene, None, 0, eye): request for (scene, image, _, eye), request in found.items() if image is None})
-            return combined(renders, shown.wanted(addon, context)).map(lambda later, now: {**later, **now})
-
-        shown = self.frames.feed(asked, formed, limit=self.limit, size=lambda plane: plane.rows.nbytes, follows=(lambda addon: HISTORY[addon].changed,))
-        upcoming = self.frames.feed(partial(asked, upcoming=True), formed)
-        return msgspec.structs.replace(shown, wanted=wanted)
+        return self.frames.feed(asked, formed, limit=self.limit, size=lambda plane: plane.rows.nbytes, follows=(lambda addon: HISTORY[addon].changed,))
 
     @cached_property
     def changes(self) -> PictureFeed[Place, tuple[ViewedPicture, ViewedPicture], Plane]:
         """How visible the change from the before frame is in each pixel, where the browser tints it."""
 
-        def asked(addon: Addon, editor: bpy.types.Context, source: FrameSource, frame: Frame) -> Outcome[tuple[ViewedPicture, ViewedPicture] | None]:
-            def pair() -> Outcome[tuple[ViewedPicture, ViewedPicture]]:
-                return combined(self.earlier(addon, editor, (source, frame)), self.frames.view(editor)).map(lambda before, view: (before, ViewedPicture(source=source, view=view)))
+        def asked(addon: Addon, editor: bpy.types.Context, place: Place, source: FrameSource, frame: Frame) -> Outcome[Mapping[Place, tuple[ViewedPicture, ViewedPicture]]]:
+            def pair(browser: Browsing) -> Outcome[Mapping[Place, tuple[ViewedPicture, ViewedPicture]]]:
+                if not browser.difference:
+                    return Ok({})
+                earlier = self.earlier(addon, editor, (source, frame), browsing=browser)
+                return _requests(combined(earlier, self.frames.view(editor)).map(lambda before, view: (before, ViewedPicture(source=source, view=view))), place)
 
-            return self.browsing.read(addon, editor).bind(lambda browser: _unless_absent(pair()) if browser.difference else Ok(None))
+            return self.browsing.read(addon, editor).bind(pair)
 
         def seen(addon: Addon, pair: tuple[ViewedPicture, ViewedPicture]) -> Outcome[Plane]:
             before, after = pair
@@ -309,7 +312,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def before(self, addon: Addon, context: bpy.types.Context) -> Outcome[Option[Captioned]]:
         """Returns the before frame of the editor's picture once it is ready, with its own name and that of the shown picture."""
-        history, place = HISTORY[addon], self.frames.place(addon, context)
+        history = HISTORY[addon]
 
         def named(picture: ViewedPicture) -> str:
             if not picture.effects:
@@ -322,8 +325,8 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 case _:
                     return "Removed render"
 
-        match place.bind(partial(self.pictures.asked, addon)), self.frames.made(self.pictures, addon, context), shown_image(context.space_data):
-            case Some(picture), Some(plane), Some(image):
+        match self.frames.shown(self.pictures, addon, context), shown_image(context.space_data):
+            case Some((_, picture, plane)), Some(image):
                 shown = history.shown(context).map(lambda render: render.title).default_value(image.name)
                 return plane.texture.map(lambda texture: Some((texture, (named(picture), shown))))
             case _:
@@ -338,13 +341,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def compare(self) -> ImageComparison:
         """Before frame over the shown picture."""
-        return ImageComparison(
-            key=f"{self.browsing.key}_compare",
-            icon=self.icon,
-            read=self.before,
-            kinds=("IMAGE", "MULTILAYER", "RENDER_RESULT"),
-            triggers=lambda addon: (self.pictures.changed(addon), HISTORY[addon].changed),
-        )
+        return ImageComparison(key=f"{self.browsing.key}_compare", icon=self.icon, read=self.before, shown=PICTURE, triggers=lambda addon: (self.pictures.changed(addon), HISTORY[addon].changed))
 
     # --- [MEASURING]
 
@@ -387,8 +384,8 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         addon, context, answers = call.addon, call.context, VERSIONS[call.addon]
 
         def against(browser: Browsing) -> Outcome[ViewedPicture]:
-            shown = self._on_screen(addon, context) if browser.baseline == Baseline.VIEW_LAYER.name else Ok(None)
-            return shown.bind(partial(self.earlier, addon, context))
+            shown = self._on_screen(addon, context) if Baseline[browser.baseline] is Baseline.VIEW_LAYER else Ok(None)
+            return shown.bind(partial(self.earlier, addon, context, browsing=browser))
 
         def compared(request: tuple[tuple[Frame, ViewedPicture], tuple[tuple[str, Picture], ...], DisplayView]) -> Generator[float, None, Outcome[OperatorResult]]:
             before, found, view = request
@@ -541,8 +538,8 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return Operator.of(Opening, options=frozenset(), describe=describe)(self.open_render)
 
     @cached_property
-    def commands(self) -> tuple[tuple[Operator | Operator[Noting] | Operator[Finding] | Operator[Opening], ...], ...]:
-        """History actions in the order shared by registration and the panel."""
+    def panel(self) -> Panel:
+        """History gallery, its commands and the versions of a frame. Each button registers the command it runs."""
         direct = Operator.of(options=frozenset())
         finding = Operator.of(
             Finding,
@@ -551,7 +548,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             options=frozenset(),
             callbacks=lambda addon: {"render": PropertyCallbacks[Finding](items=lambda _owner, _context: items_or_none(self.listed(addon, lambda render: render.summary)))},
         )
-        return (
+        commands = (
             (finding(self.find_render),),
             (Operator.of()(self.restore_settings), direct(self.compare_settings), self.opening),
             (direct(self.measure_difference), Operator.of(Noting, invoke=Popup.dialog(), seed=self.noted, options=frozenset())(self.edit_note)),
@@ -562,17 +559,8 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             ),
         )
 
-    @cached_property
-    def batches(self) -> tuple[Operator, Operator]:
-        """Commands measuring every version, and exporting them with the difference."""
-        return Operator.of(icon="ARROW_LEFTRIGHT", options=frozenset())(self.compare_versions), Operator.of(icon="EXPORT", options=frozenset(), invoke=OpenFolder())(self.export_versions)
-
-    # --- [SECTIONS]
-
-    @property
-    def panel(self) -> Panel:
-        """Render History panel: the before frame, its gallery with the chosen render's date and note, the difference tint, the command groups, and the versions of the frame."""
-        compared, exported = self.batches
+        compared = Operator.of(icon="ARROW_LEFTRIGHT", options=frozenset())(self.compare_versions)
+        exported = Operator.of(icon="EXPORT", options=frozenset(), invoke=OpenFolder())(self.export_versions)
         versions = (*properties(self.browsing, "files"), Layout.row(Button(compared, text="Compare"), Button(exported, text="Export..."), align=True), JobProgress())
         return Panel(
             key="render_history",
@@ -581,7 +569,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 Property(DataPath(self.browsing, "shown"), draw=icon_view),
                 Label(self.described),
                 *properties(self.browsing, "difference"),
-                *(Layout(Layout.separator("LINE"), Layout.grid(*map(Button, group), align=True)) for group in self.commands),
+                *(Layout(Layout.separator("LINE"), Layout.grid(*map(Button, group), align=True)) for group in commands),
                 Panel(key="versions", title="Versions", items=(*versions, Layout(self.draw_versions, prerequisites=(VERSIONS, self.opening))), default_closed=True),
             ),
             default_closed=True,
@@ -603,8 +591,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return Ok(None)
 
         return (
-            *chain.from_iterable(self.commands),
-            *self.batches,
+            self.panel,
             self.compare,
             Subscription(self.compare.settings, ("mode",), refreshed),
             Subscription(self.browsing, None, refreshed),
@@ -616,9 +603,9 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _unless_absent[T](found: Outcome[T], /) -> Outcome[T | None]:
-    """Answers nothing where there is no picture to compare with, and passes every other fault on."""
-    return Ok(None) if isinstance(found, Error) and all(fault.reason is Reason.ABSENT for fault in found.error) else found
+def _requests[T](found: Outcome[T], /, *places: Place) -> Outcome[Mapping[Place, T]]:
+    """Skips a missing picture, preserving every other refusal."""
+    return Ok({}) if isinstance(found, Error) and all(fault.reason is Reason.ABSENT for fault in found.error) else found.map(lambda picture: dict.fromkeys(places, picture))
 
 
 def _open_slot(addon: Addon, context: bpy.types.Context, number: int, /) -> Outcome[bpy.types.Image]:

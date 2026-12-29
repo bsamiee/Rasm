@@ -6,6 +6,7 @@ import bpy
 from expression import Ok
 import pytest
 
+from rasm.addons.operators.operator import OperatorType
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.plugin import BlendFile
 from rasm.datablocks.errors import BlenderReason
@@ -13,7 +14,7 @@ from rasm.datablocks.operators import call_operator, OperatorValue
 from rasm.datablocks.rna.enums import enum_flag
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.trees.links import endpoints
-from rasm.records.faults import Outcome, Reason
+from rasm.records.faults import Reason
 from rasm.render.files.controls import FileOutputs
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.view_layers.controls import collection_state, freestyle_copy, LayerControls, view_layer_rename, view_layer_solo, view_layer_split, view_layer_tint
@@ -25,7 +26,7 @@ from rasm.testing.outcomes import refused, settled
 
 def test_view_layer_split_isolates_top_level_collections_is_idempotent_and_persists_across_reload(registered: Registered, scene: bpy.types.Scene, blend_file: BlendFile) -> None:
     """Persist collection isolation without creating duplicates on repeat."""
-    split = registered((LayerControls(),)).name(bpy.types.Operator, view_layer_split.key)
+    split = view_layer_split.idname(registered((LayerControls(),)))
     names = ("Hero", "Props", "Env")
     for name in names:
         scene.collection.children.link(bpy.data.collections.new(name))
@@ -51,42 +52,40 @@ def test_view_layer_rename_handles_cyclic_swap_and_solo_tint_override_and_restri
     second = scene.view_layers.new("03_Shot")
     third = scene.view_layers.new("01_Shot")
 
-    def called(key: str, /, **properties: OperatorValue) -> Outcome[object]:
-        return call_operator(addon.name(bpy.types.Operator, key), properties)
+    def run(command: OperatorType, /, **properties: OperatorValue) -> None:
+        settled(call_operator(command.idname(addon), properties))
 
-    settled(called(view_layer_rename.key, template="{order:2}_{layer}", scope="SCENE"))
+    run(view_layer_rename, template="{order:2}_{layer}", scope="SCENE")
     assert tuple((layer, layer.name) for layer in scene.view_layers) == ((first, "01_Shot"), (second, "02_Shot"), (third, "03_Shot"))
 
     with bpy.context.temp_override(scene=scene, view_layer=second):
-        settled(called(view_layer_solo.key))
+        run(view_layer_solo)
     assert [layer.use for layer in scene.view_layers] == [False, True, False]
     third.use = True
 
     with bpy.context.temp_override(scene=scene, view_layer=first):
-        settled(called(controls.override.key, setup="CLAY"))
+        run(controls.override, setup="CLAY")
         assert first.material_override is not None
-        settled(called(controls.override.key, setup="CLAY"))
+        run(controls.override, setup="CLAY")
         assert scene.view_layers[first.name].material_override is None
 
-    parent_col = bpy.data.collections.new("ParentCol")
-    child_col = bpy.data.collections.new("ChildCol")
-    sibling_col = bpy.data.collections.new("SiblingCol")
+    parent_col, child_col, sibling_col = map(bpy.data.collections.new, ("ParentCol", "ChildCol", "SiblingCol"))
     parent_col.children.link(child_col)
     scene.collection.children.link(parent_col)
     scene.collection.children.link(sibling_col)
 
-    settled(called(view_layer_tint.key, palette="WONG"))
+    run(view_layer_tint, palette="WONG")
     tagged = settled(controls.attachment.bound(addon))
     assert len({tuple(round(float(channel), 4) for channel in tagged.struct(layer).color) for layer in scene.view_layers}) == 3
 
-    settled(called(collection_state.key, layer=first.name, collection=parent_col.session_uid, flag="exclude", value=True, extent="CHILDREN"))
-    parent_lc = first.layer_collection.children["ParentCol"]
+    run(collection_state, layer=first.name, collection=parent_col.session_uid, flag="exclude", value=True, extent="CHILDREN")
+    parent_lc = first.layer_collection.children[parent_col.name]
     assert parent_lc.exclude
-    assert parent_lc.children["ChildCol"].exclude
-    assert not first.layer_collection.children["SiblingCol"].exclude
+    assert parent_lc.children[child_col.name].exclude
+    assert not first.layer_collection.children[sibling_col.name].exclude
 
-    settled(called(collection_state.key, layer=first.name, collection=sibling_col.session_uid, flag="holdout", value=True, extent="ISOLATE"))
-    assert first.layer_collection.children["SiblingCol"].holdout
+    run(collection_state, layer=first.name, collection=sibling_col.session_uid, flag="holdout", value=True, extent="ISOLATE")
+    assert first.layer_collection.children[sibling_col.name].holdout
     assert not parent_lc.holdout
 
 
@@ -162,7 +161,7 @@ def test_freestyle_copy_propagates_settings_linesets_and_style_modifiers(registe
     lineset.linestyle.color_modifiers.new(name="DepthTint", type="DISTANCE_FROM_CAMERA")
 
     with bpy.context.temp_override(scene=scene, view_layer=src):
-        settled(call_operator(addon.name(bpy.types.Operator, freestyle_copy.key), {}))
+        settled(call_operator(freestyle_copy.idname(addon), {}))
 
     assert dst.freestyle_settings.crease_angle == pytest.approx(1.25)
     assert tuple(dst.freestyle_settings.linesets.keys()) == tuple(src.freestyle_settings.linesets.keys())

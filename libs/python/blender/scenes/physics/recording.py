@@ -2,11 +2,10 @@
 
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import ExitStack
-from functools import cache, partial
+from functools import cache, cached_property, partial
 from itertools import product
 import math
 from time import monotonic
-from types import MappingProxyType
 from typing import Final, Self
 
 import bmesh
@@ -27,6 +26,7 @@ from rasm.datablocks.rna.descriptors import member_values
 from rasm.datablocks.rna.structs import PropertyArray
 from rasm.datablocks.rna.values import length_scale
 from rasm.nodes.trees.links import nested
+from rasm.physics.grids import Quantity
 from rasm.physics.settings import BODY, BoxSide, FluidBody, FluidDomain, FluidFuel, FluidPart, FluidRole, FluidShape, FluidSource, Medium, PART, SOURCE, SourceKind
 from rasm.physics.shapes import MeshField, Surface
 from rasm.physics.volumes import DOMAIN
@@ -81,7 +81,7 @@ class Recording(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     step: float
     first: int
     stride: int
-    quantities: tuple[str, ...]
+    quantities: tuple[Quantity, ...]
     air: float
 
     @property
@@ -90,13 +90,12 @@ class Recording(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return range(self.first, len(self.moments), self.stride)
 
 
-class _Row(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """What an object states of itself at one step, with the noises its numbers follow by name."""
+class _Source(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """One source at a step, its noise fields and the quantities it contributes."""
 
     values: Mapping[str, object]
-    fields: Mapping[str, object] = MappingProxyType({})
-    dyed: bool = False
-    burning: bool = False
+    fields: Mapping[str, object]
+    quantities: tuple[Quantity, ...]
 
 
 class _Instance(msgspec.Struct, frozen=True):
@@ -111,14 +110,13 @@ class _Moment(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Scene of the solver at one step, whether a source dyes its smoke in it, and where everything lay for the next one to move from."""
 
     scene: Mapping[str, object]
-    dyed: bool
-    burning: bool
+    quantities: frozenset[Quantity]
     placements: Mapping[_Instance, Matrix]
     location: tuple[float, float, float]
     travel: tuple[float, float, float] | None
 
 
-class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     """What reads the objects of a scene at the frame it stands at."""
 
     scene: IdReference[bpy.types.Scene]
@@ -128,7 +126,8 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     sources: Attached[FluidSource]
     bodies: Attached[FluidBody]
     parts: Attached[FluidPart]
-    records: Records
+    numbers: Mapping[str, int]
+    look: Callable[[str, str], Mapping[str, tuple[float, ...]]]
     box: Box
     step: float
     scale: float
@@ -137,31 +136,27 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     span: range
     first: int
     stride: int
-    refinement: int
-    closed: frozenset[str]
-    use_velocity: bool
+    made: Mapping[str, object]
+    quantities: frozenset[Quantity]
     fuel: FluidFuel
     share: Callable[[Surface], Surface]
 
-    @property
+    @cached_property
     def air(self) -> float:
         """Kelvin of what fills the box."""
         return self.look("simulation_air", self.medium.name.lower())["temperature"][0]
 
-    def look(self, record: str, name: str, /) -> Mapping[str, tuple[float, ...]]:
-        """Reads the numbers of a look of the solver by member, those at 0 left out."""
-        values = self.records.listing.descriptions[record].presets[name].values
-        return {path: tuple(lane for lane in lanes if lane is not None) for path, lanes in values.items()}
-
-    def sample(self, moments: list[_Moment], count: int, /) -> Outcome[None]:
-        """Reads a slice, or a whole simulation that loses its state on a jump, before returning the frame and camera."""
+    def recording(self, addon: Addon, /) -> Generator[float, None, Outcome[Recording]]:
+        """Reads detached steps, giving back the frame and camera before each pause."""
+        start, stride = self.span.start, self.stride
+        count = (len(self.span) - 1) * stride + 1
+        moments = list[_Moment]()
 
         def read(scene: bpy.types.Scene, domain: bpy.types.Object) -> Outcome[None]:
             found = next((layer for layer in scene.view_layers if layer.as_pointer() == self.layer), None)
             return present(scene, bpy.types.ViewLayer, found).bind(partial(advance, scene, domain))
 
         def advance(scene: bpy.types.Scene, domain: bpy.types.Object, layer: bpy.types.ViewLayer) -> Outcome[None]:
-            start, stride = self.span.start, self.stride
             zones, first = (), None
             if not moments:
                 graph = evaluated_depsgraph(layer)
@@ -211,7 +206,29 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                         break
             return Ok(None)
 
-        return combined(self.scene.resolve(), self.domain.resolve()).bind(read)
+        while len(moments) < count:
+            if addon.scheduler.playing or bpy.app.is_job_running("RENDER") or bpy.app.is_job_running("RENDER_PREVIEW"):
+                return Error(Fault.of(Reason.UNMET, self.scene, member="a stopped timeline and no render while reading smoke"))
+            sampled = combined(self.scene.resolve(), self.domain.resolve()).bind(read)
+            if isinstance(sampled, Error):
+                return sampled
+            yield len(moments) / count
+
+        requested = self.quantities.union(field for moment in moments for field in moment.quantities)
+        tracked = sum(1 << self.numbers[field.value] for field in requested & {Quantity.COLOR, Quantity.MOTION})
+        fuel = self.fuel.name.lower() if Quantity.BURNING in requested else {"base": None}
+        return Ok(
+            Recording(
+                box=self.box,
+                made=self.made,
+                moments=tuple({**moment.scene, "fuel": fuel, "tracked": tracked} for moment in moments),
+                step=self.step,
+                first=self.first,
+                stride=stride,
+                quantities=tuple(field for field in Quantity if field in requested),
+                air=self.air,
+            )
+        )
 
     def moment(self, scene: bpy.types.Scene, box: bpy.types.Object, before: _Moment | None, graph: bpy.types.Depsgraph, /) -> Outcome[_Moment]:
         """States the scene of the solver at the frame Blender stands at, moved from the step before."""
@@ -236,30 +253,29 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         chosen = self.settings.struct(box).objects
         members = None if chosen is None else frozenset(map(IdReference.of, chosen.all_objects))
         drawn = ObjectInstances.of(graph, where=lambda item: item != box and self.parts.stored(item))
-        objects = {reference: original.evaluated_get(graph) for reference, original in IdReference.live(drawn.objects).items()}
-        roles = {reference: FluidRole(self.parts.struct(item).role) for reference, item in objects.items()}
+        objects = {
+            reference: (item, self.sources if role is FluidRole.SOURCE else self.bodies)
+            for reference, original in IdReference.live(drawn.objects).items()
+            for item in (original.evaluated_get(graph),)
+            if (role := FluidRole(self.parts.struct(item).role)) in {FluidRole.SOURCE, FluidRole.BODY}
+        }
 
-        def taking() -> Iterable[tuple[_Instance, FluidRole, Matrix]]:
+        def taking() -> Iterable[tuple[_Instance, Matrix]]:
             for index in numpy.flatnonzero(drawn.show_self):
                 source = drawn.objects[drawn.object_indices[index]]
                 parent = drawn.instancer_indices[index]
                 maker = drawn.instancers[parent] if parent >= 0 else None
-                role = roles.get(source)
-                included = members is None or source in members or (maker is not None and maker[0] in members)
-                if included and (role is FluidRole.SOURCE or role is FluidRole.BODY):
+                if source in objects and (members is None or source in members or (maker is not None and maker[0] in members)):
                     key = _Instance(source, maker, tuple(drawn.persistent_id[index].tolist()))
-                    yield key, role, inverse @ Matrix(drawn.matrix_world[index].tolist())
+                    yield key, inverse @ Matrix(drawn.matrix_world[index].tolist())
 
-        def placed(index: int, key: _Instance, role: FluidRole, placement: Matrix) -> Outcome[tuple[_Instance, FluidRole, Matrix, _Row | None]]:
-            item = objects[key.source]
-            part = self.sources.struct(item) if role is FluidRole.SOURCE else self.bodies.struct(item)
-            earlier = None if before is None else before.placements.get(key)
-            return self._row(index, item, part, graph, placement, earlier).map(lambda row: (key, role, placement, row))
+        placements = tuple(taking())
+        previous = {} if before is None else before.placements
 
-        def stated(found: tuple[tuple[_Instance, FluidRole, Matrix, _Row | None], ...]) -> Outcome[_Moment]:
-            sources, bodies = (tuple(row for _, role, _, row in found if role is wanted and row is not None) for wanted in (FluidRole.SOURCE, FluidRole.BODY))
-            burning = any(row.burning for row in sources)
-            if burning and self.medium is not Medium.AIR:
+        def stated(found: tuple[_Source | Mapping[str, object] | None, ...]) -> Outcome[_Moment]:
+            sources = tuple(row for row in found if isinstance(row, _Source))
+            quantities = frozenset(field for row in sources for field in row.quantities)
+            if Quantity.BURNING in quantities and self.medium is not Medium.AIR:
                 return Error(Fault.of(Reason.OUTSIDE, box, self.medium, member="a box of air, as nothing burns in water"))
             fields = {name: noise for row in sources for name, noise in row.fields.items()}
             scene = {
@@ -268,50 +284,25 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 "air": medium,
                 **({"fields": fields} if fields else {}),
                 "sources": tuple(row.values for row in sources),
-                "bodies": tuple(row.values for row in bodies),
+                "bodies": tuple(row for row in found if isinstance(row, Mapping)),
             }
-            return Ok(
-                _Moment(
-                    scene=scene,
-                    dyed=any(row.dyed for row in sources),
-                    burning=burning,
-                    placements={key: placement for key, _, placement, _ in found},
-                    location=_three(location),
-                    travel=None if before is None else _three(travel),
-                )
-            )
+            return Ok(_Moment(scene=scene, quantities=quantities, placements=dict(placements), location=_three(location), travel=None if before is None else _three(travel)))
 
-        return accumulated(placed(index, *row) for index, row in enumerate(taking())).bind(stated)
-
-    def recording(self, moments: tuple[_Moment, ...], /) -> Recording:
-        """States what the solver is made from, and which quantities the frames hold."""
-        dyed = any(moment.dyed for moment in moments)
-        burning = ("temperature", "burning") if any(moment.burning for moment in moments) else ()
-        quantities = ("smoke", *burning, *(("color",) if dyed else ()), *(("motion",) if self.use_velocity else ()))
-        numbers = self.records.listing.interface.cases["simulation_quantity"]
-        tracked = sum(1 << numbers[name] for name in quantities if name in {"color", "motion"})
-        sides = tuple("closed" if side in self.closed else "open" for side in BoxSide)
-        lower, upper = sides[::2], sides[1::2]
-        resolution = {"cell": self.cell, "refinement": self.refinement, "courant": 2.0, "steps": 16, "cycles": 2}
-        return Recording(
-            box=self.box,
-            made={"domain": {"origin": self.box.origin, "size": self.box.size, "lower": lower, "upper": upper}, "resolution": resolution},
-            moments=tuple({**moment.scene, "fuel": self.fuel.name.lower() if burning else {"base": None}, "tracked": tracked} for moment in moments),
-            step=self.step,
-            first=self.first,
-            stride=self.stride,
-            quantities=quantities,
-            air=self.air,
-        )
+        rows = (self._row(index, *objects[key.source], graph, placement, previous.get(key)) for index, (key, placement) in enumerate(placements))
+        return accumulated(rows).bind(stated)
 
     # --- [ROWS]
 
-    def _row(self, index: int, item: bpy.types.Object, part: FluidSource | FluidBody, graph: bpy.types.Depsgraph, placement: Matrix, before: Matrix | None, /) -> Outcome[_Row | None]:
+    def _row(
+        self, index: int, item: bpy.types.Object, settings: Attached[FluidSource] | Attached[FluidBody], graph: bpy.types.Depsgraph, placement: Matrix, before: Matrix | None, /
+    ) -> Outcome[_Source | Mapping[str, object] | None]:
         """Measures one occurrence in the box, skipping closed sources, empty meshes and objects outside it."""
+        part = settings.struct(item)
         if (isinstance(part, FluidSource) and not part.amount) or (isinstance(item.data, bpy.types.Mesh) and not item.data.vertices):
             return Ok(None)
         reach, kind = part.growth * self.scale, FluidShape(part.shape)
-        corners = _corners(item)
+        radius = item.empty_display_size
+        corners = numpy.asarray(tuple(product((-radius, radius), repeat=3)) if item.data is None else item.bound_box, dtype=numpy.float64)
         matrix = numpy.asarray(placement, dtype=numpy.float64)
         placed = corners @ matrix[:3, :3].T + matrix[:3, 3]
         ends = numpy.stack((placed.min(axis=0) - reach, placed.max(axis=0) + reach))
@@ -323,35 +314,32 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         extent = Vector((numpy.abs(_three(scale)) * (last - first) / 2.0).tolist())
         travel, spin = _motion(before, placement, middle, self.step)
 
-        def shaped(shape: Mapping[str, object]) -> _Row:
+        def shaped(shape: Mapping[str, object]) -> _Source | Mapping[str, object]:
             if isinstance(part, FluidSource):
                 return self._source(index, part, placement, travel, extent, shape)
-            return _Row(
-                values={
-                    "shape": shape,
-                    "velocity": _three(travel),
-                    "spin": _three(spin),
-                    "openness": part.openness,
-                    "temperature": max(self.air + part.warmth, 0.0),
-                    "warming": part.warming if part.warmth else 0.0,
-                }
-            )
+            return {
+                "shape": shape,
+                "velocity": _three(travel),
+                "spin": _three(spin),
+                "openness": part.openness,
+                "temperature": max(self.air + part.warmth, 0.0),
+                "warming": part.warming if part.warmth else 0.0,
+            }
 
         solid = isinstance(item.data, bpy.types.Mesh | bpy.types.Curve | bpy.types.MetaBall) and (reach > 0.0 or min(_three(extent)) > 0.0)
         if kind is FluidShape.MESH and solid:
-            return self._surface(item, graph, placement, ends).map(lambda found: shaped(self._measuring(*found, ends, reach).shape) if len(found[0].triangles) else None)
+            return self._surface(item, graph, placement, ends, reach).map(lambda field: shaped(field.shape) if field is not None else None)
         grown = extent + Vector((reach,) * 3)
         radius = min(_three(grown)) if kind is FluidShape.BALL else 0.0
         return Ok(shaped({"center": _three(middle), "extent": _three(grown), "radius": radius, "turn": (turn.x, turn.y, turn.z, turn.w)}))
 
-    def _source(self, index: int, source: FluidSource, placement: Matrix, travel: Vector, extent: Vector, shape: Mapping[str, object], /) -> _Row:
+    def _source(self, index: int, source: FluidSource, placement: Matrix, travel: Vector, extent: Vector, shape: Mapping[str, object], /) -> _Source:
         """States the matter, heat and motion a source gives the flow."""
         kind, amount, color = SourceKind(source.kind), source.amount, _three(source.color)
-        look = self.look("simulation_fluid_source", _LOOKS[kind])
+        base = _LOOKS[kind]
+        look = self.look("simulation_fluid_source", base)
         velocity = placement.to_quaternion() @ (source.velocity * self.scale) + source.follow * travel
         moving = {"velocity": _three(velocity), "push": self.look("simulation_fluid_source", "kettle")["push"][0], "mouth": {"unsteadiness": source.unsteadiness, "seed": source.seed}}
-        dyed = kind in {SourceKind.SMOKE, SourceKind.COLD_FOG, SourceKind.INK} and color != (1.0, 1.0, 1.0)
-        matter = {"smoke": amount * look.get("matter.smoke", (0.0,))[0], **({"color": color} if dyed else {})}
         name = f"patches_{index}"
 
         def given(rate: float) -> object:
@@ -360,41 +348,44 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         rates = {part: given(look[f"rates.{part}"][0]) for part in ("temperature", "smoke") if f"rates.{part}" in look}
         match kind:
             case SourceKind.FIRE:
+                quantities = (Quantity.TEMPERATURE, Quantity.BURNING)
                 heat = self.look("simulation_fuel", self.fuel.name.lower())["heat"][0]
                 gives = {"rates": {**rates, "fuel": given(amount * _burner(source.flame_height * self.scale, extent) / heat)}}
             case SourceKind.WIND:
+                quantities = ()
                 gives = {}
             case SourceKind.SMOKE | SourceKind.COLD_FOG | SourceKind.INK:
+                quantities = (Quantity.COLOR,) if color != (1.0, 1.0, 1.0) else ()
+                matter = {"smoke": amount * look.get("matter.smoke", (0.0,))[0], **({"color": color} if quantities else {})}
                 warmth = {"temperature": max(self.air + source.warmth, 0.0)} if kind is SourceKind.SMOKE else {}
                 gives = {"matter": {**warmth, **matter}, "rates": rates, **({"active": (0.0, 1e9)} if kind is SourceKind.INK else {})}
         noise = {"stage": "field_noise", "place": {"basis": "site"}, "wavelength": (source.patches * self.scale,) * 3, "evolution": 3.0, "seed": source.seed + 1, "basis": "perlin"}
         fields = {name: {**noise, "octaves": {"detail": 0.0, "roughness": 0.5, "lacunarity": 2.0}}} if source.patches > 0.0 and gives else {}
-        row = {"base": _LOOKS[kind], **gives, **(moving if velocity.length > 0.0 else {})}
-        return _Row(values={**row, "shape": shape}, fields=fields, dyed=dyed, burning=kind is SourceKind.FIRE)
+        row = {"base": base, **gives, **(moving if velocity.length > 0.0 else {}), "shape": shape}
+        return _Source(values=row, fields=fields, quantities=quantities)
 
     # --- [SHAPES]
 
-    def _measuring(self, surface: Surface, placement: tuple[float, ...], ends: NDArray[numpy.float64], reach: float, /) -> MeshField:
-        """Has the way to a surface measured at every half cell of the motion, over the part of its bounds that lies in the box."""
-        cell = 0.5 * self.cell
-        first = numpy.asarray(self.box.origin)
-        low, high = numpy.maximum(ends[0] - 3.0 * cell, first - 2.0 * cell), numpy.minimum(ends[1] + 3.0 * cell, first + self.box.size + 2.0 * cell)
-        return MeshField(surface=surface, placement=placement, growth=reach, low=_three(low), high=_three(high), cell=cell)
-
-    def _surface(self, item: bpy.types.Object, graph: bpy.types.Depsgraph, placement: Matrix, ends: NDArray[numpy.float64], /) -> Outcome[tuple[Surface, tuple[float, ...]]]:
-        """Copies the triangles of an object once for all steps that read the same. Those of one far larger than the box are cut off beside it, and placed already."""
+    def _surface(self, item: bpy.types.Object, graph: bpy.types.Depsgraph, placement: Matrix, ends: NDArray[numpy.float64], reach: float, /) -> Outcome[MeshField | None]:
+        """Measures a shared mesh at half cells, cutting oversized meshes beside the box before sampling."""
         wide = bool((ends[1] - ends[0] > 8.0 * numpy.asarray(self.box.size)).any())
 
         def triangles(mesh: bpy.types.Mesh) -> tuple[NDArray[numpy.float32], NDArray[numpy.uint32]]:
             mesh.calc_loop_triangles()
             return member_values(mesh, "vertices", "co", numpy.float32), member_values(mesh, "loop_triangles", "vertices", numpy.int32).astype(numpy.uint32)
 
-        def shared(arrays: tuple[NDArray[numpy.float32], NDArray[numpy.uint32]]) -> tuple[Surface, tuple[float, ...]]:
-            surface = Surface(points=arrays[0], triangles=arrays[1])
-            return self.share(surface), tuple(value for row in (Matrix.Identity(4) if wide else placement) for value in row)
+        def measured(arrays: tuple[NDArray[numpy.float32], NDArray[numpy.uint32]]) -> MeshField | None:
+            points, faces = arrays
+            if not len(faces):
+                return None
+            surface = self.share(Surface(points=points, triangles=faces))
+            transform = tuple(value for row in (Matrix.Identity(4) if wide else placement) for value in row)
+            cell, first = 0.5 * self.cell, numpy.asarray(self.box.origin)
+            low, high = numpy.maximum(ends[0] - 3.0 * cell, first - 2.0 * cell), numpy.minimum(ends[1] + 3.0 * cell, first + self.box.size + 2.0 * cell)
+            return MeshField(surface=surface, placement=transform, growth=reach, low=_three(low), high=_three(high), cell=cell)
 
         with evaluated_mesh(item, graph) as held:
-            return held.map(lambda mesh: _cut(mesh, placement, self.box) if wide else triangles(mesh)).map(shared)
+            return held.map(lambda mesh: _cut(mesh, placement, self.box) if wide else triangles(mesh)).map(measured)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -408,9 +399,18 @@ def recorded(addon: Addon, scene: bpy.types.Scene, view_layer: bpy.types.ViewLay
     """
 
     def built(records: Records, parts: Attached[FluidPart], settings: Attached[FluidDomain], sources: Attached[FluidSource], bodies: Attached[FluidBody], box: Box) -> _Reader:
+        @cache
+        def look(record: str, name: str) -> Mapping[str, tuple[float, ...]]:
+            values = records.listing.descriptions[record].presets[name].values
+            return {path: tuple(lane for lane in lanes if lane is not None) for path, lanes in values.items()}
+
         held = settings.struct(domain)
         rate = scene.render.fps / scene.render.fps_base
         lead = math.ceil(held.lead * rate)
+        closed, cell = held.closed, max(box.size) / held.cells
+        sides = tuple("closed" if side in closed else "open" for side in BoxSide)
+        bounds = {"origin": box.origin, "size": box.size, "lower": sides[::2], "upper": sides[1::2]}
+        resolution = {"cell": cell, "refinement": held.refinement, "courant": 2.0, "steps": 16, "cycles": 2}
         return _Reader(
             scene=IdReference.of(scene),
             layer=view_layer.as_pointer(),
@@ -419,17 +419,17 @@ def recorded(addon: Addon, scene: bpy.types.Scene, view_layer: bpy.types.ViewLay
             sources=sources,
             bodies=bodies,
             parts=parts,
-            records=records,
+            numbers=records.listing.interface.cases["simulation_quantity"],
+            look=look,
             box=box,
             step=1.0 / (rate * held.substeps),
             scale=scale,
-            cell=max(box.size) / held.cells,
+            cell=cell,
             span=range(scene.frame_start - lead, scene.frame_end + 1),
             first=lead * held.substeps,
             stride=held.substeps,
-            closed=frozenset(held.closed),
-            refinement=held.refinement,
-            use_velocity=held.use_velocity,
+            made={"domain": bounds, "resolution": resolution},
+            quantities=frozenset((Quantity.SMOKE, Quantity.MOTION) if held.use_velocity else (Quantity.SMOKE,)),
             medium=Medium(held.medium),
             fuel=FluidFuel(held.fuel),
             share=cache(identity),
@@ -437,7 +437,7 @@ def recorded(addon: Addon, scene: bpy.types.Scene, view_layer: bpy.types.ViewLay
 
     scale = length_scale(scene)
     reader = combined(Records.read(SolverLibrary.shipped), PART.bound(addon), DOMAIN.bound(addon), SOURCE.bound(addon), BODY.bound(addon), Box.of(domain, scale)).map(built)
-    return continued(reader, partial(_recording, addon))
+    return continued(reader, lambda held: held.recording(addon))
 
 
 def _zones(item: bpy.types.Object, /) -> bool:
@@ -472,20 +472,6 @@ def _starts(scene: bpy.types.Scene, objects: tuple[bpy.types.Object, ...], span:
         yield from (bake.frame_start for modifier in item.modifiers if isinstance(modifier, bpy.types.NodesModifier) for bake in modifier.bakes if bake.use_custom_simulation_frame_range)
 
 
-def _recording(addon: Addon, reader: _Reader, /) -> Generator[float, None, Outcome[Recording]]:
-    """Reads detached steps, returning control only after the scene is restored."""
-    count = (len(reader.span) - 1) * reader.stride + 1
-    moments = list[_Moment]()
-    while len(moments) < count:
-        if addon.scheduler.playing or bpy.app.is_job_running("RENDER") or bpy.app.is_job_running("RENDER_PREVIEW"):
-            return Error(Fault.of(Reason.UNMET, reader.scene, member="a stopped timeline and no render while reading smoke"))
-        read = reader.sample(moments, count)
-        if isinstance(read, Error):
-            return read
-        yield len(moments) / count
-    return Ok(reader.recording(tuple(moments)))
-
-
 def _burner(height: float, extent: Vector, /) -> float:
     """Watts of a fire whose flames stand so high on average over a bed so wide, after Heskestad (1983)."""
     width = math.sqrt(16.0 * extent.x * extent.y / math.pi)
@@ -499,12 +485,6 @@ def _motion(before: Matrix | None, now: Matrix, about: Vector, interval: float, 
     axis, angle = (now.to_quaternion() @ before.to_quaternion().inverted()).to_axis_angle()
     travel = about - before @ (now.inverted_safe() @ about)
     return travel / interval, axis * (math.remainder(angle, math.tau) / interval)
-
-
-def _corners(item: bpy.types.Object, /) -> NDArray[numpy.float64]:
-    """Corners in object axes, using the display size of an empty."""
-    reach = item.empty_display_size
-    return numpy.asarray(tuple(product((-reach, reach), repeat=3)) if item.data is None else item.bound_box, dtype=numpy.float64)
 
 
 def _cut(mesh: bpy.types.Mesh, placement: Matrix, box: Box, /) -> tuple[NDArray[numpy.float32], NDArray[numpy.uint32]]:

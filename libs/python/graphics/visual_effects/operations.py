@@ -1,6 +1,6 @@
 """Operations of native libraries by name, their pictures and the results that feed the next."""
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Mapping
 import ctypes
 from functools import cached_property
 from itertools import chain
@@ -142,7 +142,15 @@ class Catalog(msgspec.Struct, frozen=True, eq=False, dict=True):
             A plan, or a fault for each unknown name with those nearest to it, for each output it is given itself, and for each value a record or role does not take.
         """
         at, roles = place or operation.name, self.roles(operation.name)
-        volumes = tuple(dict.fromkeys(_volumes(operation.record)))
+        given = len(_listed(operation.inputs.get("grid", ())))
+        volumes: dict[Volume, Volume] = {}
+
+        def numbered_volume(value: object, /) -> object:
+            if not isinstance(value, Volume):
+                return value
+            if value not in volumes:
+                volumes[value] = value.numbered(given + len(volumes) + 1)
+            return volumes[value]
 
         def numbered(names: Iterable[str], /) -> Outcome[dict[str, int]]:
             return keyed((role, named(at, role, roles)) for role in names)
@@ -156,15 +164,15 @@ class Catalog(msgspec.Struct, frozen=True, eq=False, dict=True):
         def built(inputs: dict[str, int], targets: dict[str, int], outputs: dict[str, int], first: int, pair: tuple[ctypes.Structure, ctypes.Structure | None], /) -> OperationPlan:
             record, graph = pair
             supplied = ((number + index, value) for role, number in inputs.items() for index, value in enumerate(_listed(operation.inputs[role])))
-            placed = ((first + index, volume.texture) for index, volume in enumerate(volumes))
+            placed = enumerate((volume.texture for volume in volumes), first)
             return OperationPlan(record=record, graph=graph, inputs=dict(chain(supplied, placed)), targets={number: operation.targets[role] for role, number in targets.items()}, outputs=outputs)
 
         def stated(planner: tuple[Records, Signature], /) -> Outcome[OperationPlan]:
             records, signature = planner
-            given = len(_listed(operation.inputs.get("grid", ())))
+            kind = signature.parameters[0].type
+            mapped = {name: mapped_value(value, numbered_volume) for name, value in operation.record.items()}
+            values = mapped if volumes else operation.record
             grid = named(at, "grid", roles).map(lambda number: number + given) if volumes else Ok(0)
-            slots = {volume: volume.numbered(index) for index, volume in enumerate(volumes, given + 1)}
-            kind, values = signature.parameters[0].type, _replaced(operation.record, slots) if slots else operation.record
             canvas = self.members(operation.name).get("canvas")
             record = records.canvas(kind, values, at) if canvas is not None and canvas.type == "effect_canvas" else records.record(kind, values, at).map(lambda row: (row, None))
             return combined(numbered(operation.inputs), numbered(operation.targets), keyed((role, returned(role)) for role in operation.outputs), grid, record).map(built)
@@ -179,34 +187,15 @@ def _listed(value: Input | tuple[Input, ...], /) -> tuple[Input, ...]:
     return (value,) if isinstance(value, Texture | Buffer | Result) else value
 
 
-def _volumes(value: object, /) -> Iterator[Volume]:
-    """Finds each volume a record names, in the order it names them."""
+def mapped_value(value: object, transform: Callable[[object], object], /) -> object:
+    """Transforms each leaf in member and array order."""
     match value:
-        case Volume():
-            return iter((value,))
         case Mapping():
-            return chain.from_iterable(map(_volumes, value.values()))
+            return {name: mapped_value(member, transform) for name, member in value.items()}
         case list() | tuple():
-            return chain.from_iterable(map(_volumes, value))
+            return tuple(mapped_value(item, transform) for item in value)
         case _:
-            return iter(())
-
-
-def _replaced(value: Mapping[str, object], slots: Mapping[Volume, Volume], /) -> dict[str, object]:
-    """Puts each volume in its place under its number."""
-
-    def placed(held: object, /) -> object:
-        match held:
-            case Volume():
-                return slots[held]
-            case Mapping():
-                return _replaced({str(name): member for name, member in held.items()}, slots)
-            case list() | tuple():
-                return tuple(map(placed, held))
-            case _:
-                return held
-
-    return {name: placed(member) for name, member in value.items()}
+            return transform(value)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

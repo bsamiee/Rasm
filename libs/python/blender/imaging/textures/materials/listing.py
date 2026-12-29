@@ -75,8 +75,9 @@ class Control(rasm.bindings.listing.Control, frozen=True, kw_only=True):
     def stated(self, lanes: Iterable[float | None], /) -> ControlValue:
         """Returns lanes as a design states them, a lone one as it is and a choice by its name, `None` standing for a number without end."""
         numbers = tuple(self.number(math.inf if lane is None else lane) for lane in lanes)
-        names = {case.value: case.name for case in reversed(self.cases)}
-        return numbers if self.lanes > 1 else names.get(int(numbers[0]), numbers[0]) if names else numbers[0]
+        if self.lanes > 1:
+            return numbers
+        return next((case.name for case in self.cases if case.value == int(numbers[0])), numbers[0])
 
 
 class SlotKind(StrEnum):
@@ -123,7 +124,7 @@ class Preset(msgspec.Struct, frozen=True):
     values: Mapping[str, tuple[int | float | None, ...]] = msgspec.field(default_factory=dict)
     names: Mapping[str, str] = msgspec.field(default_factory=dict)
     rows: "Mapping[str, tuple[Preset, ...]]" = msgspec.field(default_factory=dict)
-    follows: Mapping[str, object] = msgspec.field(default_factory=dict)
+    follows: Mapping[str, Mapping[str, object]] = msgspec.field(default_factory=dict)
     source: str = ""
     bases: Mapping[str, str] = msgspec.field(default_factory=dict)
     title: str = ""
@@ -156,9 +157,13 @@ class Part(Described, frozen=True, kw_only=True, eq=False, dict=True):
     _records: "Callable[[str], Part]"
 
     @cached_property
+    def _controls(self) -> Mapping[str, Control]:
+        return {control.path: control for control in self.controls}
+
+    @cached_property
     def settings(self) -> tuple[Preset, ...]:
         """Its presets, each laid out by the entries and names of its lists."""
-        return tuple(_settled(preset, self, self._records) for preset in self._presets)
+        return tuple(map(self.settled, self._presets))
 
     @cached_property
     def bases(self) -> Mapping[str, Preset]:
@@ -167,12 +172,12 @@ class Part(Described, frozen=True, kw_only=True, eq=False, dict=True):
 
     def standard(self, preset: Preset | None = None, /) -> Mapping[str, ControlValue | None]:
         """Returns every control by path as one of its presets gives it, those of the entries it lists included, or as it starts without one. One that follows a field there is `None`."""
-        held = preset or Preset()
+        held, controls = preset or Preset(), self._controls
         rows = ((f"{slot.path}[{index}]", slot.record, row) for slot in self.slots if slot.record is not None for index, row in enumerate(held.rows.get(slot.path, ())))
         return {
             **{
-                control.path: None if control.path in held.follows else held.names.get(control.path, control.stated(held.values[control.path]) if control.path in held.values else control.unstated)
-                for control in self.controls
+                path: None if path in held.follows else held.names[path] if path in held.names else control.stated(held.values[path]) if path in held.values else control.unstated
+                for path, control in controls.items()
             },
             **{joined(place, path): value for place, record, row in rows for path, value in record.standard(row).items()},
         }
@@ -190,6 +195,47 @@ class Part(Described, frozen=True, kw_only=True, eq=False, dict=True):
 
         bases = ((f"{path}.base", name) for path, name in preset.bases.items() if path)
         return nested_record((path_steps(path), value) for path, value in chain(entries(preset, ""), bases, self.standard(preset).items()) if value is not None)
+
+    def settled(self, preset: Preset, around: tuple[tuple[Preset, str], ...] = (), /) -> Preset:
+        """Lays the arrays of a setting out by entry, names what the number of an entry or a word stands for, and states the fields it follows, `around` the settings a row lies in with its place there."""
+        arrays = {control.path.rpartition("[")[0]: control.lanes for control in self.controls if control.path.endswith("]")}
+        values = dict(
+            chain.from_iterable(
+                ((f"{path}[{index}]", entry) for index, entry in enumerate(batched(held, arrays[path], strict=True))) if path in arrays else ((path, held),) for path, held in preset.values.items()
+            )
+        )
+
+        def enclosing(path: str, /) -> tuple[tuple[Preset, str], ...]:
+            steps = path.split(".")[:-1]
+            return *((preset, ".".join(steps[:count])) for count in range(len(steps), -1, -1)), *around
+
+        def called(control: Control, /) -> str:
+            number, frames = int(values[control.path][0] or 0), enclosing(control.path)
+            if not control.entries:
+                return next((name for held, _ in frames for word, name in _words(held) if word == number), "")
+            lists = (_entries(held, joined(place, control.entries)) for held, place in frames)
+            return next((names[number - 1] for names in lists if 0 < number <= len(names)), "")
+
+        def followed(path: str, answer: Mapping[str, object], /) -> Mapping[str, object]:
+            """States what a control or a guide follows, a guide giving its numbers as they are."""
+            control, knots = self._controls.get(path), msgspec.convert(answer.get("knots", ()), tuple[tuple[float, tuple[float | None, ...]], ...])
+            points = {"knots": [[place, control.stated(lanes) if control is not None else lanes if len(lanes) > 1 else lanes[0]] for place, lanes in knots]} if knots else {}
+            if "field" not in answer:
+                return {**answer, **points}
+            field = msgspec.convert(answer["field"], dict[str, object])
+            stage = self._records(str(field["stage"]))
+            return {**answer, **points, "field": stage.document(stage.settled(msgspec.convert(field, Preset)))}
+
+        lists = {slot.path: slot.record for slot in self.slots if slot.record is not None}
+        rows = {path: tuple(lists[path].settled(row, enclosing(path)) for row in held) for path, held in preset.rows.items()}
+        return msgspec.structs.replace(
+            preset,
+            values={control.path: values[control.path] for control in self.controls if control.path in values and not control.named},
+            names={**preset.names, **{control.path: name for control in self.controls if control.path in values and control.named and (name := called(control))}},
+            rows=rows,
+            follows={path: followed(path, answer) for path, answer in preset.follows.items()},
+            bases={**preset.bases, **{joined(f"{path}[{index}]", place): base for path, held in rows.items() for index, row in enumerate(held) for place, base in row.bases.items()}},
+        )
 
 
 class Role(StrEnum):
@@ -324,9 +370,9 @@ class Listing(Shipped, frozen=True, kw_only=True, eq=False, dict=True):
 
     def channel(self, name: str, /) -> Outcome[Channel]:
         """Finds a property by the name files use, a fault telling that name where a design's own was given."""
-        own = next((channel.exchange for channel in self.properties if channel.name == name), None)
-        held = named("listing", name, self.channels)
-        return held if own is None or held.is_ok() else Error(Fault.of(Reason.ABSENT, "listing", f"Files name it {own}", member=name))
+        if name not in self.channels and (own := next((channel.exchange for channel in self.properties if channel.name == name), None)) is not None:
+            return Error(Fault.of(Reason.ABSENT, "listing", f"Files name it {own}", member=name))
+        return named("listing", name, self.channels)
 
     @cached_property
     def subchannels(self) -> Mapping[str, tuple[str, "slice[int, int, None]"]]:
@@ -401,48 +447,6 @@ def _parts(records: Mapping[str, _Record], /) -> tuple[Part, ...]:
         )
 
     return tuple(map(part, records))
-
-
-def _settled(preset: Preset, part: Part, records: Callable[[str], Part], around: tuple[tuple[Preset, str], ...] = (), /) -> Preset:
-    """Lays the arrays of a setting out by entry, names what the number of an entry or a word stands for, and states the fields it follows, `around` the settings a row lies in with its place there."""
-    arrays = {control.path.rpartition("[")[0]: control.lanes for control in part.controls if control.path.endswith("]")}
-    values = dict(
-        chain.from_iterable(
-            ((f"{path}[{index}]", entry) for index, entry in enumerate(batched(held, arrays[path], strict=True))) if path in arrays else ((path, held),) for path, held in preset.values.items()
-        )
-    )
-
-    def enclosing(path: str, /) -> tuple[tuple[Preset, str], ...]:
-        steps = path.split(".")[:-1]
-        return *((preset, ".".join(steps[:count])) for count in range(len(steps), -1, -1)), *around
-
-    def called(control: Control, /) -> str:
-        number, frames = int(values[control.path][0] or 0), enclosing(control.path)
-        if not control.entries:
-            return next((name for held, _ in frames for word, name in _words(held) if word == number), "")
-        lists = (_entries(held, joined(place, control.entries)) for held, place in frames)
-        return next((names[number - 1] for names in lists if 0 < number <= len(names)), "")
-
-    def followed(path: str, answer: Mapping[str, object], /) -> Mapping[str, object]:
-        """States what a control or a guide follows, a guide giving its numbers as they are."""
-        control, knots = controls.get(path), msgspec.convert(answer.get("knots", ()), tuple[tuple[float, tuple[float | None, ...]], ...])
-        points = {"knots": [[place, control.stated(lanes) if control is not None else lanes if len(lanes) > 1 else lanes[0]] for place, lanes in knots]} if knots else {}
-        if "field" not in answer:
-            return {**answer, **points}
-        field = msgspec.convert(answer["field"], dict[str, object])
-        stage = records(str(field["stage"]))
-        return {**answer, **points, "field": stage.document(_settled(msgspec.convert(field, Preset), stage, records))}
-
-    controls, lists = {control.path: control for control in part.controls}, {slot.path: slot.record for slot in part.slots if slot.record is not None}
-    rows = {path: tuple(_settled(row, lists[path], records, enclosing(path)) for row in held) for path, held in preset.rows.items()}
-    return msgspec.structs.replace(
-        preset,
-        values={control.path: values[control.path] for control in part.controls if control.path in values and not control.named},
-        names={**preset.names, **{control.path: name for control in part.controls if control.path in values and control.named and (name := called(control))}},
-        rows=rows,
-        follows={path: followed(path, msgspec.convert(answer, dict[str, object])) for path, answer in preset.follows.items()},
-        bases={**preset.bases, **{joined(f"{path}[{index}]", place): base for path, held in rows.items() for index, row in enumerate(held) for place, base in row.bases.items()}},
-    )
 
 
 def _entries(preset: Preset, place: str, /) -> tuple[str, ...]:

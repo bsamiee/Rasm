@@ -96,6 +96,11 @@ class Compared(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     measures: Mapping[str, float] = {}
     readings: Mapping[str, str] = {}
 
+    @property
+    def reference_provenance(self) -> Provenance:
+        """Provenance of the reference side, or an empty provenance when absent."""
+        return self.origins.get(Side.REFERENCE, Provenance())
+
 
 class Comparison(Compared, frozen=True, kw_only=True, dict=True):
     """Matched views, control frames, randomized trials, measurements, and raster index for one subject."""
@@ -146,11 +151,6 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
         return (*shown, *few, *filter(None, (self.missing,)), *self.omitted)
 
     @property
-    def reference_provenance(self) -> Provenance:
-        """Provenance of the reference side, or an empty provenance when absent."""
-        return self.origins.get(Side.REFERENCE, Provenance())
-
-    @property
     def sample_limits(self) -> tuple[int, int]:
         """Minimum independent samples required and maximum test pairs shown."""
         return (5, MAX_TRIALS) if self.reference_provenance.route.recorded else (CONTEST_PAIRS, CONTEST_PAIRS)
@@ -169,6 +169,11 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
     def pictures(self) -> Mapping[str, Frame]:
         """Includes the extra reference crops used as controls."""
         return {frame.file: frame for frame in self.frames}
+
+    @cached_property
+    def references(self) -> Mapping[str, tuple[Frame, ...]]:
+        """Reference views paired with each candidate picture, in presentation order."""
+        return grouped((own.file, other) for own, other in self.matching.pairs)
 
     @cached_property
     def independent_samples(self) -> int:
@@ -248,7 +253,7 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
             made, unseen = textures[::2], {Measure.PALETTE for own, _ in pairs if own.gray}
             apart = {measure: value for measure, value in relative_differences(made, textures[1::2]).items() if measure not in unseen}
             summary_measures = ("fine detail", Measure.EDGES), ("tone range", Measure.TONE_RANGE), ("hue spread", Measure.PALETTE)
-            kept = {name: float(numpy.median([patch.value(measure) for patch in made])) for name, measure in summary_measures if measure not in unseen}
+            kept = {name: float(numpy.median([measure.statistic(patch) for patch in made])) for name, measure in summary_measures if measure not in unseen}
             return copy.replace(
                 self,
                 measures={str(measure): abs(value) for measure, value in apart.items()},

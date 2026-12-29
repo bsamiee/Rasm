@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack
+from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 from typing import Final, override
@@ -43,14 +44,15 @@ _CLASSES: Final[tuple[type, ...]] = (
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
+@dataclass(slots=True, eq=False)
 class _Offer:
-    """The classes of one extension, registered while no later one offers its own."""
+    """Classes registered while no later extension offers its own."""
 
-    def __init__(self, classes: tuple[type, ...], /) -> None:
-        self.classes, self.held = classes, ExitStack()
+    classes: tuple[type, ...]
+    held: ExitStack = field(default_factory=ExitStack)
 
     def enter(self) -> Outcome[None]:
-        """Registers the classes, which Blender then gives every design of the open file."""
+        """Registers the classes and attaches this extension's material settings."""
 
         def attached() -> None:
             design = next(kind for kind in self.classes if issubclass(kind, MaterialDesign))

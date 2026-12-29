@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Annotated, TYPE_CHECKING
 
 import bpy
-from expression import Ok, option
+from expression import Ok
 from expression.collections import seq
 import msgspec
 
@@ -85,7 +85,7 @@ def _listed(library: AssetLibrary, /) -> Generator[Outcome[None]]:
             lifetime.callback(lambda: seq.iter(rows.remove)(found()))
             if found():
                 return Ok(None)
-            created = bpy_call(rows, rows.new, name=library.name, directory=str(folder)).map(option.of_optional)
+            created = bpy_call(rows, rows.new, name=library.name, directory=str(folder))
             return created.bind(lambda row: present(rows, library.name, row)).bind(lambda row: write(row, library.settings)).map(lambda _: None)
 
         folder = present(library.name, "local folder", library.folder)

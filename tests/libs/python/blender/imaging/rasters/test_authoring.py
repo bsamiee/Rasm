@@ -17,13 +17,16 @@ def _lut_view(name: str, gamma: float) -> PyOpenColorIO.ViewTransform:
     return PyOpenColorIO.ViewTransform(PyOpenColorIO.REFERENCE_SPACE_SCENE, name=name, fromReference=PyOpenColorIO.GroupTransform([table]))
 
 
-def _view_stage(config: PyOpenColorIO.Config, name: str, /) -> PyOpenColorIO.Transform:
-    """The transform a view the config holds runs from its reference space."""
+def _assert_view(config: PyOpenColorIO.Config, name: str, gamma: float, /, *, atol: float = 1e-4) -> None:
+    """Compare the staged transform with the power law at grid nodes."""
     view = config.getViewTransform(name)
     assert view is not None
     stage = view.getTransform(PyOpenColorIO.VIEWTRANSFORM_DIR_FROM_REFERENCE)
     assert stage is not None
-    return stage
+    probes = numpy.array([[0.25, 0.5, 0.75], [0.75, 0.25, 0.0]], dtype=numpy.float32)
+    transformed = probes.copy()
+    config.getProcessor(stage).getDefaultCPUProcessor().applyRGB(transformed)
+    numpy.testing.assert_allclose(transformed, numpy.power(probes, gamma), atol=atol, err_msg=name)
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -45,12 +48,8 @@ def test_staged_extracts_inline_luts_to_clf_filters_inactive_families_and_evalua
     assert utility_spaces
     assert all(map(merged.isInactiveColorSpace, utility_spaces))
 
-    probes = numpy.array([[0.25, 0.5, 0.75], [0.75, 0.25, 0.0]], dtype=numpy.float32)
-    direct = numpy.power(probes, 0.85)
     assert len(tuple(stage.glob("*.clf"))) == 1
-    staged_out = probes.copy()
-    merged.getProcessor(_view_stage(merged, "CustomGamma")).getDefaultCPUProcessor().applyRGB(staged_out)
-    numpy.testing.assert_allclose(staged_out, direct, atol=1e-4)
+    _assert_view(merged, "CustomGamma", 0.85)
 
 
 def test_keeping_retains_prior_custom_views_without_overwriting_new_ones(ocio_config: PyOpenColorIO.Config, tmp_path: pathlib.Path) -> None:
@@ -63,18 +62,15 @@ def test_keeping_retains_prior_custom_views_without_overwriting_new_ones(ocio_co
     replacement = _lut_view("SharedView", 0.9)
     added = _lut_view("FreshView", 0.8)
     kept_build = settled(ConfigBuild(view_transforms=(replacement, added)).keeping(ocio_config, prior))
-    assert tuple(vt.getName() for vt in kept_build.view_transforms) == ("LegacyView", "SharedView", "FreshView")
+    expected = {"LegacyView": 0.7, "SharedView": 0.9, "FreshView": 0.8}
+    assert tuple(vt.getName() for vt in kept_build.view_transforms) == tuple(expected)
 
     next_stage = tmp_path / "next"
     next_stage.mkdir()
     merged = settled(kept_build.staged(ocio_config, next_stage))
-    assert len(tuple(next_stage.glob("*.clf"))) == 3
-    probes = numpy.array([[0.25, 0.5, 0.75]], dtype=numpy.float32)
-    cases = (("LegacyView", 0.7), ("SharedView", 0.9), ("FreshView", 0.8))
-    for name, gamma in cases:
-        transformed = probes.copy()
-        merged.getProcessor(_view_stage(merged, name)).getDefaultCPUProcessor().applyRGB(transformed)
-        numpy.testing.assert_allclose(transformed, numpy.power(probes, gamma), atol=1e-4, err_msg=name)
+    assert len(tuple(next_stage.glob("*.clf"))) == len(expected)
+    for name, gamma in expected.items():
+        _assert_view(merged, name, gamma)
 
 
 def test_absorbed_archived_and_installed_produce_reopenable_configs(ocio_config: PyOpenColorIO.Config, tmp_path: pathlib.Path) -> None:
@@ -110,6 +106,4 @@ def test_absorbed_archived_and_installed_produce_reopenable_configs(ocio_config:
         transferred = probes.copy()
         config.getProcessor("ScaledRec709", "lin_rec709_scene").getDefaultCPUProcessor().applyRGB(transferred)
         numpy.testing.assert_allclose(transferred, probes * [2.0, 0.5, 1.25], atol=1e-5)
-        transformed = probes.copy()
-        config.getProcessor(_view_stage(config, "PackView")).getDefaultCPUProcessor().applyRGB(transformed)
-        numpy.testing.assert_allclose(transformed, numpy.power(probes, 0.8), atol=1e-5)
+        _assert_view(config, "PackView", 0.8, atol=1e-5)

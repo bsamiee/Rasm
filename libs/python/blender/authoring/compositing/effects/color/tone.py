@@ -15,14 +15,14 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.compositing.color.transform_nodes import tabled, TILES
-from rasm.compositing.color.transforms import AXES, extreme, nonnegative, preserved, spanned
+from rasm.compositing.color.transforms import extreme, nonnegative, preserved, spanned
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.panels.viewers import measuring
 from rasm.image_data.color import ColorspaceName
 from rasm.nodes.expressions.conditions import menu_switch, where
-from rasm.nodes.expressions.values import combine_matrix, combine_xyz, Expr, Input, invert_matrix, math, mix, positive, transform_direction, vector_math, vector_rotate
+from rasm.nodes.expressions.values import combine_matrix, combine_xyz, Expr, Input, invert_matrix, math, mix, positive, transform_direction, vector_math, vector_rotate, XYZ
 from rasm.nodes.groups.definitions import node_group
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import Fixed, NodeInput
@@ -196,7 +196,7 @@ class ToneCurve(StagedEffect, frozen=True, kw_only=True):
         }
 
         def shaped(channels: Expr) -> Expr:
-            return menu_switch(self.curve, {choice: combine_xyz(*(response(channels[axis]) for axis in AXES)) for choice, response in responses.items()})
+            return menu_switch(self.curve, {choice: combine_xyz(*(response(channels[axis]) for axis in XYZ)) for choice, response in responses.items()})
 
         return rendering_basis(inputs.context.config, self.space).map(lambda basis: self.rendering(inputs.color, basis, shaped))
 

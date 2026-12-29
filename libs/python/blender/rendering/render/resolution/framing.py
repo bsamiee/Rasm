@@ -10,7 +10,7 @@ from typing import ClassVar, Final, Self
 
 import bpy
 from bpy_extras.object_utils import world_to_camera_view
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, fst, NOTHING, Ok, Option, Some
 from mathutils import Vector
 import msgspec
 import numpy
@@ -112,21 +112,15 @@ class Framing(msgspec.Struct, frozen=True, kw_only=True):
         offset_x, offset_y = (camera_width * camera_aspect - width * aspect) / 2, (camera_height - height) / 2
         original = Raster(bounds=Rectangle(right=camera_width * camera_aspect / greater, top=camera_height / greater), shape=(camera_height, camera_width))
 
-        def data(bounds: tuple[int, int, int, int], shape: tuple[int, int]) -> Raster:
-            left, bottom, right, top = bounds
-            return Raster(
-                bounds=Rectangle(left=(left * aspect + offset_x) / greater, bottom=(bottom + offset_y) / greater, right=(right * aspect + offset_x) / greater, top=(top + offset_y) / greater),
-                shape=shape,
-            )
-
-        match self.border:
-            case None:
-                current = data((-window.xbegin, window.yend - canvas[1], canvas[0] - window.xbegin, window.yend), (canvas[1], canvas[0]))
-            case _ if self.crop:
-                current = data((window.xbegin, height - window.yend, window.xend, height - window.ybegin), (window.height, window.width))
-            case _:
-                current = data((0, 0, width, height), (height, width))
-        return current, original
+        if self.crop and self.border is not None:
+            left, bottom, across, up = window.xbegin, height - window.yend, window.width, window.height
+        else:
+            across, up = canvas
+            left, bottom = (width - across) // 2, (height - up) // 2
+        bounds = Rectangle(
+            left=(left * aspect + offset_x) / greater, bottom=(bottom + offset_y) / greater, right=((left + across) * aspect + offset_x) / greater, top=(bottom + up + offset_y) / greater
+        )
+        return Raster(bounds=bounds, shape=(up, across)), original
 
     def scaled(self, ratio: Fraction) -> Self:
         """Returns the framing at full percentage with each frame side scaled by `ratio`, rounded up to a whole pixel."""
@@ -204,17 +198,11 @@ def projected_region(scene: bpy.types.Scene, objects: Iterable[bpy.types.Object]
 
     def clipped_bounds(item: bpy.types.Object) -> Iterable[Vector]:
         world = item.matrix_world
-        corners = tuple(world @ Vector(corner) for corner in item.bound_box)
-        samples = tuple((-(view @ corner).z, corner) for corner in corners)
+        corners = (world @ Vector(corner) for corner in item.bound_box)
+        samples = sorted(((-(view @ corner).z, corner) for corner in corners), key=fst)
         return (
             *(point for depth, point in samples if near <= depth <= far),
-            *(
-                a.lerp(b, (plane - low) / (high - low))
-                for first, second in combinations(samples, 2)
-                for (low, a), (high, b) in (sorted((first, second), key=lambda row: row[0]),)
-                for plane in (near, far)
-                if low < plane < high
-            ),
+            *(a.lerp(b, (plane - low) / (high - low)) for (low, a), (high, b) in combinations(samples, 2) for plane in (near, far) if low < plane < high),
         )
 
     points = tuple(world_to_camera_view(scene, camera, point).to_tuple() for point in chain.from_iterable(map(clipped_bounds, objects)))
@@ -258,10 +246,10 @@ def add_overscan(scene: bpy.types.Scene, share: float, namespace: str, /, *, sco
     Returns:
         The framing the scene renders now, or the fault of a size Blender refuses or a scene without a camera.
     """
+    edit = _edit(namespace)
 
     def grown(before: Option[Framing]) -> Outcome[Framing]:
-        current = Framing.of(scene.render, share)
-        base = current if before.is_none() else msgspec.structs.replace(current, overscan=0.0)
+        base = Framing.of(scene.render, share if before.is_none() else 0.0)
 
         def widen(cameras: Iterable[bpy.types.Camera]) -> Iterable[tuple[bpy.types.Camera, Snapshot]]:
             return ((camera, lens) for camera in cameras for factor in base.growth(camera).to_list() for lens in _widened(camera, float(factor)).to_list())
@@ -270,11 +258,11 @@ def add_overscan(scene: bpy.types.Scene, share: float, namespace: str, /, *, sco
             if not any(base.padding):
                 return Ok(frame)
             size = (scene.render, frame.snapshot(scene.render.ppm_base))
-            return render_cameras(scene).bind(lambda cameras: _edit(namespace).apply(scene, (size, *widen(cameras)), detail=base, scope=scope)).map(lambda _: frame)
+            return render_cameras(scene).bind(lambda cameras: edit.apply(scene, (size, *widen(cameras)), detail=base, scope=scope)).map(lambda _: frame)
 
         return base.rendered().bind(written)
 
-    return _edit(namespace).detail(scene).bind(grown)
+    return edit.detail(scene).bind(grown)
 
 
 def remove_overscan(scene: bpy.types.Scene, namespace: str, /, *, scope: ExitStack | None = None) -> Outcome[bool]:
@@ -297,7 +285,15 @@ def _stated(namespace: str, /) -> RecordProperty[tuple[Raster, Raster]]:
 def state_rasters(scope: ExitStack, scene: bpy.types.Scene, namespace: str, rasters: tuple[Raster, Raster], /) -> Outcome[None]:
     """States a scene's data and camera grids until the scope unwinds, for one that shows a part of another scene's frame."""
     held = _stated(namespace)
-    return held.write(scene, rasters).map(lambda _: scope.callback(lambda: unwrap(held.remove(scene)))).map(lambda _: None)
+
+    def replaced(previous: Option[tuple[Raster, Raster]]) -> Outcome[None]:
+        def restore() -> None:
+            original = previous.to_optional()
+            unwrap(held.remove(scene) if original is None else held.write(scene, original))
+
+        return held.write(scene, rasters).map(lambda _: scope.callback(restore)).map(lambda _: None)
+
+    return held.read(scene).bind(replaced)
 
 
 def stated_rasters(scene: bpy.types.Scene, namespace: str, /) -> Outcome[tuple[Raster, Raster] | None]:
@@ -312,7 +308,7 @@ def render_rasters(scene: bpy.types.Scene, namespace: str, /) -> Outcome[tuple[R
         current = Framing.of(scene.render)
         return combined(current.rendered(), base_framing(scene, namespace)).map(lambda _, base: current.rasters(base or current))
 
-    return stated_rasters(scene, namespace).bind(lambda stated: option.of_optional(stated).map(Ok).default_with(framed))
+    return _stated(namespace).read(scene).bind(lambda stated: stated.map(Ok).default_with(framed))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

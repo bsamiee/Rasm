@@ -203,7 +203,7 @@ class DesignTree(StagedTree):
     def _read(self, library: MaterialLibrary, supplied: Callable[["DesignTree", MaterialDesignSlot], Outcome[object]], /, *, whole: bool) -> Outcome[Design]:
         """States the trees as one design, every slot by what `supplied` answers for it."""
         wirings = self.nested
-        nodes = tuple((tree, node) for tree, held in wirings.items() for node in (*held.fields, *held.steps))
+        nodes = tuple((tree, node) for tree, held in wirings.items() for node in held.used)
 
         def lacked(node: StageNode | GroupNode, /) -> str:
             """What a node stands for that neither the file nor the library holds."""
@@ -280,8 +280,10 @@ class DesignTree(StagedTree):
         if self.is_linked:
             return self.editable.map(lambda _: False)
         live, wiring = self.wiring, text.wiring
-        nodes = wiring.matched(live, text.fits)
-        stood = {} if prior is None else {node: prior.holds[place] for place, node in prior.wiring.matched(live, prior.fits).items()}
+
+        stages = {node: node.stage if isinstance(node, StageNode) else None for node in live.roles}
+        nodes = text.matched(live, stages)
+        stood = {} if prior is None else {node: prior.holds[place] for place, node in prior.matched(live, stages).items()}
         keys = {place: f"step_{index}" for index, place in enumerate(text.holds)}
 
         def node(place: str, held: Step | Laying, /) -> Outcome[Node]:
@@ -312,9 +314,8 @@ class DesignTree(StagedTree):
                 scope.callback(made.vary, {**dict.fromkeys(values), **made.varied})
             return completed(made.vary({**dict.fromkeys(made.varied), **values}) for made, values in laid).map(lambda _: changed or bool(laid))
 
-        used = tuple(dict.fromkeys((*live.fields, *live.steps)))
-        seq.iter(lambda node: node.pop(NAMESPACE, None))(node for node in self.nodes if node not in used)
-        gone = {f"gone_{index}": node for index, node in enumerate(used) if node not in nodes.values()}
+        seq.iter(lambda node: node.pop(NAMESPACE, None))(node for node in self.nodes if node not in live.used)
+        gone = {f"gone_{index}": node for index, node in enumerate(live.used) if node not in nodes.values()}
         shown = _CHAIN.end(self)
         adopt = {**{keys[place]: node for place, node in nodes.items()}, **gone, **({_OUTPUT: shown.node} if shown is not None and shown.node is not None else {})}
         placed = (
@@ -330,7 +331,7 @@ class DesignTree(StagedTree):
         """Steps in unbroken runs, the shown surface first and each surface joined to it after."""
         wiring = self.wiring
         joined = (wiring.sources[node]["with"] for node in reversed(wiring.steps) if "with" in wiring.sources[node])
-        return tuple(filter(None, dict.fromkeys((_CHAIN.nodes(self), *map(_CHAIN.run, joined)))))
+        return tuple(filter(None, dict.fromkeys((_CHAIN.nodes(self), *map(_CHAIN.nodes, joined)))))
 
     def add(self, stage: str, base: str = "", /, *, after: StageNode | GroupNode | None = None) -> StageNode:
         """Adds a stage at the end of the shown surface or after another step, or a field beside the rest, with the fields its preset follows. A name nobody lists, or a listing that cannot be read, raises that fault with the tree as it was."""

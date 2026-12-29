@@ -7,7 +7,7 @@ from itertools import batched, chain
 from pathlib import Path
 
 from anyio import to_thread
-from expression import Ok
+from expression import Error, Ok
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -22,7 +22,7 @@ from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.catalog import Catalog
 from rasm.mahak.subjects.designs import MaterialDesign
 from rasm.mahak.subjects.sources import Evidence, Subject
-from rasm.mahak.views.frames import Conditions, Factor, Frame, Side
+from rasm.mahak.views.frames import Factor, Frame, Side
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.regions import plan_regions, SurfaceRegion
 from rasm.mahak.views.shots import View
@@ -45,18 +45,15 @@ class ComparisonPlan(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def for_subject(cls, catalog: Catalog, subject: Subject, selection: Selection, /, *, study: str, home: Path, reference: str | None = None) -> "Outcome[ComparisonPlan]":
         """An explicit reference takes precedence over the one beside the candidate."""
-
-        def load(pair: tuple[Medium, Mapping[Side, Subject]], /) -> "Outcome[ComparisonPlan]":
-            medium, subjects = pair
-            sources = keyed((side, item.source.load(item.name)) for side, item in subjects.items())
-            return combined(selection.resolve_lights(catalog.cache), sources).bind(partial(cls._plan, study, home, selection, medium, subjects))
-
-        return catalog.sides(subject, reference).bind(load)
-
-    @classmethod
-    def _plan(
-        cls, study: str, home: Path, selection: Selection, medium: Medium, subjects: Mapping[Side, Subject], lights: tuple[Conditions, ...], sources: Mapping[Side, Evidence | Mapping[str, Drawing]], /
-    ) -> "Outcome[ComparisonPlan]":
+        paired = catalog.sides(subject, reference)
+        if isinstance(paired, Error):
+            return paired
+        medium, subjects = paired.ok
+        items = keyed((side, item.source.load(item.name)) for side, item in subjects.items())
+        loaded = combined(selection.resolve_lights(catalog.cache), items).outcome
+        if isinstance(loaded, Error):
+            return loaded
+        lights, sources = loaded.ok
         thickness = next((own for own in (selection.thickness, *(item.thickness for item in subjects.values())) if own is not None), None)
 
         def fill_thickness(frame: Frame, /) -> Frame:

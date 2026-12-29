@@ -112,7 +112,7 @@ def test_an_outline_asks_for_the_passes_that_tell_surfaces_apart(shown: EffectPr
     """Depth and normals always, and the identities of objects and materials where lines follow them. A scene with an outline composites at full precision."""
     bare, indexed = (Outline(source=source).requested for source in (IdSource.NONE, IdSource.INDEX))
     assert bare.passes == {"use_pass_z", "use_pass_normal"}
-    assert bare.passes < indexed.passes
+    assert indexed.passes == bare.passes | {"use_pass_object_index", "use_pass_material_index"}
     settled(shown.offering(Outline).place(Entry(Outline())))
     assert camera_scene.render.compositor_precision == "FULL"
 

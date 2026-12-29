@@ -191,22 +191,22 @@ class Property:
     ) -> None:
         for descriptor, owner in find(context, data).to_list():
             prop, name = descriptor.prop, descriptor.prop.identifier
-            label = self.label if self.scope is None else self._labelled(self.scope, descriptor, context, addon)
+            label: LabelKeywords = self.label
+            if self.scope is not None:
+                owners = addon.log.to_option(self.scope.owners(context)).default_value(())
+                if (text := mixed_label(descriptor, owners)) is not None:
+                    label = LabelKeywords(text=text, translate=False)
             place = layout.row(align=True) if pages else layout
             if self.draw is not None:
                 self.draw(place, owner, name, addon)
             elif items is not None:
                 seq.iter(lambda found: place.prop_search(owner, name, found[1], found[0].prop.identifier, **label, icon=icon.name))(items(context, data).to_list())
-            elif isinstance(prop, bpy.types.PointerProperty) and (template := template_of(prop)) is not None:
+            elif (template := template_of(prop)) is not None:
                 template(place, owner, name, addon)
             else:
                 place.prop(owner, name, index=descriptor.array_index.default_value(-1), **label, **self.options, **self._iconed(icon, descriptor, owner, layout, context))
             if pages and (page := pages.get(getattr(owner, name))) is not None:
                 page(layout, context, data, addon)
-
-    def _labelled(self, scope: Scoped, descriptor: Descriptor, context: bpy.types.Context, addon: Addon, /) -> LabelKeywords:
-        owners = addon.log.to_option(scope.owners(context)).default_value(())
-        return self.label if held_alike(descriptor, owners) else {"text": setting_label(descriptor, owners), "translate": False}
 
     def _iconed(self, icon: LayoutIcon, descriptor: Descriptor, owner: RnaOwner, layout: bpy.types.UILayout, context: bpy.types.Context, /) -> IconKeywords:
         options = self.options
@@ -236,16 +236,12 @@ def label_keywords(text: str | None, text_ctxt: str, /, *, translate: bool) -> L
     return {"text_ctxt": text_ctxt, "translate": translate} if text is None else {"text": text, "text_ctxt": text_ctxt, "translate": translate}
 
 
-def held_alike(setting: Descriptor, owners: tuple[BpyStruct, ...], /) -> bool:
-    """Whether every owner holds the same value of a setting, or none has it."""
-    held = tuple(setting.owner_of(owner).map(setting.read) for owner in owners)
-    return all(first.map2(setting.equal, other).default_value(first.is_none() and other.is_none()) for first in held[:1] for other in held[1:])
-
-
-def setting_label(setting: Descriptor, owners: tuple[BpyStruct, ...], /) -> str:
-    """Returns the translated name of a setting, marked as mixed while the owners hold different values."""
-    name = bpy.app.translations.pgettext_iface(setting.prop.name, setting.prop.translation_context)
-    return name if held_alike(setting, owners) else f"{name} —"
+def mixed_label(setting: Descriptor, owners: tuple[BpyStruct, ...], /) -> str | None:
+    """Returns a marked label where the setting's availability or value differs among owners."""
+    values = tuple(setting.owner_of(owner).map(setting.read) for owner in owners)
+    if all(first.map2(setting.equal, other).default_value(first.is_none() and other.is_none()) for first in values[:1] for other in values[1:]):
+        return None
+    return f"{bpy.app.translations.pgettext_iface(setting.prop.name, setting.prop.translation_context)} —"
 
 
 def owner_key(struct: RnaOwner, /) -> str:
@@ -292,9 +288,12 @@ def icon_view(layout: bpy.types.UILayout, data: RnaOwner, name: str, _addon: Add
     value_cell(layout, prop.name, text_ctxt=prop.translation_context).template_icon_view(data, name, show_labels=show_labels, scale=scale, scale_popup=scale_popup)
 
 
-def template_of(prop: bpy.types.PointerProperty, /) -> Control | None:
+def template_of(prop: bpy.types.Property, /) -> Control | None:
     """Returns the template Blender draws a pointer to settings of its own through, nothing where it has none."""
-    return next((control for kind, control in TEMPLATES.items() if isinstance(prop.fixed_type, kind)), None)
+    if not isinstance(prop, bpy.types.PointerProperty):
+        return None
+    fixed = prop.fixed_type
+    return next((control for kind, control in TEMPLATES.items() if isinstance(fixed, kind)), None)
 
 
 def _image_settings(layout: bpy.types.UILayout, data: RnaOwner, name: str, _addon: Addon, /) -> None:

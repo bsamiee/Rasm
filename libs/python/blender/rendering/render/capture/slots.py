@@ -2,17 +2,20 @@
 
 from collections.abc import Generator
 from contextlib import contextmanager, ExitStack
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option
+from expression.extra.result import catch
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.writes import write
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import Fault, Outcome, present, Reason
+from rasm.records.files import make_folder
 from rasm.records.hashes import ContentHash
 from rasm.records.transactions import remove_on_exit, unwrap
 from rasm.render.cameras import render_views
@@ -88,6 +91,14 @@ def private_slot(scope: ExitStack, scene: bpy.types.Scene, /) -> Outcome[None]:
 # --- [PICTURES]
 
 
+def capture_folder(scope: ExitStack, parent: Path | None = None, /) -> Outcome[Path]:
+    """Keeps captured files until the reader finishes, beside their destination when they will be moved."""
+    root = Ok(Path(bpy.app.tempdir)) if parent is None else make_folder(parent)
+    return root.bind(
+        lambda folder: catch(lambda: scope.enter_context(TemporaryDirectory(dir=folder, prefix=".")), exception=OSError)().map_error(partial(Fault.of, Reason.UNWRITABLE, folder)).map(Path)
+    )
+
+
 def save_render(scene: bpy.types.Scene, path: Path, /) -> Outcome[Path]:
     """Writes the picture in the slot a scene shows, in the scene's output format."""
     return present(scene, "render_image", scene.render_image).bind(lambda image: bpy_call(image, image.save_render, str(path), scene=scene)).map(lambda _: path)
@@ -104,13 +115,17 @@ def save_lossless(scene: bpy.types.Scene, path: Path, /, *, layered: bool = True
         return write(scene.render.image_settings, OutputFormat.lossless(layered=layered).values, scope=scope).bind(lambda _: save_render(scene, path)).bind(joined)
 
 
+def saved_slot(scope: ExitStack, scene: bpy.types.Scene, address: int, /, *, layered: bool = True) -> Outcome[Multilayer]:
+    """Restores the visible slot after saving and keeps the saved picture for the scope."""
+    with selected(scene, address) as shown:
+        saved = shown.bind(lambda _: capture_folder(scope)).bind(lambda folder: save_lossless(scene, folder / "render.exr", layered=layered))
+    return saved.bind(Multilayer.read)
+
+
 def slot_picture(scene: bpy.types.Scene, address: int, /) -> Outcome[ContentHash]:
     """Hashes the finished picture in a slot, as `CompletedRender.picture` states it."""
-    try:
-        with selected(scene, address) as shown, TemporaryDirectory(dir=bpy.app.tempdir) as folder:
-            return shown.bind(lambda _: save_lossless(scene, Path(folder, "picture.exr"), layered=scene.render.use_multiview)).bind(Multilayer.read).bind(picture_hash)
-    except OSError as error:
-        return Error(Fault.of(Reason.UNWRITABLE, bpy.app.tempdir, error))
+    with ExitStack() as scope:
+        return saved_slot(scope, scene, address, layered=scene.render.use_multiview).bind(picture_hash)
 
 
 def holds_picture(scene: bpy.types.Scene, slot: bpy.types.RenderSlot, picture: ContentHash, /) -> Outcome[bool]:

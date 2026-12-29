@@ -85,8 +85,8 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def layers(self) -> LayerCommands:
         """Commands of the stacks, their effects those a final render runs as well."""
-        catalog, closing = self.commands.catalog, self.commands.catalog.closing
-        fits = (row for row in catalog.offers.values() if closing is None or catalog.rank(row.effect) < catalog.rank(closing))
+        catalog, closing = self.commands.catalog, self.commands.catalog.closing_rank
+        fits = (row for row in catalog.offers.values() if closing is None or row.rank < closing)
         return LayerCommands(commands=self.commands, accepted=tuple(row for row in fits if row.effect.enables == frozenset(Enabled)))
 
     def stacks(self, addon: Addon, scene: bpy.types.Scene, /) -> SceneStacks:
@@ -111,7 +111,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         catalog = self.commands.catalog
 
         def held(finish: SceneLook) -> SceneLook:
-            effects = {name: entry for name, entry in finish.effects.items() if name not in finish.last.aside and (name in finish.last.brought or catalog.reads_display(item_key(type(entry.record))))}
+            effects = {name: entry for name, entry in finish.effects.items() if name not in finish.last.aside and (name in finish.last.brought or catalog.reads_display(entry.kind))}
             return msgspec.structs.replace(finish, effects=effects, last=LastLook())
 
         looked = self._finish(addon, context).map(held)
@@ -257,20 +257,22 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def menus(self) -> tuple[Menu, Menu, Menu]:
         """Menus that add a layer, add an effect to the selected layer, and hold the commands beside the list."""
-        commands = self.layers.operators
-        adding = commands["add_effect_to_layer"]
-        sources = ("add_adjustment_layer", "add_render_pass_layer", "add_recombined_layer", "add_media", "add_node_layer", "add_nested_stack")
-        stacks = ("new_stack", "duplicate_stack", "switch_stack", "edit_nested_stack", "copy_layer", "copy_all_layers", "clear_layers", "remove_stack")
+        layers, commands = self.layers, self.layers.operators
+        adding = commands[layers.add_effect_to_layer]
+        sources = (layers.add_adjustment_layer, layers.add_render_pass_layer, layers.add_recombined_layer, layers.add_media, layers.add_node_layer, layers.add_nested_stack)
+        stacks = (layers.new_stack, layers.duplicate_stack, layers.switch_stack, layers.edit_nested_stack, layers.copy_layer, layers.copy_all_layers, layers.clear_layers, layers.remove_stack)
         return (
-            Menu(key="add_layer", description="Add layer to stack", items=tuple(Button(commands[name]) for name in sources)),
+            Menu(key="add_layer", description="Add layer to stack", items=tuple(Button(commands[run]) for run in sources)),
             self.commands.listed("layer_effect_add", adding.description, self.layers.accepted, lambda key: OperatorCall(adding, {"kind": key}), title="Add Effect"),
-            Menu(key=f"{OWNERSHIP.key}_specials", description="Commands of the layer stacks", items=tuple(Button(commands[name]) for name in stacks)),
+            Menu(key=f"{OWNERSHIP.key}_specials", description="Commands of the layer stacks", items=tuple(Button(commands[run]) for run in stacks)),
         )
 
     def _edits(self, place: StackPlace, edits: tuple[Edit, ...], layout: bpy.types.UILayout, context: bpy.types.Context, addon: Addon, /, *, active: frozenset[Edit] = frozenset()) -> None:
         for edit in edits:
             values = {"layer": place.layer, "effect": place.effect or "", "mask": place.mask or "", "action": edit.name}
-            Button(OperatorCall(self.layers.operators["edit_layer"], values), text="", icon=edit.value, emboss=bool(place.effect or place.mask), depress=edit in active).draw(layout, context, addon)
+            Button(OperatorCall(self.layers.operators[self.layers.edit_layer], values), text="", icon=edit.value, emboss=bool(place.effect or place.mask), depress=edit in active).draw(
+                layout, context, addon
+            )
 
     @cached_property
     def layer_list(self) -> UIList[bpy.types.NodeTreeInterfaceItem]:
@@ -320,7 +322,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 Layout.separator("SPACE"),
                 partial(pressing, (Edit.DUPLICATE, Edit.UP, Edit.DOWN, Edit.RESET)),
             ),
-            absent=(Button(self.layers.operators["new_stack"]),),
+            absent=(Button(self.layers.operators[self.layers.new_stack]),),
             where=shown,
             move=moved,
             sort_reverse=True,
@@ -360,7 +362,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         listing(layout, context, holder, addon)
         for stack in self.running(addon, context).to_option().to_list():
             for layer in selected_layer(stack).to_option().to_list():
-                for keys in KeyedTree.used_by(stack.owner, stack.namespace).to_option().to_list():
+                for keys in stack.keys.to_option().to_list():
                     self._detail(stack, layer, keys, layout, context, addon)
                     adding(layout, context, holder, addon)
 
@@ -372,7 +374,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             layout.template_node_inputs(source)
             outputs = layout.row(align=True)
             for output in (output for output in source.outputs if output.enabled):
-                Button(OperatorCall(operators["select_output"], {"layer": layer.key, "output": output.name}), text=output.name, translate=False).draw(outputs, context, addon)
+                Button(OperatorCall(operators[self.layers.select_output], {"layer": layer.key, "output": output.name}), text=output.name, translate=False).draw(outputs, context, addon)
 
         places = {place.lead: place for place in LayerStack((layer,)).places()}
         blends = {item_key(key, Entry.blend): place for key, place in places.items() if place.mask is None}
@@ -382,7 +384,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 self._edits(places[key], (Edit.UP, Edit.DOWN, Edit.DUPLICATE, Edit.RESET, Edit.REMOVE), title, context, addon)
             if key in blends:
                 place = blends[key]
-                Button(OperatorCall(operators["add_mask"], {"layer": place.layer, "effect": place.effect or ""}), text="", icon="MOD_MASK").draw(title, context, addon)
+                Button(OperatorCall(operators[self.layers.add_mask], {"layer": place.layer, "effect": place.effect or ""}), text="", icon="MOD_MASK").draw(title, context, addon)
 
         effects = {effect.key: effect for found in stack.entries().to_option().to_list() for effect in found}
 

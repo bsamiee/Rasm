@@ -10,14 +10,14 @@ from pathlib import Path
 import time
 from typing import Final
 
-from expression import Error, NOTHING, Ok, Option
+from expression import Error, Ok, Option
 from expression.extra.result import catch
 import msgspec
 
 from rasm.records.faults import accumulated, completed, Fault, keyed, Outcome, Reason
 from rasm.records.files import RecordFile, remove_file, remove_folder, Update
 from rasm.records.locks import hold_lock, with_lock
-from rasm.render_jobs.queues.jobs import KEY, RenderQueue, Task
+from rasm.render_jobs.queues.jobs import Job, KEY, RenderQueue, Task
 from rasm.render_jobs.queues.progress import Heartbeats, Progress, Status
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -82,7 +82,7 @@ class QueueFile(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def ending(self) -> Status | None:
         """How the run ended, `None` while it goes on and where nobody can read it now, as on a drive that is away."""
-        return self.progress.found().default_value(NOTHING).map(lambda held: held.ending).to_optional()
+        return self.progress.read().map(lambda held: held.ending).default_value(None)
 
     @property
     def supervisors(self) -> Path:
@@ -93,9 +93,9 @@ class QueueFile(msgspec.Struct, frozen=True, kw_only=True):
         """Returns the log of what a machine's workers print."""
         return self.folder / machine / "render.log"
 
-    def located(self, queue: RenderQueue, /) -> RenderQueue:
-        """Returns the queue with each path as this machine opens it, one saved relative to the queue's folder found from there. A run counts by the keys of the queue as saved, so find a job here by its position."""
-        return queue.with_paths(lambda path: os.path.normpath(self.path.parent / path))
+    def located[T: (Job, RenderQueue)](self, saved: T, /) -> T:
+        """Resolves the paths of a job or queue relative to its saved file. Select jobs by key before resolving their paths."""
+        return saved.with_paths(lambda path: os.path.normpath(self.path.parent / path))
 
     # --- [WATCHING]
 
@@ -103,19 +103,30 @@ class QueueFile(msgspec.Struct, frozen=True, kw_only=True):
         """Reads the queue as it now stands with the state of its run."""
         return self.jobs.read().bind(lambda queue: self.progress.found().map(lambda held: (queue, held.default_with(Progress))))
 
-    def watch(self, earlier: Watched | None = None, /) -> Outcome[Watched]:
-        """Reads the run for someone watching it. Passing what the last call answered tells a machine that renders from one that has gone."""
+    def watch(self, earlier: Watched | None = None, /, *, machine: str | None = None) -> Outcome[Watched]:
+        """Reads the run and each machine's last beat. A participating machine writes its own beat instead of reading it.
+
+        Returns:
+            The current record with the time each beat last changed since `earlier`, or the faults of reading or writing it.
+        """
 
         def heard(queue: RenderQueue, progress: Progress, beats: Mapping[str, bytes]) -> Watched:
             now = time.monotonic()
             heartbeats = (Heartbeats() if earlier is None else earlier.heartbeats).heard(beats, now)
-            return Watched(queue=queue, progress=progress, heartbeats=heartbeats, changed=earlier.changed if earlier is not None and earlier.progress == progress else now)
+            current = earlier.queue if earlier is not None and earlier.queue == queue else queue
+            if earlier is not None and earlier.progress == progress:
+                return Watched(queue=current, progress=earlier.progress, heartbeats=heartbeats, changed=earlier.changed)
+            return Watched(queue=current, progress=progress, heartbeats=heartbeats, changed=now)
 
-        return self.read().bind(lambda state: self.beats(state[1].machines).map(partial(heard, *state)))
+        def observed(state: tuple[RenderQueue, Progress]) -> Outcome[Watched]:
+            beats = ((name, RecordFile[bytes](path=self._beat(name), decoder=bytes).found().map(lambda beat: beat.default_value(b""))) for name in state[1].machines if name != machine)
+            return keyed(beats).map(partial(heard, *state))
 
-    def beats(self, machines: Iterable[str], /) -> Outcome[Mapping[str, bytes]]:
-        """Reads the last beat of each machine, empty for one that has yet to write its first."""
-        return keyed((machine, RecordFile[bytes](path=self._beat(machine), decoder=bytes).found().map(lambda beat: beat.default_value(b""))) for machine in machines)
+        if machine is None:
+            return self.read().bind(observed)
+        path = self._beat(machine)
+        written = catch(path.write_text, exception=OSError)(datetime.datetime.now(datetime.UTC).isoformat(), encoding="utf-8").map_error(partial(Fault.of, Reason.UNWRITABLE, path))
+        return written.bind(lambda _: self.read()).bind(observed)
 
     # --- [DIRECTING]
 
@@ -129,7 +140,7 @@ class QueueFile(msgspec.Struct, frozen=True, kw_only=True):
 
     def keep_on(self, *, timeout: datetime.timedelta = _TIMEOUT) -> Outcome[Update[Progress]]:
         """Calls off the shutdown of machines that would follow a run that succeeded."""
-        return self._directed(Progress.kept_on, timeout)
+        return self._directed(lambda progress: msgspec.structs.replace(progress, stays_on=True), timeout)
 
     def edit(self, change: Callable[[RenderQueue], Outcome[RenderQueue]], /, *, timeout: datetime.timedelta = _TIMEOUT) -> Outcome[RenderQueue]:
         """Changes the jobs whether or not machines are rendering them.
@@ -150,7 +161,7 @@ class QueueFile(msgspec.Struct, frozen=True, kw_only=True):
             resized = {key for key, job in queue.keyed.items() if key in update.before.keyed and update.before.keyed[key].tile != job.tile}
 
             def followed(progress: Progress) -> Progress:
-                kept = progress.requeued(task for task in progress.rendered if task.job in resized and task.tile is not None)
+                kept = progress.requeued(task for task in progress.rendered if task.job in resized and task.tile is not None) if resized else progress
                 return kept.resumed() if kept.ending is Status.SUCCEEDED and kept.remaining(queue) else kept
 
             return (
@@ -170,11 +181,6 @@ class QueueFile(msgspec.Struct, frozen=True, kw_only=True):
     def lease(self, machine: str, /) -> Path:
         """Returns the lock file a machine holds for as long as it takes part, so it takes part once."""
         return self.path.parent / LOCKS / self.key / machine
-
-    def beat(self, machine: str, /) -> Outcome[object]:
-        """Shows the other machines that this one is alive."""
-        path = self._beat(machine)
-        return catch(path.write_text, exception=OSError)(datetime.datetime.now(datetime.UTC).isoformat(), encoding="utf-8").map_error(partial(Fault.of, Reason.UNWRITABLE, path))
 
     @property
     def cleared(self) -> bool:
@@ -247,11 +253,11 @@ class QueueFiles(msgspec.Struct, frozen=True, kw_only=True):
 
     def _released(self, key: str, stored: Collection[Path], /) -> Outcome[None]:
         def removed(others: tuple[Option[RenderQueue], ...]) -> Outcome[None]:
-            read = (job.raw_path for other in others for held in other.to_list() for job in held.jobs if job.stores_frames)
+            read = (Path(os.path.normpath(self.folder / job.raw_path)) for other in others for held in other.to_list() for job in held.jobs if job.stores_frames)
             kept = frozenset(chain.from_iterable((path, *path.parents) for path in read))
             return accumulated(remove_folder(path) for path in stored if path not in kept).map(lambda _: None)
 
-        return accumulated(file.jobs.found().map(lambda found, file=file: found.map(file.located)) for file in self._saved() if file.key != key and file.ending is not Status.SUCCEEDED).bind(removed)
+        return accumulated(file.jobs.found() for file in self._saved() if file.key != key and file.ending is not Status.SUCCEEDED).bind(removed)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

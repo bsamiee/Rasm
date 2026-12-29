@@ -218,47 +218,34 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return tuple(path.with_stem(f"{path.stem}_{PyOpenColorIO.TransformDirectionToString(direction)}") for direction in DIRECTIONS)
 
     @cached_property
-    def applying(self) -> tuple[Operator, ...]:
-        """Command correcting the picture with an effect, none without effects to place."""
-        effects = self.effects
-        if effects is None:
-            return ()
-
-        def apply_calibration(call: Call) -> Outcome[OperatorResult]:
-            """Correct the picture by the chart, with a Channel Mixer."""
-
-            def corrected(found: Calibrated, scene: bpy.types.Scene) -> Outcome[OperatorResult]:
-                red, green, blue = found.calibration.color_matrix
-                mixed = effects.on(call.addon, scene).change(channel_mixer, lambda _: Ok(ChannelMixer(red=red, green=green, blue=blue)))
-                return mixed.map(lambda held: Finished(reports=(*self.conditioned(found.fit), ("INFO", f"Calibrated {held.owner.name}"))))
-
-            return combined(self.fitting(call), context_member(call.context, bpy.types.Scene)).bind(corrected)
-
-        return (Operator.of()(apply_calibration),)
-
-    @cached_property
-    def inserting(self) -> Operator:
-        """Command splicing the calibration matrix after the active shader node."""
-        return Operator.of(condition=self.shader)(self.insert_calibration)
-
-    @cached_property
-    def exporting(self) -> Operator[LutFile]:
-        """Command writing the calibration and its inverse."""
-        return Operator.of(LutFile, invoke=SaveFile[LutFile](extensions=LutFile.extensions, destinations=self.sided), options=frozenset())(self.export_calibration)
-
-    # --- [SECTIONS]
-
-    @property
     def panel(self) -> Panel:
-        """Image editor calibration panel: the shown image's chart, the correction and the file command, then the scene's calibration fields."""
-        return Panel(
-            key=KEY, items=(*self.charts.rows, Layout(Layout.separator("LINE"), Layout.grid(*map(Button, (*self.applying, self.exporting)), align=True)), Form(self.calibrations)), default_closed=True
-        )
+        """Image editor chart placement, optional correction by an effect and file export."""
+        effects = self.effects
 
-    @property
+        if effects is not None:
+
+            def apply_calibration(call: Call) -> Outcome[OperatorResult]:
+                """Correct the picture by the chart, with a Channel Mixer."""
+
+                def corrected(found: Calibrated, scene: bpy.types.Scene) -> Outcome[OperatorResult]:
+                    red, green, blue = found.calibration.color_matrix
+                    mixed = effects.on(call.addon, scene).change(channel_mixer, lambda _: Ok(ChannelMixer(red=red, green=green, blue=blue)))
+                    return mixed.map(lambda held: Finished(reports=(*self.conditioned(found.fit), ("INFO", f"Calibrated {held.owner.name}"))))
+
+                return combined(self.fitting(call), context_member(call.context, bpy.types.Scene)).bind(corrected)
+
+            correction = (Button(Operator.of()(apply_calibration)),)
+        else:
+            correction = ()
+        export = Operator.of(LutFile, invoke=SaveFile[LutFile](extensions=LutFile.extensions, destinations=self.sided), options=frozenset())(self.export_calibration)
+        commands = Layout.grid(*correction, Button(export), align=True)
+        return Panel(key=KEY, items=(self.charts.controls, Layout.separator("LINE"), commands, Form(self.calibrations)), default_closed=True)
+
+    @cached_property
     def node_panel(self) -> Panel:
         """Node editor matrix splice panel, inactive outside an editable shader tree."""
-        return Panel(key=f"{KEY}_node", title=label(KEY), items=(*properties(self.calibrations, "source", "direction"), Button(self.inserting)), active=self.shader, default_closed=True)
+        insert = Operator.of(condition=self.shader)(self.insert_calibration)
+        return Panel(key=f"{KEY}_node", title=label(KEY), items=(*properties(self.calibrations, "source", "direction"), Button(insert)), active=self.shader, default_closed=True)
 
     # --- [REGISTRATION]
 
@@ -269,7 +256,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def declarations(self, _addon: Addon) -> Declarations:
         """Returns the scene calibration, the matrix group, and the calibration commands."""
-        return (self.calibrations, *color_matrix.group.imported_ownership(), *self.applying, self.inserting, self.exporting)
+        return (self.calibrations, *color_matrix.group.imported_ownership(), self.panel, self.node_panel)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

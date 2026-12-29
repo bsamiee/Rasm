@@ -43,7 +43,7 @@ from rasm.render.view_layers.controls import LayerControls
 from rasm.review.history import HISTORY
 
 from .catalog import effect_chain
-from .views import rendered
+from .queue import rendered
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums

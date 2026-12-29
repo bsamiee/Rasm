@@ -14,7 +14,6 @@ from expression import Error, Ok, option
 from mathutils import Matrix, Quaternion, Vector
 import msgspec
 import numpy
-from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.screens.areas import AreaQuery, EditorArea
@@ -23,7 +22,7 @@ from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
 from rasm.datablocks.evaluation.geometry import bound_corners
 from rasm.datablocks.ids.blocks import remove_ids
-from rasm.datablocks.ids.ownership import Ownership, Persistence, property_identifier
+from rasm.datablocks.ids.ownership import Ownership, OwnershipTag, Persistence, property_identifier
 from rasm.datablocks.ids.scopes import descendants
 from rasm.datablocks.objects import acquire_object, create_object, ObjectState
 from rasm.datablocks.rna.enums import DescribedEnum
@@ -53,14 +52,14 @@ if TYPE_CHECKING:
 UPRIGHT: Final = Matrix.Rotation(math.pi / 2.0, 4, "X").freeze()
 
 RIG_EMPTY: Final[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="rig", persistence=Persistence.USED)
-RIG_COLLECTION: Final[Ownership[bpy.types.Collection]] = Ownership(kind=bpy.types.Collection, key="rig", persistence=Persistence.USED)
-RIG_WORLD: Final[Ownership[bpy.types.World]] = Ownership(kind=bpy.types.World, key="rig", persistence=Persistence.USED)
+RIG_COLLECTION: Final[Ownership[bpy.types.Collection]] = Ownership(kind=bpy.types.Collection, key=RIG_EMPTY.key, persistence=Persistence.USED)
+RIG_WORLD: Final[Ownership[bpy.types.World]] = Ownership(kind=bpy.types.World, key=RIG_EMPTY.key, persistence=Persistence.USED)
 RIG_LIGHTS: Final[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="rig_light", persistence=Persistence.USED)
 _RIG_TARGETS: Final[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="rig_target", persistence=Persistence.USED)
-LIGHT_DATA: Final[Ownership[bpy.types.Light]] = Ownership(kind=bpy.types.Light, key="rig", persistence=Persistence.USED, single=False)
+LIGHT_DATA: Final[Ownership[bpy.types.Light]] = Ownership(kind=bpy.types.Light, key=RIG_EMPTY.key, persistence=Persistence.USED, single=False)
 RIG_CARDS: Final[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="rig_card", persistence=Persistence.USED)
-CARD_MESH: Final[Ownership[bpy.types.Mesh]] = Ownership(kind=bpy.types.Mesh, key="rig_card", persistence=Persistence.USED, single=False)
-CARD_MATERIAL: Final[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="rig_card", persistence=Persistence.USED)
+CARD_MESH: Final[Ownership[bpy.types.Mesh]] = Ownership(kind=bpy.types.Mesh, key=RIG_CARDS.key, persistence=Persistence.USED, single=False)
+CARD_MATERIAL: Final[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key=RIG_CARDS.key, persistence=Persistence.USED)
 RIG_OWNERSHIPS: Final = (RIG_EMPTY, RIG_LIGHTS, _RIG_TARGETS, LIGHT_DATA, RIG_CARDS, CARD_MESH, CARD_MATERIAL, RIG_COLLECTION, RIG_WORLD, LINK_SETS[RECEIVERS])
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -125,12 +124,7 @@ def place_rig(
         layer = next((held for held in scene.view_layers if target is None or held.objects.get(target.name) == target), scene.view_layers[0])
         members = (target, *descendants(target, layer)) if target is not None else tuple(item for item in layer.objects if item.visible_camera and item.visible_shadow and not item.hide_render)
 
-        def frame(depsgraph: bpy.types.Depsgraph) -> Outcome[tuple[Matrix, float]]:
-            if pose is None:
-                return rig_frame(depsgraph, members, target=target, upright=rig.outdoors)
-            return object_bounds(depsgraph, members).bind(lambda bounds: rig_radius(bounds, pose.to_translation())).map(lambda held: (pose, held))
-
-        return evaluated_depsgraph(layer).bind(frame)
+        return evaluated_depsgraph(layer).bind(lambda graph: rig_frame(graph, members, target=target, upright=rig.outdoors, pose=pose))
 
     def place(at: Matrix, meters: float) -> Outcome[StandingRig]:
         homes = RIG_COLLECTION.acquire(namespace, lambda: create_collection(name, parent=scene.collection), source=owner, scope=rollback)
@@ -192,8 +186,8 @@ def place_rig(
             return stood((RIG_CARDS, CARD_MESH), slot, "Card", bpy.data.meshes.new, card.location(distance), fill, middle)
 
         targets = frozenset(slot for slot, lamp in enumerate(placed.lights) if lamp.light.target is not None)
-        kept = {RIG_LIGHTS: frozenset(range(len(placed.lights))), RIG_CARDS: frozenset(range(len(placed.cards))), _RIG_TARGETS: targets}
-        stale = tuple(item for row, slots in kept.items() for item, tag in row.blocks(namespace, source=middle) if tag.slot not in slots)
+        kept: dict[str, range | frozenset[int]] = {RIG_LIGHTS.key: range(len(placed.lights)), RIG_CARDS.key: range(len(placed.cards)), _RIG_TARGETS.key: targets}
+        stale = tuple(item for item, tag in OwnershipTag.local(bpy.data, namespace, bpy.types.Object) if tag.source == middle and tag.key in kept and tag.slot not in kept[tag.key])
         surface = None if placed.sky is None else sky_surface(placed.sky, placed.strength, at @ UPRIGHT.inverted())
         parts = combined(
             accumulated(starmap(place_light, enumerate(placed.lights))), accumulated(starmap(place_card, enumerate(placed.cards))), place_sky(scene, surface, middle, namespace, scope=rollback)
@@ -208,7 +202,8 @@ def place_rig(
 def remove_rig(scene: bpy.types.Scene, /, *, namespace: str, target: bpy.types.Object | None = None, center: bpy.types.Object | None = None) -> Outcome[int]:
     """Takes down the rigs of a target with their skies, those without one when left out, or one by its center. Their collection goes where nothing else is in it. Returns the count of data-blocks removed."""
     centers = tuple(held for held, _ in RIG_EMPTY.blocks(namespace, source=scene if target is None else target)) if center is None else (center,)
-    parts = frozenset((*centers, *(item for held in centers for row in (RIG_LIGHTS, RIG_CARDS, _RIG_TARGETS) for item, _ in row.blocks(namespace, source=held))))
+    keys = {RIG_LIGHTS.key, RIG_CARDS.key, _RIG_TARGETS.key}
+    parts = frozenset(centers).union(item for item, tag in OwnershipTag.local(bpy.data, namespace, bpy.types.Object) if tag.key in keys and tag.source in centers)
     homes = tuple(home for home, _ in RIG_COLLECTION.blocks(namespace) if home.objects and not home.children and parts.issuperset(home.objects))
     taken = accumulated(place_sky(scene, None, held, namespace) for held in centers).bind(lambda _: remove_ids((*parts, *homes)))
     return taken.bind(lambda count: purge_rigs(namespace).map(lambda purged: count + purged))
@@ -233,19 +228,32 @@ def rig_frame(
     axes: RigAxes = RigAxes.CAMERA,
     upright: bool = False,
     view: Quaternion | None = None,
+    pose: Matrix | None = None,
 ) -> Outcome[tuple[Matrix, float]]:
     """Returns the `pose` and `radius` that `place_rig` takes, measured around the objects a rig lights.
 
     `focus` is its middle, `bone` the pose bone of a bone focus, `axes` what its angles are counted from, and `view` the rotation of a 3D view for view axes, that of the largest open one when left out. The world stands in for a missing target.
-    Camera axes are those of the world in a scene without a camera, as lamps can stand before one does.
+    A supplied `pose` fixes the center and axes and leaves only the radius to measure. Without a camera, camera axes are those of the world.
     An `upright` rig keeps the world's up and only the heading of its axes, as a sun stands over level ground however a camera tilts or rolls.
     """
-    scene, evaluated = depsgraph.scene, None if target is None else target.evaluated_get(depsgraph)
+    corners = bound_corners(members, depsgraph)
+    if not corners.size:
+        return Error(Fault.of(Reason.ABSENT, depsgraph.scene, member="object with an extent to light"))
+    bounds = numpy.stack((corners.min(axis=0), corners.max(axis=0)))
+
+    def measured(matrix: Matrix) -> Outcome[tuple[Matrix, float]]:
+        distance = float(numpy.linalg.norm(numpy.abs(bounds - matrix.to_translation()[:]).max(axis=0)))
+        return converted_value(Positive, f"bounds {bounds.tolist()}", distance).map(lambda radius: (matrix, radius))
+
+    if pose is not None:
+        return measured(pose)
+    scene = depsgraph.scene
     if scene is None:
         return Error(Fault.of(Reason.ABSENT, depsgraph, member="scene"))
+    evaluated = None if target is None else target.evaluated_get(depsgraph)
     world = Matrix.Identity(4) if evaluated is None else evaluated.matrix_world.copy()
 
-    def middle(bounds: NDArray[numpy.float64]) -> Outcome[Vector]:
+    def middle() -> Outcome[Vector]:
         match focus:
             case RigFocus.BOUNDS:
                 return Ok(Vector(bounds.mean(axis=0).tolist()))
@@ -280,23 +288,7 @@ def rig_frame(
         heading = math.atan2(back.x, -back.y) if math.hypot(back.x, back.y) > 0.01 else math.atan2(right.y, right.x)
         return Matrix.Rotation(heading, 3, "Z") @ UPRIGHT.to_3x3() if upright else turned
 
-    def frame(bounds: NDArray[numpy.float64]) -> Outcome[tuple[Matrix, float]]:
-        return combined(middle(bounds), orientation().map(leveled)).bind(
-            lambda center, turned: rig_radius(bounds, center).map(lambda radius: (Matrix.LocRotScale(center[:], turned, None).freeze(), radius))
-        )
-
-    return object_bounds(depsgraph, members).bind(frame)
-
-
-def object_bounds(depsgraph: bpy.types.Depsgraph, members: Iterable[bpy.types.Object], /) -> Outcome[NDArray[numpy.float64]]:
-    """Returns the least and the most corner of some objects in the world, with a fault where none has an extent."""
-    corners = bound_corners(members, depsgraph)
-    return Ok(numpy.stack((corners.min(axis=0), corners.max(axis=0)))) if corners.size else Error(Fault.of(Reason.ABSENT, depsgraph.scene, member="object with an extent to light"))
-
-
-def rig_radius(bounds: NDArray[numpy.float64], center: Vector, /) -> Outcome[float]:
-    """Returns the meters from a point to the farthest corner of some bounds."""
-    return converted_value(Positive, f"bounds {bounds.tolist()}", float(numpy.linalg.norm(numpy.abs(bounds - center[:]).max(axis=0))))
+    return combined(middle(), orientation().map(leveled)).bind(lambda center, turned: measured(Matrix.LocRotScale(center[:], turned, None).freeze()))
 
 
 # --- [SKIES]
@@ -304,7 +296,7 @@ def rig_radius(bounds: NDArray[numpy.float64], center: Vector, /) -> Outcome[flo
 
 def place_sky(scene: bpy.types.Scene, surface: Expr | None, center: bpy.types.Object, namespace: str, /, *, scope: ExitStack | None = None) -> Outcome[None]:
     """Shows the shader of a rig's sky over the scene's world and the skies of other rigs, or takes that sky away again when there is none to show."""
-    shown, held, key = scene.world, RIG_WORLD.find(namespace, source=center).to_optional(), property_identifier(namespace, "covered_world")
+    shown, key = scene.world, property_identifier(namespace, "covered_world")
     name = f"{center.name} Sky"
 
     def covered(world: bpy.types.World) -> bpy.types.World | None:
@@ -325,13 +317,9 @@ def place_sky(scene: bpy.types.Scene, surface: Expr | None, center: bpy.types.Ob
         filled = reconcile_tree(world_output(shader), world, namespace, scope=scope).map(lambda _: None)
         return filled if shown == world else filled.bind(lambda _: uncover(world)).bind(lambda _: cover(world, shown)).bind(lambda _: show(world))
 
-    match surface, held:
-        case Expr(), _:
-            return RIG_WORLD.acquire(namespace, lambda: bpy_call(name, bpy.data.worlds.new, name).bind(emptied), source=center, scope=scope).bind(partial(raised, surface))
-        case None, bpy.types.World():
-            return show(covered(held)) if shown == held else uncover(held)
-        case _:
-            return Ok(None)
+    if surface is not None:
+        return RIG_WORLD.acquire(namespace, lambda: bpy_call(name, bpy.data.worlds.new, name).bind(emptied), source=center, scope=scope).bind(partial(raised, surface))
+    return RIG_WORLD.find(namespace, source=center).map(lambda world: show(covered(world)) if shown == world else uncover(world)).default_value(Ok(None))
 
 
 # --- [PICTURES]

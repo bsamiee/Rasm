@@ -102,33 +102,22 @@ class _Split(msgspec.Struct, frozen=True):
     @property
     def axis(self) -> int:
         """Axis of movement of the active wipe."""
-        return int(self.settings.mode == ComparisonLayout.HORIZONTAL_WIPE.name)
-
-    @property
-    def ends(self) -> tuple[float, float]:
-        """Region pixels where the split sits at 0 and at 1."""
-        return ((self.frame.x, self.frame.right), (self.frame.top, self.frame.y))[self.axis]
+        return int(ComparisonLayout[self.settings.mode] is ComparisonLayout.HORIZONTAL_WIPE)
 
     @property
     def position(self) -> float:
-        """Region pixel of the split."""
-        start, end = self.ends
-        return start + self.settings.split * (end - start)
-
-    @property
-    def origin(self) -> tuple[float, float]:
-        """Frame's lower left corner."""
-        return self.frame.x, self.frame.y
+        """Region pixel of the split, measured from the left or top of the frame."""
+        return self.frame.at(self.settings.split, 1.0 - self.settings.split)[self.axis]
 
     def offset(self) -> tuple[float, ...]:
         """Handle position from the frame's corner, halfway along the visible line."""
-        (left, bottom), (x, y) = self.origin, self.visible.center
-        return (self.position - left, y - bottom, 0.0) if self.axis == 0 else (x - left, self.position - bottom, 0.0)
+        x, y = self.visible.center
+        return (self.position - self.frame.x, y - self.frame.y, 0.0) if self.axis == 0 else (x - self.frame.x, self.position - self.frame.y, 0.0)
 
     def moved(self, offset: tuple[float, ...], /) -> Outcome[None]:
         """Writes the split a dragged handle asks for."""
-        start, end = self.ends
-        return write(self.settings, {"split": (offset[self.axis] + self.origin[self.axis] - start) / (end - start)}).map(lambda _: None)
+        split = offset[0] / self.frame.width if self.axis == 0 else 1.0 - offset[1] / self.frame.height
+        return write(self.settings, {"split": split}).map(lambda _: None)
 
     def section(self, bounds: Rect, start: float, end: float, /) -> Rect:
         """Cuts a rectangle to an interval along the axis."""
@@ -136,7 +125,7 @@ class _Split(msgspec.Struct, frozen=True):
 
 
 class ImageComparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Draws an earlier image over editors showing images of `kinds`, with a split to drag, header buttons, and commands to show, mirror and swap it.
+    """Draws an earlier image over editors where `shown` holds, with a split to drag, header buttons, and commands to show, mirror and swap it.
 
     `read` returns the earlier image as a texture of display colors with its caption and the shown image's, or nothing while there is none.
     """
@@ -144,18 +133,13 @@ class ImageComparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     key: Identifier
     icon: Icon
     read: Callable[[Addon, bpy.types.Context], Outcome[Option[Captioned]]]
-    kinds: tuple[str, ...] = ("RENDER_RESULT",)
+    shown: Condition = shows_image_type("RENDER_RESULT")
     triggers: Callable[[Addon], tuple[RedrawTrigger, ...]] = lambda _addon: ()
 
     @cached_property
     def settings(self) -> Attachment[ComparisonSettings]:
         """Each screen's comparison."""
         return Attachment(key=self.key, form=ComparisonSettings, owner=bpy.types.Screen)
-
-    @property
-    def shown(self) -> Condition:
-        """Holds while the editor shows an image of `kinds`."""
-        return shows_image_type(*self.kinds)
 
     @property
     def header(self) -> tuple[Layout]:
@@ -165,7 +149,7 @@ class ImageComparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def compared(self, addon: Addon, context: bpy.types.Context, /) -> Outcome[Option[ComparisonSettings]]:
         """Returns the comparison of the context's screen, Nothing while it is off."""
-        return self.settings.read(addon, context).map(lambda held: Some(held).filter(lambda settings: settings.mode != ComparisonLayout.OFF.name))
+        return self.settings.read(addon, context).map(lambda held: Some(held).filter(lambda settings: ComparisonLayout[settings.mode] is not ComparisonLayout.OFF))
 
     # --- [COMMANDS]
 
@@ -230,7 +214,7 @@ class ImageComparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             return self.compared(held, context).bind(lambda found: found.map(drawn).default_value(Ok(NOTHING)))
 
-        handle = Gizmo.point(TargetHandler(get=_Split.offset, set=_Split.moved), origin=lambda held: held.origin)
+        handle = Gizmo.point(TargetHandler(get=_Split.offset, set=_Split.moved), origin=lambda held: (held.frame.x, held.frame.y))
         return (
             self.showing,
             self.mirroring,

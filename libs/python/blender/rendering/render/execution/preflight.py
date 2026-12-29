@@ -23,10 +23,10 @@ from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
 from rasm.datablocks.ids.references import node_trees
 from rasm.datablocks.rna import conditions
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.structs import context_member, rna_definition
+from rasm.datablocks.rna.structs import bpy_type, context_member, rna_definition
 from rasm.image_data.images import awaited_files
 from rasm.nodes.trees.links import nested
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.render.compositor_effects import render_effects
 from rasm.render.errors import RenderReason
 from rasm.render.paths.templates import OutputPath, SAVED_FILE
@@ -72,21 +72,12 @@ def list_users(call: Call) -> Outcome[OperatorResult]:
 @Operator.of(ShaderChoice, invoke=Popup[ShaderChoice].search(), options=frozenset(), primary="kind")
 def list_shader_users(call: Call[ShaderChoice]) -> Outcome[OperatorResult]:
     """Reports the materials using a shader node, groups included."""
-    kind = call.properties.kind
-    match getattr(bpy.types, kind, None):
-        case type() as shader if issubclass(shader, bpy.types.ShaderNode) and shader is not bpy.types.ShaderNode:
-            return Ok(
-                Finished(
-                    reports=tuple(
-                        ("INFO", repr(material))
-                        for material in bpy.data.materials
-                        for tree in option.of_optional(material.node_tree).to_list()
-                        if any(isinstance(node, shader) for held in nested((tree,)) for node in held.nodes)
-                    )
-                )
-            )
-        case _:
-            return Error(Fault.of(Reason.ABSENT, "bpy.types", member=kind))
+
+    def users(shader: type[bpy.types.ShaderNode]) -> Finished:
+        found = (repr(material) for material in bpy.data.materials if (root := material.node_tree) is not None and any(isinstance(node, shader) for tree in nested((root,)) for node in tree.nodes))
+        return Finished(reports=tuple(("INFO", material) for material in found))
+
+    return bpy_type(bpy.types.ShaderNode, call.properties.kind).map(users)
 
 
 @Operator.of(options=frozenset())
@@ -117,11 +108,9 @@ def open_library(call: Call) -> Outcome[OperatorResult]:
     """Opens the library of the active data-block in a new Blender process."""
 
     def opened(block: bpy.types.ID) -> Outcome[OperatorResult]:
-        match block if isinstance(block, bpy.types.Library) else block.library:
-            case bpy.types.Library() as library:
-                return spawn((bpy.app.binary_path, str(absolute_path(library, library.filepath))), detached=True).map(lambda _: Finished())
-            case None:
-                return Error(Fault.of(Reason.ABSENT, block, member="library"))
+        return present(block, "library", block if isinstance(block, bpy.types.Library) else block.library).bind(
+            lambda library: spawn((bpy.app.binary_path, str(absolute_path(library, library.filepath))), detached=True).map(lambda _: Finished())
+        )
 
     return active_id(call.context).bind(opened)
 
@@ -141,18 +130,14 @@ def _movie(scene: bpy.types.Scene, /) -> Outcome[None]:
     """Checks that this machine can encode the movie a scene writes, and that an HDR one keeps its range."""
     render = scene.render
     settings, encoder = render.image_settings, render.ffmpeg
+    if settings.media_type != "VIDEO" and not render.is_movie_format:
+        return Ok(None)
     view = settings.view_settings if settings.color_management == "OVERRIDE" else scene.view_settings
-    match settings.media_type == "VIDEO" or render.is_movie_format, encoder.encoder, view.is_hdr:
-        case False, _, _:
-            return Ok(None)
-        case True, "HARDWARE", _ if not encoder.hardware_encoder_available:
-            return Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, encoder, member="hardware FFmpeg encoder unavailable on this host"))
-        case True, _, True if encoder.codec not in HDR_CODECS:
-            return Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, encoder.codec, member=f"HDR video requires codec in {', '.join(sorted(HDR_CODECS))}"))
-        case True, _, True if settings.color_depth not in HDR_DEPTHS:
-            return Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, settings.color_depth, member=f"HDR video requires color depth in {', '.join(sorted(HDR_DEPTHS))}"))
-        case _:
-            return Ok(None)
+    choices = ((encoder.codec, "codec", HDR_CODECS), (settings.color_depth, "color depth", HDR_DEPTHS)) if view.is_hdr else ()
+    faults = (Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, value, member=f"HDR video requires {name} in {', '.join(sorted(allowed))}")) for value, name, allowed in choices if value not in allowed)
+    hardware = encoder.encoder == "HARDWARE" and not encoder.hardware_encoder_available
+    available = Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, encoder, member="hardware FFmpeg encoder unavailable on this host")) if hardware else Ok(None)
+    return accumulated((available, *faults)).map(lambda _: None)
 
 
 def _canvas(scene: bpy.types.Scene, size: tuple[int, int], /, *, interactive: bool) -> Outcome[None]:

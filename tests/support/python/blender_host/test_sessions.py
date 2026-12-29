@@ -213,7 +213,9 @@ def test_runs_after_them(scene):
         artifacts=evidence,
         sessions=2,
     )
-    outcomes = {case.get("name"): {outcome.tag: outcome.text or "" for outcome in case if outcome.tag != "properties"} for case in ElementTree.parse(report).iter("testcase")}
+    cases = tuple(ElementTree.parse(report).iter("testcase"))
+    outcomes = {case.get("name"): {outcome.tag: outcome.text or "" for outcome in case if outcome.tag != "properties"} for case in cases}
+    assert len(cases) == len(outcomes)
     assert {name: tuple(tags) for name, tags in outcomes.items()} == {
         "test_leaves_a_handler": ("error",),
         "test_opens_empty[first]": (),
@@ -281,9 +283,9 @@ def test_until_fails_with_what_it_waited_for(window):
         encoding="utf-8",
     )
     session = run_pytest(("-c", str(pytestconfig.inipath), str(suite), "--junitxml", str(report)), artifacts=tmp_path / "evidence")
-    assert {case.get("name"): [outcome.tag for outcome in case] for case in ElementTree.parse(report).iter("testcase")} == {
-        "test_takes_none": [],
-        "test_overlay_covers_the_editor": [],
-        "test_until_fails_with_what_it_waited_for": [],
-    }
+    assert sorted((case.attrib["name"], tuple(case)) for case in ElementTree.parse(report).iter("testcase")) == [
+        ("test_overlay_covers_the_editor", ()),
+        ("test_takes_none", ()),
+        ("test_until_fails_with_what_it_waited_for", ()),
+    ]
     assert session.exit_code == 0

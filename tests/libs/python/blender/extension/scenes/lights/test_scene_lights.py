@@ -8,8 +8,9 @@ from mathutils import Vector
 import numpy
 import pytest
 
+from rasm.addons.operators.operator import OperatorType
 from rasm.blender_host.addons import Registered
-from rasm.datablocks.operators import call_operator
+from rasm.datablocks.operators import call_operator, OperatorValue
 from rasm.datablocks.rna.writes import write
 from rasm.lights.linking import link_light, RECEIVERS
 from rasm.lights.panels.groups import light_groups_assign, light_split, light_split_toggle, light_unsplit
@@ -58,33 +59,33 @@ def test_lights_solo_bulk_groups_and_split(registered: Registered, scene: bpy.ty
     view_layer.objects.active = key
     key.select_set(state=True)
 
-    def run(command: str, /, **properties: float | str | set[str]) -> None:
-        settled(call_operator(addon.name(bpy.types.Operator, command), properties))
+    def run(command: OperatorType, /, **properties: OperatorValue | set[str]) -> None:
+        settled(call_operator(command.idname(addon), properties))
 
-    run(light_solo.key)
+    run(light_solo)
     assert (key.hide_render, fill.hide_render, fill.hide_viewport) == (False, True, True)
-    run(light_unsolo.key)
+    run(light_unsolo)
     assert (fill.hide_render, fill.hide_viewport) == (True, False)
 
-    run(light_bulk.key, factor=2.0, use_temperature=True, temperature=5500.0)
+    run(light_bulk, factor=2.0, use_temperature=True, temperature=5500.0)
     assert (key_light.energy, fill_light.energy) == pytest.approx((200.0, 80.0))
     assert key_light.use_temperature
     assert key_light.temperature == pytest.approx(5500.0)
 
-    run(light_groups_assign.key, lights="PER_EMITTER")
+    run(light_groups_assign, lights="PER_EMITTER")
     assert key.lightgroup == key.name
 
-    run(light_split.key, lobes={"visible_diffuse", "visible_glossy"})
+    run(light_split, lobes={"visible_diffuse", "visible_glossy"})
     assert key.hide_render
     children = [item for item in scene.objects if item.parent == key]
-    assert {child.lightgroup for child in children} == {"KeyLight_diffuse visibility", "KeyLight_glossy visibility"}
+    assert sorted(child.lightgroup for child in children) == ["KeyLight_diffuse visibility", "KeyLight_glossy visibility"]
 
-    run(light_split_toggle.key)
+    run(light_split_toggle)
     assert key.hide_get(view_layer=view_layer)
     assert not any(child.hide_get(view_layer=view_layer) for child in children)
     key.hide_set(state=False, view_layer=view_layer)
     key.select_set(state=True)
-    run(light_unsplit.key)
+    run(light_unsplit)
     assert not key.hide_render
     assert set(scene.objects) == {key, fill}
 
@@ -96,16 +97,19 @@ def test_sun_study_keys_one_sun_from_east_to_west_and_removes_it(registered: Reg
     settings.longitude, settings.month, settings.day = -math.pi / 4.0, 3, 20
     settings.timing, settings.frames, settings.minutes = "DAY", 3, 180
 
-    settled(call_operator(addon.name(bpy.types.Operator, sun_place.key), {}))
+    settled(call_operator(sun_place.idname(addon), {}))
 
     assert scene.frame_end == scene.frame_start + 2
     (sun,) = (item for item in scene.objects if isinstance(item.data, bpy.types.SunLight))
-    depsgraph, sources = bpy.context.evaluated_depsgraph_get(), []
-    for frame in range(scene.frame_start, scene.frame_end + 1):
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+
+    def direction(frame: int) -> tuple[float, ...]:
         scene.frame_set(frame)
-        sources.append((sun.evaluated_get(depsgraph).matrix_world.to_3x3() @ Vector((0.0, 0.0, 1.0))).to_tuple())
+        return (sun.evaluated_get(depsgraph).matrix_world.to_3x3() @ Vector((0.0, 0.0, 1.0))).to_tuple()
+
+    sources = tuple(map(direction, range(scene.frame_start, scene.frame_end + 1)))
     half = math.sqrt(0.5)
     numpy.testing.assert_allclose(sources, [(half, 0.0, half), (0.0, 0.0, 1.0), (-half, 0.0, half)], atol=0.04)
 
-    settled(call_operator(addon.name(bpy.types.Operator, sun_remove.key), {}))
+    settled(call_operator(sun_remove.idname(addon), {}))
     assert not scene.objects

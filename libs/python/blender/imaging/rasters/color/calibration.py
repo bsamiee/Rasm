@@ -16,7 +16,7 @@ from rasm.rasters.color.colorimetry import Rgb, xyz_to_oklab
 from rasm.rasters.color.colour_science import colour
 from rasm.rasters.color.processors import basis, matrix, ocio_call, space_processor, Stops, WorkingSpace
 from rasm.rasters.errors import RasterReason
-from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.faults import combined, converted_value, Fault, Outcome, Reason
 from rasm.records.structs import ArrayRecord
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -97,17 +97,14 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
 
     def __post_init__(self) -> None:
         """Refuses rows whose condition number reaches the float64 inversion ceiling."""
-        match self.condition:
-            case condition if not condition < CEILING:
-                raise ValueError(condition, CEILING)
-            case _:
-                return
+        if not (condition := self.condition) < CEILING:
+            raise ValueError(condition, CEILING)
 
     @classmethod
     def fit(cls, samples: tuple[tuple[Rgb, Rgb], ...]) -> Outcome[Self]:
         """Returns the Cheung 2004 3x3 linear fit via `scipy.linalg.lstsq`, refusing rank-deficient or ill-conditioned fits with `RANK_DEFICIENT`."""
         return PolynomialCalibration.fit(samples, terms=cls.terms).bind(
-            lambda poly: catch(lambda: msgspec.convert({"color_matrix": poly.coefficients.tolist()}, cls), exception=msgspec.ValidationError)().map_error(
+            lambda fit: catch(lambda: msgspec.convert({"color_matrix": fit.coefficients.tolist()}, cls), exception=msgspec.ValidationError)().map_error(
                 functools.partial(Fault.of, RasterReason.RANK_DEFICIENT, cls)
             )
         )
@@ -152,15 +149,13 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
     ) -> Outcome[Option[Self]]:
         """Returns calibration with neutral luminance ratio as exposure in explicit spaces, or absence for nonpositive luminance or out-of-range stops."""
 
-        def factored(matrices: tuple[NDArray[numpy.float64], NDArray[numpy.float64]]) -> Option[Self]:
-            source_luma, target_luma = (float(held[1] @ numpy.asarray(sample)) for held, sample in zip(matrices, (source, target)))
-            return (
-                catch(lambda: msgspec.convert(math.log2(target_luma) - math.log2(source_luma), Stops), exception=msgspec.ValidationError)().to_option()
-                if source_luma > 0.0 and target_luma > 0.0
-                else NOTHING
-            ).map(lambda exposure: msgspec.structs.replace(self, exposure=exposure))
+        def factored(first: NDArray[numpy.float64], last: NDArray[numpy.float64]) -> Option[Self]:
+            before, after = float(first[1] @ source), float(last[1] @ target)
+            if not (before > 0.0 and after > 0.0):
+                return NOTHING
+            return converted_value(Stops, self, math.log2(after) - math.log2(before)).to_option().map(lambda exposure: msgspec.structs.replace(self, exposure=exposure))
 
-        return combined(basis(config, source_space), basis(config, target_space)).outcome.map(factored)
+        return combined(basis(config, source_space), basis(config, target_space)).map(factored)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -182,7 +177,7 @@ def converted_colors(config: PyOpenColorIO.Config, source: WorkingSpace | str, t
 
 def validated_colors(values: NDArray[numpy.float32 | numpy.float64]) -> Outcome[Colors]:
     """Validates an array of RGB triples into finite `Colors`."""
-    return catch(lambda: msgspec.convert(values.tolist(), tuple[Rgb, ...]), exception=msgspec.ValidationError)().map_error(functools.partial(Fault.of, Reason.INVALID, Colors))
+    return converted_value(tuple[Rgb, ...], Colors, values.tolist())
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

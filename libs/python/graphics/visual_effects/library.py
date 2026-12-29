@@ -77,8 +77,13 @@ class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, d
             calls = (self.records.structure("graphics_operation") * len(stated))(*stated)
             subject, submission = ", ".join(operation.name for operation in ordered), {"pace": pace or {}, **(progress or Progress()).members}
             ran = self.call("graphics_session_run", subject, self.handle, calls, len(calls), submission=submission)
-            resources = {operation: call.resources for operation, call in zip(ordered, calls, strict=True)}
-            pictures = ((operation, self._pictures(operation, plans[operation], resources[operation])) for operation in requested)
+            resources = {operation: call.resources for operation, call in zip(ordered, calls, strict=True) if operation in requested}
+
+            def picture(operation: Operation, role: str, number: int, /) -> Outcome[Texture]:
+                target = operation.targets.get(role)
+                return present(operation.name, role, resources[operation][number].object).bind(self.queue.texture) if target is None else Ok(target)
+
+            pictures = ((operation, keyed((role, picture(operation, role, number)) for role, number in plans[operation].outputs.items())) for operation in requested)
             return ran.bind(lambda _: keyed(pictures)).map(lambda held: tuple(map(held.__getitem__, operations)))
 
         def run(plans: Mapping[Operation, OperationPlan], /) -> Outcome[tuple[Mapping[str, Texture], ...]]:
@@ -134,8 +139,8 @@ class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, d
         graph.extent.x, graph.extent.y = canvas.whole.x or operation.size[0], canvas.whole.y or operation.size[1]
         graph.time, graph.shutter = canvas.time, canvas.shutter
 
-        def lowered(room: ctypes.Structure, /) -> Outcome[ctypes.Structure]:
-            result = self.read("field_graph_lower", ctypes.byref(graph), ctypes.byref(room))
+        def lowered() -> Outcome[ctypes.Structure]:
+            result = self.read("field_graph_lower", ctypes.byref(graph), ctypes.byref(storage))
             if not result.refusal:
                 return Ok(result)
             reasons = self.records.listing.interface.cases["field_refusal"]
@@ -156,13 +161,15 @@ class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, d
                     return Ok(plan)
                 first = self.catalog.roles(operation.name)["followed"]
                 kept = {role: value for role, value in plan.inputs.items() if role < first}
-                supplied = {role - first + 1: value for role, value in plan.inputs.items() if role >= first}
-                sources = ((role, present(operation.name, f"followed picture {slot.texture}", supplied.get(slot.texture))) for role, slot in enumerate(pictures, first))
+                sources = (
+                    (role, present(operation.name, f"followed picture {slot.texture}", plan.inputs.get(first + slot.texture - 1) if slot.texture > 0 else None))
+                    for role, slot in enumerate(pictures, first)
+                )
                 return keyed(sources).map(lambda inputs: msgspec.structs.replace(plan, inputs=kept | inputs))
 
-            return lowered(storage).bind(bound)
+            return lowered().bind(bound)
 
-        return lowered(storage).bind(placed)
+        return lowered().bind(placed)
 
     def _stated(self, operation: Operation, planned: OperationPlan, outputs: frozenset[int], passed: Mapping[Operation, Mapping[str, int]], /) -> Outcome[ctypes.Structure]:
         """States one operation with a resource for each role, the ones nothing fills left empty and a number for each picture passed on."""
@@ -195,15 +202,6 @@ class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, d
             "stream": operation.stream,
         }
         return self.records.record("graphics_operation", values, operation.name)
-
-    def _pictures(self, operation: Operation, planned: OperationPlan, resources: "ctypes._Pointer[ctypes.Structure]", /) -> Outcome[Mapping[str, Texture]]:
-        """Reads the textures one operation handed back, those the library made now the caller's."""
-
-        def picture(role: str, number: int, /) -> Outcome[Texture]:
-            target = operation.targets.get(role)
-            return present(operation.name, role, resources[number].object).bind(self.queue.texture) if target is None else Ok(target)
-
-        return keyed((role, picture(role, number)) for role, number in planned.outputs.items())
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

@@ -58,13 +58,9 @@ class Substance(msgspec.Struct, frozen=True, kw_only=True):
 
     def over(self, lower: "Substance", share: Expr, /) -> "Substance":
         """This substance over a share of another."""
-        return Substance(
-            color=mix(share, lower.color, self.color),
-            roughness=mix(share, lower.roughness**4.0, self.roughness**4.0) ** 0.25,
-            ior=mix(share, lower.ior, self.ior),
-            metalness=mix(share, lower.metalness, self.metalness),
-            edge_tint=mix(share, lower.edge_tint, self.edge_tint),
-        )
+        roughness = mix(share, lower.roughness**4.0, self.roughness**4.0) ** 0.25
+        linear = {name: mix(share, getattr(lower, name), value) for name, value in msgspec.structs.asdict(self).items() if name != item_key(Substance.roughness)}
+        return Substance(roughness=roughness, **linear)
 
 
 class Layer(msgspec.Struct, frozen=True, kw_only=True):
@@ -254,18 +250,11 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
 
     def made(self, material: Input | Substance, solid: Solid, /) -> Self:
         """Gives the body a substance or color while keeping its place, pieces and relief."""
-        return msgspec.structs.replace(
-            self,
-            body=material if isinstance(material, Substance) else Substance.of(material, solid.roughness, ior=solid.ior),
-            layers=_BARE.layers,
-            hardness=number(solid.hardness),
-            pores=number(solid.pores),
-            scattering=_BARE.scattering,
-            refractive_index=_BARE.refractive_index,
-            extinction=_BARE.extinction,
-            anisotropy=_BARE.anisotropy,
-            thin_film_thickness=_BARE.thin_film_thickness,
-        )
+        body = material if isinstance(material, Substance) else Substance.of(material, solid.roughness, ior=solid.ior)
+        state = type(self)
+        cleared = (state.layers, state.scattering, state.refractive_index, state.extinction, state.anisotropy, state.thin_film_thickness)
+        reset = {name: getattr(_BARE, name) for name in map(item_key, cleared)}
+        return msgspec.structs.replace(self, body=body, hardness=number(solid.hardness), pores=number(solid.pores), **reset)
 
     def changed(self, change: Callable[[Substance], Substance], /) -> Self:
         """The same surface with one change made to its body and to every layer."""
@@ -326,7 +315,7 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
 
         loss = positive(depth)
         opened, (lower, middle, upper) = reduce(peeled, reversed(self.layers), (loss, ()))
-        cut, kept = self.raised(loss * -1.0, pitch, deviation=deviation), 1.0 - profile(opened, (0.0, 0.00002))
+        cut, kept = self.raised(-loss, pitch, deviation=deviation), 1.0 - profile(opened, (0.0, 0.00002))
         return msgspec.structs.replace(
             cut,
             height=math("MINIMUM", self.height, cut.coat_height),
@@ -338,7 +327,7 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
 
     def pressed(self, lift: Expr, pitch: Input[float], /, *, deviation: Input[float] = 0.0) -> Self:
         """Cuts into the face where the lift is below 0, and raises it with what lies on it elsewhere."""
-        return self.carved(positive(lift * -1.0), pitch).raised(positive(lift), pitch, deviation=deviation)
+        return self.carved(-lift, pitch).raised(positive(lift), pitch, deviation=deviation)
 
     def polished(self, share: Expr, /) -> Self:
         """Takes a share of the roughness off every layer and the relief too fine to see."""
@@ -405,7 +394,7 @@ class Process(msgspec.Struct, frozen=True, kw_only=True):
 
     def __call__(self, surface: Expr | None = None, /) -> Expr:
         """Places the process after the ones that formed a surface."""
-        return process_group(type(self))(surface, **msgspec.structs.asdict(self))
+        return _group(type(self))(self, surface)
 
 
 class _DefaultGroup(Protocol):
@@ -418,12 +407,6 @@ class _DefaultGroup(Protocol):
 
 
 type Step = Process | _DefaultGroup
-
-
-class _ProcessGroup(Protocol):
-    """Node callable with one surface and the controls of its process."""
-
-    def __call__(self, surface: Expr | None, /, **controls: object) -> Expr: ...
 
 
 class _Body:
@@ -457,9 +440,10 @@ def summary(documented: object, /) -> str:
 
 
 @cache
-def process_group(kind: type[Process], /) -> _ProcessGroup:
-    """Node group of a process, its controls sockets and its records panels."""
-    return node_group(bpy.types.ShaderNodeTree, members={"description": summary(kind), "color_tag": "SHADER", "default_group_node_width": 220})(_Body(kind))
+def _group(kind: type[Process], /) -> Callable[[Process, Expr | None], Expr]:
+    """Builds a process group once per type and binds the controls from each instance."""
+    group = node_group(bpy.types.ShaderNodeTree, members={"description": summary(kind), "color_tag": "SHADER", "default_group_node_width": 220})(_Body(kind))
+    return lambda process, surface: group(surface, **msgspec.structs.asdict(process))
 
 
 # --- [STOCK]
@@ -497,9 +481,9 @@ class Stock(Process, frozen=True, kw_only=True):
         vectors, coordinate = bpy.types.NodeSocketVector, Expr.of(bpy.types.ShaderNodeTexCoord, socket="Object", socket_type=bpy.types.NodeSocketVector)
         normal = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="True Normal", socket_type=vectors)
         upward = vector_math("NORMALIZE", self.up)
-        axes = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
-        lengthwise, crosswise, risen = (shading_vector(axis, vector_type="VECTOR", to="WORLD") for axis in axes)
-        scale = combine_xyz(vector_math("LENGTH", lengthwise), vector_math("LENGTH", crosswise), vector_math("LENGTH", risen))
+        axes = tuple(shading_vector(axis, vector_type="VECTOR", to="WORLD") for axis in ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)))
+        lengthwise, crosswise, risen = axes
+        scale = combine_xyz(*(vector_math("LENGTH", axis) for axis in axes))
 
         def along_axes(direction: Expr, /) -> Expr:
             return shading_vector(direction, vector_type="VECTOR", to="OBJECT") * scale

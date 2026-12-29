@@ -228,7 +228,8 @@ class SkyPicture(ArrayRecord, frozen=True, kw_only=True, eq=False):
 
     def level(self, brightest: float | None) -> float:
         """Returns the light it puts on a level card with nothing brighter than a limit."""
-        return float((numpy.minimum(self.light, math.inf if brightest is None else brightest) @ self.weights * self.solid * self.rays[..., 1]).sum())
+        light = self.light if brightest is None else numpy.minimum(self.light, brightest)
+        return float((light @ self.weights * self.solid * self.rays[..., 1]).sum())
 
     def sun(self, contrast: float) -> Option[tuple[Angle, NDArray[numpy.float64], float]]:
         """Finds a sun that outshines the sky beside it by a contrast: the way to it, its light by primary on a card facing it, and the brightest primary beside it."""

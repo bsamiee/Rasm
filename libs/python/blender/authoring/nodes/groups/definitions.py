@@ -12,7 +12,7 @@ from types import FunctionType, MappingProxyType
 from typing import get_type_hints, overload, Protocol, TypeIs
 
 import bpy
-from expression import Error, Ok
+from expression import Error, fst, Ok
 import msgspec
 
 from rasm.datablocks.ids.references import IdName
@@ -48,12 +48,12 @@ class NodeGroup(GroupDefinition, frozen=True, kw_only=True):
         output = Expr(kind=bpy.types.NodeGroupOutput, inputs=tuple(outputs.items()), members={"is_active_output": True}, key=OUTPUTS)
 
         def anchor(stated: Socket, socket: Socket, /) -> tuple[Expr, ...]:
-            source = group_input(socket)
+            source, key = group_input(socket), item_key(INPUTS, socket.key)
             match stated.kind, socket.base, socket.items:
                 case NodeInput(node=node, input=member, members=settings), bpy.types.NodeSocketMenu, _:
-                    return (Expr(kind=node, inputs=((member, source),), members=dict(settings)).keyed(item_key(INPUTS, socket.key)),)
+                    return (Expr(kind=node, inputs=((member, source),), members=dict(settings)).keyed(key),)
                 case _, _, (_, *_) as items:
-                    return (menu_switch(source, dict.fromkeys(items, 0.0)).keyed(item_key(INPUTS, socket.key)),)
+                    return (menu_switch(source, dict.fromkeys(items, 0.0)).keyed(key),)
                 case _:
                     return ()
 
@@ -87,16 +87,8 @@ class NodeGroup(GroupDefinition, frozen=True, kw_only=True):
 
     def node(self, inputs: Mapping[Identifier, Input], output: Identifier, /) -> Expr:
         """Builds a group node over values by input key, read at one output key."""
-        socket = {socket.key: socket for socket in self.interface.socket_items("OUTPUT")}[output]
-        return Expr(
-            kind=bpy.types.ShaderNodeGroup,
-            inputs=tuple(inputs.items()),
-            content=self,
-            socket=output,
-            socket_type=socket.refined,
-            structure_type=socket.structure_type or "AUTO",
-            region=None if self.single else object(),
-        )
+        shape, structure = self.outputs[output]
+        return Expr(kind=bpy.types.ShaderNodeGroup, inputs=tuple(inputs.items()), content=self, socket=output, socket_type=shape, structure_type=structure, region=None if self.single else object())
 
     # --- [TREES]
 
@@ -131,8 +123,8 @@ class NodeGroup(GroupDefinition, frozen=True, kw_only=True):
         group = self.version() if versioned else self
 
         def installed(edit: Reconciliation, /) -> Outcome[bpy.types.NodeTree | T]:
-            made = edit.make(group, source=source)
-            return made.map(lambda result: result[0]) if use is None else made.bind(lambda result: use(result[0], edit.resources))
+            made = edit.make(group, source=source).map(fst)
+            return made if use is None else made.bind(lambda tree: use(tree, edit.resources))
 
         return in_edit(namespace, installed, scope)
 
@@ -228,13 +220,11 @@ class GroupFunction[**P]:
 
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Expr:
         """Places the group node over arguments bound like the body, read at its first output."""
-        return self._placed(None, self.__signature__.bind(*args, **kwargs).arguments)
+        return self.output(None, *args, **kwargs)
 
-    def output(self, key: Identifier, /, *args: P.args, **kwargs: P.kwargs) -> Expr:
-        """Places the group node over arguments bound like the body, read at the output of `key`."""
-        return self._placed(key, self.__signature__.bind(*args, **kwargs).arguments)
-
-    def _placed(self, key: Identifier | None, arguments: Mapping[str, object], /) -> Expr:
+    def output(self, key: Identifier | None, /, *args: P.args, **kwargs: P.kwargs) -> Expr:
+        """Places the group node over arguments bound like the body, reading the named output or the first one for `None`."""
+        arguments = self.__signature__.bind(*args, **kwargs).arguments
         given = {part.name: msgspec.structs.replace(part, value=arguments[part.name]) for part in self.parameters if part.name in arguments}
         fixed = (part for part in self.parameters if part.name in given and (part.socket is None or isinstance(given[part.name].value, NodeContent)))
         forms = {part.name: form for part in fixed if (form := shaped(given[part.name])) != shaped(part)}

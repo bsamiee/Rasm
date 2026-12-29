@@ -1,7 +1,7 @@
 """Looks as files: a Common LUT Format table any grading program reads, with the effects it stands for inside."""
 
 import base64
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from contextlib import ExitStack
 from functools import cached_property, partial
 from pathlib import Path
@@ -31,7 +31,7 @@ from rasm.compositing.effects.declaration import CompositorRecord, Entry
 from rasm.compositing.panels.fields import holds_file
 from rasm.compositing.previews import TilePlan
 from rasm.compositing.registration import EffectChain
-from rasm.compositing.stacks.layers import Adjustment, LayerStack, NodeSource, PictureFile, StackLayer
+from rasm.compositing.stacks.layers import Adjustment, LayerStack, NodeSource, StackLayer
 from rasm.compositing.stacks.looks import Look, SceneLook
 from rasm.datablocks.rna.conditions import JobRunning
 from rasm.datablocks.rna.structs import context_member
@@ -39,7 +39,6 @@ from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.color import display_view, working_space
 from rasm.image_data.images import IMAGE_EXTENSIONS
-from rasm.image_data.settings import ImageSettings
 from rasm.rasters.color.lattices import Lattice, Logarithmic
 from rasm.rasters.color.processors import ocio_call
 from rasm.rasters.files.luts import LutFormat, LutOutput
@@ -148,14 +147,19 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Reads the look a scene has, with the files and the view it needs."""
 
         def joined(look: SceneLook) -> Outcome[LookFile]:
-            layers = () if look.stack is None else look.stack.walked()
-            paths = dict.fromkeys((*(path for entry in look.entries for path in file_fields(entry.record).values()), *(path for layer in layers for path in picture_file(layer))))
-            files = keyed((path, read_with(Path.read_bytes, Path(bpy.path.abspath(path)))) for path in paths)
-            view = (
-                Ok(None)
-                if self.chain.catalog.forms(look.entries)
-                else Snapshot.capture(scene.view_settings).map(lambda found: SavedView(display=scene.display_settings.display_device, settings=found))
+            entries = look.entries
+            pictures = (
+                picture.path
+                for layer in look.layers
+                if isinstance(layer.source, NodeSource)
+                and (picture := layer.source.picture) is not None
+                and picture.settings.source is None
+                and picture.path.lower().endswith(IMAGE_EXTENSIONS)
+                and Path(bpy.path.abspath(picture.path)).is_file()
             )
+            paths = dict.fromkeys((*(path for entry in entries for path in file_fields(entry.record).values()), *pictures))
+            files = keyed((path, read_with(Path.read_bytes, Path(bpy.path.abspath(path)))) for path in paths)
+            view = Ok(None) if self.chain.catalog.forms(entries) else Snapshot.capture(scene.view_settings).map(lambda found: SavedView(display=scene.display_settings.display_device, settings=found))
             return combined(Look.of(look).packed(), files, view).map(lambda held, found, shown: LookFile(look=held, files=found, view=shown))
 
         return SceneLook.read(self.chain.commands.on(addon, scene)).bind(joined)
@@ -164,17 +168,17 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Gives a scene the look of a file in place of its own, or leaves it as it was when a step fails."""
         effects = self.chain.commands.on(addon, scene)
 
-        def viewed(scope: ExitStack) -> Outcome[object]:
-            return Ok(None) if file.view is None else shown(scene, file.view, scope)
-
-        def finished(rollback: ExitStack) -> Outcome[object]:
-            """Shows the view again where no effect forms the picture, as the one the scene had before gives the scene its own view back when it goes."""
-            return Ok(None) if any(effects.catalog.closes(held.effect) for held in effects.entries()) else viewed(rollback)
+        def viewed() -> Outcome[None]:
+            view = file.view
+            if view is None:
+                return Ok(None)
+            device = write(scene, {"display_settings.display_device": view.display}, scope=rollback)
+            return device.bind(lambda _: view.settings.apply(scene.view_settings, scope=rollback).outcome)
 
         with ExitStack() as rollback:
             look = file.look.opened(scope=rollback).bind(partial(relinked, addon, file.files))
-            placed = look.bind(lambda held: viewed(rollback).bind(lambda _: held.write(effects, scope=rollback))).bind(lambda _: finished(rollback))
-            return commit(placed, rollback).map(lambda _: None)
+            placed = look.bind(lambda held: viewed().bind(lambda _: held.write(effects, scope=rollback)))
+            return commit(placed.bind(lambda _: Ok(None) if any(effects.catalog.closes(held.effect) for held in effects.entries()) else viewed()), rollback)
 
     # --- [FILES]
 
@@ -190,8 +194,15 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def tabled(file: LookFile, recipe: bytes) -> Outcome[tuple[str, ...]]:
             look = file.look.content
             single = {name: entry for name, entry in look.effects.items() if self.pointwise(entry) and entry.enabled(Enabled.RENDER)}
-            owners, stack = tuple(scene.compositor_effects[name] for name in single), None if look.stack is None else narrowed(look.stack, self.pointwise)
-            ran = (*single.values(), *(() if stack is None else (entry for layer in stack.layers for entry in layer.effects)))
+            owners = tuple(scene.compositor_effects[name] for name in single)
+            layers = () if look.stack is None else look.stack.composited()
+            adjustments = tuple(
+                msgspec.structs.replace(layer, effects=effects)
+                for layer in layers
+                if isinstance(layer.source, Adjustment) and not layer.blend.masks and (effects := tuple(filter(self.pointwise, layer.effects)))
+            )
+            stack = LayerStack(adjustments) if adjustments else None
+            ran = (*single.values(), *(entry for layer in adjustments for entry in layer.effects))
             has_view = self.chain.catalog.forms(ran)
             rendered = tuple(entry for entry in look.entries if entry.enabled(Enabled.RENDER))
             titles, left = (tuple(dict.fromkeys(self.title(entry) for entry in rendered if (entry in ran) is kept)) for kept in (True, False))
@@ -213,7 +224,7 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     ("Info", ""),
                 ):
                     metadata.addChildElement(element, text)
-                next(held for held in metadata.getChildElements() if held.getElementName() == "Info").addChildElement(RECIPE, base64.b64encode(zlib.compress(recipe, 9)).decode())
+                next(children(metadata, "Info")).addChildElement(RECIPE, base64.b64encode(zlib.compress(recipe, 9)).decode())
                 return table
 
             return (
@@ -252,12 +263,12 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def title(self, entry: Entry, /) -> str:
         """Title of the effect of an entry."""
-        return self.chain.catalog.find(type(entry.record)).map(lambda effect: effect.title).default_value(type(entry.record).__name__)
+        return self.chain.catalog.find(entry).map(lambda effect: effect.title).default_value(type(entry.record).__name__)
 
     def pointwise(self, entry: Entry, /) -> bool:
         """Whether an effect changes each pixel by its own color alone."""
         plain = entry.blend is None or not entry.blend.masks
-        return plain and self.chain.catalog.find(type(entry.record)).map(lambda effect: effect.pointwise).default_value(value=False)
+        return plain and self.chain.catalog.find(entry).map(lambda effect: effect.pointwise).default_value(value=False)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -271,20 +282,6 @@ def children(metadata: PyOpenColorIO.FormatMetadata, name: str, /) -> Iterator[P
 def file_fields(record: CompositorRecord, /) -> Mapping[str, str]:
     """Files a record names, by field."""
     return {field.name: path for field in msgspec.structs.fields(record) if holds_file(field.type) and (path := getattr(record, field.name))}
-
-
-def picture_file(layer: StackLayer, /) -> tuple[str, ...]:
-    """Returns the file of the image a layer shows, none for a sequence, tiles or a movie, which stay where they are."""
-    match layer.source:
-        case NodeSource(picture=PictureFile(path=path, settings=ImageSettings(source=None))) if path.lower().endswith(IMAGE_EXTENSIONS) and Path(bpy.path.abspath(path)).is_file():
-            return (path,)
-        case _:
-            return ()
-
-
-def shown(scene: bpy.types.Scene, view: SavedView, scope: ExitStack, /) -> Outcome[object]:
-    """Shows a scene through a saved display and view."""
-    return write(scene, {"display_settings.display_device": view.display}, scope=scope).bind(lambda _: view.settings.apply(scene.view_settings, scope=scope).outcome)
 
 
 def relinked(addon: Addon, files: Mapping[str, bytes], look: SceneLook, /) -> Outcome[SceneLook]:
@@ -310,16 +307,6 @@ def relinked(addon: Addon, files: Mapping[str, bytes], look: SceneLook, /) -> Ou
         return msgspec.structs.replace(look, effects={name: moved(paths, held) for name, held in look.effects.items()}, stack=None if look.stack is None else look.stack.edited(placed))
 
     return keyed((path, placed(path, held)) for path, held in files.items()).map(renamed)
-
-
-def narrowed(stack: LayerStack, keeps: Callable[[Entry], bool], /) -> LayerStack | None:
-    """The adjustment layers a stack shows with the effects a condition keeps, None when no effect is left."""
-    layers = tuple(
-        msgspec.structs.replace(layer, effects=effects)
-        for layer in stack.composited()
-        if isinstance(layer.source, Adjustment) and not layer.blend.masks and (effects := tuple(filter(keeps, layer.effects)))
-    )
-    return LayerStack(layers) if layers else None
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -202,7 +202,7 @@ def _object_surface(program: Program, region: SurfaceRegion, up: tuple[float, fl
         points, charts = numpy.empty((side, side, 4), numpy.float32), numpy.empty((side, side), numpy.uint32)
         for part in Window.cut(atlas.shape, (GRID_CELLS, side)):
             band = part.texels()
-            points[band], _, charts[band] = unwrap(atlas.texels(msgspec.structs.astuple(part)).position_sites())
+            points[band], _, charts[band] = unwrap(atlas.texels(part).position_sites())
         return unwrap(program.raster(Atlas(points, charts, atlas.pitch, given=object_fields(face)), origin=(x + 0.5 * across, y + 0.5 * across), pace=_EVAL_PACE))
 
     return body, face_raster

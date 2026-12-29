@@ -5,7 +5,6 @@ from contextlib import contextmanager, ExitStack
 import copy
 from enum import auto, IntEnum
 from functools import cache, partial
-from itertools import starmap
 from types import MappingProxyType, NoneType
 from typing import Final, overload, TypeGuard
 
@@ -13,7 +12,7 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
 
-from rasm.datablocks.animation import held_curves, held_data, held_drivers
+from rasm.datablocks.animation import curve_path, held_curves, held_data, held_drivers
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import Ownership, Persistence, property_identifier
 from rasm.datablocks.ids.references import embedding, IdReference
@@ -22,7 +21,7 @@ from rasm.datablocks.rna.descriptors import member_at
 from rasm.datablocks.rna.paths import joined
 from rasm.datablocks.rna.structs import path_from_id, RnaOwner, struct_at
 from rasm.datablocks.rna.values import Assignable, scalar_value
-from rasm.datablocks.rna.writes import noting, put, traced, WriteReport
+from rasm.datablocks.rna.writes import noting, put, scoped, WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.records.faults import accumulated, combined, converted_value, Outcome, typed
@@ -60,19 +59,15 @@ class Change(msgspec.Struct, frozen=True):
     origin: Origin
     reset: bool
 
-    def undone(self, held: Held, /) -> Held:
-        """Returns what a value is without this change. What someone changed since stays, element by element in an array the edit wrote."""
-        return self.chosen(held, self.before, held)
-
-    def redone(self, held: Held, /) -> Held:
-        """Returns what a value is with this change made again. What someone changed since stays, as it does in `undone`."""
-        return copy.replace(self, before=self.after, after=self.before).undone(held)
-
     def on(self, under: "Change", /) -> "Change":
         """Returns the change as it rests on what another one beneath it rested on."""
         before = under.undone(self.before)
         origin = self.origin if before == self.before else under.origin if self.before == under.after else Origin.OWN
         return copy.replace(self, before=before, origin=origin)
+
+    def undone(self, held: Held, /) -> Held:
+        """Restores only elements a person has left as this change put them."""
+        return self.chosen(held, self.before, held)
 
     def chosen(self, held: Held, same: Held, other: Held, /) -> Held:
         """Returns `same` where a value is as the change left it and `other` elsewhere."""
@@ -198,14 +193,12 @@ class RevertibleEdit[T = None](msgspec.Struct, frozen=True, kw_only=True):
             chosen = canonical({at: value for owner, snapshot in rows for at, value in replaced(owner, snapshot.values).items()})
             before = chosen.copy()
 
-            def write(owner: RnaOwner, snapshot: Snapshot) -> WriteReport:
-                answer, moved = traced(owner, snapshot.values)
+            def remember(moved: Mapping[Address, Held]) -> None:
                 before.update((at, value) for at, value in canonical(moved).items() if at not in before)
-                return answer.beneath(repr(owner))
 
             with ExitStack() as interrupted:
                 interrupted.callback(put_back, held, before)
-                done = WriteReport.join(starmap(write, rows))
+                done = WriteReport.join(scoped(owner, snapshot.values, record=remember).beneath(repr(owner)) for owner, snapshot in rows)
                 interrupted.pop_all()
             changes = {at: Change(edit, value, after, Origin.of(at, value), reset=at not in chosen) for at, value in before.items() for after in held_at(*at).to_list()}
             saved = done.outcome.bind(lambda _: keep(held.under(before).stacked(edit, changes, detail)))
@@ -267,11 +260,10 @@ def withdrawn(held: Ledger, gone: Collection[Edit], /, *, scope: ExitStack | Non
     live = {at: value for at, changes in held.members.items() if any(change.edit in gone for change in changes) for value in held_at(*at).to_list()}
     _, found = held.without(gone)
     left, released = held.under(live).without(gone)
-    wanted = {at: change.undone(live[at]) for at, change in released.items() if at in live}
-    computed = {at: animated(*at) for at in live}
+    computed = animated(live)
     if scope is not None:
         scope.callback(lambda: report(put_back(held, live)))
-    done = put({at: value for at, value in wanted.items() if value != live[at]})
+    done = put({at: value for at, change in released.items() if at in live and (value := change.undone(live[at])) != live[at]})
     for block in dict.fromkeys(block for (block, _), elements in computed.items() if elements and isinstance(block, bpy.types.ID)):
         block.update_tag(refresh={"TIME"})
         block.update_tag()
@@ -304,11 +296,7 @@ def keep(held: Ledger, /) -> Outcome[None]:
     """Writes the edits of the file to a hidden collection, which goes with the last one."""
     if not held.edits:
         return STORE.remove(NAMESPACE).map(lambda _: None)
-    members = tuple(
-        (block, path, tuple((change.edit, change.before, change.after, change.origin, change.reset) for change in changes))
-        for (block, path), changes in held.members.items()
-        if isinstance(block, bpy.types.ID)
-    )
+    members = tuple((block, path, tuple(map(msgspec.structs.astuple, changes))) for (block, path), changes in held.members.items() if isinstance(block, bpy.types.ID))
     stored = Stored(members=members, edits=tuple(held.edits.items()), passing=tuple(held.passing))
     return STORE.acquire(NAMESPACE, lambda: bpy_call(STORE, bpy.data.collections.new, f".{STORE.key}"), fill=lambda store: RECORD.write(store, stored).map(lambda _: store)).map(lambda _: None)
 
@@ -383,7 +371,7 @@ def settle_edits(before: Mapping[LinkedMember, Change] = MappingProxyType({}), /
         def restated(at: LinkedMember, held: Held) -> Held:
             gone, back = before.get(at), after.get(at)
             free = held if gone is None else gone.undone(held)
-            return free if back is None else back.redone(free)
+            return free if back is None else copy.replace(back, before=back.after, after=back.before).undone(free)
 
         live = ((at, (blocks[at[0]], at[1]), held) for at in moved if at[0] in blocks for held in held_at(blocks[at[0]], at[1]).to_list())
         return put({place: value for at, place, held in live if (value := restated(at, held)) != held}).outcome
@@ -418,22 +406,22 @@ def library_value(block: RnaOwner, path: str, /) -> Option[Held]:
     return NOTHING if override is None or override.reference is None or override.reference.is_missing else held_at(override.reference, path)
 
 
-def animated(block: RnaOwner, path: str, /) -> frozenset[int]:
-    """Returns the elements of a member an F-curve, a strip or a driver computes, the first one for a member that is a single value."""
+def animated(members: Iterable[Address], /) -> dict[Address, frozenset[int]]:
+    """Returns computed elements by member, reading the action, strips and drivers of each data-block once."""
 
-    def curves(owner: bpy.types.ID) -> Iterable[bpy.types.FCurve]:
+    @cache
+    def indices(owner: bpy.types.ID) -> dict[str, tuple[int, ...]]:
         data = held_data(owner)
         strips = (strip for track in (() if data is None else data.nla_tracks) for strip in track.strips)
         bags = (held_drivers(owner), held_curves(owner), *(held_curves(owner, strip.action_slot) for strip in strips if strip.action_slot is not None))
-        return (curve for bag in bags if bag is not None for curve in bag if not curve.mute)
+        return grouped((curve.data_path, curve.array_index) for bag in bags if bag is not None for curve in bag if not curve.mute)
 
-    for holder, member in member_at(block, path).to_list():
-        (owner, place), index = anchor(holder), member.array_index.to_optional()
-        if isinstance(owner, bpy.types.ID):
-            name = joined(place, member.identifier)
-            held = frozenset(curve.array_index for curve in curves(owner) if curve.data_path == name)
-            return held if index is None else frozenset({0}) if index in held else frozenset()
-    return frozenset()
+    def elements(at: Address) -> frozenset[int]:
+        owner, (name, index) = curve_path(*at)
+        held = indices(owner).get(name, ()) if isinstance(owner, bpy.types.ID) else ()
+        return frozenset(held) if index is None else frozenset({0}) if index in held else frozenset()
+
+    return {at: elements(at) for at in members}
 
 
 def changed_since(change: Change, held: Held, computed: frozenset[int], /) -> bool:

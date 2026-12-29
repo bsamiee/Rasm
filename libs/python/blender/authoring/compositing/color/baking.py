@@ -24,10 +24,10 @@ from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
 from rasm.compositing.effects.declaration import CompositorEffect
-from rasm.compositing.effects.entries import PlacedEffect
+from rasm.compositing.effects.entries import PlacedEffect, tagged
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
-from rasm.datablocks.ids.ownership import Ownership, OwnershipTag, Persistence
+from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import Condition, Contains, JobRunning
@@ -115,11 +115,17 @@ class ColorChain(msgspec.Struct, frozen=True, kw_only=True):
         """Reads the effects a scene runs now."""
         namespace, forming = addon.manifest.id, self.forming
         placed = {held.owner: held for held in SceneEffects(scene, self.catalog, namespace).entries()}
-        running = (entry for entry in scene.compositor_effects if self.enabled in Enabled.read(entry) and self._wanted(namespace, entry))
-        checked = tuple((entry, self.check(entry, placed.get(entry))) for entry in running)
-        entries = tuple(entry for entry, found in checked if found.is_ok())
+        if self.kinds is None:
+            pinned = frozenset(held.ownership.key for held in self.catalog.pinned)
+            excluded = {owner for owner, tag in tagged(scene, namespace).items() if tag.key in pinned}
+            wanted = (entry for entry in scene.compositor_effects if entry not in excluded)
+        else:
+            kinds = self.kinds
+            wanted = (entry for entry in scene.compositor_effects if entry in placed and placed[entry].effect.kind in kinds)
+        checked = tuple(self.check(entry, placed.get(entry)) for entry in wanted if self.enabled in Enabled.read(entry))
+        entries = tuple(found.ok for found in checked if not isinstance(found, Error))
         formed = forming is not None and any(placed[entry].effect.kind == forming.kind for entry in entries)
-        left = tuple(fault for _, found in checked for fault in found.swap().default_value(()))
+        left = tuple(fault for found in checked if isinstance(found, Error) for fault in found.error)
         return ColorSteps(preview=self.preview, scene=scene, entries=entries, view=None if formed else display_view(scene), left=left)
 
     @staticmethod
@@ -135,13 +141,6 @@ class ColorChain(msgspec.Struct, frozen=True, kw_only=True):
             .filter_with(lambda held: held.blend is None or not held.blend.masks, lambda _: Fault.of(Reason.OUTSIDE, "A LUT", f"the masks of {entry.name}", member="unmasked effects"))
             .map(lambda _: entry)
         )
-
-    def _wanted(self, namespace: str, entry: bpy.types.SceneCompositorEffect, /) -> bool:
-        if self.kinds is not None:
-            running = self.catalog.running(entry, namespace)
-            return running is not None and running.kind in self.kinds
-        pinned = frozenset(held.ownership.key for held in self.catalog.pinned)
-        return option.of_optional(entry.node_group).bind(partial(OwnershipTag.read, namespace)).filter(lambda mark: mark.key in pinned).is_none()
 
 
 # --- [FORMS]
@@ -276,9 +275,13 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [STRIPS]
 
-    def sequenced(self, call: Call[LutFile], active: bpy.types.Strip, space: str) -> Outcome[OperatorResult]:
-        """Samples strip modifiers in one sequencer render over their native space."""
-        config = PyOpenColorIO.GetCurrentConfig()
+    def bake_strip(self, call: Call[LutFile]) -> Outcome[OperatorResult]:
+        """Bake active strip modifiers in one render over their native sequencer space."""
+        match self.modifiers.owner_of(call.context).to_optional():
+            case bpy.types.Strip(id_data=bpy.types.Scene(sequencer_colorspace_settings=bpy.types.ColorManagedSequencerColorspaceSettings(name=space))) as active:
+                config = PyOpenColorIO.GetCurrentConfig()
+            case _:
+                return Error(Fault.of(Reason.ABSENT, self.modifiers.root, member=self.modifiers.owner))
 
         def arranged(scene: bpy.types.Scene, look: Path, size: tuple[int, int], nodes: Path) -> Outcome[None]:
             frame = scene.frame_start
@@ -323,14 +326,6 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             folder = Path(scope.enter_context(TemporaryDirectory(dir=bpy.app.tempdir or None)))
             built = self.lattices.acquire(call.addon.manifest.id, lambda: bpy_call("LUT Lattice", bpy.data.scenes.new, "LUT Lattice"), scope=scope)
             return combined(built, lattice.samples()).bind(rendered).map(lattice.transform).bind(partial(_written, call))
-
-    def bake_strip(self, call: Call[LutFile]) -> Outcome[OperatorResult]:
-        """Bake active strip modifiers in sequencer space."""
-        match self.modifiers.owner_of(call.context).to_optional():
-            case bpy.types.Strip(id_data=bpy.types.Scene(sequencer_colorspace_settings=bpy.types.ColorManagedSequencerColorspaceSettings(name=space))) as active:
-                return self.sequenced(call, active, space)
-            case _:
-                return Error(Fault.of(Reason.ABSENT, self.modifiers.root, member=self.modifiers.owner))
 
     # --- [REGISTRATION]
 

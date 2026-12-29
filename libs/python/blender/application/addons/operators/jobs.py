@@ -143,7 +143,7 @@ class Jobs:
         if blocked():
             return Ok(0.0)
         captured = job.captured
-        with nullcontext() if captured is None else captured.override() or captured.override(editor=False) or nullcontext():
+        with nullcontext() if captured is None else captured.override(fallback=True) or nullcontext():
             while job.going and monotonic() < until and not blocked():
                 job.advance()
             if not job.going:

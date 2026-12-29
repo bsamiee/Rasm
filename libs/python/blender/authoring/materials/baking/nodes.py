@@ -2,7 +2,7 @@
 
 from collections.abc import Generator, Iterable, Mapping
 from contextlib import ExitStack
-from functools import cache, partial
+from functools import cache, cached_property, partial
 from itertools import batched
 from typing import Annotated, Final
 
@@ -48,8 +48,6 @@ from rasm.textures.materials.programs import Raster
 _WINDOW: Final = "bake_window"
 _FAINT: Final = 1e-5
 _CHUNK: Final = 2**17
-_TRACING: Final = (bpy.types.ShaderNodeAmbientOcclusion, bpy.types.ShaderNodeRaycast, bpy.types.ShaderNodeScript)
-_DRAWING: Final = (bpy.types.ShaderNodeAmbientOcclusion, bpy.types.ShaderNodeBevel, bpy.types.ShaderNodeScript)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -81,12 +79,8 @@ class _Worn(msgspec.Struct, frozen=True, eq=False):
         cleared = completed(remove_item(self.flat, link) for link in links_of(self.light))
         return cleared.bind(lambda _: completed(new_link(self.flat, source, self.light) for source in self.passes[index : index + 1]))
 
-    def holds(self, kinds: tuple[type[bpy.types.Node], ...], /) -> bool:
-        """Whether a node of some kinds takes part."""
-        return any(isinstance(node, kinds) for node in self.flat.nodes)
 
-
-class _Bake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+class _Bake(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     """The slots of one tile, what each wears while Cycles samples it, the copy of the object that wears it, and the image node of everything on that copy."""
 
     context: bpy.types.Context
@@ -96,6 +90,14 @@ class _Bake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     targets: tuple[bpy.types.ShaderNodeTexImage, ...]
     white_luminance: float
     listing: Listing
+
+    @cached_property
+    def sampling(self) -> tuple[bool, bool]:
+        """Which copies need the full scene for ray tracing and which need multiple samples, fixed for all passes."""
+        kinds = frozenset(type(node) for material in self.slots for node in material.flat.nodes)
+        if any(issubclass(kind, bpy.types.ShaderNodeAmbientOcclusion | bpy.types.ShaderNodeScript) for kind in kinds):
+            return True, True
+        return any(issubclass(kind, bpy.types.ShaderNodeRaycast) for kind in kinds), any(issubclass(kind, bpy.types.ShaderNodeBevel) for kind in kinds)
 
     def read(self, properties: Mapping[str, Channel], window: Window, reduction: int, /) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
         """Bakes a window with one texel more on each side, as the slopes at its edge read the heights there."""
@@ -110,7 +112,10 @@ class _Bake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         with ExitStack() as scope:
             image = private(scope, bpy_call(self.domain.receiver, bpy.data.images.new, _WINDOW, slots.shape[1], slots.shape[0], float_buffer=True, is_data=True))
             for index in range(passes):
-                match image.bind(partial(self._sampled, index, grown, reduction)):
+                if isinstance(image, Error):
+                    return image
+                wired = completed(worn.show(index) for worn in self.slots)
+                match wired.bind(lambda _: bpy_call(self.domain.receiver, self._rendered, grown, reduction, image.ok)).bind(identity).bind(read_pixels):
                     case Error(faults):
                         return Error(faults)
                     case Ok(pixels):
@@ -127,14 +132,10 @@ class _Bake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     # --- [CYCLES]
 
-    def _sampled(self, index: int, window: Window, reduction: int, image: bpy.types.Image, /) -> Outcome[Plane]:
-        """Runs one pass and leaves the scene as it was. Every slot bakes into the one image, as Blender gives faces past the last slot of an object the image of that one."""
-        wired = completed(worn.show(index) for worn in self.slots)
-        return wired.bind(lambda _: bpy_call(self.domain.receiver, self._rendered, window, reduction, image)).bind(identity).bind(read_pixels)
-
     def _rendered(self, window: Window, reduction: int, image: bpy.types.Image, /) -> Outcome[bpy.types.Image]:
+        """Bake every slot into one image and restore the scene. Faces beyond the last slot also use that image."""
         receiver, (rows, columns), (across, up), (scene, seen) = self.domain.receiver, self.domain.shape, self.domain.corner, scene_of(self.context)
-        traces, draws = (any(worn.holds(kinds) for worn in self.slots) for kinds in (_TRACING, _DRAWING))
+        traces, draws = self.sampling
         with ExitStack() as state:
             scale = (columns / window.width, rows / window.height, 0.0)
             offset = (-(across + window.left / columns) * scale[0], -(up + 1.0 - (window.top + window.height) / rows) * scale[1], 0.0)
@@ -143,7 +144,7 @@ class _Bake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 put_in_place(state, scene, receiver, self.copy)
             else:
                 lend_name(state, receiver, self.copy)
-            prepare_cycles(state, self.context, scene, seen if traces else _layer_of(state, scene, self.copy), self.copy, samples=max(min(reduction**2, 16), 32 if draws else 1))
+            prepare_cycles(state, self.context, scene, seen if traces else _layer_of(state, scene, self.copy), self.copy, samples=32 if draws else max(1, min(reduction**2, 16)))
             return render_image(image, self.targets, {"type": "EMIT", "margin": 0, "use_clear": True, "use_selected_to_active": False, "uv_layer": _WINDOW})
 
     # --- [TEXELS]

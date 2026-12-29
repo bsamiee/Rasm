@@ -34,7 +34,7 @@ from rasm.nodes.trees.keys import GroupUser, KeyedTree
 from rasm.nodes.trees.links import endpoints, links_of, socket_at
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.color.processors import ocio_call
-from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason, typed
+from rasm.records.faults import accumulated, combined, Fault, keyed, Outcome, present, Reason, typed
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit, marked, unwrap
 from rasm.render.compositor_effects import Enabled
@@ -92,7 +92,7 @@ class Placed[T, O: GroupUser | bpy.types.CompositorNodeGroup = GroupUser | bpy.t
     """
 
     scene: bpy.types.Scene
-    owner: O
+    owner: Final[O]
     namespace: str
     key: str = ""
 
@@ -131,8 +131,9 @@ class Placed[T, O: GroupUser | bpy.types.CompositorNodeGroup = GroupUser | bpy.t
     def _shared(self, tree: bpy.types.NodeTree, /) -> bool:
         """Whether something else runs the group as well."""
 
-    def _entered(self, _wanted: T, values: Mapping[Identifier, Value | EditorSettings], scope: ExitStack, /) -> Outcome[bool]:
-        return self.enter(values, scope=scope)
+    @abstractmethod
+    def _applied(self, wanted: T, scope: ExitStack, /) -> Outcome[bool]:
+        """Writes the settings that live outside the group inputs."""
 
     def at(self, scene: bpy.types.Scene, /) -> Self:
         """Returns the same group in an evaluated copy of its scene, one of a strip or inside another group as it is."""
@@ -145,9 +146,14 @@ class Placed[T, O: GroupUser | bpy.types.CompositorNodeGroup = GroupUser | bpy.t
         return item_key(self.key, key) if self.key else key
 
     @property
+    def keys(self) -> Outcome[KeyedTree]:
+        """Group inputs and nodes as currently bound to the owner."""
+        return KeyedTree.used_by(self.owner, self.namespace)
+
+    @property
     def group(self) -> Outcome[bpy.types.NodeTree]:
         """Node group in use."""
-        return KeyedTree.used_by(self.owner, self.namespace).map(lambda keys: keys.tree)
+        return self.keys.map(lambda keys: keys.tree)
 
     def structure(self) -> Outcome[T]:
         """Reads what shapes the group, every control at its default."""
@@ -157,13 +163,11 @@ class Placed[T, O: GroupUser | bpy.types.CompositorNodeGroup = GroupUser | bpy.t
     def values(self, structure: T | None = None, /) -> Outcome[Mapping[Identifier, Value | EditorSettings]]:
         """Reads every control by key, a curve or ramp as a record."""
         shown = (self.structure() if structure is None else Ok(structure)).bind(self._shown)
-        return combined(shown, KeyedTree.used_by(self.owner, self.namespace)).bind(
-            lambda held, keys: accumulated(keys.value(self.owner, self.keyed(key)).map(lambda value, key=key: (key, value)) for key in held).map(dict[Identifier, Value | EditorSettings])
-        )
+        return combined(shown, self.keys).bind(lambda held, keys: keyed((key, keys.value(self.owner, self.keyed(key))) for key in held))
 
     def enter(self, values: Mapping[Identifier, Value | bpy.types.ID | EditorSettings], /, *, scope: ExitStack | None = None) -> Outcome[bool]:
         """Writes input values by key, answering whether one changed."""
-        return KeyedTree.used_by(self.owner, self.namespace).bind(lambda keys: keys.write(self.owner, {self.keyed(key): value for key, value in values.items()}, scope=scope))
+        return self.keys.bind(lambda keys: keys.write(self.owner, {self.keyed(key): value for key, value in values.items()}, scope=scope))
 
     def read(self) -> Outcome[T]:
         """Reads the record as the artist left it."""
@@ -183,7 +187,7 @@ class Placed[T, O: GroupUser | bpy.types.CompositorNodeGroup = GroupUser | bpy.t
                 rollback.callback(lambda: unwrap(self.enter(before)))
                 changed = (
                     (Ok(False) if plan[0] == prior else self.rebuild(plan[0], scope=rollback))
-                    .bind(lambda rebuilt: self._entered(wanted, plan[1], rollback).map(lambda entered: rebuilt or entered))
+                    .bind(lambda rebuilt: combined(self.enter(plan[1], scope=rollback), self._applied(wanted, rollback)).map(lambda inputs, applied: rebuilt or inputs or applied))
                     .bind(lambda wrote: self.refresh().map(lambda derived: wrote or derived))
                 )
                 return commit(changed, rollback, scope).bind(lambda wrote: self.pruned(scope=scope).map(lambda _: wrote))
@@ -205,7 +209,7 @@ class Placed[T, O: GroupUser | bpy.types.CompositorNodeGroup = GroupUser | bpy.t
             pairs = ((key, new + key.removeprefix(old)) for key in theirs.sockets.inputs for old, new in named.items() if key == old or key.startswith(f"{old}_"))
             return accumulated(combined(theirs.bound(source.owner, key), ours.bound(self.owner, other)).bind(copy_animation) for key, other in pairs).map(lambda _: None)
 
-        return combined(KeyedTree.used_by(source.owner, source.namespace), KeyedTree.used_by(self.owner, self.namespace)).bind(copied)
+        return combined(source.keys, self.keys).bind(copied)
 
     # --- [GROUPS]
 
@@ -270,7 +274,7 @@ class PlacedEffect[R: CompositorRecord = CompositorRecord](Placed[Entry[R]], fro
 
     @override
     def _planned(self, wanted: Entry[R], prior: Entry[R], /) -> Outcome[tuple[Entry[R], Mapping[Identifier, Value | EditorSettings]]]:
-        structure = self.effect.structure(msgspec.structs.replace(wanted, blend=prior.blend if wanted.blend is None else wanted.blend, key=prior.key))
+        structure = self.effect.structure(msgspec.structs.replace(wanted, blend=wanted.blend or prior.blend, key=prior.key))
         return Ok((structure, self.effect.values(wanted)))
 
     @override
@@ -278,8 +282,8 @@ class PlacedEffect[R: CompositorRecord = CompositorRecord](Placed[Entry[R]], fro
         return tree.users - tree.use_fake_user != 1
 
     @override
-    def _entered(self, wanted: Entry[R], values: Mapping[Identifier, Value | EditorSettings], scope: ExitStack, /) -> Outcome[bool]:
-        return combined(self.enter(values, scope=scope), self.enable(wanted.enables, scope=scope)).map(lambda *changes: any(changes))
+    def _applied(self, wanted: Entry[R], scope: ExitStack, /) -> Outcome[bool]:
+        return self.enable(wanted.enables, scope=scope)
 
     # --- [CONTROLS]
 
@@ -293,7 +297,7 @@ class PlacedEffect[R: CompositorRecord = CompositorRecord](Placed[Entry[R]], fro
             The input, or an `ABSENT` fault where the group has none.
         """
         key = Ok(control) if isinstance(control, str) else self.structure().map(lambda held: self.effect.key(held, control))
-        return key.bind(lambda found: KeyedTree.used_by(self.owner, self.namespace).bind(lambda keys: keys.bound(self.owner, self.keyed(found))))
+        return key.bind(lambda found: self.keys.bind(lambda keys: keys.bound(self.owner, self.keyed(found))))
 
     def change(self, edit: Callable[[R], Outcome[R]], /, *, scope: ExitStack | None = None) -> Outcome[bool]:
         """Edits the controls the effect has now, and leaves its blend, masks and flags."""

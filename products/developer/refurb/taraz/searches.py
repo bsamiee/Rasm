@@ -74,9 +74,8 @@ class ErrorCollectedSearch(Rule):
 
         def tested(site: Context, call: CallExpr, test: str) -> tuple[Edit, ...]:
             """The same call through `search`, none where the module binds no name for it or `regex` takes an option by name."""
-            callee = file.text(call.callee)
-            spelled = f"{callee.removesuffix(call.callee.name)}search" if isinstance(call.callee, MemberExpr) else file.spelling(f"{resolved(call.callee).partition('.')[0]}.search")
-            return () if spelled is None or any(call.arg_names) else (Edit.of(site, f"{spelled}{file.text(call).removeprefix(callee)}{test}"),)
+            spelled = f"{file.text(call.callee).removesuffix(call.callee.name)}search" if isinstance(call.callee, MemberExpr) else file.spelling(f"{resolved(call.callee).partition('.')[0]}.search")
+            return () if spelled is None or any(call.arg_names) else (Edit.of(site, file.called(call, spelled) + test),)
 
         taken = chain(
             ((found, _collected(source)) for found, source in file.firsts),

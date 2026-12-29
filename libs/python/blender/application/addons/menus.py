@@ -171,7 +171,7 @@ class Append(msgspec.Struct, frozen=True, kw_only=True):
     items: tuple[Content, ...]
     hovered: type[BpyStruct] | DataPath | OperatorType | OperatorFunction | None = None
     prepend: bool = False
-    condition: Condition | None = None
+    condition: Condition | Callable[[bpy.types.Context], bool] | None = None
 
     def declarations(self, addon: Addon, /) -> Declarations:
         """Acquires the target and what the items reach, then the added draw."""
@@ -198,9 +198,10 @@ class Append(msgspec.Struct, frozen=True, kw_only=True):
 
             def added(found: tuple[type, ...], hovers: Callable[[bpy.types.Context], bool]) -> None:
                 draw = drawing(addon, self.items)
+                visible = self.condition.holds if isinstance(self.condition, Condition) else self.condition
 
                 def shown(layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, held: Addon, *, spaced: bool) -> None:
-                    if (self.condition is None or self.condition.holds(context)) and hovers(context):
+                    if (visible is None or visible(context)) and hovers(context):
                         if spaced and not self.prepend:
                             layout.separator()
                         draw(layout, context, data, held)

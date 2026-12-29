@@ -8,11 +8,11 @@ from typing import Annotated, Final
 from bl_ui.space_view3d import VIEW3D_MT_select_object
 import bpy
 from expression import Ok, Option, option, try_downcast
-import msgspec
 import numpy
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.items import Layout
 from rasm.addons.layout.properties import DataPath, Property
 from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.lifecycle.resources import Resource
@@ -25,7 +25,7 @@ from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.evaluation.updates import when_updated
-from rasm.datablocks.ids.scopes import active_object, Scenes
+from rasm.datablocks.ids.scopes import active_object
 from rasm.datablocks.rna.structs import bpy_type, context_member, RnaCollection
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import WriteReport
@@ -45,76 +45,29 @@ EMITTERS: Final = Resource[dict[int, frozenset[int]]](made=lambda _addon: nullco
 class Bulk(ScopeForm):
     """Multiplier on power and emission of emitters in scope, with optional blackbody temperature and exposure offset."""
 
-    scope: Annotated[str, ScopeForm.choice(Scenes)]
     factor: Annotated[float, bpy.props.FloatProperty(name="Factor", description="Power and emission strength multiplier", min=0.0, soft_min=0.1, soft_max=10.0, precision=3, default=1.0)]
     exposure_delta: Annotated[float, bpy.props.FloatProperty(name="Exposure Delta", description="Stops added to each light's exposure", soft_min=-8.0, soft_max=8.0, default=0.0)]
     use_temperature: Annotated[bool, bpy.props.BoolProperty(name="Write Temperature", description="Write a blackbody color to every light")]
     temperature: Annotated[float, TEMPERATURE]
 
 
-class Emissives(ScopeForm):
-    """Scope of emissive objects to select."""
-
-    scope: Annotated[str, ScopeForm.choice(Scenes)]
-
-
-class LightList(msgspec.Struct, frozen=True, kw_only=True):
-    """Emitter list with solo, bulk, and select operators."""
-
-    def declarations(self, addon: Addon) -> Outcome[Declarations]:
-        """Returns the emissive select menu entry, the light list panel and what finds the emitters again after an edit."""
-
-        def edited(_scene: bpy.types.Scene, _updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
-            EMITTERS[addon].clear()
-            return Ok(None)
-
-        watched = (bpy.types.Scene, bpy.types.Collection, bpy.types.Object, bpy.types.Light, bpy.types.Material, bpy.types.NodeTree)
-        updates = Handler(bpy.app.handlers.depsgraph_update_post, when_updated(watched, edited))
-        return bpy_type(bpy.types.Menu, VIEW3D_MT_select_object.__name__).map(lambda menu: (EMITTERS, updates, Append(target=menu, items=(Button(emissives_select),)), self.panel))
-
-    @property
-    def panel(self) -> Panel:
-        """Emitter list, controls of the active light, and operator buttons."""
-
-        def light(kind: type[bpy.types.Light], addon: Addon, context: bpy.types.Context) -> Option[bpy.types.Light]:
-            return active_item(addon, context).bind(lambda item: option.of_optional(try_downcast(kind, item.data)))
-
-        return Panel(
-            key="light_list",
-            title="Lights",
-            items=(
-                UIList[bpy.types.Object](
-                    key="emitters",
-                    collection=DataPath(bpy.types.Scene, "objects"),
-                    active=DataPath(bpy.types.LayerObjects, "active"),
-                    cells=(
-                        Property(DataPath(bpy.types.Object, "hide_viewport"), text="", icon_only=True),
-                        Property(DataPath(bpy.types.Object, "hide_render"), text="", icon_only=True),
-                        Property(DataPath(bpy.types.Object, "lightgroup"), text="", search=DataPath(bpy.types.ViewLayer, "lightgroups")),
-                    ),
-                    side=(Button(light_solo), Button(light_unsolo)),
-                    sort_by="type",
-                    where=lambda addon, context, _ui, items: context_member(context, bpy.types.Scene).map(partial(_shown, addon, items)),
-                ),
-                *(
-                    Property(DataPath(kind, member, owner=partial(light, kind)))
-                    for kind, members in (
-                        (bpy.types.Light, ("exposure", "normalize", "use_temperature", "temperature")),
-                        (bpy.types.PointLight, ("energy", "shadow_soft_size")),
-                        (bpy.types.SpotLight, ("energy", "shadow_soft_size", "spot_size", "spot_blend")),
-                        (bpy.types.AreaLight, ("energy", "shape", "size", "size_y", "spread")),
-                        (bpy.types.SunLight, ("energy", "angle")),
-                    )
-                    for member in members
-                ),
-                Button(light_bulk),
-                Button(emissives_select),
-            ),
-            default_closed=True,
-        )
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _watch(addon: Addon, /) -> Outcome[Declarations]:
+    """Refreshes the emitter list on scene edits and adds selection to the 3D View menu."""
+
+    def edited(_scene: bpy.types.Scene, _updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
+        EMITTERS[addon].clear()
+        return Ok(None)
+
+    watched = (bpy.types.Scene, bpy.types.Collection, bpy.types.Object, bpy.types.Light, bpy.types.Material, bpy.types.NodeTree)
+    updates = Handler(bpy.app.handlers.depsgraph_update_post, when_updated(watched, edited))
+    return bpy_type(bpy.types.Menu, VIEW3D_MT_select_object.__name__).map(lambda menu: (EMITTERS, updates, Append(target=menu, items=(Button(emissives_select),))))
+
+
+def _light(kind: type[bpy.types.Light], addon: Addon, context: bpy.types.Context) -> Option[bpy.types.Light]:
+    return active_item(addon, context).bind(lambda item: option.of_optional(try_downcast(kind, item.data)))
 
 
 def _shown(addon: Addon, items: RnaCollection[bpy.types.Object], scene: bpy.types.Scene, /) -> list[bool]:
@@ -187,14 +140,54 @@ def light_bulk(call: Call[Bulk]) -> Outcome[OperatorResult]:
     return ScopeForm.chosen(call.properties).bind(lambda scope: scope.owners(call.context)).bind(adjusted)
 
 
-@Operator.of(Emissives)
-def emissives_select(call: Call[Emissives]) -> Outcome[OperatorResult]:
+@Operator.of(ScopeForm)
+def emissives_select(call: Call[ScopeForm]) -> Outcome[OperatorResult]:
     """Selects emissive objects in scope."""
     owners = ScopeForm.chosen(call.properties).bind(lambda scope: scope.owners(call.context))
     selected = owners.map(lambda scope: frozenset(item for item in emitters(*scope) if not isinstance(item.data, bpy.types.Light)))
     return combined(selected, context_member(call.context, bpy.types.ViewLayer)).bind(select_only).map(lambda _: Finished())
 
 
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+LIGHT_LIST: Final = Panel(
+    key="light_list",
+    title="Lights",
+    items=(
+        Layout(
+            UIList[bpy.types.Object](
+                key="emitters",
+                collection=DataPath(bpy.types.Scene, "objects"),
+                active=DataPath(bpy.types.LayerObjects, "active"),
+                cells=(
+                    Property(DataPath(bpy.types.Object, "hide_viewport"), text="", icon_only=True),
+                    Property(DataPath(bpy.types.Object, "hide_render"), text="", icon_only=True),
+                    Property(DataPath(bpy.types.Object, "lightgroup"), text="", search=DataPath(bpy.types.ViewLayer, "lightgroups")),
+                ),
+                side=(Button(light_solo), Button(light_unsolo)),
+                sort_by="type",
+                where=lambda addon, context, _ui, items: context_member(context, bpy.types.Scene).map(partial(_shown, addon, items)),
+            ),
+            prerequisites=(_watch,),
+        ),
+        *(
+            Property(DataPath(kind, member, owner=partial(_light, kind)))
+            for kind, members in (
+                (bpy.types.Light, ("exposure", "normalize", "use_temperature", "temperature")),
+                (bpy.types.PointLight, ("energy", "shadow_soft_size")),
+                (bpy.types.SpotLight, ("energy", "shadow_soft_size", "spot_size", "spot_blend")),
+                (bpy.types.AreaLight, ("energy", "shape", "size", "size_y", "spread")),
+                (bpy.types.SunLight, ("energy", "angle")),
+            )
+            for member in members
+        ),
+        Button(light_bulk),
+        Button(emissives_select),
+    ),
+    default_closed=True,
+)
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LightList", "light_bulk", "light_solo", "light_unsolo"]
+__all__ = ["LIGHT_LIST", "light_bulk", "light_solo", "light_unsolo"]

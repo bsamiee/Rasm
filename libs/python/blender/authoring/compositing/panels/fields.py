@@ -54,7 +54,7 @@ class Entering(Enum):
     TEXT = "enter_field_text"
 
 
-class Field(msgspec.Struct, frozen=True, kw_only=True):
+class Field(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Field of a record at any depth: the members that lead to it, its declared type, and its value now."""
 
     lens: tuple[MemberDescriptorType, ...]
@@ -66,32 +66,44 @@ class Field(msgspec.Struct, frozen=True, kw_only=True):
         """Field names along the path."""
         return tuple(member.__name__ for member in self.lens)
 
+    @cached_property
+    def form(self) -> msgspec.inspect.Type:
+        """Type of the field beneath its description metadata."""
+        info = msgspec.inspect.type_info(self.annotation)
+        return info.type if isinstance(info, msgspec.inspect.Metadata) else info
+
     @property
+    def cases(self) -> tuple[type[msgspec.Struct], ...]:
+        """Record alternatives of a union, used for choices and for nested item keys."""
+        return tuple(member.cls for member in self.form.types if isinstance(member, msgspec.inspect.StructType)) if isinstance(self.form, msgspec.inspect.UnionType) else ()
+
+    @cached_property
     def choices(self) -> Mapping[str, tuple[str, object]]:
         """Values the type offers by identifier with their labels, none for a type that is entered."""
         metadata = inspect_annotation(self.annotation, annotation_source=AnnotationSource.ANY, unpack_type_aliases="eager").metadata
         hosted = next((held.prop for held in metadata if isinstance(held, Descriptor) and isinstance(held.prop, bpy.types.EnumProperty)), None)
-        match hosted, field_form(self.annotation):
+        match hosted, self.form:
             case bpy.types.EnumProperty(enum_items=items), _:
                 return {item.identifier: (item.name, item.identifier) for item in items}
             case _, msgspec.inspect.EnumType(cls=kind):
                 return {member.name: (bpy.path.display_name(member.name.lower()), member) for member in kind}
             case _, msgspec.inspect.BoolType():
-                return {str(val): (str(val), val) for val in (False, True)}
-            case _, msgspec.inspect.LiteralType(values=values):
-                return {str(held): (str(held), held) for held in values}
-            case _, msgspec.inspect.UnionType(types=types) if len(kinds := field_cases(self.annotation)) > 1:
+                values = False, True
+            case _, msgspec.inspect.LiteralType() as literal:
+                values = literal.values
+            case _, msgspec.inspect.UnionType(types=types) if len(kinds := self.cases) > 1:
                 none = (("None", ("None", None)),) if any(isinstance(member, msgspec.inspect.NoneType) for member in types) else ()
                 return dict((*none, *((kind.__name__, (MenuItem.of(kind).name, kind())) for kind in kinds)))
-            case _, msgspec.inspect.UnionType(types=(msgspec.inspect.LiteralType(values=values), msgspec.inspect.NoneType())):
-                return {"None": ("None", None), **{str(held): (str(held), held) for held in values}}
+            case _, msgspec.inspect.UnionType(types=(msgspec.inspect.LiteralType() as literal, msgspec.inspect.NoneType()) | (msgspec.inspect.NoneType(), msgspec.inspect.LiteralType() as literal)):
+                values = None, *literal.values
             case _:
                 return {}
+        return {str(value): (str(value), value) for value in values}
 
     @property
     def entering(self) -> Entering | None:
         """How the value is given, `None` for a field no command sets."""
-        match field_form(self.annotation):
+        match self.form:
             case msgspec.inspect.BoolType():
                 return Entering.TOGGLE
             case _ if self.choices:
@@ -108,11 +120,17 @@ class Field(msgspec.Struct, frozen=True, kw_only=True):
     def entered[R: msgspec.Struct](self, record: R, value: object, /) -> Outcome[R]:
         """Returns the record with another value in the field, a whole number for an integer, or why the type refuses it."""
         subject = ".".join((type(record).__name__, *self.names))
-        rounded = round(value) if isinstance(value, float) and isinstance(field_form(self.annotation), msgspec.inspect.IntType) else value
+        rounded = round(value) if isinstance(value, float) and isinstance(self.form, msgspec.inspect.IntType) else value
         return converted_value(self.annotation, subject, rounded).bind(lambda decoded: present(type(record), ".".join(self.names), Lens(self.lens).modify(object, record, lambda _: decoded)))
 
 
 # --- [EDITING]
+
+
+class Choice(bpy.types.PropertyGroup):
+    """Effect a command adds to a scene, layer or strip."""
+
+    kind: Annotated[str, bpy.props.EnumProperty(name="Effect", description="Effect to add", items=())]
 
 
 class FieldEdit(bpy.types.PropertyGroup):
@@ -140,20 +158,21 @@ class FieldEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             labels = msgspec.json.decode(owner.choices, type=dict[str, str])
             return enum_items((identifier, label, "", "NONE", index) for index, (identifier, label) in enumerate(labels.items()))
 
-        def command(way: Entering, invoke: Invoke[FieldEdit] | None = None, draw: Draw[FieldEdit] | None = None, primary: str | None = None) -> Operator[FieldEdit]:
-            return Operator(key=way.value, form=FieldEdit, callbacks={"choice": PropertyCallbacks[FieldEdit](items=offered)}, run=self.edit_field, invoke=invoke, draw=draw, primary=primary)
+        def command(way: Entering, invoke: Invoke[FieldEdit] | None = None, draw: Draw[FieldEdit] | None = None, primary: str | None = None) -> tuple[Entering, Operator[FieldEdit]]:
+            return way, Operator(key=way.value, form=FieldEdit, callbacks={"choice": PropertyCallbacks[FieldEdit](items=offered)}, run=self.edit_field, invoke=invoke, draw=draw, primary=primary)
 
         def entered(member: str) -> Draw[FieldEdit]:
             return lambda layout, _context, properties, _addon: layout.prop(properties, member)
 
-        made = (
-            command(Entering.TOGGLE),
-            command(Entering.CHOICE, Popup.search(), primary="choice"),
-            command(Entering.NUMBER, Popup.dialog(), entered("number")),
-            command(Entering.FILE, OpenFiles(extensions=())),
-            command(Entering.TEXT, Popup.dialog(), entered("text")),
+        return MappingProxyType(
+            dict((
+                command(Entering.TOGGLE),
+                command(Entering.CHOICE, Popup.search(), primary="choice"),
+                command(Entering.NUMBER, Popup.dialog(), entered("number")),
+                command(Entering.FILE, OpenFiles(extensions=())),
+                command(Entering.TEXT, Popup.dialog(), entered("text")),
+            ))
         )
-        return MappingProxyType(dict(zip(Entering, made, strict=True)))
 
     def edit_field(self, call: Call[FieldEdit]) -> Outcome[OperatorResult]:
         """Set field to chosen or entered value."""
@@ -241,32 +260,13 @@ def declared_fields(record: msgspec.Struct, /) -> Mapping[Identifier, Field]:
     def fields(held: msgspec.Struct, lens: tuple[MemberDescriptorType, ...], parts: tuple[object, ...]) -> Iterator[tuple[Identifier, Field]]:
         for declared in msgspec.structs.fields(type(held)):
             path, keyed, value = (*lens, getattr(type(held), declared.name)), (*parts, declared.name), getattr(held, declared.name)
-            yield item_key(*keyed), Field(lens=path, annotation=declared.type, value=value)
+            field = Field(lens=path, annotation=declared.type, value=value)
+            yield item_key(*keyed), field
             if isinstance(value, msgspec.Struct) and not isinstance(value, NodeContent):
-                cases = tuple(case for case in field_cases(declared.type) if not issubclass(case, NodeContent))
+                cases = tuple(case for case in field.cases if not issubclass(case, NodeContent))
                 yield from fields(value, path, (*keyed, type(value)) if len(cases) > 1 else keyed)
 
     return MappingProxyType(dict(fields(record, (), ())))
-
-
-def field_cases(annotation: object, /) -> tuple[type[msgspec.Struct], ...]:
-    """Record classes a field type holds: its record class, or the cases of its union."""
-    match field_form(annotation):
-        case msgspec.inspect.StructType(cls=kind):
-            return (kind,)
-        case msgspec.inspect.UnionType(types=types):
-            return tuple(member.cls for member in types if isinstance(member, msgspec.inspect.StructType))
-        case _:
-            return ()
-
-
-def field_form(annotation: object, /) -> msgspec.inspect.Type:
-    """Type node of a field type beneath the description metadata wrapping it."""
-    match msgspec.inspect.type_info(annotation):
-        case msgspec.inspect.Metadata(type=inner):
-            return inner
-        case info:
-            return info
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

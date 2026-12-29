@@ -1,4 +1,4 @@
-"""TRZ105, TRZ130, and TRZ131: type tests against RNA collection structs, enum items that drop their value, and listeners no release reaches, typed as Blender's Python 3.13 runs them."""
+"""Blender collection types, class registration, enum values and listener ownership on Python 3.13."""
 
 from textwrap import dedent
 
@@ -7,10 +7,11 @@ import pytest
 from refurb_taraz.bpy_collections import ErrorCollectionTypeTest
 from refurb_taraz.bpy_enum_items import ErrorEnumItemWithoutValue
 from refurb_taraz.bpy_listeners import ErrorUnreleasedListener
+from refurb_taraz.bpy_registration import ErrorRegistration
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-RULES = (ErrorCollectionTypeTest, ErrorEnumItemWithoutValue, ErrorUnreleasedListener)
+RULES = (ErrorCollectionTypeTest, ErrorEnumItemWithoutValue, ErrorRegistration, ErrorUnreleasedListener)
 CASES = frozendict(
     tested=dedent("""\
         import bpy
@@ -52,6 +53,10 @@ CASES = frozendict(
 
         def drawn() -> None: ...
 
+        def hooks(first: type[bpy.types.USDHook], second: type[bpy.types.USDHook]) -> None:
+            bpy.utils.register_classes_factory((first,))
+            bpy.utils.register_classes_factory((first, second))  # expect: TRZ118 `register_classes_factory` "leaves earlier classes registered"
+
         def register() -> None:
             bpy.app.handlers.load_post.append(lambda _: None)  # expect: TRZ131 "cannot release"
             bpy.app.handlers.save_post.append(reset)  # expect: TRZ131 "cannot release"
@@ -69,9 +74,6 @@ CASES = frozendict(
 
 
 @pytest.mark.parametrize("version", ["3.13"], scope="module")
-def test_only_collection_tests_dropped_values_and_unreleased_listeners_report(unmatched: tuple[tuple[str, ...], tuple[str, ...]]) -> None:
-    """A type test naming the collection struct reports once per reference, through nested tuples, `|` unions, and class and union aliases, an enum item tuple without `value` reports, and a listener no held name releases reports.
-
-    The owning `Object`, the `bpy_prop_collection` base every collection value matches, a full item tuple, and a release naming the registered function pass.
-    """
-    assert unmatched == ((), ())
+def test_collection_types_registration_enum_values_and_listener_ownership(unmatched: str) -> None:
+    """Report collection struct tests, multi-class factories, lost enum values and unreachable listener releases. A single USD hook can use the factory safely."""
+    assert not unmatched, unmatched

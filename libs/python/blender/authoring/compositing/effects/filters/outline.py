@@ -5,7 +5,7 @@ from math import pi, sqrt
 from typing import Annotated, Final, override
 
 import bpy
-from expression import NOTHING, Option, Some
+from expression import Ok
 import msgspec
 
 from rasm.compositing.color.curves import ramp
@@ -24,11 +24,10 @@ from rasm.nodes.interfaces.sockets import Fixed, PanelToggle
 from rasm.nodes.settings.curves import ColorRamp
 from rasm.records.faults import accumulated, Outcome, present
 from rasm.records.fields import NonNegative, Unit
-from rasm.render.view_layers.passes import CryptomatteKind, PassRequest
+from rasm.render.view_layers.passes import CryptomatteKind, PassFlags, PassRequest
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-SURFACE: Final = frozenset({"use_pass_z", "use_pass_normal"})
 IDENTITIES: Final = CryptomatteKind.OBJECT | CryptomatteKind.MATERIAL
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -41,26 +40,15 @@ class IdSource(Enum):
     INDEX = auto()
     NONE = auto()
 
-    @property
-    def requested(self) -> PassRequest:
-        """Requests the passes with the engines writing them, none when lines come from surfaces and tone alone."""
+    def names(self) -> Outcome[tuple[str, ...]]:
+        """Object and material passes in contour order, or faults for missing indices."""
         match self:
             case IdSource.CRYPTOMATTE:
-                return IDENTITIES.matte_passes
+                return Ok(tuple(f"{entity.pass_name}00" for entity in IDENTITIES))
             case IdSource.INDEX:
-                return IDENTITIES.index_passes
+                return accumulated(present(entity.label, self.name, entity.index.map(lambda held: held[1])) for entity in IDENTITIES)
             case IdSource.NONE:
-                return PassRequest()
-
-    def pass_name(self, entity: CryptomatteKind) -> Option[str]:
-        """Render pass holding the entity's identities: its first Cryptomatte rank or its index."""
-        match self:
-            case IdSource.CRYPTOMATTE:
-                return Some(f"{entity.pass_name}00")
-            case IdSource.INDEX:
-                return entity.index.map(lambda held: held[1])
-            case IdSource.NONE:
-                return NOTHING
+                return Ok(())
 
 
 class WidthMeasure(DescribedEnum):
@@ -204,16 +192,20 @@ class Outline(CompositorRecord, frozen=True, kw_only=True):
             )
             return inked(outer, placed, inked(inner, centered_stroke(math("SUBTRACT", inner_terms, outer_core, clamp=True), reach(inner)), canvas))
 
-        names = () if self.source is IdSource.NONE else IDENTITIES
-        found = (present(entity.label, self.source.name, self.source.pass_name(entity)) for entity in names)
-        return accumulated(found).map(lambda passes: drawn(tuple(inputs.layer(name)["Red"] for name in passes)))
+        return self.source.names().map(lambda passes: drawn(tuple(inputs.layer(name)["Red"] for name in passes)))
 
     @property
     @override
     def requested(self) -> PassRequest:
         """Requests depth, normals and the identity passes."""
-        identities = self.source.requested
-        return msgspec.structs.replace(identities, passes=identities.passes | SURFACE)
+        match self.source:
+            case IdSource.CRYPTOMATTE:
+                identities = IDENTITIES.matte_passes
+            case IdSource.INDEX:
+                identities = IDENTITIES.index_passes
+            case IdSource.NONE:
+                identities = PassRequest()
+        return msgspec.structs.replace(identities, passes=identities.passes | {PassFlags.depth.path, "use_pass_normal"})
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

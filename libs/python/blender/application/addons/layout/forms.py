@@ -18,7 +18,7 @@ from rasm.addons.layout.presets import PresetList, settings_command, step_button
 from rasm.addons.layout.properties import DataPath, NativeOptions, OwnerLookup, Property
 from rasm.addons.lists import UIList
 from rasm.addons.operators.calls import OperatorCall
-from rasm.addons.operators.operator import Call, Draw, Operator
+from rasm.addons.operators.operator import Call, Draw
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import DEFAULT_CONTEXT, Panel
 from rasm.addons.registration.declarations import Declaration, Declarations, declared_by
@@ -66,29 +66,49 @@ class Form(msgspec.Struct, frozen=True, dict=True):
     scope: Scoped[PropertyOwner] | None = None
     controls: Mapping[str, Callable[[DataPath], Content]] = MappingProxyType({})
 
-    @property
+    @cached_property
     def values(self) -> Panel:
         """Popover of the presets, locks, clipboard and history."""
         key, presets = self.attachment.key, self.preset_list
+        restore = settings_command(key, StepForm, self._restore, icon="RECOVER_LAST", undo=True)
+        forget = settings_command(key, StepForm, self._forget, icon="X", undo=True)
+        lock = settings_command(key, FieldForm, self._lock, icon="LOCKED", undo=True)
+        copy = settings_command(key, None, self._copy, icon="COPYDOWN")
+        paste = settings_command(key, None, self._paste, icon="PASTEDOWN", undo=True)
+
+        def draw_locks(layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
+            for held in addon.log.to_option(self.held(addon, context)).to_list():
+                locks, declared = addon.log.to_option(held.locks).default_value(frozenset()), property_definitions(type(held.group))
+                for prop in rna_definition(held.group).properties:
+                    if (name := prop.identifier) in declared:
+                        icon = "LOCKED" if name in locks else "UNLOCKED"
+                        Button(OperatorCall(lock, {"field": name}), text=prop.name, text_ctxt=prop.translation_context, icon=icon).draw(layout, context, addon)
+
+        def draw_history(layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
+            for history in addon.log.to_option(self.held(addon, context).bind(lambda held: held.history)).to_list():
+                for offset, entry in (*enumerate(history.past, 1), *((-index, entry) for index, entry in enumerate(history.future, 1))):
+                    line = layout.row(align=True)
+                    text = f"{entry.moment.astimezone():%X}"
+                    Button(OperatorCall(restore, {"offset": offset}), text=text, translate=False, icon="BACK" if offset > 0 else "FORWARD").draw(line, context, addon)
+                    Button(OperatorCall(forget, {"offset": offset}), text="").draw(line, context, addon)
+
         return Panel(
             key=f"{key}_values",
             title="Values",
             description="Copy values and restore earlier values" if presets is None else "Apply presets, lock properties, copy values, and restore earlier values",
             items=(
-                *(() if presets is None else (presets, Layout(self._draw_locks, prerequisites=(self._lock,)))),
+                *(() if presets is None else (presets, Layout(draw_locks, prerequisites=(lock,)))),
                 Layout.separator(),
-                Layout.row(
-                    Button(settings_command(f"copy_{key}", None, self._copied, icon="COPYDOWN")), Button(settings_command(f"paste_{key}", None, self._pasted, icon="PASTEDOWN", undo=True)), align=True
-                ),
-                Layout.row(*step_buttons(self._restore, 1), align=True),
-                Layout(self._draw_history, prerequisites=(self._restore, self._forget)),
+                Layout.row(Button(copy), Button(paste), align=True),
+                Layout.row(*step_buttons(restore, 1), align=True),
+                Layout(draw_history, prerequisites=(restore, forget)),
             ),
         )
 
-    @property
+    @cached_property
     def panel_header(self) -> Layout:
         """Buttons a panel listing the form draws in its header, none where no data holds the form."""
-        reset = settings_command(f"reset_{self.attachment.key}", None, self._defaulted, icon="LOOP_BACK", undo=True)
+        reset = settings_command(self.attachment.key, None, self._reset, icon="LOOP_BACK", undo=True)
         buttons = Layout.row(Button(self.values, text="", icon="PRESET"), Button(reset, text=""), align=True, emboss="NONE")
 
         def shown(read: HostReader, draw: Draw[BpyStruct], layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, addon: Addon) -> None:
@@ -142,22 +162,6 @@ class Form(msgspec.Struct, frozen=True, dict=True):
 
         return combined(self.attachment.bound(addon), self.host_reader(addon)).map(realized)
 
-    def _draw_locks(self, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
-        for held in addon.log.to_option(self.held(addon, context)).to_list():
-            locks, declared = addon.log.to_option(held.locks).default_value(frozenset()), property_definitions(type(held.group))
-            for prop in rna_definition(held.group).properties:
-                if (name := prop.identifier) in declared:
-                    icon = "LOCKED" if name in locks else "UNLOCKED"
-                    Button(OperatorCall(self._lock, {"field": name}), text=prop.name, text_ctxt=prop.translation_context, icon=icon).draw(layout, context, addon)
-
-    def _draw_history(self, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
-        for history in addon.log.to_option(self.held(addon, context).bind(lambda held: held.history)).to_list():
-            for offset, entry in (*enumerate(history.past, 1), *((-index, entry) for index, entry in enumerate(history.future, 1))):
-                line = layout.row(align=True)
-                text = f"{entry.moment.astimezone():%X}"
-                Button(OperatorCall(self._restore, {"offset": offset}), text=text, translate=False, icon="BACK" if offset > 0 else "FORWARD").draw(line, context, addon)
-                Button(OperatorCall(self._forget, {"offset": offset}), text="").draw(line, context, addon)
-
     def host_reader(self, addon: Addon, /) -> Outcome[HostReader]:
         """Returns the lookup of the data holding the form."""
         owner = self.attachment.owner
@@ -175,18 +179,6 @@ class Form(msgspec.Struct, frozen=True, dict=True):
         return f"{self.attachment.key}_host"
 
     # --- [COMMANDS]
-
-    @cached_property
-    def _restore(self) -> Operator[StepForm]:
-        return settings_command(f"restore_{self.attachment.key}", StepForm, self._restored, icon="RECOVER_LAST", undo=True)
-
-    @cached_property
-    def _forget(self) -> Operator[StepForm]:
-        return settings_command(f"forget_{self.attachment.key}", StepForm, self._forgotten, icon="X", undo=True)
-
-    @cached_property
-    def _lock(self) -> Operator[FieldForm]:
-        return settings_command(f"lock_{self.attachment.key}", FieldForm, self._locked, icon="LOCKED", undo=True)
 
     def held(self, addon: Addon, context: bpy.types.Context, /) -> Outcome[GroupValues]:
         """Returns the values a button or popover acts on."""
@@ -206,16 +198,16 @@ class Form(msgspec.Struct, frozen=True, dict=True):
         retention = Ok(Retention()) if self.retention is None else self.retention(addon)
         return combined(self.held(addon, context), retention).bind(step).map(lambda changed: Finished() if changed else Cancelled(reason=unchanged))
 
-    def _defaulted(self, call: Call) -> Outcome[OperatorResult]:
+    def _reset(self, call: Call) -> Outcome[OperatorResult]:
         """Return every property to its default."""
         return self._edited(call.addon, call.context, lambda held: Ok(reset_group(held.group)))
 
-    def _copied(self, call: Call) -> Outcome[OperatorResult]:
+    def _copy(self, call: Call) -> Outcome[OperatorResult]:
         """Copy the values to the clipboard."""
         values = self.held(call.addon, call.context).bind(lambda held: Snapshot.capture(held.group))
         return combined(values, context_member(call.context, bpy.types.WindowManager)).map(lambda snapshot, manager: snapshot.copied(manager)).map(lambda _: Finished())
 
-    def _pasted(self, call: Call) -> Outcome[OperatorResult]:
+    def _paste(self, call: Call) -> Outcome[OperatorResult]:
         """Paste values from the clipboard."""
 
         def pasted(held: GroupValues) -> Outcome[bool]:
@@ -226,15 +218,15 @@ class Form(msgspec.Struct, frozen=True, dict=True):
 
         return self._edited(call.addon, call.context, pasted)
 
-    def _restored(self, call: Call[StepForm]) -> Outcome[OperatorResult]:
+    def _restore(self, call: Call[StepForm]) -> Outcome[OperatorResult]:
         """Restore earlier or later values."""
         return self._stepped(call.addon, call.context, lambda held, kept: held.step(call.properties.offset, kept), "No history entry at offset")
 
-    def _forgotten(self, call: Call[StepForm]) -> Outcome[OperatorResult]:
+    def _forget(self, call: Call[StepForm]) -> Outcome[OperatorResult]:
         """Remove values from the history."""
         return self._stepped(call.addon, call.context, lambda held, _: held.forget(call.properties.offset), "No history entry at offset")
 
-    def _locked(self, call: Call[FieldForm]) -> Outcome[OperatorResult]:
+    def _lock(self, call: Call[FieldForm]) -> Outcome[OperatorResult]:
         """Keep the property when presets apply."""
         return self.held(call.addon, call.context).bind(lambda held: held.toggle_lock(call.properties.field)).map(lambda _: Finished())
 

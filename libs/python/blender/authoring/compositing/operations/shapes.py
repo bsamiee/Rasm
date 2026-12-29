@@ -7,7 +7,6 @@ from math import pi, tau
 from typing import Self, TYPE_CHECKING
 
 import bpy
-from expression import Option, option
 import msgspec
 
 from rasm.nodes.expressions.conditions import compare, switch, where
@@ -54,7 +53,7 @@ class Region(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         outer, inner, widest_op = join.value
         left, right = self.distance * outer, other.distance * inner
         overlap = math("MAXIMUM", math("SUBTRACT", seam, abs(left - right)), 0.0)
-        width = option.of_optional(widest_op).map(lambda operation: math(operation, self.width, other.width)).default_value(self.width)
+        width = self.width if widest_op is None else math(widest_op, self.width, other.width)
         return type(self)(distance=(math("MINIMUM", left, right) - overlap * overlap / math("MULTIPLY", seam, 4.0)) * outer, width=width)
 
     def morphed(self, other: Self, share: Input[float]) -> Self:
@@ -106,8 +105,8 @@ def ellipse(point: Expr, width: Input[float], height: Input[float]) -> Region:
         reached = center + vector_math("SCALE", toward, vector_math("LENGTH", half * turn - center) / vector_math("LENGTH", toward))
         return vector_math("NORMALIZE", vector_math("MINIMUM", vector_math("MAXIMUM", reached / half, (0.0, 0.0, 0.0)), (1.0, 1.0, 1.0)))
 
-    start = closer(combine_xyz(0.5**0.5, 0.5**0.5), 0)
-    distance = vector_math("LENGTH", place - half * functools.reduce(closer, range(1, 3), start))
+    nearest = functools.reduce(closer, range(3), combine_xyz(0.5**0.5, 0.5**0.5))
+    distance = vector_math("LENGTH", place - half * nearest)
     return Region(distance=where(vector_math("LENGTH", place / half) > 1.0, distance, -distance), width=math("MINIMUM", width, height))
 
 
@@ -133,7 +132,7 @@ def cross(point: Expr, length: Input[float], thickness: Input[float], aspect: In
 def triangle(point: Expr, a: Input, b: Input, c: Input, roundness: Input[float]) -> Region:
     """Triangle of three vertices rounded toward its incenter by a share of the incircle radius."""
     corners = (a, b, c)
-    lengths = tuple(vector_math("DISTANCE", corners[(index + 1) % 3], corners[(index + 2) % 3]) for index in range(3))
+    lengths = tuple(vector_math("DISTANCE", start, end) for start, end in ((b, c), (c, a), (a, b)))
     doubled_area = vector_math("LENGTH", vector_math("CROSS_PRODUCT", vector_math("SUBTRACT", b, a), vector_math("SUBTRACT", c, a)))
     perimeter = sum(lengths[1:], lengths[0])
     weighted = tuple(vector_math("SCALE", corner, length) for corner, length in zip(corners, lengths))
@@ -200,11 +199,11 @@ def grid(point: Expr, width: Input[float], height: Input[float], thickness: Inpu
     return Region.of(combine_xyz(lattice(point, width, height, offset, thickness)[0], thickness))
 
 
-def coverage(distance: Input[float], width: Option[Input[float]], softness: Input[float], pixel: Input[float], growth: Input[float] = 0.0) -> Expr:
+def coverage(distance: Input[float], width: Input[float] | None, softness: Input[float], pixel: Input[float], growth: Input[float] = 0.0) -> Expr:
     """Builds grown distance-ramp coverage, width-capped when bounded."""
     span = math("ADD", softness, pixel)
     ramp = math("SUBTRACT", 0.5, math("SUBTRACT", distance, growth) / span, clamp=True)
-    return width.map(lambda bound: math("MINIMUM", ramp, math("MULTIPLY_ADD", growth, 2.0, bound) / span)).default_value(ramp)
+    return ramp if width is None else math("MINIMUM", ramp, math("MULTIPLY_ADD", growth, 2.0, width) / span)
 
 
 # --- [GRADIENTS]

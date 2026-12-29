@@ -17,7 +17,6 @@ from rasm.compositing.effects.declaration import CompositorRecord, Entry
 from rasm.compositing.effects.locks import ENTRY_LOCKS
 from rasm.compositing.stacks.looks import Look, SceneLook
 from rasm.datablocks.rna.structs import context_member
-from rasm.nodes.interfaces.controls import item_key
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier, Name
 from rasm.records.hashes import content_hash
@@ -76,7 +75,7 @@ class EffectSetups(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return combined(ENTRY_LOCKS.read(members.addon, scene), sparse.effects.converted()).bind(lambda locks, held: effects.write(held.effects, locks=locks.held)).map(lambda _: None)
 
         steps = (finished, partial(SettingSetups.applied, members, scene, sparse.settings))
-        unformed = self.catalog.unformed(item_key(type(entry.record)) for entry in sparse.effects.content.effects.values())
+        unformed = self.catalog.unformed(entry.kind for entry in sparse.effects.content.effects.values())
         return accumulated(step() for step in (reversed(steps) if unformed else steps)).map(lambda _: None)
 
     def rows(self, _members: Members, setups: PresetList[EffectSetup], /) -> tuple[Content, ...]:

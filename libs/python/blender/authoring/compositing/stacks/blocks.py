@@ -104,8 +104,7 @@ class PackedBlock(Case, frozen=True, dict=True, forbid_unknown_fields=True):
             with TemporaryDirectory(dir=bpy.app.tempdir) as folder, ExitStack() as rollback:
                 path = Path(folder, "block.blend")
                 written = bpy_call(self.block.name, path.write_bytes, self.data)
-                file = LibraryFile(path)
-                made = written.bind(lambda _: file.contents()).bind(lambda held: file.append({kind: held.names(kind)[:1]}, recursive=True))
+                made = written.bind(lambda _: LibraryFile(path).append({kind: slice(1)}, recursive=True))
                 added = frozenset(block.session_uid for block in bpy.data.all_ids) - before
                 rollback.callback(lambda: unwrap(remove_ids(tuple(block for block in bpy.data.all_ids if block.session_uid in added))))
                 linked = {library for block in bpy.data.all_ids if (library := block.library) is not None}

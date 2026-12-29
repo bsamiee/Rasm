@@ -1,7 +1,6 @@
 """Exceptions nobody caught inside `instrument_package`: their entries, the package they belong to, and the hooks held before and after."""
 
-from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager
+from collections.abc import Callable
 import functools
 import gc
 import io
@@ -10,14 +9,13 @@ import threading
 from types import ModuleType
 
 import msgspec
-from opentelemetry.sdk.trace import TracerProvider
 import pytest
 
 from rasm.telemetry.package import instrument_package
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-pytestmark = pytest.mark.usefixtures("log_settings")
+_LOG = msgspec.json.Decoder(dict[str, object])
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -48,18 +46,6 @@ class _Collected:
         raise ValueError("finalizer failed")
 
 
-@pytest.fixture
-def held() -> list[type[BaseException]]:
-    """Returns the exception types each hook held before the scope received."""
-    return []
-
-
-@pytest.fixture
-def recorded(written: io.StringIO) -> Callable[[str], AbstractContextManager[TracerProvider]]:
-    """Records a package's log in the stream the case reads."""
-    return lambda package: instrument_package(package, written, service="suite")
-
-
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
@@ -73,20 +59,17 @@ def recorded(written: io.StringIO) -> Callable[[str], AbstractContextManager[Tra
     ],
 )
 def test_process_hook_records_the_package_and_passes_everything_on(
-    recorded: Callable[[str], AbstractContextManager[TracerProvider]],
-    entries: Callable[[], Iterator[dict[str, object]]],
-    held: list[type[BaseException]],
-    monkeypatch: pytest.MonkeyPatch,
-    error: BaseException,
-    package: str,
-    expected: list[tuple[str, str, str, str]],
+    written: io.StringIO, monkeypatch: pytest.MonkeyPatch, error: BaseException, package: str, expected: list[tuple[str, str, str, str]]
 ) -> None:
     """An exception with a frame in the package is one `FATAL` entry, one of another package or an interrupt is none, and the hook held before receives each."""
+    held = list[type[BaseException]]()
     monkeypatch.setattr(sys, "excepthook", lambda kind, _value, _frames: held.append(kind))
-    with recorded(package):
+    with instrument_package(package, written, service="suite"):
         caught = _raised(error)
         sys.excepthook(type(caught), caught, caught.__traceback__)
-    assert [(line["severity_text"], line["body"], line["event_name"], msgspec.convert(line["attributes"], dict[str, object])["exception.type"]) for line in entries()] == expected
+    assert [
+        (line["severity_text"], line["body"], line["event_name"], msgspec.convert(line["attributes"], dict[str, object])["exception.type"]) for line in _LOG.decode_lines(written.getvalue())
+    ] == expected
     assert held == [type(error)]
 
 
@@ -94,48 +77,43 @@ def test_process_hook_records_the_package_and_passes_everything_on(
     "owner,hook,work,expected", [(threading, "excepthook", _end_a_thread, ("ERROR", "no frame", "LookupError")), (sys, "unraisablehook", _Collected, ("ERROR", "finalizer failed", "ValueError"))]
 )
 def test_an_exception_no_caller_can_catch_is_one_error_entry(
-    recorded: Callable[[str], AbstractContextManager[TracerProvider]],
-    entries: Callable[[], Iterator[dict[str, object]]],
-    held: list[type[BaseException]],
-    monkeypatch: pytest.MonkeyPatch,
-    owner: ModuleType,
-    hook: str,
-    work: Callable[[], object],
-    expected: tuple[str, str, str],
+    written: io.StringIO, monkeypatch: pytest.MonkeyPatch, owner: ModuleType, hook: str, work: Callable[[], object], expected: tuple[str, str, str]
 ) -> None:
     """An exception that ends a thread or that a finalizer raises writes an `ERROR` entry and reaches the hook held before."""
+    held = list[type[BaseException]]()
     monkeypatch.setattr(owner, hook, lambda arguments: held.append(arguments.exc_type))
-    with recorded(__name__):
+    with instrument_package(__name__, written, service="suite"):
         work()
         gc.collect()
-    assert [(line["severity_text"], line["body"], line["event_name"]) for line in entries()] == [expected]
+    line = _LOG.decode(written.getvalue())
+    assert (line["severity_text"], line["body"], line["event_name"]) == expected
     assert [kind.__name__ for kind in held] == [expected[-1]]
 
 
-def test_an_exception_leaving_the_scope_is_recorded_and_raised(recorded: Callable[[str], AbstractContextManager[TracerProvider]], entries: Callable[[], Iterator[dict[str, object]]]) -> None:
+def test_an_exception_leaving_the_scope_is_recorded_and_raised(written: io.StringIO) -> None:
     """An exception leaving the scope writes a `FATAL` entry and propagates unchanged."""
-    with pytest.raises(LookupError, match="no frame"), recorded(__name__):
+    with pytest.raises(LookupError, match="no frame"), instrument_package(__name__, written, service="suite"):
         _fail()
-    assert [(line["severity_text"], line["event_name"]) for line in entries()] == [("FATAL", "LookupError")]
+    line = _LOG.decode(written.getvalue())
+    assert (line["severity_text"], line["event_name"]) == ("FATAL", "LookupError")
 
 
-def test_leaving_restores_the_held_hooks(recorded: Callable[[str], AbstractContextManager[TracerProvider]], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_leaving_restores_the_held_hooks(written: io.StringIO, monkeypatch: pytest.MonkeyPatch) -> None:
     """Leaving puts back the process, thread, and unraisable hooks held at entry."""
     monkeypatch.setattr(sys, "excepthook", lambda *_: None)
     monkeypatch.setattr(threading, "excepthook", lambda *_: None)
     monkeypatch.setattr(sys, "unraisablehook", lambda *_: None)
     before = (sys.excepthook, threading.excepthook, sys.unraisablehook)
-    with recorded(__name__):
+    with instrument_package(__name__, written, service="suite"):
         assert all(current is not found for current, found in zip((sys.excepthook, threading.excepthook, sys.unraisablehook), before, strict=True))
     assert (sys.excepthook, threading.excepthook, sys.unraisablehook) == before
 
 
-def test_a_hook_installed_over_the_scope_stays_and_reaches_the_held_hook_unrecorded(
-    recorded: Callable[[str], AbstractContextManager[TracerProvider]], written: io.StringIO, held: list[type[BaseException]], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_hook_installed_over_the_scope_stays_and_reaches_the_held_hook_unrecorded(written: io.StringIO, monkeypatch: pytest.MonkeyPatch) -> None:
     """A hook another owner installs over the scope's stays after leaving, and an exception it passes on reaches the held hook without an entry."""
+    held = list[type[BaseException]]()
     monkeypatch.setattr(sys, "excepthook", lambda kind, _value, _frames: held.append(kind))
-    with recorded(__name__):
+    with instrument_package(__name__, written, service="suite"):
         monkeypatch.setattr(sys, "excepthook", functools.partial(sys.excepthook))
         over = sys.excepthook
     error = _raised(ValueError("frames"))

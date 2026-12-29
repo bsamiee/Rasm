@@ -5,7 +5,7 @@ from rasm.addons.registration.declarations import Registration
 from rasm.addons.settings.preferences import PreferencesPage
 from rasm.render.execution.slots import RENDER_HISTORY
 
-from . import export, queue, review, sidebar, viewport, views
+from . import export, queue, review, sidebar, viewport
 from .catalog import effect_chain
 from .looks import commands
 
@@ -20,7 +20,8 @@ _registration = Registration(
         *queue.declarations,
         *commands.declarations,
         *review.declarations,
-        *views.declarations,
+        queue.effects,
+        queue.navigation,
         *viewport.declarations,
         *sidebar.declarations,
     ),

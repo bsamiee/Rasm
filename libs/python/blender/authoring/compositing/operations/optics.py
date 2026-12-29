@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from functools import reduce
-from typing import Annotated, Self
+from typing import Annotated
 
 import bpy
 import msgspec
@@ -43,30 +43,6 @@ class Iris(msgspec.Struct, frozen=True, kw_only=True):
         return switch(math("GREATER_THAN", self.squeeze, 1.0), point, uv_mapped(point, narrowed, interpolation="Anisotropic"))
 
 
-class ProjectedPoint(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Frame fractions of a point or direction seen through the scene camera, whether it lies ahead of the camera, and its camera-space depth."""
-
-    position: Expr
-    ahead: Expr
-    depth: Expr
-
-    @classmethod
-    def of(cls, target: Input, direction: Input[float]) -> Self:
-        """Projects an object's location, or its local Z axis as a direction at the clip end where `direction` holds, through the scene camera."""
-        located = Expr(kind=bpy.types.GeometryNodeObjectInfo, inputs=(("Object", target),), socket="Location", socket_type=bpy.types.NodeSocketVector)
-        axis = Expr.of(bpy.types.FunctionNodeRotateVector, (0.0, 0.0, 1.0), located.at("Rotation", bpy.types.NodeSocketRotation), socket_type=bpy.types.NodeSocketVector)
-        local = to_camera_space(switch(direction, located - camera_object("Location", bpy.types.NodeSocketVector), axis))
-        position = projected(local, camera_info("Projection Matrix"))
-        return cls(position=position, ahead=position["Z"], depth=switch(direction, -local["Z"], camera_info("Clip End")))
-
-
-class Dispersion(msgspec.Struct, frozen=True, kw_only=True):
-    """Light summed so far over the spectrum, with its coverage."""
-
-    light: Expr
-    coverage: Expr
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [CAMERA]
@@ -85,6 +61,14 @@ def camera_info(socket: str) -> Expr:
 def camera_object(socket: str, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketFloat, /) -> Expr:
     """Reads one Object Info output of the scene camera (world `Location`, `Rotation`) in a socket class's shape."""
     return Expr(kind=bpy.types.GeometryNodeObjectInfo, inputs=(("Object", active_camera()),), socket=socket, socket_type=socket_type)
+
+
+def projected_object(target: Input, direction: Input[float], /) -> tuple[Expr, Expr]:
+    """Frame fractions with visibility in Z and camera-space depth for an object's location, or its Z direction at the clip end."""
+    located = Expr(kind=bpy.types.GeometryNodeObjectInfo, inputs=(("Object", target),), socket="Location", socket_type=bpy.types.NodeSocketVector)
+    axis = Expr.of(bpy.types.FunctionNodeRotateVector, (0.0, 0.0, 1.0), located.at("Rotation", bpy.types.NodeSocketRotation), socket_type=bpy.types.NodeSocketVector)
+    local = to_camera_space(switch(direction, located - camera_object("Location", bpy.types.NodeSocketVector), axis))
+    return projected(local, camera_info("Projection Matrix")), switch(direction, -local["Z"], camera_info("Clip End"))
 
 
 def to_camera_space(direction: Input) -> Expr:
@@ -162,16 +146,16 @@ def dispersed(image: Expr, seen: Callable[[Input[float]], Expr], frame: FrameSpa
     pairs = clamp(math("CEIL", statistic(frame.pixels(fringe), "Maximum") * 0.5), 1.0, 32.0)
     count = pairs * 2.0
 
-    def summed(index: Expr, held: Dispersion) -> Dispersion:
+    def summed(index: Expr, held: tuple[Expr, Expr]) -> tuple[Expr, Expr]:
+        light, coverage = held
         color = (index * 2.0 + 1.0) / count - 1.0
         weight = combine_xyz(positive(-color) * 2.0, 1.0 - abs(color), positive(color) * 2.0) / pairs
         sample = sampling.read(image, seen(color), frame)
-        return Dispersion(light=vector_math("MULTIPLY_ADD", sample, weight, held.light), coverage=held.coverage + sample["Alpha"] / count)
+        return vector_math("MULTIPLY_ADD", sample, weight, light), coverage + sample["Alpha"] / count
 
-    spectrum = repeat_zone(count, Dispersion(light=combine_xyz(), coverage=positive(0.0)), summed, key="spectrum")
-    return set_alpha(spectrum.light, spectrum.coverage)
+    return set_alpha(*repeat_zone(count, (combine_xyz(), positive(0.0)), summed, key="spectrum"))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Iris", "ProjectedPoint", "camera_info", "camera_object", "chief_ray", "confusion", "dispersed", "lens_mapped", "projected", "to_camera_space", "turned_camera", "view_ray"]
+__all__ = ["Iris", "camera_info", "camera_object", "chief_ray", "confusion", "dispersed", "lens_mapped", "projected", "projected_object", "to_camera_space", "turned_camera", "view_ray"]

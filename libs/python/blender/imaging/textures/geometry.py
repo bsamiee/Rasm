@@ -17,6 +17,7 @@ from rasm.bindings.library import Handle, NativeLibrary, Progress
 from rasm.bindings.listing import installed
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.textures.materials.listing import SHIPPED
+from rasm.textures.materials.maps import Window
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -273,7 +274,7 @@ class MeshAtlas(msgspec.Struct, frozen=True, eq=False):
     shape: tuple[int, int]
     pitch: float
 
-    def texels(self, window: tuple[int, int, int, int] | None = None, /, *, scene: "MeshScene | None" = None, body: int = 0, detail: float = 0.0) -> MeshPlaces:
+    def texels(self, window: Window | None = None, /, *, scene: "MeshScene | None" = None, body: int = 0, detail: float = 0.0) -> MeshPlaces:
         """Takes the texels of a window as places to measure.
 
         Args:
@@ -288,7 +289,7 @@ class MeshAtlas(msgspec.Struct, frozen=True, eq=False):
         rectangle, shape = self._window(window)
         return MeshPlaces(self.library, shape, {"scene": None if scene is None else scene.native, "atlas": self.native, "window": rectangle, "body": body, "detail": detail})
 
-    def continued(self, window: tuple[int, int, int, int] | None = None, /, *, progress: Progress | None = None) -> Outcome[tuple[NDArray[numpy.void], NDArray[numpy.uint32]]]:
+    def continued(self, window: Window | None = None, /, *, progress: Progress | None = None) -> Outcome[tuple[NDArray[numpy.void], NDArray[numpy.uint32]]]:
         """Finds, as `CONTINUATION` rows, the texel where the surface goes on for each one within the reach of the atlas past a border.
 
         Returns:
@@ -323,10 +324,10 @@ class MeshAtlas(msgspec.Struct, frozen=True, eq=False):
         count = ctypes.c_size_t()
         return self.library.call(function, "atlas", self.native, count=count, **(progress or Progress()).members, **given).map(lambda _: count.value)
 
-    def _window(self, window: tuple[int, int, int, int] | None, /) -> tuple[Mapping[str, int], tuple[int, int]]:
+    def _window(self, window: Window | None, /) -> tuple[Mapping[str, int], tuple[int, int]]:
         rows, columns = self.shape
-        left, top, width, height = window or (0, 0, columns, rows)
-        return {"x": left, "y": top, "width": width, "height": height}, (height, width)
+        area = window or Window(0, 0, columns, rows)
+        return {"x": area.left, "y": area.top, "width": area.width, "height": area.height}, area.shape()
 
 
 class MeshShape(msgspec.Struct, frozen=True, eq=False):

@@ -1,6 +1,7 @@
 """Record files, atomic writes, moves, copies, and paths, on drives that refuse a link, a sync or a rename as well."""
 
 from collections.abc import Callable, Mapping
+from copy import replace
 from datetime import timedelta
 import errno
 from functools import wraps
@@ -35,6 +36,10 @@ _DECODER = msgspec.json.Decoder(_Entry)
 _NUMBERS = msgspec.json.Decoder(tuple[int, ...])
 
 
+def _contents(folder: Path, /) -> dict[str, bytes | None]:
+    return {entry.relative_to(folder).as_posix(): entry.read_bytes() if entry.is_file() else None for entry in folder.rglob("*")}
+
+
 def _answers[T, **P](patch: pytest.MonkeyPatch, method: Callable[P, T], /, *codes: int | None, late: bool = False) -> list[int | None]:
     """Sets the remaining replies of a path operation, `None` for success and a late failure for a drive that lost its answer after the work."""
     left = list(codes)
@@ -50,6 +55,12 @@ def _answers[T, **P](patch: pytest.MonkeyPatch, method: Callable[P, T], /, *code
 
     patch.setattr(Path, answer.__name__, answer)
     return left
+
+
+@pytest.fixture
+def shared(tmp_path: Path) -> RecordFile[tuple[int, ...]]:
+    """Give each writer a record on the same drive."""
+    return RecordFile(path=tmp_path / "shared.json", decoder=_NUMBERS)
 
 
 @pytest.fixture
@@ -73,7 +84,7 @@ def test_record_file_roundtrips_json_and_toml_with_deterministic_key_order(tmp_p
     """`RecordFile` writes JSON and TOML with deterministic mapping key order and decodes identical records through `read`, `found`, and `update`."""
     store = RecordFile(path=tmp_path / f"nested/record{suffix}", decoder=_DECODER)
     initial = _Entry(zeta="scene", alpha=3, tags={"second": 2, "first": 1})
-    reordered = _Entry(zeta="scene", alpha=3, tags={"first": 1, "second": 2})
+    reordered = replace(initial, tags={"first": 1, "second": 2})
 
     assert settled(store.write(initial)) == store.path
     raw = store.path.read_bytes()
@@ -84,7 +95,7 @@ def test_record_file_roundtrips_json_and_toml_with_deterministic_key_order(tmp_p
     assert settled(store.write(reordered)) == store.path
     assert store.path.read_bytes() == raw
 
-    update = settled(store.update(lambda held: Ok(msgspec.structs.replace(held, alpha=held.alpha + 4))))
+    update = settled(store.update(lambda held: Ok(replace(held, alpha=held.alpha + 4))))
     assert update == Update(before=reordered, after=_Entry(zeta="scene", alpha=7, tags={"first": 1, "second": 2}))
     assert settled(store.read()) == update.after
 
@@ -158,40 +169,38 @@ def test_record_file_update_of_a_record_that_is_gone_makes_no_folder_and_no_lock
     assert not tuple(tmp_path.iterdir())
 
 
-def test_record_file_update_starts_over_when_another_machine_wrote_meanwhile(tmp_path: Path) -> None:
+def test_record_file_update_starts_over_when_another_machine_wrote_meanwhile(shared: RecordFile[tuple[int, ...]]) -> None:
     """A drive that was away gives the lock to another machine, whose record the slower one must neither lose nor miss. With no time left it leaves that record alone."""
-    store = RecordFile(path=tmp_path / "shared.json", decoder=_NUMBERS)
     read = list[tuple[int, ...]]()
 
     def adding(record: tuple[int, ...]) -> Outcome[tuple[int, ...]]:
         read.append(record)
         if len(read) == 1:
-            store.path.write_bytes(b"[7]")
+            shared.path.write_bytes(b"[7]")
         return Ok((*record, 9))
 
-    assert settled(store.update(adding, initial=())) == Update(before=(7,), after=(7, 9))
-    assert (read, settled(store.read())) == ([(), (7,)], (7, 9))
+    assert settled(shared.update(adding, initial=())) == Update(before=(7,), after=(7, 9))
+    assert (read, settled(shared.read())) == ([(), (7,)], (7, 9))
     read.clear()
-    refused(store.update(adding, timeout=timedelta()), Reason.UNWRITABLE, subject=str(store.path), cause=FileExistsError)
-    assert (read, settled(store.read())) == ([(7, 9)], (7,))
+    refused(shared.update(adding, timeout=timedelta()), Reason.UNWRITABLE, subject=str(shared.path), cause=FileExistsError)
+    assert (read, settled(shared.read())) == ([(7, 9)], (7,))
 
 
-def test_record_file_update_counts_a_write_once_when_the_drive_lost_its_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_record_file_update_counts_a_write_once_when_the_drive_lost_its_answer(shared: RecordFile[tuple[int, ...]], monkeypatch: pytest.MonkeyPatch) -> None:
     """A drive that goes away right after the rename leaves the record written, and the next look finds it so."""
-    store = RecordFile(path=tmp_path / "shared.json", decoder=_NUMBERS)
-    settled(store.write(()))
+    settled(shared.write(()))
     left = _answers(monkeypatch, Path.replace, errno.ETIMEDOUT, late=True), _answers(monkeypatch, Path.lstat, None, errno.EHOSTDOWN), _answers(monkeypatch, Path.read_bytes, None, None, errno.ENETDOWN)
-    assert settled(store.update(lambda held: Ok((*held, 1)))) == Update(before=(), after=(1,))
-    assert (left, settled(store.read())) == (([], [], []), (1,))
+    assert settled(shared.update(lambda held: Ok((*held, 1)))) == Update(before=(), after=(1,))
+    assert left == ([], [], [])
+    assert settled(shared.read()) == (1,)
 
 
-def test_record_file_update_without_a_timeout_tries_once_while_a_reader_holds_the_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_record_file_update_without_a_timeout_tries_once_while_a_reader_holds_the_file(shared: RecordFile[tuple[int, ...]], monkeypatch: pytest.MonkeyPatch) -> None:
     """A timer in an editor has no time to wait for a reader, and the record stays whole."""
-    store = RecordFile(path=tmp_path / "shared.json", decoder=_NUMBERS)
-    settled(store.write((1,)))
+    settled(shared.write((1,)))
     left = _answers(monkeypatch, Path.replace, errno.EBUSY, errno.EBUSY)
-    refused(store.update(lambda held: Ok((*held, 2)), timeout=timedelta()), Reason.UNWRITABLE, subject=str(store.path), cause=OSError)
-    assert (left, settled(store.read())) == ([errno.EBUSY], (1,))
+    refused(shared.update(lambda held: Ok((*held, 2)), timeout=timedelta()), Reason.UNWRITABLE, subject=str(shared.path), cause=OSError)
+    assert (left, settled(shared.read())) == ([errno.EBUSY], (1,))
 
 
 def test_record_file_reads_stay_bounded_and_keep_nothing(stored_batch: tuple[RecordFile[tuple[_Entry, ...]], tuple[_Entry, ...]], repeated: Callable[[Callable[[], object]], None]) -> None:
@@ -253,7 +262,7 @@ def test_move_and_exclusive_write_take_a_free_path_alone(tmp_path: Path, monkeyp
     refused(target.write((2,), overwrite=False), Reason.UNWRITABLE, subject=str(target.path), cause=FileExistsError)
     assert settled(source.write((3,), overwrite=False)) == source.path
     refused(move(source.path, target.path), Reason.UNWRITABLE, subject=str(target.path), cause=FileExistsError)
-    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == {"source.json": b"[3]", "target.json": b"[1]"}
+    assert _contents(tmp_path) == {"source.json": b"[3]", "target.json": b"[1]"}
 
 
 def test_move_without_hard_links_leaves_the_file_another_machine_put_at_the_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -263,7 +272,7 @@ def test_move_without_hard_links_leaves_the_file_another_machine_put_at_the_path
     _answers(monkeypatch, Path.hardlink_to, errno.ENOTSUP, errno.ENOTSUP)
     _answers(monkeypatch, Path.replace, errno.EIO)
     refused(move(source, target), Reason.UNWRITABLE, subject=str(target), cause=OSError)
-    assert [entry.name for entry in tmp_path.iterdir()] == ["source.json"]
+    assert _contents(tmp_path) == {"source.json": b"ours"}
 
     def outrun(_source: Path, onto: Path) -> None:
         onto.write_bytes(b"theirs")
@@ -271,7 +280,7 @@ def test_move_without_hard_links_leaves_the_file_another_machine_put_at_the_path
 
     monkeypatch.setattr(Path, Path.replace.__name__, outrun)
     refused(move(source, target), Reason.UNWRITABLE, subject=str(target), cause=OSError)
-    assert (source.read_bytes(), target.read_bytes()) == (b"ours", b"theirs")
+    assert _contents(tmp_path) == {"source.json": b"ours", "target.json": b"theirs"}
 
 
 @pytest.mark.parametrize("refusals,method,code", [((), Path.hardlink_to, errno.EEXIST), ((errno.ENOTSUP,), Path.replace, errno.ENOENT)], ids=["link", "rename"])
@@ -281,8 +290,8 @@ def test_move_counts_when_the_drive_lost_its_answer(tmp_path: Path, monkeypatch:
     source.write_bytes(b"moved")
     _answers(monkeypatch, Path.hardlink_to, *refusals)
     _answers(monkeypatch, method, code, late=True)
-    assert settled(move(source, target)).read_bytes() == b"moved"
-    assert list(tmp_path.iterdir()) == [target]
+    assert settled(move(source, target)) == target
+    assert _contents(tmp_path) == {"target.json": b"moved"}
 
 
 def test_atomic_write_waits_out_a_reader_that_blocks_the_rename(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -309,6 +318,7 @@ def test_atomic_write_accepts_a_drive_that_syncs_no_folder_and_refuses_one_that_
         raise OSError(errno.EIO, "Input/output error")
 
     target = tmp_path / "new" / "state.json"
+    monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(os, fsync.__name__, drive)
     assert settled(atomic_write(target, b"v1")).read_bytes() == b"v1"
     monkeypatch.setattr(os, fsync.__name__, failing)
@@ -346,11 +356,16 @@ def test_atomic_write_cleans_staging_folder_on_success_fault_and_exception(tmp_p
     """`atomic_write` replaces files atomically and removes its sibling staging directory after success, writer faults, or raised exceptions."""
     target = tmp_path / "state.bin"
     assert settled(atomic_write(target, b"v1")) == target
-    assert (target.read_bytes(), tuple(tmp_path.iterdir())) == (b"v1", (target,))
+    assert _contents(tmp_path) == {"state.bin": b"v1"}
 
     refusal = Fault.of(Reason.FAILED, target, "aborted")
-    assert atomic_write(target, lambda stage: (stage.write_bytes(b"v2"), Error(refusal))[1]) == Error(refusal)
-    assert (target.read_bytes(), tuple(tmp_path.iterdir())) == (b"v1", (target,))
+
+    def aborted(stage: Path) -> Outcome[Path]:
+        stage.write_bytes(b"v2")
+        return Error(refusal)
+
+    assert atomic_write(target, aborted) == Error(refusal)
+    assert _contents(tmp_path) == {"state.bin": b"v1"}
 
     def exploding(stage: Path) -> Ok[Path]:
         stage.write_bytes(b"v3")
@@ -358,7 +373,7 @@ def test_atomic_write_cleans_staging_folder_on_success_fault_and_exception(tmp_p
 
     with pytest.raises(RuntimeError, match="boom"):
         atomic_write(target, exploding)
-    assert (target.read_bytes(), tuple(tmp_path.iterdir())) == (b"v1", (target,))
+    assert _contents(tmp_path) == {"state.bin": b"v1"}
 
 
 def test_atomic_write_replaces_a_folder_and_restores_it_when_the_rename_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -373,22 +388,13 @@ def test_atomic_write_replaces_a_folder_and_restores_it_when_the_rename_fails(tm
         (stage / "new.txt").write_bytes(b"new")
         return Ok(stage)
 
-    replace = Path.replace
-
-    def refusing(source: Path, onto: Path) -> Path:
-        if (source / "new.txt").exists():
-            raise OSError(errno.EIO, "rename failed")
-        return replace(source, onto)
-
     with monkeypatch.context() as patch:
-        patch.setattr(Path, Path.replace.__name__, refusing)
+        _answers(patch, Path.replace, None, errno.EIO)
         refused(atomic_write(target, staged), Reason.UNWRITABLE, subject=str(target), cause=OSError)
-    assert {file.relative_to(target): file.read_bytes() for file in target.rglob("*") if file.is_file()} == {Path("keep.txt"): b"original-root", Path("sub/nested.txt"): b"original-nested"}
-    assert list(tmp_path.iterdir()) == [target]
+    assert _contents(tmp_path) == {"bundle": None, "bundle/keep.txt": b"original-root", "bundle/sub": None, "bundle/sub/nested.txt": b"original-nested"}
 
     assert settled(atomic_write(target, staged)) == target
-    assert {file.relative_to(target): file.read_bytes() for file in target.rglob("*") if file.is_file()} == {Path("new.txt"): b"new"}
-    assert list(tmp_path.iterdir()) == [target]
+    assert _contents(tmp_path) == {"bundle": None, "bundle/sub": None, "bundle/new.txt": b"new"}
 
 
 def test_copy_files_deduplicates_skips_samefile_copies_trees_and_accumulates_faults(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -408,17 +414,16 @@ def test_copy_files_deduplicates_skips_samefile_copies_trees_and_accumulates_fau
     assert file_src.read_bytes() == b"hello"
     assert (dir_dst / "inner" / "a.txt").read_bytes() == b"tree"
 
-    held, whole = tmp_path / "out" / "copied.txt", shutil.copy2
-
     def interrupted(source: Path, target: Path) -> None:
-        whole(source, target)
+        shutil.copyfile(source, target)
         raise OSError(errno.ENOSPC, "No space left on device")
 
     file_src.write_bytes(b"changed")
     with monkeypatch.context() as patch:
         patch.setattr(shutil, shutil.copy2.__name__, interrupted)
-        refused(copy_files(((file_src, held), (dir_src, dir_dst))), Reason.UNWRITABLE, cause=OSError)
-    assert (held.read_bytes(), (dir_dst / "inner" / "a.txt").read_bytes()) == (b"hello", b"tree")
+        interrupted_copies = refused(copy_files(((file_src, file_dst), (dir_src, dir_dst))), Reason.UNWRITABLE, cause=OSError)
+    assert tuple(fault.subject for fault in interrupted_copies) == (str(dir_dst / "inner" / "a.txt"), str(file_dst))
+    assert (file_dst.read_bytes(), (dir_dst / "inner" / "a.txt").read_bytes()) == (b"hello", b"tree")
 
     missing_a, missing_b = tmp_path / "missing_a", tmp_path / "missing_b"
     out_a, out_b = tmp_path / "fail_a", tmp_path / "fail_b"
@@ -442,14 +447,10 @@ def test_mirror_path_collapses_traversal_without_following_symlinks(tmp_path: Pa
     assert mirror_path(mirror_root, link_dir / "file.txt").relative_to(mirror_root).parts[-2:] == ("alias", "file.txt")
 
 
-def test_nearest_folder_returns_deepest_existing_ancestor_directory(tmp_path: Path) -> None:
+@pytest.mark.parametrize("relative", [".", "missing/deep/node", "leaf.txt", "leaf.txt/under_file"])
+def test_nearest_folder_returns_deepest_existing_ancestor_directory(tmp_path: Path, relative: str) -> None:
     """`nearest_folder` returns an existing directory itself, climbs past missing descendants, and climbs past regular files."""
     base = tmp_path / "base"
     base.mkdir()
-    regular = base / "leaf.txt"
-    regular.write_bytes(b"x")
-
-    assert nearest_folder(base) == base
-    assert nearest_folder(base / "missing" / "deep" / "node") == base
-    assert nearest_folder(regular) == base
-    assert nearest_folder(regular / "under_file") == base
+    (base / "leaf.txt").write_bytes(b"x")
+    assert nearest_folder(base / relative) == base

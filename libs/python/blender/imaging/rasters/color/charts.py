@@ -18,7 +18,7 @@ from rasm.rasters.color.calibration import Colors, validated_colors
 from rasm.rasters.color.colorimetry import bradford_matrix
 from rasm.rasters.color.colour_science import colour
 from rasm.rasters.color.processors import basis, converted, matrix, WorkingSpace
-from rasm.rasters.frames import Homography, Quad, StMap
+from rasm.rasters.frames import Homography, Quad, Raster, Rectangle, StMap
 from rasm.records.faults import Outcome
 from rasm.records.structs import ArrayRecord, Case
 
@@ -105,8 +105,8 @@ class PublishedChart(IntEnum):
 
     @property
     def neutral(self) -> int:
-        """Index of the middle gray patch."""
-        return 21
+        """Index of the middle gray patch in the final row."""
+        return (self.checker.rows - 1) * self.checker.columns + self.checker.columns // 2
 
     @property
     def shape(self) -> NDArray[numpy.int64]:
@@ -118,20 +118,13 @@ class PublishedChart(IntEnum):
         """Returns Bradford white-adapted reference patch RGB in explicit `working` space."""
         checker = self.checker
         white = numpy.asarray(colour.models.xy_to_XYZ(checker.illuminant), dtype=numpy.float64)
-        return (
-            basis(config, working)
-            .bind(
-                lambda space_basis: converted(
-                    config,
-                    PyOpenColorIO.GroupTransform([
-                        matrix(bradford_matrix(white, space_basis.sum(axis=1))),
-                        PyOpenColorIO.GroupTransform([matrix(space_basis)], direction=PyOpenColorIO.TRANSFORM_DIR_INVERSE),
-                    ]),
-                    checker.tristimulus.astype(numpy.float32),
-                )
-            )
-            .bind(validated_colors)
-        )
+
+        def adapted(rows: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float32]]:
+            adapt = matrix(bradford_matrix(white, rows.sum(axis=1)))
+            transform = PyOpenColorIO.GroupTransform([adapt, matrix(rows, direction=PyOpenColorIO.TRANSFORM_DIR_INVERSE)])
+            return converted(config, transform, checker.tristimulus.astype(numpy.float32))
+
+        return basis(config, working).bind(adapted).bind(validated_colors)
 
 
 # --- [PLACEMENT]
@@ -175,10 +168,9 @@ class ChartPlacement(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def footprints(self) -> NDArray[numpy.float64]:
         """Clockwise footprint corners in chart coordinates, top-left patch first."""
-        shape = self.chart.shape
-        rows, columns = numpy.indices((shape[1], shape[0])).reshape(2, -1)
-        centers = (numpy.stack((columns, rows), axis=-1) + 0.5) / shape * (1.0, -1.0) + (0.0, 1.0)
-        planar = centers[:, numpy.newaxis] + (Quad().samples[:, :2] - 0.5) * self.footprint / shape
+        checker = self.chart.checker
+        grid = Raster(bounds=Rectangle(), shape=(checker.rows, checker.columns))
+        planar = grid.grid().reshape(-1, 1, 2) + (Quad().samples[:, :2] - 0.5) * self.footprint * grid.step
         return numpy.concatenate((planar, numpy.ones_like(planar[..., :1])), axis=-1)
 
     @property
@@ -189,12 +181,9 @@ class ChartPlacement(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def viewed(self) -> Option[Quad]:
         """Corners in alignment frame, absent while a corner falls behind the panorama view."""
-        return (
-            option
-            .of_optional(self.panorama)
-            .map(lambda panorama: Some(panorama.to_view(self.quad.samples)).filter(lambda corners: bool(numpy.all(corners[:, 2] > 0.0))).map(Quad.of))
-            .default_value(Some(self.quad))
-        )
+        if self.panorama is None:
+            return Some(self.quad)
+        return Some(self.panorama.to_view(self.quad.samples)).filter(lambda corners: bool(numpy.all(corners[:, 2] > 0.0))).map(Quad.of)
 
     @property
     def aligned(self) -> Outcome[Option[Homography]]:

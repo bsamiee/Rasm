@@ -1,11 +1,10 @@
 """What gives light in a scene, found through its shader trees, and lamps and panels written from their place in a rig."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 from enum import auto, StrEnum
-from functools import cache, reduce
+from functools import cache, partial
 import math
-from operator import mul
 from types import MappingProxyType
 from typing import Final, Literal, TYPE_CHECKING
 
@@ -63,11 +62,6 @@ class Lobe(StrEnum):
     def label(self) -> str:
         """Name of the visibility member, naming split children and their light groups."""
         return bpy.types.Object.bl_rna.properties[self.value].name
-
-    @property
-    def slot(self) -> int:
-        """Position among lobes, telling apart the split children of one light."""
-        return tuple(Lobe).index(self)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -131,7 +125,14 @@ def write_light(light: bpy.types.Light, placement: PlacedLight, namespace: str, 
     """Makes a Blender light the placed lamp, whatever kind it was, its stops as the light's exposure. Its power is that of the bare lamp, as EEVEE reads neither a grid nor nodes, and nodes make up the difference in Cycles. The namespace holds them, and the scope takes them back when it closes."""
     lamp = placement.light
     kind, values = _light_values(lamp, lamp.width(placement.distance))
-    bare = msgspec.structs.replace(placement, light=lamp.bare)
+
+    def shape(tree: bpy.types.ShaderNodeTree) -> Outcome[bool]:
+        if lamp == lamp.bare and not KeyedTree.of(tree, namespace).nodes:
+            return Ok(False)
+        strength = math.prod((share() for share in _beam_shares(lamp).values()), start=lamp.flux(1.0) / lamp.bare.flux(1.0))
+        emission = Expr(kind=bpy.types.ShaderNodeEmission, inputs=(("Color", (1.0, 1.0, 1.0, 1.0)), ("Strength", strength)), socket="Emission")
+        output = Expr(kind=bpy.types.ShaderNodeOutputLight, inputs=(("Surface", emission),), members={"is_active_output": True})
+        return reconcile_tree(output, light, namespace, scope=scope)
 
     def set_power(power: float) -> Outcome[None]:
         return (
@@ -139,10 +140,12 @@ def write_light(light: bpy.types.Light, placement: PlacedLight, namespace: str, 
             .write(light, kind)
             .bind(lambda _: write(light.type_recast(), {**values, "energy": power}))
             .bind(lambda _: write(light.type_recast(), {} if lamp.normalize else {"energy": power / light.area(matrix_world=Matrix.Identity(4))}))
-            .bind(lambda _: _shape_beam(light, lamp, namespace, scope))
+            .bind(lambda _: tree_of(light).bind(shape))
+            .map(lambda _: None)
         )
 
-    return placement.power.bind(lambda _: bare.power).bind(set_power)
+    power = placement.power
+    return (power if lamp == lamp.bare else power.bind(lambda _: msgspec.structs.replace(placement, light=lamp.bare).power)).bind(set_power)
 
 
 def _light_values(light: Light, width: float, /) -> tuple["rna_enums.LightTypeItems", dict[str, Value]]:
@@ -160,26 +163,13 @@ def _light_values(light: Light, width: float, /) -> tuple["rna_enums.LightTypeIt
             return "SUN", {"angle": light.size, **shared}
 
 
-def _shape_beam(data: bpy.types.Light, light: Light, namespace: str, scope: ExitStack | None, /) -> Outcome[None]:
-    """Gives a Blender light what shapes the beam of a lamp, at the watts it needs over those of the bare one, or an even one again. Nodes someone else made stay as they are."""
-    strength = reduce(mul, _beam_shares(light).values(), light.flux(1.0) / light.bare.flux(1.0))
-    emission = Expr(kind=bpy.types.ShaderNodeEmission, inputs=(("Color", (1.0, 1.0, 1.0, 1.0)), ("Strength", strength)), socket="Emission")
-    output = Expr(kind=bpy.types.ShaderNodeOutputLight, inputs=(("Surface", emission),), members={"is_active_output": True})
-
-    def shape(tree: bpy.types.ShaderNodeTree) -> Outcome[bool]:
-        shaped = light != light.bare or bool(KeyedTree.of(tree, namespace).nodes)
-        return reconcile_tree(output, data, namespace, scope=scope) if shaped else Ok(False)
-
-    return tree_of(data).bind(shape).map(lambda _: None)
-
-
-def _beam_shares(light: Light, /) -> dict[str, Expr]:
+def _beam_shares(light: Light, /) -> dict[str, Callable[[], Expr]]:
     """Returns the share of its light a lamp lets through by place and direction, under the name of each part that shapes it."""
     emitter, profile = light.emitter, light.ies_profile
     return {
-        **({"uneven face": _face_strength(emitter)} if isinstance(emitter, Area) and (emitter.edge, emitter.fade) != (1.0, 1.0) else {}),
-        **({"focus": _axis_cosine() ** emitter.focus} if isinstance(emitter, Area | Spot) and emitter.focus else {}),
-        **({"IES file": Expr(kind=bpy.types.ShaderNodeTexIES, inputs=(("Strength", 1.0),), members={"mode": "EXTERNAL", "filepath": profile}, socket="Fac")} if profile is not None else {}),
+        **({"uneven face": partial(_face_strength, emitter)} if isinstance(emitter, Area) and (emitter.edge, emitter.fade) != (1.0, 1.0) else {}),
+        **({"focus": lambda: _axis_cosine() ** emitter.focus} if isinstance(emitter, Area | Spot) and emitter.focus else {}),
+        **({"IES file": lambda: Expr(kind=bpy.types.ShaderNodeTexIES, inputs=(("Strength", 1.0),), members={"mode": "EXTERNAL", "filepath": profile}, socket="Fac")} if profile is not None else {}),
     }
 
 

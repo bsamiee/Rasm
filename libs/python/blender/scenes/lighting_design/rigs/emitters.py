@@ -1,6 +1,7 @@
 """Lamps and cards by the angle each stands at around a target."""
 
 from enum import auto, StrEnum
+from functools import cached_property
 import math
 import sys
 from typing import Annotated, Final, Literal, override, Self
@@ -44,7 +45,7 @@ class Spot(Case, frozen=True, kw_only=True):
         return float(SHARES @ (1.0 - PLACES * half**2 / (1.0 + half**2)) ** (self.focus / 2.0))
 
 
-class Area(Case, frozen=True, kw_only=True):
+class Area(Case, frozen=True, kw_only=True, dict=True):
     """Flat panel facing the target, `aspect` its width over its height, `spread` the angle Cycles opens its grid to, `edge` the light at its rim over that in the middle, 0.5 behind one cloth, and `fade` that at the upper end of its longer side, or at its own right, over the other end.
 
     Its light falls off the axis by the cosine of a matte face, and by that to the power of `focus` more.
@@ -57,7 +58,7 @@ class Area(Case, frozen=True, kw_only=True):
     fade: Positive = 1.0
     focus: NonNegative = 0.0
 
-    @property
+    @cached_property
     def mean(self) -> float:
         """Mean light over the face, the middle of an even one being 1."""
         if self.shape == "RECTANGLE":
@@ -138,7 +139,7 @@ class LightRole(StrEnum):
     ACCENT = auto()
 
 
-class Light(Angle, frozen=True, kw_only=True):
+class Light(Angle, frozen=True, kw_only=True, dict=True):
     """Lamp of an angular diameter at a distance in rig radii or fixed meters from its target.
 
     The target is the rig center or a point in meters to its right, up and back. Angles and illumination are relative to that point.
@@ -171,7 +172,7 @@ class Light(Angle, frozen=True, kw_only=True):
         half = self.size / 2.0
         return 2.0 * distance * (math.tan(half) if isinstance(self.emitter, Area) else math.sin(half))
 
-    @property
+    @cached_property
     def bare(self) -> Self:
         """The lamp without what shapes its beam past a cone: a grid, a focus, an uneven face and an IES file."""
         match self.emitter:
@@ -185,16 +186,21 @@ class Light(Angle, frozen=True, kw_only=True):
 
     def flux(self, distance: float, /) -> float:
         """Returns the watts that put one watt per square meter on a card facing the lamp from a distance, one for a sun."""
+        return 1.0 if isinstance(self.emitter, Sun) else distance**2 * self._watts
+
+    @cached_property
+    def _watts(self) -> float:
+        """Power per unit irradiance at one meter for this angular size."""
         half = self.width(0.5)
         match self.emitter:
             case Sun():
                 return 1.0
             case Point():
-                return distance**2 * 4.0 * math.pi * (1.0 + half**2)
+                return 4.0 * math.pi * (1.0 + half**2)
             case Spot() as bulb:
-                return distance**2 * 4.0 * math.pi * (1.0 + half**2) / bulb.kept(half)
+                return 4.0 * math.pi * (1.0 + half**2) / bulb.kept(half)
             case Area() as panel:
-                return distance**2 * panel.flux(half)
+                return panel.flux(half)
 
 
 class Card(Angle, frozen=True, kw_only=True):

@@ -181,7 +181,7 @@ def denoiser(
     alpha = image["Alpha"]
     shown = where(alpha > 0.0, level / alpha, -1.0)
     fourth, valid = ranked(shown, RING, rank)
-    marked = (shown > fourth * fireflies.threshold) * (1.0 - (shown < dark)) * (1.0 - (fourth < 0.0)) * (1.0 - (valid < float(rank)))
+    marked = (shown > fourth * fireflies.threshold) * (shown >= dark) * (fourth >= 0.0) * (valid >= float(rank))
     clean = switch(fireflies.use, image, mix(1.0, image, where(marked, fourth / shown, 1.0), blend="MULTIPLY"))
     color = menu_switch(settings.guides, {DenoisingGuides.NONE: NEUTRAL[0], DenoisingGuides.ALBEDO: albedo, DenoisingGuides.ALBEDO_AND_NORMAL: albedo})
     direction = switch(color.at(MenuItem.of(DenoisingGuides.ALBEDO_AND_NORMAL).name), NEUTRAL[1], normal)

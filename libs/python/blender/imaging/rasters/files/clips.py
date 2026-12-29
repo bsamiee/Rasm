@@ -104,13 +104,13 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
             Answers in order, `OUTSIDE` fault for numbers out of order or past the clip, `UNREADABLE`, or the fault of `use`.
         """
         chosen = tuple(numbers)
-        if any(after <= before for before, after in pairwise((-1, *chosen, len(self.times)))):
+        if any(after <= before for before, after in pairwise(chain((-1,), chosen, (len(self.times),)))):
             return Error(Fault.of(Reason.OUTSIDE, self.path, chosen, member=f"ascending picture numbers below {len(self.times)}"))
 
         def answered(_container: av.container.InputContainer, stream: av.VideoStream, _fields: int, pictures: Iterator[av.VideoFrame]) -> Outcome[tuple[T, ...]]:
-            shape, wanted = float(stream.sample_aspect_ratio or 1), frozenset(chosen)
-            frames = enumerate(islice(pictures, max(chosen, default=-1) + 1))
-            return completed(use(number, _displayed(frame, shape)) for number, frame in frames if number in wanted).filter_with(
+            shape = float(stream.sample_aspect_ratio or 1)
+            frames = ((number, next(islice(pictures, number - previous - 1, None), None)) for previous, number in pairwise(chain((-1,), chosen)))
+            return completed(use(number, _displayed(frame, shape)) for number, frame in frames if frame is not None).filter_with(
                 lambda answers: len(answers) == len(chosen), lambda answers: Fault.of(Reason.UNREADABLE, self.path, f"{len(answers)} of {len(chosen)} pictures decoded")
             )
 
@@ -150,21 +150,23 @@ class Crop(msgspec.Struct, frozen=True, kw_only=True):
     gain: float = 1.0
     gray: tuple[float, float, float] | None = None
 
-    def cut(self, codes: NDArray[numpy.uint8], corner: tuple[int, int] = (0, 0), /) -> Outcome[NDArray[numpy.uint8]]:
-        """Cuts it out of its picture, or out of a window of it with a `corner` at the top left."""
+    def cut(self, codes: NDArray[numpy.uint8] | None = None, corner: tuple[int, int] = (0, 0), /) -> Outcome[NDArray[numpy.uint8]]:
+        """Reads just its region of a still, or cuts it from supplied codes with a `corner` at the top left."""
         left, top, width, height = self.region
-        held, light = reduced(codes, (left - corner[0], top - corner[1], width, height), self.size), srgb_eotf(numpy.arange(256) / 255.0)
+        if codes is None:
+            x, y = math.floor(left), math.floor(top)
+            window = x, y, math.ceil(left + width - 1e-6) - x, math.ceil(top + height - 1e-6) - y
+            return DisplayPart.read(self.path, window=window).bind(lambda shown: self.cut(shown.codes, (x, y)))
+        held = reduced(codes, (left - corner[0], top - corner[1], width, height), self.size)
+        if self.gain == 1.0 and self.gray is None:
+            return held
+        light = srgb_eotf(numpy.arange(256) / 255.0)
 
         def coded(linear: NDArray[numpy.float64], /) -> NDArray[numpy.uint8]:
             return numpy.rint(255.0 * srgb_oetf(numpy.clip(self.gain * linear, 0.0, 1.0))).astype(numpy.uint8)
 
-        match self.gain, self.gray:
-            case 1.0, None:
-                return held
-            case _, None:
-                return held.map(lambda shown: coded(light)[shown])
-            case _, tint:
-                return held.map(lambda shown: coded(numpy.multiply.outer(light[shown] @ BT709_RGB_TO_XYZ[1], tint)))
+        tint = self.gray
+        return held.map(lambda shown: coded(light)[shown] if tint is None else coded(numpy.multiply.outer(light[shown] @ BT709_RGB_TO_XYZ[1], tint)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -227,14 +229,7 @@ def read_crops[T](parts: Iterable[Crop], use: Callable[[int, NDArray[numpy.uint8
     """
 
     def cropped(at: int, part: Crop, codes: NDArray[numpy.uint8] | None = None, /) -> Outcome[tuple[int, T]]:
-        if codes is None:
-            left, top, width, height = part.region
-            x, y = math.floor(left), math.floor(top)
-            window = x, y, math.ceil(left + width - 1e-6) - x, math.ceil(top + height - 1e-6) - y
-            cut = DisplayPart.read(part.path, window=window).bind(lambda shown: part.cut(shown.codes, (x, y)))
-        else:
-            cut = part.cut(codes)
-        return cut.bind(partial(use, at)).map(lambda made: (at, made))
+        return part.cut(codes).bind(partial(use, at)).map(lambda made: (at, made))
 
     def seen(path: pathlib.Path, group: tuple[tuple[int, Crop], ...], /) -> Outcome[tuple[tuple[int, T], ...]]:
         if not Clip.plays(path):

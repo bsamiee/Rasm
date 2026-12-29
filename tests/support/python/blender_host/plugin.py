@@ -88,9 +88,9 @@ class BlendFile(msgspec.Struct, frozen=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def takes(item: pytest.Item, /) -> Collection[str]:
-    """Return the names of the fixtures an item takes, itself or through others."""
-    return item.fixturenames if isinstance(item, pytest.Function) else ()
+def case_mode(item: pytest.Item, /) -> RunMode:
+    """Select the Blender the fixtures of a case need, including indirect requests."""
+    return RunMode.UI if isinstance(item, pytest.Function) and "window" in item.fixturenames else RunMode.HEADLESS
 
 
 @contextmanager
@@ -231,8 +231,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     mode, gpu_allowed = config.getoption("--blender-mode"), config.getoption("--blender-gpu")
 
     def runs(item: pytest.Item) -> bool:
-        fixtures = takes(item)
-        return (mode is None or mode.windowed is ("window" in fixtures)) and (gpu_allowed or "gpu_backend" not in fixtures)
+        return (mode is None or mode.windowed is case_mode(item).windowed) and (gpu_allowed or not isinstance(item, pytest.Function) or gpu_backend.name not in item.fixturenames)
 
     kept, removed = Block(items).partition(runs)
     config.hook.pytest_deselected(items=list(removed))

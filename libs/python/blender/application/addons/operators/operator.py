@@ -20,7 +20,7 @@ from rasm.addons.operators.jobs import JOBS
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.classes import native_class
 from rasm.addons.registration.declarations import Declarations, Keyed
-from rasm.addons.settings.definitions import is_stated, property_definitions, PropertyCallbacks, scoped_fields
+from rasm.addons.settings.definitions import is_stated, property_definitions, PropertyCallbacks, scoped_fields, subclass
 from rasm.datablocks.errors import BlenderReason, report
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.values import Value
@@ -168,7 +168,11 @@ class Operator[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](OperatorTyp
     @override
     def identity(self) -> object:
         """Key and the function under it, whatever is bound to that."""
-        return self.key, _code(self.run)
+        match _unwrapped(self.run):
+            case FunctionType(__code__=code) | MethodType(__func__=FunctionType(__code__=code)):
+                return self.key, code
+            case found:
+                return self.key, type(found)
 
     @staticmethod
     def of[U: bpy.types.PropertyGroup = bpy.types.PropertyGroup](form: type[U] | None = None, /, **options: Unpack[Options[U]]) -> Callable[[Run[U]], "Operator[U]"]:
@@ -196,18 +200,26 @@ class Operator[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](OperatorTyp
 
         enums = tuple(name for name, definition in annotations.items() if definition.function is bpy.props.EnumProperty)
         in_steps = self._in_steps
+
+        def execute(operator: bpy.types.Operator, context: bpy.types.Context) -> Flags:
+            return body.reported(operator, body.performed(operator, context))
+
+        def drawn(operator: bpy.types.Operator, context: bpy.types.Context) -> None:
+            if draw is not None and (layout := operator.layout) is not None:
+                draw(layout, context, body.properties(operator), addon)
+
         base = self.native(
             bpy.types.Operator,
             addon,
             asks=invoke is not None and invoke.asks,
             in_steps=in_steps,
             __annotations__=annotations,
-            execute=body.execute,
+            execute=execute,
             bl_property=enums[0] if self.primary is None and len(enums) == 1 else self.primary,
-            draw=None if draw is None else body.drawing(draw),
+            draw=None if draw is None else drawn,
             check=None if check is None else lambda operator, context: check(body.call(operator, context)),
             description=None if describe is None else classmethod(lambda _cls, context, properties: describe(Call(addon=addon, context=context, properties=properties))),
-            invoke=None if self.seed is None else body.invoking(lambda operator, context, _event: Ok(body.execute(operator, context))),
+            invoke=None if self.seed is None else body.invoking(lambda operator, context, _event: Ok(execute(operator, context))),
         )
         return (*((JOBS,) if in_steps else ()), *(invoke.classed(body, base) if invoke is not None else (base,)))
 
@@ -230,44 +242,27 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
     ) -> type[bpy.types.Operator]:
         """Derive the class Blender registers, declaring its inherited properties on itself."""
         fields = {name: definition for form in (base, *reversed(mixins)) for name, definition in property_definitions(form).items()}
-        return type(base.__name__, (*mixins, base), {**namespace, "__annotations__": {**fields, **properties}})
+        return subclass(base, base.__name__, {"__module__": __name__, **namespace, "__annotations__": {**fields, **properties}}, *mixins)
 
     # --- [CALLBACKS]
-
-    def drawing(self, drawn: Draw[T], /) -> Callable[[bpy.types.Operator, bpy.types.Context], None]:
-        """Return `draw` over the operator's settings."""
-
-        def draw(operator: bpy.types.Operator, context: bpy.types.Context) -> None:
-            if (layout := operator.layout) is not None:
-                drawn(layout, context, self.properties(operator), self.addon)
-
-        return draw
 
     def invoking[O: bpy.types.Operator](self, opening: Callable[[O, bpy.types.Context, bpy.types.Event], Outcome[Flags]], /) -> Callable[[O, bpy.types.Context, bpy.types.Event], Flags]:
         """Return `invoke`, which fills unset settings and then opens the input."""
         seed = self.definition.seed
 
         def invoke(operator: O, context: bpy.types.Context, event: bpy.types.Event) -> Flags:
-            def seeded() -> Outcome[object]:
-                if seed is None:
-                    return Ok(None)
+            if seed is not None:
                 call = self.call(operator, context)
-                return write(call.properties, {name: value for name, value in seed(call, event).items() if not call.properties.is_property_set(name)})
-
-            def opened(_: object) -> Outcome[Flags]:
-                try:
-                    return opening(operator, context, event)
-                except (RuntimeError, TypeError) as error:
-                    return Error(Fault.of(BlenderReason.REFUSED, operator.bl_idname, error))
-
-            return self.reported(operator, seeded().bind(opened))
+                values = {name: value for name, value in seed(call, event).items() if not call.properties.is_property_set(name)}
+                if isinstance(seeded := write(call.properties, values), Error):
+                    return self.reported(operator, seeded)
+            try:
+                result = opening(operator, context, event)
+            except (RuntimeError, TypeError) as error:
+                result = Error(Fault.of(BlenderReason.REFUSED, operator.bl_idname, error))
+            return self.reported(operator, result)
 
         return invoke
-
-    @property
-    def execute(self) -> Callable[[bpy.types.Operator, bpy.types.Context], Flags]:
-        """`execute` of the operator class, running the function and reporting its result."""
-        return lambda operator, context: self.finished(operator, self.performed(operator, context))
 
     # --- [EXECUTION]
 
@@ -285,7 +280,7 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
                 case Generator() as steps:
                     if bpy.app.background or not operator.options.is_invoke:
                         return run_steps(steps)
-                    return JOBS[self.addon].begin(steps, self.finished, title=self.definition.label, edits="UNDO" in self.definition.options)
+                    return JOBS[self.addon].begin(steps, self.reported, title=self.definition.label, edits="UNDO" in self.definition.options)
                 case answer:
                     return answer.map(lambda result: Finished() if result is None else result)
 
@@ -293,18 +288,8 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
 
     # --- [REPORTS]
 
-    def refused(self, operator: bpy.types.Operator, faults: Faults, /) -> Flags:
-        """Log and report the faults, and cancel."""
-        self.addon.log.record(faults, level=logging.WARNING)
-        seq.iter(lambda entry: operator.report({entry[0]}, entry[1]))(map(report, faults))
-        return {"CANCELLED"}
-
-    def reported(self, operator: bpy.types.Operator, result: Outcome[Flags], /) -> Flags:
-        """Return Blender's flags, or refuse with the faults."""
-        return result.default_with(partial(self.refused, operator))
-
-    def finished(self, operator: bpy.types.Operator, result: Outcome[OperatorResult], /) -> Flags:
-        """Report the result, a skipped fault as a warning, and return its flag."""
+    def reported(self, operator: bpy.types.Operator, result: Outcome[Flags | OperatorResult], /) -> Flags:
+        """Pass through native flags or report the result, treating skipped faults as warnings and refusals as cancellations."""
         match result.merge():
             case Finished(reports=reports, skipped=skipped):
                 self.addon.log.record(skipped, level=logging.WARNING)
@@ -313,8 +298,12 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
             case Cancelled(reason=reason):
                 operator.report({"INFO"}, reason)
                 return {"CANCELLED"}
+            case set(flags):
+                return flags
             case faults:
-                return self.refused(operator, faults)
+                self.addon.log.record(faults, level=logging.WARNING)
+                seq.iter(lambda entry: operator.report({entry[0]}, entry[1]))(map(report, faults))
+                return {"CANCELLED"}
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -325,11 +314,7 @@ def with_service[S, T: bpy.types.PropertyGroup, R](bind: Callable[[Addon], Outco
 
     @wraps(step)
     def run(call: Call[T], /) -> R | Error[Faults]:
-        match bind(call.addon):
-            case Ok(service):
-                return step(service, call)
-            case Error(faults):
-                return Error(faults)
+        return bind(call.addon).map(lambda service: step(service, call)).default_with(Error)
 
     return run
 
@@ -346,14 +331,6 @@ def _unwrapped(run: object, /) -> object:
             return _unwrapped(func)
         case found:
             return found
-
-
-def _code(run: object, /) -> object:
-    match _unwrapped(run):
-        case FunctionType(__code__=code) | MethodType(__func__=FunctionType(__code__=code)):
-            return code
-        case found:
-            return type(found)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

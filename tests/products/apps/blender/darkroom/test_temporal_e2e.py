@@ -109,8 +109,9 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     assert rendered(cancelled) == (delivery, ())
 
     receipts = base.raw_path
-    saved = {int(path.stem.partition("_")[0]): path for path in receipts.glob("*/*.exr")}
-    assert tuple(sorted(saved)) == delivery
+    stored = sorted((int(path.stem.partition("_")[0]), path) for path in receipts.glob("*/*.exr"))
+    assert tuple(frame for frame, _ in stored) == delivery
+    saved = dict(stored)
     saved[3].write_bytes(saved[1].read_bytes())
     saved[5].write_bytes(b"interrupted native receipt")
 
@@ -144,7 +145,6 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
             x, y, _ = samples[frame]
             assert f"{frame:04}" in path.stem, (path, frame)
             output = read_exr(path)[::-1]
-            actual = output[y, x]
             wanted = numpy.asarray((2.0 * expected,) * 3 + (1.0,), dtype=numpy.float32)
-            assert_pixels_close(actual, wanted, atol=0.004, artifacts=tmp_path, label=f"v{version}-frame-{frame}")
+            assert_pixels_close(output[y, x], wanted, atol=0.004, artifacts=tmp_path, label=f"v{version}-frame-{frame}")
             numpy.testing.assert_allclose(output[2, 2], (0.0, 0.0, 0.0, 0.0), atol=1e-5, err_msg=str(path))

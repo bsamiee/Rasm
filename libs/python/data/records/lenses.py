@@ -18,22 +18,16 @@ class Lens(tuple[object, ...]):
 
     def get[V](self, kind: type[V], record: object, /) -> Option[V]:
         """Returns the `kind` value at the path, `NOTHING` where a step or the value's class misses."""
-        match reduce(_selected, self, Some(record)):
-            case Some(found) if isinstance(found, kind):
-                return Some(found)
-            case _:
-                return NOTHING
+        return reduce(_selected, self, Some(record)).bind(lambda value: Some(value) if isinstance(value, kind) else NOTHING)
 
     def modify[T: msgspec.Struct, V](self, kind: type[V], record: T, change: Callable[[V], object], /) -> Option[T]:
         """Returns record with the `kind` value at the path changed, every struct and tuple around it rebuilt, `NOTHING` where a step or the value's class misses."""
         initial: Option[object] = Some(record)
         path = tuple(accumulate(self, _selected, initial=initial))
-        match path[-1]:
-            case Some(found) if isinstance(found, kind):
-                rebuilt = reduce(_replaced, zip(reversed(path[:-1]), reversed(self), strict=True), change(found))
-                return Some(rebuilt) if isinstance(rebuilt, type(record)) else NOTHING
-            case _:
-                return NOTHING
+        if not isinstance(leaf := path[-1], Some) or not isinstance(value := leaf.some, kind):
+            return NOTHING
+        rebuilt = reduce(_replaced, zip(reversed(path[:-1]), reversed(self), strict=True), change(value))
+        return Some(rebuilt) if isinstance(rebuilt, type(record)) else NOTHING
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

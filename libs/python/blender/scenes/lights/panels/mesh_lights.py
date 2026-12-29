@@ -63,8 +63,8 @@ class MeshLights(msgspec.Struct, frozen=True, kw_only=True):
         return light.resolve().bind(lambda item: MeshLights.attachment.read(addon, item).bind(lambda group: lit(group, item, addon))).map(lambda _: NOTHING)
 
     attachment: ClassVar[Attachment[MeshLight]] = Attachment(key="mesh_light", form=MeshLight, owner=bpy.types.Object, update=reconciling(bpy.types.Object, reshaped))
-    light: ClassVar[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="mesh_light", persistence=Persistence.USED, single=False)
-    material: ClassVar[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="mesh_light", persistence=Persistence.USED)
+    light: ClassVar[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key=attachment.key, persistence=Persistence.USED, single=False)
+    material: ClassVar[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key=attachment.key, persistence=Persistence.USED)
 
     def declarations(self, _addon: Addon) -> Outcome[Declarations]:
         """Returns attachment, ownerships, add operator, its Add Light menu entry, and panel."""
@@ -74,7 +74,7 @@ class MeshLights(msgspec.Struct, frozen=True, kw_only=True):
     def panel(self) -> Panel:
         """Settings of the active mesh light, hidden while another object is active."""
         return Panel(
-            key="mesh_light",
+            key=self.attachment.key,
             data=lambda addon: Ok(lambda context, _data: tuple(active_item(addon, context).filter(lambda item: self.light.tag(addon.manifest.id, item).is_some()).to_list())),
             items=(Form(MeshLights.attachment, retention=self.retention),),
             default_closed=True,
@@ -88,16 +88,10 @@ def lit(record: MeshLight, item: bpy.types.Object, addon: Addon) -> Outcome[None
     """Reconciles emitter geometry, material, and ray visibility."""
     tint = tinted((*record.color[:], 1.0), record.temperature if record.use_temperature else None)
     strength = Expr(kind=bpy.types.ShaderNodeLightFalloff, inputs=(("Strength", record.strength),), socket="Constant") if record.constant else record.strength
-    emission = Expr(kind=bpy.types.ShaderNodeEmission, inputs=(("Color", tint), ("Strength", strength)), socket="Emission")
-    surface = (
-        Expr(
-            kind=bpy.types.ShaderNodeMixShader,
-            inputs=(("Fac", Expr(kind=bpy.types.ShaderNodeNewGeometry, socket="Backfacing")), ("Shader", emission), ("Shader_001", Expr(kind=bpy.types.ShaderNodeBsdfTransparent, socket="BSDF"))),
-            socket="Shader",
-        )
-        if record.single_sided
-        else emission
-    )
+    emission = Expr.of(bpy.types.ShaderNodeEmission, tint, strength, socket_type=bpy.types.NodeSocketShader)
+    back = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Backfacing", socket_type=bpy.types.NodeSocketFloat)
+    clear = Expr.of(bpy.types.ShaderNodeBsdfTransparent, socket_type=bpy.types.NodeSocketShader)
+    surface = Expr.of(bpy.types.ShaderNodeMixShader, back, emission, clear, socket_type=bpy.types.NodeSocketShader) if record.single_sided else emission
     return (
         write_panel(item, record.size, record.aspect, surface, MeshLights.material, addon.manifest.id)
         .bind(lambda material: write(material, {"cycles.emission_sampling": "FRONT" if record.single_sided else "AUTO"}))

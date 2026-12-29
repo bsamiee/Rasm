@@ -97,17 +97,17 @@ def hook_draw[Owner](kind: type[Owner], draw: Callable[[Owner, bpy.types.Context
 
 
 @contextmanager
-def scoped[H](subject: object, acquired: Callable[[], H], released: Callable[[H], object], /, *, exception: type[Exception] = ValueError) -> Generator[Outcome[None]]:
+def scoped[H](
+    subject: object, acquired: Callable[[], H], released: Callable[[H], object], /, *, exception: type[Exception] = ValueError, reason: BlenderReason = BlenderReason.UNREGISTERED
+) -> Generator[Outcome[None]]:
     """Acquire a host handle and release it at scope exit."""
-    try:
-        handle = acquired()
-    except exception as error:
-        yield Error(Fault.of(BlenderReason.UNREGISTERED, subject, error))
-    else:
+    with ExitStack() as stack:
         try:
+            stack.callback(released, acquired())
+        except exception as error:
+            yield Error(Fault.of(reason, subject, error))
+        else:
             yield Ok(None)
-        finally:
-            released(handle)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

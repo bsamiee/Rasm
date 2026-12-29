@@ -41,7 +41,6 @@ from rasm.rasters.files.buffers import rgba
 from rasm.rasters.frames import unit_vectors
 from rasm.records.faults import Fault, Outcome, present, Reason
 from rasm.records.progress import continued
-from rasm.textures.materials.designs import Design
 from rasm.textures.materials.listing import Plane
 from rasm.textures.materials.search import Look, Match
 from rasm.textures.materials.texture_sets import read_plane
@@ -106,7 +105,9 @@ class MaterialTrials:
         """Has the objects of a trial read again once one has another shape or slot, or others would wear the material. One that moves takes its faces along."""
         if self._laid is not None and GALLERY[self.addon].given is None:
             shaped = {IdReference.of(item) for update in depsgraph.updates if update.is_updated_geometry and isinstance(item := update.id, bpy.types.Object)}
-            if any(reference in shaped for reference, _ in self._stood) or self._stood != tuple(map(_standing, self._items())):
+            with self._context():
+                changed = any(reference in shaped for reference, _ in self._stood) or self._stood != tuple(map(_standing, recipients(bpy.context, self.match)))
+            if changed:
                 self.addon.scheduler.repeat(self._refaced, persistent=False)
         return Ok(None)
 
@@ -133,18 +134,17 @@ class MaterialTrials:
 
     def _look(self, match: Match, /) -> Generator[float, None, Outcome[Look]]:
         """Finds what a material shows at its real size, a layer over the design the active object wears."""
-        if match.layer is not None:
-            return (yield from continued(self._layered(match, match.layer), Look.of))
-        if match.look is not None and all(match.look.extent):
+        if (place := match.layer) is not None:
+            with self._context():
+                worn = MaterialDesign.of(bpy.context).bind(lambda held: held.repeating(match.library))
+            design = worn.bind(lambda base: match.design().bind(lambda layer: base.edited({place: layer})))
+        elif match.look is not None and all(match.look.extent):
             return Ok(match.look)
-        if match.text is None:
+        elif match.text is None:
             return Error(Fault.of(Reason.ABSENT, match.title, member="known size. Press to see it"))
-        return (yield from continued(match.design(), Look.of))
-
-    def _layered(self, match: Match, place: str, /) -> Outcome[Design]:
-        with self._context():
-            worn = MaterialDesign.of(bpy.context).bind(lambda held: held.repeating(match.library))
-        return worn.bind(lambda design: match.design().bind(lambda layer: design.edited({place: layer})))
+        else:
+            design = match.design()
+        return (yield from continued(design, Look.of))
 
     # --- [OBJECTS]
 
@@ -153,16 +153,11 @@ class MaterialTrials:
         found = option.of_optional(self._at).bind(AreaRef.resolve)
         return found.map(lambda at: at.override).default_with(nullcontext)
 
-    def _items(self) -> tuple[bpy.types.Object, ...]:
-        """The objects a press would give the material to: the active one, and the others selected but for a layer, which goes over the design of the active one."""
-        with self._context():
-            return recipients(bpy.context, self.match)
-
     def _worn(self) -> Outcome[tuple[tuple[IdReference[bpy.types.Object], TexturedTriangles], ...]]:
         """Reads the faces a press would give the material to, as the view shows them."""
-        items = self._items()
-        self._stood = tuple(map(_standing, items))
         with self._context():
+            items = recipients(bpy.context, self.match)
+            self._stood = tuple(map(_standing, items))
             graph, unit = bpy.context.evaluated_depsgraph_get(), length_scale(bpy.context.scene)
 
             def read(item: bpy.types.Object, /) -> Outcome[tuple[IdReference[bpy.types.Object], TexturedTriangles]]:
@@ -177,33 +172,35 @@ class MaterialTrials:
     def shown(self, context: bpy.types.Context, /) -> Outcome[Option[tuple[_Laid, tuple[tuple[Matrix, TexturedTriangles], ...]]]]:
         """What the trial lays over the objects, none once a press gave the material or the view with the pointer closed."""
         laid, stands = self._laid, option.of_optional(self._at).bind(AreaRef.resolve).is_some()
-        if laid is None or not stands or GALLERY[self.addon].given is not None or not _is_open(self.addon, context):
+        if laid is None or not stands or GALLERY[self.addon].given is not None or _page(self.addon, context) is None:
             return Ok(NOTHING)
         items = IdReference.live(reference for reference, _ in self._faces)
         return Ok(Some((laid, tuple((items[reference].matrix_world.copy(), faces) for reference, faces in self._faces if reference in items))))
 
     def row(self, context: bpy.types.Context, /) -> Outcome[Option[_Row]]:
         """The pictures of the page shown, as many as a view has room for."""
-        page = GALLERY[self.addon].visible(context).default_value(())
-        cells = _cells(self.addon, context, len(page))
-        if not cells:
-            return Ok(NOTHING)
-        text = "" if self.match is None else ". ".join(filter(None, (material_title(self.match), self.message)))
-        return Ok(Some(_Row(tuple((rect, self._picture(index, match)) for rect, (index, match) in zip(cells, page, strict=False)), text)))
+
+        def pictured(cells: tuple[tuple[Rect, Match], ...]) -> _Row:
+            text = "" if self.match is None else ". ".join(filter(None, (material_title(self.match), self.message)))
+            return _Row(tuple((rect, self._picture(index, match)) for index, (rect, match) in enumerate(cells)), text)
+
+        return _row_cells(self.addon, context).map(lambda cells: cells.map(pictured))
 
     def _picture(self, index: int, match: Match, /) -> gpu.types.GPUTexture | None:
         """Brings the picture the panel shows of a material to the GPU, once for each change and in place of the one that stood there on another page. Blender renders those of the open file anew without a word."""
-        preview = GALLERY[self.addon].preview(index, match)
+        gallery = GALLERY[self.addon]
+        picture = gallery.picture(index, match)
+        preview = picture.preview if isinstance(picture, bpy.types.Material) else picture
         if preview is None or not all(preview.image_size):
             return None
-        (columns, rows), key, held = preview.image_size, GALLERY[self.addon].key(match), self._pictures.get(index % PAGE)
+        (columns, rows), key, held = preview.image_size, gallery.key(match), self._pictures.get(index)
         if held is None or held[0] != key or isinstance(match.entry, OwnMaterial):
             codes = numpy.empty(rows * columns, numpy.int32)
             preview.image_pixels.foreach_get(codes)
             stamp = key, hash(codes.tobytes()) if isinstance(match.entry, OwnMaterial) else 0
             if held is None or held[:2] != stamp:
                 plane = numpy.ascontiguousarray(codes.view(numpy.uint8).reshape(rows, columns, 4)[::-1])
-                held = self._pictures[index % PAGE] = *stamp, self.addon.log.to_option(uploaded(plane)).to_optional()
+                held = self._pictures[index] = *stamp, self.addon.log.to_option(uploaded(plane)).to_optional()
         return held[2]
 
 
@@ -232,37 +229,37 @@ def _standing(item: bpy.types.Object, /) -> tuple[IdReference[bpy.types.Object],
     return IdReference.of(item), item.active_material_index or 0
 
 
-def _is_open(addon: Addon, context: bpy.types.Context, /) -> bool:
-    """Whether the finder stands open and offers its pictures in the view, to an object that can wear one. Whoever models, paints or poses has the view for that alone."""
+def _page(addon: Addon, context: bpy.types.Context, /) -> tuple[Match, ...] | None:
+    """Page offered to an object that can wear a material. Whoever models, paints or poses has the view for that alone."""
     item, space = context.active_object, context.space_data
     wears = item is not None and item.mode == "OBJECT" and hasattr(item.data, "materials") and isinstance(space, bpy.types.SpaceView3D) and space.show_gizmo
-    return wears and QUERY.read(addon, context).map(lambda query: query.show and query.use_trials).default_value(value=False)
+    query = QUERY.read(addon, context).default_value(None) if wears else None
+    return GALLERY[addon].page(query.page) if query is not None and query.show and query.use_trials else None
 
 
-def _cells(addon: Addon, context: bpy.types.Context, count: int, /) -> tuple[Rect, ...]:
+def _row_cells(addon: Addon, context: bpy.types.Context, /) -> Outcome[Option[tuple[tuple[Rect, Match], ...]]]:
     """Places the pictures side by side along the lower edge of a view, clear of the regions that lie over it and of the settings of the last command, smaller in a narrow one and fewer where they would get too small to tell apart."""
-    area, region = context.area, context.region
-    if area is None or region is None or not count or not _is_open(addon, context):
-        return ()
+    area, region, page = context.area, context.region, _page(addon, context)
+    if area is None or region is None or page is None or not page:
+        return Ok(NOTHING)
     canvas = Canvas.of(area, region)
     unit, whole = float(canvas.metrics.unit), canvas.extent
     left = max((whole.x, *(float(held.x + held.width - region.x) for held in area.regions if held.type == "HUD" and min(held.width, held.height) > 1)))
     extent = Rect(left, whole.y, max(0.0, whole.right - left), whole.height)
     least, usual, gap = 2.0 * unit, 4.0 * unit, unit / 8.0
-    shown = min(count, int((extent.width - unit) / (least + gap)))
+    shown = min(len(page), int((extent.width - unit) / (least + gap)))
     side = min(usual, (extent.width - unit) / max(1, shown) - gap)
     first = extent.x + (extent.width - shown * (side + gap) + gap) / 2.0
-    return tuple(Rect(first + place * (side + gap), extent.y + unit / 2.0, side, side) for place in range(shown))
-
-
-def _row_cells(addon: Addon, context: bpy.types.Context, /) -> Outcome[Option[tuple[Rect, ...]]]:
-    cells = _cells(addon, context, GALLERY[addon].visible(context).map(len).default_value(0))
+    cells = tuple((Rect(first + place * (side + gap), extent.y + unit / 2.0, side, side), page[place]) for place in range(shown))
     return Ok(Some(cells) if cells else NOTHING)
 
 
-def _placed(place: int, cells: tuple[Rect, ...], /) -> Outcome[Option[Matrix]]:
+def _placed(place: int, cells: tuple[tuple[Rect, Match], ...], /) -> Outcome[Option[Matrix]]:
     """Where the picture at a place stands, none past those a view has room for."""
-    return Ok(option.of_optional(next(iter(cells[place : place + 1]), None)).map(lambda rect: Matrix.Translation((rect.x, rect.y, 0.0)) @ Matrix.Diagonal((rect.width, rect.height, 1.0, 1.0))))
+    if place >= len(cells):
+        return Ok(NOTHING)
+    rect, _ = cells[place]
+    return Ok(Some(Matrix.Translation((rect.x, rect.y, 0.0)) @ Matrix.Diagonal((rect.width, rect.height, 1.0, 1.0))))
 
 
 def _faces(item: bpy.types.Object, mesh: bpy.types.Mesh, unit: float, /) -> TexturedTriangles:

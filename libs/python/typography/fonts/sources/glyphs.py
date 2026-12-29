@@ -21,6 +21,7 @@ from rasm.fonts.sources.lookups import ChainedSubstitution, Lookup, Substitution
 from rasm.fonts.sources.names import Form, GlyphName
 from rasm.fonts.sources.outlines import Box, Outline
 lazy from rasm.fonts.scripts.joining import cursive
+lazy from rasm.records.iterables import grouped
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -184,6 +185,11 @@ class Source(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return frozendict({glyph.name.text: glyph for glyph in self.glyphs})
 
     @cached_property
+    def forms(self) -> frozendict[str, tuple[str, ...]]:
+        """Glyph names by base, including contextual alternates in glyph order."""
+        return frozendict(grouped((glyph.name.base, glyph.name.text) for glyph in self.glyphs))
+
+    @cached_property
     def encoded(self) -> frozendict[int, str]:
         """Glyph names by the code point each is mapped at."""
         return frozendict({code: glyph.name.text for glyph in self.glyphs for code in glyph.codes})
@@ -213,9 +219,13 @@ class Source(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the extent of a glyph's drawing, `None` for a blank or missing one."""
         return self.drawn(name).outline.bounds if name in self.named else None
 
+    @cached_property
+    def _roles(self) -> frozendict[Role, tuple[Glyph, ...]]:
+        return frozendict(grouped((glyph.role, glyph) for glyph in self.glyphs))
+
     def by_role(self, role: Role, /) -> tuple[Glyph, ...]:
         """Returns the glyphs of a role in glyph order."""
-        return tuple(glyph for glyph in self.glyphs if glyph.role is role)
+        return self._roles.get(role, ())
 
     def replaced(self, *glyphs: Glyph) -> Source:
         """Returns the source with each glyph replacing the one of its name, or appended where no glyph holds it."""

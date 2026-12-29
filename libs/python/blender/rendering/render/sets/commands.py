@@ -1,6 +1,5 @@
 """Commands on render sets: copy a scene, make one for each camera, share contents and settings, and turn scenes into view layers."""
 
-from collections.abc import Iterable
 from contextlib import ExitStack
 from functools import partial
 from typing import Annotated
@@ -17,7 +16,7 @@ from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
-from rasm.datablocks.rna.writes import write
+from rasm.datablocks.rna.writes import write, WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.transactions import commit
@@ -39,23 +38,17 @@ class Converting(bpy.types.PropertyGroup):
 # --- [SCENES]
 
 
-def shown(source: bpy.types.Scene, replaced: Iterable[bpy.types.Scene]) -> None:
-    """Shows source in every window showing a replaced scene."""
-    held = frozenset(replaced)
-    for window in (window for manager in bpy.data.window_managers for window in manager.windows if window.scene in held):
-        window.scene = source
-
-
 def added(members: Members, source: bpy.types.Scene, name: str, scope: ExitStack | None = None) -> Outcome[bpy.types.Scene]:
     """Copies source as retained member under name, the host suffixing a taken name."""
     return OWNERSHIP.acquire(members.addon.manifest.id, lambda: copy_id(source), fill=lambda scene: write(scene, {"name": name}).map(lambda _: scene), scope=scope, source=source)
 
 
-def dropped(source: bpy.types.Scene, scenes: tuple[bpy.types.Scene, ...]) -> Outcome[OperatorResult]:
-    """Shows source in place of copied members, then removes them, noting each removal."""
-    shown(source, scenes)
-    edits = tuple(bpy_call(name, bpy.data.scenes.remove, scene).map(lambda _: name) for scene in scenes for name in (scene.name,))
-    return Finished.of(edits, reports=tuple(("INFO", f"Removed {name}") for edit in edits for name in edit.to_option().to_list()))
+def dropped(source: bpy.types.Scene, scenes: tuple[bpy.types.Scene, ...]) -> tuple[Outcome[str], ...]:
+    """Shows source in place of copied members, then removes them, retaining their names for reports."""
+    held = frozenset(scenes)
+    for window in (window for manager in bpy.data.window_managers for window in manager.windows if window.scene in held):
+        window.scene = source
+    return tuple(bpy_call(name, bpy.data.scenes.remove, scene).map(lambda _: name) for scene in scenes for name in (scene.name,))
 
 
 def render_set_add(members: Members, call: Call) -> Outcome[OperatorResult]:
@@ -65,39 +58,38 @@ def render_set_add(members: Members, call: Call) -> Outcome[OperatorResult]:
 
 def render_set_adopt(members: Members, call: Call) -> Outcome[OperatorResult]:
     """Adds unmarked scenes to the source render sets."""
+    namespace = members.addon.manifest.id
 
     def joined_scenes(source: bpy.types.Scene) -> Outcome[OperatorResult]:
-        sources = frozenset(scene for _, mark in OWNERSHIP.blocks(members.addon.manifest.id) if (scene := mark.source) is not None)
-        unmarked = tuple(scene for scene in bpy.data.scenes if scene != source and scene not in sources and not scene.is_runtime_data and OwnershipTag.read(members.addon.manifest.id, scene).is_none())
-        edits = tuple(
-            OwnershipTag(key=OWNERSHIP.key, source=source).write(members.addon.manifest.id, scene).bind(lambda _: write(scene, {"use_fake_user": True})).map(lambda _: scene) for scene in unmarked
-        )
-        return Finished.of(edits, unchanged="No unmarked scene to adopt", reports=tuple(("INFO", f"Adopted {scene.name}") for edit in edits for scene in edit.to_option().to_list()))
+        tag = OwnershipTag(key=OWNERSHIP.key, source=source)
+        sources = frozenset(mark.source for _, mark in OWNERSHIP.blocks(namespace))
+
+        def adopted(scene: bpy.types.Scene) -> Outcome[str]:
+            with ExitStack() as rollback:
+                kept = write(scene, {"use_fake_user": True}, scope=rollback)
+                return commit(kept.bind(lambda _: tag.write(namespace, scene)).map(lambda _: scene.name), rollback)
+
+        edits = tuple(adopted(scene) for scene in tuple(bpy.data.scenes) if scene != source and scene not in sources and not scene.is_runtime_data and OwnershipTag.read(namespace, scene).is_none())
+        return Finished.of(edits, unchanged="No unmarked scene to adopt", reports=tuple(("INFO", f"Adopted {name}") for edit in edits for name in edit.to_option().to_list()))
 
     return members.source(call.context).bind(joined_scenes)
 
 
-def render_set_restore(members: Members, call: Call) -> Outcome[OperatorResult]:
+def render_set_restore(members: Members, call: Call, /, *, active: bool = False) -> Outcome[OperatorResult]:
     """Removes copied members and shows the source scene."""
 
     def restored(scenes: tuple[bpy.types.Scene, ...]) -> Outcome[OperatorResult]:
         source, *copies = scenes
-        return dropped(source, tuple(copies)) if copies else Ok(Cancelled(reason=f"{source.name} holds no copied render set"))
+        edits = dropped(source, tuple(scene for scene in copies if not active or scene == call.context.scene))
+        reason = f"{source.name} is the scene the others are copies of" if active else f"{source.name} holds no copied render set"
+        return Finished.of(edits, unchanged=reason, reports=tuple(("INFO", f"Removed {name}") for edit in edits for name in edit.to_option().to_list()))
 
     return members.copies(call.context).bind(restored)
 
 
 def render_set_remove(members: Members, call: Call) -> Outcome[OperatorResult]:
     """Remove this copy of the scene and show the scene it was copied from."""
-
-    def remove_active(source: bpy.types.Scene) -> Outcome[OperatorResult]:
-        match call.context.scene:
-            case bpy.types.Scene() as scene if any(scene == copy for copy, _ in OWNERSHIP.blocks(members.addon.manifest.id, source=source)):
-                return dropped(source, (scene,))
-            case _:
-                return Ok(Cancelled(reason=f"{source.name} is the scene the others are copies of"))
-
-    return members.source(call.context).bind(remove_active)
+    return render_set_restore(members, call, active=True)
 
 
 # --- [CAMERAS]
@@ -157,18 +149,18 @@ def share_contents(source: bpy.types.Scene, target: bpy.types.Scene, /) -> Outco
         How many links the target took, its world among them.
     """
     held = source.collection
-    return combined(change_members(target.collection, link=(*held.children, *held.objects)), write(target, {"world": source.world})).map(lambda linked, world: len(linked) + len(world))
+    with ExitStack() as rollback:
+        links = change_members(target.collection, link=(*held.children, *held.objects), scope=rollback)
+        return commit(combined(links, write(target, {"world": source.world}, scope=rollback)).map(lambda linked, world: len(linked) + len(world)), rollback)
 
 
 def render_set_share_contents(members: Members, call: Call) -> Outcome[OperatorResult]:
     """Links the world and the objects added to this scene to the other render sets."""
 
     def shared(source: bpy.types.Scene, owners: tuple[Owner, ...]) -> Outcome[OperatorResult]:
-        targets = tuple(owner for owner in owners if isinstance(owner, bpy.types.Scene) and owner != source)
-        return accumulated(share_contents(source, target) for target in targets).map(
-            lambda counts: (
-                Finished(reports=(("INFO", f"Linked to {sum(map(bool, counts))} render sets"),)) if any(counts) else Cancelled(reason="Every unlocked render set shows the same world and objects")
-            )
+        edits = accumulated(share_contents(source, owner) for owner in owners if isinstance(owner, bpy.types.Scene) and owner != source)
+        return edits.map(lambda counts: sum(map(bool, counts))).map(
+            lambda count: Finished(reports=(("INFO", f"Linked to {count} render sets"),)) if count else Cancelled(reason="Every unlocked render set shows the same world and objects")
         )
 
     return combined(context_member(call.context, bpy.types.Scene), MemberScope(members, bpy.types.Scene).owners(call.context)).bind(shared)
@@ -193,8 +185,7 @@ def render_set_convert(members: Members, call: Call[Converting]) -> Outcome[Oper
             )
             names = commit(made.bind(lambda held: write(current, {"form": form.name}).map(lambda _: held)), rollback)
         gone = tuple(copies) if form is Form.LAYERS and names.is_ok() else ()
-        shown(source, gone)
-        dropped_scenes = accumulated(bpy_call(source, bpy.data.scenes.remove, scene) for scene in gone)
+        dropped_scenes = accumulated(dropped(source, gone))
         return combined(names, dropped_scenes).map(lambda held, _: Finished(reports=tuple(("INFO", f"Created {name}") for name in held)))
 
     return combined(context_member(context, bpy.types.WindowManager), members.copies(context)).bind(switched)
@@ -238,15 +229,13 @@ def transferred_scene(members: Members, rollback: ExitStack, source: bpy.types.S
 
 def propagated(members: Members, edited: Owner) -> Outcome[Option[str]]:
     """Copies category edits to other unlocked members in one undo step."""
+    root = type(edited)
 
-    def wrote(others: tuple[Owner, ...]) -> Outcome[Option[str]]:
-        return accumulated(
-            Snapshot.capture(edited, selected).bind(lambda source: accumulated((applied_edit := source.apply(other)).outcome.map(lambda _: applied_edit) for other in others if other != edited))
-            for category, selected in members.categories.items()
-            if isinstance(edited, category.root)
-        ).map(lambda outcomes: Some("Edit Across Render Sets") if any(applied_edit.written for group in outcomes for applied_edit in group) else NOTHING)
+    def spread(source: Snapshot, others: tuple[Owner, ...]) -> Outcome[Option[str]]:
+        report = WriteReport.join(source.apply(other) for other in others if other != edited)
+        return report.outcome.map(lambda _: Some("Edit Across Render Sets") if report.written else NOTHING)
 
-    return MemberScope(members, bpy.types.Scene if isinstance(edited, bpy.types.Scene) else bpy.types.ViewLayer).owners(bpy.context).bind(wrote)
+    return combined(Snapshot.capture(edited, members.selected(root)), MemberScope(members, root).owners(bpy.context)).bind(spread)
 
 
 def render_set_sync(category: Category, members: Members, call: Call) -> Outcome[OperatorResult]:

@@ -437,7 +437,7 @@ REPAIRS = frozendict(
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_only_relays_copies_cells_sentinels_discards_races_and_reexports_report(unmatched: tuple[tuple[str, ...], tuple[str, ...]]) -> None:
+def test_only_relays_copies_cells_sentinels_discards_races_and_reexports_report(unmatched: str) -> None:
     """Reports each definition that relays, renames, or copies another, and each value nothing reads.
 
     Reported are relays, renaming imports, and renaming `type` statements, each renamed copy of a definition, a conditional module cell, an `object()` sentinel, a discarded iteration, `Option`, or `Result`, an existence test before a read of the same path, and an imported `__all__` name.
@@ -445,9 +445,9 @@ def test_only_relays_copies_cells_sentinels_discards_races_and_reexports_report(
     Ownership, deferred types, domains, shared instantiations, snapshots, copies differing in an operation, type, default, or capture,
     local and instance state, copies of held collections, returned iterations and results, a `Nothing`-typed call, a test whose read is deferred or redirected, a declared export, and one imported in a `with` block pass.
     """
-    assert unmatched == ((), ())
+    assert not unmatched, unmatched
 
 
-def test_a_repair_leaves_the_stated_source(repaired: frozendict[str, str], repair: str) -> None:
+def test_a_repair_leaves_the_stated_source(repaired: frozendict[str, str], repair: str, expected: str) -> None:
     """Each read of a private relay or copy names the declaration it repeats."""
-    assert repaired[repair] == REPAIRS[repair][1]
+    assert repaired[repair] == expected

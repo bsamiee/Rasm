@@ -253,7 +253,18 @@ class Modal[S, T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Str
 
             return self.preview(call, run.state, travel).map(presented)
 
-        def consumed(run: _Run[S], call: Call[T], event: bpy.types.Event) -> Outcome["rna_enums.OperatorReturnItems"]:
+        def handled(run: _Run[S], call: Call[T], event: bpy.types.Event) -> Outcome["rna_enums.OperatorReturnItems"]:
+            if event.type == "TIMER":
+                if tick is None or run.timer is None or (elapsed := run.timer.time_duration) == run.elapsed:
+                    return Ok("PASS_THROUGH")
+                run.elapsed = elapsed
+                change = tick(call, run.state, elapsed)
+                if isinstance(change, Error):
+                    return change
+                if not isinstance(change.ok, Some):
+                    return Ok("FINISHED")
+                run.state = change.ok.value
+                redraw_status(run.window)
             if self.event is None:
                 return standard(run, call, event)
 
@@ -265,19 +276,6 @@ class Modal[S, T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Str
 
             return self.event(call, run.state, event).map(presented)
 
-        def advanced(run: _Run[S], call: Call[T], event: bpy.types.Event, state: S) -> Outcome["rna_enums.OperatorReturnItems"]:
-            run.state = state
-            redraw_status(run.window)
-            return consumed(run, call, event)
-
-        def handled(run: _Run[S], call: Call[T], event: bpy.types.Event) -> Outcome["rna_enums.OperatorReturnItems"]:
-            if event.type != "TIMER":
-                return consumed(run, call, event)
-            if tick is None or run.timer is None or (elapsed := run.timer.time_duration) == run.elapsed:
-                return Ok("PASS_THROUGH")
-            run.elapsed = elapsed
-            return tick(call, run.state, elapsed).bind(lambda state: state.map(partial(advanced, run, call, event)).default_value(Ok("FINISHED")))
-
         def stepped(operator: bpy.types.Operator, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[Flags]:
             def finished(outcome: "rna_enums.OperatorReturnItems") -> Outcome[Flags]:
                 if outcome != "FINISHED":
@@ -285,9 +283,9 @@ class Modal[S, T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Str
                 match body.performed(operator, context):
                     case Ok(Finished() as result):
                         skipped = ended(operator, NOTHING).swap().default_value(())
-                        return Ok(body.finished(operator, Ok(msgspec.structs.replace(result, skipped=(*result.skipped, *skipped)))))
+                        return Ok(body.reported(operator, Ok(msgspec.structs.replace(result, skipped=(*result.skipped, *skipped)))))
                     case result:
-                        return Ok(body.finished(operator, combined(result, ended(operator, Some(context))).map(lambda answer, _: answer)))
+                        return Ok(body.reported(operator, combined(result, ended(operator, Some(context))).map(lambda answer, _: answer)))
 
             run = runs.get(operator)
             if run is None or event.type == "WINDOW_DEACTIVATE" or not run.presented(context, cursor_region=self.use_cursor_region):

@@ -1,6 +1,6 @@
 """Commands that bake objects, export what they wear and show baked maps on one."""
 
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Generator, Iterable
 from functools import partial
 from pathlib import Path
 import re
@@ -86,12 +86,6 @@ def receiving_maps(layout: bpy.types.UILayout, context: bpy.types.Context, holde
         layout.prop_search(holder, "uv_map", data, "uv_layers")
 
 
-def _read(addon: Addon, item: bpy.types.Object, chosen: Callable[[bpy.types.Material], bool] | None = None, /) -> Outcome[ObjectBake]:
-    """Reads an object with everything it wears, or with the materials chosen, going on from its live preview, and opens the shader library where a design needs it."""
-    library: Outcome[MaterialLibrary | None] = LIBRARY[addon]() if worn_designs(item) else Ok(None)
-    return library.bind(lambda held: ObjectBake.of(bpy.context, item, held, slots=chosen, earlier=LIVE[addon].read(item)))
-
-
 def _shown(shown: ShownMaps, losses: tuple[Fault, ...] = (), /) -> OperatorResult:
     """Tells the artist which materials other objects keep as they were, and what the maps leave out."""
     return Finished(reports=tuple(("INFO", copied_material(pair)) for pair in shown.apart.items()), skipped=losses)
@@ -123,7 +117,7 @@ def bake_materials(call: Call[BakeChoices]) -> Generator[float, None, Outcome[Op
     def shown(items: tuple[bpy.types.Object, ...], /) -> Generator[float, None, Outcome[OperatorResult]]:
         answers, parts = list[Outcome[OperatorResult]](), tuple((item, uv_map) for item in items for uv_map in charts(item))
         for index, (item, uv_map) in enumerate(parts):
-            read = _read(call.addon, item, partial(chosen, item, uv_map))
+            read = live.read(item, partial(chosen, item, uv_map))
             answers.append((yield from portion(continued(read, baked), start=index / len(parts), share=1.0 / len(parts))))
         reports = tuple(entry for answer in answers for done in answer.to_option().to_list() if isinstance(done, Finished) for entry in done.reports)
         return answers[0] if len(answers) == 1 else Finished.of(answers, unchanged="No object shows a design", reports=reports)
@@ -192,7 +186,7 @@ def export_material_textures(call: Call[SetChoices]) -> Generator[float, None, O
             return (yield from chained(bake.write(Path(scratch), name=stem), packed, share=0.8))
 
     if form.use_object:
-        return (yield from continued(active_item(call.context).bind(partial(_read, call.addon)), worn))
+        return (yield from continued(active_item(call.context).bind(LIVE[call.addon].read), worn))
     return (yield from continued(combined(MaterialDesign.of(call.context), LIBRARY[call.addon]()).outcome, repeating))
 
 
@@ -206,7 +200,7 @@ def export_material_atlas(call: Call) -> Generator[float, None, Outcome[Operator
         files = yield from bake.write(path.parent, name=path.stem)
         return files.map(lambda held: msgspec.structs.replace(Finished.wrote(file.file.path for file in held.values()), skipped=bake.losses))
 
-    return (yield from continued(active_item(call.context).bind(partial(_read, call.addon)), written))
+    return (yield from continued(active_item(call.context).bind(LIVE[call.addon].read), written))
 
 
 @Operator.of(ReceivingMap, condition=ACTIVE_OBJECT, invoke=OpenFiles[ReceivingMap](extensions=(_EXR,)), draw=lambda layout, context, form, _addon: receiving_maps(layout, context, form), icon="IMPORT")

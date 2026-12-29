@@ -3,7 +3,7 @@
 from collections.abc import Callable, Generator, Iterable, Mapping
 import datetime
 from functools import cached_property, partial, reduce
-from itertools import groupby
+from itertools import compress
 from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, ClassVar, Final, TYPE_CHECKING
@@ -159,13 +159,11 @@ def changed_alone(addon: Addon, plan: Plan, /) -> Outcome[Plan]:
 def audited(addon: Addon, scope: JobScope, day: datetime.date, scene: bpy.types.Scene, /) -> Outcome[None]:
     """Checks what one job names and the scene it renders, before anything is saved."""
     frames = scope.frames or ranged(scene)
-    gaps = (next(run) for missing, run in groupby(frames.numbers, key=lambda frame: scope.camera.at(frame).is_none()) if missing)
     bindings = (*(("job camera", name) for name in option.of_optional(scope.camera.camera).to_list()), *((f"marker at frame {marker.frame}", marker.camera) for marker in scope.camera.markers))
     return combined(
-        accumulated((
-            *(Error(Fault.of(Reason.ABSENT, scene, member=frame)) for frame in gaps),
-            *(present(bpy.data.objects, name, bpy.data.objects.get(name)).bind(lambda found, binding=binding: typed(bpy.types.Camera, binding, found.data)) for binding, name in bindings),
-        )),
+        accumulated(
+            present(bpy.data.objects, name, bpy.data.objects.get(name)).bind(lambda found, binding=binding: typed(bpy.types.Camera, binding, found.data)) for binding, name in bindings
+        ).filter_with(bool, lambda _: Fault.of(Reason.ABSENT, scene, member=frames.start)),
         ScenePaths.path(addon, scene, day=day).bind(partial(templated, scene=scene, frames=frames, layer=scope.layer)),
         Ok(None) if scope.layer is None else layer_of(scene, scope.layer).map(lambda _: None),
         FrameSize.framing(addon, scene).bind(lambda framing: preflight(scene, framing=framing)),
@@ -247,7 +245,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
 
         def summary(call: Call[QueueScope]) -> Outcome[str]:
             def counts(scope: JobScope) -> Outcome[tuple[int, int]]:
-                return scene_of(scope.scene).map(lambda scene: (len(numbers := (scope.frames or ranged(scene)).numbers), len(set(scope.raw_frames).difference(numbers))))
+                return scene_of(scope.scene).map(lambda scene: (len(numbers := (scope.frames or ranged(scene)).numbers), sum(frame not in numbers for frame in frozenset(scope.raw_frames))))
 
             def described(preferences: QueuePreferences, frames: tuple[tuple[int, int], ...]) -> str:
                 delivery = sum(count for count, _ in frames)
@@ -285,9 +283,9 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
 
     def _planned(self, call: Call[QueueScope], revise: Callable[[Addon, Plan], Outcome[Plan]] | None, /) -> Outcome[Plan]:
         """Plans what the dialog asks for, without what is unchanged where it says so, with the second deliveries and what the extension changes."""
-        steps = (*((changed_alone,) if call.properties.changed else ()), *(() if self.temporal is None else (self.temporal.planned,)), *(() if revise is None else (revise,)))
+        steps = (changed_alone if call.properties.changed else None, self.temporal.planned if self.temporal is not None else None, revise)
         chosen = self.sets.bound(call.addon).bind(partial(plan_scenes, call.context, call.properties))
-        return reduce(lambda plan, step: plan.bind(partial(step, call.addon)), steps, chosen)
+        return reduce(lambda plan, step: plan.bind(partial(step, call.addon)), filter(None, steps), chosen)
 
     @staticmethod
     def submit(addon: Addon, plan: Plan, /) -> Outcome[None]:
@@ -363,7 +361,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
         timeout = QUEUES[addon].timeout
         queues = grouped((held.status(timeout) is Status.SUCCEEDED, held) for held in self.runs(addon))
         for held in queues.get(False, ()):
-            fitting = (*((stop_queue,) if held.pending(timeout) else ()), *((resume_queue,) if held.resumable(timeout) else ()), *((open_queue_log,) if held.file is not None else ()))
+            fitting = compress((stop_queue, resume_queue, open_queue_log), (held.pending(timeout), held.resumable(timeout), held.file is not None))
             text, done = held.described(timeout)
             row = layout.row(align=True)
             row.progress(text=text, translate=False, factor=done)

@@ -5,7 +5,7 @@ from itertools import accumulate, groupby, islice, product, starmap
 import math
 from typing import ClassVar, override
 lazy from collections import Counter
-lazy from collections.abc import Collection, Container, Iterable, Iterator, Mapping
+lazy from collections.abc import Callable, Collection, Container, Iterable, Iterator, Mapping
 lazy import copy
 lazy from io import StringIO
 
@@ -224,18 +224,16 @@ def _blocks(name: str, lookup: Lookup, written: Mapping[Lookup, ast.LookupBlock]
                 ),
             )
         case ChainedSubstitution(rules=rules):
-            nested, statements = _chained(name, rules, ast.ChainContextSubstStatement, ast.IgnoreSubstStatement, written, classes)
+            statements = _chained(rules, ast.ChainContextSubstStatement, ast.IgnoreSubstStatement, classes, lambda _, held: [written[change] for change in held])
         case ChainedAdjustment(rules=rules):
             still = Adjustment(features=frozendict(), flags=lookup.flags, mark_attachment=lookup.mark_attachment, mark_filtering=lookup.mark_filtering, rules=frozendict())
-            lifted = tuple(
-                Context[tuple[Adjustment | ChainedSubstitution, ...]](
-                    backtrack=rule.backtrack,
-                    input=tuple((glyphs, () if change is None else (copy.replace(still, rules=frozendict({(glyph,): change for glyph in glyphs})),)) for glyphs, change in rule.input),
-                    lookahead=rule.lookahead,
-                )
-                for rule in rules
-            )
-            nested, statements = _chained(name, lifted, ast.ChainContextPosStatement, ast.IgnorePosStatement, written, classes)
+            changes = {
+                (glyphs, change): copy.replace(still, rules=frozendict({(glyph,): change for glyph in glyphs})) for glyphs, change in dict.fromkeys(*rule.input for rule in rules) if change is not None
+            }
+            shared = _packed(changes.values())
+            nested = tuple(_blocks(f"{name}_{index}", held, written, classes)[-1] for index, held in enumerate(shared))
+            placed = {change: block for block, members in zip(nested, shared.values(), strict=True) for change in members}
+            statements = _chained(rules, ast.ChainContextPosStatement, ast.IgnorePosStatement, classes, lambda glyphs, change: [] if change is None else [placed[changes[glyphs, change]]])
     marks = (None if held is None else _spelled(tuple(sorted(held)), classes) for held in (lookup.mark_attachment, lookup.mark_filtering))
     block = ast.LookupBlock(name)
     block.statements = [ast.LookupFlagStatement(lookup.flags, *marks), *statements]
@@ -268,47 +266,21 @@ def _spelled(glyphs: tuple[str, ...], classes: Mapping[tuple[str, ...], ast.Glyp
     return ast.GlyphClassName(classes[glyphs]) if glyphs in classes else ast.GlyphClass(list(glyphs))
 
 
-def _named[A](rules: Iterable[Context[A]], /) -> Iterator[tuple[str, ...]]:
-    """Every class of glyphs some rules name."""
-    return (glyphs for rule in rules for glyphs in (*rule.backtrack, *(glyphs for glyphs, _ in rule.input), *rule.lookahead))
-
-
-def _applied[L: (Substitution, Adjustment)](rules: Iterable[Context[tuple[L | ChainedSubstitution, ...]]], /) -> tuple[L, ...]:
-    """Changes some rules apply themselves."""
-    return tuple(dict.fromkeys(applied for rule in rules for _, held in rule.input for applied in held if not isinstance(applied, ChainedSubstitution)))
-
-
-def _alone[L: (Substitution, Adjustment)](rules: Iterable[Context[tuple[L | ChainedSubstitution, ...]]], /) -> tuple[L, ...]:
-    """Changes some rules apply beside others or to some glyphs of a class alone, which no lookup of another change can hold."""
-    uses = ((glyphs, held, applied) for rule in rules for glyphs, held in rule.input for applied in held if not isinstance(applied, ChainedSubstitution))
-    return tuple(dict.fromkeys(applied for glyphs, held, applied in uses if len(held) > 1 or not applied.rules.keys() >= {(glyph,) for glyph in glyphs}))
-
-
-def _chained[L: (Substitution, Adjustment)](
-    name: str,
-    rules: tuple[Context[tuple[L | ChainedSubstitution, ...]], ...],
+def _chained[A](
+    rules: tuple[Context[A], ...],
     statement: type[ast.ChainContextSubstStatement | ast.ChainContextPosStatement],
     ignore: type[ast.IgnoreSubstStatement | ast.IgnorePosStatement],
-    written: Mapping[Lookup, ast.LookupBlock],
     classes: Mapping[tuple[str, ...], ast.GlyphClassDefinition],
+    blocks: Callable[[tuple[str, ...], A], list[ast.LookupBlock]],
     /,
-) -> tuple[tuple[ast.LookupBlock, ...], tuple[ast.Statement, ...]]:
-    """Returns the nested lookups the rules apply and none has written, changes of single glyphs sharing as few as they can, then the chaining statements, a rule applying none an exception."""
-    alone = tuple(applied for applied in _alone(rules) if applied not in written)
-    shared = _packed(applied for applied in _applied(rules) if applied not in written and applied not in alone)
-    blocks = tuple(_blocks(f"{name}_{index}", lookup, written, classes)[-1] for index, lookup in enumerate((*shared, *alone)))
-    placed: dict[Lookup, ast.LookupBlock] = {
-        **written,
-        **dict(zip(alone, blocks[len(shared) :], strict=True)),
-        **{applied: held for held, changes in zip(blocks, shared.values()) for applied in changes},
-    }
-
-    def stated(rule: Context[tuple[L | ChainedSubstitution, ...]], /) -> ast.Statement:
-        before, within, after = ([_spelled(glyphs, classes) for glyphs in held] for held in (rule.backtrack, tuple(glyphs for glyphs, _ in rule.input), rule.lookahead))
-        applied = [[placed[change] for change in held] or None for _, held in rule.input]
-        return statement(before, within, after, applied) if any(applied) else ignore([(before, within, after)])
-
-    return blocks, tuple(held for splits, rule in zip(_splits(rules), rules, strict=True) for held in (*((ast.SubtableStatement(),) if splits else ()), stated(rule)))
+) -> Iterator[ast.Statement]:
+    """Chaining statements referring to the blocks of their changes, a rule applying none an exception."""
+    for splits, rule in zip(_splits(rules), rules, strict=True):
+        if splits:
+            yield ast.SubtableStatement()
+        before, within, after = ([_spelled(glyphs, classes) for glyphs in held] for held in rule.classes)
+        applied = [blocks(glyphs, change) or None for glyphs, change in rule.input]
+        yield statement(before, within, after, applied) if any(applied) else ignore([(before, within, after)])
 
 
 def _packed[L: (Substitution, Adjustment)](changes: Iterable[L], /) -> Mapping[L, tuple[L, ...]]:
@@ -333,7 +305,7 @@ def _splits[A](rules: Iterable[Context[A]], /) -> Iterator[bool]:
         state: tuple[bool, frozenset[tuple[int, tuple[str, ...]]], frozenset[tuple[int, str]]], rule: Context[A], /
     ) -> tuple[bool, frozenset[tuple[int, tuple[str, ...]]], frozenset[tuple[int, str]]]:
         _, classes, glyphs = state
-        named = {(column, members) for column, held in enumerate((rule.backtrack, tuple(members for members, _ in rule.input), rule.lookahead)) for members in held}
+        named = {(column, members) for column, held in enumerate(rule.classes) for members in held}
         fresh = named - classes
         added = {(column, glyph) for column, members in fresh for glyph in members}
         if glyphs.isdisjoint(added):
@@ -348,17 +320,18 @@ def _statements(source: Source, kinds: tuple[type[Lookup], ...], systems: Collec
     known = {system for lookup in source.lookups for tag, registered in lookup.features.items() if tag != "locl" for system in registered}
     entries = sorted(((index, lookup) for index, lookup in enumerate(source.lookups) if isinstance(lookup, kinds)), key=lambda entry: entry[1].order)
     chained = dict.fromkeys(held for _, lookup in entries if isinstance(lookup, ChainedSubstitution) for held in (*lookup.contextual, lookup))
-    applied = dict.fromkeys(change for lookup in chained for change in _alone(lookup.rules))
-    shared = _packed(change for lookup in chained for change in _applied(lookup.rules) if change not in applied)
+    uses = dict.fromkeys(*rule.input for lookup in chained for rule in lookup.rules)
+    applied = dict.fromkeys(change for glyphs, held in uses for change in held if isinstance(change, Substitution) and (len(held) > 1 or not change.rules.keys() >= {(glyph,) for glyph in glyphs}))
+    shared = _packed(change for _, held in uses for change in held if isinstance(change, Substitution) and change not in applied)
     contextual = dict.fromkeys(nested for lookup in chained for nested in lookup.contextual)
     marks = (tuple(sorted(held)) for lookup in (*chained, *applied, *(lookup for _, lookup in entries)) for held in (lookup.mark_attachment, lookup.mark_filtering) if held is not None)
-    classes = _classes(kinds[0].__name__, (*(glyphs for lookup in chained for glyphs in _named(lookup.rules)), *marks))
+    classes = _classes(kinds[0].__name__, (*(glyphs for lookup in chained for rule in lookup.rules for column in rule.classes for glyphs in column), *marks))
     written: dict[Lookup, ast.LookupBlock] = {}
     parts: list[ast.LookupBlock] = []
-    for index, nested in enumerate((*applied, *shared, *contextual)):
+    for index, (nested, members) in enumerate((*((change, (change,)) for change in applied), *shared.items(), *((lookup, (lookup,)) for lookup in contextual))):
         held = _blocks(f"nested{index}", nested, written, classes)
         parts.extend(held)
-        written |= dict.fromkeys(shared.get(nested, (nested,)), held[-1])
+        written |= dict.fromkeys(members, held[-1])
     blocks = [(lookup.features, _blocks(f"lookup{index}", lookup, written, classes)) for index, lookup in entries]
 
     def declared(feature: str, /) -> ast.FeatureBlock:

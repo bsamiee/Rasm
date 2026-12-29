@@ -143,20 +143,15 @@ class RecordFile[T](msgspec.Struct, frozen=True, kw_only=True):
 
     def _content(self, *, missing_ok: bool = False) -> Outcome[bytes]:
         """Reads the file, treating an absent one as empty when the caller accepts missing records."""
-        match read_with(Path.read_bytes, self.path):
-            case Error((Fault(cause=FileNotFoundError()),)) if missing_ok:
-                return Ok(b"")
-            case content:
-                return content
+        content = read_with(Path.read_bytes, self.path)
+        return Ok(b"") if missing_ok and isinstance(content, Error) and isinstance(content.error[0].cause, FileNotFoundError) else content
 
     def _decoded(self, content: bytes) -> Outcome[T]:
-        match self.decoder:
-            case msgspec.json.Decoder() as decoder if self.path.suffix.casefold() == ".toml":
-                decode = partial(msgspec.toml.decode, type=decoder.type, strict=decoder.strict, dec_hook=decoder.dec_hook)
-            case msgspec.json.Decoder() as decoder:
-                decode = decoder.decode
-            case decode:
-                pass
+        decoder = self.decoder
+        if isinstance(decoder, msgspec.json.Decoder):
+            decode = partial(msgspec.toml.decode, type=decoder.type, strict=decoder.strict, dec_hook=decoder.dec_hook) if self.path.suffix.casefold() == ".toml" else decoder.decode
+        else:
+            decode = decoder
         return catch(decode, exception=msgspec.DecodeError)(content).map_error(partial(Fault.of, Reason.INVALID, self.path))
 
     def _encoded(self, value: T) -> bytes:
@@ -248,12 +243,12 @@ def _rename(source: Path, target: Path, /, *, timeout: timedelta = _READER_WAIT)
 
 
 def _sync_tree(path: Path, /) -> None:
-    seq.iter(_sync)(entry for entry in chain((path,), path.rglob("*")) if not entry.is_symlink())
+    seq.iter(partial(_sync, follow_symlinks=False))(chain((path,), path.rglob("*")))
 
 
-def _sync(path: Path, /) -> None:
+def _sync(path: Path, /, *, follow_symlinks: bool = True) -> None:
     """Holds a file or POSIX folder through power loss. Windows opens no folder and syncs only a writable file."""
-    kind, posix = path.stat().st_mode, os.name == "posix"
+    kind, posix = path.stat(follow_symlinks=follow_symlinks).st_mode, os.name == "posix"
     if not (stat.S_ISREG(kind) or (posix and stat.S_ISDIR(kind))):
         return
     descriptor = os.open(path, os.O_RDONLY if posix else os.O_RDWR)
@@ -332,7 +327,6 @@ def move(source: Path, target: Path, /) -> Outcome[Path]:
 
 def _take(source: Path, target: Path, /) -> None:
     folder = source.is_dir(follow_symlinks=False)
-    copy, remove = (partial(shutil.copytree, symlinks=True), shutil.rmtree) if folder else (partial(shutil.copy2, follow_symlinks=False), Path.unlink)
     take = Path.rename if os.name == "nt" else partial(_claim, Path.mkdir, Path.rmdir) if folder else _link
 
     try:
@@ -345,6 +339,7 @@ def _take(source: Path, target: Path, /) -> None:
     except OSError as refused:
         if refused.errno != errno.EXDEV:
             raise
+        copy, remove = (partial(shutil.copytree, symlinks=True), shutil.rmtree) if folder else (partial(shutil.copy2, follow_symlinks=False), Path.unlink)
         with _hidden_folder(target.parent) as beside:
             staged = Path(beside, target.name)
             copy(source, staged)

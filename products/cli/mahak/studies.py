@@ -156,34 +156,30 @@ class _StudyRun(msgspec.Struct, frozen=True, kw_only=True):
         refused = tuple((word, outcome.error) for word, outcome in steps if isinstance(outcome, Error))
         lost = {own.word: own for own in reversed(self.accounts) if own.word not in rows and any(f"{own.word}#".startswith((f"{word}#", f"{word}/")) for word, _ in refused)}
         unread = {Side.CANDIDATE: "as this study showed it, its pictures not being on this machine"}
-        return (*rows.values(), *(self.item(own, unread) for own in lost.values())), tuple({tuple(fault.message for fault in faults): faults for _, faults in refused}.values())
+        return (*rows.values(), *(self.item(own, unread, questions(own)) for own in lost.values())), tuple({tuple(fault.message for fault in faults): faults for _, faults in refused}.values())
 
     def resume(self, plan: ComparisonPlan, /) -> _StudyItem:
-        current = plan.comparison
-
         def tinted(shown: Comparison, /) -> set[str]:
             return {frame.source for frame in shown.frames if frame.side in plan.captured and frame.gray is not None}
 
-        def reusable(previous: Comparison, /) -> bool:
-            if previous.omitted != current.omitted or tinted(previous) != tinted(current):
-                return False
+        current = plan.comparison
+        colors, captured = tinted(current), sum(len(own.frames) for own in plan.captured.values())
+        for previous in (plan.resume_from(own) for own in self.accounts if own.digest == current.digest):
+            if previous.omitted != current.omitted or tinted(previous) != colors:
+                continue
             gone = {source for source, file in previous.rasters.items() if not Path(file).is_file()}
-            if not gone:
-                return True
             asked = questions(previous)
-            waiting = tuple(session for judge in self.judges for session in judge.unanswered(asked))
-            return not waiting or (not gone <= current.rasters.keys() and all(path.is_file() for session in waiting for path in session.files(self.home).values()))
+            waiting = tuple(session for judge in self.judges for session in judge.unanswered(asked)) if gone else ()
+            if not waiting or (not gone <= current.rasters.keys() and all(path.is_file() for session in waiting for path in session.files(self.home).values())):
+                return self.item(previous, plan.descriptions, asked, captured)
+        return self.item(plan, plan.descriptions, questions(current), captured)
 
-        stored = (plan.resume_from(earlier) for earlier in self.accounts if earlier.digest == current.digest)
-        held = next(filter(reusable, stored), None)
-        return self.item(held or plan, plan.descriptions, captured=sum(len(own.frames) for own in plan.captured.values()))
-
-    def item(self, source: Comparison | ComparisonPlan, described: Mapping[Side, str], /, *, captured: int = 0) -> _StudyItem:
+    def item(self, source: Comparison | ComparisonPlan, described: Mapping[Side, str], asked: tuple[Session, ...], captured: int = 0, /) -> _StudyItem:
         shown, drawings = (source.comparison, source.drawings) if isinstance(source, ComparisonPlan) else (source, ())
-        asked, independent = questions(shown), len({judge.model.casefold() for judge in self.judges})
+        independent = len({judge.model.casefold() for judge in self.judges})
         left, unable = self.pending_usage(asked)
         few = 0 < independent < shown.medium.judges, f"{shown.medium.judges} judges, each a person or a model of its own, and {independent} named"
-        plan = _PlanSummary(
+        summary = _PlanSummary(
             subject=shown.subject,
             medium=shown.medium,
             candidate=described[Side.CANDIDATE],
@@ -196,7 +192,7 @@ class _StudyRun(msgspec.Struct, frozen=True, kw_only=True):
             settles=tuple(attribute.label.casefold() for attribute in Attribute if attribute in shown.coverage.settled),
             lacking=(*active_messages((few,)), *unable, *shown.missing_requirements),
         )
-        return _StudyItem(plan=plan, source=source, sessions=asked)
+        return _StudyItem(plan=summary, source=source, sessions=asked)
 
     def pending_usage(self, asked: Collection[Session], /) -> tuple[Mapping[str, Usage], tuple[str, ...]]:
         left = {judge.name: Usage.from_sessions(judge.unanswered(asked)) for judge in self.judges}

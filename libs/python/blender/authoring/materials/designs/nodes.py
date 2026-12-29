@@ -24,11 +24,12 @@ from rasm.datablocks.rna.values import length_scale
 from rasm.materials.designs.controls import control_value, hold, is_usual, plain, plain_value
 from rasm.materials.designs.drafts import DRAFT, Draft, DraftSlot, draw_draft, is_drawing
 from rasm.materials.designs.sources import DRAWN, Drawn, DrawnObject, MarkedEdges, WAYPOINT
-from rasm.materials.designs.wiring import CONSTANT, distinct_names, followers, name_key, Text
+from rasm.materials.designs.wiring import CONSTANT, distinct_names, followers, Text
+from rasm.nodes.interfaces.items import move_item
 from rasm.nodes.settings.contents import NodeSettings
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.iterables import grouped, reachable
-from rasm.records.names import label
+from rasm.records.names import label, words
 from rasm.records.transactions import unwrap
 from rasm.textures.materials.designs import Entry, Step
 from rasm.textures.materials.listing import Control, ControlValue, Listing, nested_record, packaged_listing, Part, path_steps, Role, SlotKind, Stage, stated
@@ -75,7 +76,7 @@ class StagedTree(Listed, bpy.types.NodeTree):
     def names(self) -> Mapping["StageNode | GroupNode", str]:
         """Name of every step and field in a design: its label, else what it is, told apart by a number."""
         nodes = (node for node in self.nodes if isinstance(node, StageNode | GroupNode))
-        return distinct_names(((node, node.label or (name_key(node.stage) if isinstance(node, StageNode) else node.draw_label())) for node in nodes), most=63)
+        return distinct_names(((node, node.label or ("_".join(words(node.stage)).lower() if isinstance(node, StageNode) else node.draw_label())) for node in nodes), most=63)
 
     @property
     def laid(self) -> tuple["StagedTree", ...]:
@@ -686,12 +687,13 @@ class StageNode(DesignNode, bpy.types.Node):
 
     def _withdraw(self, text: Text, /) -> None:
         links = tuple(self.tree.links)
+        sources = {(link.to_node, link.to_socket.identifier): link.from_node for link in reversed(links) if link.to_socket is not None}
+        readers = Counter(link.from_node for link in links)
         held: dict[str, StageNode] = dict.fromkeys(text.wiring.steps, self)
-        for place, sources in text.wiring.sources.items():
-            for path, source in sources.items() if place in held else ():
-                link = next((link for link in links if link.to_socket is not None and link.to_node == held[place] and link.to_socket.identifier == path), None)
-                given = text.holds[source]
-                if link is not None and isinstance(field := link.from_node, StageNode) and isinstance(given, Step) and field.gives(given) and sum(other.from_node == field for other in links) == 1:
+        for place, inputs in text.wiring.sources.items():
+            for path, source in inputs.items() if place in held else ():
+                field, given = sources.get((held[place], path)), text.holds[source]
+                if isinstance(field, StageNode) and isinstance(given, Step) and readers[field] == 1 and field.gives(given):
                     held[source] = field
         seq.iter(self.drop_socket)(path for place in text.wiring.steps for path, source in text.wiring.sources[place].items() if source in held)
         seq.iter(self.tree.nodes.remove)(tuple(field for field in held.values() if field != self))
@@ -1068,14 +1070,6 @@ def _stated(step: Step, /) -> Iterator[tuple[str, object]]:
     yield from followers(step.document)
 
 
-def _move(rows: PropertyCollection[MaterialDesignSlot] | bpy.types.NodeInputs | bpy.types.NodeOutputs, held: list[str], name: str, index: int, /) -> None:
-    """Moves a row or socket to its place among those already in order."""
-    if held[index] != name:
-        at = held.index(name)
-        rows.move(at, index)
-        held.insert(index, held.pop(at))
-
-
 def _rows(rows: PropertyCollection[MaterialDesignSlot], names: Iterable[str], /) -> None:
     """Keeps one row for each name in their order, and drops the rest. A button somebody drags is known by the place of its row, so lists stand before the entries they gain and lose."""
     wanted = dict.fromkeys(names)
@@ -1086,7 +1080,7 @@ def _rows(rows: PropertyCollection[MaterialDesignSlot], names: Iterable[str], /)
         if name not in kept:
             rows.add().name = name
             held.append(name)
-        _move(rows, held, name, index)
+        move_item(held, rows.move, name, index)
 
 
 def _sockets(sockets: bpy.types.NodeInputs | bpy.types.NodeOutputs, wanted: Mapping[str, tuple[type[SurfaceSocket], str]], /) -> None:
@@ -1097,7 +1091,7 @@ def _sockets(sockets: bpy.types.NodeInputs | bpy.types.NodeOutputs, wanted: Mapp
         if identifier not in held:
             sockets.new(kind.bl_idname, name, identifier=identifier).hide_value = True
             held.append(identifier)
-        _move(sockets, held, identifier, index)
+        move_item(held, sockets.move, identifier, index)
         if sockets[index].name != name:
             sockets[index].name = name
 

@@ -66,7 +66,7 @@ class PixelSort(CompositorRecord, frozen=True, kw_only=True):
             return blurred(image, frame.pixel_size(vector_math("SCALE", axis, reach)), socket_type=bpy.types.NodeSocketFloat)
 
         soft = along(tone, self.blur)
-        above, below = 1.0 - (soft < self.low), 1.0 - (soft > self.high)
+        above, below = soft >= self.low, soft <= self.high
         chosen = mix(math("GREATER_THAN", self.low, self.high), above * below, math("MAXIMUM", above, below))
 
         chunk = math("MAXIMUM", self.chunk, 1.0 / 1920.0)

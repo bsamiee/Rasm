@@ -15,7 +15,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.image_data.color import display_view_properties, EmulationMode
 from rasm.nodes.expressions.conditions import compare, where
 from rasm.nodes.expressions.simplification import substituted
-from rasm.nodes.expressions.values import combine_color, combine_matrix, combine_transform, combine_xyz, Component, Expr, Input, invert_matrix, math, mix, set_alpha, transform_direction, vector_math
+from rasm.nodes.expressions.values import combine_color, combine_matrix, combine_transform, combine_xyz, Expr, Input, invert_matrix, math, mix, RGB, set_alpha, transform_direction, vector_math, XYZ
 from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.interfaces.panels import Interface
 from rasm.rasters.color.colorimetry import ST2084_CONSTANTS
@@ -27,7 +27,6 @@ from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-AXES: Final[tuple[Component, Component, Component]] = ("X", "Y", "Z")
 SATURATION_LUMA: Final = tuple(PyOpenColorIO.CDLTransform().getSatLumaCoefs())
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -127,8 +126,8 @@ def logarithmic_group(direction: PyOpenColorIO.TransformDirection) -> Outcome[No
     """Builds OCIO channel stop coordinates from LogCamera parameters."""
     forward = direction == PyOpenColorIO.TRANSFORM_DIR_FORWARD
     channel = logged(lin_to_log(), forward=forward)
-    key, title = ("lin_to_log", "Lin to Log") if forward else ("log_to_lin", "Log to Lin")
-    return rgb_converter_group(key, title, lambda red, green, blue: (channel(red, 0), channel(green, 1), channel(blue, 2)))
+    title = "Lin to Log" if forward else "Log to Lin"
+    return rgb_converter_group(title, lambda red, green, blue: (channel(red, 0), channel(green, 1), channel(blue, 2)))
 
 
 def logged(operation: PyOpenColorIO.LogAffineTransform | PyOpenColorIO.LogCameraTransform, /, *, forward: bool) -> Callable[[Expr, int], Expr]:
@@ -216,13 +215,14 @@ def hsy_group(direction: PyOpenColorIO.TransformDirection, weights: tuple[float,
         red, green, blue = (math("MULTIPLY_ADD", offset, gain, level) for offset in offsets)
         return red, green, blue
 
-    return rgb_converter_group("rgb_to_hsy" if forward else "hsy_to_rgb", "RGB to HSY" if forward else "HSY to RGB", forward_hsy if forward else inverse_hsy)
+    return rgb_converter_group("RGB to HSY", forward_hsy) if forward else rgb_converter_group("HSY to RGB", inverse_hsy)
 
 
-def rgb_converter_group(key: Identifier, name: str, body: Callable[[Expr, Expr, Expr], tuple[Expr, Expr, Expr]]) -> Outcome[NodeGroup]:
+def rgb_converter_group(name: str, body: Callable[[Expr, Expr, Expr], tuple[Expr, Expr, Expr]]) -> Outcome[NodeGroup]:
     """Converts RGB channels and passes alpha unchanged."""
-    image = group_input(COLOR_INPUT.key, bpy.types.NodeSocketColor)
-    rgb = body(image["Red"], image["Green"], image["Blue"])
+    image = group_input(COLOR_INPUT)
+    key = name.lower().replace(" ", "_")
+    rgb = body(*(image[channel] for channel in RGB))
     return NodeGroup.of(key, Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: combine_color(*rgb, image["Alpha"])}, bpy.types.CompositorNodeTree, name=name)
 
 
@@ -308,7 +308,7 @@ def nonnegative(color: Expr) -> Expr:
 
 def extreme(operation: Literal["MINIMUM", "MAXIMUM"], value: Expr) -> Expr:
     """Smallest or largest component of a vector."""
-    x, y, z = (value[axis] for axis in AXES)
+    x, y, z = (value[axis] for axis in XYZ)
     return math(operation, math(operation, x, y), z)
 
 

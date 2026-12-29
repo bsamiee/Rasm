@@ -1,12 +1,11 @@
 """Nodes of a mypy tree in visit order, through Refurb's visitor completed for the node kinds it omits and for operations nested past the recursion limit."""
 
 from collections.abc import Callable, Iterable, Iterator
-from functools import lru_cache, reduce
+from functools import lru_cache
 from itertools import chain
 from types import NoneType
 
-from expression import NOTHING, Some
-from expression.collections import Seq, seq
+from expression.collections import seq
 from mypy.nodes import (
     AssignmentExpr,
     AwaitExpr,
@@ -43,8 +42,6 @@ _EFFECTLESS = frozenset(map(fullname, (abs, bool, callable, isinstance, issubcla
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type _Pending[T] = tuple[T, _Pending[T]] | None
-
 
 class _Children(TraverserVisitor):
     """Run the root's Refurb visitor once, retaining its immediate children in visit order."""
@@ -67,11 +64,12 @@ class _Children(TraverserVisitor):
 
 def descended[T](roots: Iterable[T], children: Callable[[T], Iterable[T]], /) -> Iterator[T]:
     """Yields each root, then its children, in preorder at any depth without recursion."""
-
-    def pushed(parts: Iterable[T], pending: _Pending[T]) -> _Pending[T]:
-        return reduce(lambda rest, part: (part, rest), reversed(tuple(parts)), pending)
-
-    return iter(Seq.unfold(lambda pending: NOTHING if pending is None else Some((pending[0], pushed(children(pending[0]), pending[1]))), pushed(roots, None)))
+    pending = list(roots)
+    pending.reverse()
+    while pending:
+        node = pending.pop()
+        pending.extend(reversed(tuple(children(node))))
+        yield node
 
 
 @lru_cache(maxsize=1 << 16)
@@ -79,17 +77,13 @@ def _held(node: Node, /) -> list[Node]:
     return _Children(node).nodes
 
 
-def walked[N: Node](root: Node, /, *kinds: type[N]) -> tuple[N, ...]:
-    """Nodes of the given kinds a tree holds, each once."""
-    return tuple(found for found in dict.fromkeys(descended((root,), _held)) if isinstance(found, kinds))
+def walked[N: Node](root: Node | Iterable[Node], /, *kinds: type[N], children: Callable[[Node], Iterable[Node]] = _held) -> tuple[N, ...]:
+    """Nodes of the given kinds reached by following the selected children, once in visit order."""
+    roots = (root,) if isinstance(root, Node) else root
+    return tuple(dict.fromkeys(found for found in descended(roots, children) if isinstance(found, kinds)))
 
 
-def evaluated[N: Node](root: Node, /, *kinds: type[N]) -> tuple[N, ...]:
-    """Nodes of the given kinds evaluated in the root's own frame."""
-    return tuple(found for found in dict.fromkeys(descended((root,), _framed)) if isinstance(found, kinds))
-
-
-def _framed(node: Node, /) -> Iterable[Node]:
+def in_frame(node: Node, /) -> Iterable[Node]:
     """Children a node evaluates in its own frame: defaults of a function or lambda, and the first iterable of a generator no list or set consumes in place."""
     match node:
         case FuncItem(arguments=arguments):
@@ -185,4 +179,4 @@ def _childless(_node: TypeFormExpr | None, _visitor: TraverserVisitor) -> None:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ("bound", "descended", "evaluated", "fields", "inert", "iteration", "paired", "same", "steps", "walked")
+__all__ = ("bound", "descended", "fields", "in_frame", "inert", "iteration", "paired", "same", "steps", "walked")

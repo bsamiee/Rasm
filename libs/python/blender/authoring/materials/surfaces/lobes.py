@@ -80,18 +80,15 @@ def _oriented(surface: "SurfaceFields", kind: Bsdf, core: Mapping[str, Input], p
         body = mix_shader(turned, body, Expr.of(bpy.types.ShaderNodeAddShader, mirror(0.0), returned, socket_type=bpy.types.NodeSocketShader))
     if spread != 0.0:
         color = product(core.get("subsurface_color", _WHITE), product(visible, product(spread, arithmetic("SUBTRACT", 1.0, core.get("base_metalness", 0.0)))))
-        scattered = Expr.of(
-            bpy.types.ShaderNodeSubsurfaceScattering,
-            inputs=ports((
-                ("Color", color),
-                ("Scale", core.get("subsurface_radius")),
-                ("Radius", core.get("subsurface_radius_scale")),
-                ("IOR", core.get("specular_ior")),
-                ("Anisotropy", core.get("subsurface_scatter_anisotropy")),
-                ("Normal", surface.spread_normal),
-            )),
-            socket_type=bpy.types.NodeSocketShader,
-        )
+        inputs = {
+            "Color": color,
+            "Scale": core.get("subsurface_radius"),
+            "Radius": core.get("subsurface_radius_scale"),
+            "IOR": core.get("specular_ior"),
+            "Anisotropy": core.get("subsurface_scatter_anisotropy"),
+            "Normal": surface.spread_normal,
+        }
+        scattered = Expr.of(bpy.types.ShaderNodeSubsurfaceScattering, inputs=inputs, socket_type=bpy.types.NodeSocketShader)
         body = Expr.of(bpy.types.ShaderNodeAddShader, body, scattered, socket_type=bpy.types.NodeSocketShader)
     if fuzz != 0.0:
         tint = product(core.get("fuzz_color", _WHITE), product(fuzz, visible))

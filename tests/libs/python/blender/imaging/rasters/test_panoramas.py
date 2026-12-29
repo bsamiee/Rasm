@@ -31,10 +31,12 @@ from rasm.rasters.frames import Quad
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+_CUBE = EquiangularCubemapFace()
+_CROP = Equirectangular(longitude=(3 * math.pi / 4, 5 * math.pi / 4), latitude=(0.0, math.pi / 4))
 _PROJECTIONS: tuple[Panoramas, ...] = (
     Rectilinear(aspect=16.0 / 9.0, field_of_view=math.radians(90.0), shift=(0.08, -0.05)),
     Equirectangular(),
-    EquiangularCubemapFace(),
+    _CUBE,
     CentralCylindrical(height_min=-0.8, height_max=1.4),
     MirrorBall(),
     Fisheye(field_of_view=math.radians(200.0)),
@@ -76,43 +78,36 @@ def test_homogeneous_projections_are_invariant_to_positive_ray_scaling(projectio
         (CentralCylindrical(), (0.0, 1.0, 0.0, 1.0)),
         (CentralCylindrical(height_min=0.5, height_max=0.5), (0.1, 0.0, -1.0, 1.0)),
         (MirrorBall(), (0.0, 0.0, 1.0, 1.0)),
-        (EquiangularCubemapFace(), (0.0, 0.0, 1.0, 0.5)),
-        (EquiangularCubemapFace(), (0.0, 1.25, -1.0, 0.5)),
-        (Equirectangular(longitude=(3 * math.pi / 4, 5 * math.pi / 4), latitude=(0.0, math.pi / 4)), (0.0, 0.0, -1.0, 0.5)),
-        (Equirectangular(longitude=(3 * math.pi / 4, 5 * math.pi / 4), latitude=(0.0, math.pi / 4)), (0.0, -1.0, 1.0, 0.5)),
+        (_CUBE, (0.0, 0.0, 1.0, 0.5)),
+        (_CUBE, (0.0, 1.25, -1.0, 0.5)),
+        (_CROP, (0.0, 0.0, -1.0, 0.5)),
+        (_CROP, (0.0, -1.0, 1.0, 0.5)),
         (Stereographic(), (0.0, 0.0, 1.0, 1.0)),
         (Fisheye(), (0.0, 0.0, 1.0, 1.0)),
         (Fisheye(equisolid=Equisolid()), (0.0, 0.0, 1.0, 1.0)),
     ],
+    ids=repr,
 )
 def test_invalid_rays_have_no_image_coverage(projection: Panoramas, ray: tuple[float, float, float, float]) -> None:
     """Zero and rear rays, poles, and degenerate cylindrical spans are uncovered."""
-    x, y, z, cov = ray
-    numpy.testing.assert_array_equal(projection.to_image((numpy.array([x]), numpy.array([y]), numpy.array([z]), numpy.array([cov])), ARRAYS)[2], 0.0)
+    x, y, z, coverage = numpy.asarray(ray)[:, None]
+    numpy.testing.assert_array_equal(projection.to_image((x, y, z, coverage), ARRAYS)[2], [0.0])
 
 
-@pytest.mark.parametrize("projection, s", [(MirrorBall(), 0.0), (Fisheye(), 0.0), (Fisheye(equisolid=Equisolid()), 0.0), (Panini(field_of_view=math.pi / 2, distance=2.0), 10.0)])
+@pytest.mark.parametrize("projection, s", [(MirrorBall(), 0.0), (Fisheye(), 0.0), (Fisheye(equisolid=Equisolid()), 0.0), (Panini(field_of_view=math.pi / 2, distance=2.0), 10.0)], ids=repr)
 def test_invalid_uv_has_no_ray_coverage(projection: Panoramas, s: float) -> None:
     """Image coordinates outside each projection's inverse domain are uncovered."""
-    numpy.testing.assert_array_equal(projection.to_ray((numpy.array([s]), numpy.zeros(1), numpy.ones(1)), ARRAYS)[3], 0.0)
+    numpy.testing.assert_array_equal(projection.to_ray((numpy.array([s]), numpy.zeros(1), numpy.ones(1)), ARRAYS)[3], [0.0])
 
 
 @pytest.mark.parametrize(
     "projection, point, direction, wrap",
     [
-        pytest.param(EquiangularCubemapFace(), (0.75, 0.5), (math.sin(math.pi / 8), 0.0, -math.cos(math.pi / 8)), (OpenImageIO.Wrap.Black, OpenImageIO.Wrap.Black), id="equal-angle-longitude"),
-        pytest.param(EquiangularCubemapFace(), (0.5, 0.25), (0.0, -math.sin(math.pi / 8), -math.cos(math.pi / 8)), (OpenImageIO.Wrap.Black, OpenImageIO.Wrap.Black), id="equal-angle-latitude"),
-        pytest.param(EquiangularCubemapFace(), (1.0, 0.0), (1 / math.sqrt(3), -1 / math.sqrt(3), -1 / math.sqrt(3)), (OpenImageIO.Wrap.Black, OpenImageIO.Wrap.Black), id="cube-corner"),
-        pytest.param(
-            Equirectangular(longitude=(3 * math.pi / 4, 5 * math.pi / 4), latitude=(0.0, math.pi / 4)), (0.5, 0.0), (0.0, 0.0, 1.0), (OpenImageIO.Wrap.Black, OpenImageIO.Wrap.Black), id="antimeridian"
-        ),
-        pytest.param(
-            Equirectangular(longitude=(3 * math.pi / 4, 5 * math.pi / 4), latitude=(0.0, math.pi / 4)),
-            (1.0, 1.0),
-            (-0.5, math.sqrt(0.5), 0.5),
-            (OpenImageIO.Wrap.Black, OpenImageIO.Wrap.Black),
-            id="cropped-northeast-corner",
-        ),
+        pytest.param(_CUBE, (0.75, 0.5), (math.sin(math.pi / 8), 0.0, -math.cos(math.pi / 8)), (OpenImageIO.Wrap.Black,) * 2, id="equal-angle-longitude"),
+        pytest.param(_CUBE, (0.5, 0.25), (0.0, -math.sin(math.pi / 8), -math.cos(math.pi / 8)), (OpenImageIO.Wrap.Black,) * 2, id="equal-angle-latitude"),
+        pytest.param(_CUBE, (1.0, 0.0), (1 / math.sqrt(3), -1 / math.sqrt(3), -1 / math.sqrt(3)), (OpenImageIO.Wrap.Black,) * 2, id="cube-corner"),
+        pytest.param(_CROP, (0.5, 0.0), (0.0, 0.0, 1.0), (OpenImageIO.Wrap.Black,) * 2, id="antimeridian"),
+        pytest.param(_CROP, (1.0, 1.0), (-0.5, math.sqrt(0.5), 0.5), (OpenImageIO.Wrap.Black,) * 2, id="cropped-northeast-corner"),
         pytest.param(
             Equirectangular(longitude=(0.0, 2.5 * math.pi)), (0.5, 0.5), (-math.sqrt(0.5), 0, math.sqrt(0.5)), (OpenImageIO.Wrap.Black, OpenImageIO.Wrap.Clamp), id="unmatched-longitude-edges"
         ),
@@ -123,8 +118,9 @@ def test_cube_and_cropped_sphere_project_known_directions(
     projection: Panoramas, point: tuple[float, float], direction: tuple[float, float, float], wrap: tuple[OpenImageIO.Wrap, OpenImageIO.Wrap]
 ) -> None:
     """Check the orientation of cube faces and the bounds of a spherical crop."""
-    image = (numpy.array([point[0]]), numpy.array([point[1]]), numpy.array([0.625]))
-    ray = (numpy.array([direction[0]]), numpy.array([direction[1]]), numpy.array([direction[2]]), image[2])
+    u, v, coverage = numpy.asarray((*point, 0.625))[:, None]
+    x, y, z = numpy.asarray(direction, dtype=numpy.float64)[:, None]
+    image, ray = (u, v, coverage), (x, y, z, coverage)
     numpy.testing.assert_allclose(projection.to_ray(image, ARRAYS), ray, atol=1e-12)
     numpy.testing.assert_allclose(projection.to_image(ray, ARRAYS), image, atol=1e-12)
     assert projection.extension == wrap
@@ -154,7 +150,7 @@ def test_camera_to_screen_and_to_world_roundtrip_and_reject_rear_points() -> Non
     assert numpy.all(camera.to_screen(world_behind)[:, 3] == 0.0)
 
 
-@pytest.mark.parametrize("source", [Equirectangular(), Stereographic(field_of_view=math.radians(200.0)), Panini(field_of_view=math.radians(100.0))])
+@pytest.mark.parametrize("source", [Equirectangular(), Stereographic(field_of_view=math.radians(200.0)), Panini(field_of_view=math.radians(100.0))], ids=repr)
 def test_panorama_view_roundtrips_across_source_projections(source: Panoramas) -> None:
     """Oriented views invert between panorama and view coordinates and frame target quads cleanly."""
     view = PanoramaView(source=source, view=Rectilinear(aspect=1.5, field_of_view=math.radians(60.0)), heading=0.3, elevation=-0.15, roll=0.2)

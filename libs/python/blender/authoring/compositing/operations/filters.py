@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Iterator, Mapping
 from functools import reduce
-from itertools import starmap
+from itertools import batched, starmap
 from math import pi
 from types import MappingProxyType
 from typing import Annotated, Literal
@@ -15,7 +15,7 @@ from numpy.typing import NDArray
 from rasm.compositing.operations.coordinates import dimensions, FrameSpace, PixelGrid, shorter, uv_mapped
 from rasm.image_data.generated import GeneratedImage
 from rasm.nodes.expressions.conditions import switch, where
-from rasm.nodes.expressions.values import combine_color, combine_xyz, Component, Expr, Input, math, mix, positive, set_alpha, socket_type_of, vector_math
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Component, Expr, Input, math, mix, positive, RGBA, set_alpha, socket_type_of, vector_math
 from rasm.nodes.expressions.zones import repeat_zone
 from rasm.nodes.interfaces.sockets import NodeInput
 from rasm.nodes.settings.images import image_texture
@@ -32,14 +32,7 @@ class Highlights(msgspec.Struct, frozen=True, kw_only=True):
 
     def isolated(self, image: Expr, /) -> Expr:
         """Light of an image above the threshold, unclamped, inside a graph."""
-        return glare(image, threshold=self.threshold, smoothness=self.smoothness, output="Highlights")
-
-
-class Bracket(msgspec.Struct, frozen=True):
-    """Range a percentile lies in."""
-
-    low: Expr
-    high: Expr
+        return glare(image, highlights=self, output="Highlights")
 
 
 class Lifting(msgspec.Struct, frozen=True, kw_only=True):
@@ -63,12 +56,12 @@ def glare(
     /,
     *,
     quality: Input = "High",
-    threshold: Input = 0.0,
-    smoothness: Input = 0.0,
+    highlights: Highlights | None = None,
     inputs: Mapping[str | int, Input] | Mapping[str, Input] = MappingProxyType({}),
     output: Literal["Image", "Glare", "Highlights"] = "Glare",
 ) -> Expr:
     """Builds glare from the selected optical effect, highlights, and kernel inputs."""
+    threshold, smoothness = (0.0, 0.0) if highlights is None else (highlights.threshold, highlights.smoothness)
     merged: dict[str | int, Input] = {"Image": image, "Type": kind, "Quality": quality, "Highlights Threshold": threshold, "Highlights Smoothness": smoothness, **inputs}
     return Expr(kind=bpy.types.CompositorNodeGlare, inputs=tuple(merged.items()), socket=output, socket_type=bpy.types.NodeSocketColor)
 
@@ -129,19 +122,16 @@ def bilateral(value: Expr, guide: Expr, coverage: Expr, frame: FrameSpace, fallb
     """Smooths a value within guide slices through a coverage-weighted bilateral grid, cells holding no coverage reading the fallback."""
     low, high = bounds
     position = math("MULTIPLY_ADD", guide, 1.0 / (high - low), low / (low - high), clamp=True)
-    weights = tuple(math("SUBTRACT", 1.0, abs(math("MULTIPLY_ADD", position, float(2 * pairs - 1), float(-index))), clamp=True) for index in range(2 * pairs))
+    weights = (math("SUBTRACT", 1.0, abs(math("MULTIPLY_ADD", position, float(2 * pairs - 1), float(-index))), clamp=True) for index in range(2 * pairs))
     weighted = coverage * value
-    sides: tuple[tuple[Component, Component], ...] = (("Red", "Green"), ("Blue", "Alpha"))
-
     size = frame.pixel_size((radius, radius, 0.0))
 
-    def blurred_pair(lower: int, upper: int) -> Expr:
-        return blurred(combine_color(*(moment * weights[index] for index in (lower, upper) for moment in (weighted, coverage))), size)
+    def blurred_pair(pair: tuple[Expr, ...]) -> Iterator[tuple[Expr, Expr, Expr]]:
+        grid = blurred(combine_color(*(moment * weight for weight in pair for moment in (weighted, coverage))), size)
+        for weight, (moment, mass) in zip(pair, batched(RGBA, 2), strict=True):
+            yield weight, grid[moment], grid[mass]
 
-    cells = tuple(
-        (weights[index], grid[moment], grid[mass]) for lower in range(0, 2 * pairs, 2) for grid in (blurred_pair(lower, lower + 1),) for index, (moment, mass) in zip((lower, lower + 1), sides)
-    )
-    first, *rest = cells
+    first, *rest = (cell for pair in batched(weights, 2) for cell in blurred_pair(pair))
     numerator, denominator = (reduce(lambda total, cell: math("MULTIPLY_ADD", cell[0], cell[side], total), rest, math("MULTIPLY", first[0], first[side])) for side in (1, 2))
     return where(denominator > 0.0, numerator / denominator, fallback)
 
@@ -150,9 +140,8 @@ def blurred(
     image: Input, size: Input, *, kind: Input = "Gaussian", extend_bounds: Input | None = None, separable: Input | None = None, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketColor
 ) -> Expr:
     """Blur over a pixel size per axis using the native kernel and bounds controls."""
-    controls = (("Extend Bounds", extend_bounds), ("Separable", separable))
-    inputs = (("Image", image), ("Size", size), ("Type", kind), *((key, value) for key, value in controls if value is not None))
-    return Expr(kind=bpy.types.CompositorNodeBlur, inputs=inputs, socket="Image", socket_type=socket_type)
+    inputs: dict[str, Input] = {"Image": image, "Size": size, "Type": kind, "Extend Bounds": extend_bounds, "Separable": separable}
+    return Expr.of(bpy.types.CompositorNodeBlur, inputs=inputs, socket="Image", socket_type=socket_type)
 
 
 def filtered(image: Input, kind: Input, *, factor: Input = 1.0) -> Expr:
@@ -162,10 +151,8 @@ def filtered(image: Input, kind: Input, *, factor: Input = 1.0) -> Expr:
 
 def denoised(image: Input, /, *, albedo: Input | None = None, normal: Input | None = None, hdr: Input | None = None, prefilter: Input | None = None, quality: Input | None = None) -> Expr:
     """Applies native spatial denoising with optional guides and the host's defaults for omitted controls."""
-    controls = (("Albedo", albedo), ("Normal", normal if albedo is not None else None), ("HDR", hdr), ("Prefilter", prefilter), ("Quality", quality))
-    return Expr(
-        kind=bpy.types.CompositorNodeDenoise, inputs=(("Image", image), *((socket, value) for socket, value in controls if value is not None)), socket="Image", socket_type=bpy.types.NodeSocketColor
-    )
+    inputs: dict[str, Input] = {"Image": image, "Albedo": albedo, "Normal": normal if albedo is not None else None, "HDR": hdr, "Prefilter": prefilter, "Quality": quality}
+    return Expr.of(bpy.types.CompositorNodeDenoise, inputs=inputs, socket="Image", socket_type=bpy.types.NodeSocketColor)
 
 
 def antialiased(image: Expr, /) -> Expr:
@@ -196,14 +183,17 @@ def percentile(image: Expr, share: Input[float], /) -> Expr:
     Returns:
         Value within 1/4096 of the image's largest, found by halving the range that holds it twelve times.
     """
-    occupied = statistic(image > 0.0, "Mean")
+    occupied = image > 0.0
+    share_of_image = statistic(occupied, "Mean")
 
-    def halved(_step: Expr, held: Bracket) -> Bracket:
-        middle = (held.low + held.high) * 0.5
-        reached = statistic((image > 0.0) * (image < middle), "Mean") / occupied > share
-        return Bracket(low=switch(reached, middle, held.low), high=switch(reached, held.high, middle))
+    def halved(_step: Expr, bounds: tuple[Expr, Expr]) -> tuple[Expr, Expr]:
+        low, high = bounds
+        middle = (low + high) * 0.5
+        reached = statistic(occupied * (image < middle), "Mean") / share_of_image > share
+        return switch(reached, middle, low), switch(reached, high, middle)
 
-    return repeat_zone(12, Bracket(low=math("MULTIPLY", occupied, 0.0), high=statistic(image, "Maximum")), halved).high
+    _, upper = repeat_zone(12, (share_of_image * 0.0, statistic(image, "Maximum")), halved)
+    return upper
 
 
 # --- [CONVOLUTION]
@@ -222,8 +212,8 @@ def convolved(image: Input, kernel: GeneratedImage | Expr, /, *, color: bool = T
         Weighted sum around each pixel.
     """
     held = image_texture(kernel) if isinstance(kernel, GeneratedImage) else kernel
-    kind, socket = ("Color", "Color Kernel") if color else ("Float", "Float Kernel")
-    inputs = (("Image", image), ("Kernel Data Type", kind), (socket, held), ("Normalize Kernel", normalize))
+    kind = "Color" if color else "Float"
+    inputs = (("Image", image), ("Kernel Data Type", kind), (f"{kind} Kernel", held), ("Normalize Kernel", normalize))
     return Expr(kind=bpy.types.CompositorNodeConvolve, inputs=inputs, socket="Image", socket_type=bpy.types.NodeSocketColor)
 
 
@@ -299,13 +289,12 @@ def tiled(tile: Expr, position: Expr, density: Input[float], correlation: NDArra
         )
         return sample[channel] / math("SQRT", variance)
 
-    red, green, blue, alpha = map(restored, ("Red", "Green", "Blue", "Alpha"), *map(tuple, numpy.asarray(correlation, dtype=numpy.float64).tolist()))
+    red, green, blue, alpha = map(restored, RGBA, *map(tuple, numpy.asarray(correlation, dtype=numpy.float64).tolist()))
     return combine_color(red, green, blue, alpha)
 
 
 def block_mean(frame: FrameSpace, source: Expr, length: Input[float]) -> Expr:
     """Averages occupied displayed-square bins via two separable 1D binary-lifting pyramid Repeat Zones (0 `CompositorNodeConvolve` passes, exact float32 HDR arithmetic on CPU and GPU)."""
-    channels: tuple[Component, Component, Component, Component] = ("Red", "Green", "Blue", "Alpha")
     sides = dimensions(source)
     span = switch(math("GREATER_THAN", length, 0.0), (1.0, 1.0, 0.0), frame.pixel_size(length))
     origin = vector_math("MULTIPLY", sides, frame.margin)
@@ -332,8 +321,8 @@ def block_mean(frame: FrameSpace, source: Expr, length: Input[float]) -> Expr:
 
             reached, neighbor = sampled_at(held.cursor), sampled_at(pixel[axis] + held.step)
             return Lifting(
-                block=combine_color(*(held.block[channel] + neighbor[channel] for channel in channels)),
-                total=where(take, combine_color(*(held.total[channel] + reached[channel] for channel in channels)), held.total),
+                block=combine_color(*(held.block[channel] + neighbor[channel] for channel in RGBA)),
+                total=where(take, combine_color(*(held.total[channel] + reached[channel] for channel in RGBA)), held.total),
                 cursor=held.cursor + take * held.step,
                 remaining=left,
                 step=held.step * 2.0,
@@ -342,7 +331,7 @@ def block_mean(frame: FrameSpace, source: Expr, length: Input[float]) -> Expr:
         start = Lifting(block=image, total=combine_color(0.0, 0.0, 0.0, 0.0), cursor=lower[axis], remaining=count[axis], step=positive(1.0))
         finished = repeat_zone(iterations, start, lifted)
         reciprocal = math("DIVIDE", 1.0, count[axis])
-        return combine_color(*(finished.total[channel] * reciprocal for channel in channels))
+        return combine_color(*(finished.total[channel] * reciprocal for channel in RGBA))
 
     averaged = pass_1d(pass_1d(source, "X"), "Y")
     return switch(math("GREATER_THAN", length, 0.0), source, averaged)

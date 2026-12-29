@@ -5,13 +5,13 @@ import socket
 import tempfile
 from typing import override, Self
 
-from mypy.nodes import AwaitExpr, CallExpr, FuncDef
+from mypy.nodes import AwaitExpr, CallExpr, ClassDef, FuncDef, IndexExpr, MemberExpr
 
 from refurb_taraz.edits import Edit
 from refurb_taraz.modules import Module
 from refurb_taraz.rules import Rule
 from refurb_taraz.symbols import fullname
-from refurb_taraz.traversal import evaluated, iteration
+from refurb_taraz.traversal import in_frame, iteration, walked
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -47,21 +47,30 @@ class ErrorBlockingCall(Rule):
     @classmethod
     def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports calls in a coroutine's body, the class bodies, decorators, and defaults it evaluates, and the first iterable of each generator inside it."""
-        owners = {call: owner for owner, call in file.calls(_BLOCKING)}
+        if not (owners := {call: owner.rpartition(".")[2] for owner, call in file.calls(_BLOCKING)}):
+            return ()
         frames = (
             *((function.body,) for function in file.nodes(FuncDef) if function.is_coroutine),
-            *(held for generator in file.generators for held in (iteration(generator),) if any(generator.is_async) or any(evaluated(part, AwaitExpr) for part in held)),
+            *(held for generator in file.generators for held in (iteration(generator),) if any(generator.is_async) or walked(held, AwaitExpr, children=in_frame)),
         )
         module = file.spelling("anyio")
+        grouped = (
+            frozenset((
+                *walked((owner.defs for owner in file.nodes(ClassDef)), CallExpr, children=in_frame),
+                *(node.expr for node in file.nodes(MemberExpr, AwaitExpr)),
+                *(index.base for index in file.nodes(IndexExpr)),
+                *(call.callee for call in file.nodes(CallExpr)),
+            ))
+            if module is not None
+            else ()
+        )
         return (
             cls.at(
                 call,
                 f"`{file.line(call)}` blocks the event loop inside a coroutine, await `anyio.{name}`",
-                () if module is None else (Edit.of(call, f"await {module}.{name}{file.text(call).removeprefix(file.text(call.callee))}"),),
+                (Edit.of(call, f"await {file.called(call, f'{module}.{name}')}"),) if module is not None and call not in grouped else (),
             )
-            for frame in (frames if owners else ())
-            for part in frame
-            for call in evaluated(part, CallExpr)
-            if call in owners
-            for name in (owners[call].rpartition(".")[2],)
+            for frame in frames
+            for call in walked(frame, CallExpr, children=in_frame)
+            if (name := owners.get(call)) is not None
         )

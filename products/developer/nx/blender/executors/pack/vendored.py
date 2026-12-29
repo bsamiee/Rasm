@@ -7,7 +7,7 @@
 # ///
 """Stage private Python imports, select locked platform wheels, and seal the archives a Blender extension delivers."""
 
-from functools import partial
+from functools import cache, partial
 from pathlib import Path, PurePath, PurePosixPath
 import shutil
 import stat
@@ -32,7 +32,7 @@ lazy from packaging.metadata import Metadata
 lazy from packaging.pylock import PackageWheel, Pylock, PylockSelectError
 lazy from packaging.specifiers import Specifier
 lazy from packaging.tags import compatible_tags, cpython_tags, mac_platforms, parse_tag
-lazy from packaging.utils import canonicalize_name, NormalizedName, parse_wheel_filename
+lazy from packaging.utils import canonicalize_name, parse_wheel_filename
 lazy from packaging.version import InvalidVersion, Version
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -83,15 +83,21 @@ def _vendor(stage: Path, selections: Mapping[str, Collection[Path]], /) -> None:
 
     layouts = {platform: layout(wheels) for platform, wheels in selections.items()}
     mapping = {**imports for imports, _ in layouts.values()}
-    portions = frozenset(mapping)
-    files = tuple(contents for _, contents in layouts.values())
-    shared = {path: contents for path, contents in files[0].items() if all(held.get(path) == contents for held in files)}
-    own = tuple((stage / _OWN / platform / path.relative_to(stage), path, contents) for platform, (_, held) in layouts.items() for path, contents in held.items() if path not in shared)
-    vendored = (*((path, path, contents) for path, contents in shared.items()), *own)
-    sources = (*vendored, *((module, module, None) for module in stage.rglob("*.py")))
+    portions = frozenset(*accumulate(name.split("."), lambda parent, child: f"{parent}.{child}") for name in mapping)
+    prefixes = tuple(f"{name}." for name in mapping)
+    first, *others = (contents for _, contents in layouts.values())
+    shared = {path: contents for path, contents in first.items() if all(held.get(path) == contents for held in others)}
+    own = ((stage / _OWN / platform / path.relative_to(stage), path, contents) for platform, (_, held) in layouts.items() for path, contents in held.items() if path not in shared)
+    sources = (*((path, path, contents) for path, contents in shared.items()), *own, *((module, module, None) for module in stage.rglob("*.py")))
+
+    def prepare(entry: tuple[Path, Path, bytes | None], /) -> tuple[Path, bytes, bool] | None:
+        path, installed, contents = entry
+        source = path.read_bytes() if contents is None else contents
+        rewritten = _rebound(source, portions, prefixes, installed.relative_to(stage)) if path.suffix == ".py" else source
+        return (path, rewritten, contents is not None) if contents is not None or rewritten != source else None
 
     async def apply() -> None:
-        prepared = await amap(partial(run_sync, partial(_prepared, stage, portions)), sources)
+        prepared = await amap(partial(run_sync, prepare), sources)
         with (stage / "vendored-imports.toml").open("xb") as stream:
             await amap(partial(run_sync, _write), (entry for entry in prepared if entry is not None))
             stream.write(msgspec.toml.encode(mapping, order="sorted"))
@@ -154,16 +160,8 @@ def _import_fields(values: Sequence[str], /) -> frozenset[str]:
     return fields
 
 
-def _prepared(stage: Path, portions: frozenset[str], entry: tuple[Path, Path, bytes | None], /) -> tuple[Path, bytes, bool] | None:
-    path, installed, contents = entry
-    source = path.read_bytes() if contents is None else contents
-    rewritten = _rebound(source, portions, installed.relative_to(stage)) if path.suffix == ".py" else source
-    return (path, rewritten, contents is not None) if contents is not None or rewritten != source else None
-
-
-def _rebound(source: bytes, portions: frozenset[str], module: PurePath, /) -> bytes:
+def _rebound(source: bytes, portions: frozenset[str], prefixes: tuple[str, ...], module: PurePath, /) -> bytes:
     """Point each import of a vendored portion at the copy staged under the extension's own package, editing the UTF-8 form `ast` counts columns in."""
-    roots = frozenset(portion.partition(".")[0] for portion in portions)
     encoding, _ = detect_encoding(BytesIO(source).readline)
     text = source.decode(encoding)
     encoded = text.encode()
@@ -171,14 +169,12 @@ def _rebound(source: bytes, portions: frozenset[str], module: PurePath, /) -> by
     levels = len(module.parts)
 
     def held(*names: str) -> None:
-        _require(
-            (not any(f"{name}.".startswith(f"{portion}.") or portion.startswith(f"{name}.") for portion in portions), f"{module}: import {name} is outside the vendored portions") for name in names
-        )
+        _require((name not in portions and not name.startswith(prefixes), f"{module}: import {name} is outside the vendored portions") for name in names)
 
     def bound(alias: ast.alias, /) -> str:
         """Bind through `__import__`, as a nonempty `fromlist` returns the named module even where its parent exports a same-named attribute."""
         root = alias.name.partition(".")[0]
-        if root not in roots:
+        if root not in portions:
             return f"import {ast.unparse(alias)}"
         held(alias.name)
         fromlist = ", fromlist=('__name__',)" if alias.asname is not None else ""
@@ -186,11 +182,11 @@ def _rebound(source: bytes, portions: frozenset[str], module: PurePath, /) -> by
 
     def edit(node: ast.AST, /) -> tuple[int, int, bytes] | None:
         match node:
-            case ast.ImportFrom(level=0, module=str(name), names=names) if (root := name.partition(".")[0]) in roots:
+            case ast.ImportFrom(level=0, module=str(name), names=names) if (root := name.partition(".")[0]) in portions:
                 held(*(f"{name}.{alias.name}" for alias in names))
                 start = encoded.index(root.encode(), lines[node.lineno - 1] + node.col_offset + len("from"))
                 return start, start, b"." * levels
-            case ast.Import(names=names, end_lineno=int(last), end_col_offset=int(end)) if any(alias.name.partition(".")[0] in roots for alias in names):
+            case ast.Import(names=names, end_lineno=int(last), end_col_offset=int(end)) if any(alias.name.partition(".")[0] in portions for alias in names):
                 return lines[node.lineno - 1] + node.col_offset, lines[last - 1] + end, "; ".join(map(bound, names)).encode()
             case _:
                 return None
@@ -259,36 +255,42 @@ def _platforms(environment: Environment, glibc: str | None, /) -> Iterable[str]:
             return ()
 
 
-def _built_for(wheels: Sequence[PackageWheel], environment: Environment, /) -> Sequence[PackageWheel]:
-    """Keep the wheels built for the system of an environment where there are any, so none for every system hides one that system is too old for."""
-    family, machine = _FAMILIES.get(environment["sys_platform"]), environment["platform_machine"].lower()
-    native = tuple(
-        wheel for wheel in wheels if family is not None and any(family in tag.platform.partition("_")[0] and tag.platform.endswith(f"_{machine}") for tag in parse_wheel_filename(wheel.filename)[-1])
-    )
-    return native or wheels
-
-
-def _selected(lock: Pylock, request: _Request, built: Mapping[NormalizedName, Sequence[PackageWheel]], /) -> dict[str, tuple[PackageWheel, ...]]:
+def _stage(stage: Path, /) -> None:
     """Choose one wheel of each package per required environment, or the one loading everywhere under a lock requiring none."""
+    request = msgspec.json.decode(sys.stdin.buffer.read(), type=_Request)
+    lock = Pylock.from_dict(tomllib.loads(request.lock))
+    local = {package.name: package.version for package in lock.packages if package.directory is not None}
+    parsed = cache(parse_wheel_filename)
+    named = sorted((name, path) for path in request.wheels for name, version, *_ in (parsed(Path(path).name),) if name in local and local[name] in {None, version})
+    built = {name: tuple(PackageWheel(path=path, hashes={}) for _, path in group) for name, group in groupby(named, key=lambda pair: pair[0])}
+    missing = ", ".join(sorted(local.keys() - built.keys()))
+    _require(((bool(missing), f"no build wrote a wheel of {missing}"),))
     match tuple(lock.requires_python or ()):
         case (Specifier(operator="==", version=stated),) if stated.endswith(".*") and len(version := Version(stated.removesuffix(".*")).release) == 2:
             python, interpreter = "{}.{}".format(*version), "cp{}{}".format(*version)
         case _:
             raise ValueError(f"requires-python {lock.requires_python}: expected a single Python minor as ==<major>.<minor>.*, the one interpreter the bundled wheels load in")
     newest = tuple(
-        copy.replace(package, directory=None, wheels=sorted(built.get(package.name, package.wheels or ()), key=lambda wheel: parse_wheel_filename(wheel.filename)[2], reverse=True) or None)
+        copy.replace(package, directory=None, marker=package.marker if request.environments else None, wheels=sorted(wheels, key=lambda wheel: parsed(wheel.filename)[2], reverse=True) or None)
         for package in lock.packages
+        for wheels in (built.get(package.name, package.wheels or ()),)
     )
-    ranked = copy.replace(lock, packages=newest) if request.environments else copy.replace(lock, environments=None, packages=tuple(copy.replace(package, marker=None) for package in newest))
     environments = {platform: _environment(python, platform, marker) for platform, marker in request.environments.items()} or {"every platform": _environment(python)}
 
     def chosen(platform: str, environment: Environment, /) -> Iterator[PackageWheel]:
         platforms = tuple(_platforms(environment, request.glibc))
-        packages = tuple(copy.replace(package, wheels=_built_for(package.wheels or (), environment)) if package.name in built else package for package in ranked.packages)
+        family, machine = _FAMILIES.get(environment["sys_platform"]), environment["platform_machine"].lower()
+
+        def native(wheel: PackageWheel) -> bool:
+            """Prefer builds for this system even when too new to load, so a universal wheel cannot hide an incompatible build."""
+            return family is not None and any(family in tag.platform.partition("_")[0] and tag.platform.endswith(f"_{machine}") for tag in parsed(wheel.filename)[-1])
+
+        packages = tuple(copy.replace(package, wheels=specific) if package.name in built and (specific := tuple(filter(native, package.wheels or ()))) else package for package in newest)
+        ranked = copy.replace(lock, packages=packages, environments=lock.environments if request.environments else None)
         tags = (*cpython_tags(version, (interpreter,), platforms), *compatible_tags(version, interpreter, platforms))
         unfit = f"no wheel loads on {platform} from the oldest system `required-environments` and `minimum-libc-version` state"
         try:
-            sources = tuple(copy.replace(ranked, packages=packages).select(environment=environment, tags=tags))
+            sources = tuple(ranked.select(environment=environment, tags=tags))
         except PylockSelectError as refused:
             raise ValueError(f"{unfit}: {refused}") from refused
         for package, source in sources:
@@ -298,22 +300,11 @@ def _selected(lock: Pylock, request: _Request, built: Mapping[NormalizedName, Se
                 case _:
                     raise ValueError(f"{package.name} {package.version}: {unfit}")
 
-    return {platform: tuple(chosen(platform, environment)) for platform, environment in environments.items()}
-
-
-def _stage(stage: Path, /) -> None:
-    request = msgspec.json.decode(sys.stdin.buffer.read(), type=_Request)
-    lock = Pylock.from_dict(tomllib.loads(request.lock))
-    local = {package.name: package.version for package in lock.packages if package.directory is not None}
-    named = sorted((name, path) for path in request.wheels for name, version, *_ in (parse_wheel_filename(Path(path).name),) if name in local and local[name] in {None, version})
-    built = {name: tuple(PackageWheel(path=path, hashes={}) for _, path in group) for name, group in groupby(named, key=lambda pair: pair[0])}
-    missing = ", ".join(sorted(local.keys() - built.keys()))
-    _require(((bool(missing), f"no build wrote a wheel of {missing}"),))
-    selections = _selected(lock, request, built)
+    selections = {platform: tuple(chosen(platform, environment)) for platform, environment in environments.items()}
     if local:
         _vendor(stage, {platform: tuple(Path(wheel.path) for wheel in selected if wheel.path is not None) for platform, selected in selections.items()})
-    chosen = {wheel.hashes["sha256"]: wheel for selected in selections.values() for wheel in selected if wheel.path is None}
-    sys.stdout.buffer.write(msgspec.json.encode([{"url": wheel.url, "sha256": digest, "file": wheel.filename} for digest, wheel in chosen.items()]))
+    downloads = {wheel.hashes["sha256"]: wheel for selected in selections.values() for wheel in selected if wheel.path is None}
+    sys.stdout.buffer.write(msgspec.json.encode([{"url": wheel.url, "sha256": digest, "file": wheel.filename} for digest, wheel in downloads.items()]))
 
 
 def _seal(folder: Path, built: Path, /) -> None:

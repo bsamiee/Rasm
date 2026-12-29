@@ -81,35 +81,36 @@ class FilmGrain(CompositorRecord, frozen=True, kw_only=True):
         phase = vector_math("FRACTION", self.pattern.offset(stream(FilmGrain)))
         own, shared = math("SQRT", self.color), math("SQRT", math("SUBTRACT", 1.0, self.color))
 
-        def developed(field: tuple[NDArray[numpy.float32], ContentHash, str, Input[float]], space: str) -> Expr:
-            plane, key, name, extent = field
-            image = image_texture(GeneratedImage(ownership=TILES, content=key, name=name, pixels=lambda: Ok(Some(plane)), settings=ImageSettings(colorspace=space, alpha_mode="CHANNEL_PACKED")))
+        def developed(field: tuple[NDArray[numpy.float32], GeneratedImage, Input[float]]) -> Expr:
+            plane, image, extent = field
             place = vector_math("MULTIPLY_ADD", vector_math("SCALE", phase, extent), (1.0, 1.0, 0.0), inputs.space.point)
             density = math("DIVIDE", plane.shape[1], extent)
-            scores = tiled(image, place, density, correlated(plane))
+            scores = tiled(image_texture(image), place, density, correlated(plane))
             normal = vector_math("MULTIPLY_ADD", scores, own, scores["Alpha"] * shared)
             strength = math("MULTIPLY", self.strength, math("MAXIMUM", density / inputs.space.greater, 1.0) ** -fading(plane))
             return vector_math("POWER", (numpy.e,) * 3, vector_math("MULTIPLY_ADD", normal, strength, strength * strength * -0.5))
 
-        return combined(luminance(inputs.context.config, inputs.color), combined(self.field(inputs), space_item(inputs.context.config, PyOpenColorIO.ROLE_DATA)).map(developed)).map(
-            lambda level, factor: mix(self.tones.share(level), inputs.color, factor, blend="MULTIPLY")
-        )
+        config = inputs.context.config
+        return combined(luminance(config, inputs.color), self.field(inputs).map(developed)).map(lambda level, factor: mix(self.tones.share(level), inputs.color, factor, blend="MULTIPLY"))
 
-    def field(self, inputs: GraphInputs, /) -> Outcome[tuple[NDArray[numpy.float32], ContentHash, str, Input[float]]]:
-        """Tile of normal scores with its key, its name and the share of the frame it covers."""
-        match self.scan:
-            case None:
-                plane, key = synthetic_field()
-                return Ok((plane, key, "Film Grain", math("MULTIPLY", self.width, plane.shape[1] / 2.0)))
-            case path:
-                key = content_hash(FilmGrain, path.encode())
-                scores = (
-                    TILES
-                    .find(inputs.context.namespace, content=key)
-                    .map(lambda image: read_image(image, inputs.context.config).map(lambda file: file.pixels))
-                    .default_with(lambda: read_file(Path(bpy.path.abspath(path)), inputs.context.config, colorspace=PyOpenColorIO.ROLE_DATA).map(lambda file: scanned_field(file.pixels)))
-                )
-                return scores.map(lambda plane: (plane, key, f"Film Grain {Path(path).name}", self.scan_width))
+    def field(self, inputs: GraphInputs, /) -> Outcome[tuple[NDArray[numpy.float32], GeneratedImage, Input[float]]]:
+        """Tile of normal scores, its image and the share of the frame it covers. A packed scan stays usable without its source file."""
+        config, path = inputs.context.config, self.scan
+        space = space_item(config, PyOpenColorIO.ROLE_DATA)
+        settings = ImageSettings(colorspace=space.to_option().to_optional(), alpha_mode="CHANNEL_PACKED")
+        if path is None:
+            plane, key = synthetic_field()
+            image = GeneratedImage(ownership=TILES, content=key, name="Film Grain", pixels=lambda: Ok(Some(plane)), settings=settings)
+            return space.map(lambda _: (plane, image, math("MULTIPLY", self.width, plane.shape[1] / 2.0)))
+
+        @cache
+        def scanned() -> Outcome[NDArray[numpy.float32]]:
+            return read_file(Path(bpy.path.abspath(path)), config, colorspace=PyOpenColorIO.ROLE_DATA).map(lambda file: scanned_field(file.pixels))
+
+        tile = GeneratedImage(ownership=TILES, content=content_hash(FilmGrain, path.encode()), name=f"Film Grain {Path(path).name}", pixels=lambda: scanned().map(Some), settings=settings)
+        packed = tile.identity.map(lambda identity: TILES.find(inputs.context.namespace, content=identity))
+        scores = packed.bind(lambda found: found.map(lambda held: read_image(held, config).map(lambda file: file.pixels)).default_with(scanned))
+        return combined(scores, space).map(lambda values, _: (values, tile, self.scan_width))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

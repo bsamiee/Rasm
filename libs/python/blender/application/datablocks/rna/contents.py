@@ -13,7 +13,7 @@ import msgspec
 
 from rasm.datablocks.rna.descriptors import Descriptor, member_at
 from rasm.datablocks.rna.paths import beneath, joined
-from rasm.datablocks.rna.structs import BpyStruct, collection_items, effective, is_collection, path_from_id, rna_definition, RnaOwner, struct_at, target_type
+from rasm.datablocks.rna.structs import BpyStruct, collection_items, effective, has_linear_space, is_collection, LINEAR_SPACE, path_from_id, rna_definition, RnaOwner, struct_at, target_type
 from rasm.datablocks.rna.values import Assignable, Value
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -21,9 +21,9 @@ from rasm.datablocks.rna.values import Assignable, Value
 RESETS: Final[Mapping[bpy.types.Property, tuple[tuple[str, ...], tuple[str, ...]]]] = MappingProxyType({
     struct.bl_rna.properties[name]: (within, beside)
     for struct, name, within, beside in (
-        (bpy.types.ImageFormatSettings, "media_type", ("linear_colorspace_settings",), ("ffmpeg",)),
-        (bpy.types.ImageFormatSettings, "file_format", ("linear_colorspace_settings",), ("ffmpeg",)),
-        (bpy.types.ImageFormatSettings, "color_management", ("display_settings", "view_settings", "linear_colorspace_settings"), ()),
+        (bpy.types.ImageFormatSettings, "media_type", (LINEAR_SPACE,), ("ffmpeg",)),
+        (bpy.types.ImageFormatSettings, "file_format", (LINEAR_SPACE,), ("ffmpeg",)),
+        (bpy.types.ImageFormatSettings, "color_management", ("display_settings", "view_settings", LINEAR_SPACE), ()),
         (bpy.types.FFmpegSettings, "codec", (), ("image_settings",)),
         (bpy.types.ColorManagedDisplaySettings, "display_device", (), ("view_settings",)),
         (bpy.types.LayerCollection, "exclude", ("children",), ()),
@@ -128,9 +128,11 @@ def surroundings(root: RnaOwner, paths: Iterable[str], /) -> dict[str, Held]:
     structs: dict[tuple[str, type[bpy.types.Property]], None] = {}
     members: dict[str, None] = {}
     for path in paths:
-        for _, descriptor in Descriptor.located(root, path).to_option().to_list():
+        for owner, descriptor in Descriptor.located(root, path).to_option().to_list():
             structs[descriptor.owner, type(descriptor.prop)] = None
             inside, beside = RESETS.get(descriptor.prop, ((), ()))
+            if LINEAR_SPACE in inside and isinstance(owner, bpy.types.ImageFormatSettings) and not has_linear_space(owner):
+                inside = tuple(name for name in inside if name != LINEAR_SPACE)
             for place in (*(joined(descriptor.owner, name) for name in inside), *(joined(descriptor.owner.rpartition(".")[0], name) for name in beside)):
                 if struct_at(root, place, bpy.types.bpy_struct).is_some():
                     structs[place, bpy.types.EnumProperty] = None

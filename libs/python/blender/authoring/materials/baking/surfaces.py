@@ -35,7 +35,7 @@ from rasm.records.progress import continued, each, portion
 from rasm.records.transactions import commit, unwrap
 from rasm.textures.materials.designs import Design
 from rasm.textures.materials.listing import Channel, Plane
-from rasm.textures.materials.maps import COVERAGE, MaterialFile, MaterialMaps, Window
+from rasm.textures.materials.maps import averaged, COVERAGE, MaterialFile, MaterialMaps, Window
 from rasm.textures.materials.programs import Program, Raster, RasterOptions, Tile
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -435,14 +435,9 @@ def _held(maps: MaterialMaps, domain: SurfaceDomain, pitch: float, /) -> Outcome
     covered = maps if maps.sampled(COVERAGE) is not None else msgspec.structs.replace(maps, values={**maps.values, COVERAGE: numpy.maximum(domain.positions[..., 3:], 0.0)})
 
     def read(properties: Mapping[str, Channel], window: Window, reduction: int, /) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
-        def cut(plane: Plane, /) -> Plane:
-            if plane.shape[:2] == (1, 1):
-                return plane
-            part = plane[window.texels()]
-            return part if reduction == 1 else part.reshape(window.height // reduction, reduction, window.width // reduction, reduction, -1).mean(axis=(1, 3))
-
         yield 1.0
-        return Ok({name: cut(covered[name]) for name in properties})
+        area = window.texels()
+        return Ok({name: plane if (plane := covered[name]).shape[:2] == (1, 1) else averaged(plane[area], reduction) for name in properties})
 
     return Ok(Raster(listing=maps.listing, shape=domain.shape, texel=pitch, uv_map=domain.uv_map, read=read))
 

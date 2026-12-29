@@ -1,7 +1,7 @@
 """Queues sent to machines and other programs, and how programs are launched."""
 
 import base64
-from collections.abc import Callable, Mapping
+from copy import replace
 import logging
 from pathlib import Path
 import subprocess
@@ -14,7 +14,7 @@ from opentelemetry.sdk.trace import TracerProvider
 import pytest
 
 from rasm.records.faults import Reason
-from rasm.render_jobs.queues.jobs import Frames, RenderQueue
+from rasm.render_jobs.queues.jobs import Frames, Job, RenderQueue
 from rasm.render_jobs.queues.progress import Progress
 from rasm.render_jobs.workers.processes import run_with_files, spawn
 from rasm.render_jobs.workers.supervision import HostCommands, Run, RunSettings
@@ -40,7 +40,7 @@ def _printed(path: Path, count: int) -> list[list[str]]:
 def supervisor(host: HostCommands) -> HostCommands:
     """Starts supervisors that print the record they were given and what they inherit."""
     source = "import os, sys; print(sys.argv[-1], os.environ.get('TRACEPARENT'), os.environ.get('OCIO'), os.environ.get('NAME'))"
-    return msgspec.structs.replace(host, supervise=("-c", source), environment={"OCIO": "/show/color config.ocio"})
+    return replace(host, supervise=("-c", source), environment={"OCIO": "/show/color config.ocio"})
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -49,9 +49,9 @@ def supervisor(host: HostCommands) -> HostCommands:
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
-def test_a_queue_starts_on_every_machine_that_can_be_reached(supervisor: HostCommands, make_queue: Callable[[*tuple[Mapping[str, object], ...]], RenderQueue], tmp_path: Path) -> None:
+def test_a_queue_starts_on_every_machine_that_can_be_reached(supervisor: HostCommands, queue: RenderQueue, tmp_path: Path) -> None:
     """Each gets the same run over paths with spaces, another machine from its own folder, in the trace and environment of the sender, and one that is away is named with what it said."""
-    queue, folder = make_queue(), tmp_path / "shared drive"
+    folder = tmp_path / "shared drive"
     target = MachinePool(
         machines=(Machine(), Machine(command=("env", "NAME=render 02", "sh", "-c")), Machine(command=("sh", "-c", "echo no route to host >&2; exit 255"))),
         folder=str(folder),
@@ -73,12 +73,15 @@ def test_a_queue_starts_on_every_machine_that_can_be_reached(supervisor: HostCom
 # --- [PROGRAMS]
 
 
-def test_renderon_writes_jsonl_lines_for_unit_and_strided_steps(make_queue: Callable[[*tuple[Mapping[str, object], ...]], RenderQueue], host: HostCommands) -> None:
+def test_renderon_writes_jsonl_lines_for_unit_and_strided_steps(queue: RenderQueue, job: Job, host: HostCommands) -> None:
     """B-Renderon accepts contiguous ranges, with separate jobs for strided frames."""
-    queue = make_queue(
-        {"file": "/shots/a.blend", "scene": "Intro", "frames": Frames(start=1, end=10, step=1)},
-        {"file": "/shots/b.blend", "scene": "Main", "frames": Frames(start=2, end=6, step=2)},
-        {"file": "/shots/c.blend", "scene": "Still", "frames": Frames(start=4, end=9, step=0)},
+    queue = replace(
+        queue,
+        jobs=(
+            replace(job, file="/shots/a.blend", scene="Intro", frames=Frames(start=1, end=10, step=1)),
+            replace(job, file="/shots/b.blend", scene="Main", frames=Frames(start=2, end=6, step=2)),
+            replace(job, file="/shots/c.blend", scene="Still", frames=Frames(start=4, end=9, step=0)),
+        ),
     )
     sent = settled(Renderon(blender="Blender5").submit(queue, host))
     rows = msgspec.json.Decoder(dict[str, str | list[str]]).decode_lines(Path(sent.file).read_bytes())
@@ -90,28 +93,26 @@ def test_renderon_writes_jsonl_lines_for_unit_and_strided_steps(make_queue: Call
     ]
 
 
-def test_renderon_refuses_prerequisites_and_negative_frames_and_accumulates_both(make_queue: Callable[[*tuple[Mapping[str, object], ...]], RenderQueue], host: HostCommands) -> None:
+def test_renderon_refuses_prerequisites_and_negative_frames_and_accumulates_both(queue: RenderQueue, job: Job, host: HostCommands) -> None:
     """Renderon refuses queues with prerequisites or negative start frames and reports both faults together without writing."""
-    queue = make_queue({"frames": Frames(start=-5, end=-1, step=1)}, {"frames": Frames(start=1, end=2, step=1), "prerequisites": (0,)})
+    queue = replace(queue, jobs=(replace(job, frames=Frames(start=-5, end=-1, step=1)), replace(job, frames=Frames(start=1, end=2, step=1), prerequisites=(0,))))
     faults = refused(Renderon().submit(queue, host), Reason.OUTSIDE)
     assert tuple((fault.reason, fault.member) for fault in faults) == ((Reason.OUTSIDE, "jobs without prerequisites"), (Reason.OUTSIDE, "nonnegative absolute frames"))
     assert not host.files.queue(queue.key).folder.exists()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
-def test_renderon_launches_its_program_when_executable_is_set(make_queue: Callable[[*tuple[Mapping[str, object], ...]], RenderQueue], host: HostCommands, tmp_path: Path) -> None:
+def test_renderon_launches_its_program_when_executable_is_set(queue: RenderQueue, host: HostCommands, tmp_path: Path) -> None:
     """A configured executable starts on the written Renderon queue, its output added to the run's log."""
     program = tmp_path / "b-renderon"
     program.write_text('#!/bin/sh\necho "$@"\n', encoding="utf-8")
     program.chmod(0o755)
-    queue = make_queue()
     sent = settled(Renderon(executable=str(program)).submit(queue, host))
     assert _printed(host.files.queue(queue.key).log(host.machine), 1) == [["-sq", sent.file]]
 
 
-def test_job_file_writes_into_override_folder_and_logs_command_output(make_queue: Callable[[*tuple[Mapping[str, object], ...]], RenderQueue], host: HostCommands, tmp_path: Path) -> None:
+def test_job_file_writes_into_override_folder_and_logs_command_output(queue: RenderQueue, host: HostCommands, tmp_path: Path) -> None:
     """JobFile writes the queue JSON into its folder override, runs the submission command, and surfaces nonzero exit faults."""
-    queue = make_queue()
     submit = JobFile(folder=str(tmp_path / "exports"), command=sys.executable, arguments=("-c", "import sys; print(sys.argv[-1])"))
     sent = settled(submit.submit(queue, host))
     assert Path(sent.file).parent == tmp_path / "exports"
@@ -119,7 +120,7 @@ def test_job_file_writes_into_override_folder_and_logs_command_output(make_queue
     assert settled(sent.queue.read()) == (queue, Progress())
     assert sent.file in host.files.queue(queue.key).log(host.machine).read_text(encoding="utf-8")
 
-    reject = msgspec.structs.replace(submit, arguments=("-c", "import sys; sys.exit(7)"))
+    reject = replace(submit, arguments=("-c", "import sys; sys.exit(7)"))
     fault = refused(reject.submit(queue, host), Reason.FAILED, cause=subprocess.CalledProcessError)[0]
     assert isinstance(fault.cause, subprocess.CalledProcessError)
     assert fault.cause.returncode == 7
@@ -145,7 +146,7 @@ def test_host_run_maps_unwritable_log_missing_binary_and_bounded_tail(host: Host
     def broken_log(_path: Path) -> logging.Handler:
         raise PermissionError("read-only logs")
 
-    unwritable_host, log = msgspec.structs.replace(host, logs=broken_log), tmp_path / "render.log"
+    unwritable_host, log = replace(host, logs=broken_log), tmp_path / "render.log"
     assert len(refused(unwritable_host.run(log, (sys.executable, "-c", "pass")), Reason.UNWRITABLE, cause=PermissionError)) == 1
 
     assert len(refused(host.run(log, (str(tmp_path / "no-such-binary"),)), Reason.FAILED, cause=FileNotFoundError)) == 1

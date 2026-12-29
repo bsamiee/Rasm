@@ -18,7 +18,7 @@ from rasm.materials.surfaces.fields import SurfaceFields
 from rasm.materials.surfaces.inputs import ports
 from rasm.materials.surfaces.normals import bump, geometry_normal, shading_vector, tangent_normal, uv_frame
 from rasm.materials.texture_maps.sampling import DATA_SETTINGS, image_texture, ImagePlane, ImageSource
-from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, math, mix, vector_math
+from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, math, mix, RGB, RGBA, vector_math
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Finite, Unit
 from rasm.records.iterables import grouped
@@ -28,7 +28,6 @@ from rasm.textures.materials.texture_sets import texture_files, TextureFile, upr
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _BUMP: Final = "bump"
-_BANDS: Final[tuple[Component, ...]] = "Red", "Green", "Blue"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -83,7 +82,7 @@ class Textured(msgspec.Struct, frozen=True, kw_only=True):
         height, relief, facing = read.pop(_BUMP, None), read.pop("height", None), read.pop("geometry_normal", None)
         clear = next((placed(file, source, "Alpha") for file, source in files.items() if file.holds("base_color")), None) if self.opacity_channel == "Alpha" else None
         strongest = {
-            color: reduce(partial(math, "MAXIMUM"), (read[color][band] for band in _BANDS))
+            color: reduce(partial(math, "MAXIMUM"), (read[color][band] for band in RGB))
             for color, weight in (("fuzz_color", "fuzz_weight"), ("subsurface_color", "subsurface_weight"))
             if color in read and weight not in read
         }
@@ -118,7 +117,7 @@ def _terms(file: TextureFile, placed: Callable[[Component | None], Expr], /) -> 
         return name.replace("_color", "_weight") if index == 3 else _BUMP if (name, file.suffix) == ("height", _BUMP) else shared.get(name, name)
 
     def valued(position: int, /) -> Expr:
-        value = placed((*_BANDS, "Alpha")[position] if len(file.lanes) > 1 else None)
+        value = placed(RGBA[position] if len(file.lanes) > 1 else None)
         return 1.0 - value if file.lanes[position].inverted else value
 
     first = file.lanes[0]
@@ -143,8 +142,7 @@ def _placed(setup: Textured, base: Literal["ORIGINAL", "DISPLACED"], /) -> Calla
         return image[channel] if channel is not None else image
 
     if setup.projection == "FLAT":
-        uv, _ = uv_frame(setup.uv_map)
-        coordinates = uv if setup.repeat == (1.0, 1.0) else vector_math("MULTIPLY", uv, (*setup.repeat, 1.0))
+        coordinates, _ = uv_frame(setup.uv_map, repeat=setup.repeat)
 
         def flat(file: TextureFile, source: ImageSource, component: Component | None, /) -> Expr:
             color = sampled(file, source, coordinates, component)

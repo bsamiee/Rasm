@@ -105,7 +105,7 @@ class StackPlace(msgspec.Struct, frozen=True, omit_defaults=True):
 
     def __contains__(self, other: Self) -> bool:
         """Whether another place is this one or within it."""
-        return self.layer == other.layer and self.effect in {None, other.effect} and self.mask in {None, other.mask}
+        return self == other if self.mask is not None else self.layer == other.layer and self.effect in {None, other.effect}
 
 
 @final
@@ -172,7 +172,7 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
     def __post_init__(self) -> None:
         """Gives each new layer and effect a key of its own."""
         layers = keyed(self.layers, lambda _: "layer")
-        effects = iter(keyed((entry for layer in layers for entry in layer.effects), lambda entry: item_key(type(entry.record)), taken=frozenset(layer.key for layer in layers)))
+        effects = iter(keyed((entry for layer in layers for entry in layer.effects), lambda entry: entry.kind, taken=frozenset(layer.key for layer in layers)))
         filled = tuple(msgspec.structs.replace(layer, effects=tuple(next(effects) for _ in layer.effects)) if layer.effects else layer for layer in layers)
         msgspec.structs.force_setattr(self, "layers", filled)
 
@@ -181,19 +181,18 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
         """Every effect by key, with the layer it runs in."""
         return {entry.key: (layer, entry) for layer in self.layers for entry in layer.effects}
 
-    def walked(self) -> Iterator[StackLayer]:
+    def walked(self) -> Iterator[StackLayer[R]]:
         """Yields every layer, those of a nested stack ahead of the layer that shows it."""
         for layer in self.layers:
-            if isinstance(layer.source, NestedStack):
+            if not isinstance(layer.source, Adjustment | RenderPass | NodeSource | Recombined):
                 yield from layer.source.stack.walked()
             yield layer
 
     def taking_part(self) -> dict[Identifier, Identifier | None]:
         """Returns the keys of the layers the composite can show, the solo ones where there are any, each with that of the layer that uses it as its matte."""
         soloed = any(layer.solo for layer in self.layers)
-        keys = tuple(layer.key for layer in self.layers if layer.solo or not soloed)
         readers = {below.key: layer.key for below, layer in pairwise(self.layers) if layer.matte is not None and (layer.solo or not soloed)}
-        return {key: readers.get(key) for key in keys}
+        return {layer.key: readers.get(layer.key) for layer in self.layers if layer.solo or not soloed}
 
     def composited(self) -> tuple[StackLayer[R], ...]:
         """Returns the layers the composite shows now: the visible ones that take part, without those a visible one uses as its matte."""
@@ -223,17 +222,17 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
             return ()
         if place.mask is None:
             return layer.effects
-        blend = layer.blend if place.effect is None else next((entry.blend for entry in layer.effects if entry.key == place.effect), None)
-        return () if blend is None else blend.masks
+        owner = layer if place.effect is None else next((entry for entry in layer.effects if entry.key == place.effect), None)
+        return () if owner is None or owner.blend is None else owner.blend.masks
 
     def places(self) -> Iterator[StackPlace]:
         """Yields every layer, effect and mask, each before what it holds."""
         for layer in self.layers:
-            yield StackPlace(layer.key)
-            yield from (StackPlace(layer.key, mask=mask.key) for mask in layer.blend.masks)
-            for entry in layer.effects:
-                yield StackPlace(layer.key, entry.key)
-                yield from (StackPlace(layer.key, entry.key, mask.key) for mask in (() if entry.blend is None else entry.blend.masks))
+            for item in (layer, *layer.effects):
+                place = StackPlace(layer.key, item.key if isinstance(item, Entry) else None)
+                yield place
+                if item.blend is not None:
+                    yield from (msgspec.structs.replace(place, mask=mask.key) for mask in item.blend.masks)
 
     # --- [EDITS]
 
@@ -286,15 +285,15 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
             if not isinstance(item, StackLayer):
                 return Error(Fault.of(Reason.OUTSIDE, type(self), type(item), member="a layer where no place is given"))
             return Ok(msgspec.structs.replace(self, layers=(*self.layers, self._free(item))))
-        above = place.layer
-        beside = StackPlace(above) if isinstance(item, StackLayer) else StackPlace(above, "") if isinstance(item, Entry) else msgspec.structs.replace(place, mask="")
 
-        def grown(held: tuple[StackLayer[R] | Entry[R] | BlendMask, ...]) -> Iterable[StackLayer | Entry | BlendMask]:
-            after = next((at for at, found in enumerate(held, 1) if found.key == above), len(held)) if isinstance(item, StackLayer) else len(held)
-            at = after if index is None else index
-            return (*held[:at], self._free(item) if isinstance(item, StackLayer) else item, *held[at:])
+        def inserted(_: object) -> Self:
+            if isinstance(item, StackLayer):
+                at = self.siblings(StackPlace(place.layer)).index(place.layer) + 1 if index is None else index
+                return msgspec.structs.replace(self, layers=(*self.layers[:at], self._free(item), *self.layers[at:]))
+            target = StackPlace(place.layer, "") if isinstance(item, Entry) else msgspec.structs.replace(place, mask="")
+            return self._siblings(target, lambda held: (*held, item) if index is None else (*held[:index], item, *held[index:]))
 
-        return self.item(place).map(lambda _: self._siblings(beside, grown))
+        return self.item(place).map(inserted)
 
     def _free(self, layer: StackLayer, /) -> StackLayer:
         return duplicated(layer) if any(held.key == layer.key for held in self.layers) else layer
@@ -306,12 +305,15 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
     def moved(self, place: StackPlace, index: int, /, *, layer: str | None = None) -> Outcome[Self]:
         """Returns the stack with a layer, an effect or a mask at another index among its own, an effect in another layer when given."""
 
-        def reordered(held: tuple[StackLayer[R] | Entry[R] | BlendMask, ...]) -> Iterable[StackLayer[R] | Entry[R] | BlendMask]:
-            others = tuple(item for item in held if item.key != place.leaf)
-            return (*others[:index], *(item for item in held if item.key == place.leaf), *others[index:])
+        def reordered(item: StackLayer | Entry | BlendMask) -> Self:
+            def placed(row: tuple[StackLayer[R] | Entry[R] | BlendMask, ...]) -> Iterable[StackLayer | Entry | BlendMask]:
+                others = tuple(held for held in row if held.key != item.key)
+                return (*others[:index], item, *others[index:])
+
+            return self._siblings(place, placed)
 
         if layer is None or layer == place.layer:
-            return self.item(place).map(lambda _: self._siblings(place, reordered))
+            return self.item(place).map(reordered)
         if place.effect is None or place.mask is not None:
             return Error(Fault.of(Reason.OUTSIDE, type(self), place, member="an effect"))
         return self.removed(place).bind(lambda rest: rest.added(StackPlace(layer), self.effects[place.leaf][1], index))
@@ -329,7 +331,8 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
         origin, beside = self if source is None else source, source is None and onto is None
 
         def added(item: StackLayer | Entry | BlendMask) -> Outcome[Self]:
-            return self.added(place, duplicated(item), self.siblings(place).index(place.leaf) + 1) if beside else self.added(onto, duplicated(item))
+            index = self.siblings(place).index(place.leaf) + 1 if beside else None
+            return self.added(place if beside else onto, duplicated(item), index)
 
         def paired(stack: Self) -> tuple[Self, Mapping[StackPlace, StackPlace]]:
             known = frozenset(self.places())
@@ -365,7 +368,7 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
             def shaped(entry: Entry) -> Outcome[Entry]:
                 return (
                     catalog
-                    .find(type(entry.record))
+                    .find(entry)
                     .filter_with(lambda effect: effect.enables == frozenset(Enabled), lambda effect: Fault.of(Reason.OUTSIDE, layer.name, effect.title, member="effects a final render runs"))
                     .map(lambda effect: msgspec.structs.replace(effect.structure(entry), enables=frozenset(Enabled)))
                 )
@@ -387,22 +390,18 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
     def values(self, catalog: EffectCatalog, /) -> Outcome[dict[Identifier, Value | EditorSettings]]:
         """Returns the input values a stack states, by key. An effect whose blend is left open states none for it."""
 
-        def given(layer: StackLayer) -> Outcome[dict[Identifier, Value | EditorSettings]]:
-            def inputs(entry: Entry) -> Outcome[dict[Identifier, Value | EditorSettings]]:
-                running = {} if entry.enables is None else {entry.key: bool(entry.enables)}
-                return catalog.find(type(entry.record)).map(lambda effect: running | {item_key(entry.key, key): value for key, value in effect.values(entry).items()})
+        def inputs(entry: Entry) -> Outcome[dict[Identifier, Value | EditorSettings]]:
+            running = {} if entry.enables is None else {entry.key: bool(entry.enables)}
+            return catalog.find(entry).map(lambda effect: running | {item_key(entry.key, key): value for key, value in effect.values(entry).items()})
 
+        def stated(layer: StackLayer) -> Iterator[Outcome[dict[Identifier, Value | EditorSettings]]]:
             shown = {
-                key: socket.default_value
-                for name, record in layer.settings.items()
-                for key, part in controls(record, name)
-                for socket in (part.socket,)
-                if socket is not None and socket.default_value is not None
+                key: socket.default_value for name, record in layer.settings.items() for key, part in controls(record, name) if (socket := part.socket) is not None and socket.default_value is not None
             }
-            own = {layer.key: layer.visible, layer.effects_key: layer.use_effects} | shown
-            return accumulated(map(inputs, layer.effects)).map(lambda found: own | {key: value for held in found for key, value in held.items()})
+            yield Ok({layer.key: layer.visible, layer.effects_key: layer.use_effects, **shown})
+            yield from map(inputs, layer.effects)
 
-        return accumulated(map(given, self.layers)).map(lambda found: {key: value for held in found for key, value in held.items()})
+        return accumulated(row for layer in self.layers for row in stated(layer)).map(lambda rows: {key: value for row in rows for key, value in row.items()})
 
     def filled(self, held: Mapping[Identifier, Value | EditorSettings], catalog: EffectCatalog, /) -> "Outcome[LayerStack]":
         """Returns the stack a structure and the values of its inputs make."""
@@ -414,20 +413,18 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
         def decoded(layer: StackLayer) -> Outcome[StackLayer]:
             def entered(entry: Entry) -> Outcome[Entry]:
                 inside = {key.removeprefix(f"{entry.key}_"): value for key, value in held.items() if key.startswith(f"{entry.key}_")}
-                return combined(catalog.find(type(entry.record)).bind(lambda effect: effect.filled(entry, inside)), flag(entry.key)).map(
+                return combined(catalog.find(entry).bind(lambda effect: effect.filled(entry, inside)), flag(entry.key)).map(
                     lambda found, running: msgspec.structs.replace(found, enables=frozenset(Enabled) if running else frozenset())
                 )
 
-            def source() -> Outcome[Source]:
-                match layer.source:
-                    case Recombined(recombination=gains) as held:
-                        return decode_controls(gains, plain, layer.node).map(lambda read: msgspec.structs.replace(held, recombination=read))
-                    case held:
-                        return Ok(held)
+            source = layer.source
+            shown: Outcome[Source] = Ok(source)
+            if isinstance(source, Recombined):
+                shown = decode_controls(source.recombination, plain, layer.node).map(lambda read: msgspec.structs.replace(source, recombination=read))
 
             matte = Ok(None) if layer.matte is None else decode_controls(layer.matte, plain, layer.key, StackLayer.matte)
             return combined(
-                source(),
+                shown,
                 accumulated(map(entered, layer.effects)),
                 decode_controls(layer.placement, plain, layer.key, StackLayer.placement),
                 decode_controls(layer.blend, plain, layer.key, StackLayer.blend),
@@ -462,18 +459,15 @@ def stored(content: LayerStack | StackLayer | Entry, /, *, keyed: bool = False) 
     Numbers are in single precision and what an entry leaves open is filled in. A nested stack goes without its name, as that is another one where a scene has its name already. The keys a stack gives count where `keyed`.
     """
 
-    def entered(entry: Entry) -> Entry:
-        return msgspec.structs.replace(entry, blend=entry.blend or Blend(), enables=frozenset(Enabled) if entry.enables is None else entry.enables)
-
-    def layered(layer: StackLayer) -> StackLayer:
-        source = msgspec.structs.replace(layer.source, name="") if isinstance(layer.source, NestedStack) else layer.source
-        return msgspec.structs.replace(layer, source=source, effects=tuple(map(entered, layer.effects)))
-
     def plain(value: object) -> object:
         match value:
             case float():
                 return float(numpy.float32(value))
             case msgspec.Struct():
+                if isinstance(value, Entry):
+                    value = msgspec.structs.replace(value, blend=value.blend or Blend(), enables=frozenset(Enabled) if value.enables is None else value.enables)
+                elif isinstance(value, NestedStack):
+                    value = msgspec.structs.replace(value, name="")
                 return type(value), {name: plain(held) for name, held in msgspec.structs.asdict(value).items() if keyed or name != "key"}
             case Mapping():
                 return {name: plain(held) for name, held in value.items()}
@@ -482,8 +476,7 @@ def stored(content: LayerStack | StackLayer | Entry, /, *, keyed: bool = False) 
             case _:
                 return value
 
-    whole = content if isinstance(content, LayerStack) else LayerStack((content if isinstance(content, StackLayer) else StackLayer("", effects=(content,)),))
-    return plain(whole.edited(layered))
+    return plain(content)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

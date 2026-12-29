@@ -4,7 +4,7 @@ from collections.abc import Callable, Collection, Generator, Iterable, Iterator,
 from contextlib import contextmanager, ExitStack
 from contextvars import ContextVar
 from functools import partial
-from itertools import accumulate, groupby, starmap
+from itertools import starmap
 from types import MappingProxyType
 from typing import Final, Literal
 
@@ -17,7 +17,7 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 
-from rasm.addons.registration.classes import registered
+from rasm.addons.registration.classes import native_class, registered
 from rasm.datablocks.errors import report
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import Value
@@ -25,7 +25,8 @@ from rasm.datablocks.rna.writes import write
 from rasm.rasters.files.buffers import rgba
 from rasm.rasters.files.multilayer import Layer, Multilayer
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
-from rasm.render.capture.frames import COMBINED, combined_channels
+from rasm.records.iterables import grouped
+from rasm.render.capture.frames import COMBINED, combined_channels, view_of
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -136,22 +137,16 @@ class StoredTile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def held(self, names: Iterable[str], /) -> Mapping[str, tuple["_StoredPass", ...]]:
         """Returns the passes the file holds of each view layer, in the order of its headers."""
-        ordered = sorted(names, key=len, reverse=True)
-        channels = {held.name: tuple(held.chanid) for held in (MOTION_PASS, UV_PASS)}
+        prefixes = tuple(sorted(names, key=len, reverse=True))
+        native = {item.name: tuple(item.chanid) for item in (MOTION_PASS, UV_PASS)}
 
         def read(layer: Layer, owner: str) -> _StoredPass:
             name = layer.name.removeprefix(f"{owner}.")
-            known = combined_channels(layer.channels) if name == COMBINED else channels.get(name, layer.channels)
-            view = self.file.parts[layer.part].get_string_attribute("view") if self.view is None else self.view
-            return _StoredPass(view=view, layer=layer, channels=known, engine_pass=COLOR_PASS if name == COMBINED else EnginePass(name=name, chanid="".join(known)))
+            channels = combined_channels(layer.channels) if name == COLOR_PASS.name else native.get(name, layer.channels)
+            held = COLOR_PASS if name == COLOR_PASS.name else EnginePass(name=name, chanid="".join(channels))
+            return _StoredPass(view=view_of(self.file, layer) if self.view is None else self.view, channels=layer.picked(channels), engine_pass=held)
 
-        found = (
-            (owner, read(layer, owner))
-            for layer in self.file.layers
-            for owner in ordered
-            if layer.name.startswith(f"{owner}.") and owner == next(name for name in ordered if layer.name.startswith(f"{name}."))
-        )
-        return {owner: tuple(held for _, held in group) for owner, group in groupby(sorted(found, key=lambda pair: pair[0]), key=lambda pair: pair[0])}
+        return grouped((owner, read(layer, owner)) for layer in self.file.layers if (owner := next((name for name in prefixes if layer.name.startswith(f"{name}.")), None)) is not None)
 
     def decoded(self, passes: tuple["_StoredPass", ...], /) -> Iterator[Outcome[Tile]]:
         """Decodes passes of one view layer, one tile per camera view."""
@@ -161,19 +156,18 @@ class StoredTile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             return plane if window is None else numpy.ascontiguousarray(plane[window.ybegin : window.yend, window.xbegin : window.xend])
 
         def tile(view: str, held: tuple["_StoredPass", ...]) -> Outcome[Tile]:
-            return self.file.planes(item.layer.picked(item.channels) for item in held).map(
+            return self.file.planes(item.channels for item in held).map(
                 lambda planes: Tile(
                     x=self.x, y=self.y, view=view, planes=tuple((item.engine_pass, cropped(rgba(plane) if item.engine_pass == COLOR_PASS else plane)) for item, plane in zip(held, planes, strict=True))
                 )
             )
 
-        return (tile(view, tuple(group)) for view, group in groupby(sorted(passes, key=lambda item: item.view), key=lambda item: item.view))
+        return starmap(tile, sorted(grouped((item.view, item) for item in passes).items()))
 
 
 class _StoredPass(msgspec.Struct, frozen=True, kw_only=True):
     view: str
-    layer: Layer
-    channels: tuple[str, ...]
+    channels: tuple[tuple[int, str], ...]
     engine_pass: EnginePass
 
 
@@ -186,7 +180,8 @@ _OWN: Final = ContextVar[Mapping[int, Mapping[str, Value]]](f"{__name__}_own", d
 
 def stored_layers(names: Iterable[str], tiles: tuple[StoredTile, ...], /) -> ScenePasses:
     """Returns the passes of each named view layer over the tiles of one frame, reading the headers alone."""
-    inventories = tuple((tile, tile.held(names)) for tile in tiles)
+    owners = tuple(names)
+    inventories = tuple((tile, tile.held(owners)) for tile in tiles)
     first, held = inventories[0]
     metadata = tuple((field.name, field.value) for field in first.file.parts[0].extra_attribs if isinstance(field.value, str))
 
@@ -229,7 +224,7 @@ def replaying(namespace: str, scenes: tuple[bpy.types.Scene, ...], passes: Calla
 
     def update_render_passes(engine: bpy.types.RenderEngine, scene: bpy.types.Scene, renderlayer: bpy.types.ViewLayer) -> None:
         offered = held(scene, renderlayer).map(lambda found: found.passes).default_value(())
-        register_passes(engine, scene, renderlayer, (COLOR_PASS, *(item for item in offered if item != COLOR_PASS)))
+        register_passes(engine, scene, renderlayer, offered)
 
     def render(engine: bpy.types.RenderEngine, depsgraph: bpy.types.Depsgraph) -> None:
         match depsgraph.scene, depsgraph.view_layer:
@@ -239,7 +234,7 @@ def replaying(namespace: str, scenes: tuple[bpy.types.Scene, ...], passes: Calla
                 report_faults(engine, Error(Fault.of(Reason.ABSENT, depsgraph, member=bpy.types.ViewLayer)))
 
     identifier = f"{namespace}_stored_passes"
-    kind = type(identifier, (bpy.types.RenderEngine,), {"bl_idname": identifier, "bl_label": "Stored Passes", "update_render_passes": update_render_passes, "render": render})
+    kind = native_class(bpy.types.RenderEngine, identifier, bl_label="Stored Passes", update_render_passes=update_render_passes, render=render)
     with registered(kind) as entered, ExitStack() as scope:
         yield entered.bind(lambda _: accumulated(hold_settings(scope, scene, {"render.engine": identifier}) for scene in scenes)).map(lambda _: None)
 
@@ -249,12 +244,12 @@ def replaying(namespace: str, scenes: tuple[bpy.types.Scene, ...], passes: Calla
 
 def register_passes(engine: bpy.types.RenderEngine, scene: bpy.types.Scene, layer: bpy.types.ViewLayer, passes: Iterable[EnginePass], /) -> None:
     """Announces the passes an engine delivers for a view layer."""
-    seq.iter(lambda held: engine.register_pass(scene, layer, held.name, len(held.chanid), held.chanid, held.kind))(passes)
+    seq.iter(lambda held: engine.register_pass(scene, layer, held.name, len(held.chanid), held.chanid, held.kind))(dict.fromkeys((COLOR_PASS, *passes)))
 
 
 def report_faults(engine: bpy.types.RenderEngine, result: Outcome[object], /) -> None:
     """Reports what an engine refused, which ends the render."""
-    seq.iter(lambda item: engine.report({item[0]}, item[1]))(tuple(map(report, result.swap().default_value(()))))
+    seq.iter(lambda item: engine.report({item[0]}, item[1]))(map(report, result.swap().default_value(())))
 
 
 def write_tiles(engine: bpy.types.RenderEngine, layer: str, tiles: Iterable[Outcome[Tile]], /, *, metadata: Iterable[tuple[str, str]] = ()) -> Outcome[None]:
@@ -264,17 +259,14 @@ def write_tiles(engine: bpy.types.RenderEngine, layer: str, tiles: Iterable[Outc
         return Error(Fault.of(Reason.ABSENT, engine, member=bpy.types.RenderResult))
     area = max(1, canvas.resolution_x * canvas.resolution_y * len(canvas.views))
 
-    def advance(progress: Outcome[int], tile: Outcome[Tile]) -> Outcome[int]:
-        def publish(total: int, covered: int) -> int:
-            engine.update_progress(min((total + covered) / area, 1.0))
-            return total + covered
-
-        return progress.bind(lambda total: tile.bind(partial(write_tile, engine, canvas, layer)).map(partial(publish, total)))
-
-    pending = (tile for _, tile in zip(iter(engine.test_break, True), tiles, strict=False))
-    initial: Outcome[int] = Ok(0)
-    totals: Iterable[Outcome[int]] = accumulate(pending, advance, initial=initial)
-    written = next((outcome for outcome in totals if outcome.is_error()), initial)
+    written: Outcome[int] = Ok(0)
+    total = 0
+    for _, tile in zip(iter(engine.test_break, True), tiles, strict=False):
+        written = tile.bind(partial(write_tile, engine, canvas, layer))
+        if isinstance(written, Error):
+            break
+        total += written.ok
+        engine.update_progress(min(total / area, 1.0))
     seq.iter(lambda field: canvas.stamp_data_add_field(*field))(metadata)
     return written.map(lambda _: None)
 

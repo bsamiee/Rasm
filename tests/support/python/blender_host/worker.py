@@ -2,6 +2,7 @@
 
 from collections.abc import Generator, Mapping
 from contextlib import ExitStack
+from dataclasses import dataclass
 import inspect
 from io import FileIO, TextIOWrapper
 from pathlib import Path
@@ -38,23 +39,25 @@ class Finished(msgspec.Struct, frozen=True, tag=True):
     reports: tuple[Mapping[str, _Field], ...]
 
 
+@dataclass(slots=True, eq=False)
 class _Journal:
     """Writes each case as it starts and ends, with what Blender printed in between, native code included."""
 
-    def __init__(self, config: pytest.Config, stream: FileIO, log: Path, /) -> None:
-        self._config, self._stream, self._log = config, stream, log
-        self._read = 0
-        self._reports: tuple[Mapping[str, _Field], ...] = ()
+    config: pytest.Config
+    stream: FileIO
+    log: Path
+    _read: int = 0
+    _reports: tuple[Mapping[str, _Field], ...] = ()
 
     def _write(self, event: Started | Finished, /) -> None:
-        self._stream.write(msgspec.json.encode(event, enc_hook=repr) + b"\n")
+        self.stream.write(msgspec.json.encode(event, enc_hook=repr) + b"\n")
 
     def _printed(self) -> int:
         """Return the size of the log once every stream has written to it."""
         for stream in (sys.stdout, sys.stderr):
             stream.flush()
         C_RUNTIME.fflush(None)
-        return self._log.stat().st_size
+        return self.log.stat().st_size
 
     @pytest.hookimpl(trylast=True)
     def pytest_runtest_logstart(self, nodeid: str) -> None:
@@ -67,7 +70,7 @@ class _Journal:
         """Give a phase's report what the log gained in it, under the name pytest gives captured output."""
         report = yield
         end = self._printed()
-        with self._log.open("rb") as stream:
+        with self.log.open("rb") as stream:
             stream.seek(self._read)
             if printed := stream.read(end - self._read).decode("utf-8", errors="replace"):
                 report.sections.append((f"Captured stdout {report.when}", printed))
@@ -76,7 +79,7 @@ class _Journal:
     @pytest.hookimpl(trylast=True)
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         """Keep a phase's report, and leave out of the next what pytest prints about this one."""
-        self._reports = (*self._reports, self._config.hook.pytest_report_to_serializable(config=self._config, report=report))
+        self._reports = (*self._reports, self.config.hook.pytest_report_to_serializable(config=self.config, report=report))
         self._read = self._printed()
 
     def pytest_runtest_logfinish(self, nodeid: str) -> None:
@@ -95,8 +98,10 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     group.addoption("--blender-scene", type=Path, help="File to save the scene to before each line of the case.")
 
 
+@pytest.hookimpl(tryfirst=True)
 def pytest_configure(config: pytest.Config) -> None:
-    """Open the journal, and write each line a case prints at once, as a crash loses what Python still holds."""
+    """Leave JUnit to the controller and flush each line to disk before a crash can lose it."""
+    config.option.xmlpath = None
     assert isinstance(sys.stdout, TextIOWrapper)
     sys.stdout.reconfigure(line_buffering=True)
     stream = (config.getoption("--blender-worker") / JOURNAL).open("ab", buffering=0)
