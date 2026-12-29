@@ -222,14 +222,15 @@ TEST_CASE_METHOD(graphics::shading::Probes, "One octave of each terrain is its c
             {shading_fractal_ridged_multifractal, 1.0F, [](double level, double lift) static { return (lift - std::abs(level)) * (lift - std::abs(level)); }}}));
     CAPTURE(kind, offset);
     const auto sampled = [this](shading_perlin law) {
+        constexpr auto basis = shading_noise_basis_perlin;
         const auto inputs = graphics::shading::crossed(
             [=](int rank, int step) {
                 const auto at = float(step);
-                return noise_input(rank, shading_noise_basis_perlin, law, {}, {(0.37F * at) + 0.11F, (-0.53F * at) + 0.29F, (0.71F * at) - 0.43F, (0.19F * at) + 0.61F});
+                return noise_input(rank, basis, law, {}, {(0.37F * at) + 0.11F, (-0.53F * at) + 0.29F, (0.71F * at) - 0.43F, (0.19F * at) + 0.61F});
             },
             std::views::iota(1, 5),
             std::views::iota(-4, 5));
-        return probe<float>("noise_probe", inputs.size(), inputs);
+        return probe<float, std::array{basis}>("noise_probe", inputs.size(), inputs);
     };
     const auto levels = sampled({.fractal = shading_fractal_fbm, .offset = 0, .gain = 0});
     constexpr double swing = 0.14;

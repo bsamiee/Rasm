@@ -267,7 +267,8 @@ struct Limb_picture {
 }
 
 [[kernel]] void noise_probe(device float* output [[buffer(0)]], const device shading_noise_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const shading_noise_input item = inputs[index];
+    shading_noise_input item = inputs[index];
+    item.noise.basis = is_function_constant_defined(probe_case) ? shading_noise_basis(probe_case) : item.noise.basis;
     const float4 point(item.point);
     const Surface_location place{point.xyz, float3(item.footprint, 0.0F, 0.0F), float3(0.0F, item.footprint, 0.0F)};
     output[index] = item.noise.share(Field_site(place, point.w)).value;
