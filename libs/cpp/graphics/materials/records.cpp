@@ -678,7 +678,7 @@ auto spelled(const Definition& part, const glz::generic& value, const std::strin
                                                                            : std::nullopt;
 }
 
-auto standing_on(const Catalog& catalog, const Record& record, std::optional<const Record&> inherited) -> std::optional<const Record&> {
+auto standing_on(const Catalog& catalog, const Record& record, std::optional<const Record&> inherited [[clang::lifetimebound]]) -> std::optional<const Record&> {
     const bool own = !record.base.empty() && !(inherited && inherited->base == record.base);
     return own ? preset_record(catalog, *record.definition, record.base).or_else([&] { return inherited; }) : inherited;
 }

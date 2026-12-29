@@ -20,8 +20,8 @@ s/\r$//
     }
 }
 :declared
+s/, function_constant\([^][]*\)\]\];$/]];/
 /^ +[^()]*\[\[(texture|buffer)\([^][]*\)\]\];$/{
-    s/, function_constant\([^][]*\)\]\];$/]];/
     s/ \[\[texture\(([^][]*)\)\]\];$/ = metal::emulation::Bound_texture<\1>{};/
     s/(\*( const)? [A-Za-z_][A-Za-z0-9_]*) \[\[buffer\(([^][]*)\)\]\];$/\1 = metal::emulation::Bound_pointer<\3>{};/
 }
