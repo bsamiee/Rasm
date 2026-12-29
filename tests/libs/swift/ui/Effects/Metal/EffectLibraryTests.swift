@@ -1,3 +1,4 @@
+internal import AsyncAlgorithms
 internal import Concurrency
 internal import CustomDump
 internal import Fixtures
@@ -28,15 +29,15 @@ struct EffectLibraryTests {
             try await GPU.withoutShaderValidation { gpu in
                 let device = gpu.device
                 let library = try EffectLibrary.pipelineLibrary(on: device).library
-                let views = library.functionNames.filter { name in library.makeFunction(name: name)?.functionType == .visible }
-                let kernels = library.functionNames.filter { name in library.makeFunction(name: name)?.functionType == .kernel && library.functionNames.contains("\(name)_view") }
+                let functions = Dictionary(grouping: library.functionNames) { name in library.makeFunction(name: name)?.functionType }
+                let views = functions[.visible, default: []].filter { !$0.hasPrefix("layout_") }
+                let kernels = Set(functions[.kernel, default: []]).intersection(views.map { $0.replacing(/_view(?=_varied$|$)/, with: "") })
                 #expect(!views.isEmpty && !kernels.isEmpty)
                 async let compiled = EffectLibrary.prepare(Set(kernels.map { .compute($0) }), device: device, format: .rgba8Unorm)
                 let refused = await views.concurrentMap(maxConcurrent: device.maximumConcurrentCompilationTaskCount) { name -> String? in
-                    let shader = Shader(function: ShaderFunction(library: .bundle(EffectLibrary.bundle.resources), name: name), arguments: [])
+                    let shader = Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: name), arguments: [])
                     let forms: [InlinePass] = [.color(shader), .layer(shader, maxSampleOffset: .zero), .distortion(shader, maxSampleOffset: .zero)]
-                    let failures = await forms.concurrentMap(maxConcurrent: 1) { form in await EffectLibrary.prewarm(passes: [form], maxConcurrent: 1).isEmpty }
-                    return failures.contains(true) ? nil : name
+                    return await forms.async.contains { await EffectLibrary.prewarm(passes: [$0]).isEmpty } ? nil : name
                 }
                 expectNoDifference(refused.compactMap(\.self), [])
                 _ = try await compiled

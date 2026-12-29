@@ -198,9 +198,8 @@ extension URL {
             let textures = [tools.appending(path: ".config/metal-textures/module.modulemap"), tools.appending(path: ".config/metal-textures/textures.h")]
             let output = context.pluginWorkDirectoryURL.appending(component: "default.metallib")
             let metalConfiguration = [[directory, tools].map { root in root.appending(path: ".config/metal.cfg") }.first(where: \.exists)].compactMap(\.self)
-            let buildConfiguration =
-                [directory.appending(path: ".config/xcode/xcode.xcconfig"), tools.appending(path: "libs/swift/graphics/MetalCompiler/MetalCompiler.swift")] + roots.map(\.cmakeManifest)
-            let configuration = (metalConfiguration + buildConfiguration.filter(\.exists)).map(\.canonical).uniqued(on: \.filePath)
+            let configuration = (metalConfiguration + [tools.appending(path: "libs/swift/graphics/MetalCompiler/MetalCompiler.swift")].filter(\.exists)).map(\.canonical)
+            let buildInputs = ([directory.appending(path: ".config/xcode/xcode.xcconfig")] + roots.map(\.cmakeManifest)).filter(\.exists)
             let includeOptions = includes.map { "-I\($0.filePath)" }
             let definitions = clangModules.flatMap(\.preprocessorDefinitions).map { "-D\($0)" }
             let packageOptions = modules.compactMap { $0 as? SystemLibraryTarget }.flatMap(\.metalSearchOptions) + definitions
@@ -229,7 +228,7 @@ extension URL {
                     outputFiles: [constant]),
                 .buildCommand(
                     displayName: "Compile \(target.name) Metal library", executable: URL(filePath: "/bin/sh"), arguments: compile + options + partitions,
-                    inputFiles: configuration + sources + headers + textures + [script, compiler.url], outputFiles: [output])
+                    inputFiles: configuration + buildInputs + sources + headers + textures + [script, compiler.url], outputFiles: [output])
             ]
         } ?? []
     }

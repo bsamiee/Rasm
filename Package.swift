@@ -403,7 +403,7 @@ let exported: [(target: Target, suite: Suite?)] = try [
             ], plugins: shaders),
         Suite(
             ["Color", "Containers", "EffectsLayout", "Imaging", "ImagingLayout", "Interface", "Rendering", "ShadingLayout", "SimulationLayout", "Tagged"],
-            metal: ["Color", "Concurrency", "Containers", "EffectsLayout", "Imaging", "ImagingLayout", "Rendering", "ShadingLayout", "SimulationLayout", "Vector", "VectorLayout"])
+            metal: ["Color", "Concurrency", "Containers", "EffectsLayout", "Imaging", "ImagingLayout", "Rendering", "ShadingLayout", "SimulationLayout", "Vector", "VectorLayout", "AsyncAlgorithms"])
     ),
     (
         library(

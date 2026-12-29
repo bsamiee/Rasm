@@ -154,7 +154,8 @@ extension URL {
         let xcrun = Tool(executable: .name("xcrun"), environment: toolEnvironment, directory: directory.filePath)
         let queries = [["--find", "metal"], ["--show-sdk-path"], ["--show-sdk-build-version"], ["metal", "--version"], ["metal", "-print-resource-dir"]]
         let toolchain = try await queries.concurrentMap { query async throws(CompilerError) in try await xcrun.run(["--sdk", "macosx"] + query).trimmingCharacters(in: .whitespacesAndNewlines) }
-        let metal = Tool(executable: .path(FilePath(toolchain[0])), environment: toolEnvironment.updating(["SDKROOT": toolchain[1]]), directory: xcrun.directory)
+        let sdk = toolchain[1]
+        let metal = Tool(executable: .path(FilePath(toolchain[0])), environment: toolEnvironment.updating(["SDKROOT": sdk]), directory: xcrun.directory)
         let search = ["CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "MACOSX_DEPLOYMENT_TARGET"].compactMap { key in environment[key].map { "\(key)=\($0)" } }
         let debugInformation = environment["MTL_ENABLE_DEBUG_INFO"]
         let recordSources = debugInformation == "INCLUDE_SOURCE" ? ["-frecord-sources"] : []
@@ -200,7 +201,8 @@ extension URL {
         let xdgCache = environment["XDG_CACHE_HOME"].flatMap { $0.isEmpty ? nil : URL(filePath: $0, directoryHint: .isDirectory) }
         let fallbackDirectory = xdgCache ?? manager.urls(for: .cachesDirectory, in: .userDomainMask).first ?? manager.temporaryDirectory
         let store = (baseDirectory.map { URL(filePath: $0, directoryHint: .isDirectory) } ?? fallbackDirectory).appending(component: "metal-air", directoryHint: .isDirectory).resolvedURL
-        let excluded = [URL(filePath: toolchain[4], directoryHint: .isDirectory).resolvedURL, store.appending(component: "pcm", directoryHint: .isDirectory)].map(\.directoryPrefix)
+        let excluded =
+            [sdk, toolchain[4]].map { URL(filePath: $0, directoryHint: .isDirectory).resolvedURL.directoryPrefix } + [store.appending(component: "pcm", directoryHint: .isDirectory).directoryPrefix]
         let dependencyOptions = ["-MP", "-MT", "shader"]
         let shaders = candidates.filter { $0 != stamp }
         let (stale, scannedModule): ([String], [String]?)
