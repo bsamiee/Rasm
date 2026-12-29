@@ -385,12 +385,19 @@ struct Dash_pattern {
 
 struct Curve_lengths {
     Curve_place place;
+    bool linear;
     Cubic_lengths inside;
 
-    auto traveled(const float t) const -> float { return t <= 0.0F ? place.before : t >= 1.0F ? place.after : metal::mix(place.before, place.after, safe_div(inside.until(t), inside.whole())); }
+    Curve_lengths(const Curve_place at, const Cubic_curve curve, const bool measured = true)
+        : place(at), linear(curve.straight()), inside(measured && !linear ? Cubic_lengths::of(curve) : Cubic_lengths{curve, {}}) {}
+
+    auto traveled(const float t) const -> float {
+        return t <= 0.0F ? place.before : t >= 1.0F ? place.after : metal::mix(place.before, place.after, linear ? t : safe_div(inside.until(t), inside.whole()));
+    }
 
     auto parameter(const float distance) const -> float {
-        return distance <= place.before ? 0.0F : distance >= place.after ? 1.0F : inside.parameter((distance - place.before) / (place.after - place.before));
+        const float share = distance <= place.before ? 0.0F : distance >= place.after ? 1.0F : (distance - place.before) / (place.after - place.before);
+        return linear ? share : inside.parameter(share);
     }
 };
 
@@ -469,7 +476,7 @@ template <typename Emit>
         const Dash_pattern stated = Dash_pattern::of(dashes + stroke.first_dash, stroke.dash_count, stroke.dash_phase);
         const Dash_pattern pattern = stroke.dash_fit != 0U ? stated.fitted(place.whole, closed) : stated;
         const auto dashed = [&] {
-            const Curve_lengths lengths{place, Cubic_lengths::of(curve)};
+            const Curve_lengths lengths{place, curve};
             const float2 range = region.visible(curve, reach, frame.plain);
             const float2 shown = float2(lengths.traveled(range.x), lengths.traveled(range.y)) + reach * float2(-1.0F, 1.0F);
             const Cubic_curve drawn_there = frame.plain.curve(curve);
@@ -506,9 +513,7 @@ struct Placed_stroke {
         const Dash_run run = Dash_run::of(float2(piece.start, piece.end), place);
         const Pen_stations pen{stations, stroke, place.whole};
         const bool lengthy = measured || pen.varying() || !run.covering;
-        return by_reference([&]() __attribute__((always_inline)) -> Placed_stroke {
-            return {source, piece, stroke, place, frame, path, frame.pressed(path), run, pen, {place, lengthy ? Cubic_lengths::of(path) : Cubic_lengths{path, {}}}};
-        });
+        return by_reference([&]() __attribute__((always_inline)) -> Placed_stroke { return {source, piece, stroke, place, frame, path, frame.pressed(path), run, pen, {place, path, lengthy}}; });
     }
 
     auto paced(const uint index) const -> Cubic_curve { return frame.paced.curve(cubic_curve(source.curves[index])); }
