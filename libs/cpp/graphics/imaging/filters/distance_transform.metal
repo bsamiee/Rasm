@@ -10,6 +10,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+constant bool covered_stated [[function_constant(imaging_distance_constant_covered)]];
 constant bool antialiased [[function_constant(imaging_distance_constant_antialiased)]];
 
 namespace {
@@ -196,13 +197,13 @@ MEANING("Distance to the piece of edge that runs through a texel, times the sens
     metal::texture2d<uint, metal::access::read> numbers [[texture(1)]],
     device short* offsets [[buffer(0)]],
     constant imaging_distance_transform& settings [[buffer(1)]],
-    const device packed_ushort2* covered [[buffer(2)]]) {
+    const device packed_ushort2* covered [[buffer(2), function_constant(covered_stated)]]) {
     const imaging_distance_transform transform = settings;
     const uint2 line = grid_position();
     const uint2 extent = texture_extent(mask);
     const uint sets = imaging_distance_sets(transform);
     const Marks marks = Marks::of(transform, line.y);
-    const Charts charts{numbers, {covered, extent}};
+    const Charts charts{numbers, {covered_stated ? covered : nullptr, extent}};
     device short* const row = offsets + sets * line.x * extent.x + line.y;
     const auto numbered = [&](const uint column, const uint) { return charts(uint2(column, line.x)); };
     each_run(extent.x, numbered, [&](const uint, const uint start, const uint length) {
@@ -215,13 +216,13 @@ MEANING("Distance to the piece of edge that runs through a texel, times the sens
     metal::texture2d<uint, metal::access::read> numbers [[texture(1)]],
     device packed_ushort2* sites [[buffer(0)]],
     constant imaging_distance_transform& settings [[buffer(1)]],
-    const device packed_ushort2* covered [[buffer(2)]],
+    const device packed_ushort2* covered [[buffer(2), function_constant(covered_stated)]],
     const device short* offsets [[buffer(3)]]) {
     const imaging_distance_transform transform = settings;
     const uint2 line = grid_position();
     const uint2 extent = texture_extent(mask);
     const Nearest_sites nearest{sites, extent, transform};
-    const Columns columns{transform, {numbers, {covered, extent}}, extent, line, offsets, sites};
+    const Columns columns{transform, {numbers, {covered_stated ? covered : nullptr, extent}}, extent, line, offsets, sites};
     columns.walk([&](const uint start, const Site_column column) {
         column.walk([&](const uint row, const uint held, const uint) {
             const auto found = [&] {
@@ -248,13 +249,13 @@ MEANING("Distance to the piece of edge that runs through a texel, times the sens
     metal::texture2d<uint, metal::access::read> numbers [[texture(1)]],
     device uint* edges [[buffer(0)]],
     constant imaging_distance_transform& settings [[buffer(1)]],
-    const device packed_ushort2* covered [[buffer(2)]]) {
+    const device packed_ushort2* covered [[buffer(2), function_constant(covered_stated)]]) {
     const imaging_distance_transform transform = settings;
     const uint3 index = grid_index();
     const uint2 at = index.xy;
     const uint2 extent = texture_extent(mask);
     const Marks marks = Marks::of(transform, index.z);
-    const Charts charts{numbers, {covered, extent}};
+    const Charts charts{numbers, {covered_stated ? covered : nullptr, extent}};
     const uint chart = charts(at);
     const auto beside_or_own = [&](const uint2 near) { return int2(charts.covered.nearest(charts(near) == chart ? near : at)); };
     const auto inset = [&](const int2 offset) {
@@ -276,9 +277,9 @@ MEANING("Distance to the piece of edge that runs through a texel, times the sens
     metal::texture2d<float, metal::access::read> positions [[texture(2)]],
     device packed_ushort2* sites [[buffer(0)]],
     constant imaging_distance_transform& settings [[buffer(1)]],
-    const device packed_ushort2* covered [[buffer(2)]],
+    const device packed_ushort2* covered [[buffer(2), function_constant(covered_stated)]],
     const device short* offsets [[buffer(3)]],
-    const device uint* edges [[buffer(4)]]) {
+    const device uint* edges [[buffer(4), function_constant(antialiased)]]) {
     const imaging_distance_transform transform = settings;
     const uint2 line = grid_position();
     const uint2 extent = texture_extent(output);
@@ -300,7 +301,7 @@ MEANING("Distance to the piece of edge that runs through a texel, times the sens
         return metal::is_null_texture(positions) ? stated : meshed();
     };
     const auto closer = [](const float4 a, const float4 b) { return metal::abs(a.x) < metal::abs(b.x) ? a : b; };
-    const Columns columns{transform, {numbers, {covered, extent}}, extent, line, offsets, sites};
+    const Columns columns{transform, {numbers, {covered_stated ? covered : nullptr, extent}}, extent, line, offsets, sites};
     columns.walk([&](const uint start, const Site_column column) {
         column.walk([&](const uint row, const uint held, const uint count) {
             const uint2 pixel(line.x, start + column.folded(row));

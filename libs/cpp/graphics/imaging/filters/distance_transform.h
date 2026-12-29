@@ -16,7 +16,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { imaging_distance_constant_antialiased MEANING("Places the edge within a texel, by the share of it that a shape covers") };
+enum : uint32_t { imaging_distance_constant_antialiased MEANING("Places the edge within a texel, by the share of it that a shape covers"), imaging_distance_constant_covered };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

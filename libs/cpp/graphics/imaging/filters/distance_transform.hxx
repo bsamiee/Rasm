@@ -114,7 +114,13 @@ private:
         std::ranges::copy(grid, std::begin(pass.grid));
         pass.cut = scheduling_axis_flags_all;
         pass.weight = static_cast<float>(steps);
-        plan.add(pass, std::move(arguments), {.records = {scheduling::Record{transform}}, .constants = {scheduling::constant(imaging_distance_constant_antialiased, transform.antialiased != 0U)}});
+        plan.add(pass,
+            std::move(arguments),
+            {.records = {scheduling::Record{transform}},
+                .constants = {
+                    scheduling::constant(imaging_distance_constant_antialiased, transform.antialiased != 0U),
+                    scheduling::constant(imaging_distance_constant_covered, charts.sites != scheduling::Resource::none)
+                }});
     }
 };
 
