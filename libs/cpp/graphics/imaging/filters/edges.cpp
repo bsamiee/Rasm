@@ -74,7 +74,7 @@ struct Line_reach {
 
 // --- [NEIGHBORHOODS]
 
-auto filtered(const scheduling_request& request, const char* function, std::uint32_t picture, std::uint32_t made, const auto& settings, float radius) -> Plan {
+auto filtered(const scheduling_request& request, const auto& function, std::uint32_t picture, std::uint32_t made, const auto& settings, float radius) -> Plan {
     Plan plan{request, made};
     plan.output({.function = function},
         as_role(made, plan.picture(scheduling_format_any)),
@@ -173,7 +173,9 @@ auto carried(const imaging_contours& contours, const scheduling_request& request
     const auto guided = [&](const imaging_contour_mark& mark, std::uint32_t row) {
         const auto least = mark.kind == imaging_contour_kind_mask ? -greatest_finite : 0.0;
         const auto most = mark.kind == imaging_contour_kind_crease ? std::numbers::pi : greatest_finite;
-        return every(supplies(request, imaging_contour_role_guide + row - 1U, "marks", true, row), within("marks.limit", mark.limit, least, most, row));
+        return every(supplies(request, imaging_contour_role_guide + row - 1U, "marks", true, row),
+            within("marks.kind", mark.kind, 0, contour_kinds - 1UZ, row),
+            within("marks.limit", mark.limit, least, most, row));
     };
     return every(sized(request, longest),
         inside_whole(contours.sheet, request),
@@ -204,8 +206,8 @@ auto searched(Plan& plan, const imaging_contours& contours, Resource depth, cons
         std::array<Resource, contour_kinds + 2UZ> reads{depth, prior};
         std::ranges::for_each(std::views::indices(count) | std::views::filter([&](std::uint32_t at) { return turn_of(at) == turn; }), [&](std::uint32_t at) {
             const auto& mark = marks[at];
-            limits.at(mark.kind) = mark.limit;
-            reads.at(mark.kind + 2UZ) = plan.supplied(imaging_contour_role_guide + held.mark + at);
+            limits[mark.kind] = mark.limit;
+            reads[mark.kind + 2UZ] = plan.supplied(imaging_contour_role_guide + held.mark + at);
         });
         const imaging_contour_search search{
             .light = limits[imaging_contour_kind_mask],
@@ -241,13 +243,13 @@ auto drawn(const imaging_contours& contours, const scheduling_request& request) 
         })).labels(plan, plan.picture(scheduling_format_rgba16_unorm));
         const auto chain = chain_of(stroke.fields);
         auto sheet = contours.sheet;
-        sheet.paper = last ? sheet.paper : packed_float4{};
-        sheet.widest = stroke.fields != nullptr ? sheet.widest : 0.0F;
+        sheet.paper = last ? contours.sheet.paper : packed_float4{};
+        sheet.widest = stroke.fields != nullptr ? contours.sheet.widest : 0.0F;
         sheet.whole = whole_of(sheet, request);
         const auto read =
             reach.transform([](const Line_reach& texels) static { return std::vector{around(texels.stray), around(static_cast<std::uint16_t>(texels.stray + texels.site)), Reach{}, Reach{}}; });
         const auto layer = plan.run({.function = "imaging_contour_drawn", .cut = scheduling_axis_flags_all},
-            last ? as_role(imaging_contour_role_drawing, plan.picture(scheduling_format_any)) : plan.picture(scheduling_format_rgba16_float),
+            plan.picture(last ? scheduling_format_any : scheduling_format_rgba16_float),
             {.resources = {labels, marks, held.layer, last ? under : Resource::none},
                 .records = {Record{stroke.line}, Record{sheet}, Record{chain.bytes}},
                 .constants = {chain.form, chain.kinds},
@@ -255,7 +257,7 @@ auto drawn(const imaging_contours& contours, const scheduling_request& request) 
                 .reach = read.value_or(std::vector<Reach>{})});
         return Drawn{.marks = marks, .layer = layer, .mark = held.mark + stroke.marks, .picture = held.picture + chain.pictures};
     };
-    static_cast<void>(std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(strokes.size())), Drawn{.picture = first_picture}, over));
+    plan.deliver(imaging_contour_role_drawing, std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(strokes.size())), Drawn{.picture = first_picture}, over).layer);
     return plan;
 }
 

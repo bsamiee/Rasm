@@ -2,14 +2,12 @@
 
 #include <array>
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <ranges>
 #include <utility>
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
-#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/lowering.h"
 
 #pragma clang assume_nonnull begin

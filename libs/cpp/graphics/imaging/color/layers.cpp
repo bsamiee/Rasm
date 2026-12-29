@@ -12,10 +12,11 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
-#include "graphics/imaging/masks/selection.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+#include "graphics/shading/color/blending.h"
 #include "graphics/shading/fields/field.h"
+#include "graphics/shading/primitives.h"
 
 #pragma clang assume_nonnull begin
 
@@ -61,13 +62,13 @@ struct Chains {
 
 // --- [PICTURES]
 
-auto numbers_of(const imaging_layer& layer) -> std::array<std::uint64_t, 3> {
+constexpr auto numbers_of(const imaging_layer& layer) -> std::array<std::uint64_t, 3> {
     static_assert(offsetof(imaging_layer, transmission) == sizeof(shading_texture_table) && offsetof(imaging_layer, mask) == 2U * sizeof(shading_texture_table));
     return {layer.picture.handle, layer.transmission.handle, layer.mask.handle};
 }
 
 auto handles_of(std::span<const imaging_layer> layers, std::span<const Resource> pictures) -> std::vector<Handle> {
-    constexpr auto lanes = std::tuple_size_v<decltype(numbers_of(ground_layer))>;
+    constexpr auto lanes = numbers_of(ground_layer).size();
     const auto numbers = layers | std::views::transform(numbers_of) | std::views::join | std::ranges::to<std::vector>();
     const auto bound = [&](std::size_t at) {
         return Handle{.record = 0U, .offset = at / lanes * sizeof(imaging_layer) + at % lanes * sizeof(shading_texture_table), .texture = pictures[numbers[at] - 1U]};
@@ -115,7 +116,9 @@ auto planned(const imaging_layers& stack, const scheduling_request& request) -> 
             .resource = std::to_underlying(plan.result(imaging_layers_role_picture, plan.picture(scheduling_format_any))),
             .access = stack.onto != 0U ? scheduling_access_updated : scheduling_access_written
         };
-        const scheduling_draw draw{.vertex = "imaging_layer_corners", .targets = &target, .target_count = 1U, .primitive = scheduling_primitive_triangle_strip};
+        const scheduling_draw draw{
+            .vertex = "imaging_layer_corners", .targets = &target, .target_count = 1U, .primitive = scheduling_primitive_triangle_strip, .comparison = scheduling_comparison_always
+        };
         const std::array extent{request.width, request.height};
         std::vector<Record> read{Record{records}.read_by(scheduling_stage_vertex, scheduling_stage_main), Record{extent}.read_by(scheduling_stage_vertex, scheduling_stage_main)};
         read.append_range(std::views::repeat(Record{stack.canvas}, chains.bytes.empty() ? 0 : 1));

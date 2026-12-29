@@ -10,6 +10,7 @@
 #include <expected>
 #include <functional>
 #include <initializer_list>
+#include <iterator>
 #include <limits>
 #include <numeric>
 #include <ranges>
@@ -73,7 +74,7 @@ struct Supplied_marks {
 
 struct Exposed_strip {
     imaging_film_strip strip;
-    const imaging_film_stage& stage;
+    std::reference_wrapper<const imaging_film_stage> stage;
     imaging_film_frame frame;
     scheduling_resource image;
     shading_kernel_origin whole;
@@ -89,10 +90,10 @@ struct Fitted_gate {
 };
 
 struct Burning_film {
-    Resource film;
-    Resource table;
-    std::uint32_t heat;
-    std::int64_t first;
+    Resource film{};
+    Resource table{};
+    std::uint32_t heat{};
+    std::int64_t first{};
     bool pictured{};
     bool crept{};
 };
@@ -173,15 +174,15 @@ auto diffused(Plan& plan, const Exposed_strip& film, Resource light, const packe
 auto gathered_by_base(Plan& plan, const Exposed_strip& film, Resource light) -> Resource {
     constexpr float longest_texel = 60.0F;
     constexpr float outermost = 1.0F - 0.5F / static_cast<float>(imaging_film_halation_rays);
-    const auto& [shares, thickness, index, antihalation] = film.stage.stock.halation;
+    const auto& [shares, thickness, index, antihalation] = film.stage.get().stock.halation;
     const auto& pixel = film.frame.pixel;
     const auto side = std::max(std::lround(std::min(film.frame.gauge.picture.x, film.frame.gauge.picture.y) / pixel), 1L);
-    const auto halvings = static_cast<std::uint32_t>(std::clamp(std::ilogb(longest_texel / pixel), 0, static_cast<int>(std::bit_width(static_cast<unsigned long>(side))) - 1));
+    const auto halvings = static_cast<std::uint32_t>(std::clamp(std::ilogb(longest_texel / pixel), 0, std::bit_width(static_cast<unsigned long>(side)) - 1));
     const auto half = level_of(film.image, 1U);
     const auto content = level_of(film.image, halvings);
     const auto reduced = halvings > 0U ? downsampled(plan, light, half, halvings) : light;
     const auto texel = pixel * static_cast<float>(film.image.extent[0]) / static_cast<float>(content.extent[0]);
-    const imaging_film_halo halo{.shares = shares * std::pow(10.0F, -2.0F * film.stage.backing * antihalation), .thickness = film.stage.halation_size * thickness / texel, .index = index};
+    const imaging_film_halo halo{.shares = shares * std::pow(10.0F, -2.0F * film.stage.get().backing * antihalation), .thickness = film.stage.get().halation_size * thickness / texel, .index = index};
     const auto farthest = texels((imaging_film_halation_radius(halo.thickness, outermost) + 1.0F) * texel / pixel / static_cast<float>(halvings > 0U ? half.step : 1U));
     return plan.delivered(film.returned, plan.run({.function = "imaging_film_halation"}, content, {.resources = {reduced}, .records = {Record{halo}}, .reach = {around(farthest)}}));
 }
@@ -190,12 +191,12 @@ auto gathered_by_base(Plan& plan, const Exposed_strip& film, Resource light) -> 
 
 auto developed(Plan& plan, const Exposed_strip& film, Resource light) -> Resource {
     const Record frame{film.frame};
-    const auto& layers = film.stage.stock.layers;
+    const auto& layers = film.stage.get().stock.layers;
     const auto soft = diffused(plan, film, light, packed_float4{layers[0].scatter, layers[1].scatter, layers[2].scatter, layers[3].scatter});
     const auto formed = plan.run({.function = "imaging_film_inhibition"}, film.image, {.resources = {soft, film.table}, .records = {frame}, .reach = {Reach{}}});
-    const auto stillness = 1.0F - film.stage.development.agitation;
-    const auto inhibitor = diffused(plan, film, formed, every_layer(film.stage.stock.inhibitor_reach * (1.0F + 3.0F * stillness)));
-    const auto& shares = film.stage.stock.halation.shares;
+    const auto stillness = 1.0F - film.stage.get().development.agitation;
+    const auto inhibitor = diffused(plan, film, formed, every_layer(film.stage.get().stock.inhibitor_reach * (1.0F + 3.0F * stillness)));
+    const auto& shares = film.stage.get().stock.halation.shares;
     const bool returns = std::max({shares.x, shares.y, shares.z, shares.w}) > 0.0F || plan.wants(film.returned);
     const auto held = plan.supplied(film.returned, standing_whole(plane(scheduling_format_any, 0U, 0U)));
     const auto returned = held == Resource::none && returns ? gathered_by_base(plan, film, light) : held;
@@ -213,7 +214,7 @@ auto widest_cloud(const imaging_film_granularity& crystals) -> float {
 
 auto dyed(Plan& plan, const Exposed_strip& film, const scheduling_resource& output, Resource image) -> Resource {
     const auto& amount = film.strip.grain;
-    const imaging_film_grain grain{.frame = film.frame, .amount = amount, .crystals = imaging_film_crystals_of(film.stage)};
+    const imaging_film_grain grain{.frame = film.frame, .amount = amount, .crystals = imaging_film_crystals_of(film.stage.get())};
     const auto end = texels(imaging_film_spread_end(widest_cloud(grain.crystals.developed) / film.frame.pixel, 1.0F));
     const std::array planes{film.image, film.image, film.image};
     const auto spread = [&] {
@@ -252,7 +253,7 @@ auto strip_image(Plan& plan, const Exposed_strip& film, imaging_film_role role, 
     const auto dyes = dyed(plan, film, wears ? film.image : finished, developed(plan, film, light));
     const auto aged = [&] {
         auto damage = *film.strip.damage;
-        damage.depths = imaging_film_dye_depths(film.stage.stock);
+        damage.depths = imaging_film_dye_depths(film.stage.get().stock);
         damage.pictured = 0U;
         return worn(plan, damage, film.strip.wear, film.frame, film.marks, finished, dyes);
     };
@@ -503,9 +504,10 @@ auto photographed(const imaging_film_photograph& photograph, const scheduling_re
     const auto index = negative_frame.index;
     negative_frame.index = std::saturating_add(index, photograph.first);
     const auto last_frame = prints ? printed_frame(photograph, negative_frame) : negative_frame;
+    const auto stopped = stop_of(photograph);
     const auto stands_in = [&](bool creeps) {
-        auto stop = stop_of(photograph);
-        stop.crawl = creeps ? stop.crawl : 0.0F;
+        auto stop = stopped;
+        stop.crawl = creeps ? stopped.crawl : 0.0F;
         auto held = fitted(photograph.showing, last_frame);
         held.gate = imaging_film_gate_stopped(held.gate, stop, photograph.gauge.rate, photograph.seconds);
         return held;
@@ -604,7 +606,7 @@ auto shown_worn(const imaging_film_wearing& film, const scheduling_request& requ
     const auto exposed_film = leaks.empty() && goes_on ? picture : fogged();
     const auto aged = [&] {
         auto damage = *film.damage;
-        damage.depths = film.stock != nullptr ? imaging_film_dye_depths(*film.stock) : damage.depths;
+        damage.depths = film.stock != nullptr ? imaging_film_dye_depths(*film.stock) : film.damage->depths;
         damage.pictured = 1U;
         return worn(plan, damage, film.wear, film.frame, marks, opens ? image : shown, exposed_film);
     };

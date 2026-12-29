@@ -9,7 +9,6 @@
 #include <ranges>
 #include <utility>
 
-#include "graphics/imaging/analysis/stripes.h"
 #include "graphics/imaging/analysis/stripes.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
@@ -52,9 +51,9 @@ struct Mosaic_layout {
 };
 
 struct Mosaic_pieces {
-    Resource pieces;
-    Resource edges;
-    scheduling_resource table;
+    Resource pieces{};
+    Resource edges{};
+    scheduling_resource table{};
     Resource tesserae{};
     Resource contours{};
 };

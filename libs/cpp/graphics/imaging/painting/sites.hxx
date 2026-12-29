@@ -221,9 +221,10 @@ struct Laid_sites {
 // --- [WHOLE]
 
 template <typename Work>
-auto placed(Work work, const scheduling_request& request) -> Work {
+auto placed(const Work& stated, const scheduling_request& request) -> Work {
+    auto work = stated;
     const bool part = work.whole.x != 0U && work.whole.y != 0U;
-    work.origin = part ? work.origin : shading_kernel_origin{};
+    work.origin = part ? stated.origin : shading_kernel_origin{};
     work.whole = scheduling::whole_of(work, request);
     return work;
 }

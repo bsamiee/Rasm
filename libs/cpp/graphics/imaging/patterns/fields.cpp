@@ -10,7 +10,6 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/preparation.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 
 #pragma clang assume_nonnull begin
@@ -49,14 +48,14 @@ auto grid_of(const imaging_field_picture& picture, const scheduling_request& req
     const auto down = side(picture.canvas.extent.y, picture.window.y, picture.window.w, request.height, level);
     const auto repeat = [](shading_texture_wrap wrap, float whole) static { return wrap == shading_texture_wrap_periodic ? whole : 0.0F; };
     return {
-        .origin = {across.start, down.start, 0.0F},
-        .across = {across.step, 0.0F, 0.0F},
-        .down = {0.0F, down.step, 0.0F},
+        .origin = {.x = across.start, .y = down.start},
+        .across = {.x = across.step},
+        .down = {.y = down.step},
         .inward = {},
         .extent = {across.whole, down.whole},
         .corner = {},
-        .right = {repeat(picture.across, across.whole), 0.0F, 0.0F},
-        .below = {0.0F, repeat(picture.down, down.whole), 0.0F},
+        .right = {.x = repeat(picture.across, across.whole)},
+        .below = {.y = repeat(picture.down, down.whole)},
         .stretch = 1.0F,
         .time = picture.canvas.time,
         .shutter = picture.canvas.shutter,

@@ -43,8 +43,8 @@ constexpr auto any_table = standing_whole(plane(scheduling_format_any, 0U, 0U));
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Celled {
-    std::uint32_t columns;
-    std::uint32_t rows;
+    std::uint32_t columns{};
+    std::uint32_t rows{};
     Laid_sites sites{};
     Resource owners{};
     Site_ground ground{};

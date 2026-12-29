@@ -117,13 +117,11 @@ auto planned(const imaging_match& match, const scheduling_request& request) -> s
 
         // --- [ANCHORS]
 
-        const auto moves = plan.scratch(scheduling::buffer(std::max(anchors.size(), 1UZ) * sizeof(imaging_color_move), true));
-        std::ranges::for_each(std::views::single(static_cast<std::uint32_t>(anchors.size())) | std::views::filter([](std::uint32_t colors) static { return colors > 0U; }), [&](std::uint32_t colors) {
-            plan.update({.function = "imaging_match_anchored", .grid = {colors, 1U, 1U}, .cut = scheduling_axis_flags_x},
-                moves,
-                {.resources = changes, .records = {record, Record{anchors}}},
-                scheduling_access_written);
-        });
+        const auto content = scheduling::buffer(std::max(anchors.size(), 1UZ) * sizeof(imaging_color_move), true);
+        const auto moves = anchors.empty() ? plan.scratch(content)
+                                           : plan.run({.function = "imaging_match_anchored", .grid = {static_cast<std::uint32_t>(anchors.size()), 1U, 1U}, .cut = scheduling_axis_flags_x},
+                                                 content,
+                                                 {.resources = changes, .records = {record, Record{anchors}}});
 
         // --- [REGIONS]
 

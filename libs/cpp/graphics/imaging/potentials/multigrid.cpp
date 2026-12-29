@@ -36,12 +36,10 @@ constexpr auto longest_bottom = std::uint32_t{multigrid_most_sweeps} / 2U;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto named = [](const Multigrid::Level& level, const char* deep [[clang::lifetimebound]], const char* flat [[clang::lifetimebound]]) static {
-    return level.kind == scheduling_resource_kind_plane ? flat : deep;
-};
+constexpr auto named = [](const Multigrid::Level& level, const auto& deep, const auto& flat) static { return scheduling_pass{.function = level.kind == scheduling_resource_kind_plane ? flat : deep}; };
 
-constexpr auto kernel = [](const Multigrid::Level& level, const char* deep [[clang::lifetimebound]], const char* flat [[clang::lifetimebound]], const char* lanes [[clang::lifetimebound]]) static {
-    return level.format == scheduling_format_rgba32_float ? lanes : named(level, deep, flat);
+constexpr auto kernel = [](const Multigrid::Level& level, const auto& deep, const auto& flat, const auto& lanes) static {
+    return level.format == scheduling_format_rgba32_float ? scheduling_pass{.function = lanes} : named(level, deep, flat);
 };
 
 auto count_of(const std::array<std::uint32_t, 3>& cells) -> std::uint32_t { return std::ranges::fold_left(cells, 1U, std::multiplies{}); }
@@ -93,7 +91,7 @@ auto pooled(Plan& plan, const Multigrid::Level& fine, const std::array<std::uint
     coarse.drains = made(fine.format, fine.drains);
     const bool weighted = coarse.faces != Resource::none || coarse.drains != Resource::none;
     std::ranges::for_each(std::views::repeat(coarse, weighted ? 1 : 0), [&](const Multigrid::Level& target) {
-        plan.update(over({.function = named(fine, "imaging_multigrid_faces", "imaging_multigrid_faces_flat")}, cells),
+        plan.update(over(named(fine, "imaging_multigrid_faces", "imaging_multigrid_faces_flat"), cells),
             std::array{target.faces, target.drains},
             {.resources = {fine.faces, fine.drains}},
             scheduling_access_written);
@@ -143,9 +141,9 @@ auto Multigrid::steer(Plan& plan, const Equation& equation, std::uint32_t cycles
     const auto tiles = [](std::uint32_t width) static { return (width + multigrid_tile - 1U) / multigrid_tile; };
     const auto count = tiles(finest.cells[0]) * tiles(finest.cells[1]) * finest.cells[2];
     const auto pieces = plan.scratch(buffer(count * sizeof(packed_float2)));
-    const auto summed = [&](const char* function, Resource total, Resource output, const Reads& reads) {
+    const auto summed = [&](const scheduling_pass& pass, Resource total, Resource output, const Reads& reads) {
         const std::array targets{pieces, output};
-        plan.update(over({.function = function, .group = {multigrid_tile, multigrid_tile, 1U}}, finest.cells),
+        plan.update(over({.function = pass.function, .group = {multigrid_tile, multigrid_tile, 1U}}, finest.cells),
             std::span{targets}.first(output != Resource::none ? 2UZ : 1UZ),
             reads,
             scheduling_access_written);
@@ -160,14 +158,14 @@ auto Multigrid::steer(Plan& plan, const Equation& equation, std::uint32_t cycles
     const auto advance = [&] {
         summed(
             named(finest, "imaging_multigrid_measure_deep", "imaging_multigrid_measure"), sums, curved, {.resources = {way, equation.source, finest.faces, finest.drains}, .records = {Record{box_}}});
-        run({.function = named(finest, "imaging_multigrid_advance_deep", "imaging_multigrid_advance")}, {equation.solution, equation.source}, {.resources = {way, curved, sums}});
+        run(named(finest, "imaging_multigrid_advance_deep", "imaging_multigrid_advance"), {equation.solution, equation.source}, {.resources = {way, curved, sums}});
     };
     const auto turned = [&](std::uint32_t) {
         const auto change = made();
         cycle(plan, {.solution = change, .source = equation.source}, false);
         const auto aligned = plan.scratch(buffer(sizeof(packed_float2)));
         summed(named(finest, "imaging_multigrid_align_deep", "imaging_multigrid_align"), aligned, Resource::none, {.resources = {change, curved}});
-        run({.function = named(finest, "imaging_multigrid_search_deep", "imaging_multigrid_search")}, {way}, {.resources = {change, aligned, sums}});
+        run(named(finest, "imaging_multigrid_search_deep", "imaging_multigrid_search"), {way}, {.resources = {change, aligned, sums}});
         advance();
     };
     std::ranges::for_each(std::views::repeat(equation, finest.kind == scheduling_resource_kind_volume ? 1 : 0),
@@ -191,7 +189,7 @@ auto Multigrid::settle(Plan& plan, const Equation& equation, bool guessed) const
     const auto slowest = std::sin(std::numbers::pi / static_cast<double>(longest + 1U));
     const multigrid_bottom settled{.box = box_, .sweeps = 2U * longest, .relaxation = static_cast<float>(2.0 / (1.0 + slowest))};
     const auto visits = static_cast<float>(settled.sweeps * count_of(bottom.cells));
-    plan.update({.function = kernel(bottom, "imaging_multigrid_bottom", "imaging_multigrid_bottom_flat", "imaging_multigrid_bottom_lanes"),
+    plan.update({.function = kernel(bottom, "imaging_multigrid_bottom", "imaging_multigrid_bottom_flat", "imaging_multigrid_bottom_lanes").function,
                     .grid = {multigrid_bottom_lanes, 1U, 1U},
                     .group = {multigrid_bottom_lanes, 1U, 1U},
                     .weight = visits / static_cast<float>(multigrid_bottom_lanes)},
@@ -201,10 +199,10 @@ auto Multigrid::settle(Plan& plan, const Equation& equation, bool guessed) const
 }
 
 auto Multigrid::sweep(Plan& plan, const Level& fine, const Equation& equation, bool blank, Resource corrected) const -> void {
-    const auto function = kernel(fine, "imaging_multigrid_relax", "imaging_multigrid_relax_flat", "imaging_multigrid_relax_lanes");
+    const auto pass = kernel(fine, "imaging_multigrid_relax", "imaging_multigrid_relax_flat", "imaging_multigrid_relax_lanes");
     std::ranges::for_each(std::views::indices(2U), [&](std::uint32_t parity) {
         const auto change = parity == 0U ? corrected : Resource::none;
-        plan.update(over({.function = function}, {(fine.cells[0] + 1U) / 2U, fine.cells[1], fine.cells[2]}),
+        plan.update(over(pass, {(fine.cells[0] + 1U) / 2U, fine.cells[1], fine.cells[2]}),
             equation.solution,
             {.resources = {equation.source, fine.faces, change, fine.drains},
                 .records = {Record{multigrid_sweep{.box = box_, .parity = parity}}},
@@ -218,7 +216,7 @@ auto Multigrid::descend(Plan& plan, const Equation& equation, bool guessed, std:
     const auto made = [&] { return plan.scratch(held_by(coarse, coarse.format)); };
     const Equation correction{.solution = made(), .source = made()};
     sweep(plan, fine, equation, !guessed);
-    plan.update(over({.function = kernel(fine, "imaging_multigrid_restrict", "imaging_multigrid_restrict_flat", "imaging_multigrid_restrict_lanes")}, coarse.cells),
+    plan.update(over(kernel(fine, "imaging_multigrid_restrict", "imaging_multigrid_restrict_flat", "imaging_multigrid_restrict_lanes"), coarse.cells),
         correction.source,
         {.resources = {equation.solution, equation.source, fine.faces, fine.drains}, .records = {Record{box_}}},
         scheduling_access_written);

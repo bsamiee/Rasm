@@ -191,13 +191,13 @@ auto planned(const imaging_correlation& correlation, const scheduling_request& r
             const imaging_correlation_window window{.filter = filter, .count = count, .gain = last ? correlation.gain : 1.0F, .across = correlation.across, .down = correlation.down};
             return plan.run(
                 {.function = "imaging_correlation_taps", .group = {columns, rows, columns == 0U ? 0U : 1U}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(sweep.weights.size())},
-                last ? as_role(imaging_correlation_role_answer, plan.picture(scheduling_format_any)) : plan.picture(scheduling_format_rgba32_float),
+                plan.picture(last ? scheduling_format_any : scheduling_format_rgba32_float),
                 {.resources = {read},
                     .records = {Record{window}, Record{sweep.weights}},
                     .constants = {joining},
                     .reach = wraps ? std::vector<Reach>{} : std::vector{Reach{.across = farthest(filter.left, filter.width), .down = farthest(filter.top, filter.height)}}});
         };
-        static_cast<void>(std::ranges::fold_left(sweeps, plan.supplied(imaging_correlation_role_picture), weighed));
+        plan.deliver(imaging_correlation_role_answer, std::ranges::fold_left(sweeps, plan.supplied(imaging_correlation_role_picture), weighed));
         return plan;
     });
 }
@@ -214,7 +214,7 @@ auto axis(std::uint32_t taps, std::uint32_t pixels, std::uint32_t side) -> Axis 
 }
 
 auto tiled(const imaging_convolution& convolution, const scheduling_request& request) -> Tiling {
-    constexpr auto kept_bytes = std::int64_t{1} << 27;
+    constexpr std::int64_t kept_bytes = 1UZ << 27U;
     const auto side = std::uint32_t{imaging_convolution_line_samples} / (std::max(convolution.width, convolution.height) <= std::uint32_t{imaging_convolution_line_samples} / 4U + 1U ? 2U : 1U);
     const auto across = axis(convolution.width, request.width, side);
     const auto down = axis(convolution.height, request.height, side);
@@ -244,7 +244,7 @@ auto tiled(const imaging_convolution& convolution, const scheduling_request& req
 
 // --- [PASSES]
 
-auto over_lines(const Tiling& tiling, const char* function, std::uint32_t across, std::uint32_t down) -> scheduling_pass {
+auto over_lines(const Tiling& tiling, const auto& function, std::uint32_t across, std::uint32_t down) -> scheduling_pass {
     return {
         .function = function,
         .grid = {across, down, 1U},
@@ -422,7 +422,7 @@ auto evenly(const imaging_deconvolution& stated, const scheduling_request& reque
     const auto light = plan.picture(scheduling_format_rgba32_float);
     const auto picture = plan.required(imaging_deconvolution_role_picture, any);
     const auto spectrum = restoring_filter(plan, settings, restoring, request);
-    const Window reach{.across = static_cast<float>(filter.width / 2U), .down = static_cast<float>(filter.height / 2U)};
+    const Window reach{.across = static_cast<float>(std::midpoint(0U, filter.width)), .down = static_cast<float>(std::midpoint(0U, filter.height))};
     const auto least = extremum_within(plan, picture, light, {.across = -reach.across, .down = -reach.down});
     const auto greatest = extremum_within(plan, picture, light, reach);
     const auto strength = plan.supplied(imaging_deconvolution_role_strength, plane(scheduling_format_any, 0U, 0U));
@@ -472,13 +472,18 @@ auto area_steps(const imaging_restoring_filter& filter) -> std::vector<imaging_a
     const auto middle = 0.5F * (greatest + filter.noise);
     const auto spread = 0.5F * (greatest - filter.noise);
     const auto count = static_cast<std::uint32_t>(std::min(std::ceil(enough * std::sqrt(greatest / filter.noise)), most_steps));
-    std::vector steps{imaging_area_step{.residual = 1.0F / middle, .momentum = 0.0F}};
-    static_cast<void>(std::ranges::fold_left(std::views::iota(1U, count), spread / middle, [&](float held, std::uint32_t) {
-        const auto next = 1.0F / (2.0F * middle / spread - held);
-        steps.push_back({.residual = 2.0F * next / spread, .momentum = next * held});
-        return next;
-    }));
-    return steps;
+
+    struct Series {
+        std::vector<imaging_area_step> steps;
+        float ratio;
+    };
+
+    return std::ranges::fold_left(std::views::iota(1U, count), Series{.steps = {{.residual = 1.0F / middle, .momentum = 0.0F}}, .ratio = spread / middle}, [&](Series held, std::uint32_t) {
+        const auto next = 1.0F / (2.0F * middle / spread - held.ratio);
+        held.steps.push_back({.residual = 2.0F * next / spread, .momentum = next * held.ratio});
+        held.ratio = next;
+        return held;
+    }).steps;
 }
 
 auto area_shares(Plan& plan, const imaging_deconvolution& settings) -> Resource {
@@ -498,7 +503,7 @@ auto area_reach(const imaging_deconvolution& settings) -> Window {
         return 0.5F * (std::abs(along) + std::sin(0.5F * half) * std::abs(aside) + (1.0F - std::cos(half)) * static_cast<float>(side) + std::sin(half) * static_cast<float>(other));
     };
     return settings.turn != 0.0F ? Window{.across = turned(across, down, settings.whole.x, settings.whole.y), .down = turned(down, across, settings.whole.y, settings.whole.x)}
-                                 : Window{.across = static_cast<float>(settings.filter.width / 2U), .down = static_cast<float>(settings.filter.height / 2U)};
+                                 : Window{.across = static_cast<float>(std::midpoint(0U, settings.filter.width)), .down = static_cast<float>(std::midpoint(0U, settings.filter.height))};
 }
 
 auto by_places(const imaging_deconvolution& stated, const scheduling_request& request) -> Plan {

@@ -64,7 +64,7 @@ auto scatters_in_air(const imaging_glare& glare) -> bool { return std::max({glar
 auto caused(const imaging_glare_scene& scene, const imaging_glare_cause& cause, float side) -> imaging_glare_spread {
     auto spread = imaging_glare_caused(cause, scene.size * side, scene.size * scene.glare.radian);
     std::ranges::for_each(std::span{spread.lobes}.first(spread.count), [strength = scene.strength](imaging_glare_lobe& lobe) {
-        lobe.share = {std::min(strength * lobe.share.x, 1.0F), std::min(strength * lobe.share.y, 1.0F), std::min(strength * lobe.share.z, 1.0F)};
+        lobe.share = {.x = std::min(strength * lobe.share.x, 1.0F), .y = std::min(strength * lobe.share.y, 1.0F), .z = std::min(strength * lobe.share.z, 1.0F)};
     });
     return spread;
 }
@@ -72,7 +72,7 @@ auto caused(const imaging_glare_scene& scene, const imaging_glare_cause& cause, 
 auto spread_by(const imaging_glare_scene& scene, float side) -> imaging_glare {
     auto glare = scene.glare;
     const auto extinction = glare.air.extinction;
-    glare.air.extinction = {scene.strength * extinction.x, scene.strength * extinction.y, scene.strength * extinction.z};
+    glare.air.extinction = {.x = scene.strength * extinction.x, .y = scene.strength * extinction.y, .z = scene.strength * extinction.z};
     glare.spread = std::ranges::fold_left(
         causes_of(scene), imaging_glare_spread{}, [&](const imaging_glare_spread& held, const imaging_glare_cause& cause) { return imaging_glare_with(held, caused(scene, cause, side)); });
     return glare;
@@ -182,8 +182,9 @@ auto planned(const imaging_glare_scene& scene, const scheduling_request& request
 // --- [INTERFACE]
 
 extern "C" auto imaging_glare_share(imaging_glare_spread spread) noexcept -> packed_float3 {
-    return std::ranges::fold_left(
-        lobes(spread), packed_float3{}, [](packed_float3 sum, const imaging_glare_lobe& lobe) static { return packed_float3{sum.x + lobe.share.x, sum.y + lobe.share.y, sum.z + lobe.share.z}; });
+    return std::ranges::fold_left(lobes(spread), packed_float3{}, [](packed_float3 sum, const imaging_glare_lobe& lobe) static {
+        return packed_float3{.x = sum.x + lobe.share.x, .y = sum.y + lobe.share.y, .z = sum.z + lobe.share.z};
+    });
 }
 
 extern "C" auto imaging_glare_with(imaging_glare_spread held, imaging_glare_spread added) noexcept -> imaging_glare_spread {
@@ -192,9 +193,9 @@ extern "C" auto imaging_glare_with(imaging_glare_spread held, imaging_glare_spre
     const auto room = std::span{held.lobes}.subspan(lobes(held).size());
     const auto source = lobes(added);
     const auto next = source.first(std::min(room.size(), source.size()));
-    const packed_float3 part{(1.0F - taken.x) / std::max(asked.x, 1.0F), (1.0F - taken.y) / std::max(asked.y, 1.0F), (1.0F - taken.z) / std::max(asked.z, 1.0F)};
+    const packed_float3 part{.x = (1.0F - taken.x) / std::max(asked.x, 1.0F), .y = (1.0F - taken.y) / std::max(asked.y, 1.0F), .z = (1.0F - taken.z) / std::max(asked.z, 1.0F)};
     std::ranges::transform(next, room.begin(), [part](imaging_glare_lobe lobe) {
-        lobe.share = {lobe.share.x * part.x, lobe.share.y * part.y, lobe.share.z * part.z};
+        lobe.share = {.x = lobe.share.x * part.x, .y = lobe.share.y * part.y, .z = lobe.share.z * part.z};
         return lobe;
     });
     held.count = static_cast<std::uint32_t>(lobes(held).size() + next.size());

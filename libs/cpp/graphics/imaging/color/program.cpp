@@ -13,6 +13,7 @@
 #include "aces.h"
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
+#include "data/parameters/parameter.h"
 #include "graphics/imaging/presentation.h"
 #include "graphics/imaging/records.hxx"
 #include "graphics/scheduling/plan.h"
@@ -127,12 +128,14 @@ auto joined(const imaging_color_work& work, const std::vector<Step>& steps) -> P
     };
     const auto covered = [&](bool wanted) { added(imaging_color_step_name(imaging_color_step_code_opaque), wanted); };
     covered(work.given == shading_color_alpha_opaque && (steps.empty() ? work.taken : steps.front().forms.takes) != shading_color_alpha_opaque);
-    const auto left = std::ranges::fold_left(steps, work.given, [&](shading_color_alpha held, const Step& step) {
+    const auto leaves = steps | std::views::transform([](const Step& step) static { return step.forms.leaves; });
+    std::ranges::for_each(std::views::zip(std::views::concat(std::views::single(work.given), leaves), steps), [&](const auto& pair) {
+        const auto& [held, step] = pair;
         turned(held, step.forms.takes);
         program.starts.push_back(program.bytes.size());
         std::ranges::for_each(std::views::repeat(&step, step.turns ? 0 : 1), [&](const Step* own) { laid(own->function, own->bytes); });
-        return step.forms.leaves;
     });
+    const auto left = steps.empty() ? work.given : steps.back().forms.leaves;
     const auto taken = !steps.empty() && steps.back().presents ? left : work.taken;
     turned(left, taken == shading_color_alpha_opaque ? shading_color_alpha_premultiplied : taken);
     covered(taken == shading_color_alpha_opaque && left != shading_color_alpha_opaque);
@@ -235,7 +238,9 @@ auto planned(const imaging_color_work& work, const scheduling_request& request) 
         std::ranges::for_each(std::views::indices(std::max(slices, 1U)), [&](std::uint32_t slice) {
             const auto number = slices != 0U ? slice + 1U : 0U;
             const scheduling_target target{.resource = std::to_underlying(shown), .plane = number, .access = access};
-            const scheduling_draw draw{.vertex = "imaging_color_corners", .targets = &target, .target_count = 1U, .primitive = scheduling_primitive_triangle_strip};
+            const scheduling_draw draw{
+                .vertex = "imaging_color_corners", .targets = &target, .target_count = 1U, .primitive = scheduling_primitive_triangle_strip, .comparison = scheduling_comparison_always
+            };
             auto written = scheduling::texture(0U, shown, access);
             auto read = scheduling::texture(1U, picture);
             written.plane = number;

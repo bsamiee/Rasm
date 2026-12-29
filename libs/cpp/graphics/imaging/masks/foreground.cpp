@@ -19,6 +19,7 @@
 #include "graphics/imaging/motion.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+#include "graphics/shading/kernel.h"
 
 namespace graphics::imaging {
 

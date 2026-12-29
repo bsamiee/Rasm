@@ -66,9 +66,8 @@ auto noise_values(Plan& plan, const imaging_noise_mask& mask, Resource ranks, co
 }
 
 auto planned(const imaging_noise_mask& mask, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(within("width", request.width, 1.0, imaging_noise_mask_limit_texels),
-        within("height", request.height, 1.0, imaging_noise_mask_limit_texels / request.width),
-        within("frames", mask.frames, 1.0, request.height))
+    return within("width", request.width, 1.0, imaging_noise_mask_limit_texels)
+        .and_then([&] { return every(within("height", request.height, 1.0, imaging_noise_mask_limit_texels / request.width), within("frames", mask.frames, 1.0, request.height)); })
         .and_then([&] { return within("height", request.height, request.height / mask.frames * mask.frames, request.height / mask.frames * mask.frames); })
         .and_then([&] { return within_limits(mask, mask.spread, mask.persistence); })
         .transform([&] {
@@ -76,7 +75,7 @@ auto planned(const imaging_noise_mask& mask, const scheduling_request& request) 
             const auto content = plan.picture(scheduling_format_rgba32_float);
             const auto ranks = as_role(imaging_noise_mask_role_ranks, content);
             const auto order = plan.holds(imaging_noise_mask_role_ranks) ? plan.supplied(imaging_noise_mask_role_ranks, content) : ranked_noise(plan, mask, ranks);
-            noise_values(plan, mask, order, as_role(imaging_noise_mask_role_mask, content));
+            plan.deliver(imaging_noise_mask_role_mask, noise_values(plan, mask, order, content));
             return plan;
         });
 }

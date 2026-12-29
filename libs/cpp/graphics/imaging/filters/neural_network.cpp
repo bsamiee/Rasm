@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <ranges>
 #include <span>
@@ -151,11 +152,11 @@ auto planned(const imaging_neural_network& network, const scheduling_request& re
             {.records = {Record{pass}}, .constants = {constant(imaging_neural_constant_width, layer.width), constant(imaging_neural_constant_weighs, layer.weighs != 0U)}});
         return Evaluated{.pictures = made, .weights = held.weights + own.size()};
     };
-    static_cast<void>(std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(layers.size())), Evaluated{}, evaluated));
-    std::ranges::for_each(borrowed(network.grade, 1UZ), [&](const imaging_neural_grade& stated) {
+    const auto result = std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(layers.size())), Evaluated{}, evaluated);
+    std::ranges::for_each(grade, [&](const imaging_neural_grade& stated) {
         plan.output({.function = "imaging_bilateral_grid", .cut = scheduling_axis_flags_all},
             as_role(imaging_neural_role_graded, any),
-            {.resources = {plan.required(imaging_neural_role_picture, any), cells}, .records = {Record{stated}}});
+            {.resources = {plan.required(imaging_neural_role_picture, any), result.pictures.front()}, .records = {Record{stated}}});
     });
     return plan;
 }

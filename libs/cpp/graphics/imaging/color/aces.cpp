@@ -23,25 +23,36 @@ namespace {
 constexpr auto reference = double{imaging_aces_reference};
 constexpr auto hues = double{imaging_aces_hues};
 constexpr shading_color_gamut acescg{
-    .to_xyz = {.c0 = {0.6624541811F, 0.2722287168F, -0.0055746495F}, .c1 = {0.1340042065F, 0.6740817658F, 0.0040607335F}, .c2 = {0.1561876870F, 0.0536895174F, 1.0103391003F}},
-    .from_xyz = {.c0 = {1.6410233797F, -0.6636628587F, 0.0117218943F}, .c1 = {-0.3248032942F, 1.6153315917F, -0.0082844420F}, .c2 = {-0.2364246952F, 0.0167563477F, 0.9883948585F}}
+    .to_xyz =
+        {.c0 = {.x = 0.6624541811F, .y = 0.2722287168F, .z = -0.0055746495F},
+            .c1 = {.x = 0.1340042065F, .y = 0.6740817658F, .z = 0.0040607335F},
+            .c2 = {.x = 0.1561876870F, .y = 0.0536895174F, .z = 1.0103391003F}},
+    .from_xyz = {
+        .c0 = {.x = 1.6410233797F, .y = -0.6636628587F, .z = 0.0117218943F},
+        .c1 = {.x = -0.3248032942F, .y = 1.6153315917F, .z = -0.0082844420F},
+        .c2 = {.x = -0.2364246952F, .y = 0.0167563477F, .z = 0.9883948585F}
+    }
 };
 constexpr shading_color_gamut cones{
-    .to_xyz = {.c0 = {4.804610951F, 1.0F, -0.04092219F}, .c1 = {-1.627259704F, 1.0F, -0.054915069F}, .c2 = {-0.696F, 1.0F, -8.304F}},
-    .from_xyz = {.c0 = {0.1554375873F, -0.1557012553F, 0.0002636679554F}, .c1 = {0.2539009575F, 0.7523254621F, -0.006226419571F}, .c2 = {0.01754773563F, 0.1036480655F, -0.1211958011F}}
+    .to_xyz = {.c0 = {.x = 4.804610951F, .y = 1.0F, .z = -0.04092219F}, .c1 = {.x = -1.627259704F, .y = 1.0F, .z = -0.054915069F}, .c2 = {.x = -0.696F, .y = 1.0F, .z = -8.304F}},
+    .from_xyz = {
+        .c0 = {.x = 0.1554375873F, .y = -0.1557012553F, .z = 0.0002636679554F},
+        .c1 = {.x = 0.2539009575F, .y = 0.7523254621F, .z = -0.006226419571F},
+        .c2 = {.x = 0.01754773563F, .y = 0.1036480655F, .z = -0.1211958011F}
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto scaled(const packed_float3& color, float share) -> packed_float3 { return {share * color.x, share * color.y, share * color.z}; }
+auto scaled(const packed_float3& color, float share) -> packed_float3 { return {.x = share * color.x, .y = share * color.y, .z = share * color.z}; }
 
 auto adapted(const shading_color_gamut& gamut, float adaptation) -> shading_color_gamut {
     const auto& [red, green, blue] = gamut.to_xyz;
-    const auto white = shading_transformed(cones.from_xyz, {red.x + green.x + blue.x, red.y + green.y + blue.y, red.z + green.z + blue.z});
-    const packed_float3 gain{adaptation / white.x, adaptation / white.y, adaptation / white.z};
+    const auto white = shading_transformed(cones.from_xyz, {.x = red.x + green.x + blue.x, .y = red.y + green.y + blue.y, .z = red.z + green.z + blue.z});
+    const packed_float3 gain{.x = adaptation / white.x, .y = adaptation / white.y, .z = adaptation / white.z};
     const auto taken = [&](const packed_float3& primary) {
         const auto cone = shading_transformed(cones.from_xyz, primary);
-        return packed_float3{cone.x * gain.x, cone.y * gain.y, cone.z * gain.z};
+        return packed_float3{.x = cone.x * gain.x, .y = cone.y * gain.y, .z = cone.z * gain.z};
     };
     const auto given = [&](const packed_float3& cone, float share) { return shading_transformed(gamut.from_xyz, scaled(cone, 1.0F / share)); };
     return {
@@ -63,12 +74,16 @@ auto rendered(double peak, const shading_color_gamut& limit) -> imaging_aces_ren
     constexpr double surround = 0.59;
     constexpr auto contrast = double{imaging_aces_contrast};
     constexpr float chroma = 4.0F * 100.0F * 43.0F * 0.9F;
-    const double k = 1.0 / std::pow(field + 1.0, 4.0);
-    const double adaptation = (0.2 * k * field) + (0.1 * (1.0 - k) * (1.0 - k) * std::cbrt(field));
+    const double dark = 1.0 / std::pow(field + 1.0, 4.0);
+    const double adaptation = (0.2 * dark * field) + (0.1 * (1.0 - dark) * (1.0 - dark) * std::cbrt(field));
     const double white = compressed(adaptation);
     const double gamma = surround * (1.48 + std::sqrt(background / reference));
     const auto unit = static_cast<float>(1.0 / (3.05 * white));
-    const packed_float3x3 opponents{.c0 = {2.0F * unit, chroma, chroma / 9.0F}, .c1 = {unit, -12.0F / 11.0F * chroma, chroma / 9.0F}, .c2 = {unit / 20.0F, chroma / 11.0F, -2.0F / 9.0F * chroma}};
+    const packed_float3x3 opponents{
+        .c0 = {.x = 2.0F * unit, .y = chroma, .z = chroma / 9.0F},
+        .c1 = {.x = unit, .y = -12.0F / 11.0F * chroma, .z = chroma / 9.0F},
+        .c2 = {.x = unit / 20.0F, .y = chroma / 11.0F, .z = -2.0F / 9.0F * chroma}
+    };
     constexpr float per_opponent = 1.0F / (1403.0F * chroma);
     const auto lightness = [&](double luminance) { return reference * std::pow(compressed(luminance * adaptation / reference) / white, gamma); };
 
@@ -92,7 +107,7 @@ auto rendered(double peak, const shading_color_gamut& limit) -> imaging_aces_ren
     const auto opponent = [&](const shading_color_gamut& from, const packed_float3& light) {
         const auto cone = shading_transformed(from.to_xyz, light);
         const auto response = [](float taken) static { return static_cast<float>(compressed(double{taken})); };
-        return shading_transformed(opponents, {response(cone.x), response(cone.y), response(cone.z)});
+        return shading_transformed(opponents, {.x = response(cone.x), .y = response(cone.y), .z = response(cone.z)});
     };
     const auto hue = [&](const shading_color_gamut& from, const packed_float3& light) {
         const auto aab = opponent(from, light);
@@ -103,10 +118,17 @@ auto rendered(double peak, const shading_color_gamut& limit) -> imaging_aces_ren
         constexpr auto halvings = 48U;
         const double achromatic = std::pow(brightest / reference, 1.0 / gamma);
         const auto span = graphics::shading::bisected<halvings>(
-            graphics::shading::Bisection{0.0, 8.0 * hit}, [&](double light) { return double{opponent(reach_cones, scaled(corner, static_cast<float>(light))).x} < achromatic; });
+            graphics::shading::Bisection{.before = 0.0, .after = 8.0 * hit}, [&](double light) { return double{opponent(reach_cones, scaled(corner, static_cast<float>(light))).x} < achromatic; });
         return scaled(corner, static_cast<float>(span.after));
     };
-    constexpr std::array<packed_float3, 6> corners{{{1.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 0.0F}, {0.0F, 1.0F, 0.0F}, {0.0F, 1.0F, 1.0F}, {0.0F, 0.0F, 1.0F}, {1.0F, 0.0F, 1.0F}}};
+    constexpr std::array<packed_float3, 6> corners{
+        {{.x = 1.0F, .y = 0.0F, .z = 0.0F},
+            {.x = 1.0F, .y = 1.0F, .z = 0.0F},
+            {.x = 0.0F, .y = 1.0F, .z = 0.0F},
+            {.x = 0.0F, .y = 1.0F, .z = 1.0F},
+            {.x = 0.0F, .y = 0.0F, .z = 1.0F},
+            {.x = 1.0F, .y = 0.0F, .z = 1.0F}}
+    };
     std::vector<float> knots;
     knots.append_range(corners | std::views::transform([&](const packed_float3& corner) { return hue(reach_cones, reached(corner)); }));
     knots.append_range(corners | std::views::transform([&](const packed_float3& corner) { return hue(limit_cones, scaled(corner, static_cast<float>(ceiling))); }));
@@ -117,7 +139,9 @@ auto rendered(double peak, const shading_color_gamut& limit) -> imaging_aces_ren
     imaging_aces_rendering rendering{
         .aab_from_cone = opponents,
         .cone_from_aab =
-            {.c0 = scaled({460.0F, 460.0F, 460.0F}, 1.0F / (1403.0F * unit)), .c1 = scaled({451.0F, -891.0F, -220.0F}, per_opponent), .c2 = scaled({288.0F, -261.0F, -6300.0F}, per_opponent)},
+            {.c0 = scaled({.x = 460.0F, .y = 460.0F, .z = 460.0F}, 1.0F / (1403.0F * unit)),
+                .c1 = scaled({.x = 451.0F, .y = -891.0F, .z = -220.0F}, per_opponent),
+                .c2 = scaled({.x = 288.0F, .y = -261.0F, .z = -6300.0F}, per_opponent)},
         .reach_to_cone = reach_cones.to_xyz,
         .reach_from_cone = reach_cones.from_xyz,
         .limit_to_cone = limit_cones.to_xyz,

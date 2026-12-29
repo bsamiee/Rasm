@@ -19,7 +19,6 @@ namespace graphics::imaging {
 
 namespace {
 
-using scheduling::as_role;
 using scheduling::every;
 using scheduling::Plan;
 using scheduling::plane;
@@ -43,7 +42,7 @@ auto planned(const imaging_poisson_problem& problem, const scheduling_request& r
         .joints = plan.supplied(imaging_poisson_role_joints)
     };
     return asked.accepted().transform([&] {
-        asked.solved(plan, as_role(imaging_poisson_role_result, plan.picture(scheduling_format_any)));
+        plan.deliver(imaging_poisson_role_result, asked.solved(plan, plan.picture(scheduling_format_any)));
         return std::move(plan);
     });
 }
@@ -110,7 +109,7 @@ auto Potential::settled(Plan& plan, const scheduling_resource& result) const -> 
     std::ranges::generate(channels | std::views::take(problem.channels), [&] { return made(true, scheduling_format_r32_float); });
     const auto prepare = [&](std::uint32_t channel) {
         plan.update({.function = "imaging_poisson_prepare", .grid = {cells[0], cells[1], 1U}, .cut = scheduling_axis_flags_all},
-            std::array{wanted, finest.faces, finest.drains, channels.at(channel)},
+            std::array{wanted, finest.faces, finest.drains, channels[channel]},
             {.resources = {source, slopes, guide, mask, held, joints, start}, .records = {stated(channel)}},
             scheduling_access_written);
     };
@@ -121,7 +120,7 @@ auto Potential::settled(Plan& plan, const scheduling_resource& result) const -> 
 
     const bool steers = cut || (joins[0] && filled[0]) || (joins[1] && filled[1]);
     const auto solve = [&](std::uint32_t channel) {
-        const Multigrid::Equation equation{.solution = channels.at(channel), .source = wanted};
+        const Multigrid::Equation equation{.solution = channels[channel], .source = wanted};
         steers ? grid.steer(plan, equation, problem.cycles) : grid.solve(plan, equation, problem.cycles);
     };
     solve(0U);

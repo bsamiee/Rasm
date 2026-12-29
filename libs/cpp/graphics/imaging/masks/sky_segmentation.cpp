@@ -32,7 +32,7 @@ using scheduling::within_limits;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Heading : std::uint32_t { right, left, down, up };
+enum class Heading : std::uint8_t { right, left, down, up };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -47,7 +47,7 @@ auto swept(Plan& plan, Resource coarse, const scheduling_resource& cells, const 
             .cut = scheduling_axis_flags_all,
             .weight = static_cast<float>(across ? cells.extent[0] : cells.extent[1])
         };
-        return plan.run(pass, cells, {.resources = {coarse, reached}, .records = {Record{sky}, Record{std::to_underlying(heading)}}});
+        return plan.run(pass, cells, {.resources = {coarse, reached}, .records = {Record{sky}, Record{std::uint32_t{std::to_underlying(heading)}}}});
     });
 }
 

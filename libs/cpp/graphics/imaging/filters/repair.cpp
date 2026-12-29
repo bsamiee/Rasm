@@ -47,7 +47,7 @@ struct Donors {
 };
 
 struct Found {
-    Resource places;
+    Resource places{};
     Reach reach;
 };
 

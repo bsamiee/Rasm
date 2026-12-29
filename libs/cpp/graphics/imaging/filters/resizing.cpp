@@ -17,6 +17,8 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/textures.h"
 #include "resizing.h"
 
 namespace graphics::imaging {
@@ -108,7 +110,7 @@ auto resized(Plan& plan, Resource picture, const imaging_resizing& resizing, con
     const std::array axes{axis_of(resizing, output, 0U), axis_of(resizing, output, 1U)};
     const auto sides = axes[0].transposed != 0U ? std::array{resizing.rows, resizing.columns} : std::array{resizing.columns, resizing.rows};
     const auto changes = [&](const Resized_axis& axis) {
-        return axis.texels != axis.whole || sides.at(axis.upright) != std::span{output.extent}[axis.upright] || std::int64_t{axis.first} + axis.origin != 0 || axis.mirrored + axis.transposed != 0U;
+        return axis.texels != axis.whole || sides[axis.upright] != std::span{output.extent}[axis.upright] || std::int64_t{axis.first} + axis.origin != 0 || axis.mirrored + axis.transposed != 0U;
     };
     const bool same = std::ranges::none_of(axes, changes);
     const auto steps = axes | std::views::take(same ? 1 : 2) | std::views::filter([&](const Resized_axis& axis) {

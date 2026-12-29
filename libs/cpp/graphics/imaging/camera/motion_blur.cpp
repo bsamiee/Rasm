@@ -56,8 +56,10 @@ auto turned_away(const packed_float4x4& pose, const imaging_motion_tiles& tiles)
     constexpr auto places = 5U;
     const auto& [right, down, forward, corner] = pose.rows;
     const auto moved = [&](std::uint32_t index) {
-        const auto x = static_cast<float>(tiles.origin.x) + static_cast<float>(tiles.width * (index % places)) / static_cast<float>(places - 1U);
-        const auto y = static_cast<float>(tiles.origin.y) + static_cast<float>(tiles.height * (index / places)) / static_cast<float>(places - 1U);
+        const auto row = index / places;
+        const auto column = index % places;
+        const auto x = static_cast<float>(tiles.origin.x) + static_cast<float>(tiles.width * column) / static_cast<float>(places - 1U);
+        const auto y = static_cast<float>(tiles.origin.y) + static_cast<float>(tiles.height * row) / static_cast<float>(places - 1U);
         const auto depth = x * right.w + y * down.w + corner.w;
         const auto away = std::hypot((x * right.x + y * down.x + corner.x) / depth - x, (x * right.y + y * down.y + corner.y) / depth - y);
         return depth > 0.0F ? away : std::numeric_limits<float>::infinity();
