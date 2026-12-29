@@ -717,7 +717,7 @@ auto Scene::number_in(const Scene& then, std::uint32_t instance) const -> std::u
 
 // --- [VIEWS]
 
-auto View::of(const CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass, std::shared_ptr<const Scene> scene, std::optional<const View&> before) -> std::expected<View, values::Rhino_error> {
+auto Shaded_view::of(const CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass, std::shared_ptr<const Scene> scene, std::optional<const Shaded_view&> before) -> std::expected<Shaded_view, values::Rhino_error> {
     return data::outcomes::present(pass.projection(), values::Rhino_error::unsupported).transform([&](const ON_Xform& world_to_clip) {
         const auto& metadata = pass.metadata.get();
         const auto& seen = pipeline.VP();
@@ -766,7 +766,7 @@ auto View::of(const CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass,
         const auto distance = [&](const rhino_shading_visible& row) { return scene->balls[row.instance].middle.DistanceTo(eye); };
         std::ranges::stable_sort(std::ranges::partition_point(visible, opaque), visible.end(), std::ranges::greater{}, distance);
         const rhino_region& port = metadata.viewport_port;
-        return View{
+        return Shaded_view{
             .camera = lens,
             .scene = std::move(scene),
             .instances = std::move(placed_in_view),
@@ -780,7 +780,7 @@ auto View::of(const CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass,
     });
 }
 
-auto View::shows_same(const View& other) const -> bool {
+auto Shaded_view::shows_same(const Shaded_view& other) const -> bool {
     return scene == other.scene && instances == other.instances && stereo_eye == other.stereo_eye && size.cx == other.size.cx && size.cy == other.size.cy
            && std::ranges::equal(std::as_bytes(std::span{&camera, 1UZ}), std::as_bytes(std::span{&other.camera, 1UZ}));
 }

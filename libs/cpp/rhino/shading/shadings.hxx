@@ -19,7 +19,7 @@ namespace rhino::shading {
 
 class Engine;
 struct Shading;
-struct View;
+struct Shaded_view;
 struct Visibility;
 
 class Shadings {
@@ -48,7 +48,7 @@ private:
 
 struct rhino_shading_snapshot {
     std::shared_ptr<rhino::shading::Engine> engine;
-    std::shared_ptr<const rhino::shading::View> view;
+    std::shared_ptr<const rhino::shading::Shaded_view> view;
     std::weak_ptr<rhino::shading::Shading> shading;
     std::mutex gate{};
     std::optional<std::expected<std::shared_ptr<const rhino::shading::Visibility>, rhino::values::Rhino_error>> drawn{};

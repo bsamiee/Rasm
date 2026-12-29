@@ -267,7 +267,7 @@ auto Entry::start(std::optional<wchar_t> typed, Clock::time_point now) -> void {
         const auto text = typed ? ON_wString{*typed, 1} : format(*source_, source_->formats[field_.format], reading_->value, document_of(authority), format_space(IsBoundToViewport()));
         SetText(text.Array());
         std::ranges::for_each(typed, [&](wchar_t) { sample(read(), now); });
-        std::ranges::for_each(current().and_then(document_of), [&](CRhinoDoc& target) {
+        std::ranges::for_each(current().and_then([](const Authority& held) static { return document_of(held); }), [&](CRhinoDoc& target) {
             TakeKeyboardFocus(&target);
             typed ? SetCaretPosition(text.Length()) : SelectAll();
         });

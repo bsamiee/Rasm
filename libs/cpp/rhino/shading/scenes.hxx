@@ -270,7 +270,7 @@ struct Run {
     bool shown;
 };
 
-struct View {
+struct Shaded_view {
     rhino_shading_camera camera;
     std::shared_ptr<const Scene> scene;
     std::shared_ptr<const std::vector<rhino_shading_visible>> instances;
@@ -282,10 +282,10 @@ struct View {
     int stereo_eye{};
     std::uint64_t generation{};
 
-    static auto of(const CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass, std::shared_ptr<const Scene> scene, std::optional<const View&> before)
-        -> std::expected<View, values::Rhino_error>;
+    static auto of(const CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass, std::shared_ptr<const Scene> scene, std::optional<const Shaded_view&> before)
+        -> std::expected<Shaded_view, values::Rhino_error>;
 
-    auto shows_same(const View& other) const -> bool;
+    auto shows_same(const Shaded_view& other) const -> bool;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
