@@ -321,7 +321,9 @@ inline auto material_detachment::sheets(const Layer_loss& gone) const -> Dual<2>
         const Dual<2> broken = closed > 0.0F ? front.covered * positive_share(front.age - closed) : front.covered;
         const Layer_loss worn{
             .share = broken,
-            .inside = failing ? closed * pace - front.depth : Dual<2>(INFINITY),
+            .inside = !failing        ? Dual<2>(INFINITY)
+                      : closed > 0.0F ? closed * pace - front.depth
+                                      : -front.depth,
             .since = broken.value > 0.0F ? metal::max(front.age.value - closed, 0.0F) : INFINITY,
             .loosened = front.covered,
             .standing = max(front.age, 0.0F),

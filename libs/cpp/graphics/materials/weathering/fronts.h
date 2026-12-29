@@ -381,7 +381,7 @@ inline auto material_preference::operator()(const Surface_state& held, const Dua
 
             auto beside(const Mean_front other) const -> Mean_front {
                 const Dual<2> both = share + other.share;
-                return both.value > 0.0F ? Mean_front{(age * share + other.age * other.share) / both, both - share * other.share} : Mean_front{};
+                return share.value <= 0.0F ? other : other.share.value <= 0.0F ? *this : Mean_front{(age * share + other.age * other.share) / both, both - share * other.share};
             }
         };
 
@@ -504,7 +504,7 @@ inline auto material_preference::operator()(const Surface_state& held, const Dua
             const Dual<2> reached = shape_coverage(-passed);
             const Dual<2> spotted = (1.0F - reached) * mean.share;
             const Dual<2> covered = reached + spotted;
-            const Dual<2> smaller = safe_div(min(reached, spotted), covered);
+            const Dual<2> smaller = metal::min(reached.value, spotted.value) > 0.0F ? min(reached, spotted) / covered : Dual<2>();
             const bool nearer = reached.value >= spotted.value;
             const Dual<2> seen = nearer ? 1.0F - smaller : smaller;
             const Dual<2> unresolved = nearer ? smaller : 1.0F - smaller;
