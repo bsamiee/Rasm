@@ -1,5 +1,6 @@
 #pragma once
 
+#ifdef __METAL_VERSION__
 #include "flow.hxx"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -68,3 +69,5 @@ struct Transport {
         return metal::dot(along_axes(along), 1.0F);
     }
 };
+
+#endif

@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <ranges>
 
 #include "graphics/effects/particles/sprites.h"
 #include "graphics/imaging/camera/lens.h"
@@ -19,16 +20,16 @@ using Catch::Matchers::WithinRel;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-auto lit(float radius, float moved, float distance = 0.0F) -> double {
-    constexpr auto side = 64U;
+constexpr auto side = 64U;
+
+auto lit(const test::metal::Operation_stage& stage, packed_float2 jitter, float radius, float moved, float distance) -> double {
     constexpr auto shutter = 0.1F;
-    constexpr shading_camera_view view{
-        .camera = {
-            .view_to_world = {{{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {5.0F, 5.0F, 9.0F, 1.0F}}},
-            .lens = {.kind = shading_camera_projection_rectilinear, .width = side, .height = side, .size = {1.0F, 1.0F}}
-        }
+    const shading_camera_view view{
+        .camera =
+            {.view_to_world = {{{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {5.0F, 5.0F, 9.0F, 1.0F}}},
+                .lens = {.kind = shading_camera_projection_rectilinear, .width = side, .height = side, .size = {1.0F, 1.0F}}},
+        .jitter = jitter
     };
-    const test::metal::Operation_stage stage{side, side, SIMULATION_SHADERS};
     const simulation_particle grain{
         .position = {5.0F, 5.0F, 5.0F},
         .radius = radius,
@@ -65,13 +66,21 @@ auto lit(float radius, float moved, float distance = 0.0F) -> double {
 
 TEST_CASE("a grain sends as much light through a pixel, a disc or a streak as its size gives", "[native][gpu][particles]") {
     @autoreleasepool {
-        const auto small = lit(0.01F, 0.0F);
+        const test::metal::Operation_stage stage{side, side, SIMULATION_SHADERS};
+        const auto average = [&](float radius, float moved, float distance = 0.0F) {
+            constexpr auto samples = 4U;
+            const auto offset = [](unsigned at) static { return (static_cast<float>(at) + 0.5F) / samples - 0.5F; };
+            return std::ranges::fold_left(std::views::indices(samples * samples), 0.0, [&](double sum, unsigned at) {
+                return sum + lit(stage, {offset(at % samples), offset(at / samples)}, radius, moved, distance);
+            }) / (samples * samples);
+        };
+        const auto small = average(0.01F, 0.0F);
         REQUIRE(small > 0.0);
-        CHECK_THAT(lit(0.01F, 0.0F, 4.0F), WithinRel(small, 0.05));
-        CHECK_THAT(lit(0.01F, 0.0F, 1.0F), WithinRel(small, 0.05));
-        CHECK_THAT(lit(0.25F, 0.0F), WithinRel(small, 0.05));
-        CHECK_THAT(lit(0.01F, 1.0F), WithinRel(small, 0.05));
-        CHECK_THAT(lit(0.1F, 1.0F), WithinRel(small, 0.05));
+        CHECK_THAT(average(0.01F, 0.0F, 4.0F), WithinRel(small, 0.05));
+        CHECK_THAT(average(0.01F, 0.0F, 1.0F), WithinRel(small, 0.05));
+        CHECK_THAT(average(0.25F, 0.0F), WithinRel(small, 0.05));
+        CHECK_THAT(average(0.01F, 1.0F), WithinRel(small, 0.05));
+        CHECK_THAT(average(0.1F, 1.0F), WithinRel(small, 0.05));
     }
 }
 

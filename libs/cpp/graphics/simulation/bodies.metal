@@ -54,7 +54,7 @@ constant uint walls_followed [[function_constant(simulation_constant_followed)]]
             metal::max(held.resistance, share.w * resistance)
         };
     });
-    faces.write(1.0F - met.closed, index);
+    faces.write(1.0F - float4(half4(met.closed)), index);
     metal::is_null_texture(walls) ? void() : walls.write(float4(met.velocity, met.resistance), index);
     metal::is_null_texture(skins) ? void() : skins.write(float4(met.skin, 0.0F), index);
 }

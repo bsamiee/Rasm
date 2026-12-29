@@ -44,9 +44,7 @@ auto fastest(const std::vector<std::array<float, 4>>& velocity) -> float {
     return std::ranges::max(velocity | std::views::transform([](const auto& held) static { return std::max({std::abs(held[0]), std::abs(held[1]), std::abs(held[2])}); }));
 }
 
-auto away(const Setting& setting, std::size_t cell, packed_float3 point) -> float {
-    const auto width = setting.resolution.cell;
-    const auto side = static_cast<std::size_t>(std::lround(setting.domain.size.x / width));
+auto away(std::size_t side, float width, std::size_t cell, packed_float3 point) -> float {
     const auto along = [&](std::size_t step, float to) { return (static_cast<float>(cell / step % side) + 0.5F) * width - to; };
     return std::hypot(along(1U, point.x), along(side, point.y), along(side * side, point.z));
 }
@@ -56,15 +54,19 @@ auto away(const Setting& setting, std::size_t cell, packed_float3 point) -> floa
 // --- [FLOW]
 
 TEST_CASE_METHOD(Library, "a projected flow carries as much into every free cell as out of it", "[native][gpu][simulation]") {
-    const auto [solver, blocked, side] = GENERATE(table<simulation_solver, bool, std::uint32_t>(
+    const auto [solver, blocked, requested] = GENERATE(table<simulation_solver, bool, std::uint32_t>(
         {{simulation_solver_transform, false, 32U}, {simulation_solver_multigrid, false, 32U}, {simulation_solver_multigrid, false, 60U}, {simulation_solver_automatic, true, 32U}}));
-    const std::array steps{1UZ, std::size_t{side}, std::size_t{side} * side};
-    const auto setting = plume(solver, blocked, side);
+    auto setting = plume(solver, blocked, requested);
+    setting.sources.front().active.y = 0.2F;
+    std::array<std::uint32_t, 3> cells{};
+    simulation_domain_cells_read(&setting.domain, setting.resolution.cell, cells.data());
+    const auto side = std::size_t{cells.front()};
+    const auto width = setting.domain.size.x / static_cast<float>(side);
+    const std::array steps{1UZ, side, side * side};
     const auto velocity = Fluid{*this, setting}.at(0.4, simulation_quantity_velocity);
     const auto gained = [&](std::size_t cell) {
         const bool inner = std::ranges::all_of(steps, [&](std::size_t step) { return cell / step % side > 0U && cell / step % side < side - 1U; });
-        const bool free =
-            std::ranges::all_of(setting.bodies, [&](const simulation_body& body) { return away(setting, cell, body.shape.center) >= body.shape.radius + 2.0F * setting.resolution.cell; });
+        const bool free = std::ranges::all_of(setting.bodies, [&](const simulation_body& body) { return away(side, width, cell, body.shape.center) >= body.shape.radius + 2.0F * width; });
         const auto through = [&](std::size_t axis) { return velocity[cell + steps[axis]][axis] - velocity[cell][axis]; };
         return inner && free ? std::abs(through(0U) + through(1U) + through(2U)) : 0.0F;
     };

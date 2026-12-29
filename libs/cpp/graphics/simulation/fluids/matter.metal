@@ -49,7 +49,7 @@ struct Records {
     metal::texture3d<float, metal::access::write> alternate;
 
     auto write(const Stained held, const uint3 at, const uint pass, const uint turn) const -> void {
-        const float4 lanes = dithered(held.matter.lanes(), uint4(at, pass), turn);
+        const float4 lanes = dithered(held.matter.lanes(), uint4(pass), turn);
         const float4 stain = dithered(held.stain, uint4(at.yzx, pass), turn);
         matter.write(lanes, at);
         metal::is_null_texture(color) ? void() : color.write(float4(stain.rgb, lanes.z), at);

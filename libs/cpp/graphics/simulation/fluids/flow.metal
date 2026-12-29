@@ -291,7 +291,7 @@ static inline auto capillary(const Grid grid, const metal::texture3d<float, meta
         drains.write(float4(drain + metal::select(float3(0.0F), float3(plates), mobile), pin), index);
         output.write(float4(start, 0.0F), index);
     };
-    metal::is_null_texture(source) ? output.write(dithered(float4(speed, 0.0F), uint4(index, 0U), step.turn), index) : viscous();
+    metal::is_null_texture(source) ? output.write(dithered(float4(speed, 0.0F), uint4(0U), step.turn), index) : viscous();
 }
 
 // --- [PROJECTION]
@@ -318,7 +318,8 @@ static inline auto capillary(const Grid grid, const metal::texture3d<float, meta
         return (above - below) / grid.spacing[axis];
     };
     const auto pressed = [&] { return float(wide_sum(balance.swelled)) / (balance_steps * float(metal::max(balance.cells, 1U)) * step.interval); };
-    const float swelling = acceleration.read(index).w - (step.sealed != 0U ? pressed() : 0.0F);
+    const bool open = free || faces.read(index).w > 0.0F;
+    const float swelling = open ? acceleration.read(index).w - (step.sealed != 0U ? pressed() : 0.0F) : 0.0F;
     source.write(float4(metal::dot(along_axes(leaving), 1.0F) - swelling), index);
 }
 

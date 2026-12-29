@@ -352,7 +352,9 @@ auto tabled(Plan& plan, const Lowered& design, bool gridded) -> Resource {
             apart.update(
                 {.function = gridded ? "simulation_grid_moments" : "simulation_source_weights", .grid = {std::ranges::fold_left(std::span{table.lattice.cells}, 1U, std::multiplies{}), 1U, 1U}},
                 held,
-                {.records = {Record{table}, Record{source.rows.bytes}}, .constants = {scheduling::constant(simulation_constant_followed, source.rows.follows ? 1U : 0U)}, .handles = bound.handles(source.rows, 1U)});
+                {.records = {Record{table}, Record{source.rows.bytes}},
+                    .constants = {scheduling::constant(simulation_constant_followed, source.rows.follows ? 1U : 0U)},
+                    .handles = bound.handles(source.rows, 1U)});
         });
         return gridded ? held : scheduling::summed(apart, held, cells);
     };
@@ -436,8 +438,9 @@ auto planned(const simulation_particle_step& step, const scheduling_request& req
                                 | std::ranges::to<std::vector>();
             std::ranges::for_each(broods | std::views::pairwise, [&](const auto& generation) {
                 const auto& [before, brood] = generation;
-                const auto asked =
-                    plan.run(over_each("simulation_particles_give", next_store), places, {.resources = {next, next_homes, order, before, next_store}, .records = settings, .constants = {fields}, .handles = handles});
+                const auto asked = plan.run(over_each("simulation_particles_give", next_store),
+                    places,
+                    {.resources = {next, next_homes, order, before, next_store}, .records = settings, .constants = {fields}, .handles = handles});
                 const auto owed = scheduling::summed(plan, asked, step.capacity, next_store);
                 plan.update(once("simulation_particles_share"), std::array{brood, next_store}, {.resources = {owed}, .records = {Record{made.frame}}});
                 plan.update(over_each("simulation_particles_hand", brood), std::array{next, next_homes, order}, reads({births, kept, owed, held, company.starts, company.sorted}, brood));
