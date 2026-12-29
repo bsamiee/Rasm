@@ -581,7 +581,7 @@ inline auto material_girth::split(const material_fracture_network& furrows, cons
             const Band_spectrum own = Pigment::from(Band_spectrum::reflecting(surface.base.rgb, surface.metamerism)).absorption;
             const Band_spectrum seen = Pigment{own.mapped(further, [&](const float4 had, const float4 more) { return shade * metal::max(had + more, 0.0F); }), 1.0F}.opaque();
             return with<&shading_surface_properties::base, &shading_surface_properties::metamerism, &shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness>(
-                surface, float4(seen.color(), 1.0F), seen.metamerism(), roughness, roughness);
+                surface, float4(metal::saturate(seen.color()), 1.0F), seen.metamerism(), roughness, roughness);
         });
     };
     const auto faced = [&](const uint step, const Faced& before) __attribute__((always_inline)) -> Faced {

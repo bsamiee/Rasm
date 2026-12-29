@@ -562,7 +562,7 @@ overlaid(const shading_surface_properties bed, const shading_surface_properties 
     const auto under = [&](const shading_surface_properties part, const float3 seen) __attribute__((always_inline)) {
         const float4 left(safe_div(seen, tint), 1.0F);
         return with<&shading_surface_properties::base, &shading_surface_properties::conductor, &shading_surface_properties::subsurface>(
-            part, part.base * left, part.conductor * left, part.subsurface * left);
+            part, metal::saturate(part.base * left), part.conductor * left, metal::saturate(part.subsurface * left));
     };
     return phase_mixed(under(veil, float3(1.0F)), under(clear, clear.coat.rgb), straight);
 }
