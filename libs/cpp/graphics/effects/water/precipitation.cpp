@@ -250,7 +250,7 @@ auto planned(const effect_precipitation_scene& scene, const scheduling_request& 
                         sent[1],
                         gusts,
                         plan.supplied(effect_precipitation_role_crystal, {.kind = scheduling_resource_kind_volume})},
-                .records = {Record{frame}, Record{populations}, Record{borrowed(scene.lamps, scene.lamp_count)}},
+                .records = {Record{frame}, scheduling::listed(populations, effect_precipitation_population{}), scheduling::listed(borrowed(scene.lamps, scene.lamp_count), shading_light{})},
                 .handles = handles,
                 .reach = {Reach{}, Reach{}, Reach{}, Reach{}, everywhere}});
         return plan;

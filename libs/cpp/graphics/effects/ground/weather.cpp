@@ -123,7 +123,7 @@ auto planned(const effect_ground_weather_scene& scene, const scheduling_request&
                         plan.supplied(effect_ground_weather_role_cover),
                         seen.light,
                         seen.beyond},
-                .records = {Record{frame_of(scene, spells, seen)}, Record{settled}},
+                .records = {Record{frame_of(scene, spells, seen)}, scheduling::listed(settled, effect_ground_spell{})},
                 .handles =
                     {{.record = 0U,
                         .offset = offsetof(effect_ground_weather_scene, surroundings) + offsetof(shading_light_environment, radiance),

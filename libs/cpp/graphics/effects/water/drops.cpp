@@ -151,7 +151,7 @@ auto formed(Plan& plan, const effect_drops_scene& scene, effect_drops_frame fram
     constexpr auto drops_pair = 0U;
     constexpr auto film_pair = 1U;
     const auto most = scene.drops.capacity;
-    const auto strokes = scene.stroke_count == 0U ? Record{effect_drops_stroke{}} : Record{borrowed(scene.strokes, scene.stroke_count)};
+    const auto strokes = scheduling::listed(borrowed(scene.strokes, scene.stroke_count), effect_drops_stroke{});
     const auto each_drop = [&](const char* function) { return scheduling_pass{.function = function, .grid = {most, 1U, 1U}, .cut = scheduling_axis_flags_x}; };
     const auto across_film = [&](float side) { return static_cast<std::uint32_t>(std::ceil(side / frame.texel)); };
     const auto list = buffer(std::uint64_t{most} * sizeof(effect_drop));

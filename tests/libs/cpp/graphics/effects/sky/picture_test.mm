@@ -142,7 +142,9 @@ TEST_CASE("Sun and sky share the light on level ground as sun photometers find l
             const auto rise = std::numbers::pi * (0.5 - ((row + 0.5) / down));
             return held + (luminance(drawn[at]) * std::sin(rise) * std::cos(rise) * 2 * std::numbers::pi * std::numbers::pi / (across * down));
         });
-        CHECK_THAT(luminance(sunlight(scene)) * double{scene.bodies[0].direction.y} / sky, WithinRel(day.share, 0.15));
+        const double direct = luminance(sunlight(scene)) * double{scene.bodies[0].direction.y};
+        CAPTURE(direct, sky);
+        CHECK_THAT(direct / sky, WithinRel(day.share, 0.15));
     }
 }
 

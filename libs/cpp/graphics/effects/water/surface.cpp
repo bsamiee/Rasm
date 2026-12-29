@@ -166,7 +166,7 @@ auto planned(const effect_water_scene& scene, const scheduling_request& request)
         const bool lit = moves && scene.gathering.cells > 0U && sun != lights.end();
         const auto lamp = lit ? static_cast<std::uint32_t>(std::ranges::distance(lights.begin(), sun)) + 1U : 0U;
         shown.gathering = lit && std::max(scene.gathering.size, scene.bands.tile) <= 0.0F ? over_bed(scene, seen.whole, *sun) : scene.gathering;
-        const Record lamps{lights};
+        const auto lamps = scheduling::listed(lights, shading_light{});
         const auto net = gathered(plan, shown, lamps, lamp, waves, ripples);
         plan.output({.function = "effect_water_drawn", .weight = static_cast<float>(scene.steps * scene.bands.count + 1U)},
             as_role(effect_water_role_picture, plan.picture(scheduling_format_any)),
