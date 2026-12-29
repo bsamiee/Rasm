@@ -176,8 +176,8 @@ template <typename Depth>
 
 static inline auto step_edge(const float share, const float growth, const float focus = 0.0F) -> float {
     const float away = share - focus;
-    const float side = metal::max(away < 0.0F ? focus : 1.0F - focus, FLT_MIN);
-    const float ratio = metal::abs(away) / side;
+    const float side = away < 0.0F ? focus : 1.0F - focus;
+    const float ratio = safe_div(metal::abs(away), side);
     return focus + metal::copysign(side * (growth == 2.0F ? ratio * ratio : metal::powr(ratio, growth)), away);
 }
 
