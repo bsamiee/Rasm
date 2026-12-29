@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Runtime.CompilerServices;
+using Rasm.RhinoCommon.Modeling.Analysis;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.RhinoCommon.Modeling.Meshes;
 using Rasm.RhinoCommon.Modeling.Placement;
@@ -313,9 +314,13 @@ public closed record GeometrySplit : IOperation<GeometryBase, SplitShapes<Geomet
         => Calls.Copied(brep).Map(whole => new SplitShapes<Brep>(whole) { Findings = cutters is 0 ? [] : [new Finding.Unused(toSeq(Range(0, cutters)))] });
 
     internal static IO<SplitShapes<Brep>> Shells(Brep brep)
-        => Shapes<Brep>.Mapped(() => (Brep.SplitDisjointPieces(brep, out List<int[]> map), map)).Bind(parts => parts.Values.IsEmpty
-            ? Scopes.Transfer(Calls.Of(brep.DuplicateBrep), BrepEdit.Outward).Map(whole => new SplitShapes<Brep>(whole) { Sources = [toSeq(Range(0, brep.Faces.Count))] })
-            : IO.pure(new SplitShapes<Brep>(parts.Values) { Sources = parts.Sources }));
+        => from faces in IO.lift(() => toSeq(Range(0, brep.Faces.Count)).Strict())
+           let shells = TopologyGraph.Partition(faces, brep.Edges.Select(static edge => edge.AdjacentFaces())
+               .SelectMany(static adjacent => adjacent.Zip(adjacent.Skip(1))))
+           let sources = shells.SetCount > 1 ? toSeq(faces.GroupBy(shells.FindSet)).Map(static shell => toSeq(shell).Strict()).Strict() : Seq(faces)
+           from pieces in Scopes.Transfer(sources.Map(indices =>
+               Scopes.Transfer(Calls.Of(() => indices.Count == faces.Count ? brep.DuplicateBrep() : brep.DuplicateSubBrep(indices)), BrepEdit.Outward)))
+           select new SplitShapes<Brep>(pieces) { Sources = sources };
 
     // --- [MESHES]
 
