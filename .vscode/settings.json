@@ -16,6 +16,8 @@
     // --- [CMAKE] -----------------------------------------------------------------------
 
     "cmake.allowUnsupportedPresetsVersions": true,
+    "cmake.cmakePath": "${workspaceFolder}/.cache/editor-tools/bin/cmake",
+    "cmake.configureOnOpen": false,
 
     // --- [CSS] -------------------------------------------------------------------------
 

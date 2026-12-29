@@ -109,13 +109,9 @@ typedef struct SUBJECT(age) material_corrosion_system {
 #ifdef __METAL_VERSION__
     auto air(const Surface_state& held, const shading_climate climate) const -> struct Local_air;
 
-    auto settled(const Surface_state& held, const Dual<2> amount, const float years, const float3 mottle) const -> Surface_state {
+    [[gnu::always_inline]] auto settled(const Surface_state& held, const Dual<2> amount, const float years, const float3 mottle) const -> Surface_state {
         const material_deposit& matter = outer[0].matter;
-        const auto deposited = [&] {
-            const Dual<2> depth = saturating_growth(amount, 1.0F / matter.scattering);
-            return Deposit{depth, 0.5F * years, mottle}.laid(held, matter, 1.0F, held.constituent);
-        };
-        return amount.value * matter.scattering > FLT_EPSILON ? deposited() : held;
+        return amount.value * matter.scattering > FLT_EPSILON ? Deposit{saturating_growth(amount, 1.0F / matter.scattering), 0.5F * years, mottle}.laid(held, matter, 1.0F, held.constituent) : held;
     }
 
     auto balanced(const struct Local_air air, const Dual<2> years) const -> struct Corrosion_balance;

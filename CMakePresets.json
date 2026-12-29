@@ -31,7 +31,7 @@
         {
             "name": "tidy",
             "hidden": true,
-            "environment": { "CLANG_TIDY": "$env{CLANG_TIDY_LAUNCHER}clang-tidy;-p;.;--experimental-custom-checks;--allow-enabling-analyzer-alpha-checkers;--config-file=${sourceDir}/.clang-tidy;--checks=custom-*$env{CLANG_TIDY_MODE}", "CLANG_TIDY_MODE": "", "PRESET_DIRECTORY": "lint" },
+            "environment": { "CLANG_TIDY": "$env{CLANG_TIDY_LAUNCHER}clang-tidy;--experimental-custom-checks;--allow-enabling-analyzer-alpha-checkers;--config-file=${sourceDir}/.clang-tidy;--checks=custom-*$env{CLANG_TIDY_MODE}", "CLANG_TIDY_MODE": "", "PRESET_DIRECTORY": "lint" },
             "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "CMAKE_C_CLANG_TIDY": "$env{CLANG_TIDY}", "CMAKE_CXX_CLANG_TIDY": "$env{CLANG_TIDY}", "CMAKE_DISABLE_PRECOMPILE_HEADERS": true, "CMAKE_OBJC_CLANG_TIDY": "$env{CLANG_TIDY}", "CMAKE_OBJCXX_CLANG_TIDY": "$env{CLANG_TIDY}" }
         },
         {

@@ -68,18 +68,20 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
     const auto strayed = [&] { return rough<6U>(sheet_flow, float3(lobe, 4.0F * lobe, lobe), swell.hurst, branch(seed, 4U), smallest); };
     const Dual<2> offset = toes.share * lobe * drag > 0.0F ? strayed() * drag : Dual<2>();
     const Surface_location bed = at.moved(float3(-drag * heading, 0.0F), stream).moved(transverse, offset - drift);
-    const auto section = [&](const Heaped& piece) {
-        const float advance = toe.width > 0.0F ? metal::mix(metal::saturate(toe.width), 1.0F, piece.size) : 1.0F;
-        const auto form = with<&material_piece::length, &material_piece::width>(toe, toe.length * advance, toe.width / advance);
-        const Dual<2> run = piece.along(bed) - 0.5F * (toe.length - form.length) * piece.size;
-        const Heaped_section face = form.section(piece, run, piece.across(bed));
-        const Dual<2> height = max(face.rise + piece.order, 0.0F);
-        const float depth = metal::max(toe.thickness, bed.footprint());
-        const Dual<2> carried_rise = height * smootherstep(saturate(safe_div(-face.edge, depth)));
-        return with<&Heaped_section::support>(face, carried_rise);
+    const auto section = [&](const Heaped& piece) __attribute__((always_inline)) {
+        return by_reference<true>([&]() __attribute__((always_inline)) {
+            const float advance = toe.width > 0.0F ? metal::mix(metal::saturate(toe.width), 1.0F, piece.size) : 1.0F;
+            const auto form = with<&material_piece::length, &material_piece::width>(toe, toe.length * advance, toe.width / advance);
+            const Dual<2> run = piece.along(bed) - 0.5F * (toe.length - form.length) * piece.size;
+            const Heaped_section face = form.section(piece, run, piece.across(bed));
+            const Dual<2> height = max(face.rise + piece.order, 0.0F);
+            const float depth = metal::max(toe.thickness, bed.footprint());
+            const Dual<2> carried_rise = height * smootherstep(saturate(safe_div(-face.edge, depth)));
+            return with<&Heaped_section::support>(face, carried_rise);
+        });
     };
     const auto contact = [&](const Heaped& piece) { return toes.draping * metal::min(folds.wavelength, toe.thickness * piece.size); };
-    const Heap heap = toes.laid(Heap{}, bed, reach, 0U, [&](const Heaped& piece, const Dual<2>, const Dual<2>) {
+    const Heap heap = toes.laid(Heap{}, bed, reach, 0U, [&](const Heaped& piece, const Dual<2>, const Dual<2>) __attribute__((always_inline)) {
         const Heaped_section face = section(piece);
         const float band = contact(piece);
         return with<&Heaped_section::whole>(face, face.edge.value < -band);
@@ -158,12 +160,13 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
                 return metal::mix(emission.rgb * emission.a, below, layer == 0U ? float3(0.0F) : through);
             });
             const float level = luminance(light);
-            return cooled.with<&Surface_state::surface>(with<&shading_surface_properties::emission>(cooled.surface, float4(safe_div(light, float3(level), float3(1.0F)), level)));
+            return float4(safe_div(light, float3(level), float3(1.0F)), level);
         };
-        const Surface_state glowing = core > 0.0F ? lit() : cooled;
+        const auto glowing = with<&shading_surface_properties::emission>(cooled.surface, core > 0.0F ? lit() : cooled.surface.emission);
         const Dual<2> support = spread ? swell(at, branch(seed, 2U)) : shape.rise + piece.order + toes.draping * (heap.piled - shape.support);
         const Dual<2> relief = cooled.height + roped + support;
-        const Surface_state top = glowing.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::age, &Surface_state::constituent>(at, relief, relief, age, 0U);
+        const Surface_state top = cooled.with<&Surface_state::surface, &Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::age, &Surface_state::constituent>(
+            glowing, at, relief, relief, age, 0U);
         const auto rested = [&]() __attribute__((always_inline)) {
             const Dual<2> edge = shape.edge + toe.broken(piece, flow);
             const float band = contact(piece);

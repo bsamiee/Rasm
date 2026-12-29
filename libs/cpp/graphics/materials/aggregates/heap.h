@@ -91,7 +91,7 @@ struct Heap_reach {
     };
 
     MEANING("Scatter at the breadth of a piece, counting only the length of a blade that crosses one pixel") auto grain(
-        const Surface_location& at, const material_heap heap, const float resolved) const -> Grain {
+        const Surface_location& at, const material_heap& heap, const float resolved) const -> Grain {
         const float scale = metal::sqrt(Boolean_model{.least = heap.least}.moments().x);
         const float breadth = scale * safe_div(area, metal::max(length, metal::sqrt(area)));
         const float within = metal::min(area * scale * scale, breadth * metal::max(breadth, at.footprint()));
@@ -192,21 +192,23 @@ inline auto material_piece::reach(const float beyond) const -> Heap_reach {
     return barred ? measured() : Heap_reach{length, breadth + 2.0F * bow * length, Blade_profile{widest, slimness}.mean_width() * breadth * length, 0.5F * farthest * raggedness * breadth, beyond};
 }
 
-inline auto material_piece::section(const Heaped& piece, const Dual<2> along, const Dual<2> across) const -> Heaped_section {
-    constexpr float steepest = 0.995F;
-    const float extent = piece.size * length;
-    const float4 draw = piece.drawn(1U);
-    const auto barred = [&]() __attribute__((always_inline)) { return outline(Dual_vector<2, 2>{{{across, along - 0.5F * extent}}}, extent); };
-    const auto bladed = [&]() __attribute__((always_inline)) {
-        const float half_width = 0.5F * width * extent;
-        const Blade_shape blade = Blade_profile{widest, slimness}(along, across, extent, bow * extent * (2.0F * draw.x - 1.0F));
-        return Outline_sample{blade.margin(half_width), blade.fullness, blade.fullness * half_width};
-    };
-    const Outline_sample found = width > 0.0F ? bladed() : barred();
-    const Dual<2> beside = min(max(1.0F + safe_div(found.edge, found.radius), 0.0F), steepest);
-    const Dual<2> crown = powr(max(1.0F - powr(beside, fullness), 0.0F), 1.0F / fullness) * found.load * (thickness * piece.size);
-    const float2 lean = metal::tan(tilt * (2.0F * draw.yz - 1.0F));
-    return {.edge = found.edge, .rise = crown + (along - 0.5F * extent) * lean.x + across * lean.y, .whole = false};
+[[gnu::always_inline]] inline auto material_piece::section(const Heaped& piece, const Dual<2> along, const Dual<2> across) const -> Heaped_section {
+    return by_reference<true>([&]() __attribute__((always_inline)) -> Heaped_section {
+        constexpr float steepest = 0.995F;
+        const float extent = piece.size * length;
+        const float4 draw = piece.drawn(1U);
+        const auto barred = [&]() __attribute__((always_inline)) { return outline(Dual_vector<2, 2>{{{across, along - 0.5F * extent}}}, extent); };
+        const auto bladed = [&]() __attribute__((always_inline)) {
+            const float half_width = 0.5F * width * extent;
+            const Blade_shape blade = Blade_profile{widest, slimness}(along, across, extent, bow * extent * (2.0F * draw.x - 1.0F));
+            return Outline_sample{blade.margin(half_width), blade.fullness, blade.fullness * half_width};
+        };
+        const Outline_sample found = width > 0.0F ? bladed() : barred();
+        const Dual<2> beside = min(max(1.0F + safe_div(found.edge, found.radius), 0.0F), steepest);
+        const Dual<2> crown = powr(max(1.0F - powr(beside, fullness), 0.0F), 1.0F / fullness) * found.load * (thickness * piece.size);
+        const float2 lean = metal::tan(tilt * (2.0F * draw.yz - 1.0F));
+        return {.edge = found.edge, .rise = crown + (along - 0.5F * extent) * lean.x + across * lean.y, .whole = false};
+    });
 }
 
 inline auto material_piece::broken(const Heaped piece, const Surface_location& own) const -> Dual<2> {

@@ -1,4 +1,3 @@
-using CoreFoundation;
 using Rasm.Editing;
 using Rasm.Skia.Hosting;
 using Xunit;
@@ -36,9 +35,5 @@ public sealed class TestHost : IAsyncLifetime {
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-    internal static Task RunAsync(Action work) {
-        Task done = new(work, TaskCreationOptions.RunContinuationsAsynchronously);
-        DispatchQueue.MainQueue.DispatchAsync(() => done.RunSynchronously(TaskScheduler.Default));
-        return done;
-    }
+    internal static Task RunAsync(Action work) => AppKitPaneHost.Main.RunAsync(() => ValueTask.FromResult(fun(work)())).AsTask();
 }

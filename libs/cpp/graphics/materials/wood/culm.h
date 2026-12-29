@@ -205,12 +205,12 @@ struct Culm_node {
     const Surface_state stalked = worn.faced(held,
         at,
         heading,
-        {kind,
-            {solid, pore},
-            metal::mix(metal::mix(metal::mix(tissue, vascular, share.value), bare, covered.value), float3(nodes.bloom), waxed),
+        {metal::mix(metal::mix(metal::mix(tissue, vascular, share.value), bare, covered.value), float3(nodes.bloom), waxed),
             lumen_light(vascular, mouth),
-            mouth,
+            {solid, pore},
             ridges * outer + sealed * max(-stem[2], 0.0F) + bundle * (fibers.swelling * (1.0F - share)),
+            kind,
+            mouth,
             1.0F - covered.value});
 
     // --- [AGE]
