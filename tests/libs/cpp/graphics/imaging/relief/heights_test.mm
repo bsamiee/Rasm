@@ -120,7 +120,7 @@ TEST_CASE("A missing height takes the coarser heights there are around it, and s
 TEST_CASE("Levels of an uneven field are the mean of the heights under them, a hole left out", "[gpu][relief]") {
     constexpr auto width = 13U;
     constexpr auto height = 7U;
-    constexpr auto count = width * height;
+    static constexpr auto count = width * height;
     const auto hole = GENERATE(45U, count);
     const auto signal = [](std::uint32_t at) static { return 1000.0 + 0.125 * (at * 37U % 91U); };
     const test::metal::Operation_stage stage{width, height};

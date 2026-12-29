@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
 #include <array>
@@ -36,8 +37,8 @@ TEST_CASE("Padding copies every plane from the nearest covered texel within its 
         const auto scaled = stage.texels(second);
         std::ranges::for_each(std::views::indices(donors.size()), [&](std::size_t at) {
             CAPTURE(at);
-            CHECK(copied[at][0] == static_cast<float>(donors[at]));
-            CHECK(scaled[at][0] == -2.0F * static_cast<float>(donors[at]));
+            CHECK_THAT(copied[at][0], Catch::Matchers::WithinAbs(donors[at], 0));
+            CHECK_THAT(scaled[at][0], Catch::Matchers::WithinAbs(-2.0 * donors[at], 0));
         });
     }
 }

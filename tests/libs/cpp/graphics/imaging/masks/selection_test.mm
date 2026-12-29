@@ -98,7 +98,7 @@ TEST_CASE("A key answers for the light a pixel holds, however much of it is cove
     CAPTURE(measure, answer, stops, low, high, stored);
     @autoreleasepool {
         const Operation_stage stage{1U, 1U};
-        const auto pixel = row(stage, std::array{stored});
+        const auto pixel = row(stage, std::views::single(stored));
         auto key = window_key(1U, measure, low, high, 0.0F, alpha);
         key.answer = answer;
         key.stops = stops;

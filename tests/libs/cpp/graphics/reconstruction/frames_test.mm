@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "graphics/reconstruction/frames.h"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/shading/camera.h"
 #include "metal/compute_harness.hxx"
 
@@ -170,7 +171,7 @@ TEST_CASE("A refused frame names the field at fault", "[gpu][reconstruction]") {
         CHECK(reconstruction_scaler_encode(stage.scaler.get(), &frame, [stage.classic commandBuffer], nullptr, &refused) == status);
         NSError* const error = (__bridge_transfer NSError*)refused;
         NSString* const control = error.userInfo[@SCHEDULING_ERROR_CONTROL_KEY];
-        CHECK([control isEqualToString:@(field)]);
+        CHECK(graphics::scheduling::text(control) == field);
     }
 }
 

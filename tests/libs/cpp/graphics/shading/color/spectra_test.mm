@@ -70,7 +70,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "A chip of a chart takes under each 
 }
 
 TEST_CASE_METHOD(graphics::shading::Probes, "A brightened sheet glows by the ultraviolet of its lamp, not by its brightness", "[gpu][shading][spectra]") {
-    constexpr shading_fluorescence brightener{.color = {0.0F, 0.1F, 1.0F}, .yield = 1.0F, .center = 0.375F, .width = 0.02F};
+    static constexpr shading_fluorescence brightener{.color = {0.0F, 0.1F, 1.0F}, .yield = 1.0F, .center = 0.375F, .width = 0.02F};
     constexpr packed_float3 white{1.0F, 1.0F, 1.0F};
     const std::array lamps{
         Lamp{.emitter = {.spectrum = shading_lamp_spectrum_daylight, .temperature = 6504.0F, .sampled = {}}, .radiance = white, .glow = 1.0F, .tolerance = 0.0F},

@@ -41,7 +41,7 @@ constexpr auto rational = [](imaging_tone_curve_rational curve, imaging_tone_cur
     return curve;
 };
 
-constexpr auto reinhard = [](imaging_tone_curve display) static { return rational(Tone_curve_rational_parameters_reinhard, display, endless); };
+constexpr auto reinhard = [](imaging_tone_curve display) static { return rational(imaging_tone_curve_rational_reinhard, display, endless); };
 
 constexpr auto neutral = [](imaging_tone_curve display) static { return display; };
 
@@ -65,9 +65,9 @@ TEST_CASE("Each curve shows light as its paper or Khronos states", "[gpu][color]
     const auto apart = [](auto curve) static { return [curve](const std::array<double, 3>& light) { return std::array{curve(light[0]), curve(light[1]), curve(light[2])}; }; };
     const auto hable = [](double x) static { return (x * (0.15 * x + 0.1 * 0.5) + 0.2 * 0.02) / (x * (0.15 * x + 0.5) + 0.2 * 0.3) - 0.02 / 0.3; };
     published("imaging_tone_curve_rational", reinhard(paper), apart([](double x) static { return x / (1 + x); }));
-    published("imaging_tone_curve_rational", rational(Tone_curve_rational_parameters_reinhard, paper, float(white)), apart([](double x) static { return x * (1 + x / (white * white)) / (1 + x); }));
+    published("imaging_tone_curve_rational", rational(imaging_tone_curve_rational_reinhard, paper, float(white)), apart([](double x) static { return x * (1 + x / (white * white)) / (1 + x); }));
     published("imaging_tone_curve_rational", imaging_tone_curve_hable(paper, 0.15F, 0.5F, 0.1F, 0.2F, 0.02F, 0.3F, float(white)), apart([hable](double x) { return hable(x) / hable(white); }));
-    published("imaging_tone_curve_rational", rational(Tone_curve_rational_parameters_aces_fitted, paper, 1), apart([](double x) static {
+    published("imaging_tone_curve_rational", rational(imaging_tone_curve_rational_aces_fitted, paper, 1), apart([](double x) static {
         const double exposed = 0.6 * x;
         return std::min(exposed * (2.51 * exposed + 0.03) / (exposed * (2.43 * exposed + 0.59) + 0.14), 1.0);
     }));
@@ -144,7 +144,7 @@ TEST_CASE("A picture edited in display space returns to the light that shows it,
         returns("imaging_tone_curve_sigmoid", sigmoid);
         returns("imaging_tone_curve_sigmoid", [](imaging_tone_curve display) static { return imaging_tone_curve_sigmoid{.tone_curve = display, .exponent = 0.9F, .skew = 3, .shown_gray = 0.1F}; });
         returns("imaging_tone_curve_rational", reinhard);
-        returns("imaging_tone_curve_rational", [](imaging_tone_curve display) static { return rational(Tone_curve_rational_parameters_reinhard, display, 16); });
+        returns("imaging_tone_curve_rational", [](imaging_tone_curve display) static { return rational(imaging_tone_curve_rational_reinhard, display, 16); });
         returns("imaging_tone_curve_rational", [](imaging_tone_curve display) static { return imaging_tone_curve_hable(display, 0.22F, 0.3F, 0.1F, 0.2F, 0.01F, 0.3F, 11.2F); });
         returns("imaging_tone_curve_logarithmic", [](imaging_tone_curve display) static { return imaging_tone_curve_logarithmic{.tone_curve = display, .white = 11.2F, .bias = 0.85F}; });
         returns("imaging_tone_curve_neutral", neutral);

@@ -29,7 +29,7 @@ constexpr std::uint32_t side = 8U;
 constexpr float pitch = 1.0e-3F;
 
 auto proof_of(std::span<const imaging_print_plate> plates) -> imaging_print_proof {
-    auto proof = print_proof_offset;
+    auto proof = imaging_print_proof_offset;
     proof.process.texel_size = pitch;
     proof.process.size = {side * pitch, side * pitch};
     proof.process.separation = {.ink_limit = 4.0F, .absolute = 1.0F, .economy = 1.0e-5F};
@@ -50,7 +50,7 @@ auto proof_of(std::span<const imaging_print_plate> plates) -> imaging_print_proo
 
 TEST_CASE("A plate image holds the first dot of a row in the highest bit", "[gpu][print]") {
     @autoreleasepool {
-        const std::array plates{imaging_print_plate{.ink = print_ink_carbon_black, .press = {.film = 2.0e-5F}}};
+        const std::array plates{imaging_print_plate{.ink = imaging_ink_carbon_black, .press = {.film = 2.0e-5F}}};
         const imaging_plate_setter setter{.resolution = 25.4F};
         auto proof = proof_of(plates);
         proof.setter = &setter;
@@ -73,7 +73,7 @@ TEST_CASE("A plate image holds the first dot of a row in the highest bit", "[gpu
 TEST_CASE("A view one millimeter across takes no picture wider than itself, whatever rain, folds and lamp bring into it", "[print]") {
     const imaging_paper_marks drops{.scattered = {.shape = imaging_mark_shape_spot, .spacing = 0.03F, .size = 4.0e-3F}, .carrying = 0.012F};
     const imaging_paper_curl curl{.from = {0.075F, -0.15F}, .to = {0.106F, -0.112F}, .radius = {1.0e-3F, 1.0e-3F}, .turn = 2.7F};
-    auto proof = print_proof_offset;
+    auto proof = imaging_print_proof_offset;
     proof.process.texel_size = 2.5e-7F;
     proof.columns = side;
     proof.rows = side;

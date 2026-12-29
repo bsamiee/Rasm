@@ -32,7 +32,7 @@ auto done(auto call, auto&&... stated) -> void {
     void* error = nullptr;
     const scheduling_status status = call(std::forward<decltype(stated)>(stated)..., &error);
     NSError* const refusal = (__bridge_transfer NSError*)error;
-    INFO([NSString stringWithFormat:@"%@", refusal].UTF8String);
+    INFO(([NSString stringWithFormat:@"%@", refusal].UTF8String));
     REQUIRE(status == scheduling_status_done);
 }
 

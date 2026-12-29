@@ -72,8 +72,8 @@ auto traced(const std::function<simd_double2(double)>& place) -> std::vector<sim
     return std::views::indices(steps + 1) | std::views::transform([&](int step) { return place(static_cast<double>(step) / steps); }) | std::ranges::to<std::vector>();
 }
 
-auto wound(std::vector<simd_double2> line, vector_fill_rule rule) {
-    return [line = std::move(line), rule](simd_double2 at) {
+auto wound(std::vector<simd_double2> points, vector_fill_rule rule) {
+    return [line = std::move(points), rule](simd_double2 at) {
         const auto crossed = line | std::views::adjacent_transform<2>([at](simd_double2 start, simd_double2 end) {
             const bool spans = (start.y <= at.y) != (end.y <= at.y);
             return spans && start.x + (at.y - start.y) / (end.y - start.y) * (end.x - start.x) < at.x ? (start.y < end.y ? 1 : -1) : 0;
@@ -228,7 +228,7 @@ TEST_CASE("Strokes set to one side of a sharp outline fill the band between it a
     CAPTURE(side);
     constexpr std::array<simd_double2, 3> corners{{{4.3, 5.2}, {59.6, 9.1}, {8.7, 30.4}}};
     Drawing drawing{72U, 40U};
-    drawing.draw(drawing.path(Outline::line(corners, true)), drawing.solid()).stroke = drawing.stroke({.width = 5, .offset = 2.5F * static_cast<float>(side), .miter_limit = 10});
+    drawing.draw(drawing.path(Outline::line(corners, true)), drawing.solid()).stroke = drawing.stroke({.width = 5, .miter_limit = 10, .tip = {.offset = 2.5F * static_cast<float>(side)}});
     check_alpha(drawing, [&](simd_double2 at) {
         const double depth = side * std::ranges::min(std::views::indices(corners.size()) | std::views::transform([&](std::size_t index) {
             const simd_double2 along = simd_normalize(corners[(index + 1U) % corners.size()] - corners[index]);
@@ -533,7 +533,7 @@ TEST_CASE("Mesh gradients return the color of the patch point under each pixel",
             .color = {static_cast<float>(index & 1U), static_cast<float>(index >> 1U), 0, 1}
         };
     };
-    auto drawing = painted(32U, 32U, {.frame = unmoved, .count = 4U, .columns = 2U, .across = shading_texture_wrap_clamp, .kind = vector_paint_kind_mesh});
+    auto drawing = painted(32U, 32U, {.frame = unmoved, .count = 4U, .across = shading_texture_wrap_clamp, .kind = vector_paint_kind_mesh, .columns = 2U});
     drawing.mesh = {point(0), point(1), point(2), point(3)};
     const auto pixels = rendered(drawing);
     const auto& mesh = drawing.mesh;
