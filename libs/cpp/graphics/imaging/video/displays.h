@@ -660,9 +660,12 @@ struct Raster {
             const float3 light =
                 emitted(gathered() * landed.energy, gathered() * older(at, landed), afterglow(display->phosphor, screen->rate), 0.0F, float3(phase), shutter(view, screen->rate, sight.down), limit);
             const float3 radius = metal::max(landed.radius, light * pitch / limit);
-            const float3 width = metal::sqrt(radius * radius + height * height);
-            const float3 away = metal::min(metal::abs(place - error - line * pitch) / width, 1.0F);
-            return held + light * (count * pitch) * (1.0F + away * away * (2.0F * away - 3.0F)) / width;
+            const float3 offset = place - error - line * pitch;
+            const float3 width = metal::max(radius, FLT_EPSILON * pitch);
+            const float3 away = metal::min(metal::abs(offset) / width, 1.0F);
+            const float3 spot = (1.0F + away * away * (2.0F * away - 3.0F)) / width;
+            const float3 mean = crossed(offset, float3(0.5F * height), width) / height;
+            return held + light * (count * pitch) * metal::select(mean, spot, height < metal::sqrt(FLT_EPSILON) * width);
         });
         const float3 struck = strayed(metal::mix(drawn, glow, display->beam.backscatter), sight.point);
         const float3 open = metal::max(mask.open().rgb, FLT_EPSILON);
