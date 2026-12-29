@@ -1,6 +1,8 @@
 #include "unit_lists.h"
 
+#import <Metal/MTLAllocation.h>
 #import <Metal/MTLBuffer.h>
+#import <Metal/MTLTexture.h>
 #import <Metal/MTLTypes.h>
 #include <cavc/polyline.hpp>
 #include <cavc/polylinecombine.hpp>
@@ -18,6 +20,7 @@
 #include <format>
 #include <functional>
 #include <initializer_list>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <numbers>
@@ -36,6 +39,7 @@
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/vectors.h"
+#include "design.h"
 #include "design.hxx"
 #include "following.hxx"
 #include "graphics/materials/ceramics/fired_clay.h"
@@ -43,8 +47,13 @@
 #include "graphics/materials/layouts/unit_list.h"
 #include "graphics/materials/layouts/units.h"
 #include "graphics/scheduling/errors.hxx"
+#include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
+#include "graphics/shading/fields/lowering.h"
+#include "graphics/shading/fields/pictures.h"
+#include "graphics/shading/fields/section.h"
+#include "library.h"
 #include "library.hxx"
 #include "records.hxx"
 
@@ -352,7 +361,7 @@ auto ordered(std::vector<Item> items, float saw) -> std::vector<material_unit_or
         return material_unit_order{
             .lot_name = nullptr,
             .kind_name = nullptr,
-            .size = {first.stock[0U], first.stock[1U], first.stock[2U]},
+            .size = {.x = first.stock[0U], .y = first.stock[1U], .z = first.stock[2U]},
             .kind = first.kind,
             .lot = first.lot,
             .count = std::ranges::fold_left(rows | std::views::chunk_by(alike), 0U, units)
@@ -494,7 +503,7 @@ auto lines_of(std::span<const material_set_corner> corners) -> std::vector<cavc:
     return corners | std::views::chunk_by(same_ring) | std::views::transform(line) | std::ranges::to<std::vector>();
 }
 
-auto rows_of(const Record_bytes& record, const Address& at, std::size_t member) -> std::span<const std::byte> {
+auto rows_of(const Record_bytes& record [[clang::lifetimebound]], const Address& at, std::size_t member) -> std::span<const std::byte> {
     const auto target = record.list_at({.list = at.list, .offset = at.offset + member});
     return target != 0U ? std::span<const std::byte>{record.lists[target - 1U]} : std::span<const std::byte>{};
 }
@@ -1265,7 +1274,7 @@ auto write(const Layout_record& record, const Set_units& found, Unit_count count
 // --- [LISTING]
 
 template <typename Item>
-auto read(id<MTLBuffer> buffer, std::size_t count) -> std::span<const Item> {
+auto read(id<MTLBuffer> buffer [[clang::lifetimebound]], std::size_t count) -> std::span<const Item> {
     return data::outcomes::borrowed(static_cast<const Item*>(buffer.contents), count);
 }
 

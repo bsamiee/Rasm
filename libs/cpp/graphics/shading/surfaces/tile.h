@@ -5,6 +5,8 @@
 #include "properties.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"
+#else
+#include <stdint.h>
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

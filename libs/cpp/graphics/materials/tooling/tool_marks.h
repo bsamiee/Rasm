@@ -7,8 +7,10 @@
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/paths.h"
-#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/primitives.h"
+#ifdef __METAL_VERSION__
+#include "graphics/shading/fields/repeats.h"
+#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 

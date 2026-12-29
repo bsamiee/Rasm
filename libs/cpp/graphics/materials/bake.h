@@ -5,6 +5,7 @@
 #include "graphics/shading/kernel.h"
 #ifndef __METAL_VERSION__
 #include <stddef.h>
+#include <stdint.h>
 
 #include "design.h"
 #include "graphics/imaging/relief/erosion.h"
@@ -14,9 +15,10 @@
 #include "graphics/imaging/relief/sky_view.h"
 #include "graphics/materials/layouts/drawn.h"
 #include "graphics/scheduling/pace.h"
+#include "graphics/scheduling/queue.h"
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/surfaces/properties.h"
 #include "graphics/shading/textures.h"
-#include "library.h"
 #include "texel.h"
 #endif
 

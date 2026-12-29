@@ -6,7 +6,6 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/crystals.h"
-#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/star_crack.h"
 #include "graphics/shading/primitives.h"
@@ -82,6 +81,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_photovoltaic {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"

@@ -548,7 +548,7 @@ auto draw_stroke(const Draw_pass& target, Stroke& source, const Trace& trace, co
                 return vector_stop{.color = {color.x, color.y, color.z, color.w}, .position = static_cast<float>(stop.m_position), .midpoint = 0.0F};
             }));
             ramp.resize(stops.size());
-            vector_ramp_write(stops.data(), stops.size(), {shading_color_primaries_rec709, shading_color_transfer_srgb}, shading_color_mixing_encoded, 0.0F, ramp.data());
+            vector_ramp_write(stops.data(), stops.size(), {.primaries = shading_color_primaries_rec709, .transfer = shading_color_transfer_srgb}, shading_color_mixing_encoded, 0.0F, ramp.data());
         });
         const auto bind_patterns = [&] {
             const rhino_widget_dash_gap solid{};

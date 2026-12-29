@@ -1,12 +1,5 @@
 #pragma once
 
-#include "graphics/materials/cement/formwork.h"
-#include "graphics/materials/structure/roughness.h"
-#include "graphics/materials/tooling/lanes.h"
-#include "graphics/materials/weathering/growth.h"
-#include "place.h"
-#include "reading.h"
-
 // --- [VALUES] --------------------------------------------------------------------------
 
 #define SURFACE_FIELDS(APPLY) \

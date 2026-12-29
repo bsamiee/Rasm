@@ -89,8 +89,8 @@ struct Environment {
     std::optional<rhino_shading_light> sun{};
 
     static auto of(const rhino_shading_environment& stated) -> std::expected<Environment, values::Rhino_error> {
-        const id<MTLTexture> radiance = (__bridge id<MTLTexture>)stated.radiance_texture;
-        const id<MTLTexture> filtered = (__bridge id<MTLTexture>)stated.filtered_texture;
+        const auto radiance = (__bridge id<MTLTexture>)stated.radiance_texture;
+        const auto filtered = (__bridge id<MTLTexture>)stated.filtered_texture;
         const auto handle = [](id<MTLTexture> texture) static { return shading_texture_picture{.handle = std::bit_cast<std::uint64_t>(texture.gpuResourceID)}; };
         const auto& [x, y, z, w] = stated.document_to_map_quaternion;
         const auto& [red, green, blue] = stated.gain_rgb;

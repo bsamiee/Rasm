@@ -11,6 +11,7 @@
 #include "variation.h"
 #ifndef __METAL_VERSION__
 #include <stddef.h>
+#include <stdint.h>
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

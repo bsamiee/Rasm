@@ -1,5 +1,9 @@
 #pragma once
 
+#ifndef __METAL_VERSION__
+#include <stdint.h>
+#endif
+
 #include "data/parameters/vectors.h"
 #include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/stage.h"

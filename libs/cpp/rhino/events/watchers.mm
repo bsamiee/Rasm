@@ -682,8 +682,8 @@ public:
 
     auto OnRenderingSettingsChanged(const CRhRdkDocument& rdk_document, rendering_info info, const void*) -> void override {
         deliver(rhino_event_flags_rendering_settings_changed, [&] {
-            return magic_enum::enum_cast<rhino_rendering_info>(std::to_underlying(info)).transform([&](rhino_rendering_info setting) {
-                return event_of(rhino_document_event{.setting = setting}, origin_of(rdk_document));
+            return magic_enum::enum_cast<rhino_rendering_info>(std::to_underlying(info)).and_then([&](rhino_rendering_info setting) {
+                return setting == rhino_rendering_info_none ? std::nullopt : std::optional{event_of(rhino_document_event{.setting = setting}, origin_of(rdk_document))};
             });
         });
     }

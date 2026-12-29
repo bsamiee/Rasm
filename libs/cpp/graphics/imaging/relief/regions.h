@@ -8,6 +8,8 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/surfaces/location.h"
 #else
+#include <stddef.h>
+
 #include "graphics/scheduling/plan.h"
 #endif
 

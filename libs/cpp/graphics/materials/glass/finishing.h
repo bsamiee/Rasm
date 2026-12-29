@@ -11,7 +11,6 @@
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/tooling/embossing.h"
 #include "graphics/shading/primitives.h"
-#include "pane.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
@@ -28,6 +27,7 @@
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 #include "graphics/shading/surfaces/sheets.h"
+#include "pane.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

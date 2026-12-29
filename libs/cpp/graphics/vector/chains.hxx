@@ -4,7 +4,6 @@
 #include "graphics/shading/primitives.h"
 #include "paths.h"
 #ifndef __METAL_VERSION__
-#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <utility>

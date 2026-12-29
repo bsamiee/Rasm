@@ -6,6 +6,8 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/textures.h"
 #else
+#include <stddef.h>
+
 #include "graphics/scheduling/plan.h"
 
 #ifdef __cplusplus

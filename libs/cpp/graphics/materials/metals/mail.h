@@ -5,7 +5,6 @@
 #include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/field.h"
-#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/primitives.h"
 
@@ -14,6 +13,7 @@
 #include "graphics/materials/fibers/interlacing.h"
 #include "graphics/materials/tooling/tool_marks.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"

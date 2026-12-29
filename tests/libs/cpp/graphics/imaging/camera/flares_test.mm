@@ -22,11 +22,11 @@ TEST_CASE("An element reads its own colors at the place its ramp states", "[nati
     const auto [offset, green, blue] = GENERATE(table<float, float, float>({{0.0F, 0.75F, 0.25F}, {0.5F, 1.0F, 0.0F}}));
     CAPTURE(offset);
     @autoreleasepool {
-        constexpr imaging_lamp lamp{.anchor = {.position = {0.5F, 0.75F}}, .light = {1.0F, 1.0F, 1.0F}, .radius = 0.02F};
+        constexpr imaging_lamp lamp{.anchor = {.position = {0.5F, 0.75F}}, .light = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .radius = 0.02F};
         const imaging_flare_element streak{
             .shape = imaging_flare_shape_streak,
             .copies = 1U,
-            .light = {1.0F, 1.0F, 1.0F},
+            .light = lamp.light,
             .first = 1.0F,
             .last = 1.0F,
             .spacing = 1.0F,
@@ -34,7 +34,7 @@ TEST_CASE("An element reads its own colors at the place its ramp states", "[nati
             .width = 2.0F,
             .falloff = 2.0F,
             .turn = 0.5F * std::numbers::pi_v<float>,
-            .colors = {{0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 1.0F}},
+            .colors = {{.y = 1.0F}, {.z = 1.0F}},
             .color_count = 2U,
             .color_offset = offset
         };
@@ -47,7 +47,7 @@ TEST_CASE("An element reads its own colors at the place its ramp states", "[nati
         };
         constexpr float gain = 0.75F * 0.75F;
         CHECK_THAT(Operation_stage(1U, 1U).picture(imaging_flare_plan, scene, imaging_flare_role_light).front(),
-            Catch::Matchers::RangeEquals(std::array{0.0F, gain * green, gain * blue, 0.0F}, test::Tolerance{2e-6}));
+            Catch::Matchers::RangeEquals(std::array{0.0F, gain * green, gain * blue, 0.0F}, test::Tolerance{.absolute = 2e-6}));
     }
 }
 
@@ -70,7 +70,7 @@ TEST_CASE("Images of a picture take the color of each pair of faces and fade tow
             const auto down = static_cast<double>(2U * y + 1U) / height - 1.0;
             const auto fade = std::max(0.0, 1.0 - across * across - down * down);
             const auto lane = [&](std::uint32_t channel) { return fade * double{source(x, y)[channel]} * (colored ? (count + 2U - channel) / 3U : count) / count; };
-            CHECK_THAT(picture[at], Catch::Matchers::RangeEquals(std::array{lane(0U), lane(1U), lane(2U), 0.0}, test::Tolerance{1e-3}));
+            CHECK_THAT(picture[at], Catch::Matchers::RangeEquals(std::array{lane(0U), lane(1U), lane(2U), 0.0}, test::Tolerance{.absolute = 1e-3}));
         });
     }
 }

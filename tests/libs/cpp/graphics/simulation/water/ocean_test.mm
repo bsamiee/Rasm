@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <numbers>
 #include <ranges>
 #include <vector>
@@ -21,7 +22,6 @@ using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
 using test::metal::done;
 using test::simulation::Library;
-using test::simulation::made;
 using test::simulation::World;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -66,7 +66,8 @@ TEST_CASE_METHOD(Library, "a wind that has blown long enough raises the sea meas
         grown.fetch = 1e7F;
         grown.seed = seed;
         const World world{*this, {.frame = 1.0 / 60.0, .history = 0U}};
-        const auto ocean = made<simulation_ocean_destroy>(simulation_ocean_create, world.held.get(), &grown, side);
+        std::unique_ptr<simulation_ocean, std::constant_wrapper<simulation_ocean_destroy>> ocean;
+        done(simulation_ocean_create, world.held.get(), &grown, side, std::out_ptr(ocean));
         world.reach(1.0);
         const auto frame = world.frame();
         simulation_ocean_planes planes{};
@@ -82,9 +83,11 @@ TEST_CASE_METHOD(Library, "a wind that has blown long enough raises the sea meas
 TEST_CASE_METHOD(Library, "foam that drifts is the same played to and returned to, across a cut of its half life, and halves in it once the sea is still", "[native][gpu][simulation]") {
     const World world{*this, {.frame = 1.0 / 60.0, .history = 1ULL << 22U}};
     auto sea = blown(12.0F);
-    const auto ocean = made<simulation_ocean_destroy>(simulation_ocean_create, world.held.get(), &sea, side);
+    std::unique_ptr<simulation_ocean, std::constant_wrapper<simulation_ocean_destroy>> ocean;
+    done(simulation_ocean_create, world.held.get(), &sea, side, std::out_ptr(ocean));
     simulation_foam_scene scene{.ocean = ocean.get(), .foam = {.window = {.size = 60.0F, .rings = 2U}, .breaking = {0.05F, 0.4F}, .drift = {0.7F, -0.3F}, .half_life = 0.25F}};
-    const auto foams = made<simulation_foams_destroy>(simulation_foams_create, world.held.get(), &scene, 64U);
+    std::unique_ptr<simulation_foams, std::constant_wrapper<simulation_foams_destroy>> foams;
+    done(simulation_foams_create, world.held.get(), &scene, 64U, std::out_ptr(foams));
     const auto age_at = [&](double time) {
         world.reach(time);
         const auto frame = world.frame();

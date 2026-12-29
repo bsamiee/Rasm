@@ -1,5 +1,6 @@
 #pragma once
 
+#include "data/parameters/vectors.h"
 #include "graphics/materials/stage.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/random/hash.h"

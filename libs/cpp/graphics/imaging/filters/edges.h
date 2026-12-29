@@ -9,7 +9,6 @@
 #include "graphics/shading/camera.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/textures.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"

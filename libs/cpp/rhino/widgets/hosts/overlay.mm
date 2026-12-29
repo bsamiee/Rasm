@@ -1590,7 +1590,7 @@ auto Canvas::scroll(const CRhinoMouseEventArgs& mouse, double fallback, bool tra
 }
 
 auto Canvas::OnMouseWheel(const CRhinoMouseEventArgs& mouse, int delta) -> void {
-    scroll(mouse, static_cast<double>((delta > 0) - (delta < 0)), false, [&] { CRhinoUserInterfaceObject::OnMouseWheel(mouse, delta); });
+    scroll(mouse, std::clamp(delta, -1, 1), false, [&] { CRhinoUserInterfaceObject::OnMouseWheel(mouse, delta); });
 }
 
 auto Canvas::OnTrackpadScroll(const CRhinoMouseEventArgs& mouse, float horizontal, float vertical) -> void {

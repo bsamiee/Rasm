@@ -1,13 +1,9 @@
 #pragma once
 
 #include "data/parameters/parameter.h"
-#include "graphics/materials/breakage/fractures.h"
 #include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/layering.h"
-#include "graphics/materials/structure/roughness.h"
-#include "graphics/materials/structure/solids.h"
 #include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -56,6 +52,9 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_ice_candling {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/roughness.h"
+#include "graphics/materials/structure/solids.h"
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"

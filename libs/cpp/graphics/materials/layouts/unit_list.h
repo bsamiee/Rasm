@@ -2,11 +2,12 @@
 
 #ifndef __METAL_VERSION__
 #include <stddef.h>
+#include <stdint.h>
 #endif
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "graphics/materials/slots.h"
+#include "graphics/shading/fields/field.h"
 #include "zones.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "ordering.h"
+#include "plan.h"
 #include "plan.hxx"
 
 #pragma clang assume_nonnull begin

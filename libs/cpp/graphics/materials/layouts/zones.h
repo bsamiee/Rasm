@@ -2,7 +2,7 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "graphics/materials/slots.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__

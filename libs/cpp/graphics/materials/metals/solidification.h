@@ -1,11 +1,9 @@
 #pragma once
 
 #include "data/parameters/vectors.h"
-#include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/crystals.h"
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/materials/tooling/tool_marks.h"
 #include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -70,6 +68,8 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_pool {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/materials/fibers/strands.h"
+#include "graphics/materials/tooling/tool_marks.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/section.h"

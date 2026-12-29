@@ -237,11 +237,11 @@ auto draw_letters(const Draw_pass& target, Run& run, const Anchor& anchor, const
                             .plane = {static_cast<float>(Glyph_atlas::scale) * static_cast<float>(column + (x - box.left)), static_cast<float>(Glyph_atlas::scale) * static_cast<float>(y - box.top)}
                         };
                     };
-                    const auto a = vertex(box.left, box.top);
-                    const auto b = vertex(box.right, box.top);
-                    const auto c = vertex(box.left, box.bottom);
-                    const auto d = vertex(box.right, box.bottom);
-                    return std::array{a, b, c, c, b, d};
+                    const auto top_left = vertex(box.left, box.top);
+                    const auto top_right = vertex(box.right, box.top);
+                    const auto bottom_left = vertex(box.left, box.bottom);
+                    const auto bottom_right = vertex(box.right, box.bottom);
+                    return std::array{top_left, top_right, bottom_left, bottom_left, top_right, bottom_right};
                 };
                 const auto corners = std::views::indices(atlas->cells.size()) | std::views::transform(quad) | std::views::join | std::ranges::to<std::vector>();
                 [pass.encoder setFragmentTexture:atlas->texture atIndex:0U];

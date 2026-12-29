@@ -32,7 +32,7 @@ auto quiet(std::uint32_t rows) -> imaging_sensor_capture {
                 .bits = 24.0F,
                 .excess = 1.0F,
                 .doubling = 10.0F},
-        .development = {.detail = 0.65F, .screen = {1.0F, 1.0F, 1.0F}},
+        .development = {.detail = 0.65F, .screen = {.x = 1.0F, .y = 1.0F, .z = 1.0F}},
         .exposure = {.shutter = {.seconds = 0.01F}, .sensitivity = 0.001F, .transmission = 1.0F},
         .height = 1.0e-6F * pitch * static_cast<float>(rows),
         .temperature = 293.0F,
@@ -58,13 +58,13 @@ TEST_CASE("A part of a picture is exposed as it is in the whole one, bands and f
     constexpr std::uint32_t half = side / 2U;
     auto capture = quiet(side);
     capture.sensor.unequal = 0.02F;
-    capture.flicker = {.depth = {0.8F, 0.8F, 0.8F}, .frequency = 120.0F};
+    capture.flicker = {.depth = {.x = 0.8F, .y = 0.8F, .z = 0.8F}, .frequency = 120.0F};
     capture.exposure.shutter = {.seconds = 0.001F, .readout = {0.0F, 0.02F}};
     const auto whole = taken(capture, side, side);
-    capture.whole = {side, side};
-    capture.origin = {0U, half};
+    capture.whole = {.x = side, .y = side};
+    capture.origin = {.y = half};
     const auto reading = std::views::transform([](const std::array<float, 4>& texel) static { return texel[0]; });
-    CHECK_THAT(taken(capture, side, half) | reading, Catch::Matchers::RangeEquals(whole | std::views::drop(std::size_t{side} * half) | reading, test::Tolerance{1e-6}));
+    CHECK_THAT(taken(capture, side, half) | reading, Catch::Matchers::RangeEquals(whole | std::views::drop(std::size_t{side} * half) | reading, test::Tolerance{.absolute = 1e-6}));
 }
 
 }

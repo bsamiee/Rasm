@@ -3,33 +3,35 @@
 #ifdef __OBJC__
 #include <Foundation/Foundation.h>
 #import <IOSurface/IOSurfaceObjC.h>
+
+#include <bit>
+#include <string_view>
+
+#include "data/outcomes/traversal.hxx"
+#else
+#include <memory>
+#include <mutex>
 #endif
+
 #include <Metal/Metal.h>
 #include <objc/objc.h>
 
 #include <algorithm>
-#include <bit>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
 #include <limits>
-#ifndef __OBJC__
-#include <memory>
-#include <mutex>
-#endif
 #include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
-#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
 
-#include "data/outcomes/traversal.hxx"
 #include "errors.hxx"
 #include "queue.h"
 

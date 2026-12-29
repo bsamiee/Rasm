@@ -1,8 +1,8 @@
 #pragma once
 
-#include "scene.h"
-
 #ifdef __cplusplus
+
+#include "scene.h"
 
 struct Front_span {
     float lag = 0.0F;

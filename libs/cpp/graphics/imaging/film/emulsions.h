@@ -2,13 +2,13 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "frame.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/primitives.h"
 #include "stocks.h"
 
 #ifdef __METAL_VERSION__
+#include "frame.h"
 #include "graphics/shading/numerics/iteration.h"
 #endif
 

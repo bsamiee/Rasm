@@ -1242,7 +1242,7 @@ auto draw_picture(const Draw_pass& target, const Reader& reader, const rhino_pic
     std::optional<ON_Xform>& pictured = reader.cache(primitive).pictured;
     pictured.reset();
     const auto encode = [&](Shaders& shaders, const viewport::Pass& pass, const rhino_picture_frame& given) {
-        const id<MTLTexture> texture = (__bridge id<MTLTexture>)given.texture;
+        const auto texture = (__bridge id<MTLTexture>)given.texture;
         const id<MTLTexture> depth = picture.projection == rhino_picture_projection_worn ? (__bridge id<MTLTexture>)given.depth : nil;
         const bool unfiltered = !pass.encoder.device.supports32BitFloatFiltering && is_among(texture.pixelFormat, MTLPixelFormatR32Float, MTLPixelFormatRG32Float, MTLPixelFormatRGBA32Float);
         const float share = picture.projection == rhino_picture_projection_worn && depth == nil ? picture.fallback_opacity : 1.0F;

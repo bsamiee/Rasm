@@ -3,16 +3,18 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
-#include "data/parameters/vectors.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/textures.h"
 #include "graphics/shading/visibility.h"
+#else
+#include <stdint.h>
 #endif
 
 #include "data/parameters/parameter.h"
-#include "graphics/shading/camera.h"
-#include "graphics/shading/primitives.h"
-#include "graphics/shading/textures.h"
+#include "data/parameters/vectors.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

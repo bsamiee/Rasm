@@ -15,8 +15,8 @@ namespace imaging {
 namespace {
 
 constexpr imaging_lighting settings{
-    .light = {.rgb = {0.2126F, 0.7152F, 0.0722F}},
-    .to_xyz = {.c0 = {0.4124F, 0.2126F, 0.0193F}, .c1 = {0.3576F, 0.7152F, 0.1192F}, .c2 = {0.1805F, 0.0722F, 0.9505F}},
+    .light = {.rgb = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F}},
+    .to_xyz = {.c0 = {.x = 0.4124F, .y = 0.2126F, .z = 0.0193F}, .c1 = {.x = 0.3576F, .y = 0.7152F, .z = 0.1192F}, .c2 = {.x = 0.1805F, .y = 0.0722F, .z = 0.9505F}},
     .likeness = 0.06F,
     .height = 0.7F
 };

@@ -1,6 +1,5 @@
-#include <stddef.h>
-#include <stdint.h>
-
+#include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <format>
 #include <optional>
@@ -50,12 +49,12 @@ auto material_lighting_environment_read(const material_lighting*, METAL_OBJECT(M
 
 auto material_lighting_destroy(material_lighting* _Nullable) noexcept -> void {}
 
-auto material_scene_create(material_library*, const material_shape*, size_t, const uint32_t* _Nullable, material_scene* _Nullable* _Nonnull, void* _Nullable* _Nullable error) noexcept
+auto material_scene_create(material_library*, const material_shape*, std::size_t, const std::uint32_t* _Nullable, material_scene* _Nullable* _Nonnull, void* _Nullable* _Nullable error) noexcept
     -> scheduling_status {
     return refused(__func__, data::outcomes::borrowed(error));
 }
 
-auto material_scene_edit(material_scene*, const material_shape*, size_t, const uint32_t* _Nullable, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
+auto material_scene_edit(material_scene*, const material_shape*, std::size_t, const std::uint32_t* _Nullable, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return refused(__func__, data::outcomes::borrowed(error));
 }
 
@@ -63,13 +62,18 @@ auto material_scene_bounds_read(const material_scene*) noexcept -> material_boun
 
 auto material_scene_shot_read(const material_scene*, material_view, float) noexcept -> material_shot { return {}; }
 
-auto material_scene_render(
-    material_scene*, const material_lighting* _Nullable, const material_shot*, size_t, const material_picture*, scheduling_pace, const uint32_t* _Nullable, void* _Nullable* _Nullable error) noexcept
-    -> scheduling_status {
+auto material_scene_render(material_scene*,
+    const material_lighting* _Nullable,
+    const material_shot*,
+    std::size_t,
+    const material_picture*,
+    scheduling_pace,
+    const std::uint32_t* _Nullable,
+    void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return refused(__func__, data::outcomes::borrowed(error));
 }
 
-auto material_scene_samples_read(const material_scene*, METAL_OBJECT(MTLTexture)) noexcept -> uint32_t { return {}; }
+auto material_scene_samples_read(const material_scene*, METAL_OBJECT(MTLTexture)) noexcept -> std::uint32_t { return {}; }
 
 auto material_scene_destroy(material_scene* _Nullable) noexcept -> void {}
 

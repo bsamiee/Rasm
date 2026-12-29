@@ -3,6 +3,7 @@
 #include "graphics/materials/breakage/detachment.h"
 #include "graphics/materials/coatings/paint.h"
 #include "graphics/materials/stage.h"
+#include "graphics/materials/weathering/deposits.h"
 #include "graphics/materials/weathering/fronts.h"
 #include "graphics/materials/weathering/growth.h"
 #include "graphics/materials/weathering/liquids.h"

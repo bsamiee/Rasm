@@ -5,12 +5,12 @@
 #include "graphics/imaging/masks/selection.h"
 #include "graphics/shading/color/transfers.h"
 #include "graphics/shading/primitives.h"
+#include "measures.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/textures.h"
-#include "measures.h"
 #include "step_arguments.h"
 #include "tone.h"
 #endif

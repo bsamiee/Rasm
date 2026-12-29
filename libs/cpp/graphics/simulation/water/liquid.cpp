@@ -52,7 +52,7 @@ struct Tank {
     Resource source;
     Resource colors;
 
-    Tank(Plan& passes, const simulation_liquid_frame& step, std::uint32_t count, Resource ocean, Resource inflow, Resource dye)
+    Tank(Plan& passes [[clang::lifetimebound]], const simulation_liquid_frame& step [[clang::lifetimebound]], std::uint32_t count, Resource ocean, Resource inflow, Resource dye)
         : plan{passes}, frame{step}, size{count}, sea{ocean}, source{inflow}, colors{dye} {}
 
     Tank(Tank&&) = delete("the tank records passes into its plan");

@@ -9,7 +9,6 @@
 #include <memory>
 #include <ranges>
 #include <span>
-#include <string_view>
 #include <vector>
 
 #include "graphics/imaging/color/layers.h"
@@ -33,9 +32,9 @@ constexpr std::array<std::int64_t, 2> stack_heights{1, 8};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-constexpr auto picture_at(std::string_view path = {}) -> field_picture {
+constexpr auto picture_at(const char* _Nullable path = nullptr) -> field_picture {
     return {
-        .picture = {.texture = nullptr, .path = path.data(), .content = field_picture_content_data, .form = field_picture_form_single, .slot = 0U},
+        .picture = {.texture = nullptr, .path = path, .content = field_picture_content_data, .form = field_picture_form_single, .slot = 0U},
         .sides = {shading_texture_wrap_clamp, shading_texture_wrap_clamp, shading_texture_wrap_clamp},
         .fit = shading_picture_fit_stretched,
         .sampling = field_sampling_nearest

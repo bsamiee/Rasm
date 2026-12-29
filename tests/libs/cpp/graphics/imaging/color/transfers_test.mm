@@ -23,6 +23,8 @@ namespace {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr double endless = std::numeric_limits<double>::infinity();
+constexpr test::Tolerance pq_tolerance{.absolute = 1e-9, .relative = 2e-4};
+constexpr test::Tolerance hlg_tolerance{.absolute = 2e-6, .relative = 2e-5};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -32,7 +34,7 @@ struct Published {
     double (*code)(double light);
     double least{-endless};
     double most{endless};
-    test::Tolerance within{3e-7, 2e-5};
+    test::Tolerance within{.absolute = 3e-7, .relative = 2e-5};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -96,8 +98,8 @@ TEST_CASE("Each curve gives light the code its standard publishes and takes it b
             .code = [](double light) { return light >= 0.01 ? 0.08550479 * std::log2(light + 0.00964052) + 0.69336945 : 47.28711236 * std::pow(std::max(light + 0.05641088, 0.0), 2); },
             .least = -0.05641088
         },
-        Published{.name = "ST 2084 over 100 nits", .curve = pq(100), .code = [](double light) { return pq_code(100 * light); }, .least = 0, .most = 100, .within = {1e-9, 2e-4}},
-        Published{.name = "ST 2084 over 203 nits", .curve = pq(203), .code = [](double light) { return pq_code(203 * light); }, .least = 0, .most = 10'000 / 203.0, .within = {1e-9, 2e-4}}
+        Published{.name = "ST 2084 over 100 nits", .curve = pq(100), .code = [](double light) { return pq_code(100 * light); }, .least = 0, .most = 100, .within = pq_tolerance},
+        Published{.name = "ST 2084 over 203 nits", .curve = pq(203), .code = [](double light) { return pq_code(203 * light); }, .least = 0, .most = 10'000 / 203.0, .within = pq_tolerance}
     };
     constexpr std::array lights{-0.25, 0.0, 0x1p-17, 1.9 * 0x1p-16, 2.1 * 0x1p-16, 0.002, 0.0105, 0.0107, 0.18, 1.0, 4.0, 131072.0};
     constexpr float absent = std::numeric_limits<float>::quiet_NaN();
@@ -141,8 +143,8 @@ TEST_CASE("HLG follows the luminance of the scene by the gamma BT.2100 gives the
         return imaging_transfer{.curve = {.law = shading_transfer_law_hlg, .range = {.white = white, .peak = peak}, .black = black, .luminance = luma}, .inverted = inverted};
     };
     constexpr test::Tolerance within{2e-6, 2e-5};
-    CHECK_THAT(transform_row("imaging_transfer", step(0U), display) | std::views::join, Catch::Matchers::RangeEquals(signals | std::views::join, within));
-    CHECK_THAT(transform_row("imaging_transfer", step(1U), signals) | std::views::join, Catch::Matchers::RangeEquals(display | std::views::join, within));
+    CHECK_THAT(transform_row("imaging_transfer", step(0U), display) | std::views::join, Catch::Matchers::RangeEquals(signals | std::views::join, hlg_tolerance));
+    CHECK_THAT(transform_row("imaging_transfer", step(1U), signals) | std::views::join, Catch::Matchers::RangeEquals(display | std::views::join, hlg_tolerance));
 }
 
 TEST_CASE("A code past either end of a display signal shows black or the peak in its own channel alone", "[gpu][color]") {
@@ -151,10 +153,10 @@ TEST_CASE("A code past either end of a display signal shows black or the peak in
     const auto shown = [](const shading_transfer& curve, const std::array<float, 4>& code) static {
         return transform_row("imaging_transfer", imaging_transfer{.curve = curve, .inverted = 1U}, std::views::single(code)).front();
     };
-    CHECK_THAT(shown(pq(200), {-0.1F, 2.5F, beyond, 1}), Catch::Matchers::RangeEquals(std::array{0.0F, 50.0F, 50.0F, 1.0F}, test::Tolerance{1e-9, 2e-4}));
+    CHECK_THAT(shown(pq(200), {-0.1F, 2.5F, beyond, 1}), Catch::Matchers::RangeEquals(std::array{0.0F, 50.0F, 50.0F, 1.0F}, pq_tolerance));
     constexpr double scene = 0.5 * 0.5 / 3;
     const double level = scene * std::pow((0.6780 + 0.0593) * scene, 0.2) * 1000 / 200;
-    CHECK_THAT(shown(hlg, {-0.25F, 0.5F, 0.5F, 1}), Catch::Matchers::RangeEquals(std::array{0.0, level, level, 1.0}, test::Tolerance{2e-6, 2e-5}));
+    CHECK_THAT(shown(hlg, {-0.25F, 0.5F, 0.5F, 1}), Catch::Matchers::RangeEquals(std::array{0.0, level, level, 1.0}, hlg_tolerance));
 }
 
 }

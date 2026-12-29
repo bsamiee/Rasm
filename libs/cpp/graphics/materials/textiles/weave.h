@@ -1,13 +1,13 @@
 #pragma once
 
 #include "data/parameters/vectors.h"
-#include "fibers.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
 #include "hairs.h"
 #include "yarn.h"
 
 #ifdef __METAL_VERSION__
+#include "fibers.h"
 #include "graphics/materials/fibers/interlacing.h"
 #include "graphics/materials/fibers/strands.h"
 #include "graphics/shading/fields/field.h"

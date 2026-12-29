@@ -1,7 +1,9 @@
 #pragma once
 
+#include "data/parameters/vectors.h"
 #include "deposits.h"
 #include "fronts.h"
+#include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/paths.h"

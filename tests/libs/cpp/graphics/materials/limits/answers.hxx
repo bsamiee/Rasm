@@ -4,13 +4,15 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <concepts>
-#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 
-#include "graphics/materials/interface.h"
+#include "graphics/materials/design.h"
 #include "graphics/materials/interface_digest.h"
+#include "graphics/materials/library.h"
+#include "graphics/scheduling/queue.h"
 
 namespace material {
 
@@ -33,7 +35,7 @@ auto answered(std::invocable<void**> auto call) -> Answer {
 }
 
 auto finished(std::invocable<void**> auto call) -> void {
-    const auto answer = answered(call);
+    const auto answer = answered(std::move(call));
     CAPTURE(answer.place, answer.message);
     REQUIRE(answer.status == scheduling_status_done);
 }

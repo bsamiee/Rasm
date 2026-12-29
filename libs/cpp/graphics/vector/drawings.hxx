@@ -5,13 +5,11 @@
 #include "drawings.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/primitives.h"
 #include "paints.h"
 #include "paths.h"
 
 #ifndef __METAL_VERSION__
-#include <stddef.h>
-#include <stdint.h>
-
 #include <cstddef>
 #include <numbers>
 #include <span>

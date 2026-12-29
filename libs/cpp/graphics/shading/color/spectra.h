@@ -7,7 +7,6 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/primitives.h"
-#include "spaces.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -17,6 +16,7 @@ enum { shading_spectral_bands = 8, shading_spectral_visible_wavelengths = 16, sh
 
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "spaces.h"
 
 #define SPECTRUM \
     auto spectral_values(const Wavelengths at) const -> float4; \

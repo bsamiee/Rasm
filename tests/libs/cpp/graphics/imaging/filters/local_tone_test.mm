@@ -35,7 +35,7 @@ auto toned(const test::metal::Operation_stage& stage, id<MTLTexture> scene, floa
                 .brightest = 6.0F},
         .area = 0.25F
     };
-    return stage.picture(imaging_local_tone_plan, settings, imaging_local_tone_role_picture, {{imaging_local_tone_role_scene, scene}});
+    return stage.picture(imaging_local_tone_plan, settings, imaging_local_tone_role_picture, {{.role = imaging_local_tone_role_scene, .object = scene}});
 }
 
 }

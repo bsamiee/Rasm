@@ -6,8 +6,11 @@
 #include "graphics/imaging/print/sheet_light.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/paper.h"
-#include "graphics/shading/surfaces/substances.h"
+#include "graphics/shading/surfaces/substances.h" // IWYU pragma: export
 #ifndef __METAL_VERSION__
+#include <stddef.h>
+#include <stdint.h>
+
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/motion.h"
 

@@ -72,7 +72,10 @@ TEST_CASE("A page is as light as its picture in dark text on light paper and in 
     const auto text = GENERATE(0.0F, 1.0F);
     CAPTURE(text);
     constexpr std::array<std::uint32_t, 3> characters{0x0000U, 0x3333U, 0xFFFFU};
-    const auto page = printed(characters, text, 1.0F - text, [](std::uint32_t x, std::uint32_t) static { return 0.5F * static_cast<float>(x / side); });
+    const auto page = printed(characters, text, 1.0F - text, [](std::uint32_t x, std::uint32_t) static {
+        const auto cell = x / side;
+        return 0.5F * static_cast<float>(cell);
+    });
     std::ranges::for_each(std::views::indices(characters.size()), [&](std::size_t cell) {
         const auto lit = [&](float held, std::size_t at) { return held + page[(at / side * characters.size() * side) + (cell * side) + (at % side)][0]; };
         CAPTURE(cell);

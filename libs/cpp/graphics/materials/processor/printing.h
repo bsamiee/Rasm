@@ -1,6 +1,10 @@
 #pragma once
 
-#include "graphics/materials/library.h"
+#include <stdint.h>
+
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
+#include "graphics/scheduling/queue.h"
 
 #ifdef __cplusplus
 extern "C" {

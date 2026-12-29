@@ -11,7 +11,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/surfaces/location.h"
 #else
-#include "graphics/shading/fields/lowering.h"
+#include <stddef.h>
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

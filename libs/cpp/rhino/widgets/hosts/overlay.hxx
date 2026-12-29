@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <compare>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -323,7 +324,9 @@ private:
         ON_Xform clip;
         float scale;
 
-        auto operator==(const Mouse_key&) const -> bool = default;
+        auto operator==(const Mouse_key& other) const -> bool {
+            return revision == other.revision && viewport == other.viewport && at == other.at && projection == other.projection && clip == other.clip && std::is_eq(scale <=> other.scale);
+        }
     };
 
     struct Mouse_hit {

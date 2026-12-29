@@ -71,6 +71,7 @@ typedef enum __attribute__((flag_enum)) rhino_event_flags : uint64_t {
 typedef enum rhino_content_text : uint32_t { rhino_content_text_name, rhino_content_text_notes, rhino_content_text_tags } rhino_content_text;
 
 typedef enum rhino_rendering_info : uint32_t {
+    rhino_rendering_info_none = 0,
     rhino_rendering_info_dithering = 2,
     rhino_rendering_info_custom_reflective_environment = 7,
     rhino_rendering_info_rhino_settings = 8,

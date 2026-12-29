@@ -2,6 +2,7 @@
 
 #ifndef __METAL_VERSION__
 #include <stddef.h>
+#include <stdint.h>
 #endif
 
 #include "data/parameters/parameter.h"

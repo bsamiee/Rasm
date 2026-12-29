@@ -8,16 +8,20 @@
 #include "graphics/shading/surfaces/lit_surface.h"
 #else
 #include <stddef.h>
+#include <stdint.h>
 
 #include "bake.h"
 #include "design.h"
 #include "geometry/meshes/body.h"
 #include "graphics/imaging/camera/lens.h"
 #include "graphics/scheduling/pace.h"
+#include "graphics/scheduling/queue.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/surfaces/fiber.h"
+#include "library.h"
 #endif
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)

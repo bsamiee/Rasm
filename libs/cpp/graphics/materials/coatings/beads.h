@@ -1,10 +1,10 @@
 #pragma once
 
-#include "data/parameters/vectors.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "data/parameters/vectors.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/shapes.h"

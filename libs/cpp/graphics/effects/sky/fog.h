@@ -1,5 +1,9 @@
 #pragma once
 
+#ifndef __METAL_VERSION__
+#include <stdint.h>
+#endif
+
 #include "air.h"
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"

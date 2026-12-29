@@ -1,10 +1,11 @@
 #pragma once
 
 #include "data/parameters/parameter.h"
-#include "graphics/imaging/color/measures.h"
 #include "graphics/shading/primitives.h"
 
 #ifndef __METAL_VERSION__
+#include <stddef.h>
+
 #include "graphics/scheduling/plan.h"
 
 #ifdef __cplusplus

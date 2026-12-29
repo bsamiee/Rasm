@@ -2,7 +2,6 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "graphics/imaging/color/step_arguments.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/primitives.h"
 #include "lens.h"
@@ -31,6 +30,8 @@ static_assert(sizeof(imaging_vignette) == 448U && alignof(imaging_vignette) == 8
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
+#include "graphics/imaging/color/step_arguments.h"
+
 [[gnu::always_inline]] inline auto vignette_applied(const float4 color, const Step_site site, const imaging_vignette vignette, const Step_payload payload) -> float4 {
     const auto fitted = [&]() __attribute__((always_inline)) {
         const float2 stated = vignette.window;

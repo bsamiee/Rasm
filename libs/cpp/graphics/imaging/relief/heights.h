@@ -3,7 +3,6 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "domain.h"
-#include "graphics/imaging/color/measures.h"
 #include "graphics/imaging/potentials/gradients.h"
 #include "graphics/shading/primitives.h"
 #include "sky_view.h"
@@ -11,6 +10,8 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/dual.h"
 #else
+#include <stddef.h>
+
 #include "graphics/scheduling/plan.h"
 #endif
 

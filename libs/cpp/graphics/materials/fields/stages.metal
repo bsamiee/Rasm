@@ -1,12 +1,18 @@
 #include "graphics/materials/baking/region.h"
+#include "graphics/materials/cement/formwork.h"
 #include "graphics/materials/forming.h"
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/texel.h"
+#include "graphics/materials/tooling/lanes.h"
+#include "graphics/materials/weathering/growth.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/preparation.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/kernel.h"
+#include "place.h"
+#include "reading.h"
 #include "surface_readings.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

@@ -17,6 +17,7 @@
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #else
+#include <stddef.h>
 #include <stdint.h>
 
 #include "graphics/scheduling/plan.h"

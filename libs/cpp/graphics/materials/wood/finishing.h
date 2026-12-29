@@ -9,7 +9,6 @@
 #include "graphics/materials/tooling/tool_marks.h"
 #include "graphics/materials/weathering/liquids.h"
 #include "graphics/shading/primitives.h"
-#include "log.h"
 #ifdef __METAL_VERSION__
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/structure/constituents.h"
@@ -24,6 +23,7 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
+#include "log.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

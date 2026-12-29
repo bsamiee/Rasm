@@ -4,6 +4,7 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "evaluation.h"
+#include "field.h"
 #include "graphics/shading/fields/pictures.h"
 #include "preparation.h"
 

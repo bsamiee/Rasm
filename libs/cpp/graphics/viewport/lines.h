@@ -8,7 +8,6 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "graphics/vector/ribbons.h"
 #include "model.h"
 #include "view.h"
 

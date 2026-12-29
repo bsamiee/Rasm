@@ -1,12 +1,12 @@
 #pragma once
 
 #include "data/parameters/parameter.h"
-#include "data/parameters/vectors.h"
 #include "graphics/shading/primitives.h"
 #include "layering.h"
 
 #ifdef __METAL_VERSION__
 #include "constituents.h"
+#include "data/parameters/vectors.h"
 #include "graphics/materials/breakage/fractures.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"

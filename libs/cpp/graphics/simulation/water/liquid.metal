@@ -1,6 +1,12 @@
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/grid.h"
 #include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/textures.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/simulation/domain.h"
 #include "graphics/simulation/fields.h"
+#include "graphics/simulation/fluids/flow.h"
+#include "graphics/simulation/particles/state.h"
 #include "liquid.h"
 
 namespace {

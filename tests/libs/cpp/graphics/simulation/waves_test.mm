@@ -12,12 +12,12 @@
 
 #include "graphics/simulation/waves.h"
 #include "library.hxx"
+#include "metal/operation.hxx"
 
 namespace {
 
 using Catch::Matchers::RangeEquals;
 using test::simulation::Library;
-using test::simulation::made;
 using test::simulation::World;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -30,10 +30,10 @@ struct Pond {
     std::unique_ptr<simulation_waves, std::constant_wrapper<simulation_waves_destroy>> waves;
 
     Pond(const Library& library, simulation_side side, const simulation_wave_scene& scene)
-        : world{library, {.frame = 1.0 / 60.0, .history = 1ULL << 26U}}, waves{[&] {
-              const simulation_domain water{.size = {.x = 1.0F, .y = 1.0F, .z = cell}, .lower = {side, side, simulation_side_closed}, .upper = {side, side, simulation_side_closed}};
-              return made<simulation_waves_destroy>(simulation_waves_create, world.held.get(), &water, cell, &scene);
-          }()} {}
+        : world{library, {.frame = 1.0 / 60.0, .history = 1ULL << 26U}} {
+        const simulation_domain water{.size = {.x = 1.0F, .y = 1.0F, .z = cell}, .lower = {side, side, simulation_side_closed}, .upper = {side, side, simulation_side_closed}};
+        test::metal::done(simulation_waves_create, world.held.get(), &water, cell, &scene, std::out_ptr(waves));
+    }
 
     auto heights(double time) const -> std::vector<float> {
         world.reach(time);

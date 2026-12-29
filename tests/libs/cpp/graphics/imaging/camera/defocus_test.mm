@@ -62,7 +62,8 @@ auto spot(std::span<const std::array<float, 4>> pixels, std::uint32_t column, st
     const auto total = [&](auto term) {
         return std::ranges::fold_left(std::views::indices(pixels.size()), 0.0, [&](double sum, std::size_t at) {
             const auto across = static_cast<double>(at % frame) - column;
-            const auto down = static_cast<double>(at / frame) - middle;
+            const auto row = at / frame;
+            const auto down = static_cast<double>(row) - middle;
             return across >= -reach && across < reach ? sum + double{pixels[at][lane]} * term(across * across + down * down) : sum;
         });
     };

@@ -4,8 +4,8 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/layering.h"
 #include "graphics/materials/structure/roughness.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
-#include "sawing.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/fibers/blades.h"
@@ -22,6 +22,7 @@
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
+#include "sawing.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

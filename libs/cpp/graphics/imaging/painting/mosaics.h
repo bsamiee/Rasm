@@ -7,12 +7,13 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
-#include "graphics/shading/textures.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/light/optics.h"
 #else
+#include <stddef.h>
+
 #include "graphics/scheduling/plan.h"
 
 #ifdef __cplusplus

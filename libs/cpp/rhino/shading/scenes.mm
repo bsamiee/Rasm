@@ -100,7 +100,7 @@ auto fragments_of(const ON_SubDMesh& mesh) -> std::vector<std::reference_wrapper
     std::vector<std::reference_wrapper<const ON_SubDMeshFragment>> fragments;
     fragments.reserve(mesh.FragmentCount());
     const ON_SubDMeshFragment* first = mesh.FirstFragment();
-    const auto _ = data::outcomes::iterate(first, [&](const ON_SubDMeshFragment* fragment) {
+    const auto* const _ = data::outcomes::iterate(first, [&](const ON_SubDMeshFragment* fragment) {
         return borrowed(fragment).transform([&](const ON_SubDMeshFragment& held) -> const ON_SubDMeshFragment* {
             fragments.emplace_back(held);
             return held.m_next_fragment;
@@ -533,7 +533,7 @@ auto view_of(const CRhinoDisplayPipeline& pipeline) -> ON_Xform {
 
 struct Standing {
     Ball ball;
-    rhino_shading_instance row;
+    rhino_shading_instance row{};
 };
 
 auto placed_in(const Layout& layout, const Layout::Instance& instance, const ON_Xform& to_document) -> Standing {

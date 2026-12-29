@@ -2,6 +2,7 @@
 
 #include "data/parameters/parameter.h"
 #include "flake_pigments.h"
+#include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/breakage/detachment.h"
 #include "graphics/materials/breakage/fractures.h"
 #include "graphics/materials/slots.h"

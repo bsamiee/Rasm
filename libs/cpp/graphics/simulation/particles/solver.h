@@ -8,6 +8,7 @@
 #include "state.h"
 #ifndef __METAL_VERSION__
 #include <stddef.h>
+#include <stdint.h>
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/lowering.h"

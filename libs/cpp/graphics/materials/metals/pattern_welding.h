@@ -3,9 +3,11 @@
 #include "data/parameters/vectors.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/layering.h"
+#include "graphics/shading/primitives.h"
+#ifdef __METAL_VERSION__
 #include "graphics/materials/tooling/tool_marks.h"
 #include "graphics/shading/fields/repeats.h"
-#include "graphics/shading/primitives.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

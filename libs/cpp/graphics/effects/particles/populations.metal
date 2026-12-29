@@ -169,7 +169,7 @@ INSTANTIATE_EFFECT(effect_population_layer);
     const auto relaxed = [&] {
         const float4 held = sites.read(position);
         const float2 push = fold(Steps<effect_population_neighbors>(), float2(0.0F), [&](const uint index, const float2 sum) {
-            const int2 step = int2(int(index % effect_population_span), int(index / effect_population_span)) - effect_population_radius;
+            const int2 step = int2(uint2(index % effect_population_span, index / effect_population_span)) - int(effect_population_radius);
             const float2 apart = held.xy - (float2(step) + texel(sites, int2(position) + step, shading_texture_wrap_periodic, shading_texture_wrap_periodic).xy);
             const float distance = metal::length(apart);
             const float near = metal::max(1.0F - distance / relaxation.reach, 0.0F);

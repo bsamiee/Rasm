@@ -10,6 +10,7 @@
 #include "graphics/shading/fields/field.h"
 #else
 #include <stddef.h>
+#include <stdint.h>
 
 #include "graphics/scheduling/plan.h"
 

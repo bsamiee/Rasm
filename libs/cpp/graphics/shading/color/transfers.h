@@ -3,7 +3,9 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/primitives.h"
+#ifdef __METAL_VERSION__
 #include "spaces.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

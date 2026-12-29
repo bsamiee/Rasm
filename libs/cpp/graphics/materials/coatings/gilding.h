@@ -8,9 +8,7 @@
 #include "graphics/materials/metals/alloys.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/tooling/application.h"
-#include "graphics/materials/weathering/fronts.h"
 #include "graphics/shading/color/spectra.h"
-#include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -36,6 +34,7 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_metal_leaf {
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"

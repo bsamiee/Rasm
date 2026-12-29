@@ -4,12 +4,14 @@
 #include "data/parameters/vectors.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/primitives.h"
-#include "structure_tensor.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/strokes.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/textures.h"
+#include "structure_tensor.h"
 #else
+#include <stddef.h>
+
 #include "graphics/scheduling/plan.h"
 
 #ifdef __cplusplus

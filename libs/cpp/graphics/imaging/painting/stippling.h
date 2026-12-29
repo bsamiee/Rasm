@@ -4,6 +4,9 @@
 #include "data/parameters/vectors.h"
 #include "graphics/shading/motion.h"
 #ifndef __METAL_VERSION__
+#include <stddef.h>
+#include <stdint.h>
+
 #include "graphics/scheduling/plan.h"
 
 #ifdef __cplusplus

@@ -36,7 +36,7 @@ auto asked(const imaging_measured& pixels, imaging_measurement measurement) -> i
 }
 
 auto texels_within(double tolerance) {
-    return [tolerance](const auto& left, const auto& right) { return std::ranges::equal(left, right, test::Tolerance{tolerance}); };
+    return [within = test::Tolerance{.absolute = tolerance}](const auto& left, const auto& right) { return std::ranges::equal(left, right, within); };
 }
 
 }
@@ -107,7 +107,7 @@ TEST_CASE("Tallies keep odd whole numbers past what a float holds", "[gpu][analy
             .entry = "imaging_scope_tally",
             .grid = MTLSizeMake(source.size(), 1, 1),
             .buffers =
-                {{.index = 0, .buffer = image.uniform(Placed_scope{.scope = scope, .place = {.whole = {source.size(), 1U}, .pixels = source.size()}})},
+                {{.index = 0, .buffer = image.uniform(Placed_scope{.scope = scope, .place = {.whole = {.x = source.size(), .y = 1U}, .pixels = source.size()}})},
                     {.index = 1, .buffer = image.uniform(Scope_batch{.count = 1U, .bins = initial.size()})},
                     {.index = 2, .buffer = bins}},
             .textures = {{.index = 0, .texture = image.plane(source, source.size())}, {.index = 3, .texture = nil}}
@@ -150,7 +150,7 @@ TEST_CASE("Tones of uneven tiles are their exact ends or a rank to a 63rd of dis
                 return high - low >= 1.0F ? held : std::pow(std::round(63 * std::pow(held, 1 / 2.2)) / 63, 2.2);
             };
             const auto expected = levels.empty() ? std::array<double, 4>{} : std::array{ranked(low), ranked(high), 0.0, 1.0};
-            CHECK_THAT(tones[tile], RangeEquals(expected, test::Tolerance{2e-6}));
+            CHECK_THAT(tones[tile], RangeEquals(expected, test::Tolerance{.absolute = 2e-6}));
         });
     }
 }
