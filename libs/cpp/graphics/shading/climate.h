@@ -178,14 +178,20 @@ shading_climate_rain_on(const shading_climate climate, const packed_float3 norma
     const float east = level > 0.0F ? normal.z / level : 0.0F;
     const float reach = slant * level;
     const float inside = reach > 0.0F ? normal.y / reach : normal.y > 0.0F ? 1.0F : -1.0F;
-    const float turned = inside < 1.0F ? shading_climate_arc(inside > -1.0F ? -inside : 1.0F) : 3.1415927F;
-    const float sine = inside < 1.0F ? __builtin_sinf(turned) : 0.0F;
-    const float sine_cosine = sine * __builtin_cosf(turned);
+    const float cosine = inside < 1.0F ? (inside > -1.0F ? -inside : 1.0F) : -1.0F;
+    const float turned = shading_climate_arc(cosine);
+    const float sine = __builtin_sqrtf((1.0F - cosine) * (1.0F + cosine));
+    const float sine_cosine = sine * cosine;
     const float cube = 0.6666667F * sine * sine * sine;
     const float straight = climate.rain_constancy * climate.rain_constancy;
     const float swing = 2.0F * climate.rain_constancy / (1.0F + climate.rain_constancy);
-    const float facing = north * __builtin_cosf(climate.rain_bearing) + east * __builtin_sinf(climate.rain_bearing);
-    const float across = north * __builtin_sinf(climate.rain_bearing) - east * __builtin_cosf(climate.rain_bearing);
+#ifdef __METAL_VERSION__
+    const float2 direction = bearing(climate.rain_bearing);
+#else
+    const packed_float2 direction = {__builtin_cosf(climate.rain_bearing), __builtin_sinf(climate.rain_bearing)};
+#endif
+    const float facing = north * direction.x + east * direction.y;
+    const float across = north * direction.y - east * direction.x;
     const float ahead = swing * facing;
     const float struck = normal.y + reach * facing;
     const float steady = struck > 0.0F ? 6.2831853F * straight * struck : 0.0F;

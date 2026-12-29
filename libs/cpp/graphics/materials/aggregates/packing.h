@@ -1595,7 +1595,7 @@ template <bool Clear, typename Rich, typename... Around>
 template <typename Finish, typename... Around>
 [[gnu::always_inline]] inline auto material_aggregate::operator()(const thread Particle_bed& bed, const Particle_exposure& exposure, const Finish finish, const Around... around) const
     -> Surface_state {
-    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+    return by_reference<true>([&]() __attribute__((always_inline)) -> Surface_state {
         const Surface_state& binder = bed.state;
         const Dual<2> worn = max(binder.surroundings.worn, 0.0F);
         const float open = metal::min(safe_div(packing.air(), 1.0F - packing.laid().volume), 0.98F);

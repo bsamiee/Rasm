@@ -295,7 +295,7 @@ inline auto material_detachment::sheets(const Layer_loss& gone) const -> Dual<2>
 // --- [LOSS]
 
 [[gnu::always_inline]] inline auto material_detachment::lost(const Surface_state ground, const Layer_hold hold) const -> Layer_loss {
-    return by_reference([&]() __attribute__((always_inline)) -> Layer_loss {
+    return by_reference<true>([&]() __attribute__((always_inline)) -> Layer_loss {
         enum Stream : uint { plates = 2U, crumbs = 3U };
 
         constexpr float uniform = 12.0F;

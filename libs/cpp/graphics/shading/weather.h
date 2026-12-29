@@ -212,7 +212,12 @@ static inline shading_weather_pace shading_weather_mean_pace(const shading_weath
 
 MEANING("Meters rain of so many mm/h is carried for each meter it falls in a wind of 1 m/s, by the driving rain of ISO 15927-3") static inline float shading_weather_rain_drift(const float rate) {
     const float trace = 0.05F;
-    return 0.2222222F * __builtin_powf(rate > trace ? rate : trace, -0.1111111F);
+    const float rain = rate > trace ? rate : trace;
+#ifdef __METAL_VERSION__
+    return 0.2222222F * metal::powr(rain, -0.1111111F);
+#else
+    return 0.2222222F * __builtin_powf(rain, -0.1111111F);
+#endif
 }
 
 MEANING("Speed at which what falls through still air comes down where the air rises, in m/s. A strong updraft holds it back and never carries it away") static inline float shading_weather_descent(

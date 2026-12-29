@@ -446,7 +446,7 @@ struct Surface_blend {
     }
 
     [[gnu::always_inline]] auto joined(const Surface_state& first, const Surface_state& second, const float carried) const -> Surface_state {
-        return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        return by_reference<true>([&]() __attribute__((always_inline)) -> Surface_state {
             const auto held_by = [&](const float x, const float y) { return [amount = weight(x, y)](const auto a, const auto b) { return mixed_by(a, b, amount); }; };
             const Mixture heated = weighed(float(first.heat > 0.0F), float(second.heat > 0.0F));
             const auto solid = held_by(opacity.x, opacity.y);

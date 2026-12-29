@@ -94,7 +94,7 @@ struct Terrazzo_floor {
 }
 
 [[gnu::always_inline]] inline auto material_terrazzo_mix::filled(const Surface_state& bed, const Dual<2> border) const -> Surface_state {
-    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+    return by_reference<true>([&]() __attribute__((always_inline)) -> Surface_state {
         const auto poured = [&]() __attribute__((always_inline)) {
             const Packed holes = air.volume > 0.0F ? air.pores(bed.stock) : Packed{};
             const material_mix stirred{.matrix = with<&material_matrix::body>(matrix, matrix.body.pigmented(pigments)), .aggregate = chips, .exposure = exposure};
