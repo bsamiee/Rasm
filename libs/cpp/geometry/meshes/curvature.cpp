@@ -212,7 +212,7 @@ auto facing_share(float cosine) -> float { return std::clamp((cosine - facing_le
 
 auto disc_area(const Eigen::Matrix<double, 2, 3>& corners, double radius) -> double {
     const auto cross = [](const Eigen::Vector2d& first, const Eigen::Vector2d& second) static { return first.x() * second.y() - first.y() * second.x(); };
-    const auto sector = [&](const Eigen::Vector2d& first, const Eigen::Vector2d& second) { return 0.5 * radius * radius * std::atan2(cross(first, second), first.dot(second)); };
+    const auto sector = [&](const Eigen::Vector2d& start, const Eigen::Vector2d& end) { return 0.5 * radius * radius * std::atan2(cross(start, end), start.dot(end)); };
     const auto beside = [&](int corner) {
         const Eigen::Vector2d from = corners.col(corner);
         const Eigen::Vector2d into = corners.col((corner + 1) % 3);

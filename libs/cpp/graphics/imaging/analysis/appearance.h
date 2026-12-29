@@ -87,6 +87,7 @@ static_assert(sizeof(imaging_appearance_difference) == 308U && alignof(imaging_a
 static_assert(imaging_appearance_echo_side * imaging_appearance_echo_side <= imaging_appearance_bins);
 
 #ifndef __METAL_VERSION__
+#include <stddef.h>
 #pragma clang unsafe_buffer_usage begin
 #ifdef __cplusplus
 extern "C" {
@@ -128,12 +129,12 @@ static inline int32_t imaging_appearance_nearest(const imaging_appearance_color*
     return nearest;
 }
 
-static inline int32_t imaging_appearance_binned(const float* _Nonnull const planes, const int32_t count, imaging_appearance_color* _Nonnull const bins) {
+static inline int32_t imaging_appearance_binned(const float* _Nonnull const planes, const ptrdiff_t count, imaging_appearance_color* _Nonnull const bins) {
     const imaging_appearance_color none = {{0.0F, 0.0F, 0.0F}, 0.0F};
     for (int32_t at = 0; at < imaging_appearance_bins; at++) {
         bins[at] = none;
     }
-    for (int32_t at = 0; at < count; at++) {
+    for (ptrdiff_t at = 0; at < count; at++) {
         const imaging_appearance_color pixel = {{planes[at], planes[count + at], planes[2 * count + at]}, planes[3 * count + at]};
         const int32_t red = imaging_appearance_step(1.25F * pixel.lab.y + 0.5F, imaging_appearance_chroma_steps);
         const int32_t yellow = imaging_appearance_step(1.25F * pixel.lab.z + 0.5F, imaging_appearance_chroma_steps);
@@ -321,20 +322,20 @@ static inline float imaging_appearance_persistence(const float* _Nonnull const f
     return spread > 0.0F ? (products - ones * others / count) / __builtin_sqrtf(spread) : 0.0F;
 }
 
-static inline void imaging_appearance_transform(float* _Nonnull const waves, float* _Nonnull const spare, const int32_t side) {
+static inline void imaging_appearance_transform(float* _Nonnull const waves, float* _Nonnull const spare, const ptrdiff_t side) {
     float* source = waves;
     float* target = spare;
     for (int32_t axis = 0; axis < 2; axis++) {
-        for (int32_t span = side / 2, stride = side; span > 0; span = span / 2, stride = stride * 2) {
-            for (int32_t wave = 0; wave < span; wave++) {
+        for (ptrdiff_t span = side / 2, stride = side; span > 0; span = span / 2, stride = stride * 2) {
+            for (ptrdiff_t wave = 0; wave < span; wave++) {
                 const float angle = -3.1415927F * STATIC_CAST(float, wave) / STATIC_CAST(float, span);
                 const float cosine = __builtin_cosf(angle);
                 const float sine = __builtin_sinf(angle);
-                for (int32_t at = 0; at < stride; at++) {
-                    const int32_t even = 2 * (at + stride * wave);
-                    const int32_t odd = even + 2 * stride * span;
-                    const int32_t sum = 2 * (at + 2 * stride * wave);
-                    const int32_t rest = sum + 2 * stride;
+                for (ptrdiff_t at = 0; at < stride; at++) {
+                    const ptrdiff_t even = 2 * (at + stride * wave);
+                    const ptrdiff_t odd = even + 2 * stride * span;
+                    const ptrdiff_t sum = 2 * (at + 2 * stride * wave);
+                    const ptrdiff_t rest = sum + 2 * stride;
                     const float real = source[even] - source[odd];
                     const float imaginary = source[even + 1] - source[odd + 1];
                     target[sum] = source[even] + source[odd];
@@ -347,8 +348,8 @@ static inline void imaging_appearance_transform(float* _Nonnull const waves, flo
             source = target;
             target = read;
         }
-        for (int32_t at = 0; at < side * side; at++) {
-            const int32_t turned = 2 * (at % side * side + at / side);
+        for (ptrdiff_t at = 0; at < side * side; at++) {
+            const ptrdiff_t turned = 2 * (at % side * side + at / side);
             target[turned] = source[2 * at];
             target[turned + 1] = source[2 * at + 1];
         }
@@ -360,31 +361,31 @@ static inline void imaging_appearance_transform(float* _Nonnull const waves, flo
 
 static inline float imaging_appearance_regularity(const float* _Nonnull const band, const int32_t columns, const int32_t rows, float* _Nonnull const waves) {
     const int32_t near = 6;
-    int32_t side = imaging_appearance_echo_side;
+    ptrdiff_t side = imaging_appearance_echo_side;
     while (side > columns || side > rows) {
         side = side / 2;
     }
     const float* const corner = band + (rows - side) / 2 * columns + (columns - side) / 2;
     float mean = 0.0F;
-    for (int32_t at = 0; at < side * side; at++) {
+    for (ptrdiff_t at = 0; at < side * side; at++) {
         mean = mean + corner[at / side * columns + at % side];
     }
     mean = mean / STATIC_CAST(float, side* side);
-    for (int32_t at = 0; at < side * side; at++) {
+    for (ptrdiff_t at = 0; at < side * side; at++) {
         waves[2 * at] = corner[at / side * columns + at % side] - mean;
         waves[2 * at + 1] = 0.0F;
     }
     float* const spare = waves + 2 * side * side;
     imaging_appearance_transform(waves, spare, side);
-    for (int32_t at = 0; at < side * side; at++) {
+    for (ptrdiff_t at = 0; at < side * side; at++) {
         waves[2 * at] = waves[2 * at] * waves[2 * at] + waves[2 * at + 1] * waves[2 * at + 1];
         waves[2 * at + 1] = 0.0F;
     }
     imaging_appearance_transform(waves, spare, side);
     float loudest = 0.0F;
-    for (int32_t at = 0; at < side * side; at++) {
-        const int32_t right = at % side < side / 2 ? at % side : side - at % side;
-        const int32_t down = at / side < side / 2 ? at / side : side - at / side;
+    for (ptrdiff_t at = 0; at < side * side; at++) {
+        const ptrdiff_t right = at % side < side / 2 ? at % side : side - at % side;
+        const ptrdiff_t down = at / side < side / 2 ? at / side : side - at / side;
         loudest = right * right + down * down > near * near ? __builtin_fmaxf(loudest, waves[2 * at]) : loudest;
     }
     return waves[0] > 0.0F ? loudest / waves[0] : 0.0F;
@@ -394,9 +395,9 @@ static inline float imaging_appearance_regularity(const float* _Nonnull const ba
 
 static inline uint32_t imaging_appearance_workspace(const uint32_t columns, const uint32_t rows) { return 7U * columns * rows + 4U * (imaging_appearance_bins + 2U * imaging_appearance_most_colors); }
 
-static inline packed_float4 imaging_appearance_leveled(const packed_float4* _Nonnull const pixels, float* _Nonnull const planes, const int32_t count) {
+static inline packed_float4 imaging_appearance_leveled(const packed_float4* _Nonnull const pixels, float* _Nonnull const planes, const ptrdiff_t count) {
     packed_float4 sum = {0.0F, 0.0F, 0.0F, 0.0F};
-    for (int32_t at = 0; at < count; at++) {
+    for (ptrdiff_t at = 0; at < count; at++) {
         const packed_float4 pixel = pixels[at];
         const float share = __builtin_fabsf(pixel.x + pixel.y + pixel.z) <= __FLT_MAX__ ? pixel.w : 0.0F;
         const packed_float3 rgb = {share > 0.0F ? pixel.x : 0.0F, share > 0.0F ? pixel.y : 0.0F, share > 0.0F ? pixel.z : 0.0F};
@@ -415,9 +416,9 @@ static inline packed_float4 imaging_appearance_leveled(const packed_float4* _Non
     return mean;
 }
 
-static inline void imaging_appearance_centered(float* _Nonnull const planes, const int32_t count, const packed_float4 mean) {
+static inline void imaging_appearance_centered(float* _Nonnull const planes, const ptrdiff_t count, const packed_float4 mean) {
     const float level = 1.0F / __builtin_fmaxf(mean.x, 0.1F);
-    for (int32_t at = 0; at < count; at++) {
+    for (ptrdiff_t at = 0; at < count; at++) {
         const float share = planes[3 * count + at] * level;
         planes[at] = share * (planes[at] - mean.x);
         planes[count + at] = share * (planes[count + at] - mean.y);
@@ -427,13 +428,13 @@ static inline void imaging_appearance_centered(float* _Nonnull const planes, con
 
 static inline imaging_appearance_measurement imaging_appearance_measured(
     const packed_float4* _Nonnull const pixels, const uint32_t columns, const uint32_t rows, const float width, float* _Nonnull const workspace) {
-    const int32_t count = STATIC_CAST(int32_t, columns* rows);
+    const ptrdiff_t count = STATIC_CAST(ptrdiff_t, columns) * rows;
     float* const planes = workspace;
     float* const across = planes + 4 * count;
     float* const shared = across + 3 * count;
     void* const room = shared;
     imaging_appearance_color* const colors = STATIC_CAST(imaging_appearance_color*, room);
-    imaging_appearance_color* const bins = colors + 2 * imaging_appearance_most_colors;
+    imaging_appearance_color* const bins = colors + 2 * STATIC_CAST(ptrdiff_t, imaging_appearance_most_colors);
     imaging_appearance_measurement measured = {};
     measured.finest = 4.0F / STATIC_CAST(float, columns);
     measured.width = width;
@@ -458,7 +459,7 @@ static inline imaging_appearance_measurement imaging_appearance_measured(
         formed.chroma = __builtin_sqrtf((red + yellow) / mean.w);
         formed.regularity = imaging_appearance_regularity(band, width_left, height_left, shared);
         if (octave > 0) {
-            const float persistence = imaging_appearance_persistence(finer, STATIC_CAST(int32_t, columns) >> (octave - 1), band, width_left, height_left);
+            const float persistence = imaging_appearance_persistence(finer, STATIC_CAST(int32_t, columns >> STATIC_CAST(uint32_t, octave - 1)), band, width_left, height_left);
             measured.octaves[octave - 1].persistence = persistence;
             formed.persistence = persistence;
         }
@@ -486,13 +487,15 @@ static inline float imaging_appearance_moved(const imaging_appearance_color* _No
     const float refused = 8.0F;
     const int32_t rows = STATIC_CAST(int32_t, first->color_count);
     const int32_t columns = STATIC_CAST(int32_t, second->color_count);
-    float* const costs = flow + sides * sides;
-    float* const left = costs + sides * sides;
-    float* const level = left + 2 * sides;
-    float* const reached = level + 2 * sides;
-    void* const room = reached + 2 * sides;
+    const ptrdiff_t cells = STATIC_CAST(ptrdiff_t, sides) * sides;
+    const ptrdiff_t nodes = 2 * STATIC_CAST(ptrdiff_t, sides);
+    float* const costs = flow + cells;
+    float* const left = costs + cells;
+    float* const level = left + nodes;
+    float* const reached = level + nodes;
+    void* const room = reached + nodes;
     int32_t* const through = STATIC_CAST(int32_t*, room);
-    int32_t* const settled = through + 2 * sides;
+    int32_t* const settled = through + nodes;
     for (int32_t at = 0; at < sides * sides; at++) {
         const int32_t row = at / sides;
         const int32_t column = at % sides;
@@ -593,10 +596,10 @@ static inline packed_float3 imaging_appearance_light(const imaging_appearance_me
             }
         }
     }
-    for (int32_t pivot = 0; pivot < 3; pivot++) {
-        for (int32_t row = 0; row < 3; row++) {
+    for (ptrdiff_t pivot = 0; pivot < 3; pivot++) {
+        for (ptrdiff_t row = 0; row < 3; row++) {
             const float share = row == pivot ? 0.0F : equations[4 * row + pivot] / equations[5 * pivot];
-            for (int32_t column = pivot; column < 4; column++) {
+            for (ptrdiff_t column = pivot; column < 4; column++) {
                 equations[4 * row + column] = equations[4 * row + column] - share * equations[4 * pivot + column];
             }
         }
@@ -615,7 +618,7 @@ static inline imaging_appearance_color_difference imaging_appearance_recolored(c
     const int32_t rounds = comparison.stops > 0.0F || comparison.tint > 0.0F ? 2 : 0;
     void* const room = workspace;
     imaging_appearance_color* const lit = STATIC_CAST(imaging_appearance_color*, room);
-    float* const flow = workspace + 4 * imaging_appearance_most_colors;
+    float* const flow = workspace + 4 * STATIC_CAST(ptrdiff_t, imaging_appearance_most_colors);
     packed_float3 light = {1.0F, 1.0F, 1.0F};
     float apart = 0.0F;
     for (int32_t row = 0; row < rows; row++) {

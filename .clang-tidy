@@ -187,7 +187,8 @@ CheckOptions:
     clang-analyzer-core.CallAndMessage:ArgPointeeInitializedness: true
     clang-analyzer-cplusplus.Move:WarnOn: All
     clang-analyzer-optin.cplusplus.UninitializedObject:Pedantic: true
-    clang-analyzer-optin.performance.Padding:AllowedPad: 0
+    # Records shared across languages keep their field order at a cost of up to one aligned pointer
+    clang-analyzer-optin.performance.Padding:AllowedPad: 8
     clang-analyzer-osx.NumberObjectConversion:Pedantic: true
 
     # --- [IDENTIFIERS]
@@ -303,7 +304,7 @@ CustomChecks:
           match decl(user, unless(isImplicit()), unless(functionDecl(isExternC())), hasAttr("attr::WarnUnusedResult")).bind("result")
           match decl(user, unless(isImplicit()), hasAttr("attr::Unused"), unless(parmVarDecl(hasDeclContext(objcMethodDecl())))).bind("unused")
           match decl(user, unless(isImplicit()), hasAttr("attr::Deprecated")).bind("deprecated")
-          match decl(user, unless(isImplicit()), anyOf(hasAttr("attr::Hot"), hasAttr("attr::NoInline"), hasAttr("attr::AlwaysInline"), hasAttr("attr::Flatten"), hasAttr("attr::OptimizeNone"))).bind("optimizer")
+          match decl(user, unless(isImplicit()), anyOf(hasAttr("attr::Hot"), hasAttr("attr::NoInline"), allOf(hasAttr("attr::AlwaysInline"), unless(functionDecl(isInline(), isExpansionInFileMatching("[.]h$")))), hasAttr("attr::Flatten"), hasAttr("attr::OptimizeNone"))).bind("optimizer")
           match decl(user, unless(isImplicit()), anyOf(hasAttr("attr::Pure"), hasAttr("attr::Const"))).bind("pure")
           match decl(user, unless(isImplicit()), anyOf(hasAttr("attr::NonNull"), hasAttr("attr::ReturnsNonNull")), has(attr(unless(isImplicit())).bind("nonnull")))
           match decl(user, unless(isImplicit()), anyOf(hasAttr("attr::NoThreadSafetyAnalysis"), hasAttr("attr::NoSanitize"), hasAttr("attr::DisableSanitizerInstrumentation"), hasAttr("attr::Suppress"), hasAttr("attr::UnsafeBufferUsage"))).bind("suppression")
@@ -377,7 +378,8 @@ CustomChecks:
           let addressed expr(anyOf(declRefExpr(to(functionDecl(equalsBoundNode("function")))), unresolvedLookupExpr(hasAnyDeclaration(functionTemplateDecl(has(functionDecl(equalsBoundNode("function"))))))))
           let taken expr(anyOf(unaryOperator(hasOperatorName("&"), hasUnaryOperand(ignoringParens(addressed))), implicitCastExpr(hasCastKind("CK_FunctionToPointerDecay"), hasSourceExpression(ignoringParens(addressed)), unless(hasParent(callExpr())))))
           let factory functionDecl(returns(pointsTo(foreign)), hasAncestor(translationUnitDecl(hasDescendant(expr(taken)))))
-          match functionDecl(functionDecl().bind("function"), signature, returns(pointer), unless(projection), unless(factory)).bind("return")
+          let callback cxxMethodDecl(ofClass(isLambda()), hasAncestor(binaryOperator(hasOperatorName("="), hasLHS(memberExpr(member(fieldDecl(isExpansionInSystemHeader(), hasType(hasCanonicalType(pointerType(pointee(functionType())))))))))))
+          match functionDecl(functionDecl().bind("function"), signature, returns(pointer), unless(projection), unless(factory), unless(callback)).bind("return")
       Diagnostic:
           - BindName: parameter
             Message: 'Pointer parameter, take a reference, `std::optional<T&>`, or a view'
@@ -521,7 +523,7 @@ CustomChecks:
           let indirect typeLoc(anyOf(pointerTypeLoc(), qualifiedTypeLoc(hasUnqualifiedLoc(pointerTypeLoc()))))
           let pointee anyOf(hasParent(indirect), hasParent(qualifiedTypeLoc(hasParent(indirect))))
           match functionDecl(isExternC(), unless(isImplicit()), unless(isNoThrow()), unless(hasAttr("attr::NoThrow")), header, unless(isExpansionInSystemHeader()), unless(hasAttr("attr::ExternalSourceSymbol"))).bind("entry")
-          match typeLoc(anyOf(loc(qualType(builtinType(), anyOf(asString("long"), asString("const long"), asString("unsigned long"), asString("const unsigned long")))), allOf(loc(qualType(builtinType(), isAnyCharacter())), unless(pointee), unless(hasParent(typedefDecl(isExpandedFromMacro("VECTOR_TYPES")))))), unless(isExpansionInSystemHeader()), unless(hasAncestor(decl(hasAttr("attr::SwiftName")))), header, c).bind("type")
+          match typeLoc(anyOf(loc(qualType(builtinType(), anyOf(asString("long"), asString("const long"), asString("unsigned long"), asString("const unsigned long")))), allOf(loc(qualType(builtinType(), isAnyCharacter())), unless(pointee), unless(isExpandedFromMacro("VECTOR_TYPES")))), unless(isExpansionInSystemHeader()), unless(hasAncestor(decl(hasAttr("attr::SwiftName")))), header, c).bind("type")
           match typeLoc(anyOf(pointerTypeLoc(declared), qualifiedTypeLoc(hasUnqualifiedLoc(pointerTypeLoc()), declared)), unless(isExpansionInSystemHeader()), header, c).bind("pointer")
       Diagnostic:
           - BindName: entry

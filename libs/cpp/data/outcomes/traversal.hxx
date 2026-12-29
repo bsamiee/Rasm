@@ -40,9 +40,8 @@ template <std::ranges::input_range Rows,
     typename Refusal = std::invoke_result_t<Place&, typename Result::error_type, std::size_t>>
     requires std::convertible_to<typename Result::value_type, State>
 constexpr auto fold(Rows&& rows, State state, Step step, Place place = {}) -> std::expected<State, Refusal> {
-    auto range = std::views::all(std::forward<Rows>(rows));
-    auto row = std::ranges::begin(range);
-    const auto last = std::ranges::end(range);
+    auto row = std::ranges::begin(rows);
+    const auto last = std::ranges::end(rows);
     std::expected<State, Refusal> held{std::in_place, std::move(state)};
     std::size_t at{};
     while (held && row != last) {
@@ -83,7 +82,7 @@ constexpr auto traverse(Rows&& rows, Decode decode = {}, Place place = {})
 
 template <std::movable State, std::invocable<const State&> Step>
     requires std::same_as<std::invoke_result_t<Step&, const State&>, std::optional<State>>
-constexpr auto iterate(State state, Step step) -> State {
+constexpr auto iterate(State state [[clang::lifetimebound]], Step step) -> State {
     while (auto next = std::invoke(step, std::as_const(state))) {
         state = *std::move(next);
     }

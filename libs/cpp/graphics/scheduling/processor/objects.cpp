@@ -11,7 +11,6 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <ranges>
 #include <span>
 #include <tuple>
 #include <type_traits>
@@ -19,11 +18,12 @@
 #include <vector>
 
 #include "graphics/emulation/formats.hxx"
+#include "graphics/emulation/image.hxx"
 #include "graphics/emulation/raster.hxx"
+#include "graphics/shading/textures.h"
 
 #pragma clang assume_nonnull begin
 
-using graphics::emulation::Image;
 using graphics::emulation::Image_lane;
 using graphics::emulation::Image_level;
 using graphics::emulation::Image_scalar;
@@ -48,15 +48,18 @@ auto level_of(const shading_texture_memory& memory) -> Image_level {
     return {.first = memory.first, .row = memory.row, .slice = memory.slice, .width = memory.width, .height = memory.height, .depth = std::max({memory.depth, memory.pictures, 1U})};
 }
 
-auto key_of(const shading_texture_memory& memory) {
-    return std::tuple{memory.first, memory.row, memory.slice, memory.width, memory.height, memory.depth, memory.pictures, memory.lanes, memory.scalar};
-}
-
 // --- [REGISTRY]
+
+struct By_memory {
+    static auto operator()(const shading_texture_memory& left, const shading_texture_memory& right) -> bool {
+        return std::tie(left.first, left.row, left.slice, left.width, left.height, left.depth, left.pictures, left.lanes, left.scalar)
+               < std::tie(right.first, right.row, right.slice, right.width, right.height, right.depth, right.pictures, right.lanes, right.scalar);
+    }
+};
 
 struct Registry {
     std::mutex lock{};
-    std::map<decltype(key_of(std::declval<const shading_texture_memory&>())), std::weak_ptr<MTLTexture>> textures{};
+    std::map<shading_texture_memory, std::weak_ptr<MTLTexture>, By_memory> textures{};
 };
 
 auto registry() -> Registry& {
@@ -69,7 +72,7 @@ auto found_or(const shading_texture_memory& memory, Make make) -> std::shared_pt
     auto& [lock, textures] = registry();
     const std::unique_lock held{lock};
     std::erase_if(textures, [](const auto& entry) static { return entry.second.expired(); });
-    auto& entry = textures[key_of(memory)];
+    auto& entry = textures[memory];
     const auto live = entry.lock();
     const auto texture = live != nullptr ? live : std::invoke(make);
     entry = texture;
@@ -108,11 +111,6 @@ auto Occupied::overlaps(const Occupied& other) const -> bool {
     const auto column = lower.row > 0U ? apart % lower.row : 0U;
     const bool beside = lower.row == upper.row && column >= lower.width && upper.width <= lower.row - column;
     return first != nullptr && other.first != nullptr && upper.length > 0U && apart < lower.length && !beside;
-}
-
-auto MTLCreateSystemDefaultDevice() -> id<MTLDevice> {
-    [[clang::no_destroy]] static const id<MTLDevice> device{std::make_shared<MTLDevice>()};
-    return device;
 }
 
 // --- [TEXTURES]
@@ -168,10 +166,9 @@ auto registered(std::shared_ptr<MTLTexture> made) -> std::shared_ptr<MTLTexture>
     return found_or(made->memory(), [&] { return made; });
 }
 
-template <>
-auto object_at<MTLTexture>(void* _Nullable stated) -> std::shared_ptr<MTLTexture> {
-    const auto taken = [](const shading_texture_memory& memory) static { return found_or(memory, [&] { return std::make_shared<MTLTexture>(memory, std::vector{level_of(memory)}); }); };
-    return stated != nullptr ? taken(spaced(*static_cast<const shading_texture_memory*>(stated))) : nullptr;
+auto registered(const shading_texture_memory& stated) -> std::shared_ptr<MTLTexture> {
+    const auto memory = spaced(stated);
+    return found_or(memory, [&] { return std::make_shared<MTLTexture>(memory, std::vector{level_of(memory)}); });
 }
 
 #pragma clang assume_nonnull end

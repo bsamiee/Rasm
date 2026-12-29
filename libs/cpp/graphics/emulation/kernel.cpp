@@ -138,7 +138,9 @@ auto kernels_in(const std::filesystem::path& library) -> std::expected<std::refe
 }
 
 auto kernel_named(std::string_view name, std::optional<const Kernel&> first) -> std::optional<const Kernel&> {
-    return data::outcomes::iterate(first, [name](const auto& item) { return item.has_value() && item->name != name ? std::make_optional(data::outcomes::borrowed(item->next)) : std::nullopt; });
+    const auto found =
+        data::outcomes::iterate(first ? &*first : nullptr, [name](const Kernel* _Nullable item) { return item != nullptr && item->name != name ? std::optional{item->next} : std::nullopt; });
+    return data::outcomes::borrowed(found);
 }
 
 auto kernel_named(std::string_view name) -> std::optional<const Kernel&> { return kernel_named(name, emulation_kernels.first()); }

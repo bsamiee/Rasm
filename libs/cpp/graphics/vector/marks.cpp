@@ -125,8 +125,8 @@ auto blended(const vector_paths& from, const vector_paths& to, vector_path_blend
     const auto first = outlined(from);
     const auto last = outlined(to);
     const auto courses = std::views::zip_transform(
-                             [&](const vector_contour& a, const vector_contour& b) {
-                                 return std::pair{Course{.line = {first, a}, .start = double{blend.starts.x}}, Course{.line = {last, b}, .start = double{blend.starts.y}}};
+                             [&](const vector_contour& source, const vector_contour& target) {
+                                 return std::pair{Course{.line = {first, source}, .start = double{blend.starts.x}}, Course{.line = {last, target}, .start = double{blend.starts.y}}};
                              },
                              first.contours,
                              last.contours)

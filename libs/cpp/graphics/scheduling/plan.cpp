@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <ranges>
@@ -37,8 +38,11 @@ extern "C" auto scheduling_tiles(const scheduling_region* regions, std::size_t c
     };
     const auto merged = std::ranges::fold_left_first(rows, [&](auto held, const auto& row) {
         const bool joins = held[0] == row[0] && held[1] == row[1] && row[2] <= held[3];
-        std::ranges::for_each(joins ? std::nullopt : std::optional{held}, emit);
-        return joins ? std::array{held[0], held[1], held[2], std::max(held[3], row[3])} : row;
+        const auto separate = [&] {
+            emit(held);
+            return row;
+        };
+        return joins ? std::array{held[0], held[1], held[2], std::max(held[3], row[3])} : separate();
     });
     std::ranges::for_each(merged, emit);
     return offset;

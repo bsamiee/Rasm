@@ -82,10 +82,11 @@ constinit const Clock_changes clocks{};
 
 auto wait(std::int64_t& place, std::int64_t held, std::chrono::steady_clock::time_point now, std::int64_t most) -> void {
     const auto deadline = now + std::chrono::nanoseconds{most};
-    std::unique_lock guard{clocks.lock};
 #ifdef _WIN32
+    std::unique_lock guard{clocks.lock};
     clocks.changed.wait_until(guard, deadline, [&] { return read(place) != held; });
 #else
+    const std::scoped_lock guard{clocks.lock};
     const auto end = read(place) == held ? deadline : std::chrono::steady_clock::time_point{};
     const auto seconds = std::chrono::floor<std::chrono::seconds>(end);
     const timespec until{.tv_sec = seconds.time_since_epoch().count(), .tv_nsec = std::chrono::duration_cast<std::chrono::nanoseconds>(end - seconds).count()};

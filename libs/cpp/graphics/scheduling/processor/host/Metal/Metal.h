@@ -101,8 +101,12 @@ auto object_at(void* _Nullable stated) -> std::shared_ptr<Object> {
     return stated != nullptr ? std::make_shared<Object>() : nullptr;
 }
 
+auto registered(const shading_texture_memory& stated) -> std::shared_ptr<MTLTexture>;
+
 template <>
-auto object_at<MTLTexture>(void* _Nullable stated) -> std::shared_ptr<MTLTexture>;
+inline auto object_at<MTLTexture>(void* _Nullable stated) -> std::shared_ptr<MTLTexture> {
+    return stated != nullptr ? registered(*static_cast<const shading_texture_memory*>(stated)) : nullptr;
+}
 
 #define OBJECT_PROPERTY(type, name) \
     auto read_##name() const -> type { return held_ != nullptr ? held_->name() : decltype(held_->name()){}; } \
@@ -301,7 +305,10 @@ class MTL4ComputeCommandEncoder final : public NSObject {};
 
 constexpr auto MTLSizeMake(NSUInteger width, NSUInteger height, NSUInteger depth) -> MTLSize { return {width, height, depth}; }
 
-auto MTLCreateSystemDefaultDevice() -> id<MTLDevice>;
+inline auto MTLCreateSystemDefaultDevice() -> id<MTLDevice> {
+    [[clang::no_destroy]] static const id<MTLDevice> device{std::make_shared<MTLDevice>()};
+    return device;
+}
 
 auto registered(std::shared_ptr<MTLTexture> made) -> std::shared_ptr<MTLTexture>;
 

@@ -56,11 +56,11 @@ MEANING("Masses that give the three cloud radii of one layer, in speed order for
     const imaging_film_layer_crystals layer, const float spread) {
     const packed_float3 speeds = {layer.speeds[0].mass, layer.speeds[1].mass, layer.speeds[2].mass};
     const float largest = __builtin_fmaxf(speeds.x, __builtin_fmaxf(speeds.y, speeds.z));
-    const float a = speeds.x > 0.0F || layer.fog > 0.0F ? speeds.x : largest;
-    const float b = speeds.y > 0.0F ? speeds.y : largest;
-    const float c = speeds.z > 0.0F ? speeds.z : largest;
-    const float smallest = __builtin_fminf(a, __builtin_fminf(b, c));
-    const float middle = __builtin_fmaxf(__builtin_fminf(a, b), __builtin_fminf(__builtin_fmaxf(a, b), c));
+    const float slow = speeds.x > 0.0F || layer.fog > 0.0F ? speeds.x : largest;
+    const float medium = speeds.y > 0.0F ? speeds.y : largest;
+    const float fast = speeds.z > 0.0F ? speeds.z : largest;
+    const float smallest = __builtin_fminf(slow, __builtin_fminf(medium, fast));
+    const float middle = __builtin_fmaxf(__builtin_fminf(slow, medium), __builtin_fminf(__builtin_fmaxf(slow, medium), fast));
     const float ratio = middle > 0.0F ? smallest / middle : 0.0F;
     const float deviation = __builtin_sqrtf(spread);
     const float single = 1.0F / (1.0F + spread);

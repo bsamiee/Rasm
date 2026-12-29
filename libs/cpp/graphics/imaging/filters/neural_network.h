@@ -62,9 +62,9 @@ static_assert(sizeof(imaging_neural_grade) == 40U && alignof(imaging_neural_grad
 #ifndef __METAL_VERSION__
 
 typedef enum __attribute__((enum_extensibility(open))) imaging_neural_role : uint32_t {
-    imaging_neural_role_picture MEANING("Picture a grid grades"),
-    imaging_neural_role_graded MEANING("That picture, graded"),
-    imaging_neural_role_guide MEANING("First picture the layers read, of any size. The other 15 take the roles after it"),
+    imaging_neural_role_picture MEANING("Picture a grid grades") = 0U,
+    imaging_neural_role_graded MEANING("That picture, graded") = 1U,
+    imaging_neural_role_guide MEANING("First picture the layers read, of any size. The other 15 take the roles after it") = 2U,
     imaging_neural_role_target MEANING("First picture the last layer writes. The other 15 take the roles after it") = imaging_neural_role_guide + imaging_neural_pictures,
     imaging_neural_role_weights MEANING("Weights of the first layer as its passes read them, made once and kept while they stay the same. The other layers take the roles after it") =
             imaging_neural_role_target
