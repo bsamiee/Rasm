@@ -206,9 +206,7 @@ struct Step : std::variant<Dispatch, Render_pass> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto pipeline_script(NSString* _Nullable folder) -> NSString* _Nullable {
-    return [[folder stringByAppendingPathComponent:NSUUID.UUID.UUIDString] stringByAppendingPathExtension:@"mtl4-json"];
-}
+inline auto pipeline_script(NSString* _Nullable folder) -> NSString* _Nullable { return [[folder stringByAppendingPathComponent:NSUUID.UUID.UUIDString] stringByAppendingPathExtension:@"mtl4-json"]; }
 
 auto ns_string(std::string_view text) -> NSString* _Nonnull;
 

@@ -563,7 +563,7 @@ auto zones_of(const Set_units& whole) -> std::vector<material_unit_zone> {
 }
 
 auto zone_lines(const Set_units& whole) -> std::vector<Zone_line> {
-    const auto rows = whole.units | std::views::filter(is_line);
+    auto rows = whole.units | std::views::filter(is_line);
     const auto named = [](const material_set_unit& unit) static { return std::pair{unit.kind, unit.address[1]}; };
     std::map<std::pair<std::uint32_t, std::int32_t>, std::uint32_t> first{};
     std::ranges::for_each(rows | std::views::filter(&material_set_unit::kind), [&](const material_set_unit& unit) {
