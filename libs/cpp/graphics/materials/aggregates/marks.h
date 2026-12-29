@@ -93,8 +93,15 @@ struct Crowd {
             const T reached = 1.0F + 2.0F * (1.0F - evenness) * metal::sqrt(laid * M_1_PI_F);
             const T uneven = evenness > 0.0F ? varied - 1.0F / (reached * reached) : T(varied);
             const T widened = metal::max(1.0F + laid * uneven, 0.0F);
-            const T none = metal::select(metal::powr(widened, -1.0F / uneven), metal::exp(-laid), metal::abs(uneven) < even);
-            return {none, safe_div(laid * none, widened)};
+            const auto independent = metal::abs(uneven) < even;
+            const T none = metal::select(metal::powr(widened, -1.0F / uneven), metal::exp(-laid), independent);
+            const auto staggered = [&] {
+                const T change = (reached - 1.0F) / (reached * reached * reached);
+                const T sensitivity = safe_div(widened * metal::log(metal::max(widened, FLT_MIN)) - (widened - 1.0F), uneven * uneven);
+                return metal::max(laid - change * sensitivity, 0.0F);
+            };
+            const T rate = evenness > 0.0F ? staggered() : laid;
+            return {none, metal::select(safe_div(rate * none, widened), laid * none, independent)};
         };
         const Chance rest = chance(wanted * levels.y, spread);
         const Chance full = chance(wanted * levels.x, 0.0F);
