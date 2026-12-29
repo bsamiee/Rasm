@@ -10,6 +10,9 @@
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
     <Target Name="PackConsumerItems" Condition="'$(TargetFrameworks)' == '' or '$(TargetFrameworks.Split(`;`)[0])' == '$(TargetFramework)'"> <!-- NuGet imports one file of a package for every framework -->
+        <ItemGroup Condition="'$(_MacOSReference)' != ''">
+            <ConsumerItem Include="&lt;Reference Include=&quot;%24([MSBuild]::EnsureTrailingSlash('%24(NuGetPackageRoot)'))$([MSBuild]::MakeRelative('$(NuGetPackageRoot)', '$(_MacOSReference)'))&quot; Private=&quot;false&quot; Condition=&quot;&apos;%24(TargetPlatformIdentifier)&apos; != &apos;macOS&apos;&quot; /&gt;" />
+        </ItemGroup>
         <WriteLinesToFile File="$(_ConsumerProps)" Lines="&lt;Project&gt;;&lt;ItemGroup&gt;;@(ConsumerItem);&lt;/ItemGroup&gt;;&lt;/Project&gt;" Overwrite="true" WriteOnlyWhenDifferent="true" Condition="'@(ConsumerItem)' != ''" />
         <ItemGroup Condition="'@(ConsumerItem)' != ''">
             <TfmSpecificPackageFile Include="$(_ConsumerProps)" PackagePath="buildTransitive/$(PackageId).props" />

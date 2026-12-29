@@ -99,8 +99,6 @@
     <ItemGroup Label="Packaging" Condition="'$(IsPackable)' == 'true'">
         <None Include="$(_PackageBuildFiles)" Pack="true" PackagePath="%(Identity)" />
         <ConsumerItem Include="&lt;AdditionalFiles Include=&quot;%24(MSBuildThisFileDirectory)MemberRoles.$(MSBuildProjectName).txt&quot; Visible=&quot;false&quot; /&gt;" Condition="Exists('buildTransitive/MemberRoles.$(MSBuildProjectName).txt')" />
-        <ConsumerItem Include="&lt;Reference Include=&quot;%24([MSBuild]::EnsureTrailingSlash('%24(NuGetPackageRoot)'))$([MSBuild]::MakeRelative('$(NuGetPackageRoot)', '$(_MacOSReference)'))&quot; Private=&quot;false&quot; Condition=&quot;&apos;%24(TargetPlatformIdentifier)&apos; != &apos;macOS&apos;&quot; /&gt;"
-            Condition="'$(_MacOSReference)' != ''" />
     </ItemGroup>
 
     <ItemGroup Label="Build Inputs">
