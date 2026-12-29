@@ -2,12 +2,11 @@ import { basename, dirname, extname, join, resolve } from 'node:path';
 import { hashFile, hashObject } from '@nx/devkit/internal';
 import { NxRuntime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Clock, Effect, FileSystem, Hash, Number, Option, Order, type Predicate, Record, Ref, Schema, Struct } from 'effect';
+import { Array, Clock, Effect, FileSystem, Number, Option, Order, type Predicate, Record, Ref, Schema, Struct } from 'effect';
 import { UserDirectories } from 'effect/persistence';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const LOCK_STRIPES = 64;
 const RECENT_FIRST = Order.flip(Option.makeOrder(Order.Date));
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -16,15 +15,15 @@ const CacheEntry = Schema.fromJsonString(Schema.Struct({ files: Schema.Record(Sc
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const locked = <A, E, R>(folder: string, key: string, work: Effect.Effect<A, E, R>) => Effect.scoped(Effect.andThen(NxRuntime.lock(join(folder, `${Math.abs(Hash.string(key)) % LOCK_STRIPES}`)), work));
+const locked = <A, E, R>(path: string, work: Effect.Effect<A, E, R>) => Effect.scoped(Effect.andThen(NxRuntime.lock(path), work));
+const entryLock = (folder: string) => join(folder, '.lock');
 const isRecord = (name: string) => extname(name) === '.json' && !basename(name, '.json').includes('.');
 const encodeEntry = Schema.encodeEffect(CacheEntry);
 
 const CompilerCache = Effect.fnUntraced(function* (root: string) {
     const fs = yield* FileSystem.FileSystem;
     const store = yield* UserDirectories.make().cache('compilation');
-    const locks = join(store, 'locks');
-    const blobLocks = join(store, 'blob-locks');
+    const blobLock = (digest: string) => join(store, 'blob-locks', digest.slice(0, 2));
     const blobs = join(store, 'blobs');
     yield* fs.makeDirectory(blobs, { recursive: true });
     const scratch = yield* fs.makeTempDirectoryScoped({ directory: store });
@@ -38,8 +37,7 @@ const CompilerCache = Effect.fnUntraced(function* (root: string) {
             onSome: (digest) => {
                 const blobPath = join(blobs, digest);
                 return locked(
-                    blobLocks,
-                    digest,
+                    blobLock(digest),
                     fs.remove(at, { force: true }).pipe(
                         Effect.andThen(fs.stat(blobPath)),
                         Effect.flatMap(({ nlink }) => (Option.exists(nlink, (count) => count <= 1n) ? fs.remove(blobPath, { force: true }) : Effect.void)),
@@ -51,7 +49,7 @@ const CompilerCache = Effect.fnUntraced(function* (root: string) {
     });
     const lookup = Effect.fnUntraced(function* (folder: string) {
         const hashes = new Map<string, string | null>();
-        const records = (yield* NxWorkspace.listOptional(folder)).filter(isRecord);
+        const records = (yield* fs.readDirectory(folder)).filter(isRecord);
         const found = yield* Effect.findFirstFilter(records, (name) => {
             const at = join(folder, basename(name, '.json'));
             return NxWorkspace.decodeFile(CacheEntry, name, { root: folder }).pipe(
@@ -81,7 +79,7 @@ const CompilerCache = Effect.fnUntraced(function* (root: string) {
         return Record.fromEntries(pairs);
     }, Effect.option);
     const evict = Effect.fnUntraced(function* (folder: string, kept: string) {
-        const entries = yield* NxWorkspace.listOptional(folder);
+        const entries = yield* fs.readDirectory(folder);
         const previous = entries.filter((name) => isRecord(name) && join(folder, name) !== `${kept}.json`);
         const records = yield* Effect.forEach(previous, (name) => Effect.map(fs.stat(join(folder, name)), ({ mtime, nlink }) => ({ name, mtime, nlink })));
         const unpinned = records.filter(({ nlink }) => !Option.exists(nlink, (count) => count > 1n));
@@ -101,8 +99,7 @@ const CompilerCache = Effect.fnUntraced(function* (root: string) {
         yield* digest === null
             ? fs.remove(at, { recursive: true, force: true })
             : locked(
-                  blobLocks,
-                  digest,
+                  blobLock(digest),
                   Effect.gen(function* () {
                       const blob = join(blobs, digest);
                       yield* hashFile(blob) === digest ? fs.remove(output) : fs.rename(output, blob);
@@ -121,7 +118,8 @@ const CompilerCache = Effect.fnUntraced(function* (root: string) {
         const file = `${at}.${name}.json`;
         const inspect = Effect.scoped(work);
         const save = inspect.pipe(Effect.tap((report) => (report.failed ? Effect.void : publish(file, { ...report, files: {} }))));
-        return dirname(at) === scratch ? inspect : locked(locks, file, NxWorkspace.decodeFile(CacheEntry, file).pipe(Effect.catch(() => save)));
+        const folder = dirname(at);
+        return folder === scratch ? inspect : locked(entryLock(folder), NxWorkspace.decodeFile(CacheEntry, file).pipe(Effect.catch(() => save)));
     };
 
     return {
@@ -143,7 +141,6 @@ const CompilerCache = Effect.fnUntraced(function* (root: string) {
                 };
                 const at = Option.isNone(read) ? output : join(folder, hashObject(kept.files));
                 const keep = Effect.gen(function* () {
-                    yield* fs.makeDirectory(folder, { recursive: true });
                     const artifact = (yield* fs.exists(output)) ? yield* storeOutput(output, at) : {};
                     yield* publish(`${at}.json`, { ...kept, ...artifact });
                     yield* evict(folder, at);
@@ -154,7 +151,7 @@ const CompilerCache = Effect.fnUntraced(function* (root: string) {
             const load = Effect.flatMap(lookup(folder), Option.match({ onNone: () => produce, onSome: Effect.succeed })).pipe(
                 Effect.tap(({ at }) => (dirname(at) === folder ? fs.link(`${at}.json`, join(scratch, `${key}.${basename(at)}.json`)).pipe(Effect.catchReason('PlatformError', 'AlreadyExists', () => Effect.void)) : Effect.void)),
             );
-            return locked(locks, key, load);
+            return locked(entryLock(folder), load);
         },
     };
 });
