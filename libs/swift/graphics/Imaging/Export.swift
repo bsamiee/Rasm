@@ -37,7 +37,7 @@ private let supportedImageTypes = Set(CGImageDestinationCopyTypeIdentifiers() as
             case .preserve, .sdr, .isoHDR, .isoGainMap(nil, nil): return nil
             case .isoGainMap(let base, let subsampling):
                 var options: [CFString: Any] = [:]
-                options[kCGImageDestinationEncodeBaseColorSpace] = base
+                options[kCGImageDestinationEncodeBaseColorSpace] = base?.name
                 options[kCGImageDestinationEncodeGainMapSubsampleFactor] = subsampling
                 return options
             }
@@ -138,7 +138,7 @@ extension RasterRevision {
             }
         let own = encoding.keepsAuxiliaryImages && type.holdsAuxiliaryImages && extent == bounds ? auxiliaryImages : [:]
         try await withImageDestination(to: url, as: type, count: 1) { destination, file throws(RenderingError) in
-            try destination.write(rendered, as: encoding, into: type, metadata: encoding.metadata.resolved(from: metadata), auxiliaryImages: own, orientation: .up) {
+            try destination.write(rendered, as: encoding, into: type, metadata: encoding.metadata.resolved(from: metadata), auxiliaryImages: own, orientation: .up, context: renderContext) {
                 CGImageSourceCreateWithURL(file as CFURL, nil)
             }
         }
@@ -222,7 +222,7 @@ extension CGImageMetadata {
 extension CGImageDestination {
     fileprivate func write(
         _ image: CGImage, as encoding: ImageEncoding, into type: UTType, metadata: CGImageMetadata?, auxiliaryImages own: [AuxiliaryImageKind: AuxiliaryImage],
-        orientation: CGImagePropertyOrientation?, reopen: () -> CGImageSource?
+        orientation: CGImagePropertyOrientation?, context: CIContext? = nil, reopen: () -> CGImageSource?
     ) throws(RenderingError) {
         let stated = encoding.auxiliaryImages
         let hasGainMap = !AuxiliaryImageKind.gainMaps.isDisjoint(with: stated.keys)
@@ -253,12 +253,42 @@ extension CGImageDestination {
         }
         var properties: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: min(max(encoding.quality, 0), 1), kCGImageDestinationOptimizeColorForSharing: encoding.convertsForOlderDevices]
         properties[kCGImageDestinationEncodeRequest] = range.request
-        properties[kCGImageDestinationEncodeRequestOptions] = range.options
         properties[kCGImageDestinationEmbedThumbnail] = encoding.embedsThumbnail ? true : nil
-        properties[kCGImageDestinationImageMaxPixelSize] = encoding.longestSide
         properties[kCGImageDestinationBackgroundColor] = encoding.background
         properties[kCGImagePropertyOrientation] = adjustedMetadata == nil ? nil : orientation?.rawValue
-        CGImageDestinationAddImageAndMetadata(self, image, adjustedMetadata, properties as CFDictionary)
+        switch range {
+        case .isoGainMap(let base, _) where type.holdsAuxiliaryImages && image.contentHeadroom > 1:
+            let resized = width != image.width || height != image.height
+            let source = CIImage(cgImage: image)
+            let layout = BitmapLayout(holding: source)
+            let renderer = context ?? ImagingContextCache.displayP3(for: layout)
+            let scene = try resized ? source.fitted(longestSide: max(width, height)).image : source
+            let contract = PixelContract(prefersDisplayP3: image.colorSpace?.isWideGamutRGB ?? true, isDeep: layout.depth == .float)
+            let mapped = try contract.mapHighlights(scene, using: .compress(sourceHeadroom: image.contentHeadroom))
+            let standard = renderer.createCGImage(mapped, from: scene.extent, format: contract.ciFormat(for: .drawable), colorSpace: base ?? contract.drawableColorSpace.cgColorSpace, deferred: false)
+            let alternate =
+                resized
+                ? renderer.createCGImage(
+                    scene, from: scene.extent, format: contract.ciFormat(for: .working), colorSpace: image.colorSpace.flatMap(CGColorSpaceCreateExtendedLinearized), deferred: false,
+                    calculateHDRStats: true) : image
+            switch (standard, alternate) {
+            case (let standard?, let alternate?):
+                var options = range.options ?? [:]
+                options[kCGImageDestinationEncodeGenerateGainMapWithBaseImage] = true
+                options[kCGImageDestinationEncodeBaseColorSpace] = standard.colorSpace?.name
+                options[kCGImageDestinationEncodeAlternateColorSpace] = alternate.colorSpace?.name
+                [(standard, true), (alternate, false)].forEach { rendition, isBase in
+                    options[kCGImageDestinationEncodeIsBaseImage] = isBase
+                    properties[kCGImageDestinationEncodeRequestOptions] = options
+                    CGImageDestinationAddImageAndMetadata(self, rendition, adjustedMetadata, properties as CFDictionary)
+                }
+            default: throw .renderFailed(nil)
+            }
+        default:
+            properties[kCGImageDestinationEncodeRequestOptions] = range.options
+            properties[kCGImageDestinationImageMaxPixelSize] = encoding.longestSide
+            CGImageDestinationAddImageAndMetadata(self, image, adjustedMetadata, properties as CFDictionary)
+        }
         own.merging(stated) { _, stated in stated }.sorted { left, right in (left.key.identifier as String) < (right.key.identifier as String) }.forEach { kind, image in
             CGImageDestinationAddAuxiliaryDataInfo(self, kind.identifier, image.info)
         }
