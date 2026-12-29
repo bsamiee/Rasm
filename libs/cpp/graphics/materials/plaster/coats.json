@@ -646,6 +646,16 @@
                 { "stage": "material_rising_damp", "base": "dried_wall", "bloom": 0, "salinity": 0, "fringe": 0.11, "unevenness": 0.045 }
             ]
         },
+        "brushed_plaster_return": {
+            "width": 1.0,
+            "source": "A crossed block brush leaves a heavier coat at the inside corner of a plaster return. The width of the return and the buildup are estimates.",
+            "fields": { "distance": { "stage": "field_ramp", "basis": "frame", "start": [0, 0, 0], "end": [1, 0, 0], "past": "held" } },
+            "stages": [
+                { "stage": "material_plaster", "base": "smooth_gypsum" },
+                { "stage": "material_adjustment", "property": "corner_distance", "operation": "over", "value": { "field": "distance" }, "share": 1 },
+                { "stage": "material_application", "base": "crossed_brush" }
+            ]
+        },
         "ochre_limewash": {
             "width": 2.5,
             "source": "studies/evidence/masonry/coats.md. Ochre wash over warm plaster, applied with a crossed block brush. Pigment, overlap, runs and film thickness estimated.",

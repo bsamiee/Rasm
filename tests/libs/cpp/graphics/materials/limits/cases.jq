@@ -1,10 +1,10 @@
 def stages($chains): .. | objects | (.stage? | strings), (.chain? | strings | $chains[.] | stages($chains));
 
-def controls($prefix):
-    ((.values // {}) | to_entries[] | {path: ($prefix + .key), value}),
-    ((.rows // {}) | to_entries[] | .key as $row | .value[] | controls($prefix + $row + "[]."));
+def controls($prefix; $rows):
+    ((.values // {}) | to_entries[] | {path: ($prefix + .key), rows: $rows, value}),
+    ((.rows // {}) | to_entries[] | .key as $row | .value | to_entries[] | .key as $index | .value | controls($prefix + $row + "[]."; $rows + [(.name // $index)]));
 
-def varying: [.presets[]? | controls("")] | group_by(.path) | map(select((unique_by(.value) | length) > 1) | .[0].path | tojson) | join(", ");
+def varying: [.presets[]? | controls(""; [])] | group_by(.path, .rows) | map(select((unique_by(.value) | length) > 1) | .[0].path | tojson) | unique | join(", ");
 
 def case($stage; $claim; $law; $more): "TEST_CASE(\"\($stage) \($claim)\", \"[limits]\") { limits::\($law)(\"\($stage)\"\($more)); }";
 
