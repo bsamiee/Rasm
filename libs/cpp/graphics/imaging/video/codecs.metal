@@ -242,7 +242,7 @@ template <typename State, typename Step>
 }
 
 template <typename Read>
-[[gnu::always_inline]] static inline auto block_motion(const uint2 cell, const uint side, const float reach, const Read read) -> Block_motion {
+[[gnu::noinline]] static auto block_motion(const uint2 cell, const uint side, const float reach, const Read read) -> Block_motion {
     struct Sums {
         float4 moved;
         float squared;
@@ -273,7 +273,7 @@ template <typename Read>
     metal::texture2d<float> clean [[texture(4)]],
     metal::texture2d_array<float, metal::access::read> older [[texture(5)]]) {
     constexpr uint cells_across = imaging_codec_limit_macroblock / imaging_codec_limit_cell;
-    const Field_types<void FIELD_KINDS(FIELD_TYPE_AFTER), imaging_codec_measurement> types{};
+    const Field_types<void FIELD_KINDS(FIELD_TYPE_AFTER), imaging_codec_measurement> types{fields_form};
     const imaging_codec_stream plain = parameters;
     const uint2 cell = grid_position();
     const uint2 extent = texture_extent(picture);

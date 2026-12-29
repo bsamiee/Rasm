@@ -84,7 +84,7 @@ auto followed(Plan& plan, const imaging_codec& clip, Resource previous) -> Reads
     const auto chain = chain_of(clip.fields);
     return {
         .records = {Record{clip.stream}, Record{chain.bytes}, Record{clip.pixels}},
-        .constants = {chain.kinds, constant(imaging_codec_constant_previous, previous != Resource::none)},
+        .constants = {chain.form, chain.kinds, constant(imaging_codec_constant_previous, previous != Resource::none)},
         .handles = chain.handles(plan, imaging_codec_role_followed, 1U)
     };
 }
