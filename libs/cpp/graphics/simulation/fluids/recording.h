@@ -1,7 +1,16 @@
 #pragma once
 
 #ifndef __METAL_VERSION__
+#ifdef __OBJC__
+#import <Metal/Metal.h>
+#include <stdint.h>
+#endif
+
+#include "data/parameters/parameter.h"
 #include "flow.h"
+#include "graphics/scheduling/queue.h"
+#include "graphics/simulation/domain.h"
+#include "graphics/simulation/world.h"
 
 #ifdef __cplusplus
 extern "C" {

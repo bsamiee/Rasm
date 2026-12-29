@@ -4,7 +4,7 @@
 #include <iterator>
 #include <memory>
 
-#import "associations.h"
+#import "associations.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/traversal.hxx"
 

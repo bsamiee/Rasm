@@ -20,7 +20,7 @@
 #include <variant>
 #include <vector>
 
-#import "associations.h"
+#import "associations.hxx"
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"

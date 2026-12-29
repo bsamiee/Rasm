@@ -1,7 +1,5 @@
 #include "bake.hxx"
 
-#include <simd/simd.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -16,6 +14,7 @@
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/traversal.hxx"
+#include "data/parameters/vectors.h"
 #include "design.hxx"
 #include "graphics/materials/fields/reading.h"
 #include "graphics/materials/weathering/exposure.h"

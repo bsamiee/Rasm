@@ -159,13 +159,12 @@ auto held_until(End end) -> std::shared_ptr<const void> {
 
 template <typename Value, std::invocable Make>
 auto shared_while_held(std::weak_ptr<Value>& current, Make make) -> std::shared_ptr<Value> {
-    const auto create = [&] {
-        auto owned = std::invoke(make);
+    const auto publish = [&current](std::shared_ptr<Value> owned) {
         current = owned;
         return owned;
     };
     auto held = current.lock();
-    return held ? std::move(held) : create();
+    return held ? std::move(held) : publish(std::invoke(make));
 }
 
 constexpr auto require_callbacks(const Callback_table auto& callbacks) noexcept -> std::expected<void, Rhino_error> { return data::outcomes::require(callbacks.on != nullptr, Rhino_error::invalid); }

@@ -84,7 +84,7 @@ auto accepted(const effect_population& asked, const scheduling_request& request,
 auto planned(const effect_population& asked, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& [emission, fields, marks] = asked;
     const auto deep = shading::Strata{emission.population.elements}.count() + 1U;
-    return accepted(asked, request, deep).and_then([&] { return costs(emission); }).transform([&](const auto& weights) {
+    return accepted(asked, request, deep).and_then([&] { return costs(emission); }).transform([&](const std::pair<float, std::optional<float>>& weights) {
         const auto& [across, beside] = weights;
         Plan plan{request, effect_population_role_elements};
         const auto threads = emission.tiles * emission.tiles * deep;

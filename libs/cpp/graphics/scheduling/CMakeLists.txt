@@ -32,7 +32,6 @@ target_link_libraries(${PROJECT_NAME}-processor PUBLIC rasm-emulation rasm-outco
 
 if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
     file(GLOB units CONFIGURE_DEPENDS "*.m" "*.mm")
-    set_source_files_properties(associations.h PROPERTIES LANGUAGE OBJC)
     add_library(${PROJECT_NAME} STATIC ${units})
     set_target_properties(${PROJECT_NAME} PROPERTIES OBJC_VISIBILITY_PRESET default)
     target_sources(${PROJECT_NAME} PUBLIC FILE_SET HEADERS BASE_DIRS "${native_include_root}" FILES queue.hxx transients.hxx)

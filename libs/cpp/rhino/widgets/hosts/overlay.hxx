@@ -231,11 +231,11 @@ struct Gesture : std::variant<std::monostate, Waiting, Running, Pressing, std::s
 
     template <typename Case>
     auto take(Gesture next = {}) -> std::optional<Case> {
-        return held<Case>().transform([&](Case& active) {
-            auto taken = std::move(active);
+        const auto advance = [&](Case active) {
             *this = std::move(next);
-            return taken;
-        });
+            return active;
+        };
+        return std::move(*this).visit<std::optional<Case>>(data::outcomes::Overloaded{advance, [](const auto&) static { return std::nullopt; }});
     }
 
     auto captures_pointer() & -> bool { return held<Pressing>() || held<std::shared_ptr<Pointer_drag>>(); }

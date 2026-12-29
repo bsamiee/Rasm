@@ -1,7 +1,6 @@
 module SchedulingLayout {
     use ParametersLayout
     umbrella "."
-    exclude header "associations.h"
     exclude header "processor/host/Foundation/Foundation.h"
     exclude header "processor/host/Metal/MTLAllocation.h"
     exclude header "processor/host/Metal/MTLBuffer.h"
@@ -11,8 +10,6 @@ module SchedulingLayout {
     exclude header "processor/host/Metal/Metal.h"
     exclude header "processor/host/objc/NSObjCRuntime.h"
     exclude header "processor/host/objc/objc.h"
-    exclude header "processor/host/simd/simd.h"
-    exclude header "processor/host/simd/vector_types.h"
     link framework "IOSurface"
     link framework "Metal"
     export *

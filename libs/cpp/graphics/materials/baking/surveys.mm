@@ -1,7 +1,6 @@
 #include "surveys.hxx"
 
 #include <glaze/core/meta.hpp>
-#include <simd/simd.h>
 
 #include <bit>
 #include <cmath>
