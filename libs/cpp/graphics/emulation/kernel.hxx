@@ -67,7 +67,7 @@ class Kernel_list {
 public:
     auto compatible() const -> bool { return layout_ == kernel_layout; }
 
-    auto first() const -> std::optional<const Kernel&> { return first_ != nullptr ? std::optional<const Kernel&>{*first_} : std::nullopt; }
+    auto first() const -> std::optional<const Kernel&>;
 
 private:
     friend struct Registration;

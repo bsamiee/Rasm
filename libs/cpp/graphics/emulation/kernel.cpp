@@ -124,6 +124,8 @@ auto kernel_list(const std::filesystem::path& library, const std::string& name) 
 
 }
 
+auto Kernel_list::first() const -> std::optional<const Kernel&> { return data::outcomes::borrowed(first_); }
+
 Registration::Registration(std::string_view name, bool grouped, std::array<std::uint32_t, 3U> group, void (*run)(const Bindings& bindings, const Threads& threads))
     : kernel{.name = name, .grouped = grouped, .group = group, .run = run, .dispatch = dispatch_own, .next = std::exchange(emulation_kernels.first_, &kernel)} {}
 

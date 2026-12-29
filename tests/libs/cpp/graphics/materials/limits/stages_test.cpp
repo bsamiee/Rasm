@@ -324,15 +324,15 @@ auto limits::expect_controls_shown(std::string_view stage, std::initializer_list
     const std::array views{Site{.at = {}, .texel = record.width / float{side}}, sites[1], sites[0]};
     std::map<std::string, bool> shown;
     const auto look = [&](const Subject& subject) {
-        decltype(compiled(*subject.design)) original;
-        std::array<std::optional<decltype(measured(*original, views.front(), side))>, views.size()> baseline{};
+        std::optional<decltype(compiled(*subject.design))> original;
+        std::array<std::optional<decltype(measured(**original, views.front(), side))>, views.size()> baseline{};
         const auto differs = [&](const material_design& design) {
             const auto program = compiled(design);
             return std::ranges::any_of(std::views::indices(views.size()), [&](std::size_t index) {
                 auto& still = baseline[index];
                 const auto before = [&] {
-                    auto& held = original ? original : (original = compiled(*subject.design));
-                    return still.emplace(measured(*held, views[index], side));
+                    const auto& program_before = original ? *original : original.emplace(compiled(*subject.design));
+                    return still.emplace(measured(*program_before, views[index], side));
                 };
                 return measured(*program, views[index], side) != (still ? *still : before());
             });
@@ -345,7 +345,13 @@ auto limits::expect_controls_shown(std::string_view stage, std::initializer_list
                 const auto changed = with(subject, control, value);
                 return changed.design != nullptr && differs(*changed.design);
             };
-            seen = seen || std::ranges::any_of(settings(*control.parameter), changes);
+            const auto visible = [&] {
+                const auto& parameter = *control.parameter;
+                const auto values = settings(parameter);
+                const auto interior = [&](double value) { return parameter.least < value && value < parameter.most && !std::ranges::contains(values, value) && changes(value); };
+                return std::ranges::any_of(values, changes) || (parameter.case_count == 0U && values.size() < 2U && std::ranges::any_of(std::array{0.0, 1.0, -1.0}, interior));
+            };
+            seen = seen || visible();
         });
     };
     std::ranges::for_each(looks(record), look);
