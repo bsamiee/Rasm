@@ -162,8 +162,8 @@ static inline float effect_sky_falling_density(const float low, const float run)
     const float high = low + run;
     const float share = low >= 0.0F ? 1.0F : high > 0.0F ? high / run : 0.0F;
     const float fallen = share * run;
-    const float thinned = fallen > 0.01F ? (1.0F - PRECISE(exp)(-fallen)) / fallen : 1.0F - 0.5F * fallen;
-    return 1.0F - share + share * thinned * PRECISE(exp)(low > 0.0F ? -low : 0.0F);
+    const float thinned = fallen > 0.01F ? (1.0F - __builtin_expf(-fallen)) / fallen : 1.0F - 0.5F * fallen;
+    return 1.0F - share + share * thinned * __builtin_expf(low > 0.0F ? -low : 0.0F);
 }
 
 static inline float effect_sky_layer_share(const float rise) {

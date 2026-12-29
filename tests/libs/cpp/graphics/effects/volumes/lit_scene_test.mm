@@ -68,7 +68,7 @@ TEST_CASE("A lit bank of fog attenuates and scatters by its closed form up to th
     const auto samples = GENERATE(1U, 24U);
     CAPTURE(surface, samples);
     @autoreleasepool {
-        constexpr auto radius = 0.00465F;
+        constexpr auto radius = std::numeric_limits<float>::epsilon();
         const auto radiance = static_cast<float>(2 / (std::numbers::pi * std::pow(std::sin(double{radius}), 2.0)));
         const shading_light sun{.shape = shading_light_shape_distant, .center = {.x = 0, .y = 1, .z = 0}, .angular_radius = radius, .radiance = {.x = radiance, .y = radiance, .z = radiance}};
         const auto scene = lit_bank(sun, samples);
