@@ -108,8 +108,12 @@ auto controls_of(const material_stage& record, std::span<const std::byte> held, 
         const auto name = [&](std::size_t index, bool counted) { return prefix + (counted ? std::format("{}[{}]", parameter.name, index) : std::string{parameter.name}); };
         const auto inside = [&](const Rows& rows, bool counted) {
             const auto nested = [&](const material_stage& part) {
-                const auto count = std::size_t{rows.count};
-                const auto entries = span_of(rows.first, count * part.size);
+                const auto entries = span_of(rows.first, std::size_t{rows.count} * part.size);
+                const auto used = [&] {
+                    const auto last = std::ranges::find_last_if(entries, [](std::byte value) static { return value != std::byte{}; });
+                    return last.empty() ? 0UZ : 1UZ + static_cast<std::size_t>(last.begin() - entries.begin()) / part.size;
+                };
+                const auto count = parameter.kind == material_parameter_kind_part && counted ? used() : std::size_t{rows.count};
                 return std::views::indices(count)
                        | std::views::filter([=](std::size_t index) { return index == 0U || index + 1U == count; })
                        | std::views::transform([&](std::size_t index) { return controls_of(part, entries.subspan(index * part.size), name(index, counted) + "."); })
@@ -161,6 +165,9 @@ auto settings(const material_parameter& parameter) -> std::vector<double> {
     const auto choices = span_of(parameter.cases, parameter.case_count) | std::views::transform([](const material_case& choice) static { return static_cast<double>(choice.value); });
     auto values =
         parameter.case_count > 0U ? choices | std::ranges::to<std::vector>() : numbers | std::views::filter([](double value) static { return std::isfinite(value); }) | std::ranges::to<std::vector>();
+    const bool flags = (parameter.flags & material_parameter_flags_combined) != 0U;
+    const auto mask = std::ranges::fold_left(span_of(parameter.cases, parameter.case_count), std::int64_t{}, [](std::int64_t bits, const material_case& entry) static { return bits | entry.value; });
+    values.append_range(std::array{0.0, static_cast<double>(mask)} | std::views::take(flags ? 2 : 0));
     std::ranges::sort(values);
     values.erase(std::ranges::unique(values).begin(), values.end());
     return values;
@@ -186,23 +193,22 @@ auto subject_of(std::string_view look, std::unique_ptr<material_design, std::con
     return {.look = look, .design = std::move(design), .place = place, .controls = controls_of(stage_named(node.stage), span_of(static_cast<const std::byte*>(node.record), node.size))};
 }
 
-auto look_of(const material_stage& stage, const material_preset& preset) -> Subject {
+auto look_of(const material_stage& stage, std::size_t index = 0U) -> Subject {
+    const auto preset = stage.preset_count > 0U ? std::string_view{stage.presets[index].name} : std::string_view{};
     const auto stages = listed<material_library_stages_read, material_stage>();
     const auto& ground =
         *std::ranges::find_if(stages, [](const material_stage& held) static { return held.role == material_role_substance && held.preset_count > 0U && held.presets->field_count == 0U; });
-    const auto laid = [](const material_stage& held, const material_preset& look, std::string_view input) static {
-        return std::format(R"({{"stage": "{}", "base": "{}"{}}})", held.name, look.name, input);
-    };
-    const auto below = laid(ground, *ground.presets, {});
+    const auto laid = [](const material_stage& held, std::string_view look, std::string_view input) static { return std::format(R"({{"stage": "{}", "base": "{}"{}}})", held.name, look, input); };
+    const auto below = laid(ground, ground.presets->name, {});
     const auto steps = stage.role == material_role_join ? std::format("{}, {}", below, laid(stage, preset, std::format(R"(, "with": {})", below))) : laid(stage, preset, {});
-    CAPTURE(stage.name, preset.name);
+    CAPTURE(stage.name, preset);
     auto design = design_of(std::format(R"({{"formed": [{}]}})", steps));
     const auto& read = *material_design_graph_read(design.get());
-    return subject_of(preset.name, std::move(design), span_of(read.nodes, read.count).back());
+    return subject_of(preset, std::move(design), span_of(read.nodes, read.count).back());
 }
 
 auto looks(const material_stage& stage) -> std::vector<Subject> {
-    return span_of(stage.presets, stage.preset_count) | std::views::transform([&](const material_preset& preset) { return look_of(stage, preset); }) | std::ranges::to<std::vector>();
+    return std::views::indices(std::max(stage.preset_count, 1UZ)) | std::views::transform([&](std::size_t index) { return look_of(stage, index); }) | std::ranges::to<std::vector>();
 }
 
 auto laid_in(const material_stage& stage, const material_chain& chain) -> std::optional<Subject> {
@@ -308,7 +314,7 @@ auto limits::expect_bounded_at_limits(std::string_view stage) -> void {
 }
 
 auto limits::expect_refused_past_limits(std::string_view stage) -> void {
-    const auto subject = look_of(stage_named(stage), *stage_named(stage).presets);
+    const auto subject = look_of(stage_named(stage));
     std::ranges::for_each(subject.controls, [&](const Control& control) {
         std::ranges::for_each(past(*control.parameter), [&](double value) {
             const auto [design, answer] = with(subject, control, value);
@@ -322,7 +328,7 @@ auto limits::expect_refused_past_limits(std::string_view stage) -> void {
 }
 
 auto limits::expect_bounded_behind_fields(std::string_view stage) -> void {
-    const auto subject = look_of(stage_named(stage), *stage_named(stage).presets);
+    const auto subject = look_of(stage_named(stage));
     std::ranges::for_each(subject.controls, [&](const Control& control) {
         std::ranges::for_each(std::array{1e30, -1e30}, [&](double value) {
             CAPTURE(control.path, value);

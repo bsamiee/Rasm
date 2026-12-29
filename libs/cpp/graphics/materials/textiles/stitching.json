@@ -234,6 +234,7 @@
         "lace_bars": { "source": "Bars that join the figures in T junctions and bend under tension", "lines": { "path": "lace_bars" }, "cords": [{ "name": "bar", "base": "lace_bar" }], "seed": 16 },
         "gold_ground": { "source": "Gold laid side by side with no ground between, 0.222 mm apart on the same embroidery", "lines": { "pitch": [0.000222, 0.0] }, "cords": [{ "name": "gold", "base": "gold_skin" }], "seed": 10 }
     },
+    "material_drawn_cloth": { "eyelet": { "stitching": "eyelet" }, "chain_scroll": { "stitching": "chain_scroll" }, "sashiko_waves": { "stitching": "sashiko_waves" } },
     "material_stitching": {
         "sashiko_waves": {
             "source": "Seigaiha. Of a 6.5 mm repeat about 4 mm shows above the cloth, within the 3 to 5 mm of flossfield.com. Thread and waves estimated",

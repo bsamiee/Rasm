@@ -398,7 +398,7 @@
             "synonyms": ["broderie anglaise"],
             "width": 0.05,
             "stages": [
-                { "stage": "material_drawn_cloth", "stitching": "eyelet" },
+                { "stage": "material_drawn_cloth", "base": "eyelet" },
                 { "stage": "material_weave", "base": "poplin" },
                 { "stage": "material_stamping", "base": "eyelet" },
                 { "stage": "material_stitching", "base": "eyelet" }
@@ -438,7 +438,7 @@
             "synonyms": ["chain stitch embroidery"],
             "width": 0.09,
             "stages": [
-                { "stage": "material_drawn_cloth", "stitching": "chain_scroll" },
+                { "stage": "material_drawn_cloth", "base": "chain_scroll" },
                 { "stage": "material_weave", "base": "linen" },
                 { "stage": "material_stitching", "base": "chain_scroll" }
             ]
@@ -446,7 +446,7 @@
         "sashiko": {
             "width": 0.1,
             "stages": [
-                { "stage": "material_drawn_cloth", "stitching": "sashiko_waves" },
+                { "stage": "material_drawn_cloth", "base": "sashiko_waves" },
                 { "stage": "material_weave", "base": "linen" },
                 { "stage": "material_stitching", "base": "sashiko_waves" }
             ]
