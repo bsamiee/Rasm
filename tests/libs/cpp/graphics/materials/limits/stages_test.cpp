@@ -239,7 +239,19 @@ auto compiled(const material_design& design) {
 
 auto measured(material_program& program, const Site& site, std::uint32_t side) {
     constexpr scheduling_pace alone{.share = 0.001F};
-    const material_domain domain{.placement = {.origin = site.at, .texel = site.texel}, .width = side, .height = side, .across = shading_texture_wrap_clamp, .down = shading_texture_wrap_clamp};
+    const auto center = [&](std::uint32_t index) { return (static_cast<float>(index) + 0.5F) * site.texel; };
+    const auto sample = [&](std::uint32_t index) { return packed_float4{site.at.x + center(index % side), site.at.y + center(index / side), site.at.z, 1.0F}; };
+    const bool fields = material_program_graph_read(&program)->field_count > 0U;
+    auto positions = std::views::indices(fields ? side * side : 0U) | std::views::transform(sample) | std::ranges::to<std::vector>();
+    shading_texture_memory points{.first = positions.data(), .width = side, .height = side, .lanes = 4U, .scalar = shading_texture_scalar_float32};
+    const material_domain domain{
+        .placement = {.origin = site.at, .texel = site.texel},
+        .positions = fields ? &points : nullptr,
+        .width = side,
+        .height = side,
+        .across = shading_texture_wrap_clamp,
+        .down = shading_texture_wrap_clamp
+    };
     const auto bake =
         made_by<material_bake, material_bake_destroy>([&](material_bake** made, void** error) { return material_bake_create(&program, nullptr, &domain, nullptr, 0.0F, alone, made, error); });
     material_measure measure{};
