@@ -103,8 +103,7 @@ TEST_CASE("A stream with nothing broken shows its picture as it was given, displ
         clip.pixels.encoding.transfer = transfer;
         const bool light = transfer == shading_color_transfer_linear;
         const auto picture = light ? lit : portrait;
-        const std::array before{Supplied{.role = imaging_codec_role_picture, .object = stage.plane(earlier)}};
-        stage.run(imaging_codec_plan, clip, std::span<const Supplied>{}, before);
+        stage.run(imaging_codec_plan, clip, {.role = imaging_codec_role_shown, .object = stage.target(MTLPixelFormatRGBA16Float)}, {{imaging_codec_role_picture, stage.plane(earlier)}});
         check_each(played(stage, clip, {{imaging_codec_role_picture, stage.plane(picture)}}), (light ? 4.5 : 2.1) / 255, picture);
     }
 }
