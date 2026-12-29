@@ -231,7 +231,7 @@ public struct CanvasViewport: Equatable, Sendable {
 
     func magnifying(at anchor: CGPoint, onto subject: CGRect?, content: CGRect?, fit: CanvasFit, style: CanvasStyle) -> Self {
         let whole = content.flatMap { fitted(to: $0, policy: fit) }
-        let base = whole?.scale ?? min(max(1, scaleRange.lowerBound), scaleRange.upperBound)
+        let base = whole?.scale ?? CGFloat(1)[within: scaleRange]
         let closer = base * max(1, style.smartZoomFactor)
         return switch scale > base * max(1, style.smartZoomTolerance) {
         case true: whole ?? transformed(to: base, anchoredAt: anchor)
@@ -482,7 +482,7 @@ public struct CanvasRegion: Equatable, Sendable {
         let step = CGSize(width: extent.width / 2, height: extent.height / 2)
         let visible = viewport.visibleWorldBounds()
         let origin = CGPoint(x: floor(visible.minX / step.width) * step.width, y: floor(visible.minY / step.height) * step.height)
-        world = !visible.isNull && origin.isFinite ? CGRect(origin: origin, size: CGSize(width: step.width * 3, height: step.height * 3)) : .null
+        world = !visible.isNull && origin.isFinite ? CGRect(origin: origin, size: CGSize(width: extent.width + step.width, height: extent.height + step.height)) : .null
     }
 
     public var effectiveBackingScale: CGFloat { scale * backingScale }
@@ -498,9 +498,6 @@ public struct CanvasWheelPolicy: Equatable, Sendable {
         case physical
     }
 
-    public static let defaultPanPointsPerLine = CGSize(width: 10, height: 10)
-    public static let defaultZoomPointsPerLine: CGFloat = 10
-    public static let defaultZoomDistance: CGFloat = 100
     public static let standard = Self()
 
     public let zoomModifiers: NSEvent.ModifierFlags
@@ -510,13 +507,13 @@ public struct CanvasWheelPolicy: Equatable, Sendable {
     public let zoomDirection: ZoomDirection
 
     public init(
-        zoomModifiers: NSEvent.ModifierFlags = [.command, .control], panPointsPerLine: CGSize = Self.defaultPanPointsPerLine, zoomPointsPerLine: CGFloat = Self.defaultZoomPointsPerLine,
-        zoomDistance: CGFloat = Self.defaultZoomDistance, zoomDirection: ZoomDirection = .physical
+        zoomModifiers: NSEvent.ModifierFlags = [.command, .control], panPointsPerLine: CGSize = CGSize(width: 10, height: 10), zoomPointsPerLine: CGFloat = 10, zoomDistance: CGFloat = 100,
+        zoomDirection: ZoomDirection = .physical
     ) {
         self.zoomModifiers = zoomModifiers
         self.panPointsPerLine = CGSize(width: panPointsPerLine.width.isFinite ? max(0, panPointsPerLine.width) : 0, height: panPointsPerLine.height.isFinite ? max(0, panPointsPerLine.height) : 0)
         self.zoomPointsPerLine = zoomPointsPerLine.isFinite ? max(0, zoomPointsPerLine) : 0
-        self.zoomDistance = zoomDistance.isFinite && zoomDistance > 0 ? zoomDistance : Self.defaultZoomDistance
+        self.zoomDistance = zoomDistance.isFinite && zoomDistance > 0 ? zoomDistance : Self.standard.zoomDistance
         self.zoomDirection = zoomDirection
     }
 }

@@ -7,16 +7,10 @@ internal import simd
 
 private let planes: [SolvedColorScheme.Role] = [.canvas, .surface, .panel]
 private let raised: [SolvedColorScheme.Role] = [.overlay, .raisedSurface]
-private let grounds = planes + raised
-private let washes: [SolvedColorScheme.Role] = [.hover, .pressed, .highlight, .selected, .destructiveSurface, .disabledSurface]
-private let fills: [SolvedColorScheme.Role: [SolvedColorScheme.Role]] = [
-    .primaryForeground: [.primary, .primaryHover, .primaryPressed], .accentForeground: [.accent, .accentHover, .accentPressed],
-    .destructiveForeground: [.destructive, .destructiveHover, .destructivePressed]
-]
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct SolvedColorScheme: Equatable, Hashable, Sendable {
+public struct SolvedColorScheme: Hashable, Sendable {
     public enum Variant: String, CaseIterable, Codable, CodingKeyRepresentable, Hashable, Sendable {
         case fidelity
         case tonal
@@ -69,6 +63,13 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
         case border
         case scrim
         case shadow
+
+        package static let grounds = planes + raised
+        package static let washes: [Self] = [.hover, .pressed, .highlight, .selected, .destructiveSurface, .disabledSurface]
+        package static let fills: [(label: Self, rest: Self, hover: Self, pressed: Self)] = [
+            (.primaryForeground, .primary, .primaryHover, .primaryPressed), (.accentForeground, .accent, .accentHover, .accentPressed),
+            (.destructiveForeground, .destructive, .destructiveHover, .destructivePressed)
+        ]
     }
 
     @MemberwiseInit(.public) public struct Seeds: Codable, Hashable, Sendable {
@@ -81,7 +82,7 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
         public var info: PerceptualColor = PerceptualColor(oklch: .init(lightness: 0.60, chroma: 0.16, hue: 245))
 
         public static let colorBlindSafe: Self = {
-            func color(_ red: Double, _ green: Double, _ blue: Double) -> PerceptualColor { PerceptualColor(gamut: .sRGB, encoded: SIMD3(red, green, blue) / 255) }
+            func color(_ red: Double, _ green: Double, _ blue: Double) -> PerceptualColor { PerceptualColor(gamut: .sRGB, encoded: SIMD3(red, green, blue) / Double(UInt8.max)) }
             return Self(accent: color(0, 114, 178), success: color(0, 158, 115), warning: color(230, 159, 0), destructive: color(213, 94, 0), info: color(86, 180, 233))
         }()
 
@@ -154,7 +155,7 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
         public func contrast(of role: Role) -> Contrast? { policy.contrast[role]?.promoted(for: contrast, through: policy.promotion) }
 
         public func separation(of role: Role, from ground: Role = .canvas) -> Double? {
-            role == ground ? nil : policy.separation[role].map { steps in max(0, steps) * distinction } ?? (grounds.contains(role) ? distinction : nil)
+            role == ground ? nil : policy.separation[role].map { steps in max(0, steps) * distinction } ?? (Role.grounds.contains(role) ? distinction : nil)
         }
 
         fileprivate var chartContrast: [Contrast] { Array(policy.chartContrast.lazy.map { minimum in minimum.promoted(for: contrast, through: policy.promotion) }.uniqued()) }
@@ -307,9 +308,11 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
         let (appearance, gamut) = (self[mode], configuration.gamut)
         let layers = layered(appearance.colors)
         let backdrops = (roles: layers.map(\.roles), evaluation: Contrast.Evaluation(backdrops: layers.map(\.color), view: appearance.viewing.corresponding))
-        let labels = fills.mapValues { fill in
-            (roles: fill.map { role in [role] }, evaluation: Contrast.Evaluation(backdrops: fill.map { role in appearance[role] }, view: appearance.viewing.corresponding))
-        }
+        let labels = Dictionary(
+            uniqueKeysWithValues: Role.fills.map { fill in
+                let states = [fill.rest, fill.hover, fill.pressed]
+                return (fill.label, (roles: states.map { role in [role] }, evaluation: Contrast.Evaluation(backdrops: states.map { role in appearance[role] }, view: appearance.viewing.corresponding)))
+            })
         let chartFloor = configuration.chartContrast.first ?? Contrast()
         let targets =
             Role.allCases.map { role in (target: Finding.Target.role(role), color: appearance[role], minimum: configuration.contrast(of: role) ?? Contrast(), behind: labels[role] ?? backdrops) }
@@ -325,7 +328,7 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
             let excess = max(0, -channels.min(), channels.max() - 1)
             return excess > 1e-6 ? Finding(mode: mode, target: target, shortfall: .gamut(gamut, excess: excess)) : nil
         }
-        let distinct = product(grounds + washes, grounds).lazy.compactMap { role, ground -> Finding? in
+        let distinct = product(Role.grounds + Role.washes, Role.grounds).lazy.compactMap { role, ground -> Finding? in
             configuration.separation(of: role, from: ground).flatMap { minimum in
                 let distance = appearance.viewing.distance(from: appearance[ground], to: appearance[role].composited(over: appearance[ground]))
                 return isDistinct(distance, by: minimum) ? nil : Finding(mode: mode, target: .role(role), shortfall: .distinction(from: ground, measured: distance, minimum: minimum))
@@ -420,11 +423,13 @@ private struct Derivation {
 
     func arranged() -> (colors: [SolvedColorScheme.Role: PerceptualColor], isFeasible: Bool) {
         let (extreme, opposite) = isLight ? (black, white) : (white, black)
-        let minimums = configuration.policy.contrast.keys.filter { role in fills[role] == nil }.map(minimum) + configuration.chartContrast
+        let grounds = SolvedColorScheme.Role.grounds
+        let labels = Set(SolvedColorScheme.Role.fills.map(\.label))
+        let minimums = configuration.policy.contrast.keys.filter { role in !labels.contains(role) }.map(minimum) + configuration.chartContrast
         let gap = product(grounds, grounds).compactMap { role, ground in configuration.separation(of: role, from: ground) }.max() ?? configuration.distinction
         let strictest = Contrast(wcag21: minimums.compactMap(\.wcag21).max(), apca: minimums.compactMap(\.apca).max())
         func isReadable(_ ground: PerceptualColor) -> Bool {
-            extreme.meets(strictest, against: [ground] + washes.map { role in wash(role, over: [ground]).composited(over: ground) }, view: viewing.corresponding)
+            extreme.meets(strictest, against: [ground] + SolvedColorScheme.Role.washes.map { role in wash(role, over: [ground]).composited(over: ground) }, view: viewing.corresponding)
         }
         func isApart(_ color: PerceptualColor, from others: some Sequence<PerceptualColor>) -> Bool { others.allSatisfy { other in isDistinct(viewing.distance(from: other, to: color), by: gap) } }
         func isFeasible(_ colors: [SolvedColorScheme.Role: PerceptualColor]) -> Bool {
@@ -443,8 +448,12 @@ private struct Derivation {
                 let ends = [pole, opposite] + [pole, opposite].flatMap(apexes)
                 let origin = rung(0, toward: pole)
                 let placed = grounds.dropFirst().reduce(into: [(ray: -1, color: origin)]) { placed, _ in
-                    let candidates = ends.enumerated().map { ray, end in (ray: ray, color: rung(placed.count { place in place.ray == ray } + 1, toward: end)) }
-                    placed.append(candidates.first { candidate in isReadable(candidate.color) && isApart(candidate.color, from: placed.lazy.map(\.color)) } ?? candidates[0])
+                    func candidate(_ ray: Int) -> (ray: Int, color: PerceptualColor) { (ray, rung(placed.count { place in place.ray == ray } + 1, toward: ends[ray])) }
+                    let next = ends.indices.firstNonNil { ray -> (ray: Int, color: PerceptualColor)? in
+                        let choice = candidate(ray)
+                        return isReadable(choice.color) && isApart(choice.color, from: placed.lazy.map(\.color)) ? choice : nil
+                    }
+                    placed.append(next ?? candidate(ends.startIndex))
                 }
                 let colors = Dictionary(uniqueKeysWithValues: zip(grounds, placed.lazy.map(\.color)))
                 return (colors, isFeasible(colors))
@@ -467,8 +476,8 @@ private struct Derivation {
     func solved() -> Solution {
         let (direction, extreme): (Contrast.Direction, PerceptualColor) = isLight ? (.darker, black) : (.lighter, white)
         let arranged = arranged().colors
-        let arrangedColors = grounds.compactMap { role in arranged[role] }
-        let surfaces = arranged.merging(washes.map { role in (role, wash(role, over: arrangedColors)) }) { ground, _ in ground }
+        let arrangedColors = SolvedColorScheme.Role.grounds.compactMap { role in arranged[role] }
+        let surfaces = arranged.merging(SolvedColorScheme.Role.washes.map { role in (role, wash(role, over: arrangedColors)) }) { ground, _ in ground }
         let behind = layered(surfaces).map(\.color)
         let evaluation = Contrast.Evaluation(backdrops: behind, view: viewing.corresponding)
         let limit = viewing.correlates(of: extreme).lightness
@@ -489,17 +498,6 @@ private struct Derivation {
                 : firstAccepted(from: target.lightness, to: limit, along: curve) { color in evaluation.margin(of: color, level) >= 1 && isToldApart(color, from: others, by: statusGap) }
                     ?? (others.isEmpty ? evaluation.solve(level, from: target.lightness, toward: [limit], along: curve).color : ink(role, from: seed))
         }
-        func fill(_ role: SolvedColorScheme.Role, rest: PerceptualColor) -> [(SolvedColorScheme.Role, PerceptualColor)] {
-            let level = minimum(role)
-            func margin(_ color: PerceptualColor, on ground: PerceptualColor) -> Double { color.margin(level, against: [ground], view: viewing.corresponding) }
-            func stepped(_ role: SolvedColorScheme.Role, toward target: PerceptualColor) -> PerceptualColor { step(from: rest, toward: target, by: configuration.separation(of: role) ?? 0) }
-            let label = margin(pole, on: rest) > margin(canvas, on: rest) ? pole : canvas
-            let holds = margin(label, on: stepped(.pressed, toward: label)) >= 1
-            let target = holds ? label : rest.adjusted(in: gamut) { color in color.lightness = label.luminance > rest.luminance ? 0 : 1 }
-            let states = [rest, stepped(.hover, toward: target), stepped(.pressed, toward: target)]
-            return [(role, label.withContrast(level, against: states, in: gamut, view: viewing.corresponding).color)] + zip(fills[role] ?? [], states)
-        }
-
         let threshold = readable(canvas, minimum(.controlBorder))
         let muted = readable(canvas, minimum(.muted))
         let foreground = readable(pole, minimum(.primary))
@@ -518,7 +516,16 @@ private struct Derivation {
             (.borderDestructive, ink(.borderDestructive, from: seeds.destructive)), (.scrim, scrim ?? black), (.shadow, wash(.shadow, over: arrangedColors))
         ]
         let borders = configuration.policy.borderStrength.map { role, strength in (role, farthest.mixed(with: threshold, ratio: strength).gamutMapped(to: gamut)) }
-        let states = fill(.primaryForeground, rest: foreground) + fill(.accentForeground, rest: ink(.accent, from: seeds.accent)) + fill(.destructiveForeground, rest: destructive)
+        let rests: [SolvedColorScheme.Role: PerceptualColor] = [.primary: foreground, .accent: ink(.accent, from: seeds.accent), .destructive: destructive]
+        let states = SolvedColorScheme.Role.fills.flatMap { fill in
+            let rest = rests[fill.rest] ?? canvas
+            let solved = rest.fillStates(minimum(fill.label), foreground: pole, canvas: canvas, in: gamut, view: viewing.corresponding) { isDarker in
+                rest.adjusted(in: gamut) { color in color.lightness = isDarker ? 0 : 1 }
+            } step: { role, target in
+                step(from: rest, toward: target, by: configuration.separation(of: role) ?? 0)
+            }
+            return [(fill.label, solved.label), (fill.rest, rest), (fill.hover, solved.hover), (fill.pressed, solved.pressed)]
+        }
 
         let ladder = configuration.chartContrast
         func turned(_ degrees: Double) -> PerceptualColor { seeds.accent.adjusted(in: gamut) { color in color.hue = color.hue.map { hue in hue + degrees } } }
@@ -546,8 +553,24 @@ private func isToldApart(_ color: PerceptualColor, from others: some Sequence<Pe
 }
 
 private func layered(_ colors: [SolvedColorScheme.Role: PerceptualColor]) -> [(roles: [SolvedColorScheme.Role], color: PerceptualColor)] {
-    grounds.flatMap { ground in
+    SolvedColorScheme.Role.grounds.flatMap { ground in
         let base = colors[ground] ?? .clear
-        return [([ground], base)] + washes.map { wash in ([wash, ground], (colors[wash] ?? .clear).composited(over: base)) }
+        return [([ground], base)] + SolvedColorScheme.Role.washes.map { wash in ([wash, ground], (colors[wash] ?? .clear).composited(over: base)) }
+    }
+}
+
+extension PerceptualColor {
+    package func fillStates(
+        _ minimum: Contrast, foreground: Self, canvas: Self, in gamut: Gamut, view: @escaping (Self) -> Self = \.self, fallback: (Bool) -> Self = { isDarker in isDarker ? .black : .white },
+        step: (SolvedColorScheme.Role, Self) -> Self
+    ) -> (label: Self, hover: Self, pressed: Self) {
+        func margin(_ ink: Self, on ground: Self) -> Double { ink.margin(minimum, against: [ground], view: view) }
+        let ink = margin(foreground, on: self) > margin(canvas, on: self) ? foreground : canvas
+        let held = step(.pressed, ink)
+        let holds = margin(ink, on: held) >= 1
+        let target = holds ? ink : fallback(ink.luminance > luminance)
+        let hover = step(.hover, target)
+        let pressed = holds ? held : step(.pressed, target)
+        return (ink.withContrast(minimum, against: [self, hover, pressed], in: gamut, view: view).color, hover, pressed)
     }
 }

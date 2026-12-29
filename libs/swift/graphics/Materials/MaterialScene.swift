@@ -203,7 +203,7 @@ extension MaterialSurface: Equatable {
             var sun = shading_light()
             let record = unsafe library.runtime.lighting_environment_read(handle, &radiance, &filtered, &sun)
             return switch (radiance, filtered) {
-            case let (radiance?, filtered?): Environment(record: record, sun: sun, radiance: radiance, filtered: filtered)
+            case (let radiance?, let filtered?): Environment(record: record, sun: sun, radiance: radiance, filtered: filtered)
             default: preconditionFailure("A lighting holds both of its maps")
             }
         }
@@ -378,9 +378,7 @@ extension MaterialSurface: Equatable {
 
     public func shot(_ view: material_view, aspect: Float = 1) -> material_shot { withExtendedLifetime(self) { unsafe library.runtime.scene_shot_read(handle, view, aspect) } }
 
-    public func samples(in radiance: any MTLTexture) -> UInt32 {
-        withExtendedLifetime((self, radiance)) { unsafe library.runtime.scene_samples_read(handle, radiance) }
-    }
+    public func samples(in radiance: any MTLTexture) -> UInt32 { withExtendedLifetime((self, radiance)) { unsafe library.runtime.scene_samples_read(handle, radiance) } }
 
     @concurrent public func render(_ shots: [material_shot], by studio: Studio? = nil, into picture: Picture, pace: scheduling_pace = scheduling_pace()) async throws(RenderingError) {
         try await draw(shots, by: studio, into: picture, pace: pace)

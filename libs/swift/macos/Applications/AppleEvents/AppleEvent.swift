@@ -17,21 +17,33 @@ private enum EventDispatch: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension FixedWidthInteger where Self: UnsignedInteger {
+extension FixedWidthInteger where Self: UnsignedInteger & ConvertibleFromBytes {
     init?(codeString text: String) {
-        let width = Self.bitWidth / 8
-        let hex = text.hasPrefix("0x") && text.utf8.count == 2 + 2 * width && text.dropFirst(2).allSatisfy(\.isHexDigit) ? text.dropFirst(2) : nil
-        let characters = text.unicodeScalars.count == width ? text.data(using: .macOSRoman).map { data in Substring(data.hexEncodedString()) } : nil
-        self.init(hex ?? characters ?? "", radix: 16)
+        let width = MemoryLayout<Self>.size
+        switch text.unicodeScalars.count {
+        case width:
+            switch text.data(using: .macOSRoman) {
+            case let data? where data.count == width: self = data.bytes.load(fromByteOffset: 0, as: Self.self, .bigEndian)
+            default: return nil
+            }
+        case 2 + 2 * width where text.hasPrefix("0x") && text.dropFirst(2).allSatisfy(\.isHexDigit): self.init(text.dropFirst(2), radix: 16)
+        default: return nil
+        }
     }
 
     var codeString: String {
-        let bytes = stride(from: Self.bitWidth - 8, through: 0, by: -8).map { shift in UInt8(truncatingIfNeeded: self >> shift) }
-        return (bytes.contains { byte in byte < 0x20 || byte == 0x7F } ? nil : String(bytes: bytes, encoding: .macOSRoman)) ?? "0x" + bytes.hexEncodedString(uppercase: true)
+        withUnsafeBytes(of: bigEndian) { bytes in
+            unsafe (bytes.contains { byte in byte < 0x20 || byte == 0x7F } ? nil : String(bytes: bytes, encoding: .macOSRoman)) ?? "0x" + bytes.hexEncodedString(uppercase: true)
+        }
     }
 }
 
-extension UInt64 { init(eventClass: AEEventClass, eventID: AEEventID) { self = UInt64(eventClass) << 32 | UInt64(eventID) } }
+extension UInt64 {
+    init(eventClass: AEEventClass, eventID: AEEventID) { self = UInt64(eventClass) << AEEventID.bitWidth | UInt64(eventID) }
+
+    var eventClass: AEEventClass { AEEventClass(truncatingIfNeeded: self >> AEEventID.bitWidth) }
+    var eventID: AEEventID { AEEventID(truncatingIfNeeded: self) }
+}
 
 extension Array where Element == (AEKeyword, NSAppleEventDescriptor) {
     func requiringUniqueKeywords() throws(ApplicationError) -> Self {

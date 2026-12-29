@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import Containers
 internal import Effects
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -35,19 +36,21 @@ public struct ViewportLines: Sendable {
     private let origin: SIMD3<Double>
     private let points: [SIMD3<Float>]
     private let edges: [viewport_edge]
-    private let buffers: [any MTLBuffer]
+    private let positions: any MTLBuffer
+    private let connections: any MTLBuffer
 
     public init(_ lines: [[SIMD3<Float>]], from origin: SIMD3<Double> = .zero, on device: any MTLDevice) throws(RenderingError) {
         let none = UInt32(viewport_none)
-        let starts = lines.map(\.count).reductions(0) { start, count in start + count }
+        let starts = lines.map(\.count).reductions(0, +)
         let points = lines.flatMap(\.self)
         let edges = zip(lines, starts).flatMap { line, start -> [viewport_edge] in
             (start..<(start + line.count)).adjacentPairs().map { one, other in viewport_edge(ends: (UInt32(one), UInt32(other)), faces: (none, none)) }
         }
         (self.origin, self.points, self.edges) = (origin, points, edges)
-        try RenderingError.require(!edges.isEmpty && points.allSatisfy { point in point.sum().isFinite }, .parameters)
+        try RenderingError.require(!edges.isEmpty && points.allSatisfy(\.isFinite), .parameters)
         let places = points.map { point in packed_float3(point) }
-        buffers = [try device.buffer(copying: places.span, label: "Viewport.LinePoints"), try device.buffer(copying: edges.span, label: "Viewport.LineEdges")]
+        positions = try device.buffer(copying: places.span, label: "Viewport.LinePoints")
+        connections = try device.buffer(copying: edges.span, label: "Viewport.LineEdges")
     }
 }
 
@@ -84,7 +87,7 @@ extension ViewportLines {
 extension ViewportLines {
     public func drafted(
         by pen: Pen = Pen(), hidden: Pen? = nil, behind scene: ViewportSurfaces.Points? = nil, from camera: Camera, pixel: Float = 1, bias: Float = 0.002, spacing: Float = 1, steadied: Int = 2,
-        medium: vector_medium? = nil, page: vector_page = vector_page(), into picture: any MTLTexture, load: MTLLoadAction = .load, graph: inout PassGraph
+        samplesPerJoint: Int? = nil, medium: vector_medium? = nil, page: vector_page = vector_page(), into picture: any MTLTexture, load: MTLLoadAction = .load, graph: inout PassGraph
     ) throws(RenderingError) -> [Pass] {
         let pens = [pen, hidden].compactMap(\.self)
         let (view, clip) = (try camera.view(of: picture), try camera.matrix.columns)
@@ -92,12 +95,11 @@ extension ViewportLines {
         func reach(inDrawing: Bool) -> Float {
             pens.filter { pen in (pen.style.space == .user || pen.style.space == .drawing) == inDrawing }.map { pen in pen.reach(in: extent, pixel: pixel) }.reduce(0, max)
         }
-        let (margin, wide, step) = (reach(inDrawing: false) + 2, reach(inDrawing: true), spacing / pixel)
+        let (margin, wide, step) = (reach(inDrawing: false) + 2, reach(inDrawing: true), viewport_lines.held(spacing / pixel, at: \.spacing))
         let samples = try samples(through: camera, over: extent, beyond: margin, aside: 2 * wide / view.camera.lens.size, every: step)
-        let isFading = pens.contains { pen in (pen.sketch?.fading ?? 0) > 0 }
-        let stations = isFading ? 8 : 0
-        let jointRoom: Int = 2 * edges.count + (isFading ? samples / stations : 0)
-        let ribbonRoom: Int = edges.count + min(samples, 4_096) + samples / 4
+        let requested = samplesPerJoint ?? (pens.contains { ($0.sketch?.fading ?? 0) > 0 } ? 8 : 0)
+        let stations = min(Int(viewport_most_samples), max(0, requested))
+        let jointRoom = 2 * edges.count + (stations > 0 ? samples / stations : 0)
 
         // --- [ROWS]
 
@@ -106,28 +108,28 @@ extension ViewportLines {
         let row = viewport_pen(kinds: .boundary, visible: stroke(0), hidden: stroke(1), within: stroke(2))
         let settings = viewport_lines(
             section: try ViewportSection().record(seen: view, from: camera.origin), bodies: 1, edges: UInt32(edges.count), triangles: 0, vertices: UInt32(points.count), pens: 1, levels: 0,
-            segments: UInt32(edges.count), samples: UInt32(clamping: samples), joints: UInt32(clamping: jointRoom), ribbons: UInt32(clamping: ribbonRoom), crease: 0, spacing: step, margin: margin,
+            segments: UInt32(edges.count), samples: UInt32(clamping: samples), joints: UInt32(clamping: jointRoom), ribbons: UInt32(clamping: samples), crease: 0, spacing: step, margin: margin,
             bias: bias, steadied: UInt32(clamping: steadied), stations: UInt32(stations), reach: wide
         ).held
-        let topology = viewport_topology(edges: buffers[1].gpuAddress, sides: 0, marks: 0, attributes: 0, first_edge: 0, first_triangle: 0, first_vertex: 0, drawn_edges: UInt32(edges.count))
-        let reached = buffers.map { buffer in PassResourceUsage(resource: buffer, access: .read(stages: .dispatch)) }
-        let reading: [SurfaceRole: Pass.Plan.Resource?] = [
-            SurfaceRole(viewport_drawing_role.bodies): .array([viewport_body(positions: buffers[0].gpuAddress, at: camera.scene(origin))], accesses: reached),
-            SurfaceRole(viewport_drawing_role.topologies): .array([topology], accesses: reached)
+        let topology = viewport_topology(edges: connections.gpuAddress, sides: 0, marks: 0, attributes: 0, first_edge: 0, first_triangle: 0, first_vertex: 0, drawn_edges: UInt32(edges.count))
+        let reached = [positions, connections].map { buffer in PassResourceUsage(resource: buffer, access: .read(stages: .dispatch)) }
+        let reading: [Pass.Plan.Role: Pass.Plan.Resource?] = [
+            .init(viewport_drawing_role.bodies): .array([viewport_body(positions: positions.gpuAddress, at: camera.scene(origin))], accesses: reached),
+            .init(viewport_drawing_role.topologies): .array([topology], accesses: reached)
         ]
         let joints = try graph.buffer(of: vector_joint.self, count: jointRoom, label: "Viewport.LineJoints")
         let distances = try graph.buffer(of: Float.self, count: jointRoom, label: "Viewport.LineDistances")
         let paths = try graph.buffer(of: vector_ribbon_path.self, count: edges.count, label: "Viewport.LinePaths")
-        let ribbons = try graph.buffer(of: vector_ribbon.self, count: ribbonRoom, label: "Viewport.LineRibbons")
+        let ribbons = try graph.buffer(of: vector_ribbon.self, count: samples, label: "Viewport.LineRibbons")
         let started = [UInt32](repeating: 0, count: MemoryLayout<viewport_line_counts>.stride / MemoryLayout<UInt32>.stride) + [1, 1]
         let counts = try graph.scratch.allocate(started.span)
-        let written: [SurfaceRole: Pass.Plan.Resource] = [
-            SurfaceRole(viewport_drawing_role.joints): .buffer(joints), SurfaceRole(viewport_drawing_role.distances): .buffer(distances), SurfaceRole(viewport_drawing_role.paths): .buffer(paths),
-            SurfaceRole(viewport_drawing_role.ribbons): .buffer(ribbons), SurfaceRole(viewport_drawing_role.counts): .buffer(counts.buffer, offset: counts.offset)
+        let written: [Pass.Plan.Role: Pass.Plan.Resource] = [
+            .init(viewport_drawing_role.joints): .buffer(joints), .init(viewport_drawing_role.distances): .buffer(distances), .init(viewport_drawing_role.paths): .buffer(paths),
+            .init(viewport_drawing_role.ribbons): .buffer(ribbons), .init(viewport_drawing_role.counts): .buffer(counts.buffer, offset: counts.offset)
         ]
         let found = Pass.Plan(
-            size: SIMD2(picture.width, picture.height), reading: reading.merging(scene?.bound(at: viewport_surface_role.positions, or: viewport_surface_role.depths) ?? [:]) { _, scene in scene },
-            writing: written, library: ViewportSurfaces.library
+            size: SIMD2(picture.width, picture.height), reading: reading.merging(scene.map { [$0.role: .texture($0.texture)] } ?? [:]) { _, scene in scene }, writing: written,
+            library: ViewportSurfaces.library
         ) { request, storage, size, refusal in
             withUnsafePointer(to: row) { row in
                 unsafe withUnsafePointer(to: viewport_drawing(lines: settings, pens: row, levels: nil)) { drawing in unsafe viewport_drawing_plan(drawing, request, storage, size, refusal) }

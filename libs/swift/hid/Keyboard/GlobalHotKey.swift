@@ -150,10 +150,9 @@ internal import Synchronization
                 continuation.yield()
             }
         }
-        let isServed = !hotKeys.isEmpty
         continuation.onTermination = { _ in withExtendedLifetime(hotKeys) {} }
-        continuation.yield()
-        return arrivals.prefix { _ in isServed }.flatMap { _ in await queue.drain().async }
+        (hotKeys.isEmpty ? continuation : nil)?.finish()
+        return arrivals.flatMap { _ in await queue.drain().async }
     }
 
     public static func retryUnavailable() {

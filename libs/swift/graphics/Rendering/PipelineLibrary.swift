@@ -33,7 +33,8 @@ public actor PipelineLibrary {
         let bundle = bundle ?? .rendering
         let resources = bundle.resources
         let library = try RenderingError.bridging(as: { error in .libraryNotFound(resources.bundleURL, error) }) { try device.makeDefaultLibrary(bundle: resources) }
-        let shipped = (capture.isEmpty || capture == .captureBinaries) && ProcessInfo.processInfo.environment["MTL_SHADER_VALIDATION"] != "1"
+        let shipped =
+            (capture.isEmpty || capture == .captureBinaries) && ProcessInfo.processInfo.environment["MTL_SHADER_VALIDATION"] != "1"
             ? resources.url(forResource: "default", withExtension: "mtl4archive") : nil
         let archives = shipped.flatMap { try? device.pipelineArchive(at: $0) }.map { [$0] + lookupArchives } ?? lookupArchives
         try self.init(device: device, library: library, digest: bundle.digest, capture: capture, lookupArchives: archives)

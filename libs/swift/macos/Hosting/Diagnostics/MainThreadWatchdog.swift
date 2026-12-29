@@ -14,6 +14,7 @@ public struct MainThreadWatchdog: Sendable {
     @MemberwiseInit(.public) public struct Configuration: Equatable, Sendable {
         public var threshold: Duration = .milliseconds(500)
         public var maximumFrames = 64
+        public var bufferedStalls = 8
     }
 
     public struct Stall: Equatable, Sendable {
@@ -44,7 +45,7 @@ public struct MainThreadWatchdog: Sendable {
         nonisolated(unsafe) let observer = CFRunLoopObserverCreateWithHandler(nil, activities.rawValue, true, .max) { _, activity in work.enter(activity) }
         unsafe CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
         CFRunLoopWakeUp(CFRunLoopGetMain())
-        return work.stalls(over: configuration.threshold, on: Self.queue, sampling: backtrace) { unsafe CFRunLoopObserverInvalidate(observer) }
+        return work.stalls(over: configuration.threshold, on: Self.queue, buffering: configuration.bufferedStalls, sampling: backtrace) { unsafe CFRunLoopObserverInvalidate(observer) }
     }
 
     private func backtrace() -> [StackFrame] {
@@ -100,8 +101,6 @@ final class MainThreadWork<Measure: Clock<Duration>>: Sendable {
         changed?.resolve(now)
     }
 
-    private func isBusy(since start: Measure.Instant) -> Bool { state.withLock { held in held.start == start } }
-
     private func change(from start: Measure.Instant?) async -> Measure.Instant? {
         let (changed, next) = state.withLock { held in held.start == start ? (held.changed, held.nextChange()) : (held.changed, nil) }
         return switch await next?.outcome() {
@@ -113,16 +112,17 @@ final class MainThreadWork<Measure: Clock<Duration>>: Sendable {
     // --- [STALLS]
 
     func stalls(
-        over threshold: Duration, on executor: any TaskExecutor, sampling sample: @escaping @Sendable () -> [StackFrame], onTermination finish: @escaping @Sendable () -> Void = {}
+        over threshold: Duration, on executor: any TaskExecutor, buffering capacity: Int = MainThreadWatchdog.Configuration().bufferedStalls, sampling sample: @escaping @Sendable () -> [StackFrame],
+        onTermination finish: @escaping @Sendable () -> Void = {}
     ) -> AsyncStream<MainThreadWatchdog.Stall> {
-        let (stalls, found) = AsyncStream<MainThreadWatchdog.Stall>.makeStream(bufferingPolicy: .bufferingNewest(8))
+        let (stalls, found) = AsyncStream<MainThreadWatchdog.Stall>.makeStream(bufferingPolicy: .bufferingNewest(max(0, capacity)))
         let watching = Task(executorPreference: executor) { [self, clock] in
             await AsyncStream { await self.change(from: nil) }.prefix { start in
                 switch await Result(catching: { try await clock.sleep(until: start.advanced(by: threshold), tolerance: threshold / 10) }) {
                 case .success: true
                 case .failure: false
                 }
-            }.filter(isBusy(since:)).forEach { start in
+            }.filter { start in self.state.withLock { $0.start == start } }.forEach { start in
                 found.yield(.init(phase: .blocked(sample()), duration: start.duration(to: clock.now)))
                 switch await change(from: start) {
                 case let end?: found.yield(.init(phase: .ended, duration: start.duration(to: end)))

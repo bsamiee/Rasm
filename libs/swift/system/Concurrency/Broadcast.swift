@@ -39,7 +39,7 @@ public final class Broadcast<Element: Sendable>: Sendable {
         func send() {
             switch self {
             case .element(let element, let streams): streams.forEach { stream in stream.send(element) }
-            case .batch(let elements, let streams): elements.forEach { element in Delivery.element(element, streams).send() }
+            case .batch(let elements, let streams): elements.forEach { element in streams.forEach { stream in stream.send(element) } }
             case .finish(let ended):
                 ended.streams.values.forEach { stream in stream.finish() }
                 ended.stop?()
@@ -143,21 +143,19 @@ public final class Broadcast<Element: Sendable>: Sendable {
 
     // --- [DELIVERY]
 
-    public func yield(_ element: Element) { _ = enqueue { subscribers in subscribers.map { .element(element, $0.streams.values) } }.map(deliver) }
+    public func yield(_ element: Element) { enqueue { subscribers in subscribers.map { .element(element, $0.streams.values) } }?() }
 
-    public func finish() { _ = enqueue { subscribers in subscribers.take().map(Delivery.finish) }.map(deliver) }
+    public func finish() { enqueue { subscribers in subscribers.take().map(Delivery.finish) }?() }
 
-    package func enqueue(_ elements: [Element]) -> (@Sendable () -> Void)? {
-        switch elements.isEmpty {
-        case true: return nil
-        case false: return enqueue { subscribers in subscribers.map { .batch(elements, $0.streams.values) } }.map { first in { @Sendable in self.deliver(first) } }
+    package func enqueue(_ elements: [Element]) -> (@Sendable () -> Void)? { elements.isEmpty ? nil : enqueue { subscribers in subscribers.map { .batch(elements, $0.streams.values) } } }
+
+    private func enqueue(_ emission: (inout Subscribers?) -> Delivery?) -> (@Sendable () -> Void)? {
+        let first = state.withLock { held in emission(&held.subscribers).flatMap { held.enqueue($0) } }
+        return first.map { first in
+            { @Sendable in
+                first.send()
+                AnyIterator { self.state.withLock { $0.takeBatch() } }.forEach { batch in batch.forEach { $0.send() } }
+            }
         }
-    }
-
-    private func enqueue(_ emission: (inout Subscribers?) -> Delivery?) -> Delivery? { state.withLock { held in emission(&held.subscribers).flatMap { held.enqueue($0) } } }
-
-    private func deliver(_ first: Delivery) {
-        first.send()
-        AnyIterator { self.state.withLock { $0.takeBatch() } }.forEach { batch in batch.forEach { $0.send() } }
     }
 }

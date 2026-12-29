@@ -38,5 +38,6 @@ let package = Package(
                     "-Xcc", "-std=c2y", "-Xcc", "-I\(workspace.appending(path: "libs/cpp").path(percentEncoded: false))", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend",
                     "1000"
                 ])
-            ], linkerSettings: [.unsafeFlags(["-Xlinker", "-fatal_warnings"])], plugins: [.plugin(name: "BenchmarkPlugin", package: "benchmark")])
+            ] + (suite.resources.isEmpty ? [.unsafeFlags(["-warn-soft-deprecated"])] : []), linkerSettings: [.unsafeFlags(["-Xlinker", "-fatal_warnings"])],
+            plugins: [.plugin(name: "BenchmarkPlugin", package: "benchmark")])
     })

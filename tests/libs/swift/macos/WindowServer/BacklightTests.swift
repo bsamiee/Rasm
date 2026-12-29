@@ -48,7 +48,7 @@ internal import Testing
     }
 
     @Test(arguments: [(0.5, 0.5625, 6), (0.5, 0.4375, 6), (0, 1, 18)] as [(Float, Float, Int)]) func aLargerStepTakesLongerAndNeverTurnsBack(start: Float, end: Float, count: Int) {
-        let levels = BacklightDimmer.levels(from: start, to: end)
+        let levels = BacklightDimmer.Transition().levels(from: start, to: end)
         expectNoDifference(levels.count, count)
         expectNoDifference(levels.last, end)
         #expect(zip(levels, levels.dropFirst()).allSatisfy { first, second in first == second || (first < second) == (start < end) })

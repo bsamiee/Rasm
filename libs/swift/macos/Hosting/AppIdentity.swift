@@ -9,9 +9,6 @@ internal import Synchronization
 
 public struct AppIdentity: Sendable {
     public struct Configuration: Equatable, Sendable {
-        public static let defaultOutputDirectoryKey: ConfigKey = "output.dir"
-        public static let defaultStateDirectoryKey: ConfigKey = "state.dir"
-
         public var identifier: String
         public var version: String?
         public var build: String?
@@ -23,7 +20,7 @@ public struct AppIdentity: Sendable {
 
         public init(
             identifier: String, version: String? = nil, build: String? = nil, environmentPrefix: String? = nil, defaultLogsDirectory: URL? = nil, defaultStateDirectory: URL? = nil,
-            outputDirectoryKey: ConfigKey = Self.defaultOutputDirectoryKey, stateDirectoryKey: ConfigKey = Self.defaultStateDirectoryKey
+            outputDirectoryKey: ConfigKey = "output.dir", stateDirectoryKey: ConfigKey = "state.dir"
         ) {
             self.identifier = identifier
             self.version = version
@@ -55,22 +52,19 @@ public struct AppIdentity: Sendable {
 
         func report(_ event: AccessEvent) {
             let key = event.metadata.key
-            state.withLock { state in
-                let entry: (value: String, accepted: [String])? =
-                    switch (event.providerResults.last?.result[case: \.failure], event.conversionError) {
-                    case (let mismatch?, _): (raw.string(forKey: ConfigKey(key.components)) ?? String(describing: mismatch), [event.metadata.valueType.rawValue])
-                    case (nil, let conversion?): (raw.string(forKey: ConfigKey(key.components)) ?? String(describing: conversion), state.accepted[key] ?? [event.metadata.valueType.rawValue])
-                    case (nil, nil): nil
-                    }
-                state.reports[key.description] =
-                    state.reports[key.description]
-                    ?? entry.map { entry in ["variable": .string(key.description), "value": .string(entry.value), "accepted": .string(entry.accepted.joined(separator: ", "))] }
+            switch (event.providerResults.last?.result[case: \.failure], event.conversionError) {
+            case (let mismatch?, _): add(variable: key.description, value: raw.string(forKey: ConfigKey(key.components)) ?? String(describing: mismatch), accepted: [event.metadata.valueType.rawValue])
+            case (nil, let conversion?):
+                add(
+                    variable: key.description, value: raw.string(forKey: ConfigKey(key.components)) ?? String(describing: conversion),
+                    accepted: state.withLock { $0.accepted[key] } ?? [event.metadata.valueType.rawValue])
+            case (nil, nil): break
             }
         }
 
         func add(variable: String, value: String, accepted: [String]) {
             state.withLock { state in
-                state.reports.merge([variable: ["variable": .string(variable), "value": .string(value), "accepted": .string(accepted.joined(separator: ", "))]]) { first, _ in first }
+                state.reports[variable] = state.reports[variable] ?? ["variable": .string(variable), "value": .string(value), "accepted": .string(accepted.joined(separator: ", "))]
             }
         }
 

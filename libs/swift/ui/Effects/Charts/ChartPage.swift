@@ -3,6 +3,7 @@ public import ChartsLayout
 internal import Color
 internal import Concurrency
 internal import CoreGraphics
+internal import Foundation
 public import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -122,7 +123,8 @@ extension ChartPage {
 
 extension ChartPointer {
     func folded<Held: Sendable>(over rows: Range<Int>, from start: Held, _ join: @escaping @Sendable (Held, Int) -> Held) async throws(RenderingError) -> [Held] {
-        try await rows.chunks(ofCount: 1 << 16).concurrentMap { rows async throws(RenderingError) in
+        let workers = max(1, ProcessInfo.processInfo.activeProcessorCount)
+        return try await rows.chunks(ofCount: max(1, (rows.count - 1) / workers + 1)).concurrentMap { rows async throws(RenderingError) in
             try RenderingError.checkCancellation()
             return rows.reduce(start, join)
         }

@@ -11,13 +11,6 @@ private let brand = SolvedColorScheme.Seeds(
     warning: PerceptualColor(oklch: .init(lightness: 0.74, chroma: 0.19, hue: 82)), destructive: PerceptualColor(oklch: .init(lightness: 0.56, chroma: 0.24, hue: 22)),
     info: PerceptualColor(oklch: .init(lightness: 0.60, chroma: 0.20, hue: 245)))
 
-private func palette(_ count: Int, chroma: Double) -> [PerceptualColor] {
-    (0..<count).map { index in
-        let turn = (Double(index) * 0.618_033_988_75).truncatingRemainder(dividingBy: 1)
-        return PerceptualColor(oklch: .init(lightness: 0.35 + 0.4 * turn, chroma: chroma, hue: turn * 360))
-    }
-}
-
 private func contrast(_ role: SolvedColorScheme.Role, in appearance: SolvedColorScheme.Appearance) -> Double {
     func luminance(_ color: PerceptualColor) -> Double { simd_dot(simd_clamp(appearance.viewing.corresponding(color).linear(.sRGB), .zero, .one), SIMD3(0.2126, 0.7152, 0.0722)) + 0.05 }
     let canvas = appearance[.canvas]
@@ -40,7 +33,10 @@ let benchmarks: @Sendable () -> Void = {
     ]
     palettes.forEach { regime, chroma, matches in
         BenchmarkCase("map-gamut", regime, 1_024, "colors", moves: [.instructions, .timed]) { count in
-            palette(count, chroma: chroma)
+            (0..<count).map { index in
+                let turn = (Double(index) * 0.618_033_988_75).truncatingRemainder(dividingBy: 1)
+                return PerceptualColor(oklch: .init(lightness: 0.35 + 0.4 * turn, chroma: chroma, hue: turn * 360))
+            }
         } run: { colors in
             colors.map { color in color.gamutMapped(to: .sRGB) }
         } check: { colors, mapped in

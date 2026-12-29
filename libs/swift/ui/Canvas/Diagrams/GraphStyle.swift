@@ -36,6 +36,7 @@ public import SwiftUI
         public var hitWidthMultiplier: CGFloat = 4
         public var selectedDashPattern: [CGFloat]? = nil
         public var obstacleClearance: CGFloat = 16
+        public var bendPenalty: CGFloat? = nil
         public var hysteresisMargin: CGFloat = 12
         public var routingMargin: CGFloat = 120
         public var maximumRouteSteps: Int = 100_000

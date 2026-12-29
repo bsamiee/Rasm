@@ -21,12 +21,12 @@ func run() {
         print(value)
         fflush(stdout)
     }
-    let mayAdvance: () -> Bool =
-        CommandLine.arguments.first { $0 == "--paced" }.map { _ in
-            report(Int(ProcessInfo.processInfo.processIdentifier))
-            return { nextLine() != nil }
-        } ?? { true }
-    (0...).lazy.prefix { _ in mayAdvance() }.forEach { value in
+    let paced = CommandLine.arguments.contains("--paced")
+    switch paced {
+    case true: report(Int(ProcessInfo.processInfo.processIdentifier))
+    case false: break
+    }
+    (0...).lazy.prefix { _ in !paced || nextLine() != nil }.forEach { value in
         let following = value + names.count  // @breakpoint
         report(following)
     }

@@ -96,9 +96,12 @@ extension ChartFrame {
     @concurrent public func hit(at place: CGPoint, of layers: [any ChartLayer], size: CGSize, reach: Double = 4, on renderer: Renderer? = nil) async throws(RenderingError) -> ChartHit? {
         let pointer = ChartPointer(frame: self, area: CGRect(origin: .zero, size: size), place: place, reach: max(0, reach), renderer: try renderer.orShared())
         func highest(below count: Int) async throws(RenderingError) -> ChartHit? {
-            switch try await count == 0 ? nil : layers[count - 1].hit(by: pointer) {
-            case let hit?: ChartHit(layer: count - 1, item: hit.item, row: hit.row, rows: hit.rows, across: hit.across, up: hit.up, value: hit.value, turn: hit.turn)
-            case nil: try await count == 0 ? nil : highest(below: count - 1)
+            switch try await count > 0 ? layers[count - 1].hit(by: pointer) : nil {
+            case var hit?:
+                hit.layer = count - 1
+                return hit
+            case nil where count > 1: return try await highest(below: count - 1)
+            case nil: return nil
             }
         }
         return try await highest(below: layers.count)

@@ -32,7 +32,7 @@ public struct ImageTimeline: Equatable, Sendable {
     public static func frames(at times: [Duration], until end: Duration) -> Self {
         let start = times.first ?? .zero
         let marks = (times + [end]).map { time in time - start }
-        return Self(start: start, span: end - start, count: zip(marks, marks.dropFirst()).allSatisfy(<) ? times.count : 0, loops: false, interval: .zero, marks: marks)
+        return Self(start: start, span: end - start, count: marks.adjacentPairs().allSatisfy(<) ? times.count : 0, loops: false, interval: .zero, marks: marks)
     }
 
     public var framesPerSecond: Double { count > 0 ? Double(count) / (mark(count) / .seconds(1)) : 0 }
@@ -43,7 +43,7 @@ public struct ImageTimeline: Equatable, Sendable {
 
     func index(at time: Duration) -> Int { max(0, (0..<count).partitioningIndex { index in self.time(of: index) > time } - 1) }
 
-    private func mark(_ index: Int) -> Duration { marks.map { marks in marks[index] } ?? interval * index }
+    private func mark(_ index: Int) -> Duration { marks?[index] ?? interval * index }
 
     // --- [FILES]
 

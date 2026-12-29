@@ -15,6 +15,8 @@ public struct MachineLock: Sendable {
         let epoch: String
         let owner: Holder
         let borrower: Holder?
+
+        func lending(to borrower: Holder?) -> Self { Self(epoch: epoch, owner: owner, borrower: borrower) }
     }
 
     private let file: URL
@@ -44,7 +46,7 @@ public struct MachineLock: Sendable {
             let parent = try #require(try mark)
             try #require(parent.owner.process == getpid() && parent.borrower != nil)
             try await recover()
-            try save(Mark(epoch: epoch, owner: parent.owner, borrower: nil))
+            try save(parent.lending(to: nil))
         }
     }
 
@@ -64,8 +66,8 @@ public struct MachineLock: Sendable {
                 try await locked(loan) { () async throws -> Value? in
                     switch try lender {
                     case let parent?:
-                        try await begin(Mark(epoch: epoch, owner: parent.owner, borrower: current), after: parent.borrower)
-                        return try await Result(catching: body).get { try save(Mark(epoch: epoch, owner: parent.owner, borrower: nil)) }
+                        try await begin(parent.lending(to: current), after: parent.borrower)
+                        return try await Result(catching: body).get { try save(parent.lending(to: nil)) }
                     case nil: return nil
                     }
                 }

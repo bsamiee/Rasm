@@ -69,24 +69,24 @@ public import VectorLayout
 
     public func drawn(on path: VectorPath) throws(RenderingError) -> VectorNode {
         let marks = try path.marked(with: figures, by: pattern, stations: stations)
-        let mode: shading_blend_mode = switch pattern.crossing {
-        case .higher: pattern.separate == 0 ? .normal : .lighten
-        case .sum: .add
-        case .top: .normal
-        }
+        let mode: shading_blend_mode =
+            switch pattern.crossing {
+            case .higher: pattern.separate == 0 ? .normal : .lighten
+            case .sum: .add
+            case .top: .normal
+            }
         let nodes = marks.map { mark in VectorNode(.shape(VectorShape(mark, stroke: stroke, paint: paint)), blendMode: mode) }
         return VectorNode(.group(VectorGroup(isIsolated: true), nodes))
     }
 }
 
 extension VectorNode {
-    public static func fill(
-        _ path: VectorPath, with paint: VectorPaint, rule: vector_fill_rule = .nonzero, opacity: Float = 1, blendMode: shading_blend_mode = .normal, id: UInt32 = 0
-    ) -> Self { Self(.shape(VectorShape(path, paint: paint, fillRule: rule)), opacity: opacity, blendMode: blendMode, id: id) }
+    public static func fill(_ path: VectorPath, with paint: VectorPaint, rule: vector_fill_rule = .nonzero, opacity: Float = 1, blendMode: shading_blend_mode = .normal, id: UInt32 = 0) -> Self {
+        Self(.shape(VectorShape(path, paint: paint, fillRule: rule)), opacity: opacity, blendMode: blendMode, id: id)
+    }
 
     public static func stroke(
-        _ path: VectorPath, with paint: VectorPaint, width: Float, style: VectorStrokeStyle = .standard, opacity: Float = 1, blendMode: shading_blend_mode = .normal,
-        id: UInt32 = 0
+        _ path: VectorPath, with paint: VectorPaint, width: Float, style: VectorStrokeStyle = .standard, opacity: Float = 1, blendMode: shading_blend_mode = .normal, id: UInt32 = 0
     ) -> Self { Self(.shape(VectorShape(path, stroke: VectorStroke(width: width, style: style), paint: paint)), opacity: opacity, blendMode: blendMode, id: id) }
 }
 
@@ -102,7 +102,9 @@ public final class VectorDrawing: Sendable {
 
     public var nodeCount: Int { nodes.count }
 
-    public init(_ nodes: [VectorNode], encoding: shading_color_encoding = shading_color_encoding(), inks: UInt32 = 0, process: vector_process = .none, after previous: VectorDrawing? = nil) throws(RenderingError) {
+    public init(
+        _ nodes: [VectorNode], encoding: shading_color_encoding = shading_color_encoding(), inks: UInt32 = 0, process: vector_process = .none, after previous: VectorDrawing? = nil
+    ) throws(RenderingError) {
         self.inks = inks
         self.process = process
         let rows = nodes.reduce(into: VectorRows(inks: inks)) { rows, node in rows.append(node) }
@@ -175,8 +177,7 @@ struct VectorRows {
             case .group(let group, let inside): (.group, append(group, around: inside))
             case .instances(let copies, let inside): (.instances, append(copies, of: inside))
             }
-        nodes[place] = vector_node(
-            transform: node.transform, opacity: node.opacity, kind: kind, blend_mode: node.blendMode, item: item, count: UInt32(nodes.count - place - 1), id: node.id)
+        nodes[place] = vector_node(transform: node.transform, opacity: node.opacity, kind: kind, blend_mode: node.blendMode, item: item, count: UInt32(nodes.count - place - 1), id: node.id)
     }
 
     private mutating func append(_ shape: VectorShape) -> UInt32 {
@@ -191,8 +192,7 @@ struct VectorRows {
         paints += repeatElement(blank, count: extraRows - supplied.count)
         let stroke = shape.stroke.map { stroke in append(stroke) } ?? UInt32(vector_shape.absent_index)
         let path = append(shape.path)
-        return Self.push(
-            vector_shape(path: path, stroke: stroke, paint: paint, overprint: shape.overprint, fill_rule: shape.fillRule, paint_space: shape.paintSpace), onto: &shapes)
+        return Self.push(vector_shape(path: path, stroke: stroke, paint: paint, overprint: shape.overprint, fill_rule: shape.fillRule, paint_space: shape.paintSpace), onto: &shapes)
     }
 
     private mutating func append(_ group: VectorGroup, around inside: [VectorNode]) -> UInt32 {
@@ -247,21 +247,20 @@ struct VectorRows {
         let arena = RecordArena()
         defer { withExtendedLifetime(arena) {} }
         let outlines = unsafe vector_paths(
-            paths: arena.list(paths), path_count: paths.count, verbs: arena.list(verbs), verb_count: verbs.count, points: arena.list(points), point_count: points.count,
-            weights: arena.list(weights), weight_count: weights.count, samples: nil, sample_count: 0)
+            paths: arena.list(paths), path_count: paths.count, verbs: arena.list(verbs), verb_count: verbs.count, points: arena.list(points), point_count: points.count, weights: arena.list(weights),
+            weight_count: weights.count, samples: nil, sample_count: 0)
         let drawing = unsafe vector_drawing(
             paths: outlines, nodes: arena.list(nodes), node_count: nodes.count, shapes: arena.list(shapes), shape_count: shapes.count, groups: arena.list(groups), group_count: groups.count,
             instances: arena.list(instances), instances_count: instances.count, placements: arena.list(placements), placement_count: placements.count, strokes: arena.list(strokes),
             stroke_count: strokes.count, dashes: arena.list(dashes), dash_count: dashes.count, stations: arena.list(stations), station_count: stations.count, paints: arena.list(paints),
             paint_count: paints.count, stops: arena.list(tables.stops), stop_count: tables.stops.count, mesh_points: arena.list(tables.meshPoints), mesh_point_count: tables.meshPoints.count,
-            sites: arena.list(tables.sites), site_count: tables.sites.count, levels: arena.list(levels), level_count: levels.count, images: nil, image_count: 0, encoding: encoding, inks: inks, process: process)
+            sites: arena.list(tables.sites), site_count: tables.sites.count, levels: arena.list(levels), level_count: levels.count, images: nil, image_count: 0, encoding: encoding, inks: inks,
+            process: process)
         var changed = vector_change()
         var refusal = unsafe scheduling_refusal()
         func write(into room: UnsafeMutableRawBufferPointer?) -> Int {
             previous.withUnsafeBytes { held in
-                withUnsafePointer(to: drawing) { drawing in
-                    unsafe vector_drawing_write(drawing, held.isEmpty ? nil : held.baseAddress, &changed, room?.baseAddress, room?.count ?? 0, &refusal)
-                }
+                withUnsafePointer(to: drawing) { drawing in unsafe vector_drawing_write(drawing, held.isEmpty ? nil : held.baseAddress, &changed, room?.baseAddress, room?.count ?? 0, &refusal) }
             }
         }
         func filled(_ count: Int) throws(RenderingError) -> [SIMD4<UInt32>] {
@@ -286,7 +285,8 @@ extension vector_change {
 
     public func union(_ other: Self) -> Self {
         Self(
-            bounds: SIMD4(lowHalf: pointwiseMin(bounds.lowHalf, other.bounds.lowHalf), highHalf: pointwiseMax(bounds.highHalf, other.bounds.highHalf)), margin: max(margin, other.margin), viewport_margin: max(viewport_margin, other.viewport_margin))
+            bounds: SIMD4(lowHalf: pointwiseMin(bounds.lowHalf, other.bounds.lowHalf), highHalf: pointwiseMax(bounds.highHalf, other.bounds.highHalf)), margin: max(margin, other.margin),
+            viewport_margin: max(viewport_margin, other.viewport_margin))
     }
 }
 

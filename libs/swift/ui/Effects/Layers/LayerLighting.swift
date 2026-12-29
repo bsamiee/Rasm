@@ -1,3 +1,4 @@
+public import Containers
 public import CoreGraphics
 internal import EffectsLayout
 internal import Encoding
@@ -5,7 +6,7 @@ internal import Foundation
 internal import Interface
 internal import MemberwiseInit
 internal import ParametersLayout
-public import Rendering
+package import Rendering
 public import ShadingLayout
 public import SwiftUI
 internal import simd

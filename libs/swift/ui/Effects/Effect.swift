@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import ConcurrencyExtras
+public import Containers
 public import CoreGraphics
 internal import Encoding
 public import Foundation
@@ -176,27 +177,24 @@ extension InlineSurfaceEffect { public func passes(context _: EffectContext, bud
 
 // --- [CHAINS]
 
-@resultBuilder public struct EffectChain: SurfaceEffect, EffectGroup {
-    private let entries: [(effect: any SurfaceEffect, key: ResolvedEffectPass.EffectKey, occurrence: Int)]
+@resultBuilder public struct EffectChain: SurfaceEffect, EffectGroup { private let entries: ArraySlice<(effect: any SurfaceEffect, key: ResolvedEffectPass.EffectKey, occurrence: Int)> }
 
+extension EffectChain {
     public init(@EffectChain _ build: () -> Self) { self = build() }
 
     public init(_ effect: some SurfaceEffect, id: some Hashable & Sendable) {
-        let key = ConcurrencyExtras.AnyHashableSendable(id)
-        self.init(Self.buildExpression(effect).entries.map { ($0.effect, .init(type: $0.key.type, scope: [key] + $0.key.scope)) })
+        let scope = ConcurrencyExtras.AnyHashableSendable(id)
+        self.init(
+            entries: Self.buildExpression(effect).entries.map { entry in (entry.effect, ResolvedEffectPass.EffectKey(type: entry.key.type, scope: [scope] + entry.key.scope), entry.occurrence) }[...])
     }
 
-    private init(_ effects: [(effect: any SurfaceEffect, key: ResolvedEffectPass.EffectKey)]) {
-        entries = effects.indexed().map { index, value in (value.effect, value.key, effects[..<index].count { earlier in earlier.key == value.key }) }
-    }
-
-    private func map(_ change: (any SurfaceEffect) -> any SurfaceEffect) -> Self { Self(entries.map { entry in (change(entry.effect), entry.key) }) }
+    private func map(_ change: (any SurfaceEffect) -> any SurfaceEffect) -> Self { Self(entries: entries.map { entry in (change(entry.effect), entry.key, entry.occurrence) }[...]) }
 
     public var withoutFlashes: Self { map { effect in effect.withoutFlashes } }
     public var withoutTransparency: Self { map { effect in effect.withoutTransparency } }
 
     public var parts: [any Effect] { entries.map { entry in entry.effect } }
-    public var steps: [Self] { entries.indices.map { last in Self(entries.prefix(through: last).map { entry in (entry.effect, entry.key) }) } }
+    public var steps: [Self] { entries.indices.map { last in Self(entries: entries[...last]) } }
 
     private func active(in context: EffectContext, budget: EffectBudget) -> some Sequence<any SurfaceEffect> { entries.lazy.map(\.effect).filter { $0.isEnabled(context: context, budget: budget) } }
 
@@ -211,10 +209,10 @@ extension InlineSurfaceEffect { public func passes(context _: EffectContext, bud
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] { active(in: context, budget: budget).flatMap { $0.passes(context: context, budget: budget) } }
 
     func resolvedPasses(context: EffectContext, budget: EffectBudget) -> [ResolvedEffectPass] {
-        entries.flatMap { effect, key, occurrence in
+        let frame = EffectFrame(size: .zero, context: context, budget: budget)
+        return entries.flatMap { effect, key, occurrence in
             let enabled = effect.isEnabled(context: context, budget: budget)
             let clocked = effect.drivers.contains(.clock)
-            let frame = EffectFrame(size: .zero, context: context, budget: budget)
             return effect.passes(context: context, budget: budget).enumerated().map { offset, pass in
                 ResolvedEffectPass(id: .init(effect: key, occurrence: occurrence, passIndex: offset), pass: pass, frame: frame, isEnabled: enabled, isClocked: clocked)
             }
@@ -234,11 +232,19 @@ extension InlineSurfaceEffect { public func passes(context _: EffectContext, bud
 
     public static func buildExpression(_ chain: Self) -> Self { chain }
 
-    public static func buildExpression(_ effect: some SurfaceEffect) -> Self { effect as? Self ?? Self([(effect, .init(type: ObjectIdentifier(type(of: effect)), scope: []))]) }
+    public static func buildExpression(_ effect: some SurfaceEffect) -> Self { effect as? Self ?? Self(entries: [(effect, .init(type: ObjectIdentifier(type(of: effect)), scope: []), 0)]) }
 
     public static func buildBlock(_ chains: Self...) -> Self { buildArray(chains) }
 
-    public static func buildArray(_ chains: [Self]) -> Self { Self(chains.flatMap { $0.entries.map { ($0.effect, $0.key) } }) }
+    public static func buildArray(_ chains: [Self]) -> Self {
+        var occurrences: [ResolvedEffectPass.EffectKey: Int] = [:]
+        return Self(
+            entries: chains.map(\.entries).joined().map { entry in
+                let index = occurrences[entry.key, default: 0]
+                occurrences[entry.key] = index + 1
+                return (entry.effect, entry.key, index)
+            }[...])
+    }
 
     public static func buildOptional(_ chain: Self?) -> Self { chain ?? buildBlock() }
 

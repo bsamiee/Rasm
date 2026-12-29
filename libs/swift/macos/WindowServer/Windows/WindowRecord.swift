@@ -394,9 +394,7 @@ extension ServerTransport {
     }
 
     static func placements(of ids: [CGWindowID], on connection: Int32) -> [CGWindowID: CGRect]? {
-        SLSWindowIteratorGetBounds.flatMap { bounds in
-            query(ids, on: connection) { window, id in (id, bounds(window)) }.map { Dictionary($0, uniquingKeysWith: { first, _ in first }) }
-        }
+        SLSWindowIteratorGetBounds.flatMap { bounds in query(ids, on: connection) { window, id in (id, bounds(window)) }.map { Dictionary($0, uniquingKeysWith: { first, _ in first }) } }
     }
 
     private static func query<Value>(_ ids: [CGWindowID]?, on connectionID: Int32, options: UInt64 = 0, reading read: (SLSWindowIterator, CGWindowID) -> Value?) -> [Value]? {

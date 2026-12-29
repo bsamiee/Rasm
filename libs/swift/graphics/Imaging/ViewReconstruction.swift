@@ -390,8 +390,8 @@ extension reconstruction_frame_history {
         writing results: [reconstruction_history_role: any MTLTexture] = [:], making made: Set<reconstruction_history_role> = [], seconds: Float? = nil, following stream: Pass.Plan.Stream? = nil
     ) -> Pass.Plan {
         let rows = objects.sorted { first, second in first.first < second.first }
-        let moved: [reconstruction_history_role: Pass.Plan.Resource?] = rows.isEmpty ? [:] : [.objects: .array(rows)]
-        let reading = pictures.mapValues { picture in picture.map { texture in Pass.Plan.Resource.texture(texture) } }.merging(moved) { _, rows in rows }
+        var reading = pictures.resources
+        reading[.objects] = rows.isEmpty ? reading[.objects] : .array(rows)
         var frame = self
         frame.accumulation.interval = seconds ?? accumulation.interval
         frame.view = reconstruction_frame_motion(current: view.current, previous: view.previous, objects: UInt32(clamping: rows.count))

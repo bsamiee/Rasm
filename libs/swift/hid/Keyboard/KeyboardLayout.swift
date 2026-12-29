@@ -18,11 +18,9 @@ public struct KeyboardLayout: Equatable, Sendable {
         case installed(id: String)
 
         @MainActor fileprivate var inputs: [TISInputSource] {
-            var selected: TISInputSource? { unsafe TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() }
-            var ascii: TISInputSource? { unsafe TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue() }
-            return switch self {
-            case .selected, .selectedOrASCII: [selected].compactMap(\.self)
-            case .asciiCapable: [ascii].compactMap(\.self)
+            switch self {
+            case .selected, .selectedOrASCII: unsafe (TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue()).map { [$0] } ?? []
+            case .asciiCapable: unsafe (TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue()).map { [$0] } ?? []
             case .installed(let id): unsafe TISCreateInputSourceList([kTISPropertyInputSourceID as String: id] as CFDictionary, true)?.takeRetainedValue() as? [TISInputSource] ?? []
             }
         }
@@ -129,12 +127,10 @@ public struct KeyboardLayout: Equatable, Sendable {
     }
 
     private func level(_ layer: UInt32, after prefixes: [(state: UInt32, strokes: [Stroke])]) -> Level {
-        let inputs = product(Self.columns, Self.keys).map { flags, key in (stroke: Stroke(code: key, flags: flags), read: map.input(for: key, layer | flags.layoutState, moving: moves)) }
+        let inputs = product(Self.columns, Self.keys).map { flags, key in (key, flags, map.input(for: key, layer | flags.layoutState, moving: moves)) }
         let hits = prefixes.flatMap { prefix in
-            inputs.compactMap { input in
-                map.read(input.read.key, input.read.state, after: prefix.state).map { typed in
-                    (typed: typed, strokes: prefix.strokes + [Stroke(code: input.stroke.code, flags: input.stroke.flags, text: typed.stroke)])
-                }
+            inputs.compactMap { key, flags, input in
+                map.read(input.key, input.state, after: prefix.state).map { typed in (typed: typed, strokes: prefix.strokes + [Stroke(code: key, flags: flags, text: typed.stroke)]) }
             }
         }
         let characters = hits.compactMap { typed, strokes in typed.deadKey == nil && typed.text.count == 1 ? typed.text.first.map { character in (character, strokes) } : nil }

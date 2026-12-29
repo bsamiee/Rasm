@@ -361,13 +361,13 @@ final class ProcessWindows: Sendable {
             return (id: id, attributes: attributes, failure: failure ?? bar[case: \.failure], bar: bar[case: \.success])
         }
         try AccessibilityError.checkCancellation()
-        let failure =
-            associations.firstNonNil { association -> AccessibilityError? in
-                switch association {
-                case .failure(let error): error
-                case .success: nil
-                }
-            } ?? reads.lazy.compactMap(\.failure).first
+        let associationFailure = associations.firstNonNil { association -> AccessibilityError? in
+            switch association {
+            case .failure(let error): error
+            case .success: nil
+            }
+        }
+        let failure = associationFailure ?? reads.lazy.compactMap(\.failure).first
         let bars = Dictionary(uniqueKeysWithValues: reads.compactMap { read in read.bar.map { (read.id, $0) } })
         let (groups, invalidated) = try state.withLock { held throws(AccessibilityError) in
             switch held?.lookups[lookup] {
@@ -423,18 +423,10 @@ extension ServerConnection {
                 return try await worker.perform { () throws(AccessibilityError) in try self.windowAccess.processes?.windows(through: worker).inspect(desired) ?? WindowReads() }
             }
         }
-        let (reads, failure) =
-            switch outcome {
-            case .success(let reads): (reads, reads.failure)
-            case .failure(let error): (WindowReads(), Optional(error))
-            }
+        let reads = outcome[case: \.success] ?? WindowReads(failure: outcome[case: \.failure])
         let live = desired.subtracting(reads.invalidated)
         let tabs = TabGroups<AXElementHandle>.keys(of: reads.shown, apart: reads.separate, in: live, retaining: prior.compactMapValues(\.tabGroupID))
-        let process: ProcessInstance? =
-            switch owner {
-            case .success(let process): process
-            case .failure: nil
-            }
+        let process = owner[case: \.success]
         let identities: [(CGWindowID, WindowIdentity)] = live.map { (id: CGWindowID) -> (CGWindowID, WindowIdentity) in
             let attributes = reads.attributes[id]
             func field<Value>(_ name: NSAccessibility.Attribute, _ fallback: Value?, _ decode: (AttributeValue<AXElementHandle>) -> Value?) -> Value? {
@@ -462,7 +454,7 @@ extension ServerConnection {
             }
             return (id, WindowIdentity(ownerPID: pid, process: process, title: title, role: role, subrole: subrole, tabGroupID: tabs[id], documentURL: document))
         }
-        return (Dictionary(uniqueKeysWithValues: identities), failure)
+        return (Dictionary(uniqueKeysWithValues: identities), reads.failure)
     }
 }
 

@@ -34,7 +34,8 @@ struct NotchIsland<Content: View>: View {
     var body: some View {
         let (scene, stage, message) = (behavior.scene, behavior.stage, self.message)
         let (origin, shape) = (scene.origin, scene.shape(in: stage))
-        let region = scene.frame(in: stage).below(origin)
+        let frame = scene.frame(in: stage)
+        let region = frame.below(origin)
         let outline = NotchOutline(region: region, shape: shape)
         let ground = AdaptiveColor(scene.style.compactFill)
         let radii = RectangleCornerRadii(bottomLeading: scene.style.bottomCornerRadius, bottomTrailing: scene.style.bottomCornerRadius)
@@ -42,7 +43,7 @@ struct NotchIsland<Content: View>: View {
         Group(subviews: content.environment(\.layoutDirection, direction).grounded(on: ground).containerCornerRadii(radii)) { parts in
             ZStack(alignment: .topLeading) {
                 NotchShadow(scene: scene, shape: shape).frame(width: region.width, height: region.height).offset(x: region.minX, y: region.minY).opacity(stage == .closed ? 0 : 1)
-                ForEach([NotchSlot.before, .after, .below], id: \.self) { slot in companion(slot, parts, scene.frame(of: slot, in: stage)?.below(origin)) }
+                ForEach(NotchSlot.companions, id: \.self) { slot in companion(slot, parts, scene.frame(of: slot, in: stage, around: frame)?.below(origin)) }
                 Color.clear.surface(.notch(isExpanded: stage == .open), in: shape).frame(width: region.width, height: region.height).offset(x: region.minX, y: region.minY)
                 ZStack(alignment: .topLeading) {
                     ForEach([NotchSlot.leading, .trailing], id: \.self) { slot in part(slot, parts, scene, stage, top: region.minY, from: origin.x) }

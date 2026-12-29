@@ -15,13 +15,17 @@ extension DesktopState {
 
     // --- [SESSION]
 
-    mutating func openSwitcher(slot: Int) -> [DesktopEffect] {
-        let current = interactionMode[case: \.switcher]
-        return switcherProfile(slot).map { profile in
+    mutating func openSwitcher(slot: Int, starting: (hold: SwitcherHold, direction: SwitcherNavigation)? = nil) -> [DesktopEffect] {
+        switcherProfile(slot).map { profile in
             pendingActivation = nil
+            let current = interactionMode[case: \.switcher]
+            let previous = starting == nil ? current : nil
             let teardown = current == nil ? exitInteractionMode() : []
-            let input = current.map { state in SwitcherState.Input(session: state.id, focus: .search) } ?? nextSwitcherInput(hold: nil)
-            return teardown + show(SwitcherState(profile, query: current?.query ?? "", input: input, displayID: current?.displayID ?? activeDisplayID, in: self, previous: current))
+            switcherGeneration &+= previous == nil ? 1 : 0
+            let input = SwitcherState.Input(session: previous?.id ?? switcherGeneration, hold: starting?.hold)
+            let panel = SwitcherState(
+                profile, query: previous?.query ?? "", input: input, displayID: previous?.displayID ?? activeDisplayID, in: self, previous: previous, starting: starting?.direction)
+            return teardown + show(panel)
         } ?? []
     }
 
@@ -43,11 +47,6 @@ extension DesktopState {
 
     private func switcherProfile(_ slot: Int) -> SwitcherProfile? { policy.switcherProfiles.first { profile in profile.slot == slot } ?? policy.switcherProfiles.first }
 
-    private mutating func nextSwitcherInput(hold: SwitcherHold?) -> SwitcherState.Input {
-        switcherGeneration &+= 1
-        return SwitcherState.Input(session: switcherGeneration, focus: hold.map(SwitcherState.Input.Focus.navigation) ?? .search)
-    }
-
     private mutating func show(_ next: SwitcherState) -> [DesktopEffect] {
         interactionMode = .switcher(next)
         return []
@@ -58,13 +57,7 @@ extension DesktopState {
     mutating func steerSwitcher(_ event: SwitcherEvent) -> [DesktopEffect] {
         let current = interactionMode[case: \.switcher]
         return switch event {
-        case .began(let hold, let slot, let direction) where bindings.link(for: hold.shortcut)?.id == hold.bindingID:
-            switcherProfile(slot).map { profile in
-                pendingActivation = nil
-                let teardown = current == nil ? exitInteractionMode() : []
-                let input = nextSwitcherInput(hold: hold)
-                return teardown + show(SwitcherState(profile, query: "", input: input, displayID: activeDisplayID, in: self, starting: direction))
-            } ?? []
+        case .began(let hold, let slot, let direction) where bindings.link(for: hold.shortcut)?.id == hold.bindingID: openSwitcher(slot: slot, starting: (hold, direction))
         case .began: []
         case .acted(let action, let origin): current.flatMap { state in state.input.accepts(origin) ? act(action, in: state) : nil } ?? []
         }
@@ -102,21 +95,22 @@ extension DesktopState {
     }
 
     private mutating func activateSwitcher(_ candidate: SwitcherCandidate?) -> [DesktopEffect] {
-        let teardown = cancelSwitcher()
-        return teardown
-            + (candidate.map { target in
-                switch target.target {
-                case .window:
-                    switcherWindow(target.target).map { window in
-                        let key = workspaceKey(for: window)
-                        let native = key.flatMap { key in
-                            !window.isSticky && activeSpaceByDisplay[key.surface.displayUUID].map { $0 != key.surface.spaceID } == true && key.surface.spaceID != 0 ? key : nil
-                        }
-                        return native.map { key in requestSpace(for: key, selecting: target.target) } ?? revealSwitcherWindow(window, in: key)
-                    } ?? []
-                case .application(let pid, _): applications.contains { app in SwitcherCandidate.application(app).target == target.target } ? [.activateApplication(pid: pid)] : []
-                }
-            } ?? [])
+        interactionMode = .idle
+        return candidate.map { item in
+            let target = item.target
+            return switch target {
+            case .window:
+                switcherWindow(target).map { window in
+                    let key = workspaceKey(for: window)
+                    switch key {
+                    case let key? where !window.isSticky && key.surface.spaceID != 0 && activeSpaceByDisplay[key.surface.displayUUID].map({ $0 != key.surface.spaceID }) == true:
+                        return requestSpace(for: key, selecting: target)
+                    default: return revealSwitcherWindow(window, in: key)
+                    }
+                } ?? []
+            case .application(let pid, _): applications.contains { app in SwitcherCandidate.application(app).target == target } ? [.activateApplication(pid: pid)] : []
+            }
+        } ?? []
     }
 
     mutating func completeWorkspaceActivation() -> (surface: ZoneSurfaceKey?, effects: [DesktopEffect]) {
@@ -126,10 +120,13 @@ extension DesktopState {
             switch activeSpaceByDisplay[key.surface.displayUUID] {
             case key.surface.spaceID:
                 pendingActivation = nil
-                let window = activation.target.flatMap(switcherWindow).flatMap { window in workspaceKey(for: window) == key ? window : nil }
-                let reconciles = activation.target == nil ? workspaceKey(on: key.surface) != key : window.map { window in !isSetAside(window) } == true
-                let effects = activation.target == nil ? activateWorkspace(key) : window.map { window in revealSwitcherWindow(window, in: key) } ?? []
-                return (reconciles ? key.surface : nil, effects)
+                switch activation.target {
+                case nil: return (workspaceKey(on: key.surface) == key ? nil : key.surface, activateWorkspace(key))
+                case let target?:
+                    return switcherWindow(target).flatMap { window in workspaceKey(for: window) == key ? (isSetAside(window) ? nil : key.surface, revealSwitcherWindow(window, in: key)) : nil } ?? (
+                        nil, []
+                    )
+                }
             default: return (nil, [])
             }
         case .some, nil:

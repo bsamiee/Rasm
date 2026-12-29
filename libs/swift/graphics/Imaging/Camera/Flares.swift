@@ -50,7 +50,7 @@ public import ShadingLayout
         through opening: (any MTLTexture)? = nil, over before: (any MTLTexture)? = nil, into light: any MTLTexture
     ) -> Pass.Plan {
         let read: [imaging_flare_role: (any MTLTexture)?] = [.scene: scene, .source: source, .depth: depth, .aperture: opening, .before: before, .coverage: coverage]
-        return plan(reading: read.mapValues { held in held.map { texture in .texture(texture) } }, writing: [.light: .texture(light)])
+        return plan(reading: read.resources, writing: [.light: .texture(light)])
     }
 
     public func plan(

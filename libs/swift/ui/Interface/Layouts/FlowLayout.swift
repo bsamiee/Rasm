@@ -183,18 +183,16 @@ private enum FlowLineBreakKey: LayoutValueKey { static var defaultValue: Bool { 
             let limit = subviews[index].sizeThatFits(maximum)[keyPath: breadthKey]
             let capacity = min(slack, limit - fitted[index].breadth)
             return limit > fitted[index].breadth ? (index, capacity, subviews[index].priority) : nil
-        }.sorted { left, right in left.priority > right.priority }
+        }.sorted { left, right in (-left.priority, left.capacity) < (-right.priority, right.capacity) }
         let groups = flex.chunked(on: \.priority).map(\.1)
         let remaining = groups.reductions(slack) { remaining, group -> CGFloat in
             let capacity = group.reduce(CGFloat.zero) { total, item in total + item.capacity }
             return max(0, remaining - capacity)
         }
         let additions = zip(groups, remaining).flatMap { group, remaining in
-            let ascending = group.sorted { lhs, rhs in lhs.capacity < rhs.capacity }
-            let free = ascending.reductions(remaining) { remainder, item in max(0, remainder - item.capacity) }
-            let shares = zip(ascending.indices, free).map { index, unlocked in unlocked / CGFloat(ascending.count - index) }
-            let share = shares.max() ?? 0
-            return ascending.compactMap { item -> (Int, CGFloat)? in
+            let free = group.lazy.reductions(remaining) { remainder, item in max(0, remainder - item.capacity) }
+            let share = zip((1...group.count).reversed(), free).lazy.map { count, unlocked in unlocked / CGFloat(count) }.max() ?? 0
+            return group.compactMap { item -> (Int, CGFloat)? in
                 let addition = min(item.capacity, share)
                 return addition > 0 ? (item.index, fitted[item.index].breadth + addition) : nil
             }
@@ -240,7 +238,7 @@ private enum FlowLineBreakKey: LayoutValueKey { static var defaultValue: Bool { 
             }
             lineEnd = { choices[$0 - indices.lowerBound].end }
         }
-        return sequence(first: indices.lowerBound) { start in indices[start...].first.map(lineEnd) }.adjacentPairs().map { start, end in start..<end }
+        return sequence(first: indices.lowerBound) { start in start < terminal ? lineEnd(start) : nil }.adjacentPairs().map { start, end in start..<end }
     }
 }
 

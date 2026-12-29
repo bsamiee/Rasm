@@ -1,4 +1,5 @@
 internal import Algorithms
+public import Containers
 public import CoreGraphics
 public import EffectsLayout
 internal import Encoding

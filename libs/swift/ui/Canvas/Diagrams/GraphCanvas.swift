@@ -192,7 +192,7 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
                     ForEach(visibleEdges, id: \.self) { id in
                         switch requests[id] {
                         case let request?:
-                            let outcome = routeCache.cachedOutcome(for: id, request: request) ?? GraphEdgeRouter.preview(request)
+                            let outcome = routeCache.cachedOutcome(for: id, request: request) ?? request.preview()
                             placedEdge(request, outcome: outcome, scale: region.scale, isSelected: model.selectedEdges.contains(id)) {
                                 model.setSelectedEdges([id])
                                 model.setSelection([])
@@ -207,7 +207,7 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
                         let request = GraphRouteRequest(
                             start: source.center, end: target?.center ?? draft.pointerWorld, startEdge: source.edge, endEdge: target?.edge ?? .leading, startTangent: source.tangent,
                             endTangent: target?.tangent, style: draftStyle, edgeStyle: graphStyle.edge)
-                        placedEdge(request, outcome: GraphEdgeRouter.preview(request), scale: region.scale, isSelected: true)
+                        placedEdge(request, outcome: request.preview(), scale: region.scale, isSelected: true)
                     default: EmptyView()
                     }
 
@@ -262,7 +262,7 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
                         ).overlay { Capsule().strokeBorder(theme.colors.warning, lineWidth: 1) }.padding(.top, theme.spacing.md).allowsHitTesting(false).canvasPlacement(
                             .point(refused.point, anchor: .top))
                     }
-                }.environment(\.canvasReservedKeys, model.selection.isEmpty ? [] : [.leftArrow, .rightArrow, .upArrow, .downArrow]).environment(\.canvasReservedModifiers, .shift).marqueeSelection(
+                }.environment(\.canvasReservedKeys, model.selection.isEmpty ? [] : KeyEquivalent.arrows).environment(\.canvasReservedModifiers, .shift).marqueeSelection(
                     selection: marqueeSelection,
                     itemFrames: { model.visibleNodeIDs(in: viewport.region, margin: 0).compactMap { id in model.node(for: id).map { (id: id, frame: $0.frame.applying(viewport.worldToViewport)) } } },
                     minimumDistance: canvasStyle.panDragMinimumDistance, shouldBegin: isEmptyCanvas
@@ -533,26 +533,17 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
             }
             return .handled
         case (_, let modifiers) where modifiers.isDisjoint(with: [.command, .control, .option]) && !model.selection.isEmpty:
-            let step = canvasStyle.grid.worldStep(in: viewport) * (modifiers.contains(.shift) ? 10 : 1)
-            return press.key.direction.map { direction in nudge(by: CGVector(dx: direction.dx * step, dy: direction.dy * step), isRepeated: press.phase == .repeat) } == true ? .handled : .ignored
+            let step = canvasStyle.grid.worldStep(in: viewport) * (modifiers.contains(.shift) ? canvasStyle.shiftNudgeMultiplier : 1)
+            return press.key.edge(in: .leftToRight).map { edge in
+                let direction = edge.outwardNormal
+                return nudge(by: CGVector(dx: direction.dx * step, dy: direction.dy * step), isRepeated: press.phase == .repeat)
+            } == true ? .handled : .ignored
         default: return .ignored
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension KeyEquivalent {
-    fileprivate var direction: CGVector? {
-        switch self {
-        case .leftArrow: CGVector(dx: -1, dy: 0)
-        case .rightArrow: CGVector(dx: 1, dy: 0)
-        case .upArrow: CGVector(dx: 0, dy: -1)
-        case .downArrow: CGVector(dx: 0, dy: 1)
-        default: nil
-        }
-    }
-}
 
 extension CanvasViewport {
     func revealing(_ rect: CGRect, within region: CGRect?) -> Self {

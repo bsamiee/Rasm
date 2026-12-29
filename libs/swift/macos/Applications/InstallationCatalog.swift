@@ -49,15 +49,8 @@ extension Installation {
 }
 
 private struct Held: Sendable {
-    let stamp: (directory: Duration, information: Duration)?
-    let read: Result<Installation, ApplicationError>
-}
-
-extension Held {
-    fileprivate init(reading bundle: URL, at stamp: (directory: Duration, information: Duration)) {
-        read = Result { () throws(ApplicationError) in try Installation(resolvedDirectory: bundle) }
-        self.stamp = read[case: \.success].map { _ in stamp }
-    }
+    let stamp: (directory: Duration, information: Duration)
+    let installation: Installation
 }
 
 private let catalog = Mutex<[URL: Held]>([:])
@@ -202,24 +195,21 @@ extension Installation {
         }
         let bundles = Array(resolved.compactMap { $0[case: \.success] }.uniqued())
         let kept = catalog.withLock(\.self)
-        let reads = await bundles.concurrentMap { bundle -> (bundle: URL, held: Held)? in
-            let stamp = Result { () throws(ApplicationError) -> (directory: Duration, information: Duration)? in
-                try ApplicationError.catching { try bundle.ifPresent { try (Duration(bundle.filePath.stat().st_ctim), Duration(infoPlist(in: bundle).filePath.stat().st_mtim)) } }
-            }
-            return switch (stamp, kept[bundle]) {
-            case (.success(nil), _): nil
-            case (.success(let stamp?), let reused?) where reused.stamp.map({ $0 == stamp }) == true: (bundle, reused)
-            case (.success(let stamp?), _): (bundle, Held(reading: bundle, at: stamp))
-            case (.failure(let failure), _): (bundle, Held(stamp: nil, read: .failure(failure)))
-            }
-        }.compacted()
+        let reads = await bundles.concurrentMap { bundle in
+            Result { () throws(ApplicationError) -> Held? in
+                let stamp = try ApplicationError.catching { try bundle.ifPresent { try (Duration(bundle.filePath.stat().st_ctim), Duration(infoPlist(in: bundle).filePath.stat().st_mtim)) } }
+                return switch (stamp, kept[bundle]) {
+                case (nil, _): nil
+                case (let stamp?, let cached?) where cached.stamp == stamp: cached
+                case (let stamp?, _): Held(stamp: stamp, installation: try Installation(resolvedDirectory: bundle))
+                }
+            }.mapError { failure in Listing.Unreadable(url: bundle, failure: failure) }
+        }
+        let available = reads.compactMap { $0[case: \.success].flatMap(\.self) }
         catalog.withLock { held in
             bundles.forEach { bundle in held[bundle] = nil }
-            held.merge(reads.map { read in (read.bundle, read.held) }) { _, latest in latest }
+            available.forEach { held[$0.installation.url] = $0 }
         }
-        return Listing(
-            installations: reads.compactMap { read in read.held.read[case: \.success] },
-            unreadable: resolved.compactMap { $0[case: \.failure] }
-                + reads.compactMap { read in read.held.read[case: \.failure].map { failure in Listing.Unreadable(url: read.bundle, failure: failure) } })
+        return Listing(installations: available.map(\.installation), unreadable: resolved.compactMap { $0[case: \.failure] } + reads.compactMap { $0[case: \.failure] })
     }
 }

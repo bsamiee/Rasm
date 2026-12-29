@@ -65,13 +65,15 @@ extension Cutout: SweptEffect {
     func sweeps(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] {
         try frame.held.map { survey throws(RenderingError) in
             let reach = try look.held.reach(size: survey.size, halved: survey.halvings, gathering: true, beforeScene: scene != nil, keepingCoverage: look.half_life > 0)
-            return [EffectSweep(reach: reach) { textures, frame, window, graph throws(RenderingError) in
-                let windows = try parts(textures, in: survey, into: graph)
-                let picture = try textures.working(.linear, in: frame, into: &graph).picture
-                let mask = try graph.picture(of: matte, over: textures, in: frame)
-                let moved = try movement(textures, in: frame, into: &graph)
-                try windows.gather(look.held, of: picture, matte: mask, over: window, at: frame.context.time, moved: moved, into: &graph)
-            }]
+            return [
+                EffectSweep(reach: reach) { textures, frame, window, graph throws(RenderingError) in
+                    let windows = try parts(textures, in: survey, into: graph)
+                    let picture = try textures.working(.linear, in: frame, into: &graph).picture
+                    let mask = try graph.picture(of: matte, over: textures, in: frame)
+                    let moved = try movement(textures, in: frame, into: &graph)
+                    try windows.gather(look.held, of: picture, matte: mask, over: window, at: frame.context.time, moved: moved, into: &graph)
+                }
+            ]
         } ?? []
     }
 }

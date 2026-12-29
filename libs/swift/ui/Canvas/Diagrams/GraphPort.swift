@@ -55,8 +55,8 @@ public struct GraphPort<ID: Hashable & Sendable, Kind: Hashable & Sendable>: Equ
     public let title: LocalizedStringResource?
 
     public init(
-        id: ID, edge: Edge, kind: Kind, direction: GraphPortDirection = .bidirectional, cardinality: GraphPortCardinality = .unlimited, offsetFraction: CGFloat? = nil, tangent: CGVector? = nil,
-        title: LocalizedStringResource? = nil
+        id: ID, edge: Edge, kind: Kind = EmptyPortKind(), direction: GraphPortDirection = .bidirectional, cardinality: GraphPortCardinality = .unlimited, offsetFraction: CGFloat? = nil,
+        tangent: CGVector? = nil, title: LocalizedStringResource? = nil
     ) {
         self.id = id
         self.edge = edge
@@ -75,13 +75,6 @@ public struct GraphPort<ID: Hashable & Sendable, Kind: Hashable & Sendable>: Equ
         default: nil
         }
     }
-}
-
-extension GraphPort where Kind == EmptyPortKind {
-    public init(
-        id: ID, edge: Edge, direction: GraphPortDirection = .bidirectional, cardinality: GraphPortCardinality = .unlimited, offsetFraction: CGFloat? = nil, tangent: CGVector? = nil,
-        title: LocalizedStringResource? = nil
-    ) { self.init(id: id, edge: edge, kind: EmptyPortKind(), direction: direction, cardinality: cardinality, offsetFraction: offsetFraction, tangent: tangent, title: title) }
 }
 
 public struct GraphPortGeometry: Equatable, Hashable, Sendable {
@@ -226,26 +219,22 @@ extension CGVector {
     }
 }
 
-public enum GraphPortLayout: Sendable {
+extension GraphPortGeometry {
     public static func resolve<ID: Hashable & Sendable, Kind: Hashable & Sendable>(
-        ports: [GraphPort<ID, Kind>], in nodeBounds: CGRect, layoutDirection: LayoutDirection = .leftToRight, overrides: [ID: GraphPortGeometry] = [:]
-    ) -> [ID: GraphPortGeometry] {
+        ports: [GraphPort<ID, Kind>], in nodeBounds: CGRect, layoutDirection: LayoutDirection = .leftToRight, overrides: [ID: Self] = [:]
+    ) -> [ID: Self] {
         let byEdge = Dictionary(grouping: ports.uniqued(on: \.id)) { port in port.edge.physical(in: layoutDirection) }
-        let entries: [(ID, GraphPortGeometry)] = byEdge.flatMap { physicalEdge, group in
-            let count = group.count
+        let entries: [(ID, Self)] = byEdge.flatMap { physicalEdge, group in
+            let anchor = physicalEdge.unitPoint
             return group.enumerated().map { index, port in
                 switch overrides[port.id] {
-                case let measured?: return (port.id, port.tangent.map { GraphPortGeometry(center: measured.center, edge: measured.edge, tangent: $0) } ?? measured)
+                case let measured?: return (port.id, port.tangent.map { Self(center: measured.center, edge: measured.edge, tangent: $0) } ?? measured)
                 case nil:
-                    let fraction = port.offsetFraction ?? (CGFloat(index + 1) / CGFloat(count + 1))
-                    let point: CGPoint =
-                        switch physicalEdge {
-                        case .leading: CGPoint(x: nodeBounds.minX, y: nodeBounds.minY + nodeBounds.height * fraction)
-                        case .trailing: CGPoint(x: nodeBounds.maxX, y: nodeBounds.minY + nodeBounds.height * fraction)
-                        case .top: CGPoint(x: nodeBounds.minX + nodeBounds.width * fraction, y: nodeBounds.minY)
-                        case .bottom: CGPoint(x: nodeBounds.minX + nodeBounds.width * fraction, y: nodeBounds.maxY)
-                        }
-                    return (port.id, GraphPortGeometry(center: point, edge: physicalEdge, tangent: port.tangent))
+                    let fraction = port.offsetFraction ?? (CGFloat(index + 1) / CGFloat(group.count + 1))
+                    let x = physicalEdge.isHorizontal ? anchor.x : fraction
+                    let y = physicalEdge.isHorizontal ? fraction : anchor.y
+                    let point = CGPoint(x: nodeBounds.minX + nodeBounds.width * x, y: nodeBounds.minY + nodeBounds.height * y)
+                    return (port.id, Self(center: point, edge: physicalEdge, tangent: port.tangent))
                 }
             }
         }

@@ -23,6 +23,7 @@ internal import Tagged
 }
 
 @MainActor private final class WorkbenchTabMounts<ID: Hashable & Sendable> {
+    var centers: [ID: CGFloat] = [:]
     var detachedLimit = 0
     private var hosts: OrderedDictionary<ID, WorkbenchTabMount> = [:]
     private(set) var preferredFocus: ID?
@@ -52,11 +53,11 @@ internal import Tagged
 
     func pruneDetached(keeping active: Set<ID>) {
         let detached = hosts.elements.compactMap { id, mount in mount.slot == nil && !active.contains(id) ? id : nil }
-        let overflow = max(0, detached.count - detachedLimit)
-        detached.prefix(overflow).forEach { id in hosts.removeValue(forKey: id) }
+        detached.dropLast(max(0, detachedLimit)).forEach { id in hosts.removeValue(forKey: id) }
     }
 
     func retain(_ ids: Set<ID>) {
+        centers = centers.filter { ids.contains($0.key) }
         hosts.elements.filter { id, _ in !ids.contains(id) }.forEach { _, mount in mount.slot?.detach() }
         hosts.removeAll { id, _ in !ids.contains(id) }
         preferredFocus = preferredFocus.flatMap { ids.contains($0) ? $0 : nil }
@@ -183,8 +184,6 @@ private struct WorkbenchTabSlot<ID: Hashable & Sendable>: NSViewRepresentable {
     static func dismantleNSView(_ view: WorkbenchTabSlotView, coordinator _: Void) { view.detach() }
 }
 
-@MainActor private final class TabCenters<ID: Hashable> { var values: [ID: CGFloat] = [:] }
-
 private struct TabCloseOverlay<Close: View>: ViewModifier {
     let isEngaged: Bool
     let close: Close?
@@ -224,7 +223,6 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
     @Environment(\.workbenchMetrics) private var metrics
     @State private var window = WorkbenchWindow<WorkbenchTab<Document>.ID>()
     @State private var mounts = WorkbenchTabMounts<WorkbenchTab<Document>.ID>()
-    @State private var centers = TabCenters<WorkbenchTab<Document>.ID>()
     @State private var isDraggingTab = false
     @State private var closing: Set<WorkbenchTab<Document>.ID> = []
     @State private var history: History<WorkbenchTabLayout<Pane, Document>.Arrangement>
@@ -264,9 +262,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
             content(tab).environment(\.commandScopeDepth, tab.id == selected ? commandScopeDepth.map { $0 + 2 } : nil).containerValue(\.workbenchTabID, tab.id.rawValue)
         }
         return Group(subviews: declared) { children in mounted(children, panes: panes) }.observeWindow(onChange: { window.window = $0 }).onChange(of: Set(tabs.lazy.map(\.id)), initial: true) {
-            _, ids in
-            mounts.retain(ids)
-            centers.values = centers.values.filter { ids.contains($0.key) }
+            _, ids in mounts.retain(ids)
         }.onChange(of: visibleTabIDs, initial: true) { _, visible in mounts.pruneDetached(keeping: visible) }.onChange(of: layout.arrangement, initial: true) { _, arrangement in
             switch history.current.holdsTheTabs(of: arrangement) {
             case true: history.commit(arrangement)
@@ -308,12 +304,14 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
 
     private func tabBar(of pane: Pane, group: WorkbenchTabGroup<Document>, isActivePane: Bool) -> some View {
         let padding = metrics.tabBarHorizontalPadding ?? theme.spacing.xs
+        let items = group.tabs
+        let ids = items.map(\.id)
         let tabs = HStack(spacing: metrics.tabSpacing ?? theme.spacing.xxs) {
-            ForEach(group.tabs) { tab in
+            ForEach(items) { tab in
                 tabButton(tab, in: pane, group: group, isSelected: group.selected?.id == tab.id, isActivePane: isActivePane).onGeometryChange(for: CGFloat.self) { [pane] proxy in
                     proxy.frame(in: .named(pane)).midX
                 } action: { center in
-                    centers.values[tab.id] = center
+                    mounts.centers[tab.id] = center
                 }.reorderItem(tab.id)
             }.reorderable()
             openTab.map { open in IconButton(LocalizedStringResource.newTab, systemImage: "plus") { open(pane) } }
@@ -322,7 +320,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
             Color.clear.frame(height: 0).containerRelativeFrame(.horizontal) { width, _ in max(0, width - 2 * padding) }
             tabs
         }.background { Color.clear.contentShape(.rect).onTapGesture(count: 2) { openTab?(pane) } }.coordinateSpace(.named(pane))
-        let reordered = row.reorders(group.tabs, along: .horizontal) { ids, destination in insert(ids, in: pane, at: destination) }.dragContainer(for: SplitDropPayload<WorkbenchTab<Document>>.self) {
+        let reordered = row.reorders(items, along: .horizontal) { ids, destination in insert(ids, in: pane, at: destination) }.dragContainer(for: SplitDropPayload<WorkbenchTab<Document>>.self) {
             (ids: [WorkbenchTab<Document>.ID]) in ids.map(SplitDropPayload.init(id:))
         }.dragConfiguration(.movesWithinApp).onDragSessionUpdated { session in $isDraggingTab.commit(session.isUnderway(after: isDraggingTab)) }.dropDestination(
             for: SplitDropPayload<WorkbenchTab<Document>>.self, isEnabled: isDraggingTab
@@ -339,7 +337,6 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         return ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 reordered.padding(.horizontal, padding).onRovingMoveCommand(axes: .horizontal) { delta in
-                    let ids = group.tabs.map(\.id)
                     let current = focusedTabControl.flatMap { group[$0.id]?.id } ?? group.selected?.id
                     let next: WorkbenchTab<Document>.ID? =
                         switch delta {
@@ -356,7 +353,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
                         return true
                     case nil: return false
                     }
-                }.onChange(of: group.tabs.map(\.id)) { previous, current in
+                }.onChange(of: ids) { previous, current in
                     switch focusedTabControl?.id {
                     case let id? where previous.contains(id) && !current.contains(id):
                         focusedTabControl = RovingFocus.reconcile(in: current, current: id, previousOrder: previous).map(TabControlFocus.tab)
@@ -374,7 +371,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
 
     private func tabButton(_ tab: WorkbenchTab<Document>, in pane: Pane, group: WorkbenchTabGroup<Document>, isSelected: Bool, isActivePane: Bool) -> some View {
         let panel = window.panels[tab.id] ?? PanelDescriptor(title: "\(String(describing: tab.document))")
-        let closeTitle = PanelDescriptor.closeTitle(panel.title)
+        let closeTitle = panel.closeTitle
         let pinned = tab.isPinned(in: window.panels)
         let isFocused = focusedTabControl == .tab(tab.id)
         let isCloseFocused = focusedTabControl == .close(tab.id)
@@ -434,7 +431,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         case (.some, _) where ids.contains(where: { layout.owner(of: $0) == nil }): return nil
         case (.some, let destination?): return destination
         case (.some, nil) where ids.allSatisfy({ group[$0] == nil }):
-            let next = group.tabs.first(centeredPast: session.location.x, in: layoutDirection) { tab in centers.values[tab.id] }?.id
+            let next = group.tabs.first(centeredPast: session.location.x, in: layoutDirection) { tab in mounts.centers[tab.id] }?.id
             return .init(position: next.map { .before($0) } ?? .end)
         case (.some, nil): return nil
         }

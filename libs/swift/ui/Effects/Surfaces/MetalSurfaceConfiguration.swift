@@ -1,3 +1,4 @@
+public import Containers
 public import Foundation
 public import Imaging
 internal import Interface
@@ -78,7 +79,7 @@ public import Rendering
         let scale: Double =
             switch cadence {
             case .display: budget.sampleScale
-            case .demand where budget.readsPerFrame != EffectBudget.export.readsPerFrame && overrun > 1: (8 / overrun.squareRoot()).rounded(.down) / 8
+            case .demand where budget.readsPerFrame != EffectBudget.export.readsPerFrame && overrun > 1: 1 / overrun.squareRoot()
             case .demand, .request: 1
             }
         return contentsGravity == .resize ? min(1, max(.ulpOfOne, minimumResolution, scale)) : 1
@@ -94,8 +95,6 @@ public import Rendering
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension CGSize {
-    func surfacePixels(at scale: CGFloat) -> Self { Self(width: (width * scale).rounded(.up), height: (height * scale).rounded(.up)) }
-}
+extension CGSize { func surfacePixels(at scale: CGFloat) -> Self { Self(width: (width * scale).rounded(.up), height: (height * scale).rounded(.up)) } }
 
 extension PixelContract { var upscaling: reconstruction_color_mode { dynamicRange.isExtended ? .hdr : drawableColorSpace == drawableColorSpace.linear ? .linear : .perceptual } }

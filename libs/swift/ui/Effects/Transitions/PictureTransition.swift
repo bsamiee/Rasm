@@ -1,3 +1,4 @@
+internal import Containers
 public import CoreGraphics
 public import EffectsLayout
 public import Foundation
@@ -48,9 +49,7 @@ public struct TransitionFieldGrid: Equatable, Sendable {
     public let rows: Int
     let samples: [SIMD4<Float>]
 
-    public init?(columns: Int, rows: Int, vectors: [SIMD2<Float>]) {
-        self.init(columns: columns, rows: rows, samples: vectors.map { vector in SIMD4(vector.x, vector.y, 0, 1) })
-    }
+    public init?(columns: Int, rows: Int, vectors: [SIMD2<Float>]) { self.init(columns: columns, rows: rows, samples: vectors.map { vector in SIMD4(vector.x, vector.y, 0, 1) }) }
 
     public init?(columns: Int, rows: Int, samples: [SIMD4<Float>]) {
         switch (columns, rows) {

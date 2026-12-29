@@ -9,13 +9,7 @@ public import SwiftUI
     public let id: ID
     public let title: LocalizedStringResource
     public var systemImage: String? = nil
-    public var siblings: [BreadcrumbOption<ID>] = []
-}
-
-@MemberwiseInit(.public) public struct BreadcrumbOption<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
-    public let id: ID
-    public let title: LocalizedStringResource
-    public var systemImage: String? = nil
+    public var siblings: [BreadcrumbItem<ID>] = []
 }
 
 public struct BreadcrumbMetrics: Equatable, Hashable, Sendable {
@@ -73,7 +67,7 @@ public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
     private var separator: some View { Image(systemName: "chevron.forward").font(theme.typography.caption2).foregroundStyle(.theme(.muted)).accessibilityHidden(true) }
 
     private func crumbView(_ item: BreadcrumbItem<ID>, isCurrent: Bool) -> some View {
-        let siblings = item.siblings.contains { sibling in sibling.id == item.id } ? item.siblings : [BreadcrumbOption(id: item.id, title: item.title, systemImage: item.systemImage)] + item.siblings
+        let siblings = item.siblings.contains { $0.id == item.id } ? item.siblings : [item] + item.siblings
 
         return HStack(spacing: theme.spacing.xs) {
             switch siblings.count {
@@ -83,12 +77,7 @@ public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
                         ForEach(siblings) { option in
                             Group {
                                 switch option.systemImage {
-                                case let symbol?:
-                                    Label {
-                                        Text(option.title)
-                                    } icon: {
-                                        Image(systemName: symbol)
-                                    }
+                                case let symbol?: Label(option.title, systemImage: symbol)
                                 case nil: Text(option.title)
                                 }
                             }.tag(option.id)

@@ -25,9 +25,7 @@ public struct RegionSurface: View {
     public init(
         _ groups: [RegionGroup], effects: ImageEffectChain? = nil, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(),
         onPresentation: (@MainActor @Sendable (SurfacePresentation<[RegionGroup]>?) -> Void)? = nil
-    ) {
-        (self.groups, self.effects, self.configuration, self.onPresentation) = (groups, effects, configuration, onPresentation)
-    }
+    ) { (self.groups, self.effects, self.configuration, self.onPresentation) = (groups, effects, configuration, onPresentation) }
 
     public var body: some View {
         GeometryReader { proxy in
@@ -65,13 +63,14 @@ public struct RegionSurface: View {
                 try effects.encode(EffectTextures(source: page, destination: target, session: drawing.session), in: frame, into: &graph)
             }
         }
-        let reported: (@MainActor @Sendable (SurfacePresentation<Drawing>?) -> Void)? = switch onPresentation {
-        case nil: nil
-        case let report?:
-            { @MainActor @Sendable (shown: SurfacePresentation<Drawing>?) in
-                report(shown.map { drawn in SurfacePresentation(state: drawn.state.groups, time: drawn.time, target: drawn.target, presented: drawn.presented, gpu: drawn.gpu) })
+        let reported: (@MainActor @Sendable (SurfacePresentation<Drawing>?) -> Void)? =
+            switch onPresentation {
+            case nil: nil
+            case let report?:
+                { @MainActor @Sendable (shown: SurfacePresentation<Drawing>?) in
+                    report(shown.map { drawn in SurfacePresentation(state: drawn.state.groups, time: drawn.time, target: drawn.target, presented: drawn.presented, gpu: drawn.gpu) })
+                }
             }
-        }
         return MetalSurface(
             MetalSurfaceContent(state: Drawing(groups: groups, size: size, part: part), program: program, cadence: drivers.contains(.clock) ? .display : .demand), configuration: configuration,
             pipelines: [.render(vertex: "effect_layer_vertex", fragment: "effect_layer_fragment", blend: .premultipliedAlpha)], onPresentation: reported)

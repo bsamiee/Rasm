@@ -1,11 +1,11 @@
 public import Color
+public import Containers
 public import CoreGraphics
 public import EffectsLayout
 internal import Encoding
 public import Imaging
 public import Interface
 internal import MemberwiseInit
-public import Rendering
 public import ShadingLayout
 public import SwiftUI
 
@@ -15,11 +15,12 @@ public import SwiftUI
     public var line: effect_layer_line = .solid
     public var colors: ColorGradient? = nil
     public var cyclesPerSecond: Double = 0
+    public var samplesPerCycle: Int = 64
 
-    public init(_ line: effect_layer_line = .solid, thickness: CGFloat = 1, side: Float? = nil, colors: ColorGradient? = nil, cyclesPerSecond: Double = 0) {
+    public init(_ line: effect_layer_line = .solid, thickness: CGFloat = 1, side: Float? = nil, colors: ColorGradient? = nil, cyclesPerSecond: Double = 0, samplesPerCycle: Int = 64) {
         self.line = line
         (self.line.width, self.line.side) = (line.width * Float(thickness), side ?? line.side)
-        (self.colors, self.cyclesPerSecond) = (colors, cyclesPerSecond)
+        (self.colors, self.cyclesPerSecond, self.samplesPerCycle) = (colors, cyclesPerSecond, samplesPerCycle)
     }
 
     public static func wash(toward angle: Angle, opacity: ClosedRange<Float> = 0...1, colors: ColorGradient? = nil) -> Self {
@@ -46,7 +47,7 @@ public import SwiftUI
     fileprivate var drivers: EffectDriver { cyclesPerSecond.isFinite && cyclesPerSecond != 0 && (line.wave.drift != 0 || line.wave.bend != 0) ? .clock : [] }
 
     fileprivate func lowered(in context: EffectContext, after first: Int) -> (line: effect_layer_line, colors: [SIMD4<Float>]) {
-        let steps = colors.map { gradient in gradient.stops.count > 1 ? 64 : 0 } ?? 0
+        let steps = colors.map { gradient in gradient.stops.count > 1 ? max(1, samplesPerCycle) : 0 } ?? 0
         let tones = (0...steps).compactMap { step in colors?.color(at: Double(step) / Double(max(steps, 1)))?.linearRGBA(.displayP3) }
         let turns = Double(line.phase) + (drivers.isEmpty ? 0 : context.time * cyclesPerSecond)
         return (line.with { line in (line.phase, line.first_color, line.color_count) = (Float(turns - turns.rounded(.down)), UInt32(first), UInt32(tones.count)) }, tones)

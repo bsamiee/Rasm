@@ -30,8 +30,8 @@ public import ShadingLayout
             }
         }
 
-        @unsafe fileprivate func record(at time: Double, numbering first: Int) -> effect_volume {
-            var record = unsafe stated.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: effect_volume.self) }
+        @unsafe fileprivate func record(at time: Double, numbering first: Int, grids: [(offset: Int, picture: FieldPicture)]) -> effect_volume {
+            var record = unsafe stated.stated(as: effect_volume.self)
             let travel = wind * Float(time)
             unsafe (record.place.origin, record.drift) = (origin.map { packed_float3($0) } ?? record.place.origin, packed_float3(SIMD3(record.drift.x, record.drift.y, record.drift.z) + travel))
             unsafe (record.turnover, record.flame.climb, record.flame.churn) = (record.turnover + turning * Float(time), record.flame.climb + travel.y, record.flame.churn + turning * Float(time))
@@ -64,7 +64,7 @@ public import ShadingLayout
 
     private var pictures: [FieldPicture?] { lamps.flatMap { lamp in [lamp.picture, lamp.profile?.holding(.data)] } + masks.map(\.picture) }
 
-    private var standing: [FieldPicture] { volumes.flatMap(\.grids).map(\.picture) + pictures.compactMap(\.self) + shades.map(\.depth) }
+    private var standing: [FieldPicture] { volumes.flatMap(\.stated.pictures) + pictures.compactMap(\.self) + shades.map(\.depth) }
 
     public var drivers: EffectDriver {
         let moves = volumes.contains { volume in volume.wind != .zero || volume.turning != 0 }
@@ -108,20 +108,20 @@ public import ShadingLayout
         opening open: (FieldPicture, (any MTLDevice)?) throws(RenderingError) -> Pass.Plan.Resource = { picture, device throws(RenderingError) in .texture(try picture.texture(on: device)) }
     ) throws(RenderingError) -> Pass.Plan {
         let device = writing.values.firstNonNil { target in target.texture?.device } ?? given.values.firstNonNil { picture in picture?.texture?.device }
-        let grids = try volumes.flatMap(\.grids).map { grid throws(RenderingError) in try open(grid.picture, device) }
+        let fields = volumes.map(\.grids)
+        let starts = fields.map(\.count).reductions(0, +)
+        let grids = try fields.joined().map { grid throws(RenderingError) in try open(grid.picture, device) }
         let pictures = pictures
         let places = pictures.reductions(0) { place, picture in place + (picture == nil ? 0 : 1) }
         let thrown = try pictures.compactMap(\.self).map { picture throws(RenderingError) in try open(picture, device) }
         let depths = try shades.map { shade throws(RenderingError) in try open(shade.depth.holding(.data), device) }
         let bound: [effect_volume_role: [Pass.Plan.Resource]] = [.grid: grids, .lamp: thrown, .shade: depths]
-        let numbered = bound.flatMap { first, pictures in
-            pictures.enumerated().compactMap { index, picture -> (effect_volume_role, Pass.Plan.Resource?)? in
-                effect_volume_role(rawValue: first.rawValue + UInt32(index)).map { role in (role, picture) }
-            }
-        }
+        let numbered = bound.flatMap { first, pictures in pictures.enumerated().map { index, picture in (Pass.Plan.Role(first, offset: UInt32(index)), Pass.Plan.Resource?.some(picture)) } }
         let views = try zip(shades, depths).map { shade, depth throws(RenderingError) in try shade.record(over: depth).held }
-        let reading = given.merging(numbered) { given, _ in given }
-        return Pass.Plan(size: size, reading: reading, writing: writing, making: making, stream: stream, library: .bundle(EffectLibrary.bundle)) { [self] request, storage, bytes, refusal in
+        let reading = Pass.Plan.Role.numbered(given).merging(numbered) { given, _ in given }
+        return Pass.Plan(
+            size: size, reading: reading, writing: Pass.Plan.Role.numbered(writing), making: Set(making.map { role in Pass.Plan.Role(role) }), stream: stream, library: .bundle(EffectLibrary.bundle)
+        ) { [self] request, storage, bytes, refusal in
             let arena = RecordArena()
             func number(_ index: Int) -> shading_texture_picture { shading_texture_picture(handle: pictures[index] == nil ? 0 : UInt64(places[index] + 1)) }
             let lights = lamps.enumerated().map { index, lamp in
@@ -134,8 +134,7 @@ public import ShadingLayout
                 window.picture = number(2 * lamps.count + index)
                 return window.held
             }
-            let starts = volumes.reductions(0) { place, volume in place + volume.grids.count }
-            let records = unsafe zip(volumes, starts).map { volume, first in unsafe volume.record(at: time, numbering: first) }
+            let records = unsafe volumes.enumerated().map { index, volume in unsafe volume.record(at: time, numbering: starts[index], grids: fields[index]) }
             var scene = unsafe effect_volume_scene()
             unsafe (scene.view, scene.view.camera, scene.whole) = (view, camera, whole)
             unsafe (scene.accumulation, scene.previous, scene.sprite_capacity) = (accumulation, previous, UInt32(clamping: sprites))

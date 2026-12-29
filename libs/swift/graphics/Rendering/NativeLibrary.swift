@@ -29,7 +29,8 @@ internal import Synchronization
         default:
             var path = [UInt8](repeating: 0, count: Int(MAXPATHLEN))
             let length = unsafe proc_regionfilename(getpid(), UInt64(UInt(bitPattern: info.dli_fbase)), &path, UInt32(MAXPATHLEN))
-            return length > 0 ? String(validating: path.prefix { $0 != 0 }, as: UTF8.self).flatMap { NativeLibrary($0, mode: RTLD_NOLOAD | RTLD_LOCAL | RTLD_FIRST | (keepLoaded ? RTLD_NODELETE : 0)) } : nil
+            return length > 0
+                ? String(validating: path.prefix { $0 != 0 }, as: UTF8.self).flatMap { NativeLibrary($0, mode: RTLD_NOLOAD | RTLD_LOCAL | RTLD_FIRST | (keepLoaded ? RTLD_NODELETE : 0)) } : nil
         }
     }
 
@@ -52,7 +53,9 @@ internal import Synchronization
         case nil:
             unsafe dlopen(nil, RTLD_LAZY).flatMap { process in
                 defer { _ = unsafe dlclose(process) }
-                return unsafe dlsym(process, name).flatMap { address in unsafe provider(of: address, keepLoaded: keepLoaded).flatMap { library in unsafe lookup(library, matching: UInt(bitPattern: address)) } }
+                return unsafe dlsym(process, name).flatMap { address in
+                    unsafe provider(of: address, keepLoaded: keepLoaded).flatMap { library in unsafe lookup(library, matching: UInt(bitPattern: address)) }
+                }
             }
         }
     }

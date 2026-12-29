@@ -318,6 +318,8 @@ public struct FindReplacePanel: View {
         let ready = document.session?.document.hasActiveInput != true && result?.error == nil
         let canReplace = ready && result != nil && query.activeIndex != nil
         let canReplaceAll = ready && result?.matches.isEmpty == false
+        let (summary, announcement) = summary(for: result)
+        let row = findRow(result, summary: summary, announcement: announcement ?? "")
         let announcementKey = AnnouncementKey(pattern: query.pattern, matchCount: result?.matches.count, activeIndex: query.activeIndex, hasError: result?.error != nil)
         return Group {
             switch document {
@@ -329,9 +331,9 @@ public struct FindReplacePanel: View {
                         Button(LocalizedStringResource.replaceAll) { replace(.all, matching: input, version: version) }.disabled(!canReplaceAll)
                     }
                 } label: {
-                    findRow(result)
+                    row
                 }.disclosureGroupStyle(.automatic)
-            case .readOnly: findRow(result)
+            case .readOnly: row
             }
         }.padding(metrics.contentPadding ?? theme.spacing.sm).surface(.panel, in: theme.surfaceShape(.panel)).environment(\.fieldChrome, .inset).onExitCommand(perform: onDismiss).task(id: input) {
             [snapshot = query] in
@@ -341,7 +343,7 @@ public struct FindReplacePanel: View {
             case (false, _), (_, true): ()
             }
         }.onChange(of: announcementKey) { _, _ in
-            switch summaryAnnouncement(for: result) {
+            switch announcement {
             case let message? where !query.pattern.isEmpty: AccessibilityNotification.Announcement(message).post()
             default: break
             }
@@ -371,27 +373,22 @@ public struct FindReplacePanel: View {
         query.step(by: offset)
     }
 
-    private func summaryAnnouncement(for result: FindQuery.Search?) -> String? {
+    private func summary(for result: FindQuery.Search?) -> (Text, String?) {
         switch (result?.matches.count, result?.error, query.activeIndex) {
-        case (nil, _, _): nil
-        case (_, let error?, _): error.localizedDescription
-        case (0, nil, _): LocalizedStringResource.noMatches.resolved(in: locale)
-        case (let count?, nil, let index?): LocalizedStringResource("\(index + 1) of \(count) matches", bundle: .module).resolved(in: locale)
-        case (let count?, nil, nil): LocalizedStringResource("\(count) matches", bundle: .module).resolved(in: locale)
+        case (nil, _, _): (Text(verbatim: ""), nil)
+        case (_, let error?, _): (Text(.error), error.localizedDescription)
+        case (0, nil, _): (Text(.noMatches), LocalizedStringResource.noMatches.resolved(in: locale))
+        case (let count?, nil, let index?):
+            (
+                Text("\(Text(index + 1, format: .number)) of \(Text(count, format: .number))", bundle: .module),
+                LocalizedStringResource("\(index + 1) of \(count) matches", bundle: .module).resolved(in: locale)
+            )
+        case (let count?, nil, nil): (Text(count, format: .number), LocalizedStringResource("\(count) matches", bundle: .module).resolved(in: locale))
         }
     }
 
-    private func findRow(_ result: FindQuery.Search?) -> some View {
+    private func findRow(_ result: FindQuery.Search?, summary: Text, announcement: String) -> some View {
         let validation: FieldValidation = result?.error.map { .invalid(Text(verbatim: $0.localizedDescription)) } ?? .valid
-        let summary =
-            switch (result?.matches.count, result?.error, query.activeIndex) {
-            case (nil, _, _): Text(verbatim: "")
-            case (_, _?, _): Text(.error)
-            case (0, nil, _): Text(.noMatches)
-            case (let count?, nil, let index?): Text("\(Text(index + 1, format: .number)) of \(Text(count, format: .number))", bundle: .module)
-            case (let count?, nil, nil): Text(count, format: .number)
-            }
-        let announcement = summaryAnnouncement(for: result) ?? ""
         return HStack(spacing: metrics.controlSpacing ?? theme.spacing.xs) {
             SearchField(LocalizedStringResource.find, text: $query.pattern, clearsOnEscape: false).fieldValidation(validation).focused($isFindFocused).onAppear {
                 query.adoptSharedPattern()

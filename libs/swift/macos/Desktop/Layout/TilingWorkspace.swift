@@ -41,8 +41,8 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
         case stackCapacity
     }
 
-    public let root: TilingNode<WindowID>?
-    public let states: [WindowID: WindowState]
+    public private(set) var root: TilingNode<WindowID>?
+    public private(set) var states: [WindowID: WindowState]
     public let stackLimit: Int
 
     public init(root: TilingNode<WindowID>? = nil, states: [WindowID: WindowState] = [:], stackLimit: Int = 32) {
@@ -50,7 +50,10 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
         (self.root, self.states, self.stackLimit) = (root?.retaining(stackLimit: limit), states, limit)
     }
 
-    private func with(root: TilingNode<WindowID>?) -> Self { Self(root: root, states: states, stackLimit: stackLimit) }
+    private consuming func with(root: TilingNode<WindowID>?) -> Self {
+        self.root = root
+        return self
+    }
 
     public func contains(_ id: WindowID) -> Bool { states[id] != nil || root?.contains(id) == true }
 
@@ -75,12 +78,15 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
         }
     }
 
-    public func removing(_ id: WindowID) -> Self { Self(root: root?.retaining { member in member != id }, states: states.filter { entry in entry.key != id }, stackLimit: stackLimit) }
+    public consuming func removing(_ id: WindowID) -> Self {
+        root = root?.retaining { member in member != id }
+        states[id] = nil
+        return self
+    }
 
-    public func settingState(_ state: WindowState?, for id: WindowID) -> Self {
-        var states = states
+    public consuming func settingState(_ state: WindowState?, for id: WindowID) -> Self {
         states[id] = state
-        return Self(root: root, states: states, stackLimit: stackLimit)
+        return self
     }
 
     public func togglingFloating(_ id: WindowID) -> Self { states[id] == .floating ? inserting(id).settingState(nil, for: id) : settingState(.floating, for: id) }
@@ -89,21 +95,22 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
 
     public func balancing() -> Self { with(root: root?.balanced()) }
 
-    public func promoting(_ id: WindowID) -> Self {
+    public func promoting(_ id: WindowID, axis: LayoutAxis = .horizontal, ratio: Double = 0.5) -> Self {
         let single = TilingNode.stack(TileStack([id]))
-        return root?.contains(id) == true ? with(root: root?.retaining { member in member != id }.map { rest in .split(axis: .horizontal, first: single, second: rest) } ?? single) : self
+        return root?.contains(id) == true ? with(root: root?.retaining { member in member != id }.map { rest in .split(axis: axis, ratio: ratio, first: single, second: rest) } ?? single) : self
     }
 
     public func flattening(style: ContainerStyle = .tiles) -> Self {
         root.map { root in
             let ids = root.windowIDs
-            return with(root: .container(.init(.styled(style), children: ids.map { id in .init(.stack(TileStack([id]))) }, activeIndex: root.activeWindow.flatMap(ids.firstIndex(of:)) ?? 0)))
+            let flat = TilingNode<WindowID>.container(.init(.styled(style), children: ids.map { .init(.stack(TileStack([$0]))) }, activeIndex: root.activeWindow.flatMap(ids.firstIndex(of:)) ?? 0))
+            return with(root: ids.count == 1 && style.kind == .tiles ? flat.retaining() : flat)
         } ?? self
     }
 
-    public func settingContainerStyle(_ style: ContainerStyle, containing member: WindowID? = nil) -> Self { with(root: root?.styling(style, containing: member)) }
+    public func settingContainerStyle(_ style: ContainerStyle, containing member: WindowID? = nil) -> Self { with(root: root?.styling(style, containing: member).retaining()) }
 
-    public func resizing(_ divider: TilingNode<WindowID>.Divider, to ratio: Double) -> Self { with(root: root?.resizing(divider, to: min(max(ratio, 0.01), 0.99))) }
+    public func resizing(_ divider: TilingNode<WindowID>.Divider, to ratio: Double) -> Self { with(root: root?.resizing(divider, to: TilingNode<WindowID>.splitRatio(ratio))) }
 
     public func resizing(_ divider: TilingNode<WindowID>.Divider, to point: CGPoint, from origin: CGPoint) -> Self { resizing(divider, to: divider.ratio(movingTo: point, from: origin)) }
 

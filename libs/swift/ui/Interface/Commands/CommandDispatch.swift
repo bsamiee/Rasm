@@ -300,7 +300,7 @@ enum WindowCommandAdmission: Equatable {
 
     func available(_ shortcut: KeyboardShortcut?, in center: CommandCenter? = nil) -> KeyboardShortcut? {
         shortcut.flatMap { shortcut in
-            let taken = centers.prefix { $0 !== center }.contains { $0.inventory.command(matching: shortcut.key, modifiers: shortcut.modifiers) != nil }
+            let taken = centers.prefix { $0 !== center }.contains { $0.inventory.command(runBy: .keyboard(shortcut)) != nil }
             return taken || routing?.suspendsShortcuts == true ? nil : shortcut
         }
     }
@@ -545,7 +545,7 @@ enum WindowCommandAdmission: Equatable {
             followHints(holding: event.modifierFlags, isUsed: false)
             let gained = keys.updateModifiers(event)
             let side = gained.isDisjoint(with: PhysicalShortcut.aggregateModifiers) ? gained : nil
-            return !gained.isEmpty && submit(in: centers) { physicalCommand(in: $0, gained: side) }
+            return !gained.isEmpty && keys.shortcut.map { shortcut in submit(in: centers) { $0.command(matching: shortcut, requiringSideGain: side)?.id } } == true
         default: return false
         }
     }
@@ -554,29 +554,29 @@ enum WindowCommandAdmission: Equatable {
         _ = keys.updateModifiers(event)
         switch (event.isARepeat, event.keyCode) {
         case (true, let code): return keys.hardwareKey(for: code).map(consumedKeys.contains) ?? false
-        case (false, let code):
-            let inserted = keys.press(code)
-            let responder = window.firstResponder
-            let accepted =
-                inserted
-                && (handleTextSelection(event, responder: responder)
-                    || submit(in: centers) { inventory in physicalCommand(in: inventory) ?? logicalCommand(matching: event, in: inventory, firstResponder: responder) })
+        case (false, let code) where keys.press(code):
+            let text = window.firstResponder as? NSTextView
+            let modifiers = EventModifiers(appKitFlags: event.modifierFlags).subtracting(.capsLock)
+            let acceptsText = text?.isEditable == true && modifiers.isDisjoint(with: [.command, .control])
+            let characters = acceptsText ? nil : event.charactersIgnoringModifiers
+            let folded = characters?.lowercased().first
+            let accepted: Bool
+            switch text {
+            case let text? where modifiers == .command && folded == "a" && text.isSelectable:
+                text.selectAll(nil)
+                accepted = true
+            default:
+                let physical = keys.shortcut
+                let choices = modifiers.contains(.numericPad) ? [modifiers, modifiers.subtracting(.numericPad)] : [modifiers]
+                let logical = [characters?.first, folded].compacted().uniqued().flatMap { character in choices.map { CommandShortcut.key(KeyEquivalent(character), modifiers: $0) } }
+                accepted = submit(in: centers) { inventory in physical.flatMap { inventory.command(matching: $0, requiringSideGain: nil)?.id } ?? logical.firstNonNil(inventory.command(runBy:))?.id }
+            }
             switch accepted {
             case true: _ = consumedKeys.insert(code)
             case false: ()
             }
             return accepted
-        }
-    }
-
-    private func handleTextSelection(_ event: NSEvent, responder: NSResponder?) -> Bool {
-        let modifiers = EventModifiers(appKitFlags: event.modifierFlags).subtracting(.capsLock)
-        let key = event.charactersIgnoringModifiers?.lowercased().first
-        switch (modifiers, key, responder) {
-        case (.command, let key?, let text as NSTextView) where key == "a" && text.isSelectable:
-            text.selectAll(nil)
-            return true
-        default: return false
+        case (false, _): return false
         }
     }
 
@@ -584,20 +584,6 @@ enum WindowCommandAdmission: Equatable {
         let match = centers.firstNonNil { center -> (CommandCenter, Command.ID)? in matching(center.inventory).flatMap { id in centers.first { $0.routes[id] != nil } === center ? (center, id) : nil }
         }
         return match.map { center, id in center.run(id) } ?? false
-    }
-
-    private func physicalCommand(in inventory: CommandInventory, gained side: NSEvent.ModifierFlags? = nil) -> Command.ID? {
-        PhysicalShortcut(keyCodes: keys.keyCodes, modifiers: keys.modifiers).flatMap { inventory.command(matching: $0, requiringSideGain: side) }?.id
-    }
-
-    private func logicalCommand(matching event: NSEvent, in inventory: CommandInventory, firstResponder: NSResponder?) -> Command.ID? {
-        let modifiers = EventModifiers(appKitFlags: event.modifierFlags).subtracting(.capsLock)
-        let isEditing = (firstResponder as? NSTextView)?.isEditable == true
-        let acceptsTextInput = isEditing && modifiers.isDisjoint(with: [.command, .control])
-        let characters = acceptsTextInput ? nil : event.charactersIgnoringModifiers
-        let keys = [characters?.first, characters?.lowercased().first].compacted().map { KeyEquivalent($0) }
-        let modifierChoices = modifiers.contains(.numericPad) ? [modifiers, modifiers.subtracting(.numericPad)] : [modifiers]
-        return keys.firstNonNil { key in modifierChoices.firstNonNil { inventory.command(matching: key, modifiers: $0)?.id } }
     }
 
     private func followHints(holding flags: NSEvent.ModifierFlags, isUsed: Bool) {
@@ -662,20 +648,8 @@ enum WindowCommandAdmission: Equatable {
 }
 
 @MainActor private final class CommandSectionActions {
-    private var actions: [Command.ID: @MainActor @Sendable () async throws(any Error) -> Bool] = [:]
-    private(set) var reportFailure: (@MainActor (any Error) -> Void)?
-
-    func update(_ commands: [Command], reportFailure: (@MainActor (any Error) -> Void)?) {
-        actions = Dictionary(commands.compactMap { command in command.action.map { action in (command.id, action) } }, uniquingKeysWith: { _, latest in latest })
-        self.reportFailure = reportFailure
-    }
-
-    func perform(_ id: Command.ID) async throws(any Error) -> Bool {
-        switch actions[id] {
-        case let action?: try await action()
-        case nil: throw CancellationError()
-        }
-    }
+    var commands: IdentifiedArrayOf<Command> = []
+    var reportFailure: (@MainActor (any Error) -> Void)?
 }
 
 private struct CommandRegistration: ViewModifier {
@@ -693,21 +667,22 @@ private struct CommandRegistration: ViewModifier {
     @State private var actions = CommandSectionActions()
 
     func body(content: Content) -> some View {
-        actions.update(commands, reportFailure: reportActionFailure)
-        let forwarded = commands.map { command in
+        actions.commands = IdentifiedArray(commands, uniquingIDsWith: { _, latest in latest })
+        actions.reportFailure = reportActionFailure
+        let forwarded = actions.commands.map { command in
             let id = command.id
             return command.action == nil
                 ? command
                 : command.answering { [weak actions] () async throws(any Error) in
-                    switch actions {
-                    case let current?: try await current.perform(id)
+                    switch actions?.commands[id: id]?.action {
+                    case let current?: try await current()
                     case nil: throw CancellationError()
                     }
                 }
         }
         let contribution = CommandContribution(
             center: center, source: source, overlayID: overlays?.parent(overlayPresentation), scopeDepth: scopeDepth, title: title, placement: placement, scope: scope,
-            commands: IdentifiedArray(forwarded, uniquingIDsWith: { _, last in last }), actions: actions)
+            commands: IdentifiedArray(uniqueElements: forwarded), actions: actions)
         return content.onAppear { install(contribution) }.onChange(of: contribution) { _, current in
             switch registered {
             case .some: install(current)

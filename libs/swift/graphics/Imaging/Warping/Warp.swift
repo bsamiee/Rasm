@@ -256,9 +256,9 @@ extension Pass.Plan {
         _ strokes: some Collection<imaging_warp_stroke> & Sendable, over picture: SIMD2<Int>, onto earlier: (any MTLTexture)? = nil, kept: Float = 1, sparing shield: (any MTLTexture)? = nil,
         into offsets: any MTLTexture, freezing frozen: (any MTLTexture)? = nil
     ) -> Self {
-        let reading: [imaging_warp_strokes_role: Resource?] = [.earlier: earlier.map { .texture($0) }, .shield: shield.map { .texture($0) }]
-        let writing: [imaging_warp_strokes_role: Resource?] = [.offsets: .texture(offsets), .frozen: frozen.map { .texture($0) }]
-        return Self(size: SIMD2(offsets.width, offsets.height), reading: reading, writing: writing.compactMapValues(\.self), library: .imaging) { request, storage, size, refusal in
+        let reading = [imaging_warp_strokes_role.earlier: earlier, .shield: shield].resources
+        let writing = [imaging_warp_strokes_role.offsets: offsets, .frozen: frozen].resources
+        return Self(reading: reading, writing: writing, library: .imaging) { request, storage, size, refusal in
             unsafe strokes.brushed(over: picture, kept: earlier == nil ? 0 : kept) { brushing in unsafe imaging_warp_strokes_plan(brushing, request, storage, size, refusal) }
         }
     }

@@ -56,23 +56,11 @@ public enum InterfaceQuery: Decodable, Sendable {
     }
 
     public enum Candidates: Decodable, Sendable {
-        private enum CodingKeys: String, CodingKey {
-            case tag = "_tag"
-            case depth
-            case order
-            case keys
-            case visibleOnly
-            case direction
-            case start
-            case text
-            case immediateDescendantsOnly
-        }
-
-        private enum Tag: String, Decodable {
+        @TaggedDecodable fileprivate enum Wire {
             case root
             case children
-            case descendants
-            case search
+            case descendants(depth: Int?, order: TraversalOrder?)
+            case search(keys: [String]?, visibleOnly: Bool?, direction: SearchPredicate.Direction?, start: ElementReference?, text: String?, immediateDescendantsOnly: Bool?)
         }
 
         case root
@@ -83,23 +71,20 @@ public enum InterfaceQuery: Decodable, Sendable {
             immediateDescendantsOnly: Bool? = nil)
 
         public init(from decoder: any Decoder) throws(any Error) {
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
             self =
-                switch try fields.decode(Tag.self, forKey: .tag) {
+                switch try Wire(from: decoder) {
                 case .root: .root
                 case .children: .children
-                case .descendants: try .descendants(depth: fields.decodeIfPresent(Int.self, forKey: .depth), order: fields.decodeIfPresent(TraversalOrder.self, forKey: .order) ?? .breadthFirst)
-                case .search:
-                    try .search(
-                        keys: (fields.decodeIfPresent([String].self, forKey: .keys) ?? []).map(NSAccessibilitySearchKey.init(rawValue:)),
-                        visibleOnly: fields.decodeIfPresent(Bool.self, forKey: .visibleOnly), direction: fields.decodeIfPresent(SearchPredicate.Direction.self, forKey: .direction) ?? .next,
-                        start: fields.decodeIfPresent(ElementReference.self, forKey: .start), text: fields.decodeIfPresent(String.self, forKey: .text),
-                        immediateDescendantsOnly: fields.decodeIfPresent(Bool.self, forKey: .immediateDescendantsOnly))
+                case .descendants(let depth, let order): .descendants(depth: depth, order: order ?? .breadthFirst)
+                case .search(let keys, let visible, let direction, let start, let text, let immediate):
+                    .search(
+                        keys: (keys ?? []).map(NSAccessibilitySearchKey.init(rawValue:)), visibleOnly: visible, direction: direction ?? .next, start: start, text: text,
+                        immediateDescendantsOnly: immediate)
                 }
         }
     }
 
-    @MemberwiseInit(.public) public struct Criteria: Decodable, Sendable {
+    @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Criteria: Decodable, Sendable {
         private enum CodingKeys: CodingKey {
             case role
             case identifier
@@ -107,10 +92,10 @@ public enum InterfaceQuery: Decodable, Sendable {
             case value
         }
 
-        @Init(default: nil) public var role: NSAccessibility.Role?
-        @Init(default: nil) public var identifier: String?
-        @Init(default: nil) public var label: String?
-        @Init(default: nil) public var value: AttributeScalar?
+        public var role: NSAccessibility.Role?
+        public var identifier: String?
+        public var label: String?
+        public var value: AttributeScalar?
 
         public init(from decoder: any Decoder) throws(any Error) {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -479,11 +464,7 @@ extension InterfaceQuery.Selection {
         case .children: return TraversalPlan(starts: [root], levels: 1)
         case .descendants(let depth, let order): return TraversalPlan(starts: [root], levels: depth ?? .max, countsBelow: true, order: order)
         case .search(let keys, let visible, let direction, _, let text, let immediate):
-            let categories =
-                switch keys.isEmpty {
-                case true: criteria.searchKeys
-                case false: keys
-                }
+            let categories = keys.isEmpty ? criteria.searchKeys : keys
             let exclusive = !keys.isEmpty || visible == true || direction != .next || start != nil || text != nil
             let capacity = min(budget, Int(UInt32.max) - 1)
             let predicate = SearchPredicate(
@@ -950,7 +931,7 @@ extension ApplicationSession {
         try requireOpen()
         let matches: [(target: SessionElement, direct: Bool)] = outcomes.compactMap { try? $0.get() }
         let direct = matches.filter(\.direct)
-        let candidates = [direct, matches].first { !$0.isEmpty } ?? []
+        let candidates = direct.isEmpty ? matches : direct
         let match =
             switch (candidates.first, page.failure ?? outcomes.firstNonNil(failure)) {
             case _ where candidates.count > 1: throw AutomationError.unmatched(SearchError(subject: "accessibility window", reason: .ambiguous))

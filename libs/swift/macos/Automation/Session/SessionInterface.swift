@@ -6,6 +6,7 @@ internal import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
+internal import Containers
 internal import CoreGraphics
 internal import Encoding
 internal import Foundation
@@ -85,9 +86,9 @@ extension ElementSnapshotRequest {
 
     private static func profile(_ attributes: [NSAccessibility.Attribute], reading details: Details) -> Self {
         let recoverProtection = attributes.contains(.subrole) && attributes.contains(.containsProtectedContent)
-        var request = Self(attributes: attributes, details: details, rolesByAttribute: rolesByAttribute, rolesByDetail: rolesByDetail, retryingOmissions: recoverProtection)
-        request.excludingActionDescriptions = [.raise, .scrollToVisibleAction]
-        return request
+        return Self(
+            attributes: attributes, details: details, rolesByAttribute: rolesByAttribute, rolesByDetail: rolesByDetail, retryingOmissions: recoverProtection,
+            excludingActionDescriptions: [.raise, .scrollToVisibleAction])
     }
 
     static let standard = profile(standardAttributes, reading: [.actions, .settableValue, .rowCount, .window])

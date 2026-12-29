@@ -201,7 +201,8 @@ extension Calendar {
         dateInterval(of: .month, for: date).flatMap { month in
             dateInterval(of: .weekOfYear, for: month.start).map { first in
                 let starts = chain([first.start], dates(byAdding: .weekOfYear, startingAt: first.start, in: first.start..<month.end))
-                return (month.start..<month.end, starts.map { start in (0..<7).compactMap { offset in self.date(byAdding: .day, value: offset, to: start).map(startOfDay(for:)) } })
+                let weekdays = weekdaySymbols.indices
+                return (month.start..<month.end, starts.map { start in weekdays.compactMap { offset in self.date(byAdding: .day, value: offset, to: start).map(startOfDay(for:)) } })
             }
         }
     }

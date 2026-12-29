@@ -49,7 +49,6 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
     @Environment(\.prefersStackedText) private var prefersStackedText
     @Environment(\.controlSize) private var controlSize
     @Environment(\.theme) private var theme
-    @Environment(\.theme.steps) private var metrics
     @Environment(\.hairlineWidth) private var hairline
     @Environment(\.fontResolutionContext) private var fontContext
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
@@ -66,9 +65,10 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
         self.content = content
     }
 
-    private var markSize: CGFloat { metrics.markSize ?? (theme.typography.font(for: MeterStyle.labelRole(for: controlSize)).resolve(in: fontContext).pointSize + 2 * theme.spacing.xxs) }
+    private var markSize: CGFloat { theme.steps.markSize ?? (theme.typography.font(for: MeterStyle.labelRole(for: controlSize)).resolve(in: fontContext).pointSize + 2 * theme.spacing.xxs) }
 
-    private var connectorThickness: CGFloat { metrics.connectorWidth ?? hairline }
+    private var connectorThickness: CGFloat { theme.steps.connectorWidth ?? hairline }
+    private var connectorGap: CGFloat { theme.steps.connectorGap ?? theme.spacing.xs }
 
     public var body: some View {
         Group {
@@ -86,7 +86,7 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
 
     private var markers: some View {
         VStack(spacing: theme.spacing.xs) {
-            HStack(spacing: metrics.connectorGap ?? theme.spacing.xs) {
+            HStack(spacing: connectorGap) {
                 ForEach(steps.enumerated(), id: \.element.id) { offset, step in
                     let state = status(step)
                     offset == 0
@@ -131,7 +131,6 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
 
     private func column(_ step: Steps.Element, offset: Int) -> some View {
         let state = status(step)
-        let connectorGap = metrics.connectorGap ?? theme.spacing.xs
         return VStack(spacing: theme.spacing.xs) {
             mark(state, for: step)
             content(step).font(theme.typography.caption).multilineTextAlignment(.center)

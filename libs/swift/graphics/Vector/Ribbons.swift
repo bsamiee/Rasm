@@ -71,7 +71,8 @@ extension VectorRibbons {
         painted[slot(vector_ribbon_slot_softness)] = colored ? .array(strokes.map(\.softness)) : nil
         let shared: [Pass.Binding: Pass.Argument] = [slot(vector_ribbon_slot_ribbons): ribbons, slot(vector_ribbon_slot_strokes): .array(records), slot(vector_ribbon_slot_view): .value(view)]
         let constants = Dictionary(uniqueKeysWithValues: [
-            constant(vector_ribbon_constant_colored, colored), constant(vector_ribbon_constant_gathers, gathers), constant(vector_ribbon_constant_inked, isInked), constant(vector_ribbon_constant_sketched, isSketched)
+            constant(vector_ribbon_constant_colored, colored), constant(vector_ribbon_constant_gathers, gathers), constant(vector_ribbon_constant_inked, isInked),
+            constant(vector_ribbon_constant_sketched, isSketched)
         ])
         return .mesh(
             .mesh(

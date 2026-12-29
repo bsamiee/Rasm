@@ -39,18 +39,9 @@ public import VectorLayout
     }
 
     public static func heights(of picture: any MTLTexture, into heights: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try RenderingError.require(heights.mipmapLevelCount == Int.bitWidth - max(heights.width, heights.height).leadingZeroBitCount, .parameters)
+        try RenderingError.require(heights.mipmapLevelCount == MipPyramid.levelCount(width: heights.width, height: heights.height), .parameters)
         try RenderingError.requireDisjoint([picture], from: heights)
-        let levels = try (0..<heights.mipmapLevelCount).map { level throws(RenderingError) in
-            switch heights.makeTextureView(pixelFormat: heights.pixelFormat, textureType: .type2D, levels: level..<level + 1, slices: 0..<1) {
-            case let view?: return view
-            case nil: throw .unavailable(.texture(width: max(1, heights.width >> level), height: max(1, heights.height >> level)))
-            }
-        }
-        let measured = Pass("vector_page_heights", bindings: Pass.bindings([levels[0], picture]), library: .bundle(VectorScene.shaders))
-        let smaller: [(any MTLTexture)?] = levels.enumerated().map { place, level in place == 0 ? nil : level }
-        let reduced = try levels.count > 1 ? ImagePyramid.passes(of: levels[0], into: smaller, reduction: .average) : []
-        return [measured] + reduced
+        return try MipPyramid(heights).passes { base in Pass("vector_page_heights", bindings: Pass.bindings([base, picture]), library: .bundle(VectorScene.shaders)) }
     }
 }
 

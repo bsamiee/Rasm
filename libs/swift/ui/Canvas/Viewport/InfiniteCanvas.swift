@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import AppKit
 internal import CasePaths
+internal import Containers
 public import CoreGraphics
 public import Desktop
 public import Effects
@@ -240,7 +241,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         viewport: Binding<CanvasViewport>, contentBounds: CGRect? = nil, limits: CanvasLimits = .content, fit: CanvasFit = .init(), rubberBand: RubberBand? = nil,
         navigation: CanvasNavigation = .standard, shortcuts: CanvasZoomShortcuts = .init(), snapping: CanvasSnapping = .free, subject: ((_ world: CGPoint) -> CGRect?)? = nil,
         onNavigation: (() -> Void)? = nil, onSelection: ((_ world: CGPoint) -> Void)? = nil, @ContentBuilder content: @escaping (CanvasRegion) -> Content,
-        @ContentBuilder background: @escaping (CanvasViewport) -> Background
+        @ContentBuilder background: @escaping (CanvasViewport) -> Background = { CanvasDotGrid(viewport: $0) }
     ) {
         _viewport = viewport
         self.contentBounds = contentBounds
@@ -297,11 +298,11 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         let interactive = surface.coordinateSpace(.canvasViewport).environment(\.layoutDirection, .leftToRight).contentShape(Rectangle()).clipped().onRoutedWheel(handleScroll).onSmartMagnify(
             smartZoom
         ).focusable(canNavigateWithKeyboard, interactions: .edit).focused($focused).onKeyPress { handleKey($0) }.commands(LocalizedStringResource("Canvas", bundle: .module)) {
-            (focused ? CanvasZoomAction.allCases.filter { action in shortcuts.window[action] != nil } : []).map { action in
-                let controls = action.controls
-                return Command(
-                    controls.id, controls.title, systemImage: controls.symbol, shortcuts: shortcuts.window[action].map { shortcut in [.keyboard(shortcut)] } ?? [], isEnabled: actions.contains(action)
-                ) { zoom(action) }
+            (focused ? CanvasZoomAction.allCases : []).compactMap { action in
+                shortcuts.window[action].map { shortcut in
+                    let controls = action.controls
+                    return Command(controls.id, controls.title, systemImage: controls.symbol, shortcuts: [.keyboard(shortcut)], isEnabled: actions.contains(action)) { zoom(action) }
+                }
             }
         }
         let accessible = interactive.accessibilityValue(Text(Double(live.scale), format: .percent.precision(.fractionLength(0)))).accessibilityAdjustableAction { direction in
@@ -310,9 +311,9 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
             case .decrement: zoom(.zoomOut)
             @unknown default: break
             }
-        }.accessibilityZoomAction { gesture in zoom(gesture.direction == .zoomIn ? .zoomIn : .zoomOut, at: gesture.point) }.accessibilityScrollAction(turnPage).accessibilityActions {
-            ForEach(actions, id: \.self) { action in Button(action.controls.title) { zoom(action) } }
-        }
+        }.accessibilityZoomAction { gesture in zoom(gesture.direction == .zoomIn ? .zoomIn : .zoomOut, at: gesture.point) }.accessibilityScrollAction { edge in
+            pan(toward: edge, by: viewport.viewportSize)
+        }.accessibilityActions { ForEach(actions, id: \.self) { action in Button(action.controls.title) { zoom(action) } } }
         return accessible.onGeometryChange(for: CGSize.self, of: \.size) { size in resize(to: size) }.onChange(of: displayScale) { resize(to: viewport.viewportSize) }.onChange(of: contentBounds) {
             resize(to: viewport.viewportSize)
         }.onChange(of: fit) { resize(to: viewport.viewportSize) }.onChange(of: limits) { resize(to: viewport.viewportSize) }.onChange(of: viewport.destination, initial: true) { _, destination in
@@ -507,31 +508,16 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
             let homeTarget = contentBounds.flatMap { viewport.fitted(to: $0, policy: fit) } ?? viewport.centering(on: .zero, scale: 1)
             return navigate(to: homeTarget.constrained(to: region)) ? .handled : .ignored
         case (true, _, _) where navigation.contains(.pan) && !isDragging && key.modifiers.chord.isSubset(of: .shift):
-            let multiplier: CGFloat = key.modifiers.contains(.shift) ? 5 : 1
-            let line = canvasStyle.wheelPolicy.panPointsPerLine
-            let translation: CGSize? =
-                switch key.key {
-                case .leftArrow: CGSize(width: line.width * multiplier, height: 0)
-                case .rightArrow: CGSize(width: -line.width * multiplier, height: 0)
-                case .upArrow: CGSize(width: 0, height: line.height * multiplier)
-                case .downArrow: CGSize(width: 0, height: -line.height * multiplier)
-                default: nil
-                }
-            return translation.map { navigate(to: stepped(toward: viewport.translated(by: $0))) } == true ? .handled : .ignored
+            let multiplier = key.modifiers.contains(.shift) ? canvasStyle.shiftPanMultiplier : 1
+            return key.key.edge(in: .leftToRight).map { pan(toward: $0, by: canvasStyle.wheelPolicy.panPointsPerLine, multiplier: multiplier) } == true ? .handled : .ignored
         default: return .ignored
         }
     }
 
-    private func turnPage(toward edge: SwiftUI.Edge) {
-        let page = viewport.viewportSize
-        let travel: CGSize =
-            switch edge {
-            case .top: CGSize(width: 0, height: page.height)
-            case .bottom: CGSize(width: 0, height: -page.height)
-            case .leading: CGSize(width: page.width, height: 0)
-            case .trailing: CGSize(width: -page.width, height: 0)
-            }
-        navigate(to: navigation.contains(.pan) ? stepped(toward: viewport.translated(by: travel)) : viewport)
+    @discardableResult private func pan(toward edge: SwiftUI.Edge, by step: CGSize, multiplier: CGFloat = 1) -> Bool {
+        let direction = edge.outwardNormal
+        let travel = CGSize(width: -direction.dx * step.width * multiplier, height: -direction.dy * step.height * multiplier)
+        return navigate(to: navigation.contains(.pan) ? stepped(toward: viewport.translated(by: travel)) : viewport)
     }
 
     private func target(for action: CanvasZoomAction, at anchor: CGPoint? = nil) -> CanvasViewport {
@@ -630,30 +616,24 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     }
 }
 
-extension InfiniteCanvas where Background == CanvasDotGrid {
-    public init(
-        viewport: Binding<CanvasViewport>, contentBounds: CGRect? = nil, limits: CanvasLimits = .content, fit: CanvasFit = .init(), rubberBand: RubberBand? = nil,
-        navigation: CanvasNavigation = .standard, shortcuts: CanvasZoomShortcuts = .init(), snapping: CanvasSnapping = .free, subject: ((_ world: CGPoint) -> CGRect?)? = nil,
-        onNavigation: (() -> Void)? = nil, onSelection: ((_ world: CGPoint) -> Void)? = nil, @ContentBuilder content: @escaping (CanvasRegion) -> Content
-    ) {
-        self.init(
-            viewport: viewport, contentBounds: contentBounds, limits: limits, fit: fit, rubberBand: rubberBand, navigation: navigation, shortcuts: shortcuts, snapping: snapping, subject: subject,
-            onNavigation: onNavigation, onSelection: onSelection, content: content, background: { viewport in CanvasDotGrid(viewport: viewport) })
-    }
-}
-
 public struct CanvasDotGrid: View {
-    @Environment(\.canvasStyle.grid) private var policy
+    @Environment(\.canvasStyle.grid) private var inherited
     @Environment(\.pixelLength) private var pixelLength
     private let viewport: CanvasViewport
+    private let grid: CanvasGridPolicy?
 
-    public init(viewport: CanvasViewport) { self.viewport = viewport }
+    public init(viewport: CanvasViewport, grid: CanvasGridPolicy? = nil) {
+        self.viewport = viewport
+        self.grid = grid
+    }
 
     public var body: some View {
-        GeometryReader { geometry in grid(in: geometry.size).map { Color.clear.surfaceEffect($0) } }.opacity(policy.opacity).clipped().allowsHitTesting(false).accessibilityHidden(true)
+        GeometryReader { geometry in grid(in: geometry.size).map { Color.clear.surfaceEffect($0) } }.opacity(grid?.opacity ?? inherited.opacity).clipped().allowsHitTesting(false).accessibilityHidden(
+            true)
     }
 
     private func grid(in size: CGSize) -> Ornament? {
+        let policy = grid ?? inherited
         let step = policy.worldStep(in: viewport)
         let screenStep = step * viewport.scale
         let visible = viewport.visibleWorldBounds(in: CGRect(origin: .zero, size: size), margin: max(screenStep * 2, 16))
@@ -663,7 +643,7 @@ public struct CanvasDotGrid: View {
         case 0... where size.isPositiveFinite && pitch.isFinite && pitch > 0 && !visible.isNull: ()
         default: return nil
         }
-        let shown = viewport.showsPixelGrid ? CanvasGridPolicy.pixelGrid : policy
+        let shown = grid ?? (viewport.showsPixelGrid ? .pixelGrid : inherited)
         let isFilled = shown.pattern.strap.width == 0
         let ink = policy.color
         return Ornament(

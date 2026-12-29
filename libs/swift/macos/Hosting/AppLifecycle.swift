@@ -47,13 +47,11 @@ public import UnixSignals
 
     func finish(in application: NSApplication) {
         requests.continuation.finish()
-        let complete: (() -> Void)? =
-            switch exchange(&state, with: .readyToTerminate) {
-            case .running: { application.terminate(nil) }
-            case .waitingForServices: { application.reply(toApplicationShouldTerminate: true) }
-            case .readyToTerminate: nil
-            }
-        complete?()
+        switch exchange(&state, with: .readyToTerminate) {
+        case .running: application.terminate(nil)
+        case .waitingForServices: application.reply(toApplicationShouldTerminate: true)
+        case .readyToTerminate: break
+        }
     }
 }
 
@@ -65,8 +63,9 @@ public import UnixSignals
         public var terminalLogLevel: Logger.Level = .warning
         public var diagnosticLogLevel: Logger.Level = .warning
         public var diagnosticThrottleCapacity = 1024
-        public var errorMaximumCauseDepth = 2
+        public var records: JSONLogHandler.Configuration = .init()
         public var processMetrics: ProcessMetricsDetail = .basic
+        public var signpostCacheCapacity = 128
     }
 
     public enum Observability: Sendable {

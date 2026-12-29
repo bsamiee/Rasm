@@ -139,18 +139,16 @@ struct SignInAttempt: Sendable {
     @CasePathable enum Phase: Sendable {
         case pending
         case cancelling
-        case connected
+        case connected(UUID)
         case refused(AccountError)
     }
 
-    let id: UUID
     let provider: Provider
     let run: AccountOperation.Run
     var phase = Phase.pending
 
+    var id: UUID { phase[case: \.connected] ?? run.account }
     var isRunning: Bool { phase.is(\.pending) || phase.is(\.cancelling) }
-
-    func ended(_ phase: Phase, id: UUID? = nil) -> Self { Self(id: id ?? self.id, provider: provider, run: run, phase: phase) }
 }
 
 @CasePathable @DomainError nonisolated enum AccountError: AggregateError, CancellableError, ClassifyingError {

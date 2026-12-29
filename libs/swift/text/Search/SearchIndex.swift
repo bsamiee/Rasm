@@ -31,14 +31,15 @@ public struct SearchIndex<Entry> {
     }
 
     fileprivate func ranked(_ matcher: SearchMatcher, limit: Int?, where isIncluded: (Entry) -> Bool, meaning: ((Int) -> Double?)? = nil) -> [Entry] {
-        withoutActuallyEscaping(isIncluded) { isIncluded in
-            let candidates = rows.indices.lazy.map { (row: $0, canSpell: matcher.admits(letters[$0])) }
-            let eligible = candidates.filter { ($0.canSpell || meaning != nil) && isIncluded(rows[$0.row].entry) }
-            return matcher.ranked(eligible, limit: limit) { item in
-                let spelling = item.canSpell ? matcher.hit(in: rows[item.row].candidate) { text in starts[text] ?? [] } : nil
-                return spelling?.distance ?? meaning?(item.row)
-            }.map { rows[$0.row].entry }
-        }
+        matcher.ranked(rows.indices, limit: limit) { row -> Double? in
+            let canSpell = matcher.admits(letters[row])
+            let included = (canSpell || meaning != nil) && isIncluded(rows[row].entry)
+            return switch (included, canSpell) {
+            case (false, _): nil
+            case (true, false): meaning?(row)
+            case (true, true): matcher.hit(in: rows[row].candidate) { text in starts[text] ?? [] }?.distance ?? meaning?(row)
+            }
+        }.map { rows[$0].entry }
     }
 }
 
@@ -51,7 +52,7 @@ public actor SearchMeaning<Entry: Sendable> {
 
     @concurrent public init?(_ index: SearchIndex<Entry>) async {
         let embedding = index.folding.locale.naturalLanguage.flatMap { NLEmbedding.sentenceEmbedding(for: $0) }
-        let directions = embedding.map { embedding in index.rows.map { row in Task.isCancelled ? nil : embedding.direction(of: row.candidate.source) } }
+        let directions = embedding.map { embedding in Array(index.rows.lazy.prefix { _ in !Task.isCancelled }.map { embedding.direction(of: $0.candidate.source) }) }
         switch (embedding, directions, Task.isCancelled) {
         case (let embedding?, let directions?, false): (self.index, self.embedding, self.directions) = (index, embedding, directions)
         case (_, _, _): return nil

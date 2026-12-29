@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import CasePaths
+public import Containers
 public import CoreGraphics
 public import Desktop
 public import Encoding
@@ -124,7 +125,7 @@ enum DesktopTimer: Hashable, Sendable {
     case stripMotion(LogicalWorkspaceKey, revision: UInt64)
 }
 
-public struct WindowSnapshot: Identifiable, Hashable, Codable, Sendable {
+public struct WindowSnapshot: Editable, Identifiable, Hashable, Codable, Sendable {
     public let id: Tagged<Self, CGWindowID>
     public internal(set) var instance: UUID?
     public let pid: pid_t
@@ -163,10 +164,6 @@ public struct WindowSnapshot: Identifiable, Hashable, Codable, Sendable {
             && (ownerConnection == nil || other.ownerConnection == nil || ownerConnection == other.ownerConnection)
     }
 
-    consuming func with<E: Error>(_ edit: (inout Self) throws(E) -> Void) throws(E) -> Self {
-        try edit(&self)
-        return self
-    }
 }
 
 struct ManagedWindow: Equatable, Sendable {
@@ -242,18 +239,28 @@ public struct HoverFocusPolicy: Hashable, Codable, Sendable {
 public struct DesktopPolicy: Hashable, Codable, Sendable {
     public static let standard = Self()
 
+    private static let radialCommands = [Direction.up, .right, .down, .left, .up].adjacentPairs().flatMap { edge, next -> [WindowCommand] in
+        let column = max(0, edge.step.dx + next.step.dx)
+        let row = max(0, edge.step.dy + next.step.dy)
+        return [.place(.half(edge)), PlacementPreset.grid(cell: GridCell(columns: 2, rows: 2, column: column, row: row)).command]
+    }
+
     public var padding = PaddingPolicy()
     public var radialMetrics = RadialMetrics.standard
-    public var radialSlotCount = 8
-    public var radialSlotCommands: [Int: WindowCommand] = Dictionary(
-        uniqueKeysWithValues: zip(0..., [PlacementPreset.topHalf, .topRight, .rightHalf, .bottomRight, .bottomHalf, .bottomLeft, .leftHalf, .topLeft].map(\.command)))
+    public var radialSlotCount = Self.radialCommands.count
+    public var radialSlotCommands = Dictionary(uniqueKeysWithValues: zip(Self.radialCommands.indices, Self.radialCommands))
     public var radialCenterCommand: WindowCommand? = PlacementPreset.maximize.command
     public var lockRadialMenuToCenter = false
     public var hideOnNoSelection = false
-    public var gestureBindings: [GestureBinding: GestureBinding.Action] = Dictionary(
-        uniqueKeysWithValues: product(3...5, Direction.allCases).map { (count: Int, direction: Direction) -> (GestureBinding, GestureBinding.Action) in
-            (.swipe(direction: direction, fingerCount: count), count == 3 ? .stripViewport(fallback: .tile(.focus(direction: direction))) : .execute(.tile(.focus(direction: direction))))
-        })
+    public var gestureBindings: [GestureBinding: GestureBinding.Action] = {
+        let stripFingers = 3
+        let fingers = MultitouchPolicy.default.supportedFingerCounts.filter { $0 >= stripFingers }
+        return Dictionary(
+            uniqueKeysWithValues: product(fingers, Direction.allCases).map { count, direction -> (GestureBinding, GestureBinding.Action) in
+                let command = WindowCommand.tile(.focus(direction: direction))
+                return (.swipe(direction: direction, fingerCount: count), count == stripFingers ? .stripViewport(fallback: command) : .execute(command))
+            })
+    }()
     public var stripDynamics = StripDynamicsPolicy()
     public var stripLayout = StripLayoutPolicy()
     public var maximumTileStack = 32
@@ -421,7 +428,7 @@ struct DesktopState: Equatable, Sendable {
 
     var orderedWindows: [WindowSnapshot] { windows.values.sorted(by: Self.precedes) }
 
-    private static func precedes(_ lhs: WindowSnapshot, _ rhs: WindowSnapshot) -> Bool { (lhs.mruRank, lhs.id) < (rhs.mruRank, rhs.id) }
+    static func precedes(_ lhs: WindowSnapshot, _ rhs: WindowSnapshot) -> Bool { (lhs.mruRank, lhs.id) < (rhs.mruRank, rhs.id) }
 
     var frontmostWindow: WindowSnapshot? { firstWindow { _ in true } }
 

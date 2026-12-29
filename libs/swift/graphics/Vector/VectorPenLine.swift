@@ -32,10 +32,11 @@ extension VectorPenLine {
             return (0..<count).map { index in
                 let t = Float(index) / Float(count)
                 func turn(_ a: Float, _ b: Float) -> Float { (a + t * (b - a).remainder(dividingBy: 2 * .pi)).remainder(dividingBy: 2 * .pi) }
-                return read(vector_pen_sample(
-                    place: from.place + (to.place - from.place) * t, distance: from.distance + (to.distance - from.distance) * t,
-                    pressure: from.pressure + (to.pressure - from.pressure) * t, altitude: from.altitude + (to.altitude - from.altitude) * t,
-                    azimuth: turn(from.azimuth, to.azimuth), roll: turn(from.roll, to.roll), time: from.time + (to.time - from.time) * t, values: .zero))
+                return read(
+                    vector_pen_sample(
+                        place: from.place + (to.place - from.place) * t, distance: from.distance + (to.distance - from.distance) * t, pressure: from.pressure + (to.pressure - from.pressure) * t,
+                        altitude: from.altitude + (to.altitude - from.altitude) * t, azimuth: turn(from.azimuth, to.azimuth), roll: turn(from.roll, to.roll),
+                        time: from.time + (to.time - from.time) * t, values: .zero))
             }
         }
         return Self(path: path, samples: rows + samples.suffix(1).map(read))
@@ -131,14 +132,18 @@ extension vector_hand {
 }
 
 extension VectorLine {
-    public init(_ line: VectorPenLine, width: Float, color: SIMD4<Float>, style: VectorStrokeStyle = .standard, controls: [VectorStrokeStyle.Control] = [.width(by: .pressure)], medium: vector_medium? = nil, pressed: (SIMD2<Float>) -> Float = { _ in 1 }) {
+    public init(
+        _ line: VectorPenLine, width: Float, color: SIMD4<Float>, style: VectorStrokeStyle = .standard, controls: [VectorStrokeStyle.Control] = [.width(by: .pressure)], medium: vector_medium? = nil,
+        pressed: (SIMD2<Float>) -> Float = { _ in 1 }
+    ) {
         let leans = line.samples.map { sample -> SIMD2<Float> in
             let across: Float = cos(sample.altitude)
             return across * SIMD2<Float>(cos(sample.azimuth), sin(sample.azimuth))
         }
         let leaned = leans.reduce(SIMD2<Float>.zero) { sum, lean in sum + lean }
         self.init(
-            line.samples.map { sample in Point(sample.place, width: pressed(sample.place)) }, stroke: VectorStroke(width: width, style: controls.isEmpty ? style : style.following(controls, along: line.samples)), color: color, medium: medium,
+            line.samples.map { sample in Point(sample.place, width: pressed(sample.place)) },
+            stroke: VectorStroke(width: width, style: controls.isEmpty ? style : style.following(controls, along: line.samples)), color: color, medium: medium,
             lean: leaned / Float(max(leans.count, 1)))
     }
 }

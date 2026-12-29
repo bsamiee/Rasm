@@ -233,7 +233,7 @@ extension MaterialProgram.Environment: Equatable {
     }
 
     public static func == (one: Self, other: Self) -> Bool {
-        let passes: [Bool] = [one.cycles == other.cycles, same(one.exposure, other.exposure), same(one.weathering, other.weathering), same(one.wash, other.wash), same(one.grouping, other.grouping)]
-        return passes.allSatisfy(\.self) && one.finest == other.finest && one.supplies == other.supplies && one.outline == other.outline
+        one.cycles == other.cycles && one.finest == other.finest && same(one.exposure, other.exposure) && same(one.weathering, other.weathering) && same(one.wash, other.wash)
+            && same(one.grouping, other.grouping) && one.supplies == other.supplies && one.outline == other.outline
     }
 }

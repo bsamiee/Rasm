@@ -127,10 +127,9 @@ public final class AccessibilityClient: Sendable {
         case ProcessRequests.system: systemWide
         default:
             switch (raw.process, raw.actualProcess) {
-            case (let owner?, let receiver?) where receiver > 0 && receiver != owner: try Element(element: raw, client: self, process: Self.process(receiver), owner: Self.process(owner))
-            case (_, let receiver?) where receiver > 0: try Element(element: raw, client: self, process: Self.process(receiver))
-            case (let owner?, _): try Element(element: raw, client: self, process: Self.process(owner))
-            default: throw .notOpen
+            case (let owner?, let receiver?) where receiver != owner: try Element(element: raw, client: self, process: Self.process(receiver), owner: Self.process(owner))
+            case (_, let pid?), (let pid?, nil): try Element(element: raw, client: self, process: Self.process(pid))
+            case (nil, nil): throw .notOpen
             }
         }
     }

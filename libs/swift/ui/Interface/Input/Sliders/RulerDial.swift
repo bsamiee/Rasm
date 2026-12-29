@@ -1,4 +1,3 @@
-internal import Algorithms
 public import Color
 internal import ColorUI
 public import CoreFoundation
@@ -54,7 +53,8 @@ public struct RulerDial: View {
         let metrics = theme.rulerDial
         let (isHorizontal, shape) = (part.axis == .horizontal, theme.surfaceShape(.control))
         let breadth = metrics.breadth ?? theme.spacing.xl + 2 * theme.spacing.sm
-        let pointer = AdjustmentPointer.steps(every: max(pixelLength, metrics.tickSpacing), movesScale: true)
+        let spacing = max(pixelLength, metrics.tickSpacing)
+        let pointer = AdjustmentPointer.steps(every: spacing, movesScale: true)
         VStack(alignment: .leading, spacing: metrics.spacing ?? theme.spacing.xs) {
             HStack(spacing: theme.spacing.xs) {
                 part.title.font(theme.typography.callout).foregroundStyle(.theme(isEnabled ? .primary : .disabled))
@@ -62,7 +62,7 @@ public struct RulerDial: View {
                 part.describe(values.x, locale).font(theme.typography.code).monospacedDigit().foregroundStyle(.theme(.primary))
             }.accessibilityHidden(true)
 
-            Canvas { context, size in draw(in: context, size: size) }.mask {
+            Canvas { context, size in draw(in: context, size: size, spacing: spacing) }.mask {
                 let edge = Color.black.opacity(metrics.edgeOpacity)
                 LinearGradient(colors: [edge, .black, edge], startPoint: isHorizontal ? .leading : .top, endPoint: isHorizontal ? .trailing : .bottom)
             }.frame(minWidth: breadth, maxWidth: isHorizontal ? .infinity : breadth, minHeight: breadth, maxHeight: isHorizontal ? breadth : .infinity).surface(.control(), in: shape).contentShape(
@@ -71,10 +71,10 @@ public struct RulerDial: View {
         }
     }
 
-    private func draw(in context: GraphicsContext, size: CGSize) {
+    private func draw(in context: GraphicsContext, size: CGSize, spacing: CGFloat) {
         let (metrics, scale) = (theme.rulerDial, part.scale)
         let (length, breadth) = part.axis == .horizontal ? (size.width, size.height) : (size.height, size.width)
-        let (spacing, padding) = (max(pixelLength, metrics.tickSpacing), metrics.padding ?? theme.spacing.xs)
+        let padding = metrics.padding ?? theme.spacing.xs
         let direction: CGFloat = part.axis == .horizontal && layoutDirection == .leftToRight ? 1 : -1
         let current = scale.clamp(values.x)
 
@@ -89,7 +89,7 @@ public struct RulerDial: View {
 
         func fill(_ bars: [CGRect], with role: SolvedColorScheme.Role) { context.fill(Path { $0.addRects(bars) }, with: .style(isEnabled ? role : .disabled)) }
 
-        let ticks = scale.marks(around: current, within: Int(min(length / spacing / 2, 10_000)) + 1).map { mark in
+        let ticks = scale.marks(around: current, along: length, every: spacing).map { mark in
             let isMajor = mark.index.truncatingRemainder(dividingBy: Double(max(metrics.majorEvery, 1))) == 0
             let (depth, distance) = (breadth * (isMajor ? metrics.majorDepth : metrics.minorDepth), distance(to: mark.value))
             let emphasized: CGFloat = depth + (breadth - depth) * metrics.centerEmphasis * exp(-2 * distance * distance)
@@ -98,7 +98,7 @@ public struct RulerDial: View {
         fill(ticks.filter { $0.color == nil && !$0.isMajor }.map(\.bar), with: metrics.minorColor)
         fill(ticks.filter { $0.color == nil && $0.isMajor }.map(\.bar), with: metrics.majorColor)
         ticks.compactMap { tick in tick.color.map { color in (bar: tick.bar, color: color) } }.forEach { tick in context.fill(Path(tick.bar), with: .color(tick.color.swiftUIColor)) }
-        fill([scale.neutral].compacted().map { bar(distance(to: $0), from: padding, to: breadth - padding, width: metrics.neutralWidth) }, with: metrics.neutralColor)
+        fill(scale.neutral.map { [bar(distance(to: $0), from: padding, to: breadth - padding, width: metrics.neutralWidth)] } ?? [], with: metrics.neutralColor)
         fill([bar(0, from: padding * metrics.needleInset, to: breadth - padding * metrics.needleInset, width: metrics.needleWidth)], with: metrics.needleColor)
     }
 }

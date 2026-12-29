@@ -2,6 +2,7 @@ public import AVFoundation
 internal import Algorithms
 internal import AsyncAlgorithms
 internal import Concurrency
+public import Containers
 internal import CoreMedia
 public import Foundation
 internal import MemberwiseInit
@@ -10,7 +11,8 @@ public import Rendering
 // --- [VALUES] --------------------------------------------------------------------------
 
 private let pcm: [String: any Sendable] = [
-    AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 8 * MemoryLayout<Float>.size, AVLinearPCMIsFloatKey: true, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false
+    AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: UInt8.bitWidth * MemoryLayout<Float>.size, AVLinearPCMIsFloatKey: true, AVLinearPCMIsBigEndianKey: false,
+    AVLinearPCMIsNonInterleaved: false
 ]
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -76,11 +78,11 @@ extension ClipSound {
 
     // --- [PIECES]
 
-    private func pieces(over timeline: ImageTimeline, of track: AVAssetTrack, in range: Range<Double>) -> [Piece] {
+    private func pieces(over timeline: ImageTimeline, of track: AVAssetTrack, in range: Range<Double>, sampleRate: Double) -> [Piece] {
         let (opens, closes) = ((timeline.drawn.lowerBound - at) / .seconds(1), (timeline.drawn.upperBound - at) / .seconds(1))
         let heard = (from: max(0, opens), to: min(closes, length.map { length in length / .seconds(1) } ?? closes))
         let pace = timeline.shown(timeline.count).seconds / (closes - opens)
-        let knots = heard.from < heard.to ? speed.knots(in: heard.from..<heard.to) : []
+        let knots = heard.from < heard.to ? speed.knots(in: heard.from..<heard.to, sampleRate: sampleRate) : []
         return knots.adjacentPairs().flatMap { from, to -> [Piece] in
             let (first, last) = (start / .seconds(1) + speed.covered(in: from), start / .seconds(1) + speed.covered(in: to))
             let rate = (last - first) / (to - from)
@@ -110,9 +112,7 @@ extension ClipSound {
         let heard = CMTimeRange(start: CMTime(.seconds(range.lowerBound)), end: CMTime(.seconds(range.upperBound)))
         let samples = try ClipSamples(AVAssetReaderTrackOutput(track: track, outputSettings: pcm), of: asset, in: heard)
         var chunks: [AVAudioPCMBuffer] = []
-        while let sample = try await samples.next() {
-            try sample.withUnsafeSampleBuffer { buffer throws(any Error) in chunks.append(contentsOf: [try buffer.reversed()].compacted()) }
-        }
+        while let sample = try await samples.next() { try sample.withUnsafeSampleBuffer { buffer throws(any Error) in chunks.append(contentsOf: [try buffer.reversed()].compacted()) } }
         let url = folder.appending(component: "\(UUID().uuidString).caf")
         switch chunks.first?.format {
         case let format?:
@@ -136,7 +136,9 @@ extension ClipSound {
                 let asset = AVURLAsset(url: sound.url)
                 try await asset.loadTracks(withMediaType: .audio).async.forEach { track async throws(any Error) in
                     let (range, descriptions, isEnabled) = try await track.load(.timeRange, .formatDescriptions, .isEnabled)
-                    let found = isEnabled ? sound.pieces(over: timeline, of: track, in: range.start.seconds..<range.end.seconds) : []
+                    let formats = descriptions.compactMap(\.audioStreamBasicDescription)
+                    let rate = formats.lazy.map(\.mSampleRate).filter { $0.isFinite && $0 > 0 }.max() ?? Double(ImageTimeline.ticksPerSecond)
+                    let found = isEnabled ? sound.pieces(over: timeline, of: track, in: range.start.seconds..<range.end.seconds, sampleRate: rate) : []
                     let (forward, backward) = found.partitioned(by: \.isBackward)
                     pieces.append(contentsOf: forward)
                     switch (backward.map(\.source.lowerBound).min(), backward.map(\.source.upperBound).max()) {
@@ -150,7 +152,7 @@ extension ClipSound {
                             })
                     default: ()
                     }
-                    streams.append(contentsOf: [found.isEmpty ? nil : descriptions.first?.audioStreamBasicDescription].compacted())
+                    streams.append(contentsOf: found.isEmpty ? [] : formats)
                 }
             }
         }

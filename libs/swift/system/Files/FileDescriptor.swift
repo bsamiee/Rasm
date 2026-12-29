@@ -27,7 +27,6 @@ public import System
 
 package final class ChunkReader: Sendable {
     private enum State {
-        case inactive
         case suspended
         case reading(CheckedContinuation<Result<Data?, Errno>, Never>)
         case ended(Result<Data?, Errno>?)
@@ -38,7 +37,7 @@ package final class ChunkReader: Sendable {
     private let chunkSize: Int
     private let queue: DispatchQueue
     private let closed: Deferred<Void, Never>?
-    private let state = Mutex<State>(.inactive)
+    private let state = Mutex<State>(.suspended)
 
     fileprivate init(descriptor: Int32, chunkSize: Int, queue: DispatchQueue, closed: Deferred<Void, Never>? = nil) {
         self.descriptor = descriptor
@@ -51,6 +50,8 @@ package final class ChunkReader: Sendable {
             _ = Darwin.close(descriptor)
             closed?.resolve()
         }
+        source.suspend()
+        source.activate()
     }
 
     package convenience init(pipe: consuming OwnedFileDescriptor) throws(Errno) {
@@ -69,10 +70,6 @@ package final class ChunkReader: Sendable {
         try await withCheckedContinuation { (reply: CheckedContinuation<Result<Data?, Errno>, Never>) in
             let ended = state.withLock { state -> (@Sendable () -> Void)? in
                 switch state {
-                case .inactive:
-                    state = .reading(reply)
-                    source.activate()
-                    return nil
                 case .suspended:
                     state = .reading(reply)
                     source.resume()
@@ -100,7 +97,7 @@ package final class ChunkReader: Sendable {
 
     package func close() async {
         stop()
-        _ = await closed?.outcome()
+        _ = await closed?.wait()
     }
 
     private func read(_ length: Int) throws(Errno) -> Data? {
@@ -116,16 +113,13 @@ package final class ChunkReader: Sendable {
 
     private func readAvailable() {
         switch state.withLock(\.self) {
-        case .reading: readNextChunk()
-        case .inactive, .suspended, .ended: return
+        case .reading: break
+        case .suspended, .ended: return
         }
-    }
-
-    private func readNextChunk() {
         let result = Result { () throws(Errno) in try read(max(1, min(Int(clamping: source.data), chunkSize))) }
         let reply = state.withLock { state -> CheckedContinuation<Result<Data?, Errno>, Never>? in
             switch (state, result) {
-            case (.reading, .failure(.wouldBlock)), (.inactive, _), (.suspended, _), (.ended, _): return nil
+            case (.reading, .failure(.wouldBlock)), (.suspended, _), (.ended, _): return nil
             case (.reading(let reply), .success(.some)):
                 state = .suspended
                 source.suspend()
@@ -144,11 +138,6 @@ package final class ChunkReader: Sendable {
     private func end(_ last: () throws(Errno) -> Data?) {
         let pending = state.withLock { state -> (@Sendable () -> Void)? in
             switch state {
-            case .inactive:
-                state = .ended(Result(catching: last))
-                source.cancel()
-                source.activate()
-                return nil
             case .suspended:
                 state = .ended(Result(catching: last))
                 source.cancel()
@@ -257,10 +246,18 @@ extension FileDescriptor {
         }
     }
 
-    public func chunks(ofSize chunkSize: Int = 64 << 10, queue: DispatchQueue = .global()) -> ThrowingStream<Data, Errno> {
+    package func duplicate(minimum: Int32) throws(Errno) -> OwnedFileDescriptor {
+        OwnedFileDescriptor(FileDescriptor(rawValue: try fileCall(retryingInterrupts: true) { fcntl(rawValue, F_DUPFD_CLOEXEC, minimum) }))
+    }
+
+    public func chunks(ofSize chunkSize: Int? = nil, queue: DispatchQueue = .global()) -> ThrowingStream<Data, Errno> {
         do throws(Errno) {
-            let descriptor = try fileCall(retryingInterrupts: true) { fcntl(rawValue, F_DUPFD_CLOEXEC, 0) }
-            return ChunkReader(descriptor: descriptor, chunkSize: max(1, chunkSize), queue: queue).chunks
+            let size =
+                switch chunkSize {
+                case let requested?: requested
+                case nil: try stat().preferredIOBlockSize
+                }
+            return ChunkReader(descriptor: try duplicate(minimum: 0).relinquish().rawValue, chunkSize: max(1, size), queue: queue).chunks
         } catch { return ThrowingStream(unfolding: { () throws(Errno) in throw error }) }
     }
 
@@ -285,7 +282,7 @@ extension FileDescriptor {
         switch try tryLock(kind) {
         case true: ()
         case false:
-            let unlocked = try watch(.unlocked)
+            let unlocked = try duplicate(minimum: 0).watch(.unlocked)
             let attempt = await unlocked.changes.map { _ in Result { () throws(Errno) in try tryLock(kind) } }.first { attempt in attempt != .success(false) }
             await unlocked.end()
             _ = try (attempt ?? .failure(.canceled)).get()

@@ -71,7 +71,9 @@ struct Telemetry: Sendable {
         let consoleLevel = console ? environment["OTEL_SWIFT_LOG_LEVEL"].flatMap { Logging.Logger.Level(rawValue: $0.lowercased()) } ?? .info : nil
         otelConfiguration.logs.enabled = otelConfiguration.logs.enabled && !console
         let (records, provider) = makeRecordFactory(identity: identity, filter: filter, consoleLevel: consoleLevel, logging: logging)
-        let diagnostics = Logging.Logger(label: String(reflecting: OTel.self)) { label in ThrottledLogHandler(records(label, nil, provider), capacity: logging.diagnosticThrottleCapacity) }
+        let diagnostics = Logging.Logger(label: String(reflecting: OTel.self)) { label in
+            ThrottledLogHandler(records(label, nil, provider), capacity: logging.diagnosticThrottleCapacity, maximumCauseDepth: logging.records.errorMaximumCauseDepth)
+        }
         otelConfiguration.diagnosticLogger = .custom(diagnostics)
         otelConfiguration.diagnosticLogLevel =
             switch logging.diagnosticLogLevel {
@@ -88,7 +90,9 @@ struct Telemetry: Sendable {
         case let backend?: MetricsSystem.bootstrap(backend.factory)
         case nil: ()
         }
-        InstrumentationSystem.bootstrap(SignpostTracer(signposter: OSSignposter(subsystem: identity.identifier, category: .pointsOfInterest), tracer: backends.traces?.factory ?? NoOpTracer()))
+        InstrumentationSystem.bootstrap(
+            SignpostTracer(
+                signposter: OSSignposter(subsystem: identity.identifier, category: .pointsOfInterest), tracer: backends.traces?.factory ?? NoOpTracer(), capacity: logging.signpostCacheCapacity))
         let logger = Logging.Logger(label: String(reflecting: Self.self))
         backends.failures.forEach { logger.warning("OpenTelemetry signal start failed", error: $0) }
         identity.unrecognized.log(to: logger)
@@ -133,12 +137,11 @@ struct Telemetry: Sendable {
             let flags: Logger.Metadata = context.isEmpty ? [:] : [keys.traceFlagsKey: InstrumentationContext.current?.otelIsSampled == true ? "01" : "00"]
             return context.merging(flags) { _, flags in flags }.mapValues { value in .attributed(value.description, attributes: [LogPrivacy.public]) }
         }
-        let handler = JSONLogHandler.Configuration(errorMaximumCauseDepth: logging.errorMaximumCauseDepth)
         let interactive = file != nil && consoleLevel == nil && isatty(STDERR_FILENO) == 1
         let factory: @Sendable (String, (any LogHandler)?, Logging.Logger.MetadataProvider?) -> JSONLogHandler = { label, export, metadata in
             var terminal = interactive ? StreamLogHandler.standardError(label: label, metadataProvider: nil) : nil
             terminal?.logLevel = logging.terminalLogLevel
-            var records = JSONLogHandler(label: label, to: (file, export, terminal), filter: filter, resource: resource, trace: keys, metadataProvider: metadata, configuration: handler)
+            var records = JSONLogHandler(label: label, to: (file, export, terminal), filter: filter, resource: resource, trace: keys, metadataProvider: metadata, configuration: logging.records)
             records.consoleLevel = consoleLevel
             return records
         }
@@ -279,33 +282,21 @@ struct Telemetry: Sendable {
                         (Counter(label: "process.context_switches", dimensions: [("unit", "{context_switch}")]), { spent in spent.count(\.task.pti_csw) })
                     ]
                 }
-            let sizeSpecs =
+            let memory = Gauge(label: "process.memory.usage", dimensions: [("unit", "By")])
+            let extras: (virtual: Gauge, threads: Gauge, descriptors: Gauge, uptime: Gauge)? =
                 switch detail {
-                case .basic: [("process.memory.usage", \ResourceUsage.usage.ri_resident_size)]
-                case .detailed: [("process.memory.usage", \ResourceUsage.usage.ri_resident_size), ("process.memory.virtual", \ResourceUsage.task.pti_virtual_size)]
-                }
-            let sizes = sizeSpecs.map { label, bytes in (gauge: Gauge(label: label, dimensions: [("unit", "By")]), bytes: bytes) }
-            let recordExtras: (ResourceUsage) -> Void =
-                switch detail {
-                case .basic: { _ in }
+                case .basic: nil
                 case .detailed:
-                    {
-                        let threads = Gauge(label: "process.thread.count", dimensions: [("unit", "{thread}")])
-                        let descriptors = Gauge(label: "process.unix.file_descriptor.count", dimensions: [("unit", "{file_descriptor}")])
-                        let uptime = Gauge(label: "process.uptime", dimensions: [("unit", "s")])
-                        return { usage in
-                            threads.record(usage.task.pti_threadnum)
-                            descriptors.record(usage.descriptors)
-                            uptime.record(usage.lifetime.duration / .seconds(1))
-                        }
-                    }()
+                    (
+                        Gauge(label: "process.memory.virtual", dimensions: [("unit", "By")]), Gauge(label: "process.thread.count", dimensions: [("unit", "{thread}")]),
+                        Gauge(label: "process.unix.file_descriptor.count", dimensions: [("unit", "{file_descriptor}")]), Gauge(label: "process.uptime", dimensions: [("unit", "s")])
+                    )
                 }
             func record(_ spent: ResourceUsage.Interval, from previous: (times: [Duration], counts: [Int64])) -> (times: [Duration], counts: [Int64]) {
                 let nextTimes = zip(modes, previous.times).map { mode, prior in
                     let added = max(spent.end.lifetime.measure(mode.ticks) - prior, .zero)
                     mode.time.increment(by: added / .seconds(1))
-                    let recordUtilization: (() -> Void)? = spent.duration > .zero ? mode.utilization.map { gauge in { gauge.record(added / spent.duration / processors) } } : nil
-                    recordUtilization?()
+                    (spent.duration > .zero ? mode.utilization : nil)?.record(added / spent.duration / processors)
                     return prior + added
                 }
                 let nextCounts = zip(counts, previous.counts).map { row, prior in
@@ -313,8 +304,11 @@ struct Telemetry: Sendable {
                     row.counter.increment(by: added)
                     return prior + added
                 }
-                sizes.forEach { gauge, bytes in gauge.record(spent.end[keyPath: bytes]) }
-                recordExtras(spent.end)
+                memory.record(spent.end.usage.ri_resident_size)
+                extras?.virtual.record(spent.end.task.pti_virtual_size)
+                extras?.threads.record(spent.end.task.pti_threadnum)
+                extras?.descriptors.record(spent.end.descriptors)
+                extras?.uptime.record(spent.end.lifetime.duration / .seconds(1))
                 return (nextTimes, nextCounts)
             }
             do {

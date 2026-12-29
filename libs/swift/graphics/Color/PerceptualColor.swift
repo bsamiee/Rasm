@@ -103,7 +103,7 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
     public func linearRGBA(_ gamut: Gamut, premultiplied: Bool = false) -> SIMD4<Float> { SIMD4(SIMD3(linear(gamut) * (premultiplied ? alpha : 1)), Float(alpha)) }
 
     public func bytes(_ gamut: Gamut = .sRGB) -> [UInt8] {
-        let channels = simd_clamp(SIMD4(encoded(gamut), alpha), .zero, .one) * 255
+        let channels = simd_clamp(SIMD4(encoded(gamut), alpha), .zero, .one) * Double(UInt8.max)
         return channels.indices.map { index in UInt8(channels[index].rounded()) }
     }
 

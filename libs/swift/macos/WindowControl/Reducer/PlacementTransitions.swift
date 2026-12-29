@@ -1,5 +1,6 @@
 internal import AccessibilityControl
 internal import CasePathsCore
+internal import Containers
 internal import CoreGraphics
 internal import Desktop
 internal import Foundation
@@ -195,9 +196,9 @@ extension DesktopState {
 
     mutating func settle(_ request: FrameWriteRequest, with outcome: FrameWriteOutcome?, from previous: DesktopState, confirmingArrival arrival: WindowRecord?? = nil) -> WindowServerError? {
         let id = WindowSnapshot.ID(rawValue: request.windowID)
-        let placementSource = pendingWorkspacePlacement?.write(matching: request)?.source
+        let placement = pendingWorkspacePlacement?.write(matching: request)
         let preceding = previous.windows[id]
-        let prior = placementSource ?? preceding
+        let prior = placement?.source ?? preceding
         switch windows[id] {
         case let current? where current.pid == request.pid && current.frame == request.targetFrame && prior.map({ $0.creationRank == current.creationRank && current.matches($0) }) != false:
             let landed = arrival.flatMap { $0 }.flatMap { current.matches($0) ? $0.bounds : nil }
@@ -226,7 +227,7 @@ extension DesktopState {
             }
             let refusal = arrival.flatMap { record in confirmTransfer(of: current, observed: record) }
             let accepted = outcome?.applied != nil && refusal == nil
-            settleWorkspacePlacement(request, accepted: accepted && achieved != nil)
+            settleWorkspacePlacement(placement, accepted: accepted && achieved != nil)
             switch preceding {
             case .some where !accepted:
                 stash[id: id] = previous.stash[id: id]
@@ -237,7 +238,7 @@ extension DesktopState {
             }
             return refusal
         default:
-            settleWorkspacePlacement(request, accepted: false)
+            settleWorkspacePlacement(placement, accepted: false)
             return WindowServerError.cancelled
         }
     }

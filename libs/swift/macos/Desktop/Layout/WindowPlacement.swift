@@ -5,7 +5,7 @@ internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum LayoutAxis: String, Hashable, Codable, Sendable {
+public enum LayoutAxis: String, Hashable, Codable, Sendable, CaseIterable {
     case horizontal
     case vertical
 

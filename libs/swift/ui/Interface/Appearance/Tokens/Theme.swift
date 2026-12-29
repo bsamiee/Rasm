@@ -61,7 +61,7 @@ public import SwiftUI
 
     func cornerStyle(for tier: CornerRadii.Tier) -> CornerRadii.Style { surface.isConcentric ? .concentricMinimum(radii[tier]) : .fixed(radii[tier]) }
 
-    public func uniforms(in environment: EnvironmentValues) -> ThemeUniforms {
+    public func uniforms(in environment: EnvironmentValues, increasedContrastScale: Float = 1.5) -> ThemeUniforms {
         let palette = colors.resolved(in: environment)
         let contrast = environment.colorSchemeContrast
         let channel = { (role: SolvedColorScheme.Role) in palette[role].linearRGBA(.displayP3) }
@@ -69,7 +69,7 @@ public import SwiftUI
             canvas: channel(.canvas), surface: channel(.surface), panel: channel(.panel), overlay: channel(.overlay), primaryInk: channel(.primary), secondaryInk: channel(.secondary),
             mutedInk: channel(.muted), border: channel(.border), borderSubtle: channel(.borderSubtle), accent: channel(.accent), selection: channel(.selected), scrim: channel(.scrim),
             shadow: channel(.shadow), cornerRadius: Float(radii.panel), hairlineWidth: Float(controls.hairlineWidth(pixelLength: environment.pixelLength, contrast: contrast)),
-            contrastScale: contrast == .increased ? 1.5 : 1, pixelScale: Float(environment.displayScale))
+            contrastScale: contrast == .increased ? increasedContrastScale : 1, pixelScale: Float(environment.displayScale))
     }
 }
 

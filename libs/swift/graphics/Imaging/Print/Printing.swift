@@ -56,7 +56,7 @@ public import ShadingLayout
 
         fileprivate init(_ print: ImagePrint, on device: any MTLDevice) throws(RenderingError) {
             func table(_ width: Int, _ height: Int, _ format: MTLPixelFormat = .rgba32Float) throws(RenderingError) -> any MTLTexture {
-                try ImageGPU.texture(on: device, width: width, height: height, format: format, storage: .private, usage: [.shaderRead, .shaderWrite])
+                try device.texture(width: width, height: height, format: format)
             }
             let (count, side) = (print.plates.count, Int(imaging_separation_table.side.rawValue))
             func ruled(_ screen: imaging_print_screen) -> imaging_print_screen {
@@ -85,8 +85,8 @@ public import ShadingLayout
             process.count = UInt32(clamping: plates.count)
             process.alternatives = UInt32(clamping: alternatives.count)
             return ImageColorStep(
-                .halftone, imaging_halftone(films: .init(), inks: .init(), thresholds: .init(), corner: corner ?? process.center, process: process), rows: RecordRows(plates) + RecordRows(alternatives),
-                reading: [(\.films, films), (\.inks, inks), (\.thresholds, thresholds)])
+                .halftone, imaging_halftone(films: .init(), inks: .init(), thresholds: .init(), corner: corner ?? process.center, process: process),
+                rows: RecordRows(plates) + RecordRows(alternatives), reading: [(\.films, films), (\.inks, inks), (\.thresholds, thresholds)])
         }
     }
 
@@ -119,8 +119,7 @@ public import ShadingLayout
 
     public func plan(
         of picture: (any MTLTexture)? = nil, reading held: [imaging_print_role: any MTLTexture] = [:], writing planes: [imaging_print_role: any MTLTexture], window: SIMD2<Int>? = nil,
-        on stream: Pass.Plan.Stream? = nil, time: Double = 0,
-        made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
+        on stream: Pass.Plan.Stream? = nil, time: Double = 0, made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
     ) throws(RenderingError) -> Pass.Plan {
         let own: [imaging_print_role: any MTLTexture] = picture.map { picture in [.picture: picture] } ?? [:]
         let reading = held.merging(own) { stated, _ in stated }
@@ -145,15 +144,14 @@ public import ShadingLayout
             }
         }
         let inputs = reading.merging(pictures) { _, picture in picture }.mapValues { Pass.Plan.Resource.texture($0) }
-        return Pass.Plan(size: window ?? extent, reading: inputs, writing: planes.mapValues { .texture($0) }, stream: stream, library: .imaging) {
-            [self] request, storage, size, refusal in
+        return Pass.Plan(size: window ?? extent, reading: inputs, writing: planes.mapValues { .texture($0) }, stream: stream, library: .imaging) { [self] request, storage, size, refusal in
             let arena = RecordArena()
             let records = unsafe lowered.map { record in unsafe arena.copy(record.bytes).bindMemory(to: imaging_print_plate.self, capacity: plates.count) } ?? arena.list(plates.map(\.record))
             let proof = unsafe imaging_print_proof(
                 process: process, plates: .init(first: records, count: UInt32(clamping: plates.count), offset: 0),
-                screens: .init(first: arena.list(alternatives), count: UInt32(clamping: alternatives.count), offset: 0), impression: UInt32(clamping: impression),
-                columns: UInt32(clamping: columns), rows: UInt32(clamping: rows), exposed_rows: UInt32(clamping: exposedRows), head: head ?? imaging_print_head(),
-                setter: arena.list([setter].compactMap(\.self)), lamp: lamp, light: light, sheet: sheet.whole(in: arena), slack: slack, interval: interval, motion: motion,
+                screens: .init(first: arena.list(alternatives), count: UInt32(clamping: alternatives.count), offset: 0), impression: UInt32(clamping: impression), columns: UInt32(clamping: columns),
+                rows: UInt32(clamping: rows), exposed_rows: UInt32(clamping: exposedRows), head: head ?? imaging_print_head(), setter: arena.list([setter].compactMap(\.self)), lamp: lamp,
+                light: light, sheet: sheet.whole(in: arena), slack: slack, interval: interval, motion: motion,
                 fields: lowered.flatMap { record in unsafe record.chain.isEmpty ? nil : UnsafeRawPointer(arena.copy(record.chain)) }, time: Float(time))
             return withExtendedLifetime(arena) { withUnsafePointer(to: proof) { proof in unsafe imaging_print_plan(proof, request, storage, size, refusal) } }
         }
@@ -190,7 +188,9 @@ extension ImagePrint {
         process.stock = stock ?? process.stock
         let plates = (inks.isEmpty ? own : inked).enumerated().map { index, record in Plate(name: "\(index + 1)", record: record) }
         let head: imaging_print_head? = unsafe press.head.marks.resolution.x > 0 ? press.head : nil
-        self.init(process: process, plates: plates, alternatives: unsafe listed(press.screens.first, press.screens.count), sheet: unsafe Sheet(press.sheet), lamp: unsafe press.lamp, light: unsafe press.light, head: head)
+        self.init(
+            process: process, plates: plates, alternatives: unsafe listed(press.screens.first, press.screens.count), sheet: unsafe Sheet(press.sheet), lamp: unsafe press.lamp,
+            light: unsafe press.light, head: head)
     }
 }
 
@@ -216,7 +216,7 @@ extension imaging_scan {
         of sheet: any MTLTexture, relief: (any MTLTexture)? = nil, moved keys: [imaging_scan_key] = [], printing copier: imaging_photocopier? = nil, copies: Int = 1,
         giving role: imaging_scan_role = .picture, into picture: any MTLTexture
     ) -> Pass.Plan {
-        let reading: [imaging_scan_role: Pass.Plan.Resource?] = [.reflectance: .texture(sheet), .relief: relief.map { .texture($0) }]
+        let reading = [imaging_scan_role.reflectance: sheet, .relief: relief].resources
         return Pass.Plan(reading: reading, writing: [role: .texture(picture)], library: .imaging) { request, storage, size, refusal in
             let arena = RecordArena()
             let scanned = unsafe imaging_scanned_picture(
@@ -232,6 +232,6 @@ extension imaging_page_photograph {
         var photographed = self
         (photographed.columns, photographed.rows) = (UInt32(clamping: page.width), UInt32(clamping: page.height))
         let reading = planes.merging([.reflectance: page]) { _, page in page }
-        return Pass.Plan(unsafe imaging_page_photograph_plan, photographed, reading: reading.mapValues { .texture($0) }, writing: [.picture: .texture(picture)], library: .imaging)
+        return Pass.Plan(unsafe imaging_page_photograph_plan, photographed, sampling: reading, writing: [.picture: picture])
     }
 }

@@ -54,7 +54,7 @@ public final class NotificationDelivery: NSObject, Sendable {
             let isAllowed = requests.isEmpty ? true : try await HostingError.catching { try await UNUserNotificationCenter.current().requestAuthorization(options: authorization) }
             try HostingError.checkCancellation()
             let before = Self.displayed.withLock(\.self)
-            let entered = requests.filter { isAllowed && ($0.trigger != nil || !before.contains($0.identifier)) }
+            let entered = requests.lazy.filter { isAllowed && ($0.trigger != nil || !before.contains($0.identifier)) }
             let additions = entered.async.map { request -> (identifier: String, refusal: HostingError?) in
                 do {
                     try await UNUserNotificationCenter.current().add(request)
@@ -62,8 +62,9 @@ public final class NotificationDelivery: NSObject, Sendable {
                 } catch { return (request.identifier, HostingError(classifying: error)) }
             }
             let outcomes = await withTaskCancellationShield {
-                var batch = additions.chunks(ofCount: max(1, entered.count)).makeAsyncIterator()
-                return await batch.next(isolation: #isolation) ?? []
+                var outcomes: [(identifier: String, refusal: HostingError?)] = []
+                await additions.forEach { outcomes.append($0) }
+                return outcomes
             }
             let immediate = Set(requests.lazy.filter { isAllowed && $0.trigger == nil }.map(\.identifier)).subtracting(Self.refused(outcomes))
             Self.displayed.withLock { held in held = Self.posted(held, wanted: immediate, in: scope) }

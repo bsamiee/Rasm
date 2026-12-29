@@ -1,3 +1,4 @@
+internal import Containers
 internal import Effects
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -23,17 +24,15 @@ extension ViewportMesh {
         let columnCounts: [(count: Int, whole: Int)] = [(normals.count, positions.count), (colors.count, positions.count), (parts.count, triangles.count / 3)]
         let isMatched = columnCounts.allSatisfy { count, whole in count == 0 || count == whole }
         try RenderingError.require(isWhole && isMatched, .parameters)
-        func column<Row: BitwiseCopyable>(_ rows: [Row], _ label: String) throws(RenderingError) -> (any MTLBuffer)? { try rows.isEmpty ? nil : device.buffer(copying: rows.span, label: label) }
-        let columns = [
-            try column(positions.map { place in packed_float3(place) }, "Viewport.Positions"), try column(triangles, "Viewport.Triangles"),
-            try column(normals.map { normal in packed_float3(normal) }, "Viewport.Normals"), try column(colors.map { color in SIMD4<Float16>(color) }, "Viewport.Colors"),
-            try column(parts, "Viewport.Parts")
-        ]
-        let places: [UInt64] = columns.map { column in column?.gpuAddress ?? 0 }
-        var body = viewport_body(positions: places[0])
-        (body.triangles, body.normals, body.colors, body.parts) = (places[1], places[2], places[3], places[4])
+        let vertices = try device.buffer(copying: positions.map { packed_float3($0) }.span, label: "Viewport.Positions")
+        let faces = try device.buffer(copying: triangles.span, label: "Viewport.Triangles")
+        let directions = try normals.isEmpty ? nil : device.buffer(copying: normals.map { packed_float3($0) }.span, label: "Viewport.Normals")
+        let tints = try colors.isEmpty ? nil : device.buffer(copying: colors.map { SIMD4<Float16>($0) }.span, label: "Viewport.Colors")
+        let identities = try parts.isEmpty ? nil : device.buffer(copying: parts.span, label: "Viewport.Parts")
+        var body = viewport_body(positions: vertices.gpuAddress)
+        (body.triangles, body.normals, body.colors, body.parts) = (faces.gpuAddress, directions?.gpuAddress ?? 0, tints?.gpuAddress ?? 0, identities?.gpuAddress ?? 0)
         (body.fill, body.by_vertex) = (.solid, [.normals, .colors])
-        self.init(body, triangles: triangles.count / 3, origin: origin, buffers: columns.compactMap(\.self))
+        self.init(body, triangles: triangles.count / 3, origin: origin, buffers: [vertices, faces, directions, tints, identities].compactMap(\.self))
     }
 }
 
@@ -59,16 +58,12 @@ extension ViewportSurfaces {
         keepsPositions: Bool = false, graph: inout PassGraph
     ) throws(RenderingError) {
         let isColored = meshes.contains { mesh in mesh.body.colors != 0 }
-        let places: (SurfaceRole, MTLPixelFormat) = keepsPositions ? (SurfaceRole(viewport_surface_role.positions), .rgba32Float) : (SurfaceRole(viewport_surface_role.depths), .depth32Float)
-        let formats: [(SurfaceRole, MTLPixelFormat)] = [
-            (SurfaceRole(viewport_surface_role.normals), .rgba16Float), (SurfaceRole(viewport_surface_role.identities), .rg32Uint), places, (SurfaceRole(viewport_model_role.colors), .rgba16Float)
-        ]
-        let planes = try formats.prefix(isColored ? 4 : 3).map { _, format throws(RenderingError) in
+        func plane(_ format: MTLPixelFormat) throws(RenderingError) -> any MTLTexture {
             try Self.plane(format, SIMD2(width, height), usage: [.renderTarget, .shaderRead], label: "Viewport.Surfaces", graph: &graph)
         }
-        let points: Points = keepsPositions ? .positions(planes[2]) : .depths(planes[2])
-        self.init(points: points, normals: planes[0], identities: planes[1], color: isColored ? planes[3] : nil, camera: camera, pixel: pixel, cuts: section.planes)
-        let results = Dictionary(uniqueKeysWithValues: zip(formats, planes).map { row, plane in (row.0, Pass.Plan.Resource.texture(plane)) })
+        let points: Points = try keepsPositions ? .positions(plane(.rgba32Float)) : .depths(plane(.depth32Float))
+        try self.init(points: points, normals: plane(.rgba16Float), identities: plane(.rg32Uint), color: isColored ? plane(.rgba16Float) : nil, camera: camera, pixel: pixel, cuts: section.planes)
+        let results = bound.compactMapValues(\.self).merging(color.map { [.init(viewport_model_role.colors): .texture($0)] } ?? [:]) { _, value in value }
         try graph.encode(Self.plan(of: meshes, cut: section, showing: work, seen: camera.view(width: width, height: height), from: camera.origin, writing: results))
     }
 
@@ -76,8 +71,8 @@ extension ViewportSurfaces {
         _ meshes: [ViewportMesh], as layers: viewport_layers = .glass, cut section: ViewportSection = ViewportSection(), before nearest: (any MTLTexture)? = nil, over picture: any MTLTexture,
         graph: inout PassGraph
     ) throws(RenderingError) -> Pass.Plan {
-        let reading: [SurfaceRole: Pass.Plan.Resource?] = [
-            SurfaceRole(viewport_model_role.scene): .texture(try depths(graph: &graph)), SurfaceRole(viewport_model_role.nearest): nearest.map { texture in .texture(texture) }
+        let reading: [Pass.Plan.Role: Pass.Plan.Resource?] = [
+            .init(viewport_model_role.scene): .texture(try depths(graph: &graph)), .init(viewport_model_role.nearest): nearest.map { texture in .texture(texture) }
         ]
         return try Self.plan(
             of: meshes, cut: section, showing: .faces, seen: camera.view(of: picture), from: camera.origin, as: [layers.held], reading: reading,
@@ -86,7 +81,7 @@ extension ViewportSurfaces {
 
     private static func plan(
         of meshes: [ViewportMesh], cut section: ViewportSection, showing work: viewport_batch_flags, seen view: shading_camera_view, from origin: SIMD3<Double>, as layers: [viewport_layers] = [],
-        reading: [SurfaceRole: Pass.Plan.Resource?] = [:], writing: [SurfaceRole: Pass.Plan.Resource]
+        reading: [Pass.Plan.Role: Pass.Plan.Resource?] = [:], writing: [Pass.Plan.Role: Pass.Plan.Resource]
     ) throws(RenderingError) -> Pass.Plan {
         let record = try section.record(seen: view, from: origin)
         let batches = meshes.enumerated().map { index, mesh in
@@ -104,7 +99,7 @@ extension ViewportSurfaces {
             body.origin = packed_float3(body.origin.vector + SIMD3<Float>(mesh.origin - origin))
             return body
         }
-        let bodies: [SurfaceRole: Pass.Plan.Resource?] = [SurfaceRole(viewport_model_role.bodies): .array(placed, accesses: reached)]
+        let bodies: [Pass.Plan.Role: Pass.Plan.Resource?] = [.init(viewport_model_role.bodies): .array(placed, accesses: reached)]
         return Pass.Plan(size: SIMD2(Int(view.camera.lens.width), Int(view.camera.lens.height)), reading: reading.merging(bodies) { _, bodies in bodies }, writing: writing, library: library) {
             request, storage, size, refusal in
             batches.withUnsafeBufferPointer { batches in

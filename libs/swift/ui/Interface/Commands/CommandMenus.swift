@@ -144,11 +144,7 @@ public struct CommandButton: View {
 
     public var body: some View {
         switch (center, center?.inventory[id]) {
-        case (let center?, let command?):
-            let shortcut = center.inventory.shortcuts(running: command).first.map { ShortcutDisplayFormatter.format($0) }
-            CommandControl(command: command, center: center).disabled(scopeDepth == nil && (center.routes[id]?.scopeDepth ?? 0) > 0).help(
-                shortcut.map { Text("\(Text(command.title)) (\(Text(verbatim: $0)))", bundle: .module) } ?? Text(command.title)
-            ).shortcutHint(id)
+        case (let center?, let command?): CommandControl(command: command, center: center).disabled(scopeDepth == nil && (center.routes[id]?.scopeDepth ?? 0) > 0).shortcutHint(id)
         case (let center?, nil) where center.inventory.commands.isEmpty: EmptyView()
         default: Button(id.rawValue) {}.disabled(true).onAppear { commandLogger.warning("\(center == nil ? "No WindowRoot stands above the button of" : "No view offers") the command \(id.rawValue)") }
         }
@@ -172,12 +168,17 @@ private struct CommandControl: View {
             case .idle, .succeeded, .failed: nil
             }
         let shortcut = center.inventory.shortcuts(running: command).first.map { ShortcutDisplayFormatter.format($0) }
-        return Button(role: presentation.role) {
+        let button = Button(role: presentation.role) {
             let current = center.routes[id] == route && (!isMenu || KeyWindowCommands.shared.owner(of: id) === center) ? center : nil
             current?.run(id)
         } label: {
             CommandLabel(command: command)
         }.disabled(!canSubmit).environment(\.actionExecution, execution).accessibilityValue(value ?? Text(verbatim: ""), isEnabled: value != nil).accessibilityHint(
             shortcut.map { Text(verbatim: $0) } ?? Text(verbatim: ""), isEnabled: shortcut != nil)
+        let help = isMenu ? nil : shortcut.map { Text("\(Text(command.title)) (\(Text(verbatim: $0)))", bundle: .module) } ?? Text(command.title)
+        switch help {
+        case let help?: button.help(help)
+        case nil: button
+        }
     }
 }

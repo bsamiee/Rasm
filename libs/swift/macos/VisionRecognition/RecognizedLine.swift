@@ -1,3 +1,4 @@
+internal import Algorithms
 public import CoreGraphics
 public import Foundation
 internal import NaturalLanguage
@@ -61,11 +62,10 @@ extension String {
         let tokenizer = NLTokenizer(unit: .word)
         tokenizer.setLanguage(language.map(NLLanguage.init(rawValue:)) ?? .undetermined)
         tokenizer.string = self
-        let bounds = startIndex..<endIndex
-        let words = tokenizer.tokens(for: bounds)
-        let gaps = RangeSet(bounds).subtracting(RangeSet(words)).ranges
-        let symbols = gaps.flatMap { self[$0].split(whereSeparator: \.isWhitespace) }
-        return (words.map { self[$0] } + symbols).sorted { left, right in left.startIndex < right.startIndex }
+        let words = tokenizer.tokens(for: startIndex..<endIndex)
+        let starts = chain(CollectionOfOne(startIndex), words.lazy.map(\.upperBound))
+        let pieces = zip(starts, words).lazy.flatMap { start, word in chain(self[start..<word.lowerBound].split(whereSeparator: \.isWhitespace), CollectionOfOne(self[word])) }
+        return Array(chain(pieces, self[(words.last?.upperBound ?? startIndex)...].split(whereSeparator: \.isWhitespace)))
     }
 }
 

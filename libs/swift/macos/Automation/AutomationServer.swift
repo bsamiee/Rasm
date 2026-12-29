@@ -22,7 +22,7 @@ internal import System
 
 // --- [CLAIMS]
 
-private struct ServerClaim: Codable, Hashable, Sendable {
+private struct ServerClaim: Codable, Sendable {
     let prefixes: [String]
     let server: String
     let scope: String
@@ -111,6 +111,9 @@ extension AutomationRequest {
             default: throw .outsideClaim
             }
         }
+        func respond(
+            _ process: ProcessInstance, retaining: Bool = false, _ value: (ApplicationSession) async throws(AutomationError) -> any Encodable & Sendable
+        ) async throws(AutomationError) -> JSONRPC::Server.Response { try await .value(sessions.withSession(for: process, matching: matching, retaining: retaining, value)) }
         switch self {
         case .subscribe: return await Self.subscribe(matching: matching, sessions: sessions, listeningPortLifetime: configuration.listeningPortLifetime, clock: clock)
         case .installations(let name):
@@ -144,12 +147,9 @@ extension AutomationRequest {
             try await watching.withLock(for: process) { () async throws(AutomationError) in await withTaskCancellationShield { await sessions.release(process) } }
             return .value(nil)
         case .interface(let process, let scope, let known):
-            return try await sessions.withSession(for: process, matching: matching, retaining: true) { session async throws(AutomationError) in try await .value(session.interface(scope, known: known))
-            }
-        case .query(let process, let query):
-            return try await sessions.withSession(for: process, matching: matching, retaining: true) { session async throws(AutomationError) in try await .value(session.query(query)) }
-        case .intern(let process, let locators):
-            return try await sessions.withSession(for: process, matching: matching, retaining: true) { session async throws(AutomationError) in await .value(session.intern(locators)) }
+            return try await respond(process, retaining: true) { session async throws(AutomationError) in try await session.interface(scope, known: known) }
+        case .query(let process, let query): return try await respond(process, retaining: true) { session async throws(AutomationError) in try await session.query(query) }
+        case .intern(let process, let locators): return try await respond(process, retaining: true) { session in await session.intern(locators) }
         case .installationsOpening(let document):
             let openers = try await AutomationError.catching { try await Installation.opening(document) }
             let opening = ClaimedListing(openers.listing.filter(isClaimed), defaultURL: openers.defaultURL)
@@ -165,30 +165,23 @@ extension AutomationRequest {
         case .act(let process, let steps, let record, let observe, let through, let batch):
             var policy = configuration.actionPolicy
             (policy.observations, policy.through, policy.batch) = (observe ?? policy.observations, through ?? policy.through, batch ?? policy.batch)
-            return try await sessions.withSession(for: process, matching: matching, retaining: true) { session async throws(AutomationError) in
-                try await .value(session.perform(steps, record: record, policy: policy, clock: clock))
-            }
-        case .activate(let process): return try await sessions.withSession(for: process, matching: matching) { session async throws(AutomationError) in try await .value(session.activate()) }
-        case .quit(let process, let mode, let limit):
-            return try await sessions.withSession(for: process, matching: matching) { session async throws(AutomationError) in try await .value(QuitResult(session.quit(mode, within: limit?.duration)))
-            }
+            return try await respond(process, retaining: true) { session async throws(AutomationError) in try await session.perform(steps, record: record, policy: policy, clock: clock) }
+        case .activate(let process): return try await respond(process) { session async throws(AutomationError) in try await session.activate() }
+        case .quit(let process, let mode, let limit): return try await respond(process) { session async throws(AutomationError) in try await QuitResult(session.quit(mode, within: limit?.duration)) }
         case .dictionary(let url, let instance, let prompting, let within):
             return try await .value(sessions.scriptingDictionary(of: claimed(url), instance: instance, prompting: prompting ?? false, within: within?.duration))
         case .execute(let process, let command, let arguments, let within):
-            return try await sessions.withSession(for: process, matching: matching) { session async throws(AutomationError) in
-                try await .value(ExecuteResult(session.execute(command: command, arguments: arguments, within: within?.duration)))
-            }
+            return try await respond(process) { session async throws(AutomationError) in try await ExecuteResult(session.execute(command: command, arguments: arguments, within: within?.duration)) }
         case .capture(let process, let source, let longestSide, let mode):
-            return try await sessions.withSession(for: process, matching: matching) { session async throws(AutomationError) -> JSONRPC::Server.Response in
+            return try await respond(process) { session async throws(AutomationError) -> any Encodable & Sendable in
                 switch mode {
                 case .still(let annotations, let text, let names):
-                    try await .value(CaptureResult(session.capture(source, longestSide: longestSide, annotations: annotations, recognizeText: text ?? false, nameControls: names ?? false)))
+                    try await CaptureResult(session.capture(source, longestSide: longestSide, annotations: annotations, recognizeText: text ?? false, nameControls: names ?? false))
                 case .recording(let keyFrameLimit, let duration, let movie):
-                    try await .value(
-                        CaptureResult(
-                            session.record(.init(source: source, keyFrameLimit: keyFrameLimit, longestSide: longestSide, movie: movie)) {
-                                (_: @escaping @Sendable (Int) -> Void) async throws(AutomationError) in try await AutomationError.catching { try await clock.sleep(for: duration.duration) }
-                            }))
+                    try await CaptureResult(
+                        session.record(.init(source: source, keyFrameLimit: keyFrameLimit, longestSide: longestSide, movie: movie)) {
+                            (_: @escaping @Sendable (Int) -> Void) async throws(AutomationError) in try await AutomationError.catching { try await clock.sleep(for: duration.duration) }
+                        })
                 }
             }
         case .screen(let longestSide): return try await .value(CaptureResult((frames: Capture.screen(longestSide: longestSide), activation: nil, restored: nil)))
@@ -326,10 +319,7 @@ private struct ScaledImage: Encodable, Sendable {
 public enum AutomationServer: Sendable {
     @MemberwiseInit(.public) public struct Configuration: Sendable {
         public static func defaultSessionPolicy() -> SessionPolicy {
-            var policy = SessionPolicy()
-            policy.accessibility = .allApplications
-            policy.foregroundRecovery = Bundle.main.executableURL.map { executable in (executable.filePath, [recoveryArgument]) }
-            return policy
+            SessionPolicy(accessibility: .allApplications, foregroundRecovery: Bundle.main.executableURL.map { executable in (executable.filePath, [recoveryArgument]) })
         }
 
         public var listeningPortLifetime: Duration = .seconds(2)

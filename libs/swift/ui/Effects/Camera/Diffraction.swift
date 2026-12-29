@@ -1,3 +1,4 @@
+internal import Containers
 internal import CoreGraphics
 internal import Encoding
 public import Imaging
@@ -57,7 +58,7 @@ internal import ShadingLayout
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
-        let side = 2 * Int(min((max(frame.points(reach), 0) / Double(frame.context.pixelLength)).rounded(.up), 4096)) + 1
+        let side = 2 * Int(min((max(frame.points(reach), 0) / Double(frame.context.pixelLength)).rounded(.up), Double(imaging_diffraction_ring_limit / 2))) + 1
         var star = star(over: frame.context.size(of: source), in: frame).held
         star.gamut = frame.context.destination.stored(in: source.pixelFormat).linear.displayEncoding.gamut
         let version = star.version

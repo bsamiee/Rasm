@@ -1,9 +1,10 @@
 package import Foundation
+internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @safe package final class RecordArena {
-    package static let alignment = 16
+    package static let alignment = Int(field_alignment)
 
     private var held = unsafe [UnsafeMutableRawBufferPointer]()
     private var releases: [() -> Void] = []

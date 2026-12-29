@@ -1,3 +1,4 @@
+public import Containers
 internal import Darwin
 internal import MemberwiseInit
 @unsafe @preconcurrency package import Metal
@@ -102,7 +103,7 @@ public struct CameraLens: Equatable, Sendable {
 
 // --- [POSES]
 
-public struct CameraPose: Equatable, Sendable {
+public struct CameraPose: Editable, Equatable, Sendable {
     private static let heights = 1e-9...1e12
 
     public var target: SIMD3<Double>
@@ -195,11 +196,6 @@ public struct CameraPose: Equatable, Sendable {
 
     private func across(_ image: SIMD2<Double>) -> SIMD3<Double> { right * image.x + up * image.y }
 
-    private func with(_ edit: (inout Self) -> Void) -> Self {
-        var pose = self
-        edit(&pose)
-        return pose
-    }
 }
 
 // --- [CAMERAS]

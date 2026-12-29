@@ -55,11 +55,11 @@ public struct PointerSample: Equatable, Sendable {
 
     private static var pressedButtons: MouseButton.Mask { MouseButton.Mask(rawValue: NSEvent.pressedMouseButtons) }
 
-    func hover(over location: CGPoint?, on channel: SurfaceInteractionChannel?) -> PointerSample? {
-        switch (isPressed, location) {
+    func hover(over place: HoverPlace, on channel: SurfaceInteractionChannel?) -> PointerSample? {
+        switch (isPressed, place) {
         case (true, _): nil
-        case (false, let location?): sample(at: location, timestamp: ProcessInfo.processInfo.systemUptime, buttons: Self.pressedButtons, pen: Tablet.shared.hovering, on: channel)
-        case (false, nil): leave()
+        case (false, .inside(let location)): sample(at: location, timestamp: ProcessInfo.processInfo.systemUptime, buttons: Self.pressedButtons, pen: Tablet.shared.hovering, on: channel)
+        case (false, .outside), (false, .refused): leave()
         }
     }
 
@@ -114,18 +114,11 @@ struct PointerSampling<Outline: Shape, Space: CoordinateSpaceProtocol>: ViewModi
     @State private var sampler = PointerSampler()
 
     func body(content: Content) -> some View {
-        content.modifier(
-            HoverTracking(outline: outline, space: space, isEnabled: isEnabled) { place in
-                switch place {
-                case .inside(let location): report(sampler.hover(over: location, on: channel))
-                case .outside, .refused: report(sampler.hover(over: nil, on: channel))
-                }
-            }
-        ).modifier(
+        content.modifier(HoverTracking(outline: outline, space: space, isEnabled: isEnabled) { place in sampler.hover(over: place, on: channel).map(perform) }).modifier(
             ContactModifier(
                 rule: Contact.Rule(isCancelledByEscape: false), space: space, isEnabled: isEnabled && followsPress, shouldBegin: { contact in !contact.modifiers.contains(.control) },
-                changed: { contact in report(sampler.press(contact, isInside: contains(contact.location), on: channel)) },
-                ended: { contact in report(sampler.release(contact, isInside: contact.map { contains($0.location) } ?? false, on: channel)) })
+                changed: { contact in sampler.press(contact, isInside: contains(contact.location), on: channel).map(perform) },
+                ended: { contact in sampler.release(contact, isInside: contact.map { contains($0.location) } ?? false, on: channel).map(perform) })
         ).background {
             GeometryReader { proxy in
                 Color.clear.onChange(of: proxy.frame(in: space), initial: true) { _, frame in
@@ -137,13 +130,6 @@ struct PointerSampling<Outline: Shape, Space: CoordinateSpaceProtocol>: ViewModi
     }
 
     private func contains(_ location: CGPoint) -> Bool { sampler.bounds.contains(location) && (Outline.self == Rectangle.self || outline.path(in: sampler.bounds).contains(location)) }
-
-    private func report(_ sample: PointerSample?) {
-        switch sample {
-        case let sample?: perform(sample)
-        case nil: break
-        }
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

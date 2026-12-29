@@ -242,8 +242,9 @@ private struct SocketReply: Decodable { let result: WindowControlReply }
 
     @Test(
         arguments: [
-            (PlacementPreset.leftThird.command, PlacementPreset.rightThird.command), (PlacementPreset.topLeft.command, PlacementPreset.bottomRight.command),
-            (PlacementPreset.doubleWidth.command, PlacementPreset.halveWidth.command),
+            (PlacementPreset.grid(cell: GridCell(columns: 3, rows: 1)).command, PlacementPreset.grid(cell: GridCell(columns: 3, rows: 1, column: 2)).command),
+            (PlacementPreset.grid(cell: GridCell(columns: 2, rows: 2)).command, PlacementPreset.grid(cell: GridCell(columns: 2, rows: 2, column: 1, row: 1)).command),
+            (PlacementPreset.scale(axis: .horizontal, factor: 2).command, PlacementPreset.scale(axis: .horizontal, factor: 0.5).command),
             (.place(.grid(GridCell(columns: 3, rows: 2, columnSpan: 2))), .place(.grid(GridCell(columns: 3, rows: 2, column: 1, row: 1, columnSpan: 2)))),
             (.tile(.focus(direction: .up)), .tile(.focus(direction: .down))), (.strip(.moveColumn(offset: 3)), .strip(.moveColumn(offset: -3))), (.space(.next), .space(.previous)),
             (.stash(edge: .left), .unstash(edge: .left))

@@ -20,11 +20,11 @@ public struct RadialMenuAppearance: Hashable, Sendable {
     public var hubRadiusMultiplier: Double
     public var slotRingFraction: Double
 
-    public init(highlightScale: CGFloat = 1.08, minimumHubDiameter: CGFloat? = nil, hubRadiusMultiplier: Double = 1.45, slotRingFraction: Double = 0.52) {
-        self.highlightScale = highlightScale.positiveFinite ?? 1.08
+    public init(highlightScale: CGFloat? = nil, minimumHubDiameter: CGFloat? = nil, hubRadiusMultiplier: Double? = nil, slotRingFraction: Double? = nil) {
+        self.highlightScale = highlightScale.flatMap(\.positiveFinite) ?? 1.08
         self.minimumHubDiameter = minimumHubDiameter.flatMap(\.nonnegativeFinite)
-        self.hubRadiusMultiplier = hubRadiusMultiplier.positiveFinite ?? 1.45
-        self.slotRingFraction = slotRingFraction.positiveFinite ?? 0.52
+        self.hubRadiusMultiplier = hubRadiusMultiplier.flatMap(\.positiveFinite) ?? 1.45
+        self.slotRingFraction = slotRingFraction.flatMap(\.positiveFinite) ?? 0.52
     }
 }
 
@@ -220,14 +220,7 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
     }
 
     private func step(_ direction: MoveCommandDirection) {
-        let heading: Double? =
-            switch (direction, layoutDirection) {
-            case (.up, _): 0
-            case (.right, .leftToRight), (.left, .rightToLeft): 90
-            case (.down, _): 180
-            case (.left, .leftToRight), (.right, .rightToLeft): 270
-            @unknown default: nil
-            }
+        let heading = direction.edge(in: layoutDirection).map { RadialState.degrees(of: $0.outwardNormal) }
         switch (drag, heading) {
         case (nil, let heading?) where isEnabled: move(to: resting.stepping(toward: heading, hasCenter: centerItem?.isEnabled == true, eligibleSlots: availableSlots, metrics: metrics))
         default: break

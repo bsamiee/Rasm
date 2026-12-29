@@ -8,7 +8,7 @@ internal import OrderedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ElementSnapshotRequest: Hashable, Sendable {
+@MemberwiseInit(.public) public struct ElementSnapshotRequest: Hashable, Sendable {
     public struct Details: OptionSet, Hashable, Sendable {
         public static let actions = Self(rawValue: 1 << 0)
         public static let settableValue = Self(rawValue: 1 << 1)
@@ -24,29 +24,14 @@ public struct ElementSnapshotRequest: Hashable, Sendable {
     }
 
     public var attributes: [NSAccessibility.Attribute]
-    public var details: Details
-    public var retryingOmissions: Bool
-    public var excludingProtectedContent = false
+    public var details: Details = []
     public var counting: [NSAccessibility.Attribute] = []
     public var checkingSettable: [NSAccessibility.Attribute] = []
+    @Init(.public) private var rolesByAttribute: [NSAccessibility.Attribute: Set<NSAccessibility.Role>] = [:]
+    @Init(.public) private var rolesByDetail: [Details: Set<NSAccessibility.Role>] = [:]
+    public var retryingOmissions: Bool = false
+    public var excludingProtectedContent: Bool = false
     public var excludingActionDescriptions: Set<NSAccessibility.Action> = []
-    private let rolesByAttribute: [NSAccessibility.Attribute: Set<NSAccessibility.Role>]
-    private let rolesByDetail: [Details: Set<NSAccessibility.Role>]
-
-    public init(
-        attributes: [NSAccessibility.Attribute], details: Details = [], counting: [NSAccessibility.Attribute] = [], checkingSettable: [NSAccessibility.Attribute] = [], retryingOmissions: Bool = false,
-        excludingProtectedContent: Bool = false
-    ) {
-        self.init(attributes: attributes, details: details, rolesByAttribute: [:], rolesByDetail: [:], retryingOmissions: retryingOmissions)
-        self.counting = counting
-        self.checkingSettable = checkingSettable
-        self.excludingProtectedContent = excludingProtectedContent
-    }
-
-    package init(
-        attributes: [NSAccessibility.Attribute], details: Details, rolesByAttribute: [NSAccessibility.Attribute: Set<NSAccessibility.Role>], rolesByDetail: [Details: Set<NSAccessibility.Role>],
-        retryingOmissions: Bool = false
-    ) { (self.attributes, self.details, self.rolesByAttribute, self.rolesByDetail, self.retryingOmissions) = (attributes, details, rolesByAttribute, rolesByDetail, retryingOmissions) }
 
     fileprivate var hasRoleProfiles: Bool { !rolesByAttribute.isEmpty || !rolesByDetail.isEmpty }
 
@@ -299,6 +284,16 @@ extension Element {
     }
 }
 
+extension Array where Element == [AXElementHandle] {
+    func failures<Target>(in bindings: [AXElementHandle: Result<Target, AccessibilityError>]) -> [Int: [AccessibilityError]] {
+        Dictionary(
+            uniqueKeysWithValues: enumerated().compactMap { index, handles in
+                let errors = handles.compactMap { bindings[$0]?[case: \.failure] }
+                return errors.isEmpty ? nil : (index, errors)
+            })
+    }
+}
+
 extension ElementSnapshot where Reference == AXElementHandle {
     func binding(to root: Element) -> @Sendable (Element) -> Result<ElementSnapshot<Element>, AccessibilityError> {
         let references = observations.map { $0.observation.projected?.references ?? [] }
@@ -314,12 +309,7 @@ extension ElementSnapshot where Reference == AXElementHandle {
                         }
                     }
                 }
-                let failures = Dictionary(
-                    uniqueKeysWithValues: references.enumerated().compactMap { index, handles -> (Int, [AccessibilityError])? in
-                        let errors = handles.compactMap { bindings[$0]?[case: \.failure] }
-                        return errors.first.map { _ in (index, errors) }
-                    })
-                let projected = projecting(id: element, failures: failures) { observation in observation.resolving { bindings[$0]?[case: \.success] } }
+                let projected = projecting(id: element, failures: references.failures(in: bindings)) { observation in observation.resolving { bindings[$0]?[case: \.success] } }
                 _ = try element.receiver()
                 return projected
             }
@@ -416,7 +406,7 @@ extension AXUIElement {
             default: nil
             }
         let counts = Dictionary(uniqueKeysWithValues: OrderedSet(request.counting).map { name in (name, sample { () throws(AccessibilityError) in try attributeCount(name, until: deadline) }) })
-        let writable = OrderedSet(request.checkingSettable).union([NSAccessibility.Attribute.value].filter { _ in details.contains(.settableValue) })
+        let writable = OrderedSet(request.checkingSettable).union(details.contains(.settableValue) ? [.value] : [])
         let writability = Dictionary(uniqueKeysWithValues: writable.map { name in (name, sample { () throws(AccessibilityError) in try isSettable(name, until: deadline) }) })
         let collection: NSAccessibility.Attribute = role?.rowAttribute ?? .rows
         let rowCount: Result<Int, AccessibilityError>? =

@@ -1,4 +1,5 @@
 internal import BenchmarkSupport
+internal import Containers
 internal import Effects
 internal import Fixtures
 @unsafe @preconcurrency internal import Metal
@@ -11,18 +12,19 @@ struct Workload: Editable, Sendable {
     fileprivate let regime: String
     fileprivate let prepare: @Sendable (Stage) async throws(any Error) -> @Sendable (_ step: Int) throws(RenderingError) -> [Pass]
     var costs: Set<BenchmarkSupport.Measurement> = [.timed]
-    var size = SIMD2(1_920, 1_080)
-    var subject = Subject.photograph
+    var size = Stage.fullHD
+    var subject = Stage.Subject.photograph
     var timesPasses = false
     fileprivate var ranges: (light: ClosedRange<Double>, detail: ClosedRange<Double>, changed: ClosedRange<Double>) = (0.9...1.1, 0.5...2, 0.5...1)
 }
 
 extension Workload {
-    static func passes(_ operation: String, _ regime: String, _ prepare: @escaping @Sendable (Stage) async throws(any Error) -> @Sendable (_ step: Int) throws(RenderingError) -> [Pass]) -> Self {
-        Self(operation: operation, regime: regime, prepare: prepare)
+    static func passes(_ operation: Any.Type, _ regime: String, _ prepare: @escaping @Sendable (Stage) async throws(any Error) -> @Sendable (_ step: Int) throws(RenderingError) -> [Pass]) -> Self {
+        Self(operation: String(describing: operation), regime: regime, prepare: prepare)
     }
 
-    init(_ operation: String, _ regime: String, draw prepare: @escaping @Sendable (Stage) async throws(any Error) -> @Sendable (_ step: Int, _ graph: inout PassGraph) throws(RenderingError) -> Void) {
+    init(_ type: Any.Type, _ regime: String, draw prepare: @escaping @Sendable (Stage) async throws(any Error) -> @Sendable (_ step: Int, _ graph: inout PassGraph) throws(RenderingError) -> Void) {
+        let operation = String(describing: type)
         self.init(
             operation: operation, regime: regime,
             prepare: { stage in
@@ -32,12 +34,12 @@ extension Workload {
     }
 
     init<Drawn: ComputeEffect>(_ regime: String, from start: Double = 0, effect make: @escaping @Sendable (Stage) async throws(any Error) -> Drawn) {
-        self.init(String(describing: Drawn.self), regime) { stage in
+        self.init(Drawn.self, regime) { stage in
             let effect = try await make(stage)
             let (session, frame) = (ComputeEffectSession(device: stage.device), EffectFrame(covering: stage.output))
             return { step, graph throws(RenderingError) in
-                let textures = EffectTextures(source: stage.photographs[step % 2], destination: stage.output, session: session)
-                try graph.encode(effect, textures, in: frame.at(start + Double(step) / 60))
+                let textures = EffectTextures(source: stage.photograph(at: step), destination: stage.output, session: session)
+                try graph.encode(effect, textures, in: frame.at(start + Stage.time(at: step)))
             }
         }
     }
@@ -46,16 +48,8 @@ extension Workload {
 
     // --- [CLAIMS]
 
-    func shows(light: ClosedRange<Double> = 0.9...1.1, detail: ClosedRange<Double> = 0.5...2, changed: ClosedRange<Double> = 0.5...1) -> Self {
-        with { workload in workload.ranges = (light, detail, changed) }
-    }
-
-    fileprivate func judge(_ picture: Raster<SIMD4<Float16>>, of source: Raster<SIMD4<Float16>>) throws(WrongPicture) -> Bool {
-        let found = WrongPicture(light: picture.light / source.light, detail: picture.detail / source.detail, changed: picture.changed(from: source))
-        return switch ranges.light ~= found.light && ranges.detail ~= found.detail && ranges.changed ~= found.changed {
-        case true: true
-        case false: throw found
-        }
+    func shows(light: ClosedRange<Double>? = nil, detail: ClosedRange<Double>? = nil, changed: ClosedRange<Double>? = nil) -> Self {
+        with { workload in workload.ranges = (light ?? ranges.light, detail ?? ranges.detail, changed ?? ranges.changed) }
     }
 
     func register() {
@@ -71,12 +65,6 @@ extension Workload {
     }
 }
 
-private struct WrongPicture: Error {
-    let light: Double
-    let detail: Double
-    let changed: Double
-}
-
 private actor Frames {
     struct Cost: Sendable {
         let gpuNs: Int
@@ -87,6 +75,7 @@ private actor Frames {
     enum Fault: Error {
         case unsettled
         case untimed(GPUCommitMetrics, after: Double)
+        case wrongPicture(light: Double, detail: Double, changed: Double)
     }
 
     private let workload: Workload
@@ -164,8 +153,14 @@ private actor Frames {
     func check() async throws(any Error) -> Bool {
         _ = try await waiting?.completion()
         _ = try await stage.renderer.run([.copy(from: stage.picture(.rgba16) { _ in SIMD4(repeating: .nan) }, to: stage.output)])
-        let source = stage.photographs[submitted % 2]
+        let source = stage.photograph(at: submitted)
         _ = try await submit().completion()
-        return try await workload.judge(stage.renderer.reading(stage.output), of: stage.renderer.reading(source))
+        let (picture, reference) = try await (stage.renderer.reading(stage.output), stage.renderer.reading(source))
+        let (light, detail, changed) = (picture.light / reference.light, picture.detail / reference.detail, picture.changed(from: reference))
+        let ranges = workload.ranges
+        return switch ranges.light ~= light && ranges.detail ~= detail && ranges.changed ~= changed {
+        case true: true
+        case false: throw Fault.wrongPicture(light: light, detail: detail, changed: changed)
+        }
     }
 }

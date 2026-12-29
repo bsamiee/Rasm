@@ -30,12 +30,14 @@ extension RenderingError {
             default: nil
             }
         let failure = NSError(domain: "Materials", code: Int(status.rawValue), userInfo: message.isEmpty ? [:] : [NSLocalizedDescriptionKey: message])
-        self = reason.map { reason in .refused(Refusal(reason, at: place.isEmpty ? nil : place, row: index == 0 ? nil : index - 1, value: value, stating: message)) } ?? .operationFailed(status, failure)
+        self =
+            reason.map { reason in .refused(Refusal(reason, at: place.isEmpty ? nil : place, row: index == 0 ? nil : index - 1, value: value, stating: message)) } ?? .operationFailed(status, failure)
     }
 
     func shown(at place: String?) -> Self {
         switch (self, place) {
-        case (.refused(let refusal), let place?) where refusal.place == nil: .refused(Refusal(refusal.reason, at: place, row: refusal.row, value: refusal.value, stating: "\(place): \(refusal.description)"))
+        case (.refused(let refusal), let place?) where refusal.place == nil:
+            .refused(Refusal(refusal.reason, at: place, row: refusal.row, value: refusal.value, stating: "\(place): \(refusal.description)"))
         default: self
         }
     }

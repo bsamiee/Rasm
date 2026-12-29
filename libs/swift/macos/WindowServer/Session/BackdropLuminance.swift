@@ -7,13 +7,13 @@ internal import Synchronization
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct SilenceWatch: Equatable {
-    static let limit = 5
-
+    let limit: Int
     private(set) var restarts = 0
 
+    init(limit: Int = 5) { self.limit = limit }
+
     mutating func needsRestart(after readings: Int, isVisible: Bool) -> Bool {
-        let isSilent = readings == 0 && isVisible
-        let needsRestart = isSilent && restarts < Self.limit
+        let needsRestart = readings == 0 && isVisible && restarts < limit
         restarts = readings > 0 ? 0 : restarts + (needsRestart ? 1 : 0)
         return needsRestart
     }
@@ -41,16 +41,19 @@ private final class LuminanceReports: NSObject, CABackdropLayerDelegate, Sendabl
 
 public final class BackdropLuminanceView: NSView {
     public let values: AsyncStream<Double>
-    private let interval: Duration
+    private let silenceTimeout: Duration
     private let reports: LuminanceReports
     private let probe: CABackdropLayer?
-    private var silence = SilenceWatch()
+    private var silence: SilenceWatch
     private var watch: Task<Void, Never>?
 
-    public init(interval: Duration = .milliseconds(250), region: CGRect = .zero) {
+    public init(interval: Duration = .milliseconds(250), region: CGRect = .zero, restartLimit: Int? = nil, silenceTimeout: Duration? = nil) {
         let (values, continuation) = AsyncStream<Double>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let isAvailable = OverlaySurface.capabilities.contains(.backdropLuminance)
-        (self.values, self.interval, reports, probe) = (values, interval, LuminanceReports(continuation), isAvailable ? CABackdropLayer() : nil)
+        self.values = values
+        self.silenceTimeout = max(interval, silenceTimeout ?? max(.milliseconds(500), interval * 4))
+        silence = restartLimit.map(SilenceWatch.init(limit:)) ?? SilenceWatch()
+        (reports, probe) = (LuminanceReports(continuation), isAvailable ? CABackdropLayer() : nil)
         super.init(frame: .zero)
         wantsLayer = true
         switch probe {
@@ -81,14 +84,14 @@ public final class BackdropLuminanceView: NSView {
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         watch?.cancel()
-        silence = SilenceWatch()
+        silence = SilenceWatch(limit: silence.limit)
         withdraw()
         watch = unsafe window == nil || probe == nil ? nil : follow()
     }
 
     private func follow() -> Task<Void, Never> {
         insert()
-        let ticks = AsyncTimerSequence(interval: max(.milliseconds(500), interval * 4), clock: .continuous)
+        let ticks = AsyncTimerSequence(interval: silenceTimeout, clock: .continuous)
         return Task { [weak self] in await ticks.forEach { _ in self?.restartIfSilent() } }
     }
 

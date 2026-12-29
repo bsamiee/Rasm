@@ -27,9 +27,9 @@ public struct RecordLayout: Equatable, Sendable {
         let isSigned: Bool
         let limits: ClosedRange<Double>
         package let parameter: RecordParameter?
-        let row: [RecordLayout]
+        let row: RecordLayout?
 
-        init(name: String, offset: Int, length: Int, scalar: Scalar, isSigned: Bool = false, parameter: RecordParameter? = nil, row: [RecordLayout] = []) {
+        init(name: String, offset: Int, length: Int, scalar: Scalar, isSigned: Bool = false, parameter: RecordParameter? = nil, row: RecordLayout? = nil) {
             (self.name, self.offset, self.length, self.scalar) = (name, offset, length, scalar)
             (self.isSigned, self.parameter, self.row) = (isSigned, parameter, row)
             let stated = parameter.flatMap { parameter in parameter.kind == .color ? nil : parameter.limits } ?? -.infinity ... .infinity
@@ -57,7 +57,7 @@ public struct RecordLayout: Equatable, Sendable {
         fileprivate func holds(_ other: Self, at place: Int) -> Bool { !scalar.isNumber || !other.scalar.isNumber || (offset, length, scalar) == (place, other.length, other.scalar) }
 
         func holds(_ value: Double) -> Bool {
-            let half = Double(sign: .plus, exponent: 8 * length - 1, significand: 1)
+            let half = Double(sign: .plus, exponent: UInt8.bitWidth * length - 1, significand: 1)
             return scalar == .real || value.rounded() == value && (isSigned ? -half..<half : 0..<(2 * half)).contains(value)
         }
 
@@ -70,8 +70,8 @@ public struct RecordLayout: Equatable, Sendable {
         }
 
         @unsafe package func value(in record: UnsafeRawBufferPointer) -> Double {
-            let bits = unsafe record[place].reversed().reduce(UInt64.zero) { bits, byte in bits << 8 | UInt64(byte) }
-            let unused = 64 - 8 * length
+            let bits = unsafe record[place].reversed().reduce(UInt64.zero) { bits, byte in bits << UInt8.bitWidth | UInt64(byte) }
+            let unused = UInt64.bitWidth - UInt8.bitWidth * length
             return switch (scalar, length) {
             case (.real, 2): Double(Float16(bitPattern: UInt16(bits)))
             case (.real, 4): Double(Float(bitPattern: UInt32(bits)))
@@ -107,16 +107,11 @@ public struct RecordLayout: Equatable, Sendable {
         case members([(name: String, offset: Int, content: Self)])
         case array(Self, count: Int, stride: Int)
 
-        fileprivate static func numbers(_ scalar: parameter_scalar, count: Int, stating parameter: RecordParameter) -> Self {
-            let isReal = [parameter_scalar_float32, parameter_scalar_float16].contains(scalar)
-            return .scalars(isReal ? .real : .integer, width: Int(parameter_scalar_size(scalar)), count: count, isSigned: scalar == parameter_scalar_int32, stating: parameter)
-        }
-
         fileprivate func fields(named name: String = "", at offset: Int = 0) -> [(field: Field, part: Range<Int>?)] {
             switch self {
             case .scalars(let scalar, let width, let count, let isSigned, let parameter):
                 return (0..<count).map { lane in (field: Field(name: name, offset: offset + lane * width, length: width, scalar: scalar, isSigned: isSigned, parameter: parameter), part: nil) }
-            case .rows(let row, let width): return [(field: Field(name: name, offset: offset, length: width, scalar: .opaque, row: [row]), part: nil)]
+            case .rows(let row, let width): return [(field: Field(name: name, offset: offset, length: width, scalar: .opaque, row: row), part: nil)]
             case .members(let members):
                 let inner = members.flatMap { member -> [(field: Field, part: Range<Int>?)] in
                     member.content.fields(named: name.isEmpty ? member.name : "\(name).\(member.name)", at: offset + member.offset)
@@ -149,8 +144,11 @@ public struct RecordLayout: Equatable, Sendable {
 
     package init(stride: Int, listing members: [(parameter: RecordParameter, scalar: parameter_scalar?, offset: Int, lanes: Int, count: Int, stride: Int)]) {
         let placed = members.map { member -> (name: String, offset: Int, content: Content) in
-            let numbers = member.scalar.map { scalar in Content.numbers(scalar, count: member.lanes, stating: member.parameter) }
-            let entry: Content = numbers ?? .scalars(.opaque, width: member.stride, stating: member.parameter)
+            let entry: Content =
+                member.scalar.map { scalar in
+                    let kind: Scalar = scalar == parameter_scalar_float32 || scalar == parameter_scalar_float16 ? .real : .integer
+                    return .scalars(kind, width: Int(parameter_scalar_size(scalar)), count: member.lanes, isSigned: scalar == parameter_scalar_int32, stating: member.parameter)
+                } ?? .scalars(.opaque, width: member.stride, stating: member.parameter)
             return (name: member.parameter.name, offset: member.offset, content: member.count == 0 ? entry : .array(entry, count: member.count, stride: member.stride))
         }
         self.init(stride: stride, isRecord: true, Content.members(placed).fields())
@@ -163,8 +161,10 @@ public struct RecordLayout: Equatable, Sendable {
 
     public init<Element: BitwiseCopyable>(of type: Element.Type) {
         self = Self.known.value(forKey: ObjectIdentifier(type)) {
-            let marks = (0..<2).map { place in Self.filled(Element.self) { offset in UInt8(truncatingIfNeeded: offset >> (8 * place)) } }
-            return Self(Content(Prototype(zero: Self.filled(Element.self) { _ in 0 }, marks: marks)), stride: MemoryLayout<Element>.stride)
+            let stride = MemoryLayout<Element>.stride
+            let shifts = Swift.stride(from: 0, to: Int.bitWidth - (stride - 1).leadingZeroBitCount, by: UInt8.bitWidth)
+            let marks = shifts.map { shift in Self.filled(Element.self) { offset in UInt8(truncatingIfNeeded: offset >> shift) } }
+            return Self(Content(Prototype(zero: Self.filled(Element.self) { _ in 0 }, marks: marks)), stride: stride)
         }
     }
 
@@ -208,7 +208,7 @@ public struct RecordLayout: Equatable, Sendable {
         switch (isRecord && host.isRecord, stride == host.stride) {
         case (true, false): return .recordSize(binding: binding, host: host.stride, shader: stride)
         case (true, true), (false, _):
-            let period = stride > 0 && host.stride > 0 ? (1...host.stride).first { ($0 * stride).isMultiple(of: host.stride) } ?? 0 : 0
+            let period = stride > 0 && host.stride > 0 ? host.stride / stride.greatestCommonDivisor(with: host.stride) : 0
             return product(0..<min(period, count), fields.filter { $0.length > 0 }).firstNonNil { index, field in
                 let offset = field.offset + index * stride
                 let place = offset % host.stride
@@ -248,7 +248,7 @@ private struct Prototype {
 
     var offset: Int {
         func first<Value>(_ value: Value) -> Int { withUnsafeBytes(of: value) { bytes in unsafe bytes.first.map(Int.init) ?? 0 } }
-        return marks.enumerated().reduce(0) { offset, mark in offset | _openExistential(mark.element, do: first) << (8 * mark.offset) }
+        return marks.reversed().reduce(0) { offset, mark in offset << UInt8.bitWidth | _openExistential(mark, do: first) }
     }
 
     var shape: (style: Mirror.DisplayStyle?, isPlain: Bool) {
@@ -336,7 +336,7 @@ extension RecordLayout.Content {
         return families.firstNonNil { first, width in
             let index = Int(type.rawValue) - Int(first.rawValue)
             let rows = index % 3 + 2
-            return (0..<9).contains(index) ? .array(.scalars(.real, width: width, count: rows), count: index / 3 + 2, stride: (rows == 3 ? 4 : rows) * width) : nil
+            return (0..<9).contains(index) ? .array(.scalars(.real, width: width, count: rows), count: index / 3 + 2, stride: rows.nextPowerOfTwo * width) : nil
         }
     }
 }

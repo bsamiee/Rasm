@@ -23,7 +23,7 @@ struct Defect: Error { let error: any Error }
 struct Fault: Encodable, Sendable {
     fileprivate static let cause = "Cause"
 
-    private enum CodingKeys: String, CodingKey {
+    fileprivate enum CodingKeys: String, CodingKey {
         case tag = "_tag"
         case code
         case message
@@ -41,7 +41,7 @@ struct Fault: Encodable, Sendable {
 
     init?(_ failure: any Error, in dialect: Dialect) {
         let error = (failure as? Defect)?.error ?? failure
-        let message = error.causes(maximumDepth: 0).map(\.message).joined()
+        let message = error.encodedMessage
         switch (dialect.failures, error) {
         case (_, JSONRPCError.refused(let object)): self.init(object.code, object.message, data: object.data)
         case (.causes, _): self.init(.init(rawValue: 0), tag: Self.cause, message, data: [Reason(failure)])
@@ -66,12 +66,6 @@ struct Fault: Encodable, Sendable {
 }
 
 struct Refusal: Decodable {
-    private enum CodingKeys: String, CodingKey {
-        case tag = "_tag"
-        case message
-        case data
-    }
-
     @TaggedDecodable(cases: .capitalized) fileprivate enum Reason {
         case fail(error: JSONValue = .null)
         case die(defect: JSONValue = .null)
@@ -81,7 +75,7 @@ struct Refusal: Decodable {
     let failure: JSONRPCError
 
     init(from decoder: any Decoder) throws(any Error) {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let fields = try decoder.container(keyedBy: Fault.CodingKeys.self)
         let tag = try? fields.decode(String.self, forKey: .tag)
         let reasons = try tag == Fault.cause ? fields.decode([Reason].self, forKey: .data) : []
         let message = try fields.decode(String.self, forKey: .message)

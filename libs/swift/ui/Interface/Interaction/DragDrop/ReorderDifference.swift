@@ -40,8 +40,7 @@ private struct ReorderItem: ViewModifier {
     @Environment(\.reorderScope) private var scope
 
     func body(content: Content) -> some View {
-        ZStack(alignment: .leading) { content }.accessibilityActions(category: .edit) { ReorderButtons(id) }.onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow], phases: [.down, .repeat])
-        { press in
+        ZStack(alignment: .leading) { content }.accessibilityActions(category: .edit) { ReorderButtons(id) }.onKeyPress(keys: KeyEquivalent.arrows, phases: [.down, .repeat]) { press in
             let edge = press.heldModifiers == modifiers ? press.key.edge(in: layoutDirection) : nil
             let move = edge.flatMap { edge in scope?.moves(id).first { $0.edge == edge } }
             move?.perform()
@@ -125,18 +124,6 @@ extension OrderedDictionary where Value: RangeReplaceableCollection, Value.Eleme
             var updated = mapValues { items in items.filter { !requested.contains($0.id) } }
             updated[destination.collectionID] = target
             return updated
-        }
-    }
-}
-
-extension KeyEquivalent {
-    fileprivate func edge(in layoutDirection: LayoutDirection) -> Edge? {
-        switch (self, layoutDirection) {
-        case (.upArrow, _): .top
-        case (.downArrow, _): .bottom
-        case (.leftArrow, .leftToRight), (.rightArrow, .rightToLeft): .leading
-        case (.rightArrow, .leftToRight), (.leftArrow, .rightToLeft): .trailing
-        default: nil
         }
     }
 }

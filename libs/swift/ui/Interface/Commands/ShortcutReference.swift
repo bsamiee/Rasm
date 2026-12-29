@@ -85,17 +85,19 @@ extension Command {
 extension CommandCenter {
     fileprivate func shortcutListings(in locale: Locale) -> [ShortcutListing] {
         let centers = sequence(first: self, next: \.parent)
-        let sections = centers.flatMap { center in center.sections.map { section in (center: center, section: section) } }
-        return sections.enumerated().flatMap { offset, entry in
-            entry.section.commands.compactMap { command in entry.center.shortcutListing(of: command, under: entry.section.title, at: offset, in: locale) }
-        }.uniqued(on: \.id)
-    }
-
-    private func shortcutListing(of command: Command, under section: LocalizedStringResource, at offset: Int, in locale: Locale) -> ShortcutListing? {
-        let taken = collisions.filter { collision in collision.blocked == command.id }.compactMap { collision in
-            inventory[collision.command].map { owner in (shortcut: ShortcutDisplayFormatter.format(collision.shortcut), owner: owner.title) }
+        let sections = centers.flatMap { center in
+            let blocked = Dictionary(grouping: center.collisions, by: \.blocked)
+            return center.sections.map { section in (inventory: center.inventory, section: section, blocked: blocked) }
         }
-        let printed = command.shortcuts.map { shortcut in ShortcutDisplayFormatter.format(shortcut) } + taken.map(\.shortcut)
-        return printed.isEmpty ? nil : ShortcutListing(command: command, section: section, sectionOffset: offset, taken: taken, candidate: command.candidate(in: locale, keywords: printed))
+        return sections.enumerated().flatMap { offset, entry in
+            entry.section.commands.compactMap { command -> ShortcutListing? in
+                let taken = (entry.blocked[command.id] ?? []).compactMap { collision in
+                    entry.inventory[collision.command].map { owner in (shortcut: ShortcutDisplayFormatter.format(collision.shortcut), owner: owner.title) }
+                }
+                let printed = command.shortcuts.map { shortcut in ShortcutDisplayFormatter.format(shortcut) } + taken.map(\.shortcut)
+                return printed.isEmpty
+                    ? nil : ShortcutListing(command: command, section: entry.section.title, sectionOffset: offset, taken: taken, candidate: command.candidate(in: locale, keywords: printed))
+            }
+        }.uniqued(on: \.id)
     }
 }

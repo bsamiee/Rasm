@@ -16,6 +16,8 @@ public import SwiftUI
     public var handleBorder: CGFloat = 2
     public var selectedHandleBorder: CGFloat = 2.5
     public var handleShadowRadius: CGFloat = 2
+    public var meshColumns: Int = 2
+    public var meshRows: Int = 2
 }
 
 private enum GradientKind: CaseIterable {
@@ -70,15 +72,18 @@ public struct GradientEditor: View {
 
     private func reshape(_ kind: GradientKind) {
         let geometry = fill.geometry
-        let standard: GradientFill.Geometry? =
-            switch kind {
-            case .linear: .linear(angleDegrees: geometry.angle)
-            case .radial: .radial(center: geometry.center)
-            case .angular: .angular(center: geometry.center, angleDegrees: geometry.angle)
-            case .mesh: ColorMesh(columns: 2, rows: 2) { place in fill.gradient.color(at: place.x) ?? .white }.map(GradientFill.Geometry.mesh)
-            }
         shapes[geometry.kind] = geometry
-        $fill.set(GradientFill(gradient: fill.gradient, geometry: shapes[kind] ?? standard ?? geometry))
+        let next: GradientFill.Geometry =
+            switch (shapes[kind], kind) {
+            case (let saved?, _): saved
+            case (nil, .linear): .linear(angleDegrees: geometry.angle)
+            case (nil, .radial): .radial(center: geometry.center)
+            case (nil, .angular): .angular(center: geometry.center, angleDegrees: geometry.angle)
+            case (nil, .mesh):
+                ColorMesh(columns: max(2, theme.gradientEditor.meshColumns), rows: max(2, theme.gradientEditor.meshRows)) { place in fill.gradient.color(at: place.x) ?? .white }.map(
+                    GradientFill.Geometry.mesh) ?? geometry
+            }
+        $fill.part(\.geometry).set(next)
     }
 
     // --- [PREVIEW]
@@ -90,10 +95,10 @@ public struct GradientEditor: View {
                 ColorCheckerboard().overlay(Rectangle().fill(fill.shapeStyle())).clipShape(shape).hairlineBorder(.theme(.border), in: shape).accessibilityHidden(true)
                 switch fill.geometry {
                 case .linear: EmptyView()
-                case .radial, .angular: GradientPoint(title: Text(.center), color: .white, size: proxy.size, isSelected: true, session: $fill.part(\.geometry.center.point)) {}
+                case .radial, .angular: GradientHandle.point(title: Text(.center), color: .white, size: proxy.size, isSelected: true, session: $fill.part(\.geometry.center.point)) {}
                 case .mesh(let mesh):
                     ForEach(mesh.points.enumerated(), id: \.offset) { index, vertex in
-                        GradientPoint(
+                        GradientHandle.point(
                             title: Text("Point \(index + 1)", bundle: .module), color: vertex.color, size: proxy.size, isSelected: index == selectedPoint,
                             session: point(index, of: mesh).part(\.anchor)
                         ) { selectedPoint = index }
@@ -144,30 +149,6 @@ public struct GradientEditor: View {
     }
 }
 
-private struct GradientPoint: View {
-    let title: Text
-    let color: PerceptualColor
-    let size: CGSize
-    let isSelected: Bool
-    let session: EditSession<SIMD2<Double>>
-    let onSelect: () -> Void
-
-    private var extent: SIMD2<Double> { SIMD2(Double(max(size.width, 1)), Double(max(size.height, 1))) }
-
-    var body: some View {
-        let place = session.value * extent
-        GradientHandle(title: title, color: color, isSelected: isSelected, session: session.map(raised) { place, _ in lowered(place) }, lengths: [extent.x, extent.y], onSelect: onSelect).position(
-            x: CGFloat(place.x), y: CGFloat(place.y))
-    }
-
-    private func raised(_ point: SIMD2<Double>) -> SIMD2<Double> { SIMD2<Double>(point.x, 1 - point.y) * extent }
-
-    private func lowered(_ place: SIMD2<Double>) -> SIMD2<Double> {
-        let point = place / extent
-        return SIMD2<Double>(point.x, 1 - point.y)
-    }
-}
-
 private struct GradientHandle: View {
     let title: Text
     let color: PerceptualColor
@@ -177,6 +158,14 @@ private struct GradientHandle: View {
     let onSelect: () -> Void
 
     @Environment(\.theme) private var theme
+
+    static func point(title: Text, color: PerceptualColor, size: CGSize, isSelected: Bool, session: EditSession<SIMD2<Double>>, onSelect: @escaping () -> Void) -> some View {
+        let extent = SIMD2(Double(max(size.width, 1)), Double(max(size.height, 1)))
+        let place = session.value * extent
+        func flip(_ point: SIMD2<Double>) -> SIMD2<Double> { SIMD2(point.x, 1 - point.y) }
+        let handle = session.map({ flip($0) * extent }, { point, _ in flip(point / extent) })
+        return Self(title: title, color: color, isSelected: isSelected, session: handle, lengths: [extent.x, extent.y], onSelect: onSelect).position(x: place.x, y: place.y)
+    }
 
     private var parts: [AdjustableAxis] {
         zip(lengths, [Axis.horizontal, .vertical]).map { length, axis in
@@ -280,7 +269,7 @@ extension GradientFill.Geometry {
         get {
             switch self {
             case .linear(let angle), .angular(_, let angle): angle
-            case .radial, .mesh: 90
+            case .radial, .mesh: Self.linear().angle
             }
         }
         set {
@@ -297,7 +286,7 @@ extension GradientFill.Geometry {
         get {
             switch self {
             case .radial(let center, _, _), .angular(let center, _): center
-            case .linear, .mesh: CGPoint(x: 0.5, y: 0.5)
+            case .linear, .mesh: Self.radial().center
             }
         }
         set {
@@ -314,7 +303,7 @@ extension GradientFill.Geometry {
         get {
             switch self {
             case .radial(_, let start, let end): SIMD2(start, end)
-            case .linear, .angular, .mesh: SIMD2(0, 1)
+            case .linear, .angular, .mesh: Self.radial().radii
             }
         }
         set {

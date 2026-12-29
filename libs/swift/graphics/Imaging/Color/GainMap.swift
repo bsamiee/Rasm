@@ -19,8 +19,7 @@ extension imaging_gain_map {
     }
 
     public func plan(of standard: any MTLTexture, with other: any MTLTexture, into mapped: any MTLTexture) -> Pass.Plan {
-        let reading: [imaging_gain_map_role: Pass.Plan.Resource?] = [.standard: .texture(standard), .other: .texture(other)]
-        return Pass.Plan(unsafe imaging_gain_map_plan, self, reading: reading, writing: [.mapped: .texture(mapped)], library: .imaging)
+        Pass.Plan(unsafe imaging_gain_map_plan, self, sampling: [imaging_gain_map_role.standard: standard, .other: other], writing: [.mapped: mapped])
     }
 
     fileprivate static func fields(reversed: Bool) -> [(String, WritableKeyPath<Self, packed_float3>, Float)] {
@@ -63,7 +62,8 @@ extension AuxiliaryImage {
             func headroom(_ name: String) -> Float? { value(name).flatMap { text in Float(text) }.map { stops in exp2(stops) } }
             let working = value("BaseColorIsWorkingColor")?.lowercased()
             switch (prefix, count, headroom("BaseHeadroom"), headroom("AlternateHeadroom"), working) {
-            case let (prefix?, count?, base?, alternate?, working?) where (count == 1 || count == 3) && min(base, alternate) >= 1 && base.isFinite && alternate.isFinite && base != alternate && ["true", "false", "1", "0"].contains(working):
+            case (let prefix?, let count?, let base?, let alternate?, let working?)
+            where (count == 1 || count == 3) && min(base, alternate) >= 1 && base.isFinite && alternate.isFinite && base != alternate && ["true", "false", "1", "0"].contains(working):
                 let format = layout[kCGImagePropertyPixelFormat as String].flatMap { UInt32(exactly: $0) }.flatMap { metalFormat(for: $0, plane: 0) }
                 let shared =
                     switch format {

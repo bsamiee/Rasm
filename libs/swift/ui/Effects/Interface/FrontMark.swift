@@ -5,6 +5,7 @@ internal import Foundation
 internal import MemberwiseInit
 public import Rendering
 public import SwiftUI
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -57,23 +58,22 @@ public import SwiftUI
     private func marked(_ share: Double, in frame: EffectFrame) -> EffectDraw {
         let context = frame.context
         let edge = outline.edge(in: frame)
-        let path = WipePath(course, in: frame)
+        let path = course.path(in: frame)
         let width = frame.points(width) / 2
         let margin = path.length > 0 ? effect_front.held(width, at: \.width) / path.length : 0
         let reached =
-            switch (pace, path.isPlain) {
+            switch (pace, path.arrival) {
             case _ where share >= 1: 2.0
-            case (.area, true): Capacity(of: edge.silhouette(over: frame.bounds.size)).reached(holding: share, by: path.arrival)
-            case (.area, false), (.distance, _): share * (1 + 2 * margin) - margin
+            case (.area, let arrival?): Capacity(of: edge, in: frame).reached(holding: share, by: arrival)
+            case (.area, nil), (.distance, _): share * (1 + 2 * margin) - margin
             }
-        let leaving = min(max((1 - share) / max(Double(fade), .leastNormalMagnitude), 0), 1)
         var record = effect_front()
         (record.wipe, record.seed, record.progress) = (path.wipe, path.seed, Float(reached))
         (record.fill, record.crest, record.tint) = (fill.sRGB(in: context), crest.sRGB(in: context), tint.sRGB(in: context))
         (record.width, record.feather, record.base) = (Float(width), Float(feather), Float(base))
         record.glow = SIMD2(Float(frame.points(glow)), Float(glowShare))
         (record.wake, record.grid, record.guides) = (Float(frame.points(trail)), Float(frame.points(grid)), Float(gridOpacity))
-        record.opacity = fade > 0 ? Float(leaving * leaving * (3 - 2 * leaving)) : 1
+        record.opacity = fade > 0 ? Float(simd_smoothstep(0, Double(fade), 1 - share)) : 1
         record.pictured = picture == nil ? 0 : 1
         record.shape = edge.shape
         let shown = [edge.picture, picture].shared
@@ -81,18 +81,8 @@ public import SwiftUI
     }
 }
 
-private struct WipePath {
-    let wipe: effect_transition_wipe
-    let seed: UInt32
-    let origin: SIMD2<Double>
-    let range: ClosedRange<Double>
-    let isPlain: Bool
-
-    var length: Double { wipe.winding != 0 || !isPlain ? 0 : range.upperBound - range.lowerBound }
-}
-
-extension WipePath {
-    init(_ course: FrontMark.Course, in frame: EffectFrame) {
+extension FrontMark.Course {
+    fileprivate func path(in frame: EffectFrame) -> (wipe: effect_transition_wipe, seed: UInt32, length: Double, arrival: ((SIMD2<Double>) -> Double)?) {
         let size = frame.bounds.size
         let extent = SIMD2(Double(size.width), Double(size.height))
         var wipe = effect_transition_wipe()
@@ -100,33 +90,32 @@ extension WipePath {
             wipe.center = SIMD2(Float(center.x), Float(center.y))
             return SIMD2(Double(center.x), Double(center.y)) * extent
         }
-        let square: [SIMD2<Double>] = [SIMD2(0, 0), SIMD2(1, 0), SIMD2(0, 1), SIMD2(1, 1)]
-        let corners = square.map { corner in corner * extent }
-        switch course {
+        switch self {
         case .point(let position):
             let point = position.point(in: size, following: frame.context.interaction)
             let origin = placed(UnitPoint(x: point.x / max(size.width, 1), y: point.y / max(size.height, 1)))
-            let farthest = corners.map { corner in (corner - origin).length }.max() ?? 0
-            self.init(wipe: wipe, seed: 0, origin: origin, range: 0...farthest, isPlain: true)
+            let length = simd_length(simd_max(abs(origin), abs(extent - origin)))
+            return (wipe, 0, length, { point in simd_length(point - origin) / max(length, .leastNormalMagnitude) })
         case .line(let angle):
             let origin = placed(.center)
             (wipe.corners, wipe.angle) = (1, Float(angle.radians))
-            let along = corners.map { corner in ((corner - origin) * SIMD2(cos(angle.radians), sin(angle.radians))).sum() }
-            self.init(wipe: wipe, seed: 0, origin: origin, range: (along.min() ?? 0)...(along.max() ?? 0), isPlain: true)
+            let direction = SIMD2(cos(Double(wipe.angle)), sin(Double(wipe.angle)))
+            let length = simd_dot(extent, abs(direction))
+            return (wipe, 0, length, { point in (simd_dot(point - origin, direction) + length / 2) / max(length, .leastNormalMagnitude) })
         case .turn(let angle, let center):
             let origin = placed(center)
             (wipe.winding, wipe.angle) = (1, Float(angle.radians))
-            self.init(wipe: wipe, seed: 0, origin: origin, range: 0...1, isPlain: true)
-        case .wipe(let stated, let seed): self.init(wipe: stated, seed: seed, origin: .zero, range: 0...1, isPlain: false)
+            let start = Double(wipe.angle)
+            return (
+                wipe, 0, 0,
+                { point in
+                    let delta = point - origin
+                    let turn = (atan2(delta.y, delta.x) - start) / (2 * .pi)
+                    return turn - turn.rounded(.down)
+                }
+            )
+        case .wipe(let stated, let seed): return (stated, seed, 0, nil)
         }
-    }
-
-    func arrival(at point: SIMD2<Double>) -> Double {
-        let from = point - origin
-        let angle = Double(wipe.angle)
-        let turned = (atan2(from.y, from.x) - angle) / (2 * .pi)
-        let along = wipe.corners == 1 ? (from * SIMD2(cos(angle), sin(angle))).sum() : from.length
-        return wipe.winding != 0 ? turned - turned.rounded(.down) : (along - range.lowerBound) / max(range.upperBound - range.lowerBound, .leastNormalMagnitude)
     }
 }
 
@@ -143,5 +132,3 @@ extension SurfaceEffect where Self == FrontMark {
             gridOpacity: 0.3, fade: 0.08)
     }
 }
-
-extension SIMD2<Double> { fileprivate var length: Double { hypot(x, y) } }

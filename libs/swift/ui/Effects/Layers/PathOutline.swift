@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import Containers
 public import CoreGraphics
 internal import EffectsLayout
 internal import Encoding
@@ -29,11 +30,12 @@ public struct PathOutline: Equatable, Sendable {
     func edge(in frame: EffectFrame) -> LayerEdge {
         let layer = frame.bounds.size
         let scale = size.map { drawn in min(layer.width / drawn.width, layer.height / drawn.height) } ?? 1
-        let shift = size.map { drawn -> SIMD2<Float> in
-            let x = layer.width - scale * drawn.width
-            let y = layer.height - scale * drawn.height
-            return SIMD2(Float(x), Float(y)) / 2
-        } ?? .zero
+        let shift =
+            size.map { drawn -> SIMD2<Float> in
+                let x = layer.width - scale * drawn.width
+                let y = layer.height - scale * drawn.height
+                return SIMD2(Float(x), Float(y)) / 2
+            } ?? .zero
         var edge = scale.isFinite && scale > 0 ? drawn.placed(scaledBy: Float(scale), movedBy: shift) : LayerEdge(source: .regions)
         edge.regions = edge.regions.map { region in region.with { region in region.growth = Float(frame.points(growth)) } }
         return edge

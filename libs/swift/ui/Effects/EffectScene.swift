@@ -38,9 +38,11 @@ internal import simd
 }
 
 extension EffectScene {
-    var drivers: EffectDriver { [depth, whole?.light, whole?.depth, surroundings?.radiance].compactMap(\.self).drivers }
+    private var sources: [FieldPicture] { [depth, whole?.light, whole?.depth, surroundings?.radiance].compactMap(\.self) }
 
-    var readsContent: Bool { [depth, whole?.light, whole?.depth, surroundings?.radiance].contains { picture in picture?.source == .content } }
+    var drivers: EffectDriver { sources.drivers }
+
+    var readsContent: Bool { sources.contains { picture in picture.source == .content } }
 
     func reads(in frame: EffectFrame) -> (depth: Bool, whole: Bool, wholeDepth: Bool, surroundings: Bool) {
         (depth: depth != nil, whole: whole != nil || frame.held != nil, wholeDepth: wholeDepth(in: frame) != nil, surroundings: surroundings != nil)
@@ -102,10 +104,9 @@ extension EffectScene.Eye {
             pose.view_to_world.rows.3 = SIMD4(0, eyeHeight, 0, 1)
             return shading_camera_view(camera: pose, depth: shading_camera_depth(scale: 1, offset: 0, empty: 0, reciprocal: 0), jitter: .zero)
         case .panorama(let eyeHeight):
-            var pose = BackgroundCamera(direction: SIMD3(0, 0, -1)).parameters(width: width, height: height)
-            pose.view_to_world.rows.3 = SIMD4(0, eyeHeight, 0, 1)
-            (pose.lens.kind, pose.lens.size) = (.equirectangular, SIMD2(2 * .pi, .pi))
-            return shading_camera_view(camera: pose, depth: shading_camera_depth(scale: 1, offset: 0, empty: 0, reciprocal: 0), jitter: .zero)
+            var view = try Self.photograph(BackgroundCamera(direction: SIMD3(0, 0, -1)), height: eyeHeight).view(width: width, height: height)
+            (view.camera.lens.kind, view.camera.lens.size) = (.equirectangular, SIMD2(2 * .pi, .pi))
+            return view
         }
     }
 }

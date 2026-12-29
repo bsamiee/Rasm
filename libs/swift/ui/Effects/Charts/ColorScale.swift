@@ -1,4 +1,5 @@
 public import ChartsLayout
+internal import Containers
 internal import Encoding
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -41,7 +42,8 @@ extension ColorScale {
     }
 
     public func contoured(
-        every interval: Float, from origin: Float = 0, heavyEvery count: Float = 5, widths: SIMD2<Float> = SIMD2(1, 1.8), ink: EffectColor = .light(SIMD4(0.08, 0.08, 0.1, 1)), banding: Float = 0.5, light: SIMD2<Float> = .zero, gap: Float = 0, minimum: Float = 0.25
+        every interval: Float, from origin: Float = 0, heavyEvery count: Float = 5, widths: SIMD2<Float> = SIMD2(1, 1.8), ink: EffectColor = .light(SIMD4(0.08, 0.08, 0.1, 1)), banding: Float = 0.5,
+        light: SIMD2<Float> = .zero, gap: Float = 0, minimum: Float = 0.25
     ) -> Self {
         var contoured = self
         (contoured.scale.origin, contoured.scale.interval, contoured.scale.banding) = (origin, interval, banding)

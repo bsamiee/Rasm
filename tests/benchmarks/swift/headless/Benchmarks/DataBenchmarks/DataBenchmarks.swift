@@ -99,10 +99,11 @@ let benchmarks: @Sendable () -> Void = {
         try matches(input.lines, frames)
     }.register()
     let limit = 25
+    let index = { @Sendable (entries: [SearchableCandidate]) in SearchIndex(entries, locale: Locale(identifier: "en_US_POSIX"), candidate: Optional.some) }
     [(regime: "prefix", query: "window sol", found: "Window Solver"), (regime: "fuzzy", query: "shd cat", found: "Shader Catalog")].forEach { regime, query, found in
         [1_000, 100_000].forEach { count in
             BenchmarkCase("rank-commands", regime, count, "candidates", moves: [.instructions, .timed]) { count in
-                SearchIndex(catalog(count), locale: Locale(identifier: "en_US_POSIX"), candidate: Optional.some)
+                index(catalog(count))
             } run: { index in
                 index.ranked(query, limit: limit)
             } check: { _, ranked in
@@ -110,11 +111,7 @@ let benchmarks: @Sendable () -> Void = {
             }.register()
         }
     }
-    BenchmarkCase("index-commands", "cold", 1_000, "candidates", moves: [.instructions, .timed], input: catalog) { entries in
-        SearchIndex(entries, locale: Locale(identifier: "en_US_POSIX"), candidate: Optional.some)
-    } check: { entries, index in
-        index.ranked("", limit: nil).count == entries.count
-    }.register()
+    BenchmarkCase("index-commands", "cold", 1_000, "candidates", moves: [.instructions, .timed], input: catalog, run: index) { entries, index in index.ranked("").count == entries.count }.register()
     [64, 16_384].forEach { count in
         BenchmarkCase("insert-past-capacity", "full", count, "entries", moves: [.instructions]) { count in
             FullCache(capacity: count)

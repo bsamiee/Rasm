@@ -188,7 +188,7 @@ extension ApplicationSession {
             let installed = try (options == nil ? nil : instance.bundleURL).map { try Installation(at: $0) }
             switch installed {
             case let app? where try app.isScriptable:
-                do throws(ApplicationError) { return try await dictionaries.dictionary(of: instance, in: app, by: expiry).commands } catch
+                do throws(ApplicationError) { return try await policy.dictionaries.dictionary(of: instance, in: app, by: expiry).commands } catch
                     where mode == .asking && (error.is(\.notPermitted) || error.is(\.undeclared))
                 { return [] }
             default: return []

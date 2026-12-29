@@ -180,6 +180,6 @@ private func monitor(_ source: some DispatchSourceProtocol & Sendable, close: @e
     source.activate()
     return {
         source.cancel()
-        await withTaskCancellationShield { _ = await closed.outcome() }
+        _ = await closed.wait()
     }
 }

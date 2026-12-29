@@ -113,15 +113,19 @@ struct PreparedPass: Sendable {
     func split(where fits: (CommandCosts.Work) -> Bool) -> [Self] {
         switch (body, fits(work)) {
         case (.command(.dispatch(let pipeline, let arguments, let grid, let group, nil)), false):
-            let parts = arguments.gridOrigin.flatMap { origin in
+            let parts = arguments.gridOrigin.flatMap { index, origin in
                 grid.longestAxis(among: cut, inGroupsOf: group).map { axis, groups in
                     func part(_ range: Range<Int>) -> Self {
                         var start = origin
                         start[axis] += UInt32(range.lowerBound * group.sides[axis])
-                        let dispatch = ComputeCommand.dispatch(pipeline, arguments.moved(to: start), grid: grid.part(range, along: axis, inGroupsOf: group), group: group, indirect: nil)
+                        let dispatch = ComputeCommand.dispatch(pipeline, arguments.moved(to: start, at: index), grid: grid.part(range, along: axis, inGroupsOf: group), group: group, indirect: nil)
                         return Self(label, dispatch, weight: weight, cut: cut)
                     }
-                    let near = max((1..<groups).partitioningIndex { count in !fits(part(0..<count).work) } - 1, 1)
+                    let end = (1..<groups).partitioningIndex { count in
+                        let prefix = grid.part(0..<count, along: axis, inGroupsOf: group)
+                        return !fits(.init(work.kind, weight * prefix.threadCount(inGroupsOf: group)))
+                    }
+                    let near = max(end - 1, 1)
                     return part(0..<near).split(where: fits) + [part(near..<groups)]
                 }
             }
@@ -298,9 +302,7 @@ extension Pass.Grid {
         case .indirect, .indirectThreadgroups: self
         }
     }
-}
 
-extension Pass.Grid {
     fileprivate func threadCount(inGroupsOf group: MTLSize) -> Double {
         switch self {
         case .threads(let threads, _): threads.count
@@ -401,30 +403,21 @@ extension Pass.Grid {
         let limit = pipeline.device.maxThreadsPerThreadgroup
         let required = pipeline.requiredThreadsPerThreadgroup.nonempty
         let row = MTLSize(width: min(most, limit.width), height: 1, depth: 1)
-        let (group, isCountable): (MTLSize?, Bool) =
+        func counted(_ groups: MTLSize, by threads: MTLSize) -> (MTLSize, Bool) { (threads, groups.isCountable(by: threads)) }
+        let (group, isCountable): (MTLSize, Bool) =
             switch self {
             case .threads(let threads, let stated):
                 (
                     stated ?? required ?? MTLSize(width: min(width, limit.width), height: min(threads.height, most / width, limit.height), depth: 1),
                     threads.isCountable() && required.map { size in threads.sides % size.sides == .zero } ?? true
                 )
-            case .threadgroups(let groups, let stated):
-                {
-                    let threads = stated ?? required ?? row
-                    return (threads, groups.isCountable(by: threads))
-                }()
-            case .cooperative(let groups, let simdgroups):
-                {
-                    let threads = MTLSize(width: min(simdgroups, most) * pipeline.threadExecutionWidth, height: 1, depth: 1)
-                    return (threads, groups.isCountable(by: threads))
-                }()
+            case .threadgroups(let groups, let stated): counted(groups, by: stated ?? required ?? row)
+            case .cooperative(let groups, let simdgroups): counted(groups, by: MTLSize(width: min(max(simdgroups, 0), most) * pipeline.threadExecutionWidth, height: 1, depth: 1))
             case .indirectThreadgroups(_, _, let threads): (threads ?? required ?? row, true)
             case .indirect: (required ?? .one, true)
             }
-        switch group {
-        case let group? where isCountable && group.fits(most, within: limit) && required.map { $0.sides == group.sides } ?? true: return group
-        case .some, nil: throw .unmet(.parameters)
-        }
+        try RenderingError.require(isCountable && group.fits(most, within: limit) && required.map { $0.sides == group.sides } ?? true, .parameters)
+        return group
     }
 }
 

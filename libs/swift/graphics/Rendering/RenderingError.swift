@@ -255,7 +255,8 @@ extension RenderingError.Refusal {
             case (nil, nil): Reason(status) ?? .invalid
             }
         switch (details[SCHEDULING_ERROR_CONTROL_KEY] as? String, details[SCHEDULING_ERROR_ROW_KEY] as? Int) {
-        case (let control?, let row): self.init(reason, at: row.map { row in "\(control)[\(row)]" } ?? control, row: row, value: details[SCHEDULING_ERROR_VALUE_KEY] as? Double, stating: error.localizedDescription)
+        case (let control?, let row):
+            self.init(reason, at: row.map { row in "\(control)[\(row)]" } ?? control, row: row, value: details[SCHEDULING_ERROR_VALUE_KEY] as? Double, stating: error.localizedDescription)
         case (nil, _): return nil
         }
     }

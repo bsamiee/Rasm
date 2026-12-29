@@ -147,17 +147,17 @@ public struct MenuBarClearance: Hashable, Sendable {
 
     // --- [READING]
 
-    public static func ids(_ scope: Scope = .active) throws(DesktopError) -> [ID] {
+    public static func ids(_ scope: Scope = .active, retries: Int = 3) throws(DesktopError) -> [ID] {
         switch scope {
-        case .active: try unsafe listed(.activeDisplays, CGGetActiveDisplayList)
-        case .online: try unsafe listed(.onlineDisplays, CGGetOnlineDisplayList)
-        case .at(let point): try unsafe listed(.displaysAtPoint) { capacity, ids, count in unsafe CGGetDisplaysWithPoint(point, capacity, ids, count) }
-        case .intersecting(let rect): try unsafe listed(.displaysInRect) { capacity, ids, count in unsafe CGGetDisplaysWithRect(rect, capacity, ids, count) }
+        case .active: try unsafe listed(.activeDisplays, retries: retries, CGGetActiveDisplayList)
+        case .online: try unsafe listed(.onlineDisplays, retries: retries, CGGetOnlineDisplayList)
+        case .at(let point): try unsafe listed(.displaysAtPoint, retries: retries) { capacity, ids, count in unsafe CGGetDisplaysWithPoint(point, capacity, ids, count) }
+        case .intersecting(let rect): try unsafe listed(.displaysInRect, retries: retries) { capacity, ids, count in unsafe CGGetDisplaysWithRect(rect, capacity, ids, count) }
         }
     }
 
     private static func listed(
-        _ call: DesktopError.Call, retries: Int = 3, _ query: (UInt32, UnsafeMutablePointer<CGDirectDisplayID>?, UnsafeMutablePointer<UInt32>?) -> CGError
+        _ call: DesktopError.Call, retries: Int, _ query: (UInt32, UnsafeMutablePointer<CGDirectDisplayID>?, UnsafeMutablePointer<UInt32>?) -> CGError
     ) throws(DesktopError) -> [ID] {
         var count: UInt32 = 0
         let capacity = try unsafe query(0, nil, &count).checked(call) { UInt32(clamping: Int(count) + 1) }

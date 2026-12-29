@@ -1,4 +1,5 @@
 internal import Color
+internal import Containers
 public import CoreGraphics
 internal import Encoding
 internal import Imaging

@@ -6,19 +6,13 @@ public struct LayoutThatFits: Layout {
     public struct CacheData: ~Sendable {
         fileprivate let layout: LayoutThatFits
         fileprivate var layoutCaches: [AnyLayout.Cache]
-        fileprivate var selection: Selection?
+        fileprivate var selection: (proposal: ProposedViewSize, index: Int, size: CGSize)?
 
         fileprivate consuming func refreshed(subviews: LayoutSubviews) -> Self {
             layoutCaches.indices.forEach { index in layout.layouts[index].updateCache(&layoutCaches[index], subviews: subviews) }
             selection = nil
             return self
         }
-    }
-
-    fileprivate struct Selection {
-        let proposal: ProposedViewSize
-        let index: Int
-        let size: CGSize
     }
 
     private let axes: Axis.Set
@@ -81,7 +75,7 @@ public struct LayoutThatFits: Layout {
         }
     }
 
-    private func selectLayout(for proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> Selection? {
+    private func selectLayout(for proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> (proposal: ProposedViewSize, index: Int, size: CGSize)? {
         cache = reusable(cache) ?? makeCache(subviews: subviews)
         switch (cache.selection, layouts.indices.last) {
         case (let selection?, _) where selection.proposal == proposal: return selection
@@ -98,9 +92,8 @@ public struct LayoutThatFits: Layout {
                     return size.width <= maxWidth && size.height <= maxHeight
                 } ?? last
             let size = layouts[index].sizeThatFits(proposal: proposal, subviews: subviews, cache: &cache.layoutCaches[index])
-            let selected = Selection(proposal: proposal, index: index, size: size)
-            cache.selection = selected
-            return selected
+            cache.selection = (proposal, index, size)
+            return cache.selection
         }
     }
 }

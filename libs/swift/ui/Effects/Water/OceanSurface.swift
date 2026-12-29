@@ -89,7 +89,7 @@ public import SimulationLayout
         let plan = Pass.Plan(unsafe simulation_ocean_plan, frame, size: SIMD2(resolution, resolution), making: [simulation_ocean_role.waves, .motion], library: .bundle(EffectLibrary.bundle))
         let given = try graph.encode(plan)
         switch (given[simulation_ocean_role.waves]?.texture, given[simulation_ocean_role.motion]?.texture) {
-        case let (waves?, motion?): return (waves, motion)
+        case (let waves?, let motion?): return (waves, motion)
         default: throw .unmet(.requiredInput)
         }
     }
@@ -112,8 +112,9 @@ public import SimulationLayout
         func plan(of step: SimulationStep, after before: effect_water_window, on stream: Pass.Plan.Stream, under water: (waves: any MTLTexture, motion: any MTLTexture)? = nil) -> Pass.Plan {
             let frame = simulation_foam_frame(foam: foam, before: before, bands: bands, side: side, interval: Float(step.seconds), time: step.time, domain: .init())
             return Pass.Plan(
-                unsafe simulation_foam_plan, frame, size: SIMD2(foamResolution, foamResolution), reading: [simulation_foam_role.waves: water.map { .texture($0.waves) }, .motion: water.map { .texture($0.motion) }], stream: stream,
-                step: step.index, library: .bundle(EffectLibrary.bundle))
+                unsafe simulation_foam_plan, frame, size: SIMD2(foamResolution, foamResolution),
+                reading: [simulation_foam_role.waves: water.map { .texture($0.waves) }, .motion: water.map { .texture($0.motion) }], stream: stream, step: step.index,
+                library: .bundle(EffectLibrary.bundle))
         }
         var clock = clock
         let past = try plan(of: clock.step(reaching: 1 / clock.stepsPerSecond), after: window(at: 0), on: Pass.Plan.Stream()).past

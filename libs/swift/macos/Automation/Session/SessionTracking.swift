@@ -745,7 +745,7 @@ extension ApplicationSession {
     @concurrent public nonisolated func scriptingDictionary(within limit: Duration? = nil) async throws(AutomationError) -> ScriptingDictionary {
         let deadline = ContinuousClock.now.advanced(by: limit ?? policy.foregroundHoldLimit)
         try await requireOpen()
-        return try await AutomationError.catching { try await dictionaries.dictionary(of: instance, by: deadline) }
+        return try await AutomationError.catching { try await policy.dictionaries.dictionary(of: instance, by: deadline) }
     }
 
     @concurrent public nonisolated func execute(
@@ -766,7 +766,7 @@ extension ApplicationSession {
         let limit = deadline ?? policy.foregroundHoldLimit
         let expires = ContinuousClock.now.advanced(by: limit)
         try await requireOpen()
-        let (dictionary, command) = try await AutomationError.catching { try await dictionaries.command(query, taking: Set(arguments.keys), of: instance, prompting: true, by: expires) }
+        let (dictionary, command) = try await AutomationError.catching { try await policy.dictionaries.command(query, taking: Set(arguments.keys), of: instance, prompting: true, by: expires) }
         func status(prompting: Bool) async throws(AutomationError) -> Permission.Status {
             try await requireOpen()
             return try await AutomationError.catching { try await instance.automationStatus(eventClass: command.eventClass, eventID: command.eventID, prompting: prompting, by: expires) }

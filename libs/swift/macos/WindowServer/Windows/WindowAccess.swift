@@ -100,8 +100,6 @@ struct WindowAccess: Sendable {
         }
     }
 
-    func invalidate() { processes?.invalidate() }
-
     private static func hosted(
         by workers: @escaping @Sendable (pid_t) throws(WindowServerError) -> ProcessRequests, processes: WindowProcesses? = nil, target: (element: Element, id: CGWindowID)? = nil
     ) -> Self {

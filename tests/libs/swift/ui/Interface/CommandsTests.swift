@@ -95,7 +95,7 @@ struct CommandsTests {
             Command("save", "Save", shortcuts: [.key("s"), .physical(tab)]) {}
         ])
         expectNoDifference(inventory.command(matching: space, requiringSideGain: nil)?.id, "open")
-        expectNoDifference(inventory.command(matching: "s", modifiers: .command)?.id, "save")
+        expectNoDifference(inventory.command(runBy: .key("s"))?.id, "save")
         expectNoDifference(
             Set(inventory.collisions),
             [

@@ -74,10 +74,13 @@ public import SwiftUI
     }
 
     public func apply(_ timing: Timing? = nil, to transaction: inout Transaction, policy: Policy, fallback: Fallback = .fade) {
-        var resolved = transaction
-        resolved.animation = animation(timing ?? .custom(transaction.animation), policy: policy, fallback: fallback)
-        resolved.disablesAnimations = policy.limited(by: fallback) == .disabled
-        transaction = transaction.disablesAnimations ? transaction : resolved
+        switch transaction.disablesAnimations {
+        case true: break
+        case false:
+            let limited = policy.limited(by: fallback)
+            transaction.animation = animation(timing ?? .custom(transaction.animation), policy: limited)
+            transaction.disablesAnimations = limited == .disabled
+        }
     }
 
     public static func relativeVelocity(gestureVelocity: Double, from current: Double, to target: Double) -> Double {

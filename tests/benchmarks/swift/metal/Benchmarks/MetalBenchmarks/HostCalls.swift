@@ -8,7 +8,7 @@ internal import simd
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-func registerDrawing() {
+func registerHostCalls() {
     BenchmarkCase("VectorDrawing", "overlapping", 1_024, "shapes", moves: [.instructions, .counted]) { count in
         discs(count)
     } run: { nodes in
@@ -17,24 +17,22 @@ func registerDrawing() {
         let (same, moved) = (try VectorDrawing(nodes, after: drawing), try VectorDrawing(discs(nodes.count, moved: 0.25), after: drawing))
         return drawing.nodeCount == nodes.count && same.changed.isEmpty && !moved.changed.isEmpty
     }.register()
-}
 
-func registerLuminance() {
+    let size = Stage.fullHD
     let samplings: KeyValuePairs<String, (sampling: SurfaceLumaSensor.Sampling, tolerance: Double)> = ["bounded": (.bounded, 0.03), "exact": (.exact, 0.002)]
     samplings.forEach { name, row in
-        BenchmarkCase("SurfaceLumaSensor", name, 1_920 * 1_080, "pixels", moves: [.timed]) { _ in
-            (stage: try await Stage(SIMD2(1_920, 1_080), showing: .photograph), sensor: try SurfaceLumaSensor(device: Renderer.shared.device))
+        BenchmarkCase("SurfaceLumaSensor", name, size.x * size.y, "pixels", moves: [.timed]) { _ in
+            let stage = try await Stage(size, showing: .photograph)
+            return (stage: stage, sensor: try SurfaceLumaSensor(device: stage.device))
         } run: { input in
-            try await input.sensor.measureLuminance(of: input.stage.photographs[0], sampling: row.sampling)
+            try await input.sensor.measureLuminance(of: input.stage.photograph(at: 0), sampling: row.sampling)
         } check: { input, luminance in
-            let picture = try await input.stage.renderer.reading(input.stage.photographs[0])
+            let picture = try await input.stage.renderer.reading(input.stage.photograph(at: 0))
             let light = picture.values.reduce(0.0) { total, texel in total + Double(simd_dot(SIMD4<Float>(texel), SIMD4(0.2126, 0.7152, 0.0722, 0))) }
             return luminance.map { found in abs(found - light / Double(picture.values.count)) < row.tolerance } ?? false
         }.register()
     }
-}
 
-func registerCompilation() {
     ["effect_layer_body", "effect_layer_styles", "viewport_reflected"].forEach { function in
         BenchmarkCase("PipelineLibrary", function, 1, "pipelines", moves: [.timed]) { _ in
             try PipelineLibrary(device: Renderer.shared.device, bundle: EffectLibrary.bundle)

@@ -1,7 +1,8 @@
+internal import Containers
 internal import CoreGraphics
-public import Foundation
 public import EffectsLayout
 internal import Encoding
+public import Foundation
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import ParametersLayout
@@ -65,11 +66,12 @@ public import SimulationLayout
                 let shift = unsafe earlier.volume(of: .temperature).volume.offset - design.volume(of: .temperature).volume.offset
                 let scale = unsafe design.volume(of: .pressure).volume.scale
                 let gain = unsafe scale > 0 ? earlier.volume(of: .pressure).volume.scale / scale : 0
-                let blend = simulation_fluid_blend(domain: grid.domain, cells: grid.counts, refinement: UInt32(clamping: design.fluid.refinement), role: role,
-                    interval: Float(last.seconds), share: Float(share), rate: Float(rate), rebased: shift, pressure: gain)
+                let blend = simulation_fluid_blend(
+                    domain: grid.domain, cells: grid.counts, refinement: UInt32(clamping: design.fluid.refinement), role: role, interval: Float(last.seconds), share: Float(share), rate: Float(rate),
+                    rebased: shift, pressure: gain)
                 let inputs: [simulation_blend_role: Pass.Plan.Resource?] = [
-                    .before: .texture(states.before), .after: .texture(states.after), .forward: .texture(velocity.before), .backward: .texture(velocity.after),
-                    .earlier_faces: faces.before, .later_faces: faces.current
+                    .before: .texture(states.before), .after: .texture(states.after), .forward: .texture(velocity.before), .backward: .texture(velocity.after), .earlier_faces: faces.before,
+                    .later_faces: faces.current
                 ]
                 let cells = SIMD3(states.after.width, states.after.height, states.after.depth)
                 let target = try graph.texture(.volume(states.after.pixelFormat, of: cells))
@@ -125,8 +127,7 @@ public import SimulationLayout
     public var drivers: EffectDriver { EffectDriver(records.map(\.drivers)).union(.clock) }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
-        unsafe records.flatMap(\.refusals) + RecordRows(levels).refusals + simulation_fluid_scene.refusals(of: elevation, at: \.elevation)
-            + simulation_fluid_scene.refusals(of: renewal, at: \.renewal)
+        unsafe records.flatMap(\.refusals) + RecordRows(levels).refusals + simulation_fluid_scene.refusals(of: elevation, at: \.elevation) + simulation_fluid_scene.refusals(of: renewal, at: \.renewal)
     }
 
     public static func == (left: Self, right: Self) -> Bool {
@@ -179,33 +180,33 @@ public import SimulationLayout
 
         private static func transfer(_ held: Self?, file: URL, queue: any MTL4CommandQueue, library: URL?) throws(RenderingError) -> Self {
             let name = "simulation_recording_transfer"
-            let call = switch unsafe NativeLibrary.resolve(name, as: (@convention(c) @Sendable (
-                UnsafeMutableRawPointer, UnsafePointer<CChar>, UnsafeMutablePointer<simulation_recording>, UnsafeMutablePointer<UnsafeMutableRawPointer?>, UInt32,
-                UnsafeMutablePointer<UnsafeMutableRawPointer?>
-            ) -> scheduling_status).self, in: library?.path(percentEncoded: false), keepLoaded: true) {
-            case let found?: unsafe found
-            case nil: throw RenderingError.functionNotFound([name])
-            }
+            let call =
+                switch unsafe NativeLibrary.resolve(
+                    name,
+                    as: (@convention(c) @Sendable (
+                        UnsafeMutableRawPointer, UnsafePointer<CChar>, UnsafeMutablePointer<simulation_recording>, UnsafeMutablePointer<UnsafeMutableRawPointer?>, UInt32,
+                        UnsafeMutablePointer<UnsafeMutableRawPointer?>
+                    ) -> scheduling_status).self, in: library?.path(percentEncoded: false), keepLoaded: true)
+                {
+                case let found?: unsafe found
+                case nil: throw RenderingError.functionNotFound([name])
+                }
             var record = held?.record ?? simulation_recording()
-            var slots: [UnsafeMutableRawPointer?] = unsafe held?.textures.map { texture in
-                unsafe texture.map { image in unsafe Unmanaged.passUnretained(image as AnyObject).toOpaque() }
-            } ?? Array(repeating: nil, count: Int(simulation_fluid_role.measures.rawValue))
+            var slots: [UnsafeMutableRawPointer?] =
+                unsafe held?.textures.map { texture in unsafe texture.map { image in unsafe Unmanaged.passUnretained(image as AnyObject).toOpaque() } }
+                ?? Array(repeating: nil, count: Int(simulation_fluid_role.measures.rawValue))
             defer { unsafe withExtendedLifetime((call.library, held, queue)) {} }
             try unsafe RenderingError.settling { error in
-                file.path(percentEncoded: false).withCString { path in
-                    unsafe call.function(Unmanaged.passUnretained(queue as AnyObject).toOpaque(), path, &record, &slots, held == nil ? 1 : 0, error)
+                file.path(percentEncoded: false).withCString { path in unsafe call.function(Unmanaged.passUnretained(queue as AnyObject).toOpaque(), path, &record, &slots, held == nil ? 1 : 0, error)
                 }
             }
-            return unsafe held ?? Self(record: record, textures: slots.map { slot in unsafe slot.flatMap { pointer in unsafe Unmanaged<AnyObject>.fromOpaque(pointer).takeRetainedValue() as? any MTLTexture } })
+            return unsafe held
+                ?? Self(record: record, textures: slots.map { slot in unsafe slot.flatMap { pointer in unsafe Unmanaged<AnyObject>.fromOpaque(pointer).takeRetainedValue() as? any MTLTexture } })
         }
 
-        public static func open(_ file: URL, on queue: any MTL4CommandQueue, library: URL? = nil) throws(RenderingError) -> Self {
-            try transfer(nil, file: file, queue: queue, library: library)
-        }
+        public static func open(_ file: URL, on queue: any MTL4CommandQueue, library: URL? = nil) throws(RenderingError) -> Self { try transfer(nil, file: file, queue: queue, library: library) }
 
-        public func keep(at file: URL, on queue: any MTL4CommandQueue, library: URL? = nil) throws(RenderingError) {
-            _ = try Self.transfer(self, file: file, queue: queue, library: library)
-        }
+        public func keep(at file: URL, on queue: any MTL4CommandQueue, library: URL? = nil) throws(RenderingError) { _ = try Self.transfer(self, file: file, queue: queue, library: library) }
     }
 
     public func snapshot(of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Snapshot {
@@ -249,10 +250,11 @@ public import SimulationLayout
             let grids = try unsafe shown.map { row throws(RenderingError) in
                 var (role, volume) = unsafe flown.design.volume(of: row.quantity)
                 unsafe volume.time -= Float((1 - flown.share) * flown.last.seconds)
-                let texture = switch sampled[role] {
-                case let known?: known
-                case nil: try flown.texture(role, into: &graph)
-                }
+                let texture =
+                    switch sampled[role] {
+                    case let known?: known
+                    case nil: try flown.texture(role, into: &graph)
+                    }
                 sampled[role] = texture
                 return unsafe (member: row.member, volume: volume, texture: texture)
             }
@@ -347,7 +349,8 @@ private struct FluidDesign: @unsafe RecordOverRows {
     }
 
     func plan(on stream: Pass.Plan.Stream, showing device: (any MTLDevice)? = nil, measures: (any MTLBuffer)? = nil) throws(RenderingError) -> Pass.Plan {
-        try plan(unsafe simulation_fluid_plan, showing: unsafe simulation_fluid_pictures_read, from: simulation_fluid_role.pictures, on: device,
+        try plan(
+            unsafe simulation_fluid_plan, showing: unsafe simulation_fluid_pictures_read, from: simulation_fluid_role.pictures, on: device,
             writing: measures.map { [.measures: .buffer($0, accesses: [])] } ?? [:], stream: stream, step: moment.index)
     }
 
@@ -394,8 +397,8 @@ private struct FluidDesign: @unsafe RecordOverRows {
                 withUnsafePointer(to: scene) { scene in
                     let step = unsafe simulation_fluid_step(
                         scene: scene, domain: domain, cells: (UInt32(cells.x), UInt32(cells.y), UInt32(cells.z)), refinement: UInt32(clamping: fluid.refinement), steps: UInt32(clamping: fluid.steps),
-                        parts: UInt32(clamping: fluid.parts), cycles: UInt32(clamping: fluid.cycles), even: fluid.isEven ? 1 : 0, scheme: fluid.scheme,
-                        time: moment.time - moment.seconds, interval: moment.seconds, sleep: fluid.sleep, awake: arena.list(awake).map { first in unsafe UnsafePointer(first) })
+                        parts: UInt32(clamping: fluid.parts), cycles: UInt32(clamping: fluid.cycles), even: fluid.isEven ? 1 : 0, scheme: fluid.scheme, time: moment.time - moment.seconds,
+                        interval: moment.seconds, sleep: fluid.sleep, awake: arena.list(awake).map { first in unsafe UnsafePointer(first) })
                     return withUnsafePointer(to: step) { step in unsafe read(step, nodes) }
                 }
             }

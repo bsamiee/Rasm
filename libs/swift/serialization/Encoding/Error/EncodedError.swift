@@ -10,9 +10,9 @@ public struct ErrorCause: Sendable {
     public let parent: Int?
     public let depth: Int
 
-    public var message: String { Encoding::message(of: error) }
+    public var message: String { error.encodedMessage }
 
-    fileprivate func isSame(as other: any Error) -> Bool { type(of: error) is AnyClass && type(of: other) is AnyClass && (error as AnyObject) === (other as AnyObject) }
+    fileprivate var identity: ObjectIdentifier? { type(of: error) is AnyClass ? ObjectIdentifier(error as AnyObject) : nil }
 }
 
 @MemberwiseInit(.public) public struct EncodedError: Encodable, Sendable {
@@ -54,9 +54,8 @@ public struct ErrorCause: Sendable {
                 try fields.encode(reason.sentence(stating: values), forKey: .message)
                 try fields.encodeIfPresent(failure.recoverySuggestion, forKey: .recoverySuggestion)
             default:
-                let isBridged = type(of: error) is NSError.Type || error is any CustomNSError
-                try fields.encode(isBridged ? (error as NSError).domain : String(describing: type(of: error)), forKey: .name)
-                try fields.encode(message(of: error), forKey: .message)
+                try fields.encode(error.hasFoundationDomain ? (error as NSError).domain : String(describing: type(of: error)), forKey: .name)
+                try fields.encode(error.encodedMessage, forKey: .message)
                 try fields.encodeIfPresent((error as NSError).localizedRecoverySuggestion, forKey: .recoverySuggestion)
             }
             let child = causes.dropFirst(index + 1).firstIndex { $0.parent == index }
@@ -112,18 +111,22 @@ extension Error {
         }
     }
 
-    public func causes(maximumDepth: Int = 2, underlying: @escaping (any Error) -> [any Error] = { $0.underlyingErrors }) -> [ErrorCause] {
-        let root = ErrorCause(error: self, parent: nil, depth: 0)
-        let levels = sequence(state: (found: [root], frontier: 0..<1, depth: 0)) { walk -> [ErrorCause]? in
-            let (found, frontier, depth) = walk
-            let next = (depth < maximumDepth ? frontier : 0..<0).flatMap { parent in
-                underlying(found[parent].error).filter { error in !sequence(first: parent, next: { found[$0].parent }).contains { found[$0].isSame(as: error) } }.map { error in
-                    ErrorCause(error: error, parent: parent, depth: depth + 1)
-                }
-            }
-            walk = (found + next, found.endIndex..<(found.endIndex + next.count), depth + 1)
-            return next.isEmpty ? nil : next
+    public func causes(maximumDepth: Int = 2, underlying: (any Error) -> [any Error] = { $0.underlyingErrors }) -> [ErrorCause] {
+        var found: [ErrorCause] = []
+        var pending: ArraySlice<ErrorCause> = [ErrorCause(error: self, parent: nil, depth: 0)]
+        while let cause = pending.popFirst() {
+            let parent = found.endIndex
+            found.append(cause)
+            let children = cause.depth < maximumDepth ? underlying(cause.error) : []
+            pending.append(
+                contentsOf: children.compactMap { error -> ErrorCause? in
+                    let child = ErrorCause(error: error, parent: parent, depth: cause.depth + 1)
+                    return switch child.identity {
+                    case let id? where sequence(first: parent, next: { found[$0].parent }).contains(where: { found[$0].identity == id }): nil
+                    default: child
+                    }
+                })
         }
-        return [root] + levels.joined()
+        return found
     }
 }

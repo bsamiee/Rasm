@@ -334,16 +334,7 @@ public final class FrameRing: Sendable {
     public func releaseIdleMemory() {
         transients.removeAll()
         history.prepared.removeAll()
-        recorder.withLock { held in
-            held.slots.indices.forEach { index in
-                switch held.slots[index].take() {
-                case var slot?:
-                    slot.removeAll()
-                    held.slots[index] = consume slot
-                case nil: ()
-                }
-            }
-        }
+        recorder.withLock { held in held.slots.indices.forEach { index in held.slots[index]?.removeAll() } }
     }
 
     // --- [COMPLETION]

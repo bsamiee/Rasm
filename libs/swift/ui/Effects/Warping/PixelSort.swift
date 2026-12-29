@@ -22,14 +22,14 @@ internal import simd
         fileprivate var angle: Angle? {
             switch self {
             case .line(let angle): angle
-            case .motion(let vectors, _): vectors.isWhole ? .zero : nil
+            case .motion(let vectors, _): vectors.plane.isWhole ? .zero : nil
             }
         }
 
         fileprivate var drivers: EffectDriver {
             switch self {
             case .line: []
-            case .motion(let vectors, _): vectors.drivers
+            case .motion(let vectors, _): vectors.plane.drivers
             }
         }
 
@@ -147,7 +147,7 @@ internal import simd
             try graph.motion(
                 laying: .texture(
                     textures.session.instance(ObjectIdentifier(Path.self)).resources(of: Self.self, for: .init(texels, columns), in: graph) { allocator throws(RenderingError) in
-                        let table = try ImageGPU.table(texels, on: allocator.device, rowWidth: columns)
+                        let table = try ImageColorTable(texels, on: allocator.device, rowWidth: columns).texture
                         allocator.track(table)
                         return table
                     }), by: field, over: textures, in: frame)

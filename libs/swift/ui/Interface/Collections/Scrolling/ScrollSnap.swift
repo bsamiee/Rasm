@@ -3,41 +3,34 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct ScrollSnapSolver: Equatable, Hashable, Sendable {
-    enum Mode: Equatable, Hashable, Sendable {
+public struct ScrollSnapSolver: ScrollTargetBehavior, Equatable, Sendable {
+    public enum Mode: Hashable, Sendable {
         case detents([CGFloat], magneticThreshold: CGFloat = 0)
         case stride(CGFloat, offset: CGFloat = 0)
         case magneticEdges(threshold: CGFloat)
     }
 
-    let mode: Mode
-    let decelerationRate: Double
+    public let mode: Mode
+    public let axes: Axis.Set
+    private let deceleration: DecelerationCurve
 
-    init(mode: Mode, decelerationRate: Double = DecelerationCurve.defaultRate) {
+    public init(mode: Mode, axes: Axis.Set = .vertical, decelerationRate: Double = DecelerationCurve.defaultRate) {
         self.mode = mode
-        self.decelerationRate = decelerationRate > 0 && decelerationRate < 1 ? decelerationRate : DecelerationCurve.defaultRate
+        self.axes = axes
+        deceleration = DecelerationCurve(rate: decelerationRate > 0 && decelerationRate < 1 ? decelerationRate : DecelerationCurve.defaultRate)
     }
 
-    func projectedOffset(from offset: CGFloat, velocity: CGFloat) -> CGFloat {
-        switch (offset.isFinite, velocity.isFinite && velocity != 0) {
-        case (false, _): return 0
-        case (true, false): return offset
-        case (true, true):
-            let momentum = QuarticMomentum(initialVelocity: Double(velocity))
-            let exponentialTail = Double(velocity) / 1000 * decelerationRate / (1 - decelerationRate)
-            return offset + CGFloat(0.5 * (momentum.totalOffset + exponentialTail))
-        }
-    }
-
-    func resolveTarget(proposedOffset: CGFloat, velocity: CGFloat, containerLength: CGFloat, contentLength: CGFloat) -> CGFloat {
+    public func resolveTarget(proposedOffset: CGFloat, velocity: CGFloat, containerLength: CGFloat, contentLength: CGFloat) -> CGFloat {
         let length = contentLength.isFinite && containerLength.isFinite ? max(0, contentLength - max(0, containerLength)) : 0
         let limits = 0...length
         let current = proposedOffset.isFinite ? proposedOffset[within: limits] : 0
-        let projected = projectedOffset(from: current, velocity: velocity)[within: limits]
+        let momentum = QuarticMomentum(initialVelocity: Double(velocity))
+        let tail = deceleration.displacement(momentum.initialVelocity, at: .infinity)
+        let projected = (current + CGFloat((momentum.totalOffset + tail) / 2))[within: limits]
         switch mode {
         case .detents(let detents, let threshold):
             let nearest = detents.lazy.filter(\.isFinite).map { $0[within: limits] }.min { left, right in (abs(left - projected), left) < (abs(right - projected), right) } ?? current
-            return !(threshold > 0) || abs(nearest - current) <= threshold || (velocity.isFinite && velocity != 0) ? nearest : current
+            return !(threshold > 0) || abs(nearest - current) <= threshold || momentum.initialVelocity != 0 ? nearest : current
         case .stride(let step, let offset) where step.isFinite && step > 0 && offset.isFinite:
             let index = ((projected - offset) / step).rounded()
             let target = offset.addingProduct(index, step)
@@ -49,10 +42,8 @@ struct ScrollSnapSolver: Equatable, Hashable, Sendable {
         case .stride, .magneticEdges: return current
         }
     }
-}
 
-extension ScrollSnapSolver {
-    func apply(to target: inout ScrollTarget, context: ScrollTargetBehaviorContext, axes: Axis.Set) {
+    public func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
         let x = target.rect.origin.x
         let y = target.rect.origin.y
         let horizontal =
@@ -61,35 +52,6 @@ extension ScrollSnapSolver {
             axes.contains(.vertical) ? resolveTarget(proposedOffset: y, velocity: context.velocity.dy, containerLength: context.containerSize.height, contentLength: context.contentSize.height) : y
         target.rect.origin = CGPoint(x: horizontal, y: vertical)
     }
-}
-
-public struct DetentScrollTargetBehavior: ScrollTargetBehavior, Sendable {
-    let solver: ScrollSnapSolver
-    public let axes: Axis.Set
-
-    public init(detents: [CGFloat], axes: Axis.Set = .vertical, magneticThreshold: CGFloat = 0, decelerationRate: Double = DecelerationCurve.defaultRate) {
-        solver = ScrollSnapSolver(mode: .detents(detents, magneticThreshold: magneticThreshold), decelerationRate: decelerationRate)
-        self.axes = axes
-    }
-
-    public init(stride: CGFloat, offset: CGFloat = 0, axes: Axis.Set = .vertical, decelerationRate: Double = DecelerationCurve.defaultRate) {
-        solver = ScrollSnapSolver(mode: .stride(stride, offset: offset), decelerationRate: decelerationRate)
-        self.axes = axes
-    }
-
-    public func updateTarget(_ target: inout ScrollTarget, context: TargetContext) { solver.apply(to: &target, context: context, axes: axes) }
-}
-
-public struct MagneticEdgeScrollTargetBehavior: ScrollTargetBehavior, Sendable {
-    let solver: ScrollSnapSolver
-    public let axes: Axis.Set
-
-    public init(threshold: CGFloat = 24, axes: Axis.Set = [.vertical, .horizontal], decelerationRate: Double = DecelerationCurve.defaultRate) {
-        solver = ScrollSnapSolver(mode: .magneticEdges(threshold: threshold), decelerationRate: decelerationRate)
-        self.axes = axes
-    }
-
-    public func updateTarget(_ target: inout ScrollTarget, context: TargetContext) { solver.apply(to: &target, context: context, axes: axes) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -104,18 +66,16 @@ extension RubberBand {
     }
 }
 
-extension ScrollTargetBehavior where Self == DetentScrollTargetBehavior {
+extension ScrollTargetBehavior where Self == ScrollSnapSolver {
     public static func detents(_ detents: [CGFloat], axes: Axis.Set = .vertical, magneticThreshold: CGFloat = 0, decelerationRate: Double = DecelerationCurve.defaultRate) -> Self {
-        DetentScrollTargetBehavior(detents: detents, axes: axes, magneticThreshold: magneticThreshold, decelerationRate: decelerationRate)
+        Self(mode: .detents(detents, magneticThreshold: magneticThreshold), axes: axes, decelerationRate: decelerationRate)
     }
 
     public static func stride(_ step: CGFloat, offset: CGFloat = 0, axes: Axis.Set = .vertical, decelerationRate: Double = DecelerationCurve.defaultRate) -> Self {
-        DetentScrollTargetBehavior(stride: step, offset: offset, axes: axes, decelerationRate: decelerationRate)
+        Self(mode: .stride(step, offset: offset), axes: axes, decelerationRate: decelerationRate)
     }
-}
 
-extension ScrollTargetBehavior where Self == MagneticEdgeScrollTargetBehavior {
     public static func magneticEdges(threshold: CGFloat = 24, axes: Axis.Set = [.vertical, .horizontal], decelerationRate: Double = DecelerationCurve.defaultRate) -> Self {
-        MagneticEdgeScrollTargetBehavior(threshold: threshold, axes: axes, decelerationRate: decelerationRate)
+        Self(mode: .magneticEdges(threshold: threshold), axes: axes, decelerationRate: decelerationRate)
     }
 }

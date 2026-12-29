@@ -27,11 +27,9 @@ internal import VectorLayout
 
     private func plan(making roles: Set<effect_population_role>, capacity: UInt32, starts: Pass.Plan.Resource? = nil) -> Pass.Plan {
         let reading: [effect_population_role: Pass.Plan.Resource?] = [
-            .starts: starts, .density: density.map { .texture($0) }, .directions: directions.map { .texture($0) },
-            .outline: outline.map { .texture($0) }, .lines: lines.map { .texture($0) },
+            .starts: starts, .density: density.map { .texture($0) }, .directions: directions.map { .texture($0) }, .outline: outline.map { .texture($0) }, .lines: lines.map { .texture($0) }
         ]
-        return Pass.Plan(size: SIMD2(repeating: Int(emission.tiles)), reading: reading, making: roles, library: .bundle(EffectLibrary.bundle)) {
-            [emission, marks] request, storage, size, refusal in
+        return Pass.Plan(size: SIMD2(repeating: Int(emission.tiles)), reading: reading, making: roles, library: .bundle(EffectLibrary.bundle)) { [emission, marks] request, storage, size, refusal in
             var population = unsafe effect_population(emission: emission, fields: nil, marks: marks)
             unsafe population.emission.capacity = capacity
             return unsafe effect_population_plan(&population, request, storage, size, refusal)

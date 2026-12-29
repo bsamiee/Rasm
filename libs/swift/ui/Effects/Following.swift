@@ -1,3 +1,4 @@
+internal import ConcurrencyExtras
 public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
@@ -6,6 +7,7 @@ internal import ParametersLayout
 public import Rendering
 public import ShadingLayout
 public import SwiftUI
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -106,9 +108,11 @@ extension Following {
         Self(.picture(picture, fit: fit), at: .steps(from: -0.5 * feather, to: 0.5 * feather) { share in 1 - share.eased }, lane: lane)
     }
 
-    public static func image(_ image: Image, fit: shading_picture_fit = .stretched) -> Self { .picture(.made(DrawnPicture(image)), fit: fit) }
+    public static func image(_ image: Image, fit: shading_picture_fit = .stretched) -> Self { .picture(.image(image), fit: fit) }
 
-    public static func drawing(id: some Hashable & Sendable, _ content: @escaping @Sendable (inout GraphicsContext, CGSize) -> Void) -> Self { .picture(.made(DrawnPicture(id: id, content))) }
+    public static func drawing(id: some Hashable & Sendable, _ content: @escaping @Sendable (inout GraphicsContext, CGSize) -> Void) -> Self {
+        .picture(.made(DrawnPicture.drawing(ConcurrencyExtras.AnyHashableSendable(id), content)))
+    }
 }
 
 extension Varying { var drivers: EffectDriver { value == 0 ? [] : follows?.field.drivers ?? [] } }
@@ -137,12 +141,7 @@ extension [FieldResponse.Knot] {
     }
 }
 
-extension Float {
-    var eased: Self {
-        let share = Swift.min(Swift.max(self, 0), 1)
-        return share * share * (3 - 2 * share)
-    }
-}
+extension Float { var eased: Self { simd_smoothstep(0, 1, self) } }
 
 // --- [FORMATS]
 

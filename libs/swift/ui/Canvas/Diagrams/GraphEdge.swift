@@ -40,8 +40,7 @@ public struct GraphEdgeRoute: Equatable, Sendable {
         let clearance: CGFloat
         let searchMargin: CGFloat
         let cornerRadius: CGFloat
-
-        var bendPenalty: CGFloat { clearance * 2 }
+        let bendPenalty: CGFloat
 
         func offset(_ point: CGPoint, along normal: CGVector, distance: CGFloat? = nil) -> CGPoint {
             let distance = distance ?? clearance
@@ -106,31 +105,32 @@ public struct GraphRouteRequest: Equatable, Hashable, Sendable {
         return styled
     }
 
-    fileprivate var lead: CGFloat? {
+    private var lead: CGFloat? {
         switch style {
         case .obstacleAware(_, let requested, _): Self.validClearance(requested) ?? clearance ?? edgeStyle.portClearance
         default: clearance
         }
     }
 
-    fileprivate var constraints: GraphEdgeRoute.Constraints {
+    private var constraints: GraphEdgeRoute.Constraints {
         let radius: CGFloat? =
             switch style {
             case .orthogonal(let radius), .obstacleAware(let radius, _, false): radius
             case .straight, .bezier, .obstacleAware: 0
             }
         let cornerRadius = [radius, edgeStyle.orthogonalCornerRadius].compacted().first { $0.isFinite } ?? 0
+        let distance = lead ?? edgeStyle.portClearance
         return .init(
-            departure: startTangent ?? startEdge.outwardNormal, arrival: endTangent ?? endEdge.outwardNormal, relays: relays, clearance: lead ?? edgeStyle.portClearance,
-            searchMargin: edgeStyle.searchMargin, cornerRadius: max(0, cornerRadius))
+            departure: startTangent ?? startEdge.outwardNormal, arrival: endTangent ?? endEdge.outwardNormal, relays: relays, clearance: distance, searchMargin: edgeStyle.searchMargin,
+            cornerRadius: max(0, cornerRadius), bendPenalty: Self.validClearance(edgeStyle.bendPenalty) ?? distance * 2)
     }
 
-    fileprivate var curvature: CGFloat {
+    private var curvature: CGFloat {
         switch style {
         case .bezier(let requested):
             let preferred = [requested, edgeStyle.curvature].compacted().first(where: \.isFinite) ?? 0
             return max(0, preferred, edgeStyle.minimumCurvature.isFinite ? edgeStyle.minimumCurvature : 0)
-        case .obstacleAware(_, _, true): return GraphEdgeRouter.splineScale
+        case .obstacleAware(_, _, true): return Self.splineScale
         default: return 0
         }
     }
@@ -179,21 +179,23 @@ public struct GraphRouteRequest: Equatable, Hashable, Sendable {
         return [start, exit] + middle + [entry, end]
     }
 
-    var extent: CGRect { Self.bounds(of: [start] + relays + [end]) }
+    private var anchors: [CGPoint] { [start] + relays + [end] }
+
+    var extent: CGRect { Self.bounds(of: anchors) }
 
     var reach: CGRect {
         switch style {
         case .obstacleAware(_, _, let smooth):
-            let corridor = Self.corridor(along: [start] + relays + [end], clearance: lead, smooth: smooth, edgeStyle: edgeStyle)
+            let corridor = Self.corridor(along: anchors, clearance: lead, smooth: smooth, edgeStyle: edgeStyle)
             return relays.isEmpty && !obstacles.isEmpty ? corridor.union(Self.bounds(of: orthogonalVertices())) : corridor
-        case .bezier, .orthogonal, .straight: return (try? GraphEdgeRouter.route(self).get().boundingBox) ?? extent
+        case .bezier, .orthogonal, .straight: return (try? route().get().boundingBox) ?? extent
         }
     }
 
     static func corridor(along points: [CGPoint], clearance requested: CGFloat?, smooth: Bool, edgeStyle: GraphStyle.Edge) -> CGRect {
         let support = edgeStyle.searchMargin + (validClearance(requested) ?? edgeStyle.portClearance) * 1.5
         let search = bounds(of: points).insetBy(dx: -support, dy: -support)
-        let handle = smooth ? max(search.width, search.height) * GraphEdgeRouter.splineScale : 0
+        let handle = smooth ? max(search.width, search.height) * Self.splineScale : 0
         return search.insetBy(dx: -handle, dy: -handle)
     }
 
@@ -250,7 +252,7 @@ public struct GraphRouteCache<EdgeID: Hashable & Sendable>: Equatable, Sendable 
     public mutating func resolve(edgeID: EdgeID, request: GraphRouteRequest) -> Result<GraphEdgeRoute, GraphRouteFailure> {
         cachedOutcome(for: edgeID, request: request)
             ?? {
-                let outcome = GraphEdgeRouter.route(request, previous: cachedRoute(for: edgeID))
+                let outcome = request.route(previous: cachedRoute(for: edgeID))
                 entries[edgeID] = Task.isCancelled ? entries[edgeID] : Entry(request: request, outcome: outcome)
                 return outcome
             }()
@@ -260,7 +262,7 @@ public struct GraphRouteCache<EdgeID: Hashable & Sendable>: Equatable, Sendable 
         let pending = requests.all.lazy.prefix { _ in !Task.isCancelled }
         let unanswered = pending.filter { entry in cachedOutcome(for: entry.key, request: entry.value) == nil }
         let completed = unanswered.lazy.compactMap { next -> (EdgeID, Entry)? in
-            let outcome = GraphEdgeRouter.route(next.value, previous: cachedRoute(for: next.key))
+            let outcome = next.value.route(previous: cachedRoute(for: next.key))
             return Task.isCancelled ? nil : (next.key, Entry(request: next.value, outcome: outcome))
         }
         var found = Self()
@@ -350,7 +352,7 @@ public struct GraphEdge<Label: View>: View {
             }
         let (start, end) = (request.start, request.end)
         let drawn: (path: Path, anchor: CGPoint?, failure: GraphRouteFailure?) =
-            switch outcome ?? searched.cache.cachedOutcome(for: 0, request: request) ?? GraphEdgeRouter.preview(request) {
+            switch outcome ?? searched.cache.cachedOutcome(for: 0, request: request) ?? request.preview() {
             case .success(let route): (route.path, route.labelAnchor, nil)
             case .failure(.invalidEndpoints): (Path(), nil, .invalidEndpoints)
             case .failure(let failure): (Path { $0.addLines([start, end]) }, CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2), failure)
@@ -433,7 +435,7 @@ extension Path {
                     let handle = hypot(p2.x - p1.x, p2.y - p1.y) * curvature
                     return constraints.offset(point, along: tangent, distance: max(minimumHandle, handle))
                 }
-                let scale = GraphEdgeRouter.splineScale
+                let scale = GraphRouteRequest.splineScale
                 let c1 = index == vertices.startIndex ? attachment(p1, along: constraints.departure) : CGPoint(x: p1.x + (p2.x - p0.x) * scale, y: p1.y + (p2.y - p0.y) * scale)
                 let c2 = index + 1 == vertices.count - 1 ? attachment(p2, along: constraints.arrival) : CGPoint(x: p2.x - (p3.x - p1.x) * scale, y: p2.y - (p3.y - p1.y) * scale)
                 addCurve(to: p2, control1: c1, control2: c2)
@@ -442,7 +444,7 @@ extension Path {
     }
 }
 
-public enum GraphEdgeRouter: Sendable {
+extension GraphRouteRequest {
     fileprivate static let splineScale: CGFloat = 1 / 6
 
     private enum Direction: Comparable, Hashable, Sendable {
@@ -485,75 +487,71 @@ public enum GraphEdgeRouter: Sendable {
         }
     }
 
-    public static func route(_ request: GraphRouteRequest, previous: GraphEdgeRoute? = nil) -> Result<GraphEdgeRoute, GraphRouteFailure> {
-        switch request.style {
-        case _ where !request.start.isFinite || !request.end.isFinite: return .failure(.invalidEndpoints)
+    public func route(previous: GraphEdgeRoute? = nil) -> Result<GraphEdgeRoute, GraphRouteFailure> {
+        switch style {
+        case _ where !start.isFinite || !end.isFinite: return .failure(.invalidEndpoints)
         case .straight, .bezier:
-            let anchors = [request.start] + request.relays + [request.end]
             let waypoints: [CGPoint] = anchors.chunked(by: ==).compactMap(\.first)
-            return .success(buildRoute(waypoints: waypoints, request: request))
-        case .orthogonal: return .success(buildRoute(waypoints: routeOrthogonalThroughRelays(request: request), request: request))
-        case .obstacleAware: return routeObstacleAware(request: request, previous: previous)
+            return .success(buildRoute(waypoints: waypoints))
+        case .orthogonal: return .success(buildRoute(waypoints: routeOrthogonalThroughRelays()))
+        case .obstacleAware: return routeObstacleAware(previous: previous)
         }
     }
 
-    static func preview(_ request: GraphRouteRequest) -> Result<GraphEdgeRoute, GraphRouteFailure> {
-        switch request.style {
-        case .obstacleAware where !request.obstacles.isEmpty && request.start.isFinite && request.end.isFinite:
-            .success(buildRoute(waypoints: routeOrthogonalThroughRelays(request: request), request: request, styled: false))
-        default: route(request)
+    func preview() -> Result<GraphEdgeRoute, GraphRouteFailure> {
+        switch style {
+        case .obstacleAware where !obstacles.isEmpty && start.isFinite && end.isFinite: .success(buildRoute(waypoints: routeOrthogonalThroughRelays(), styled: false))
+        default: route()
         }
     }
 
-    private static func routeOrthogonalThroughRelays(request: GraphRouteRequest) -> [CGPoint] {
-        let constraints = request.constraints
-        let usesEdgeNormals = constraints.departure == request.startEdge.outwardNormal && constraints.arrival == request.endEdge.outwardNormal
+    private func routeOrthogonalThroughRelays() -> [CGPoint] {
+        let constraints = self.constraints
+        let usesEdgeNormals = constraints.departure == startEdge.outwardNormal && constraints.arrival == endEdge.outwardNormal
         var throughAnchors: [CGPoint] {
-            let exit = constraints.offset(request.start, along: constraints.departure)
-            let entry = constraints.offset(request.end, along: constraints.arrival)
-            let anchors = [exit] + request.relays + [entry]
+            let exit = constraints.offset(start, along: constraints.departure)
+            let entry = constraints.offset(end, along: constraints.arrival)
+            let anchors = [exit] + relays + [entry]
             let stitched: [CGPoint] = anchors.adjacentPairs().flatMap { from, to -> [CGPoint] in [from, CGPoint(x: to.x, y: from.y)] }
-            return [request.start] + stitched + [entry, request.end]
+            return [start] + stitched + [entry, end]
         }
         let vertices =
-            switch (request.relays.isEmpty, usesEdgeNormals) {
-            case (true, true): request.orthogonalVertices()
+            switch (relays.isEmpty, usesEdgeNormals) {
+            case (true, true): orthogonalVertices()
             default: throughAnchors
             }
-        return collapseCollinear(vertices, preserving: Set(request.relays))
+        return Self.collapseCollinear(vertices, preserving: Set(relays))
     }
 
-    private static func routeObstacleAware(request: GraphRouteRequest, previous: GraphEdgeRoute?) -> Result<GraphEdgeRoute, GraphRouteFailure> {
-        let constraints = request.constraints
-        let obstacles = request.obstacles
+    private func routeObstacleAware(previous: GraphEdgeRoute?) -> Result<GraphEdgeRoute, GraphRouteFailure> {
+        let constraints = self.constraints
         let clearanceBand = constraints.clearance / 2
-        let exit = constraints.offset(request.start, along: constraints.departure)
-        let entry = constraints.offset(request.end, along: constraints.arrival)
+        let exit = constraints.offset(start, along: constraints.departure)
+        let entry = constraints.offset(end, along: constraints.arrival)
         let inflated = obstacles.map { $0.insetBy(dx: -clearanceBand, dy: -clearanceBand) }.filter(\.isFiniteNonEmpty)
-        let legs = ([exit] + request.relays + [entry]).adjacentPairs().filter { from, to in from != to }
+        let legs = ([exit] + relays + [entry]).adjacentPairs().filter { from, to in from != to }
         func retained() -> GraphEdgeRoute? {
             previous.flatMap { prior in
-                let sameAttachment = prior.start == request.start && prior.end == request.end && prior.startEdge == request.startEdge && prior.endEdge == request.endEdge
-                let sameShape = prior.style == request.style && prior.constraints == constraints
-                let blocked = {
-                    prior.waypoints.adjacentPairs().contains { from, to in segmentBlocked(from, to, by: inflated) } || intersects(prior.path, obstacles: obstacles, clearance: clearanceBand)
-                }
-                return sameAttachment && sameShape && !blocked() ? prior : nil
+                let sameAttachment = prior.start == start && prior.end == end && prior.startEdge == startEdge && prior.endEdge == endEdge
+                let sameShape = prior.style == style && prior.constraints == constraints
+                let valid = sameAttachment && sameShape && !prior.waypoints.adjacentPairs().contains { from, to in Self.segmentBlocked(from, to, by: inflated) }
+                return valid && !Self.intersects(prior.path, obstacles: obstacles, clearance: clearanceBand) ? prior : nil
             }
         }
-        switch (exit.isFinite && entry.isFinite, segmentBlocked(request.start, exit, by: inflated), segmentBlocked(entry, request.end, by: inflated)) {
+        switch (exit.isFinite && entry.isFinite, Self.segmentBlocked(start, exit, by: inflated), Self.segmentBlocked(entry, end, by: inflated)) {
         case (false, _, _): return .failure(.invalidEndpoints)
         case (_, true, _): return .failure(.endpointObstructed(isSource: true))
         case (_, _, true): return .failure(.endpointObstructed(isSource: false))
         case (true, false, false):
             do throws(GraphRouteFailure) {
                 let last = legs.count - 1
-                let first = Direction(from: request.start, to: exit)
-                let pending = (legs: legs.enumerated().makeIterator(), steps: max(0, request.edgeStyle.maximumRouteSteps), incoming: first)
+                let first = Direction(from: start, to: exit)
+                let pending = (legs: legs.enumerated().makeIterator(), steps: max(0, edgeStyle.maximumRouteSteps), incoming: first)
                 let searched = sequence(state: pending) { search -> Result<[CGPoint], GraphRouteFailure>? in
                     search.legs.next().map { index, leg in
-                        let outgoing = index == last ? Direction(from: entry, to: request.end) : .unspecified
-                        let answer = shortestOrthogonalLeg(from: leg.0, to: leg.1, incoming: search.incoming, outgoing: outgoing, obstacles: inflated, constraints: constraints, steps: search.steps)
+                        let outgoing = index == last ? Direction(from: entry, to: end) : .unspecified
+                        let answer = Self.shortestOrthogonalLeg(
+                            from: leg.0, to: leg.1, incoming: search.incoming, outgoing: outgoing, obstacles: inflated, constraints: constraints, steps: search.steps)
                         return answer.map { points, visited in
                             search.steps -= visited
                             search.incoming = points.suffix(2).adjacentPairs().first.map { from, to in Direction(from: from, to: to) } ?? search.incoming
@@ -562,14 +560,14 @@ public enum GraphEdgeRouter: Sendable {
                     }
                 }
                 let completed = try searched.map { outcome throws(GraphRouteFailure) in try outcome.get().dropFirst() }
-                let waypoints = collapseCollinear([request.start, exit] + completed.joined() + [request.end], preserving: Set(request.relays + [exit, entry]))
-                let styled = buildRoute(waypoints: waypoints, request: request)
+                let waypoints = Self.collapseCollinear([start, exit] + completed.joined() + [end], preserving: Set(relays + [exit, entry]))
+                let styled = buildRoute(waypoints: waypoints)
                 let candidate =
-                    (styled.curvature > 0 || styled.cornerRadius > 0) && intersects(styled.path, obstacles: obstacles, clearance: clearanceBand)
-                    ? buildRoute(waypoints: waypoints, request: request, styled: false) : styled
+                    (styled.curvature > 0 || styled.cornerRadius > 0) && Self.intersects(styled.path, obstacles: obstacles, clearance: clearanceBand)
+                    ? buildRoute(waypoints: waypoints, styled: false) : styled
                 return .success(
                     retained().flatMap { prior in
-                        let closeCost = prior.cost <= candidate.cost + request.edgeStyle.hysteresisMargin
+                        let closeCost = prior.cost <= candidate.cost + edgeStyle.hysteresisMargin
                         return prior.cornerRadius == candidate.cornerRadius && prior.curvature == candidate.curvature && closeCost ? prior : nil
                     } ?? candidate)
             } catch {
@@ -606,15 +604,9 @@ public enum GraphEdgeRouter: Sendable {
         let xs = coordinates(start.x, end.x, \.minX, \.maxX)
         let ys = coordinates(start.y, end.y, \.minY, \.maxY)
         let source = (xs.partitioningIndex { $0 >= start.x }, ys.partitioningIndex { $0 >= start.y })
-        let target = (xs.partitioningIndex { $0 >= end.x }, ys.partitioningIndex { $0 >= end.y })
-        return runOrthogonalSearch(xs: xs, ys: ys, start: source, goal: target, incoming: incoming, outgoing: outgoing, obstacles: nearby, bendPenalty: constraints.bendPenalty, steps: steps)
-    }
-
-    private static func runOrthogonalSearch(
-        xs: [CGFloat], ys: [CGFloat], start: (Int, Int), goal: (Int, Int), incoming: Direction, outgoing: Direction, obstacles: [CGRect], bendPenalty: CGFloat, steps: Int
-    ) -> Result<([CGPoint], Int), GraphRouteFailure> {
-        let origin = GridState(ix: start.0, iy: start.1, direction: incoming)
-        let first = FrontierNode(state: origin, gCost: 0, fCost: manhattan(xs[start.0], ys[start.1], xs[goal.0], ys[goal.1]), bends: 0)
+        let goal = (xs.partitioningIndex { $0 >= end.x }, ys.partitioningIndex { $0 >= end.y })
+        let origin = GridState(ix: source.0, iy: source.1, direction: incoming)
+        let first = FrontierNode(state: origin, gCost: 0, fCost: manhattan(start, end), bends: 0)
         let seed = (open: Heap([first]), best: [origin: CGFloat.zero], parent: [GridState: GridState]())
         let visits = sequence(state: seed) { search -> Result<[CGPoint], GraphRouteFailure>? in
             switch Task.isCancelled ? nil : search.open.popMin() {
@@ -635,13 +627,13 @@ public enum GraphEdgeRouter: Sendable {
                     let initialBend = current.state.direction.bends(toward: direction) ? 1 : 0
                     let finalBend = x == goal.0 && y == goal.1 && direction.bends(toward: outgoing) ? 1 : 0
                     let bends = initialBend + finalBend
-                    let distance = manhattan(point.x, point.y, target.x, target.y)
-                    let cost = current.gCost + distance + CGFloat(bends) * bendPenalty
+                    let distance = manhattan(point, target)
+                    let cost = current.gCost + distance + CGFloat(bends) * constraints.bendPenalty
                     switch cost {
-                    case ..<search.best[next, default: .infinity] where !segmentBlocked(point, target, by: obstacles):
+                    case ..<search.best[next, default: .infinity] where !Self.segmentBlocked(point, target, by: nearby):
                         search.best[next] = cost
                         search.parent[next] = current.state
-                        let estimate = cost + manhattan(target.x, target.y, xs[goal.0], ys[goal.1])
+                        let estimate = cost + manhattan(target, end)
                         search.open.insert(FrontierNode(state: next, gCost: cost, fCost: estimate, bends: current.bends + bends))
                     default: ()
                     }
@@ -653,7 +645,7 @@ public enum GraphEdgeRouter: Sendable {
         return resolved.map { index, outcome in outcome.map { points in (points, index + 1) } } ?? .failure(.stepLimitReached)
     }
 
-    private static func manhattan(_ x1: CGFloat, _ y1: CGFloat, _ x2: CGFloat, _ y2: CGFloat) -> CGFloat { abs(x2 - x1) + abs(y2 - y1) }
+    private static func manhattan(_ a: CGPoint, _ b: CGPoint) -> CGFloat { abs(b.x - a.x) + abs(b.y - a.y) }
 
     private static func segmentBlocked(_ a: CGPoint, _ b: CGPoint, by obstacles: [CGRect]) -> Bool {
         func interval(_ origin: CGFloat, _ delta: CGFloat, _ lower: CGFloat, _ upper: CGFloat) -> (lower: CGFloat, upper: CGFloat)? {
@@ -692,32 +684,32 @@ public enum GraphEdgeRouter: Sendable {
         return vertices.indices.compactMap { index in
             let point = vertices[index]
             let fixed = index == vertices.startIndex || index == vertices.endIndex - 1 || preserved.contains(point)
-            return fixed || bends(vertices[index - 1], at: point, toward: vertices[index + 1]) ? point : nil
+            return fixed || Self.bends(vertices[index - 1], at: point, toward: vertices[index + 1]) ? point : nil
         }
     }
 
-    private static func buildRoute(waypoints: [CGPoint], request: GraphRouteRequest, styled: Bool = true) -> GraphEdgeRoute {
-        let constraints = request.constraints
+    private func buildRoute(waypoints: [CGPoint], styled: Bool = true) -> GraphEdgeRoute {
+        let constraints = self.constraints
         let cornerRadius = styled ? constraints.cornerRadius : 0
-        let curvature = styled ? request.curvature : 0
+        let curvature = styled ? self.curvature : 0
         let builtPath = Path { path in
-            switch request.style {
+            switch style {
             case .straight: path.addLines(waypoints)
-            case .bezier: path.addCurve(through: waypoints, constrainedBy: constraints, curvature: curvature, minimumHandle: request.clearance ?? 0)
+            case .bezier: path.addCurve(through: waypoints, constrainedBy: constraints, curvature: curvature, minimumHandle: clearance ?? 0)
             case .obstacleAware where curvature > 0: path.addCurve(through: waypoints, constrainedBy: constraints, curvature: curvature, minimumHandle: 0)
             case .orthogonal, .obstacleAware: path.addLines(waypoints, cornerRadius: cornerRadius, preserving: Set(constraints.relays))
             }
         }
         let (anchor, bounds) =
             switch waypoints.count {
-            case ...1: (request.start, request.extent)
-            default: (builtPath.trimmedPath(from: 0, to: 0.5).currentPoint ?? request.start, builtPath.boundingRect)
+            case ...1: (start, extent)
+            default: (builtPath.trimmedPath(from: 0, to: 0.5).currentPoint ?? start, builtPath.boundingRect)
             }
         let totalLength = waypoints.adjacentPairs().reduce(CGFloat.zero) { sum, pair in sum + hypot(pair.1.x - pair.0.x, pair.1.y - pair.0.y) }
-        let bendCount = waypoints.indices.dropFirst().dropLast().count { index in bends(waypoints[index - 1], at: waypoints[index], toward: waypoints[index + 1]) }
+        let bendCount = waypoints.indices.dropFirst().dropLast().count { index in Self.bends(waypoints[index - 1], at: waypoints[index], toward: waypoints[index + 1]) }
         let cost = totalLength + CGFloat(bendCount) * constraints.bendPenalty
         return GraphEdgeRoute(
-            constraints: constraints, waypoints: waypoints, style: request.style, startEdge: request.startEdge, endEdge: request.endEdge, cornerRadius: cornerRadius, curvature: curvature,
-            path: builtPath, labelAnchor: anchor, boundingBox: bounds, cost: cost)
+            constraints: constraints, waypoints: waypoints, style: style, startEdge: startEdge, endEdge: endEdge, cornerRadius: cornerRadius, curvature: curvature, path: builtPath,
+            labelAnchor: anchor, boundingBox: bounds, cost: cost)
     }
 }

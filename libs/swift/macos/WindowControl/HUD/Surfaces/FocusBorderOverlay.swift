@@ -1,5 +1,6 @@
 internal import AppKit
 public import Color
+internal import Containers
 public import CoreGraphics
 public import Desktop
 public import Effects
@@ -395,8 +396,8 @@ struct FocusBorderSurface: View {
             }
         }
         let range = CAFrameRateRange(minimum: rate.lowerBound, maximum: rate.upperBound, preferred: rate.upperBound)
-        RegionSurface(groups, configuration: MetalSurfaceConfiguration(preferredFrameRateRange: range, presentsWithTransaction: true))
-            .environment(\.layoutDirection, .leftToRight).environment(\.themeAccent, drawing.accent.map(AdaptiveColor.init(uniform:)) ?? inheritedAccent)
+        RegionSurface(groups, configuration: MetalSurfaceConfiguration(preferredFrameRateRange: range, presentsWithTransaction: true)).environment(\.layoutDirection, .leftToRight).environment(
+            \.themeAccent, drawing.accent.map(AdaptiveColor.init(uniform:)) ?? inheritedAccent)
     }
 }
 

@@ -4,6 +4,7 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Color
 internal import Concurrency
+internal import Containers
 internal import CoreGraphics
 internal import Desktop
 internal import Encoding

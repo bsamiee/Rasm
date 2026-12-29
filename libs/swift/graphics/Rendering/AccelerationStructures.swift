@@ -6,9 +6,6 @@ internal import Algorithms
 // --- [GRAPH]
 
 extension PassGraph {
-    private static let scratchRoom = 1 << 26
-    private static let scratchStep = 256
-
     public mutating func build(
         _ descriptor: MTL4AccelerationStructureDescriptor, reading resources: [any MTLAllocation], label: String = "Acceleration structure build"
     ) throws(RenderingError) -> any MTLAccelerationStructure {
@@ -22,13 +19,13 @@ extension PassGraph {
     }
 
     public mutating func build(
-        _ descriptors: [MTL4AccelerationStructureDescriptor], reading resources: [any MTLAllocation] = [], label: String = "Acceleration structure builds"
+        _ descriptors: [MTL4AccelerationStructureDescriptor], reading resources: [any MTLAllocation] = [], scratchBudget: Int = 1 << 26, label: String = "Acceleration structure builds"
     ) throws(RenderingError) -> (structures: [any MTLAccelerationStructure], heap: any MTLHeap) {
         try RenderingError.require(!descriptors.isEmpty, .requiredInput)
         let device = commandQueue.device
         let sizes = try descriptors.map { descriptor throws(RenderingError) in try device.sizes(of: descriptor) }
         let rooms = sizes.map { size in device.heapAccelerationStructureSizeAndAlign(size: size.accelerationStructureSize) }
-        let ends = rooms.reductions(0) { end, room in (end + room.align - 1) / room.align * room.align + room.size }
+        let ends = rooms.reductions(0) { end, room in RecordArena.aligned(end, alignment: room.align) + room.size }
         let heap = try device.heap(bytes: ends[rooms.count], label: label)
         let structures = try zip(sizes, zip(rooms, ends.dropFirst())).map { size, place throws(RenderingError) -> any MTLAccelerationStructure in
             switch heap.makeAccelerationStructure(size: size.accelerationStructureSize, offset: place.1 - place.0.size) {
@@ -36,8 +33,10 @@ extension PassGraph {
             case nil: throw .unavailable(.accelerationStructure)
             }
         }
-        let starts = sizes.reductions(0) { start, size in start + (max(size.buildScratchBufferSize, 1) + Self.scratchStep - 1) / Self.scratchStep * Self.scratchStep }
-        let groups = descriptors.indices.chunked(on: { index in starts[index] / Self.scratchRoom }).map { _, group in group }
+        let starts = sizes.reductions(0) { start, size in start + RecordArena.aligned(max(size.buildScratchBufferSize, 1), alignment: 256) }
+        let limit = min(scratchBudget, device.maxBufferLength)
+        let batch = descriptors.indices.reductions(0) { first, index in starts[index + 1] - starts[first] > limit ? index : first }
+        let groups = descriptors.indices.chunked(on: { index in batch[index + 1] }).map { _, group in group }
         let scratch = try buffer(of: UInt8.self, count: groups.map { group in starts[group.upperBound] - starts[group.lowerBound] }.max() ?? 1, label: label)
         let uses =
             resources.map { resource in PassResourceUsage(resource: resource, access: .read(stages: .accelerationStructure)) }

@@ -32,7 +32,8 @@ internal import ShadingLayout
         }
         let standing = [imaging_pose_role.camera: camera.map { _ in picture }, .plate: plate.map { _ in picture }].compactMapValues(\.self)
         let stated = { @Sendable (step: SimulationStep, shown: any MTLTexture, stream: Pass.Plan.Stream, given: [imaging_pose_role: any MTLTexture]) -> Pass.Plan in
-            poses.plan(of: picture, objects: given[.objects] ?? picture, camera: given[.camera], field: field, plate: given[.plate], into: shown, on: stream, step: step.index, interval: Float(step.seconds))
+            poses.plan(
+                of: picture, objects: given[.objects] ?? picture, camera: given[.camera], field: field, plate: given[.plate], into: shown, on: stream, step: step.index, interval: Float(step.seconds))
         }
         let drawn = try textures.streamed(
             Self.self, for: .init(picture.pixelFormat, poses.map { [$0.object, $0.frames] }), like: picture, by: clock, reading: read(in:_:),

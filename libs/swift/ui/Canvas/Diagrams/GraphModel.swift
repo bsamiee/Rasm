@@ -216,9 +216,11 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
     }
 
     public func groupBounds(for group: GraphGroup<NodeID>) -> CGRect? {
-        let rects = group.memberNodeIDs.compactMap { nodeStorage[$0]?.frame }
-        return rects.first.map { first in rects.dropFirst().reduce(first) { bounds, rect in bounds.union(rect) }.insetBy(dx: -group.padding, dy: -group.padding) }.map { open in
-            group.isCollapsed ? CGRect(origin: open.origin, size: group.collapsedSize) : open
+        let frames = group.memberNodeIDs.lazy.compactMap { nodeStorage[$0]?.frame }
+        let union: CGRect? = frames.reduce(nil) { bounds, rect in bounds?.union(rect) ?? rect }
+        return union.map { bounds in
+            let open = bounds.insetBy(dx: -group.padding, dy: -group.padding)
+            return group.isCollapsed ? CGRect(origin: open.origin, size: group.collapsedSize) : open
         }
     }
 
@@ -343,8 +345,7 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
         style: GraphStyle.Port = .standard
     ) -> (portID: PortID, geometry: GraphPortGeometry)? {
         visibleOwner(of: sourcePortID).flatMap { owner in
-            let snapping = CanvasPointSnapping(
-                targets: .init(index: portIndex), excluding: sourcePortID, viewportRadii: style.snapViewportRadii, switchingDistance: max(0, style.snapSwitchingDistance))
+            let snapping = CanvasPointSnapping(targets: portIndex, excluding: sourcePortID, viewportRadii: style.snapViewportRadii, switchingDistance: max(0, style.snapSwitchingDistance))
             lazy var downstream = Set(Self.reachable(from: owner) { neighbors(of: $0, from: \.sourceNodeID, to: \.targetNodeID) })
             lazy var upstream = Set(Self.reachable(from: owner) { neighbors(of: $0, from: \.targetNodeID, to: \.sourceNodeID) })
             func wouldCycle(_ source: NodeID, _ target: NodeID) -> Bool { source == owner ? upstream.contains(target) : downstream.contains(source) }
@@ -406,8 +407,10 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
     }
 
     public mutating func applyMeasuredPorts(_ placements: [PortID: GraphPortGeometry]) {
-        let offsets = placements.compactMap { id, geometry in ownerNodeID(for: id).flatMap(node(for:)).map { node in (id, geometry.offset(by: CGVector(dx: -node.frame.minX, dy: -node.frame.minY))) } }
-        applyMeasuredPorts(Dictionary(uniqueKeysWithValues: offsets), in: nil)
+        let offsets = placements.compactMapKeyedValues { id, geometry in
+            ownerNodeID(for: id).flatMap(node(for:)).map { node in geometry.offset(by: CGVector(dx: -node.frame.minX, dy: -node.frame.minY)) }
+        }
+        applyMeasuredPorts(offsets, in: nil)
     }
 
     mutating func applyMeasuredPorts(_ offsets: [PortID: GraphPortGeometry], in node: GraphNodeSpec<NodeID, PortID, PortKind>?) {
@@ -426,10 +429,9 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
         let placements = nodes.lazy.flatMap { spec in
             let origin = CGVector(dx: spec.frame.minX, dy: spec.frame.minY)
             let measured = Dictionary(uniqueKeysWithValues: spec.ports.compactMap { port in portMeasurements[port.id].map { (port.id, $0.offset(by: origin)) } })
-            let resolved = GraphPortLayout.resolve(ports: spec.ports, in: spec.frame, layoutDirection: layoutDirection, overrides: measured)
-            return resolved.lazy.map { ($0.key, $0.value) }
+            return GraphPortGeometry.resolve(ports: spec.ports, in: spec.frame, layoutDirection: layoutDirection, overrides: measured)
         }
-        return Dictionary(uniqueKeysWithValues: placements)
+        return Dictionary(uniqueKeysWithValues: placements.map { ($0.key, $0.value) })
     }
 
     private mutating func placePorts() {
@@ -572,23 +574,21 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
         let targetGeometry = resolvedPortGeometry(for: edge.targetPortID, ownedBy: edge.targetNodeID, previewOrigins: previewOrigins)
         switch (sourceGeometry, targetGeometry) {
         case (let from?, let to?) where !isConcealed(edge):
-            let obstacles: [CGRect] =
-                switch edge.style {
-                case .obstacleAware(_, let clearance, let smooth):
-                    {
-                        let corridor = GraphRouteRequest.corridor(along: [from.center] + edge.relays + [to.center], clearance: clearance, smooth: smooth, edgeStyle: edgeStyle)
-                        let nearby = nodeIndex.entries(intersecting: corridor).map(\.id)
-                        let cards = groupStorage.values.filter { $0.isCollapsed && $0.memberNodeIDs.isDisjoint(with: [edge.sourceNodeID, edge.targetNodeID]) }.compactMap { groupBounds(for: $0) }
-                        let nodes: [CGRect] = chain(nearby, previewOrigins.keys).uniqued().compactMap { id in
-                            nodeStorage[id].flatMap { spec in
-                                let bounds = CGRect(origin: previewOrigins[id] ?? spec.frame.origin, size: spec.frame.size)
-                                return spec.isObstacle && collapsedGroup(of: id) == nil && id != edge.sourceNodeID && id != edge.targetNodeID && corridor.overlaps(bounds) ? bounds : nil
-                            }
-                        }
-                        return cards.filter(corridor.overlaps) + nodes
-                    }()
-                default: []
+            let obstacles: [CGRect]
+            switch edge.style {
+            case .obstacleAware(_, let clearance, let smooth):
+                let corridor = GraphRouteRequest.corridor(along: [from.center] + edge.relays + [to.center], clearance: clearance, smooth: smooth, edgeStyle: edgeStyle)
+                let nearby = nodeIndex.entries(intersecting: corridor).map(\.id)
+                let cards = groupStorage.values.filter { $0.isCollapsed && $0.memberNodeIDs.isDisjoint(with: [edge.sourceNodeID, edge.targetNodeID]) }.compactMap { groupBounds(for: $0) }
+                let nodes: [CGRect] = chain(nearby, previewOrigins.keys).uniqued().compactMap { id in
+                    nodeStorage[id].flatMap { spec in
+                        let bounds = CGRect(origin: previewOrigins[id] ?? spec.frame.origin, size: spec.frame.size)
+                        return spec.isObstacle && collapsedGroup(of: id) == nil && id != edge.sourceNodeID && id != edge.targetNodeID && corridor.overlaps(bounds) ? bounds : nil
+                    }
                 }
+                obstacles = cards.filter(corridor.overlaps) + nodes
+            default: obstacles = []
+            }
             return GraphRouteRequest(
                 start: from.center, end: to.center, startEdge: from.edge, endEdge: to.edge, startTangent: from.tangent, endTangent: to.tangent, relays: edge.relays, style: edge.style,
                 clearance: edgeStyle.obstacleClearance, obstacles: obstacles, edgeStyle: edgeStyle)
@@ -600,7 +600,7 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
         switch (portPlacements[portID], portOwners[portID]) {
         case (let geometry?, let owner?) where owner.nodeID == nodeID:
             switch (collapsedGroup(of: owner.nodeID).flatMap { groupBounds(for: $0) }, previewOrigins[owner.nodeID], nodeStorage[owner.nodeID]) {
-            case (let card?, _, _): return GraphPortLayout.resolve(ports: [owner.port], in: card, layoutDirection: layoutDirection)[portID]
+            case (let card?, _, _): return GraphPortGeometry.resolve(ports: [owner.port], in: card, layoutDirection: layoutDirection)[portID]
             case (nil, let previewOrigin?, let spec?): return geometry.offset(by: CGVector(dx: previewOrigin.x - spec.frame.minX, dy: previewOrigin.y - spec.frame.minY))
             default: return geometry
             }

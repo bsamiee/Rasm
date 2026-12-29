@@ -9,7 +9,7 @@ extension imaging_structure {
     public init(deviation: Float) { self.init(deviation: deviation, faint: imaging_structure_faint) }
 
     public func plan(of guides: [imaging_structure_role: any MTLTexture], into form: any MTLTexture) -> Pass.Plan {
-        Pass.Plan(unsafe imaging_structure_plan, self, reading: guides.mapValues { .texture($0) }, writing: [.form: .texture(form)], library: .imaging)
+        Pass.Plan(unsafe imaging_structure_plan, self, sampling: guides, writing: [.form: form])
     }
 }
 
@@ -34,11 +34,9 @@ extension imaging_stripes {
         func side(_ whole: Int) -> Int { Int(imaging_stripes_side(UInt32(whole), spacing, closest)) }
         let grid = SIMD2(side(size.x), side(size.y))
         let (stripes, waves) = (try surface(grid), try surface(grid))
-        let toned: [imaging_stripes_role: any MTLTexture] = tone.map { tone in [.tone: tone] } ?? [:]
-        let reading = guides.roles(from: imaging_stripes_role.guides).merging(toned) { guide, _ in guide }
-        let plan = Pass.Plan(
-            unsafe imaging_stripes_plan, self, size: size, reading: reading.mapValues { .texture($0) }, writing: [.stripes: .texture(stripes), .waves: .texture(waves)], stream: stream,
-            library: .imaging)
+        var reading = guides.roles(from: imaging_stripes_role.guides)
+        reading[.tone] = tone
+        let plan = Pass.Plan(unsafe imaging_stripes_plan, self, size: size, sampling: reading, writing: [.stripes: stripes, .waves: waves], stream: stream)
         return (stripes, waves, .plan(plan))
     }
 }

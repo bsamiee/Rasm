@@ -71,8 +71,8 @@ internal import SwiftUI
     public static func defaultMenuBarClearance(on screen: NSScreen) -> MenuBarClearance? {
         screen.display().map { display in
             MenuBarClearance(
-                displayID: display.id, menuBarHeight: max(display.safeAreaInsets.top, screen.frame.maxY - screen.visibleFrame.maxY, NotchGeometry.defaultMenuBarHeight),
-                leftOccupiedMaxX: display.bounds.minX, rightOccupiedMinX: display.bounds.maxX, notch: display.notch.map { $0.minX..<$0.maxX })
+                displayID: display.id, menuBarHeight: screen.menuBarHeight, leftOccupiedMaxX: display.bounds.minX, rightOccupiedMinX: display.bounds.maxX,
+                notch: display.notch.map { $0.minX..<$0.maxX })
         }
     }
 
@@ -150,8 +150,9 @@ internal import SwiftUI
     // --- [POINTER]
 
     private var regions: [CGRect] {
-        let region = scene.frame(in: isExpanded ? .open : .closed).insetBy(dx: -hoverSlop, dy: 0).intersection(geometry.screenFrame)
-        return [region] + (isExpanded ? scene.companions(in: stage) : [])
+        let frame = scene.frame(in: isExpanded ? .open : .closed)
+        let region = frame.insetBy(dx: -hoverSlop, dy: 0).intersection(geometry.screenFrame)
+        return [region] + (isExpanded ? scene.companions(in: .open, around: frame) : [])
     }
 
     private func dwelling(to target: Bool) -> Task<Void, Never> {
