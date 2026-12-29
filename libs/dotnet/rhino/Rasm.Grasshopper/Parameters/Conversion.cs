@@ -111,9 +111,9 @@ file sealed class ConversionMethod(Merit merit, string explanation, Delegate met
 
     public override MethodInfo GetBaseDefinition() => method.Method.GetBaseDefinition();
 
-    public override object[] GetCustomAttributes(bool inherit) => _attributes;
+    public override Attribute[] GetCustomAttributes(bool inherit) => _attributes;
 
-    public override object[] GetCustomAttributes(Type attributeType, bool inherit) => [.. _attributes.Where(attributeType.IsInstanceOfType)];
+    public override Attribute[] GetCustomAttributes(Type attributeType, bool inherit) => [.. _attributes.Where(attributeType.IsInstanceOfType)];
 
     public override MethodImplAttributes GetMethodImplementationFlags() => method.Method.GetMethodImplementationFlags();
 

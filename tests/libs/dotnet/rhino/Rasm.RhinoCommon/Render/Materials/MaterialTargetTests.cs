@@ -75,14 +75,15 @@ public sealed class MaterialTargetTests {
                 let target = s_reaches[reach](corner)
                 from basic in use(static () => new Material { Name = "New", DiffuseColor = Color.SeaGreen })
                 from made in Calls.Of(() => RenderMaterial.CreateBasicMaterial(basic, doc))
-                from reached in target.Reached(doc)
+                from surfaces in target.Reached(doc)
+                let reached = toHashSet(surfaces.Bind(static row => (row.Faces.IsEmpty ? Faces(row.Placed.Object) : row.Faces).Map(face => (row.Placed.Path, face))))
                 from before in Worn(doc)
                 from material in target.Assign(doc, made)
+                let assigned = material.Id
                 from after in Worn(doc)
                 from undone in Calls.Accepted(doc.Undo)
                 from returned in Worn(doc)
-                select (toHashSet(reached.Bind(static row => (row.Faces.IsEmpty ? Faces(row.Placed.Object) : row.Faces).Map(face => (row.Placed.Path, face)))),
-                    toHashSet(after.Filter(id => id == material.Id).Keys), before, returned)));
+                select (reached, toHashSet(after.Filter(id => id == assigned).Keys), before, returned)));
 
         Assert.NotEmpty(changed);
         Assert.Equal(changed, reached);

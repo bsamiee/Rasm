@@ -87,11 +87,12 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
 
     public IO<Seq<(Point3d Texture, int Side)>> Evaluate(Seq<(Point3d Point, Vector3d Normal)> samples)
         => (from points in IO.lift(Fin<Transform> () => Moved.TryGetInverse(out Transform inverse) ? inverse : Fault.Of(RhinoReason.Declined, Moved))
+            let normals = Moved.Transpose()
             from sheet in Sheet
             from found in IO.lift(() => Calls.Each(samples, (sample, index) => sheet.Match(
                 Some: mesh => Optional(mesh.ClosestMeshPoint(Mapping.PrimitiveTransform * (points * sample.Point), maximumDistance: 0d))
                     .Map(at => (Texture: Mapping.UvwTransform * CoordinatesAt(at), Side: 1)).ToFin(Fault.Of(RhinoReason.Declined, sample.Point, index)),
-                None: () => Mapping.Evaluate(sample.Point, sample.Normal, out Point3d texture, points, Moved.Transpose()) switch {
+                None: () => Mapping.Evaluate(points * sample.Point, normals * sample.Normal, out Point3d texture) switch {
                     0 => Fin.Fail<(Point3d Texture, int Side)>(Fault.Of(RhinoReason.Declined, sample.Point, index)),
                     var side => Fin.Succ((texture, side)),
                 })))

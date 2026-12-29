@@ -4,7 +4,6 @@ using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
-using Rasm.Testing;
 using Wacton.Unicolour;
 using Xunit;
 

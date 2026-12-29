@@ -57,12 +57,13 @@ public sealed record UnfoldedPlacement() : MaterialPlacement(TextureMappingType.
                 var standing => Unfolded(units.Tolerances, standing).Map(static unrolled => Some(unrolled)),
             }
             let size = Size(repeat, units.Length)
+            let datum = new Plane(Frame.Origin, Up)
             let faces = sheet.Map(Unrolled).IfNone([])
             let turn = Turn(sheet.Bind(unrolled => Optional(unrolled.Source.ClosestMeshPoint(Frame.Origin, 0d)).Map(found => unrolled.Frames[found.FaceIndex]))
                 .Filter(face => double.Abs(face.ZAxis * Frame.XAxis) < double.Sqrt(0.5d)).IfNone(Level), Frame.XAxis)
             let starts = walls.Scan(0, static (start, wall) => start + wall.Map(static mesh => mesh.Faces.Count).IfNone(0)).Strict()
             from laid in shapes.Map((row, index) => walls[index].Match(
-                Some: wall => MeshMapping(Level, Repeated(size, turn), size.X, faces.Skip(starts[index]).Take(wall.Faces.Count).Strict())
+                Some: wall => MeshMapping(datum, Repeated(size, turn), size.X, faces.Skip(starts[index]).Take(wall.Faces.Count).Strict())
                     .Map(mapping => new TexturePlacement(channel, mapping) { Local = locals[index] }),
                 None: () => new MappedPlacement(TextureMappingType.SphereMapping) { Frame = Frame, Up = Up, Width = Width, Height = Height }
                     .Laid(doc, repeat, channel, [row]).Map(static dome => dome[0]))).MapM(identity)

@@ -324,7 +324,9 @@ public closed record MeshEdit : GeometryEdit {
 
     internal static Unit Outward(Mesh mesh)
         => Conversions.Present(mesh.SolidOrientation() < 0, mesh)
-            .Iter(static inward => inward.Flip(vertexNormals: true, faceNormals: true, faceOrientation: true, ngonsBoundaryDirection: true));
+            .Iter(static inward => {
+                using (inward.GetUnsafeLock(writable: true)) inward.Flip(vertexNormals: true, faceNormals: true, faceOrientation: true, ngonsBoundaryDirection: true);
+            });
 
     private static Fin<Seq<ComponentIndex>> Picked(Mesh mesh, Seq<ComponentIndex> corners, bool edges = false)
         => Calls.Each(corners, (corner, index) => Fault.Ensure(corner,

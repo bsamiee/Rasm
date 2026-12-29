@@ -7,7 +7,6 @@ using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Shading;
 using Rasm.Testing;
 using Wacton.Unicolour;
 using Xunit;

@@ -246,7 +246,15 @@ public sealed record ChannelRequest(Option<Seq<Guid>> Listed = default) {
 
     private Seq<Step<RenderChannels>> Steps
         => Listed.Match(
-            Some: static ids => Seq(Step.Set(static (RenderChannels held) => held.CustomList, [.. ids]), Mode(RenderChannels.Modes.Custom)),
+            Some: static ids => {
+                HashSet<Guid> wanted = toHashSet(ids);
+                return Seq(Mode(RenderChannels.Modes.Custom), Step.Of<RenderChannels>(held => {
+                    held.CustomList = [.. ids];
+                    return Matches(held);
+                }) with { Holds = Matches });
+
+                bool Matches(RenderChannels held) => toHashSet(held.CustomList) == wanted;
+            },
             None: static () => Seq(Mode(RenderChannels.Modes.Automatic)));
 
     private static Step<RenderChannels> Mode(RenderChannels.Modes mode) => Step.Set(static (RenderChannels held) => held.Mode, mode);

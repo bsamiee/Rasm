@@ -71,7 +71,6 @@ internal sealed class PictureCache : IDisposable {
         Ref(Option<Owned<(ComparisonPage, CancellationToken)>>.None);
     private readonly Atom<Option<(DocumentStamp Scene, CameraView Camera)>> _compared = Atom(Option<(DocumentStamp Scene, CameraView Camera)>.None);
     private readonly Channel<Unit> _displaying = Channel.CreateBounded<Unit>(1);
-    private readonly Channel<Unit> _reading = Channel.CreateBounded<Unit>(1);
     private readonly Lock _gate = new();
     private readonly Dictionary<(object Cache, object Key), Demand> _wanted = [];
     private int _disposed;
@@ -86,9 +85,6 @@ internal sealed class PictureCache : IDisposable {
     public static PictureCache Of(RhinoDoc doc) => s_documents.GetValue(doc, static _ => new PictureCache());
 
     public Source<Unit> Changed => _changes.Source;
-
-    internal IO<T> Read<T>(IO<T> read)
-        => IO.env.Bind(scope => Serialized(_reading, read.Scoped(Some(scope))));
 
     internal static IO<T> Serialized<T>(Channel<Unit> gate, IO<T> work)
         => IO.liftVAsync(scope => gate.Writer.WriteAsync(unit, scope.Token).ToUnit())
@@ -168,7 +164,6 @@ internal sealed class PictureCache : IDisposable {
     public void Dispose()
         => ignore(when(Interlocked.Exchange(ref _disposed, 1) is 0,
             IO.lift(Lifetime.Source.Cancel).Ensuring(Scopes.Clear(_active))
-                .Ensuring(IO.lift(() => ignore(_reading.Writer.TryComplete())))
                 .Ensuring(IO.lift(() => ignore(_displaying.Writer.TryComplete())))
                 .Ensuring(IO.lift(_pictures.Clear)).Ensuring(IO.lift(_kept.Clear)).Ensuring(IO.lift(_prints.Clear)).Ensuring(IO.lift(_captures.Clear))
                 .Ensuring(IO.lift(_reaches.Clear)).Ensuring(_changes.Complete()).Ensuring(IO.lift(Lifetime.Dispose))).As().RunSafe());

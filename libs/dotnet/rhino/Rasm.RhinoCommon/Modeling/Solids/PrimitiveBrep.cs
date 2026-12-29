@@ -85,7 +85,8 @@ public sealed record BrepConversion : ISingleOperation<GeometryBase, Brep> {
 [SmartEnum]
 public sealed partial class BrepCombination : IOperation<Seq<Brep>, Shapes<Brep>> {
     public static readonly BrepCombination Joined = new(static (tolerances, breps) =>
-        Shapes<Brep>.Mapped(() => (Brep.JoinBreps(breps, tolerances.Absolute, tolerances.Angle, out List<int[]> map), map), minimum: 1));
+        Shapes<Brep>.Mapped(() => (Brep.JoinBreps(breps, tolerances.Absolute, tolerances.Angle, out List<int[]> map), map), minimum: 1)
+            .Map(joined => joined is { Values.Count: 1, Sources.IsEmpty: true } ? joined with { Sources = [toSeq(Range(0, breps.Count))] } : joined));
     public static readonly BrepCombination Appended = new(static (_, breps) => Whole(breps,
         Scopes.Transfer(static () => new Brep(), made => IO.lift(() => breps.Iter(made.Append)).Bind(_ => Calls.Of(() => made)))));
     public static readonly BrepCombination Merged = new(static (tolerances, breps) => Whole(breps, Calls.Of(() => Brep.MergeBreps(breps, tolerances.Absolute))));

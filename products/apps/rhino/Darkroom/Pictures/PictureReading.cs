@@ -340,7 +340,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         HostEvent<Unit> renderChanged = RenderEvents.WindowCloned.Signal()
             + RenderEvents.EngineBusy.Signal()
             + (RenderEvents.Finished.In(doc).Signal() + RenderEvents.RhinoSettingsChanged.In(doc).Signal());
-        return new StateReading<PictureReading>(cache.Read(read),
+        return new StateReading<PictureReading>(Scopes.Serialized(read, cache.Lifetime),
             Source.merge(worked.Changed, cache.Changed, arrived.Source, live.Changed,
                 model.Feed, cameras.Feed, projections.Feed, styles.Feed, KeptFrames.Changed.Signal().Feed, renderChanged.Feed,
                 RenderJob.Changed.Feed, SolvedMatter.Returned.Signal().Feed));

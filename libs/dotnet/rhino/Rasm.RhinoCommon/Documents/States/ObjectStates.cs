@@ -149,6 +149,6 @@ public sealed record SelectionState(string Name) : NamedState(Table, Name) {
 
     private IO<DocumentHold> Kept(RhinoDoc doc)
         => IO.lift(() => Listed(doc)).Bind(found => found.Match(
-            Some: original => Scopes.Owned(Stored(doc)).Map(held => new DocumentHold(Calls.Accepted(() => doc.NamedSelections.Save(original, held.Value)), held.Release)),
+            Some: original => Stored(doc).Map(held => new DocumentHold(Calls.Accepted(() => doc.NamedSelections.Save(original, held)))),
             None: () => IO.pure(new DocumentHold(when(IO.lift(() => Listed(doc).IsSome), Calls.Accepted(() => doc.NamedSelections.Delete(Name))).As()))));
 }

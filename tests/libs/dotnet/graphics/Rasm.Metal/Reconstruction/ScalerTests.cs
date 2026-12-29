@@ -80,6 +80,7 @@ public sealed class ScalerTests(TestHost host) {
                 new FrameTextures(input, output, []) { History = Some(history), Reset = cut }).RunAsync(token);
             return TextureSamples.Read(output);
         }
+
         _ = await DrawnAsync(prior, held, cut: false);
         _ = await DrawnAsync(prior, held, cut: false);
 
