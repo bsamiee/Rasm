@@ -6,7 +6,6 @@ lazy import math
 
 lazy import numpy
 lazy from numpy.typing import NDArray
-lazy import shapely
 
 lazy from rasm.fonts.drawing.lines import cells
 lazy from rasm.fonts.drawing.runs import MarkGlyphs, Names, Place, ruled, Tail
@@ -31,14 +30,24 @@ def near(glyphs: MarkGlyphs, /, *, second: bool) -> Iterator[Context[Applied]]:
     everyone, tiers = frozenset(runs.starting), tuple(dict.fromkeys(runs.tiers.values()))
     spots = {name: held for held, name in glyphs.at.items()}
     meeting = Substitution(features=frozendict(), rules=frozendict({(glyphs.at[held],): (name,) for held, name in glyphs.meeting.items()}))
-    zones = _zones(glyphs, second=second)
+    free = {vowels: runs.free(vowels=vowels, second=second) for vowels in (True, False)}
+    zones = tuple(
+        (frozenset(owners), dict(zip(free, steps, strict=True)))
+        for steps, owners in grouped((tuple(held.get(owner, frozenset[int]()) for held in free.values()), owner) for owner in sorted({*free[True], *free[False]})).items()
+    )
 
     def reach(run: Names, sign: int, /) -> int:
         """How far a run reaches to a side, in grains."""
         left, _, right, _ = runs.extents[run]
         return _filled(-left if sign < 0 else right, fine)
 
-    tails = runs.tails(lambda run: tuple(min(_filled(reach(run, sign) - reach(run[:1], sign), 2 * _GRAIN), 2) for sign in (-1, 1)))
+    def past(run: Names, /) -> tuple[bool, tuple[int, ...]]:
+        """How far a run reaches past its first mark to each side, in steps for one of ordinary marks, and in up to two clearances for another."""
+        ordinary = runs.common.issuperset(run)
+        beyond = tuple(reach(run, sign) - reach(run[:1], sign) for sign in (-1, 1))
+        return ordinary or not any(beyond), tuple(_filled(way, _GRAIN) if ordinary else min(_filled(way, 2 * _GRAIN), 2) for way in beyond)
+
+    tails = runs.tails(past)
 
     @cache
     def goal(place: Place, steps: int, /) -> Place | None:
@@ -62,7 +71,7 @@ def near(glyphs: MarkGlyphs, /, *, second: bool) -> Iterator[Context[Applied]]:
 
         def rules(tail: Tail, rests: frozenset[Names], /) -> Iterator[Context[Applied]]:
             past = grouped(
-                ((None if (target := goal(spots[name][1], steps)) is None else target[0], steps), name)
+                ((None if (target := goal(spots[name][1], steps)) is None else target[0], steps, not runs.tiers[spots[name][0]]), name)
                 for far, names in reaches(everyone, rests, 1).items()
                 if far > least
                 for steps in (_filled(far - least, _GRAIN),)
@@ -72,8 +81,8 @@ def near(glyphs: MarkGlyphs, /, *, second: bool) -> Iterator[Context[Applied]]:
             return (
                 Context[Applied](backtrack=(glyphs.named(letters), *first), input=((tuple(*held for held in names), (changed,)),), lookahead=glyphs.stacked(tail))
                 for first in (glyphs.prefixes if second else ((),))
-                for letters, free in zones
-                for changed, names in grouped((aside(steps) if step in free else meeting, names) for (step, steps), names in past.items()).items()
+                for letters, room in zones
+                for changed, names in grouped((aside(steps) if step in room[vowel] else meeting, names) for (step, steps, vowel), names in past.items()).items()
             )
 
         return glyphs.reading(rule for tail, rests in tails for rule in rules(tail, rests))
@@ -237,20 +246,6 @@ def raised(glyphs: MarkGlyphs, /, *, second: bool) -> Iterator[Context[Applied]]
 
 
 # --- [ROOM]
-
-
-def _zones(glyphs: MarkGlyphs, /, *, second: bool) -> tuple[tuple[frozenset[int], frozenset[int]], ...]:
-    """Letters by the steps every mark that starts their first or second run can take aside over them, away from the run before."""
-    runs = glyphs.runs
-    widest = {name: shapely.union_all([area for run, area in runs.drawn.items() if run[0] == name]) for name in runs.starting}
-    held = grouped(
-        (owner, frozenset(runs.aside(owner, (name,), area, second=second)))
-        for name, area in widest.items()
-        for owner in (sorted(runs.several) if second else range(len(runs.spelled)))
-        if (owner, runs.tiers[name]) in runs.feet
-    )
-    free = grouped((frozenset(step for step in frozenset.intersection(*steps) if step < 0), owner) for owner, steps in held.items())
-    return tuple((frozenset(owners), steps) for steps, owners in free.items())
 
 
 def _rounded(rooms: Mapping[tuple[int, int], float], count: int, most: float, /) -> dict[tuple[int, int], int]:

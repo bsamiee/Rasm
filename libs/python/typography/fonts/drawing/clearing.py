@@ -4,7 +4,6 @@ from functools import cache, reduce
 lazy from collections.abc import Iterable, Iterator
 lazy import copy
 lazy from itertools import product
-lazy import math
 
 import msgspec
 lazy from expression import Ok
@@ -36,6 +35,7 @@ class _Turn(msgspec.Struct, frozen=True, kw_only=True):
         owner: Letter the marks stand on.
         beside: Letter beside it, by the numbers of `LettersBeside`.
         between: Ways that letter stands beside it, as `LettersBeside` names them.
+        second: Whether the runs stand behind the first one on a ligature.
         tail: Marks the runs go on with.
         names: Marks that start the runs.
         held: Places the runs leave.
@@ -45,6 +45,7 @@ class _Turn(msgspec.Struct, frozen=True, kw_only=True):
     owner: int
     beside: int = -1
     between: Names = ("",)
+    second: bool = False
     tail: Tail = ()
     names: Names
     held: tuple[Place, ...] = ((0, 0),)
@@ -74,13 +75,13 @@ def _cleared(source: Source, face: Face, line: Line, side: Side, /) -> Source:
     runs = MarkRuns.of(source, face, line, side)
     if not runs.runs or not runs.feet:
         return source
-    unseated, rising = tuple(_unseated(runs)), tuple(_rising(runs))
-    resting = tuple(turn for turn in unseated if turn.held == ((0, 0),))
+    resting = tuple(_resting(runs))
+    moving, rising = tuple(_moving(runs, resting)), tuple(_rising(runs))
     raised = frozenset(turn.target[1] for turn in rising)
     places = {(0, 0), *((step, 0) for step in runs.steps), *((aside, height) for aside, height in product((0, -_NUDGE), raised)), *((0, height) for height in runs.reached(raised | {1}))}
     glyphs = MarkGlyphs(runs=runs, places=tuple(sorted(places)))
     moved = (
-        *(turn for turn in unseated if turn.held != ((0, 0),)),
+        *moving,
         *(
             copy.replace(turn, held=held)
             for turn in rising
@@ -90,8 +91,8 @@ def _cleared(source: Source, face: Face, line: Line, side: Side, /) -> Source:
     )
 
     def turned(turns: tuple[_Turn, ...], /, *, second: bool) -> tuple[ChainedSubstitution, ...]:
-        """Lookups that move the first or the second run on a letter off the letter before it, the one after it, and its own."""
-        sides = (("bare", "marked"), ("after",), ("",))
+        """Lookups that move the first or the second run on a letter off its own letter, the one before it and the one after it."""
+        sides = (("",), ("bare", "marked"), ("after",))
         lookups = (glyphs.leading(_beside(glyphs, turns, ways, second=second)) for ways in sides)
         return tuple(lookup for lookup in lookups if lookup.rules)
 
@@ -112,59 +113,59 @@ def _cleared(source: Source, face: Face, line: Line, side: Side, /) -> Source:
 # --- [TURNS]
 
 
-def _unseated(runs: MarkRuns, /) -> Iterator[_Turn]:
-    """Turns of runs their letter seats too near to one beside it or to its own drawing, by the shortest step aside that clears it, and of runs aside of their seat that come too near to a letter beside.
-
-    A run without such a step, and one aside, goes to the first shared height, from which `_rising` sends it on. Toward a letter every step past the first one too near to it counts as too near as well, and away from it every step up to the last.
-
-    Returns:
-        The turns of every letter, in the order of the line.
-    """
-    shapes = tuple((tier, tail, names, shapely.simplify(area, 1.0)) for (tier, tail), held in runs.shapes.items() for names, area in held)
-    steps = (0, *runs.steps)
-    moves = numpy.array([(step * runs.step, 0.0) for step in steps])
-
-    def crowded(met: tuple[int, ...], toward: int, /) -> tuple[tuple[Place, ...], ...]:
-        """Steps too near to a letter on one side, those toward it and those away from it."""
-        nearest, last = min((step * toward for step in met if step * toward > 0), default=math.inf), min((step * toward for step in met), default=0)
-        near = (tuple((step, 0) for step in sorted(runs.steps) if low <= step * toward <= high) for low, high in ((nearest, math.inf), (last, -1)))
-        return tuple(held for held in near if held)
-
-    def turns(rest: _Turn, feet: NDArray[numpy.float64], tier: str, area: shapely.Geometry, /) -> Iterator[_Turn]:
-        if runs.distance(rest.owner, tier, area) < runs.seated(rest.owner, rest.names):
-            yield copy.replace(rest, target=(0, 1))
-        allowed = frozenset(runs.aside(rest.owner, rest.names, area))
-        for beside in runs.beside[rest.owner]:
-            clear = runs.clear(area, beside, feet, moves)
-            rows = numpy.flatnonzero(~clear.all(axis=1))
-            for letter, free in zip(beside.letters[rows].tolist(), clear[rows].tolist(), strict=True):
-                turn, met = copy.replace(rest, beside=letter, between=beside.between), tuple(step for step, held in zip(steps, free, strict=True) if not held)
-                if 0 in met:
-                    step = next((step for step in runs.steps if step in allowed and step not in met), None)
-                    yield copy.replace(turn, target=(0, 1) if step is None else (step, 0))
-                yield from (copy.replace(turn, held=held, target=(0, 1)) for held in crowded(met, -1 if "after" in beside.between else 1))
-
+def _shapes(runs: MarkRuns, /) -> Iterator[tuple[_Turn, NDArray[numpy.float64], shapely.Geometry]]:
+    """Every kind of run at rest on every letter that seats it, with its feet there and the area it covers about each."""
     return (
-        turn
-        for owner in range(len(runs.line.glyphs))
-        for tier, tail, names, area in shapes
-        if (feet := runs.feet.get((owner, tier))) is not None
-        for turn in turns(_Turn(owner=owner, tail=tail, names=names), feet, tier, area)
+        (_Turn(owner=owner, second=second, tail=tail, names=names), feet, area)
+        for (owner, stood, second), feet in runs.stands.items()
+        for (tier, tail), held in runs.shapes.items()
+        if tier == stood
+        for names, area in held
     )
 
 
+def _resting(runs: MarkRuns, /) -> Iterator[_Turn]:
+    """Turns of runs their letter seats too near to one beside it or to its own drawing, by the shortest step aside that clears it, or to the first shared height, from which `_rising` sends them on."""
+    seat = numpy.zeros((1, 2))
+    for rest, feet, area in _shapes(runs):
+        if runs.distance(rest.owner, runs.tiers[rest.names[0]], area, second=rest.second) < runs.seated(rest.owner, rest.names, second=rest.second):
+            yield copy.replace(rest, target=(0, 1))
+        near = tuple((beside, met) for beside in runs.met(rest.owner, second=rest.second) if len(met := numpy.flatnonzero(~runs.clear(area, beside, feet, seat)[:, 0])))
+        steps = runs.aside(rest.owner, rest.names, area, second=rest.second) if near else ()
+        for beside, met in near:
+            clear = runs.clear(area, beside[met], feet, runs.moves(steps))
+            for letter, free in zip(beside.letters[met].tolist(), clear.tolist(), strict=True):
+                step = next((step for step, held in zip(steps, free, strict=True) if held), None)
+                yield copy.replace(rest, beside=letter, between=beside.between, target=(0, 1) if step is None else (step, 0))
+
+
+def _moving(runs: MarkRuns, resting: Iterable[_Turn], /) -> Iterator[_Turn]:
+    """Turns of runs aside of their seat, by a turn of the letter on one side or off the run before, that come too near to the letter on the other, to the first shared height. Every step past the first such one counts as too near."""
+    stood = grouped(((turn.owner, turn.second, name, turn.tail), turn.target[0]) for turn in resting if turn.target[0] for name in turn.names)
+    steps = tuple(sorted(runs.steps))
+    for rest, feet, area in _shapes(runs):
+        nudged = runs.free(vowels=not runs.tiers[rest.names[0]], second=rest.second).get(rest.owner, frozenset())
+        reached = nudged.union(*(stood.get((rest.owner, rest.second, name, tail), ()) for name in rest.names for tail in ((), rest.tail)))
+        for beside in runs.met(rest.owner, second=rest.second):
+            toward = -1 if "after" in beside.between else 1
+            if taken := tuple(sorted((step for step in reached if step * toward > 0), key=abs)):
+                clear = runs.clear(area, beside, feet, runs.moves(taken))
+                for row in numpy.flatnonzero(~clear.all(axis=1)).tolist():
+                    nearest = taken[int(clear[row].argmin())] * toward
+                    yield copy.replace(rest, beside=int(beside.letters[row]), between=beside.between, held=tuple((step, 0) for step in steps if step * toward >= nearest), target=(0, 1))
+
+
 def _rising(runs: MarkRuns, /) -> Iterator[_Turn]:
-    """Turns of runs at a shared height to the lowest that stands no lower than their foot and clear of a letter, from any under it, their own letter and each beside it, and of runs aside of such a height off the letter they moved toward."""
-    widths = grouped(((runs.tiers[name], *(round(side / runs.unit) for side in (left, right))), name) for name in runs.starting for left, _, right, _ in (runs.extents[name,],))
-    columns = tuple((tier, names, shapely.simplify(shapely.union_all([runs.drawn[name,] for name in names]), 1.0)) for (tier, *_), names in widths.items())
-    for owner, (tier, names, area) in product(range(len(runs.line.glyphs)), columns):
-        if (feet := runs.feet.get((owner, tier))) is not None:
-            turn = _Turn(owner=owner, names=names, held=((0, 1),))
-            yield copy.replace(turn, target=(0, max(runs.level(float(feet[:, 1].max())), *runs.blocked(area, runs.own(owner), feet))))
-            for beside in runs.beside[owner]:
+    """Turns of runs at a shared height to the lowest that stands no lower than their foot and clear of a letter, from any under it: first off their own letter, then off each beside it that reaches higher, and those aside of such a height off the letter they moved toward."""
+    for rest, feet, area in _shapes(runs):
+        if not rest.tail:
+            turn = copy.replace(rest, held=((0, 1),))
+            own = max(runs.level(float(feet[:, 1].max())), *runs.blocked(area, runs.own(rest.owner), feet))
+            yield copy.replace(turn, target=(0, own))
+            for beside in runs.met(rest.owner, second=rest.second):
                 for aside in (0, *((-_NUDGE,) if "after" in beside.between else ())):
-                    for letter, least in zip(beside.letters.tolist(), runs.blocked(area, beside, feet, aside=aside * runs.step), strict=True):
-                        if least > 1:
+                    for letter, least in zip(beside.letters.tolist(), runs.blocked(area, beside, feet, aside=aside * runs.step, least=own), strict=True):
+                        if least > own:
                             yield copy.replace(turn, beside=letter, between=beside.between, held=((aside, 1),), target=(0, least))
 
 
@@ -174,13 +175,14 @@ def _rising(runs: MarkRuns, /) -> Iterator[_Turn]:
 def _beside(glyphs: MarkGlyphs, turns: tuple[_Turn, ...], ways: Names, /, *, second: bool) -> Iterator[Context[Applied]]:
     """Rules of the turns beside letters that stand some ways: which two stand together, with the changes of the marks that have one there. A second run turns off its own letter and the one after it."""
     runs = glyphs.runs
-    tiers = tuple(grouped((runs.tiers[name], name) for name in runs.starting).values())
 
     @cache
     def change(tail: Tail, names: Names, held: tuple[Place, ...], target: Place, /) -> Substitution | ChainedSubstitution:
         """Change of the runs some marks start, or of those that go on with a tail."""
         followed = Context[Applied](input=((glyphs.placed(names, held), (glyphs.moved(runs.starting, held, target),)),), lookahead=glyphs.stacked(tail))
         return glyphs.reading((followed,)) if tail else glyphs.moved(names, held, target)
+
+    tiers = tuple(grouped((runs.tiers[name], name) for name in runs.starting).values())
 
     def shared(groups: Iterable[Names], /) -> tuple[Names, ...]:
         """Marks that turn alike, as one group where all do, as their tiers where those do, and as they are otherwise."""
@@ -199,12 +201,7 @@ def _beside(glyphs: MarkGlyphs, turns: tuple[_Turn, ...], ways: Names, /, *, sec
             if not tail or any(alone.get(one) != target for one in product(names, held))
         )
 
-    pairs = grouped(
-        ((between, turn.beside < len(runs.line.glyphs), turn.owner, turn.beside), turn)
-        for turn in turns
-        for between in turn.between
-        if between in ways and (not second or (turn.owner in runs.several and between not in {"bare", "marked"}))
-    )
+    pairs = grouped(((between, turn.beside < len(runs.line.glyphs), turn.owner, turn.beside), turn) for turn in turns for between in turn.between if turn.second is second and between in ways)
     for (between, _), rows in sorted(grouped(((between, anyhow), ((owner, letter), changes(found))) for (between, anyhow, owner, letter), found in pairs.items()).items()):
         answers = tuple(cells(dict(rows)))
         for several in (False, True) if between == "marked" else (False,):

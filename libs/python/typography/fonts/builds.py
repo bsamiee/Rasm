@@ -21,7 +21,7 @@ lazy from fontTools.varLib.instancer.names import ELIDABLE_AXIS_VALUE_NAME
 lazy from pathops import PathOpsError
 lazy from ttfautohint import TAError, ttfautohint
 lazy from ufo2ft import compileTTF
-lazy from ufo2ft.constants import OPENTYPE_CATEGORIES_KEY, OPENTYPE_META_KEY, TRUETYPE_INSTRUCTIONS_KEY
+lazy from ufo2ft.constants import FEATURE_WRITERS_KEY, OPENTYPE_CATEGORIES_KEY, OPENTYPE_META_KEY, TRUETYPE_INSTRUCTIONS_KEY
 lazy import ufoLib2.objects
 lazy from ufoLib2.objects.info import GaspBehavior, GaspRangeRecord
 
@@ -40,6 +40,7 @@ from rasm.records.faults import Fault, Faults, Outcome, Reason
 lazy from rasm.fonts.opentype import INFO_NAMES, OpenTypeFont, VerticalMetrics
 lazy from rasm.fonts.sources.features import FeatureWriter, LayoutCompiler
 lazy from rasm.fonts.sources.importing import imported
+lazy from rasm.fonts.sources.lookups import gathered
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -164,10 +165,8 @@ def _compiled(source: Source, /) -> Build:
     weight, italic = face.weight if isinstance(face, Face) else regular, source.metrics.italic_angle != 0
     slope = "Italic" if italic else "Roman"
     upright = face.style.removesuffix(slope).strip() or "Regular"
-    writer = FeatureWriter(source=source)
     ufo = ufoLib2.Font(
         layers=ufoLib2.objects.LayerSet.from_iterable((ufoLib2.objects.Layer(glyphs=list(map(_native, source.glyphs))),)),
-        features=ufoLib2.objects.Features(writer.substitutions),
         info=ufoLib2.objects.Info(
             familyName=face.typographic,
             styleName=face.style,
@@ -202,29 +201,33 @@ def _compiled(source: Source, /) -> Build:
         **({OPENTYPE_CATEGORIES_KEY: {glyph.name.text: glyph.role.category for glyph in source.glyphs}} if any(glyph.role in {Role.MARK, Role.LIGATURE} for glyph in source.glyphs) else {}),
         TRUETYPE_INSTRUCTIONS_KEY: {"formatVersion": "1", "controlValueProgram": "PUSHW[ ] 511 SCANCTRL[ ] PUSHB[ ] 4 SCANTYPE[ ]"},
         **({OPENTYPE_META_KEY: languages} if source.scripts else {}),
+        FEATURE_WRITERS_KEY: [],
     })
     ufo.glyphOrder = list(ufo.keys())
-    tables = compileTTF(
-        ufo,
-        featureWriters=[writer],
-        featureCompilerClass=LayoutCompiler,
-        removeOverlaps=True,
-        overlapsBackend="pathops",
-        reverseDirection=True,
-        useProductionNames=False,
-        ftConfig={COMPRESSION_LEVEL: 9},
+    compiled = OpenTypeFont.of_tables(
+        compileTTF(
+            ufo,
+            featureWriters=[FeatureWriter(source=copy.replace(source, lookups=gathered(source.lookups)))],
+            featureCompilerClass=LayoutCompiler,
+            removeOverlaps=True,
+            overlapsBackend="pathops",
+            reverseDirection=True,
+            useProductionNames=False,
+            ftConfig={COMPRESSION_LEVEL: 9},
+        )
     )
-    _metered(measured(source, face, OpenTypeFont.of_tables(tables)), tables, ufo.info)
-    buildStatTable(
-        tables,
-        [
-            {"tag": "wght", "name": "Weight", "values": [{"value": weight, "name": upright, "flags": ELIDABLE_AXIS_VALUE_NAME * (weight == regular)}]},
-            {"tag": "ital", "name": "Italic", "values": [{"value": int(italic), "name": slope, "flags": ELIDABLE_AXIS_VALUE_NAME * (not italic)}]},
-        ],
-        macNames=False,
-    )
-    tables["head"].modified, tables.recalcTimestamp = tables["head"].created, False
-    with BytesIO() as buffer:
+    with TTFont(BytesIO(compiled.data), recalcTimestamp=False) as tables, BytesIO() as buffer:
+        _metered(measured(source, face, compiled), tables, ufo.info)
+        buildStatTable(
+            tables,
+            [
+                {"tag": "wght", "name": "Weight", "values": [{"value": weight, "name": upright, "flags": ELIDABLE_AXIS_VALUE_NAME * (weight == regular)}]},
+                {"tag": "ital", "name": "Italic", "values": [{"value": int(italic), "name": slope, "flags": ELIDABLE_AXIS_VALUE_NAME * (not italic)}]},
+            ],
+            macNames=False,
+        )
+        head = vars(tables["head"])
+        head["modified"] = head["created"]
         tables.save(buffer)
         return Build(ufo=ufo, font=OpenTypeFont(data=_hinted(source, buffer.getvalue())))
 

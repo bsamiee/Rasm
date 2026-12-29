@@ -5,7 +5,7 @@ from itertools import accumulate, groupby, islice, product, starmap
 import math
 from typing import ClassVar, override
 lazy from collections import Counter
-lazy from collections.abc import Collection, Iterable, Iterator, Mapping
+lazy from collections.abc import Collection, Container, Iterable, Iterator, Mapping
 lazy import copy
 lazy from io import StringIO
 
@@ -14,6 +14,7 @@ from fontTools.otlLib.builder import ChainContextualRuleset
 import msgspec
 from ufo2ft.featureCompiler import FeatureCompiler
 lazy from fontTools.feaLib import ast
+lazy from fontTools.feaLib.parser import Parser
 lazy from fontTools.otlLib.builder import ChainContextPosBuilder, ChainContextSubstBuilder, ChainContextualRule, ClassDefBuilder
 lazy from fontTools.ttLib.tables.otBase import BaseTable
 lazy from fontTools.unicodedata import ot_tags_from_script, OTTags
@@ -36,13 +37,11 @@ class FeatureWriter(msgspec.Struct, frozen=True, kw_only=True):
     mode: ClassVar[str] = "append"
 
     @property
-    def substitutions(self) -> str:
+    def _substitutions(self) -> tuple[ast.Statement, ...]:
         """Language systems of encoded scripts and source associations, then source substitutions, available to native glyph classification before positioning is generated."""
         scripts = (OTTags.DEFAULT_SCRIPT, *sorted({*ot_tags_from_script(held) for held in self.source.scripts}))
-        systems = dict.fromkeys((*((tag, "dflt") for tag in scripts), *sorted({*held for lookup in self.source.lookups for held in lookup.features.values()})))
-        fea = ast.FeatureFile()
-        fea.statements = [*starmap(ast.LanguageSystemStatement, systems), *_statements(self.source, (Substitution, ChainedSubstitution), systems, {})]
-        return str(fea)
+        systems = tuple(dict.fromkeys((*((tag, "dflt") for tag in scripts), *sorted({*held for lookup in self.source.lookups for held in lookup.features.values()}))))
+        return *starmap(ast.LanguageSystemStatement, systems), *_statements(self.source, (Substitution, ChainedSubstitution), systems, {})
 
     @property
     def _reach(self) -> ast.FeatureFile:
@@ -63,7 +62,7 @@ class FeatureWriter(msgspec.Struct, frozen=True, kw_only=True):
         return fea
 
     def write(self, font: Font, feaFile: ast.FeatureFile, compiler: FeatureCompiler | None = None) -> bool:  # ruff: ignore[non-lowercase-parameter-name]
-        """Constructs native attachments under the file's language systems and stores complete executable feature text on its UFO.
+        """States the source's substitutions, constructs native attachments under their language systems, and stores complete executable feature text on its UFO.
 
         Positioning that spaces glyphs comes before them, as CoreText leaves a mark where its letter's advance ended before a later lookup changed it. Positioning that moves glyphs comes after them, and marks set on marks last, as a shaper can leave them where a mark moved later stood.
 
@@ -72,9 +71,12 @@ class FeatureWriter(msgspec.Struct, frozen=True, kw_only=True):
         """
         if compiler is not None:
             vars(compiler)["_gsub"] = compileGSUB(self._reach, compiler.ttFont.getGlyphOrder())
+        given = len(feaFile.statements)
+        feaFile.statements = [*self._substitutions, *feaFile.statements]
         before = frozenset(feaFile.statements)
         CursFeatureWriter(mode=self.mode).write(font, feaFile, compiler=compiler)
         MarkFeatureWriter(mode=self.mode).write(font, feaFile, compiler=compiler)
+        feaFile.statements = _read_back(font, feaFile.statements, before)
         systems = [(held.script, held.language) for held in feaFile.statements if isinstance(held, ast.LanguageSystemStatement)] or [(OTTags.DEFAULT_SCRIPT, "dflt")]
         inherited = {
             block.name: [held if isinstance(held, ast.LookupReferenceStatement) else ast.LookupReferenceStatement(held) for held in block.statements]
@@ -102,17 +104,36 @@ class FeatureWriter(msgspec.Struct, frozen=True, kw_only=True):
             *attached(stacks),
             *(block for block in positioning if not isinstance(block, ast.LookupBlock)),
         ]
+        placed = frozenset(feaFile.statements)
         classified = GdefFeatureWriter().write(font, feaFile, compiler=compiler)
+        feaFile.statements = _read_back(font, feaFile.statements, placed)
         font.features.text = feaFile.asFea()
-        return classified or len(feaFile.statements) > len(before)
+        return classified or len(feaFile.statements) > given
 
 
 class LayoutCompiler(FeatureCompiler):
-    """ufo2ft's feature compiler over a builder that keeps every contextual rule of a crowded table in reach."""
+    """ufo2ft's feature compiler over a builder that keeps every contextual rule of a crowded table in reach. The builder takes the statements of a source's writer as they are, as reading them back from text costs more than building them."""
+
+    _stated: ast.FeatureFile | None = None
+
+    @override
+    def setupFeatures(self) -> None:
+        match self.featureWriters:
+            case [FeatureWriter() as writer]:
+                self._stated = ast.FeatureFile()
+                writer.write(self.ufo, self._stated, compiler=self)
+                self.features = self.ufo.features.text
+            case _:
+                super().setupFeatures()
 
     @override
     def buildTables(self) -> None:
-        _LayoutBuilder(self.ttFont, StringIO(self.features)).build()
+        text = StringIO(self.features)
+        if not self.featureWriters:
+            vars(text)["name"] = self.ufo.path
+        builder = _LayoutBuilder(self.ttFont, text)
+        builder.parseTree = self._stated
+        builder.build()
 
 
 class _Ruleset(ChainContextualRuleset):
@@ -165,6 +186,14 @@ class _LayoutBuilder(Builder):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def _read_back(font: Font, statements: Iterable[ast.Statement], own: Container[ast.Statement], /) -> list[ast.Statement]:
+    """Statements with those ufo2ft added read back from their text, as it spells their glyphs in a form fontTools prints and does not build. They follow the ones that stood before."""
+    held = tuple(statements)
+    added = ast.FeatureFile()
+    added.statements = [statement for statement in held if statement not in own]
+    return [*(statement for statement in held if statement in own), *Parser(StringIO(added.asFea()), font.keys()).parse().statements]
+
+
 def _ruleset(rules: Iterable[ChainContextualRule], /) -> _Ruleset:
     held = _Ruleset()
     held.rules.extend(rules)
@@ -206,9 +235,11 @@ def _shared(rules: tuple[ChainContextualRule, ...], most: int, /) -> Iterator[tu
 
 
 def _parts(classes: Iterable[frozenset[str]], /) -> tuple[frozenset[str], ...]:
-    """Largest sets of glyphs that no class divides."""
-    members = grouped((glyph, place) for place, held in enumerate(dict.fromkeys(classes)) for glyph in sorted(held))
-    return tuple(map(frozenset, grouped((places, glyph) for glyph, places in members.items()).values()))
+    """Largest sets of glyphs that no class divides, by the places of the classes that hold each glyph, a bit for each."""
+    places: dict[str, int] = {}
+    for place, held in enumerate(dict.fromkeys(classes)):
+        places.update({glyph: places.get(glyph, 0) | 1 << place for glyph in held})
+    return tuple(map(frozenset, grouped((held, glyph) for glyph, held in sorted(places.items())).values()))
 
 
 def _spacing(lookup: Lookup, /) -> bool:
@@ -276,7 +307,7 @@ def _substituted(parts: tuple[str, ...], targets: tuple[str, ...], /, *, alterna
         case (glyph,), _:
             return (ast.MultipleSubstStatement([], ast.GlyphName(glyph), [], list(map(ast.GlyphName, targets))),)
         case _:
-            return (*(() if first else (ast.SubtableStatement(),)), ast.LigatureSubstStatement([], list(map(ast.GlyphName, parts)), [], ast.GlyphName(targets[0]), forceChain=False))
+            return (*(() if first else (ast.SubtableStatement(),)), ast.LigatureSubstStatement([], list(map(ast.GlyphName, parts)), [], targets[0], forceChain=False))
 
 
 def _value(adjustment: ValueRecord, /) -> ast.ValueRecord:
@@ -297,6 +328,11 @@ def _named[A](rules: Iterable[Context[A]], /) -> Iterator[tuple[str, ...]]:
     return (glyphs for rule in rules for glyphs in (*rule.backtrack, *(glyphs for glyphs, _ in rule.input), *rule.lookahead))
 
 
+def _applied[L: (Substitution, Adjustment)](rules: Iterable[Context[tuple[L | ChainedSubstitution, ...]]], /) -> tuple[L, ...]:
+    """Changes some rules apply themselves."""
+    return tuple(dict.fromkeys(applied for rule in rules for _, held in rule.input for applied in held if not isinstance(applied, ChainedSubstitution)))
+
+
 def _alone[L: (Substitution, Adjustment)](rules: Iterable[Context[tuple[L | ChainedSubstitution, ...]]], /) -> tuple[L, ...]:
     """Changes some rules apply beside others or to some glyphs of a class alone, which no lookup of another change can hold."""
     uses = ((glyphs, held, applied) for rule in rules for glyphs, held in rule.input for applied in held if not isinstance(applied, ChainedSubstitution))
@@ -313,14 +349,13 @@ def _chained[L: (Substitution, Adjustment)](
     /,
 ) -> tuple[tuple[ast.LookupBlock, ...], tuple[ast.Statement, ...]]:
     """Returns the nested lookups the rules apply and none has written, changes of single glyphs sharing as few as they can, then the chaining statements, a rule applying none an exception."""
-    alone: tuple[L, ...] = tuple(applied for applied in _alone(rules) if applied not in written)
-    changes = dict.fromkeys(applied for rule in rules for _, held in rule.input for applied in held if not isinstance(applied, ChainedSubstitution) and applied not in written and applied not in alone)
-    packed: tuple[L, ...] = reduce(_packed, changes, ())
-    blocks = tuple(_blocks(f"{name}_{index}", lookup, written, classes)[-1] for index, lookup in enumerate((*packed, *alone)))
+    alone = tuple(applied for applied in _alone(rules) if applied not in written)
+    shared = _packed(applied for applied in _applied(rules) if applied not in written and applied not in alone)
+    blocks = tuple(_blocks(f"{name}_{index}", lookup, written, classes)[-1] for index, lookup in enumerate((*shared, *alone)))
     placed: dict[Lookup, ast.LookupBlock] = {
         **written,
-        **dict(zip(alone, blocks[len(packed) :], strict=True)),
-        **{applied: next(held for held, slot in zip(blocks, packed) if _packed((slot,), applied) == (slot,)) for applied in changes},
+        **dict(zip(alone, blocks[len(shared) :], strict=True)),
+        **{applied: held for held, changes in zip(blocks, shared.values()) for applied in changes},
     }
 
     def stated(rule: Context[tuple[L | ChainedSubstitution, ...]], /) -> ast.Statement:
@@ -331,18 +366,19 @@ def _chained[L: (Substitution, Adjustment)](
     return blocks, tuple(held for splits, rule in zip(_splits(rules), rules, strict=True) for held in (*((ast.SubtableStatement(),) if splits else ()), stated(rule)))
 
 
-def _packed[L: (Substitution, Adjustment)](slots: tuple[L, ...], applied: L, /) -> tuple[L, ...]:
-    """Adds a change to the first lookup that differs from it in its rules alone and agrees on its glyphs, or as a lookup of its own."""
-    blank = msgspec.structs.replace(applied, rules=frozendict())
-    at: int = next(
-        (
-            index
-            for index, held in enumerate(slots)
-            if msgspec.structs.replace(held, rules=frozendict()) == blank and all(glyphs not in held.rules or (glyphs, change) in held.rules.items() for glyphs, change in applied.rules.items())
-        ),
-        len(slots),
-    )
-    return (*slots[:at], msgspec.structs.replace(slots[at], rules=slots[at].rules | applied.rules) if at < len(slots) else applied, *slots[at + 1 :])
+def _packed[L: (Substitution, Adjustment)](changes: Iterable[L], /) -> Mapping[L, tuple[L, ...]]:
+    """Lookups that hold some changes, each with the ones it holds, a change in the first that differs from it in its rules alone and agrees on its glyphs."""
+
+    def added(slots: tuple[tuple[L, tuple[L, ...]], ...], applied: L, /) -> tuple[tuple[L, tuple[L, ...]], ...]:
+        at: int = next(
+            (index for index, (held, _) in enumerate(slots) if all(glyphs not in held.rules or (glyphs, change) in held.rules.items() for glyphs, change in applied.rules.items())), len(slots)
+        )
+        held, members = slots[at] if at < len(slots) else (applied, ())
+        return (*slots[:at], (msgspec.structs.replace(held, rules=held.rules | applied.rules), (*members, applied)), *slots[at + 1 :])
+
+    start: tuple[tuple[L, tuple[L, ...]], ...] = ()
+    kinds = grouped((msgspec.structs.replace(change, rules=frozendict()), change) for change in dict.fromkeys(changes))
+    return dict(tuple(*reduce(added, held, start) for held in kinds.values()))
 
 
 def _splits[A](rules: Iterable[Context[A]], /) -> Iterator[bool]:
@@ -368,15 +404,16 @@ def _statements(source: Source, kinds: tuple[type[Lookup], ...], systems: Collec
     entries = sorted(((index, lookup) for index, lookup in enumerate(source.lookups) if isinstance(lookup, kinds)), key=lambda entry: entry[1].order)
     chained = dict.fromkeys(held for _, lookup in entries if isinstance(lookup, ChainedSubstitution) for held in (*lookup.contextual, lookup))
     applied = dict.fromkeys(change for lookup in chained for change in _alone(lookup.rules))
+    shared = _packed(change for lookup in chained for change in _applied(lookup.rules) if change not in applied)
     contextual = dict.fromkeys(nested for lookup in chained for nested in lookup.contextual)
     marks = (tuple(sorted(held)) for lookup in (*chained, *applied, *(lookup for _, lookup in entries)) for held in (lookup.mark_attachment, lookup.mark_filtering) if held is not None)
     classes = _classes(kinds[0].__name__, (*(glyphs for lookup in chained for glyphs in _named(lookup.rules)), *marks))
     written: dict[Lookup, ast.LookupBlock] = {}
     parts: list[ast.LookupBlock] = []
-    for index, nested in enumerate((*applied, *contextual)):
+    for index, nested in enumerate((*applied, *shared, *contextual)):
         held = _blocks(f"nested{index}", nested, written, classes)
         parts.extend(held)
-        written[nested] = held[-1]
+        written |= dict.fromkeys(shared.get(nested, (nested,)), held[-1])
     blocks = [(lookup.features, _blocks(f"lookup{index}", lookup, written, classes)) for index, lookup in entries]
 
     def declared(feature: str, /) -> ast.FeatureBlock:

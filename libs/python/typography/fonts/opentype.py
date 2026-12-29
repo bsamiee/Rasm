@@ -25,6 +25,7 @@ lazy import ufo2ft.errors
 lazy import ufoLib2
 lazy from uharfbuzz import Buffer, Face, Font, OTLayoutGlyphClass, shape
 
+lazy from rasm.fonts.sources.features import LayoutCompiler
 lazy from rasm.fonts.sources.outlines import Box, Outline
 lazy from rasm.records.faults import Fault, Outcome, Reason
 lazy from rasm.records.files import read_bytes
@@ -177,7 +178,7 @@ class OpenTypeFont:
         try:
             ufo = ufoLib2.Font.open(path)
             ufo.info.openTypeHeadCreated = ufo.info.openTypeHeadCreated or f"{datetime.fromtimestamp(0, UTC):%Y/%m/%d %H:%M:%S}"
-            tables = ufo2ft.compileTTF(ufo, useProductionNames=False)
+            tables = ufo2ft.compileTTF(ufo, featureCompilerClass=LayoutCompiler, useProductionNames=False)
             tables["head"].modified = tables["head"].created
             return Ok(OpenTypeFont.of_tables(tables))
         except (UFOLibError, ufo2ft.errors.Error, FeatureLibError) as error:

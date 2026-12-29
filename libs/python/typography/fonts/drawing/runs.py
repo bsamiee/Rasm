@@ -74,7 +74,7 @@ class MarkRuns:
         side: Side the marks stand on.
         marks: Marks of the side by name.
         runs: Marks a letter carries together, in the order they stack.
-        common: Marks the face's texts hold, which are measured each alone.
+        common: Marks of ordinary text, which are measured each alone.
         passed: Vowels of the other side, which tell that a letter stands between two runs.
         unvoweled: Characters that carry no vowel inside a ligature.
         shift: Farthest a run moves aside.
@@ -119,7 +119,7 @@ class MarkRuns:
             side=side,
             marks=marks,
             runs=tuple(sorted(run for run in runs if run and all(name in marks for name in run))),
-            common=frozenset(source.key(ord(character)) for text in (*corpus.vowels, *corpus.word_runs) for marked, run in mark_runs(text) if marked for character in run),
+            common=frozenset(source.key(ord(character)) for text in (*corpus.vowels, *corpus.plain, *corpus.marked) for marked, run in mark_runs(text) if marked for character in run),
             passed=tuple(glyph.name.text for glyph in source.by_role(Role.MARK) if glyph.name.codes[0] in vowels and Side.of(glyph.name.codes[0]) is not side),
             unvoweled=face.script.unvoweled,
             shift=face.proportions.mark_shift * source.upem,
@@ -203,22 +203,21 @@ class MarkRuns:
 
     @cached_property
     def shapes(self) -> Mapping[tuple[str, Tail], tuple[tuple[Names, shapely.Geometry], ...]]:
-        """Marks that start runs by their tier and what stands on them, with the area of all their runs, common ones together whose runs reach as far each way to within half a step, and the others of a tier together."""
+        """Marks that start runs by their tier and what stands on them, with the area of all their runs, common ones together whose runs reach as far each way to within half a step, and others whose runs are as wide to within one and a half clearances."""
 
         def joined(held: tuple[tuple[Names, shapely.Geometry], ...], entry: tuple[str, shapely.Geometry], /) -> tuple[tuple[Names, shapely.Geometry], ...]:
             name, area = entry
             common, sides = name in self.common, shapely.bounds(area)
-            at = next(
-                (place for place, (names, other) in enumerate(held) if (names[0] in self.common) is common and (not common or numpy.abs(shapely.bounds(other) - sides).max() <= self.step / 2)),
-                len(held),
-            )
+            apart = numpy.full(4, self.step / 2) if common else self.unit * numpy.array((1.5, math.inf, 1.5, math.inf))
+            at = next((place for place, (names, other) in enumerate(held) if (names[0] in self.common) is common and (numpy.abs(shapely.bounds(other) - sides) <= apart).all()), len(held))
             names, whole = held[at] if at < len(held) else ((), shapely.Point())
             return (*held[:at], ((*names, name), shapely.union(whole, area)), *held[at + 1 :])
 
         start: tuple[tuple[Names, shapely.Geometry], ...] = ()
         tails = self.tails(lambda run: tuple(round(side / self.step) for side in self.extents[run]))
         areas = {(tail, name): shapely.union_all(held) for tail, rests in tails for name, held in grouped((run[0], self.drawn[run]) for run in self.runs if run[1:] in rests).items()}
-        return {key: reduce(joined, rows, start) for key, rows in grouped(((self.tiers[name], tail), (name, area)) for (tail, name), area in areas.items()).items()}
+        rows = grouped(((self.tiers[name], tail), (name, area)) for (tail, name), area in areas.items())
+        return {key: tuple((names, shapely.simplify(area, 1.0)) for names, area in reduce(joined, held, start)) for key, held in rows.items()}
 
     # --- [LETTERS]
 
@@ -279,6 +278,11 @@ class MarkRuns:
         }
 
     @cached_property
+    def stands(self) -> Mapping[tuple[int, str, bool], NDArray[numpy.float64]]:
+        """Points among those where the first run on a letter stands, and where those after it do."""
+        return {(owner, tier, second): held for (owner, tier), feet in self.feet.items() for second, held in ((False, feet[:1]), (True, feet[1:])) if len(held)}
+
+    @cached_property
     def several(self) -> frozenset[int]:
         """Ligatures that carry more than one run."""
         return frozenset(owner for (owner, _), feet in self.feet.items() if len(feet) > 1)
@@ -312,28 +316,56 @@ class MarkRuns:
             for one in ((near[False] == near[True]).all(axis=1),)
         )
 
+    def met(self, owner: int, /, *, second: bool) -> tuple[LettersBeside, ...]:
+        """Letters beside a marked one that its first run comes near, or those the runs after that do, which stand after it."""
+        return tuple(beside for beside in self.beside[owner] if not second or "after" in beside.between)
+
     def own(self, owner: int, /) -> LettersBeside:
         """A letter as its own marks meet it."""
         return LettersBeside(between=("",), letters=numpy.array((owner,)), places=numpy.zeros((1, 2)), areas=self.around((self.letters[owner],)))
 
-    def distance(self, owner: int, tier: str, area: shapely.Geometry, /, *, aside: float = 0.0) -> float:
-        """Least distance of an area from its own letter over the feet of a tier, endless from a letter without a drawing."""
+    def distance(self, owner: int, tier: str, area: shapely.Geometry, /, *, second: bool, aside: float = 0.0) -> float:
+        """Least distance of an area from its own letter over the feet a tier has for a run, endless from a letter without a drawing."""
         region = self.letters[owner]
-        return math.inf if shapely.is_empty(region) else float(shapely.distance(region, moved(area, self.feet[owner, tier] + numpy.array((aside, 0.0)))).min())
+        return math.inf if shapely.is_empty(region) else float(shapely.distance(region, moved(area, self.stands[owner, tier, second] + numpy.array((aside, 0.0)))).min())
 
-    def seated(self, owner: int, names: Names, /) -> float:
+    def seated(self, owner: int, names: Names, /, *, second: bool) -> float:
         """Distance runs keep from their own letter, the clearance or as much less as it seats one of their first marks at."""
-        return min((self.unit, *(self.distance(owner, self.tiers[name], self.drawn[name,]) for name in names))) - 1
+        return min((self.unit, *(self.distance(owner, self.tiers[name], self.drawn[name,], second=second) for name in names))) - 1
 
-    def aside(self, owner: int, names: Names, area: shapely.Geometry, /, *, second: bool = False) -> tuple[int, ...]:
-        """Steps runs that cover an area can take aside, the shortest first, over the width of their letter and clear of its drawing, from every foot, or from those a second run stands at, which can go a clearance past the letter."""
-        tier, region, least = self.tiers[names[0]], self.letters[owner], self.seated(owner, names)
+    def aside(self, owner: int, names: Names, area: shapely.Geometry, /, *, second: bool) -> tuple[int, ...]:
+        """Steps runs that cover an area can take aside, the shortest first, over the width of their letter and clear of its drawing. A second run can go a clearance past the letter."""
+        tier, region, least = self.tiers[names[0]], self.letters[owner], self.seated(owner, names, second=second)
         start, _, end, _ = (0.0, 0.0, self.line.glyphs[owner].advance, 0.0) if shapely.is_empty(region) else shapely.bounds(region).tolist()
         left, _, right, _ = shapely.bounds(area).tolist()
-        middle, past = self.feet[owner, tier][int(second) :, 0] + (left + right) / 2, self.unit if second else 0.0
+        middle, past = self.stands[owner, tier, second][:, 0] + (left + right) / 2, self.unit if second else 0.0
         return tuple(
-            step for step in self.steps for way in (step * self.step,) if ((start - past <= middle + way) & (middle + way <= end + past)).all() and self.distance(owner, tier, area, aside=way) >= least
+            step
+            for step in self.steps
+            for way in (step * self.step,)
+            if ((start - past <= middle + way) & (middle + way <= end + past)).all() and self.distance(owner, tier, area, second=second, aside=way) >= least
         )
+
+    def moves(self, steps: Collection[int], /) -> NDArray[numpy.float64]:
+        """Ways some steps aside take a run."""
+        return numpy.array([(step * self.step, 0.0) for step in steps], dtype=numpy.float64).reshape(-1, 2)
+
+    @cached_property
+    def _free(self) -> Callable[[bool, bool], Mapping[int, frozenset[int]]]:
+        widest = {name: shapely.union_all([area for run, area in self.drawn.items() if run[0] == name]) for name in self.starting}
+
+        def free(vowels: bool, second: bool, /) -> Mapping[int, frozenset[int]]:  # ruff: ignore[boolean-annotated-positional-parameter]
+            marks = tuple((name, area) for name, area in widest.items() if (not self.tiers[name]) is vowels)
+            held = grouped(
+                (owner, frozenset(self.aside(owner, (name,), area, second=second))) for name, area in marks for owner in range(len(self.spelled)) if (owner, self.tiers[name], second) in self.stands
+            )
+            return {owner: frozenset(step for step in frozenset.intersection(*steps) if step < 0) for owner, steps in held.items()}
+
+        return cache(free)
+
+    def free(self, *, vowels: bool, second: bool) -> Mapping[int, frozenset[int]]:
+        """Steps away from the run before that every vowel, or every other mark, which starts the first or the second run on a letter can take there."""
+        return self._free(vowels, second)
 
     # --- [HEIGHTS]
 
@@ -366,11 +398,12 @@ class MarkRuns:
         """Whether an area keeps out of each letter beside after each move from every one of some feet."""
         return numpy.stack([stands_clear(area, beside.areas, beside.places, moves + at) for at in feet]).all(axis=0)
 
-    def blocked(self, area: shapely.Geometry, beside: LettersBeside, feet: NDArray[numpy.float64], /, *, aside: float = 0.0) -> list[int]:
-        """Shared heights up to the last at which an area over some feet comes near each letter beside, counted from the lowest."""
-        moves = numpy.column_stack((numpy.full_like(self.heights, aside), self.heights))
+    def blocked(self, area: shapely.Geometry, beside: LettersBeside, feet: NDArray[numpy.float64], /, *, aside: float = 0.0, least: int = 0) -> list[int]:
+        """Shared heights up to the last at which an area over some feet comes near each letter beside, counted from the lowest, none for a letter it stands clear of from some height on."""
+        heights = self.heights[least:]
+        moves = numpy.column_stack((numpy.full_like(heights, aside), heights))
         met = numpy.stack([meets(area, beside.areas, beside.places, moves + at) for at in feet * (1.0, 0.0)]).max(axis=0)
-        return [int(height) for height in met]
+        return [int(height) + least if height else 0 for height in met]
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)

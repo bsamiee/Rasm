@@ -1,11 +1,22 @@
 """OpenType GSUB and GPOS lookups of a font source, by glyph name."""
 
+from functools import cache, reduce
 from typing import Annotated
-lazy from collections.abc import Container, Iterator, Mapping, Sequence
+lazy from collections import Counter
+lazy from collections.abc import Container, Iterable, Iterator, Mapping, Sequence
+lazy import copy
+lazy from itertools import combinations
 
 import msgspec
 lazy from fontTools.misc.roundTools import otRound
 lazy from fontTools.ttLib.tables.otBase import BaseTable, BaseTTXConverter
+
+lazy from rasm.records.iterables import grouped
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_WORTH = 256
+"""Bytes a lookup of its own has to save."""
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -133,6 +144,70 @@ def subtables(lookup: BaseTable, /) -> Iterator[BaseTable]:
     return (getattr(entry.value, "ExtSubTable", None) or entry.value for entry in lookup.iterSubTables())
 
 
+def gathered(lookups: Iterable[Lookup], /) -> tuple[Lookup, ...]:
+    """Returns lookups that shape text as they did, with the changes many rules in context apply together gathered into one, so each of those rules names one where it named several."""
+    held = tuple(lookups)
+    chained = tuple(dict.fromkeys(*(*lookup.contextual, lookup) for lookup in held if isinstance(lookup, ChainedSubstitution)))
+    uses = Counter(applied for lookup in chained for rule in lookup.rules for _, applied in rule.input)
+    parted = {applied: _parted(applied) for applied in uses}
+    joined = _joined({part: sum(counts) for part, counts in grouped((part, uses[applied]) for applied, parts in parted.items() for part in parts if not isinstance(part, ChainedSubstitution)).items()})
+    done: dict[Lookup, ChainedSubstitution] = {}
+
+    @cache
+    def applies(applied: Applied, /) -> Applied:
+        return tuple(*((done[part],) if isinstance(part, ChainedSubstitution) else joined[part]) for part in parted[applied])
+
+    for lookup in chained:
+        done[lookup] = copy.replace(lookup, rules=tuple(copy.replace(rule, input=tuple((glyphs, applies(applied)) for glyphs, applied in rule.input)) for rule in lookup.rules))
+    return tuple(done.get(lookup, lookup) for lookup in held)
+
+
+def _parted(applied: Applied, /) -> tuple[tuple[Substitution, ...] | ChainedSubstitution, ...]:
+    """Parts what a rule applies at a glyph into its changes in context and, between them, those that could happen at once and so in any order, each part after the ones its changes depend on."""
+
+    def added(parts: tuple[tuple[Substitution, ...] | ChainedSubstitution, ...], change: Substitution | ChainedSubstitution, /) -> tuple[tuple[Substitution, ...] | ChainedSubstitution, ...]:
+        if isinstance(change, ChainedSubstitution):
+            return (*parts, change)
+        at = max((place for place, part in enumerate(parts, 1) if isinstance(part, ChainedSubstitution) or any(_depend(other, change) for other in part)), default=0)
+        return (*parts[:at], (*(change for part in parts[at : at + 1] if not isinstance(part, ChainedSubstitution) for change in part), change), *parts[at + 1 :])
+
+    start: tuple[tuple[Substitution, ...] | ChainedSubstitution, ...] = ()
+    return reduce(added, applied, start)
+
+
+@cache
+def _depend(first: Substitution, second: Substitution, /) -> bool:
+    """Whether the order of two changes of a glyph matters: one reads what the other sets, both read one glyph, or they are no plain changes of one glyph by another under the same flags."""
+    one, two = first.rules, second.rules
+    plain = not first.alternates and copy.replace(first, rules=two) == second and all(len(parts) == len(targets) == 1 for rules in (one, two) for parts, targets in rules.items())
+    return not (plain and two.keys().isdisjoint((*one, *one.values())) and one.keys().isdisjoint(two.values()))
+
+
+def _joined(together: Mapping[tuple[Substitution, ...], int], /) -> Mapping[tuple[Substitution, ...], tuple[Substitution, ...]]:
+    """Changes that happen at once, by how many rules apply them, with those often together made one, first the pairs that save the most, until none is worth one of the few thousand lookups a table reaches. A rule names a change in 4 bytes, and a lookup holds a glyph's in as many."""
+    counts = tuple(together.values())
+
+    def paired(rows: tuple[tuple[int, ...], ...], changes: tuple[Substitution, ...], /) -> tuple[tuple[Substitution, ...], ...]:
+        uses = grouped((pair, count) for row, count in zip(rows, counts, strict=True) for pair in combinations(row, 2))
+        saved = {pair: 4 * (sum(held) - sum(len(changes[at].rules) for at in pair)) for pair, held in uses.items()}
+        least = max(_WORTH, max(saved.values(), default=0) // 2)
+        taken: dict[int, int] = {}
+        for one, two in sorted((pair for pair, saving in saved.items() if saving >= least), key=lambda pair: (-saved[pair], pair)):
+            taken |= {} if one in taken or two in taken else dict.fromkeys((one, two), len(changes) + len(taken) // 2)
+        if not taken:
+            return tuple(tuple(changes[at] for at in row) for row in rows)
+
+        def replaced(row: tuple[int, ...], /) -> tuple[int, ...]:
+            whole = {pair for pair, held in grouped((taken[at], at) for at in row if at in taken).items() if len(held) > 1}
+            return (*(at for at in row if taken.get(at) not in whole), *sorted(whole))
+
+        merged = (copy.replace(changes[one], rules=changes[one].rules | changes[two].rules) for one, two in grouped((pair, at) for at, pair in taken.items()).values())
+        return paired(tuple(map(replaced, rows)), (*changes, *merged))
+
+    numbers = {change: number for number, change in enumerate(dict.fromkeys(change for part in together for change in part))}
+    return dict(zip(together, paired(tuple(tuple(sorted(numbers[change] for change in part)) for part in together), tuple(numbers)), strict=True))
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Adjustment", "Applied", "ChainedAdjustment", "ChainedSubstitution", "Context", "Group", "Substitution", "ValueRecord"]
+__all__ = ["Adjustment", "Applied", "ChainedAdjustment", "ChainedSubstitution", "Context", "Group", "Substitution", "ValueRecord", "gathered"]
