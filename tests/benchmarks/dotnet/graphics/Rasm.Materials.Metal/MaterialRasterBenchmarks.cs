@@ -76,5 +76,5 @@ public class MaterialRasterBenchmarks {
                 .IfNone(static () => throw new InvalidOperationException(nameof(MaterialRaster.Follow))),
         };
 
-    private static float Height(int move) => 0.001f * (1 + (move % 2));
+    private static float Height(int move) => 0.001f * (1 + move % 2);
 }

@@ -327,7 +327,7 @@ public sealed class StatisticsAndMeasurementsTests {
 
         MeasuredLighting measured = TestHost.Renderer.Measured(source.Read(new Measurement.Lighting())).Run();
 
-        Assert.True(right * measured.Direction.X + up * measured.Direction.Y > 0.7f, measured.Direction.ToString(null, CultureInfo.InvariantCulture));
+        Assert.True(right * measured.Direction.X + up * measured.Direction.Y > 0.7f, measured.Direction.ToString(format: null, CultureInfo.InvariantCulture));
         Assert.InRange(measured.Backlight, float.NegativeInfinity, 1f);
     }
 }

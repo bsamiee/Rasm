@@ -1,9 +1,7 @@
 using System.Numerics;
 using System.Runtime.Intrinsics;
-using CommunityToolkit.HighPerformance;
 using Metal;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Shading;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Forming;
 using Rasm.Metal;

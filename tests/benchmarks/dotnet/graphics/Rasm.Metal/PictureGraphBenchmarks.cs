@@ -11,7 +11,6 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
-using Rasm.Metal.Reconstruction;
 
 namespace Rasm.Metal.Benchmarks;
 

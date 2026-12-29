@@ -80,13 +80,13 @@ public class FiltersBenchmarks : FramePassBenchmarks {
         bool Level(int far, int beside) => float.Abs(float.Log2(pixels[beside].Y / pixels[far].Y)) < 0.02f;
 
         bool Step(int sigma) {
-            const double tail = 0.16d;
+            const double Tail = 0.16d;
             int center = middle + Extent.Width / 2;
             return Crosses(1, 0) && Crosses(Extent.Width, 1);
 
             bool Crosses(int stride, int lane)
-                => pixels[center - (sigma + sigma / 2) * stride][lane] < tail && pixels[center - sigma / 2 * stride][lane] > tail
-                    && pixels[center + sigma / 2 * stride][lane] < 1d - tail && pixels[center + (sigma + sigma / 2) * stride][lane] > 1d - tail;
+                => pixels[center - (sigma + sigma / 2) * stride][lane] < Tail && pixels[center - sigma / 2 * stride][lane] > Tail
+                    && pixels[center + sigma / 2 * stride][lane] < 1d - Tail && pixels[center + (sigma + sigma / 2) * stride][lane] > 1d - Tail;
         }
     }
 
