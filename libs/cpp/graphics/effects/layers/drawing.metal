@@ -61,6 +61,7 @@ INSTANTIATE_EFFECT(effect_spotlight);
     return {float4(placed.x, -placed.y, 0.0F, 1.0F), point, index};
 }
 
+template <bool Bodied>
 [[fragment]] auto effect_layer_fragment(const Group_vertex in [[stage_in]],
     const metal::texture2d<half> image [[texture(0)]],
     const metal::texture2d<float> picture [[texture(1)]],
@@ -74,5 +75,8 @@ INSTANTIATE_EFFECT(effect_spotlight);
     const Site site{group.rectangle, in.point, canvas.pixel, canvas.encoding, image, float4(0.0F), colors + group.first_color, step_after<effect_layer_body>(record)};
     const auto held = [&] { return edge_of(body.outline.over(site.items<effect_layer_region>(), body.regions, site.extent()), site).contour.area(float2(site.pixel)); };
     const Texture_layer layer{picture, {}, group.rectangle, canvas.pixel, group.across, group.down, metal::is_null_texture(picture) ? 0.0F : held()};
-    return group.opacity * stored(site, drawn(body, layered(site, layer)));
+    return group.opacity * stored(site, laid_out<Bodied>(body, layered(site, layer)));
 }
+
+INSTANTIATE("effect_layer_fragment", fragment, effect_layer_fragment, true);
+INSTANTIATE("effect_layer_styles_fragment", fragment, effect_layer_fragment, false);

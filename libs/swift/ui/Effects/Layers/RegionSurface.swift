@@ -49,6 +49,11 @@ public struct RegionSurface: View {
 
     private func surface(over part: CGRect?, of size: CGSize) -> some View {
         let drivers = RegionSheet(groups: groups).drivers.union(effects?.drivers ?? [])
+        let pipelines = Set(
+            groups.lazy.filter(\.isDrawable).map { group in
+                let fragment = (group.layer.surface?.backing.opacity ?? 0) > 0 ? "effect_layer_fragment" : "effect_layer_styles_fragment"
+                return EffectLibrary.Pipeline.render(vertex: "effect_layer_vertex", fragment: fragment, blend: .premultipliedAlpha)
+            })
         let program: MetalSurfaceProgram<Drawing> = .encoder { [effects] graph, drawing throws(RenderingError) in
             let (state, shown, target) = (drawing.state, drawing.frame, drawing.target)
             let sheet = RegionSheet(groups: state.groups).settled(in: shown.context)
@@ -73,7 +78,7 @@ public struct RegionSurface: View {
             }
         return MetalSurface(
             MetalSurfaceContent(state: Drawing(groups: groups, size: size, part: part), program: program, cadence: drivers.contains(.clock) ? .display : .demand), configuration: configuration,
-            pipelines: [.render(vertex: "effect_layer_vertex", fragment: "effect_layer_fragment", blend: .premultipliedAlpha)], onPresentation: reported)
+            pipelines: pipelines, onPresentation: reported)
     }
 }
 

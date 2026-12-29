@@ -609,7 +609,10 @@ auto planned(const effect_layer_sheet& sheet, const scheduling_request& request)
             const scheduling_draw draw{
                 .vertex = "effect_layer_vertex", .targets = &into, .target_count = 1U, .primitive = scheduling_primitive_triangle_strip, .comparison = scheduling_comparison_always
             };
-            plan.add({.function = "effect_layer_fragment", .draw = &draw, .grid = {effect_layer_group_corners, static_cast<std::uint32_t>(page.groups.size()), 1U}},
+            const auto bodied = std::ranges::any_of(groups, [](const effect_layer_placed& group) static { return group.layer->body.backing.opacity > 0.0F; });
+            plan.add({.function = bodied ? "effect_layer_fragment" : "effect_layer_styles_fragment",
+                         .draw = &draw,
+                         .grid = {effect_layer_group_corners, static_cast<std::uint32_t>(page.groups.size()), 1U}},
                 {picture(0U, groups.front().beside), picture(1U, groups.front().picture)},
                 {.records = {
                      Record{canvas}.read_by(scheduling_stage_vertex, scheduling_stage_main),
