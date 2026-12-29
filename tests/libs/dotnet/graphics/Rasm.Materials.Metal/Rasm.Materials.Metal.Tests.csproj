@@ -19,6 +19,5 @@
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Materials/Rasm.Materials.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 </Project>

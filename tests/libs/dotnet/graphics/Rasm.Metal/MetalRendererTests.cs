@@ -82,9 +82,9 @@ public sealed class MetalRendererTests(TestHost host) {
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(test);
         try {
             using Submission submission = await TestHost.Renderer.Submit(new Picture.Frame().Exposed(1f), new FrameTextures(input, output, [])).RunAsync(test);
-            Task<Unit> first = submission.Completed.RunAsync(stop.Token).AsTask();
+            Task<OperationCanceledException> first = Assert.ThrowsAnyAsync<OperationCanceledException>(() => submission.Completed.RunAsync(stop.Token).AsTask());
             await stop.CancelAsync();
-            _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+            _ = await first;
             Assert.Equal(Vector4.Zero, Assert.Single(TextureSamples.Read(output)));
 
             gate.SignaledValue = 1;
@@ -212,12 +212,13 @@ public sealed class MetalRendererTests(TestHost host) {
         Picture pass = new Picture.Filtered(new Picture.Frame().Exposed(1f), new ImageFilter.Gaussian(8d, WrapMode.Clamp)).Exposed(1f);
         WorkPace resting = WorkPace.Validated(NodaTime.Duration.FromNanoseconds(1), 0.5d).ThrowIfFail();
         try {
-            Task<Submission> export = TestHost.Renderer.Submit(pass, new FrameTextures(input, output, []) { Pace = resting }).RunAsync(stop.Token).AsTask();
+            Task<OperationCanceledException> export = Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                TestHost.Renderer.Submit(pass, new FrameTextures(input, output, []) { Pace = resting }).RunAsync(stop.Token).AsTask());
             using Submission frame = await TestHost.Renderer.Submit(new Picture.Frame().Exposed(1f), new FrameTextures(input, shown, [])).RunAsync(token);
             Assert.False(export.IsCompleted);
 
             await stop.CancelAsync();
-            _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => export);
+            _ = await export;
             gate.SignaledValue = 1;
             _ = await frame.Completed.RunAsync(token);
         } finally {

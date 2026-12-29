@@ -22,7 +22,8 @@ public sealed class HostCommandsTests(TestHost host) {
     [Fact(Timeout = 15000)]
     public async Task AStepNobodyPreparedIsRefusedAndItsHostCommitsTheBufferAllTheSame() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        Picture picture = toSeq(Range(0, 5)).Fold<Picture>(new Picture.Frame(), static (held, _) => held.Exposed(1f));
+        Picture source = new Picture.Frame();
+        Picture picture = Range(0, 5).Fold(source, static (held, _) => held.Exposed(1f));
         using IMTLTexture input = TextureSamples.Texture(host.Device, s_extent, [new(0.25f, 0.5f, 1f, 1f)]);
         using IMTLTexture output = TextureSamples.Texture(host.Device, s_extent, [Vector4.UnitW]);
         FrameTextures frame = new(input, output, []);

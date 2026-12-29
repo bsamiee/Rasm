@@ -58,7 +58,7 @@ public class FramePresenterBenchmarks {
         MTLRenderPassColorAttachmentDescriptor color = pass.ColorAttachments[0];
         (color.Texture, color.LoadAction, color.StoreAction) = (DigestValidator.Required(_target), MTLLoadAction.Clear, MTLStoreAction.Store);
         using IMTLCommandBuffer commands = renderer.Queue.CommandBuffer() ?? throw new InvalidOperationException(nameof(IMTLCommandQueue.CommandBuffer));
-        using IMTLRenderCommandEncoder encoder = commands.CreateRenderCommandEncoder(pass);
+        using IMTLRenderCommandEncoder encoder = commands.CreateRenderCommandEncoder(pass) ?? throw new InvalidOperationException(nameof(IMTLCommandBuffer.CreateRenderCommandEncoder));
         _ = renderer.Presenter.Draw(encoder, PassAttachments.Of(pass), new PresentedPicture(DigestValidator.Required(_picture), PresentedPicture.Whole)).ThrowIfFail();
         encoder.EndEncoding();
         MetalGpuDiagnoser.ExpectCommandBuffers();
@@ -81,7 +81,7 @@ public class FramePresenterBenchmarks {
     // --- [VERIFICATION]
 
     private void Fill(IMTLTexture picture) {
-        float[] wide = Array.ConvertAll(_source, static lane => (float)lane);
+        float[] wide = System.Array.ConvertAll(_source, static lane => (float)lane);
         MTLRegion whole = MTLRegion.Create2D(0, 0, (int)picture.Width, (int)picture.Height);
         nuint row = picture.Width * Lanes;
         fixed (Half* narrow = _source)

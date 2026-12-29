@@ -26,7 +26,7 @@ internal static class TextureSamples {
     }
 
     public static IMTLTexture Texture(IMTLDevice device, PixelExtent extent, ReadOnlySpan<Vector4> pixels) {
-        ArgumentOutOfRangeException.ThrowIfNotEqual(pixels.Length, extent.Width * extent.Height);
+        ArgumentOutOfRangeException.ThrowIfNotEqual(pixels.Length, extent.Width * extent.Height, nameof(pixels));
         IMTLTexture texture = Allocate(device, extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite);
         unsafe {
             fixed (Vector4* start = pixels)

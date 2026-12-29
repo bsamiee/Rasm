@@ -12,7 +12,7 @@ namespace Rasm.Metal.Tests;
 public sealed class TestHost : IDisposable {
     internal static MetalRenderer Renderer { get; } = MetalRenderer.Default.Run();
 
-    public IMTLDevice Device => Renderer.Device;
+    public IMTLDevice Device { get; } = Renderer.Device;
 
     internal static IO<Unit> Drawn(Picture pass, FrameTextures frame)
         => use(Renderer.Submit(pass, frame)).Bind(static submission => submission.Completed).Bracket();
@@ -20,7 +20,7 @@ public sealed class TestHost : IDisposable {
     internal static IMTLCommandBuffer Held(IMTLSharedEvent gate, IMTLTexture pending, IMTLTexture target) {
         IMTLCommandBuffer command = Assert.IsType<IMTLCommandBuffer>(Renderer.Queue.CommandBuffer(), exactMatch: false);
         command.EncodeWait(gate, 1);
-        IMTLBlitCommandEncoder blit = command.BlitCommandEncoder;
+        using IMTLBlitCommandEncoder blit = Assert.IsType<IMTLBlitCommandEncoder>(command.BlitCommandEncoder, exactMatch: false);
         blit.Copy(pending, target);
         blit.EndEncoding();
         command.Commit();

@@ -6,8 +6,6 @@ using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
-using Rasm.Metal.Pipelines;
-using Rasm.Metal.Textures;
 using Rasm.Testing;
 using Xunit;
 
@@ -15,28 +13,20 @@ namespace Rasm.Metal.Tests.Frames;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-public sealed class PresentationTarget : IDisposable {
-    private readonly IMTLDevice _device;
-    private readonly PipelineCache _pipelines;
-    private readonly TexturePool _textures;
-    private readonly FramePresenter _presenter;
-
-    public PresentationTarget(TestHost host) {
-        (_device, _pipelines, _textures) = (host.Device, new PipelineCache(host.Device), new TexturePool(host.Device));
-        _presenter = new FramePresenter(_pipelines, _textures);
-    }
+public sealed class PresentationTarget(TestHost host) {
+    private readonly FramePresenter _presenter = TestHost.Renderer.Presenter;
 
     public PixelExtent Extent { get; } = PixelExtent.Validated(8, 8).ThrowIfFail();
 
     public PictureView Standing(double meters) => new(Matrix4x4.CreateScale(1f, 1f, -1f),
         new Camera(Matrix4x4.Identity, new LensProjection.Orthographic(Extent, ViewWindow.Centered(2f, Extent).ThrowIfFail()), None), UnitsNet.Length.FromMeters(meters));
 
-    public IMTLTexture Sheet(Vector4 color) => TextureSamples.Texture(_device, Extent, PixelSamples.Create(Extent.Width, Extent.Height, _ => color));
+    public IMTLTexture Sheet(Vector4 color) => TextureSamples.Texture(host.Device, Extent, PixelSamples.Create(Extent.Width, Extent.Height, _ => color));
 
     public async Task<Vector4[]> RenderAsync(bool metal4, Vector4 clear, Option<double> sceneDepth, params PresentedPicture[] pictures) {
-        using IMTLTexture color = TextureSamples.Allocate(_device, Extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.RenderTarget);
+        using IMTLTexture color = TextureSamples.Allocate(host.Device, Extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.RenderTarget);
         using IMTLTexture? depth = sceneDepth.IsSome
-            ? TextureSamples.Allocate(_device, Extent, MTLPixelFormat.Depth32Float, MTLTextureUsage.RenderTarget, MTLStorageMode.Private)
+            ? TextureSamples.Allocate(host.Device, Extent, MTLPixelFormat.Depth32Float, MTLTextureUsage.RenderTarget, MTLStorageMode.Private)
             : null;
         await (metal4 ? WithMetal4Async() : WithMetal3Async());
         return TextureSamples.Read(color);
@@ -53,24 +43,24 @@ public sealed class PresentationTarget : IDisposable {
         async Task WithMetal3Async() {
             using MTLRenderPassDescriptor pass = new();
             Attach(pass.ColorAttachments, pass.DepthAttachment);
-            using IMTLCommandQueue queue = Assert.IsType<IMTLCommandQueue>(_device.CreateCommandQueue(), exactMatch: false);
+            using IMTLCommandQueue queue = Assert.IsType<IMTLCommandQueue>(host.Device.CreateCommandQueue(), exactMatch: false);
             using IMTLCommandBuffer commands = Assert.IsType<IMTLCommandBuffer>(queue.CommandBuffer(), exactMatch: false);
             using IMTLRenderCommandEncoder encoder = Assert.IsType<IMTLRenderCommandEncoder>(commands.CreateRenderCommandEncoder(pass), exactMatch: false);
             toSeq(pictures).Iter(picture => _presenter.Draw(encoder, PassAttachments.Of(pass), picture).ThrowIfFail());
             encoder.EndEncoding();
             commands.Commit();
-            await Task.Run(commands.WaitUntilCompleted);
+            await Task.Run(commands.WaitUntilCompleted, TestContext.Current.CancellationToken);
             Assert.Equal(MTLCommandBufferStatus.Completed, commands.Status);
         }
 
         async Task WithMetal4Async() {
             using MTL4RenderPassDescriptor pass = new();
             Attach(pass.ColorAttachments, pass.DepthAttachment);
-            using IMTL4CommandQueue queue = Assert.IsType<IMTL4CommandQueue>(_device.CreateMTL4CommandQueue(), exactMatch: false);
-            using IMTL4CommandAllocator allocator = Assert.IsType<IMTL4CommandAllocator>(_device.CreateCommandAllocator(), exactMatch: false);
-            using IMTL4CommandBuffer commands = Assert.IsType<IMTL4CommandBuffer>(_device.CreateCommandBuffer(), exactMatch: false);
+            using IMTL4CommandQueue queue = Assert.IsType<IMTL4CommandQueue>(host.Device.CreateMTL4CommandQueue(), exactMatch: false);
+            using IMTL4CommandAllocator allocator = Assert.IsType<IMTL4CommandAllocator>(host.Device.CreateCommandAllocator(), exactMatch: false);
+            using IMTL4CommandBuffer commands = Assert.IsType<IMTL4CommandBuffer>(host.Device.CreateCommandBuffer(), exactMatch: false);
             using MTLResidencySetDescriptor described = new();
-            using IMTLResidencySet attachments = Assert.IsType<IMTLResidencySet>(_device.CreateResidencySet(described, out NSError _), exactMatch: false);
+            using IMTLResidencySet attachments = Assert.IsType<IMTLResidencySet>(host.Device.CreateResidencySet(described, out NSError _), exactMatch: false);
             attachments.AddAllocations([color, .. Optional(depth).ToSeq()]);
             attachments.Commit();
             commands.BeginCommandBuffer(allocator);
@@ -85,11 +75,6 @@ public sealed class PresentationTarget : IDisposable {
             queue.Commit(commit, commands);
             Assert.Null(await ended.Task.WaitAsync(TestContext.Current.CancellationToken));
         }
-    }
-
-    public void Dispose() {
-        ((IDisposable)_textures).Dispose();
-        _pipelines.Dispose();
     }
 }
 

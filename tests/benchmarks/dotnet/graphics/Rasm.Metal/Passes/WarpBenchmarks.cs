@@ -30,7 +30,7 @@ public class WarpBenchmarks : FramePassBenchmarks {
     private protected override void RequireResult(FrameTextures frame, Vector4[] pixels) {
         Vector4[] source = ReadPixels(frame.Read);
         DigestValidator.Require(nameof(Exposed), pixels.All(static pixel => float.IsFinite(Vector4.Dot(pixel, Vector4.One)))
-            && source.Zip(pixels).Count(static pair => pair.First != pair.Second) > source.Length / 2
+            && source.Zip(pixels).Where(static pair => pair.First != pair.Second).Skip(source.Length / 2).Any()
             && float.Abs(Light(pixels) / Light(source) - 1f) < 0.1f);
     }
 

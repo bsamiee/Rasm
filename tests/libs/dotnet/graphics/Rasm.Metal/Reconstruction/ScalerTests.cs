@@ -75,17 +75,17 @@ public sealed class ScalerTests(TestHost host) {
         using IMTLTexture output = TextureSamples.Texture(host.Device, s_high, PixelSamples.Create(s_high.Width, s_high.Height, static _ => Vector4.Zero));
         using TemporalHistory held = new();
         using TemporalHistory fresh = new();
-        async Task<Vector4[]> Drawn(Picture color, TemporalHistory history, bool cut) {
+        async Task<Vector4[]> DrawnAsync(Picture color, TemporalHistory history, bool cut) {
             _ = await TestHost.Drawn(new Picture.Reconstructed(color, s_high, still with { Guides = guides }),
                 new FrameTextures(input, output, []) { History = Some(history), Reset = cut }).RunAsync(token);
             return TextureSamples.Read(output);
         }
-        _ = await Drawn(prior, held, cut: false);
-        _ = await Drawn(prior, held, cut: false);
+        _ = await DrawnAsync(prior, held, cut: false);
+        _ = await DrawnAsync(prior, held, cut: false);
 
-        Vector4[] afterCut = await Drawn(current, held, cut: true);
+        Vector4[] afterCut = await DrawnAsync(current, held, cut: true);
 
-        Expect.Close(await Drawn(current, fresh, cut: false), afterCut, 0.025f);
+        Expect.Close(await DrawnAsync(current, fresh, cut: false), afterCut, 0.025f);
     }
 
     [Theory]

@@ -10,6 +10,7 @@ namespace Rasm.Materials.Metal.Benchmarks;
 
 [BenchmarkCategory("Metal", "MaterialInfluence", CpuCounterDiagnoser.ProcessCounters)]
 public class MaterialInfluenceBenchmarks {
+    private EnvIO? _scope;
     private MaterialRaster? _raster;
 
     [Params("pointing.mortar.body.color", "wall.units.joint", "wall.kiln.temperature")]
@@ -23,10 +24,16 @@ public class MaterialInfluenceBenchmarks {
         MetalMaterials library = MetalMaterials.Default.Run();
         MaterialDesign wall = MaterialDesign.Of("wall", MaterialPresets.material_fired_clay_extruded, library)
             .Bind(static clay => clay.Edit(MaterialEdit.Add("pointing", MaterialPresets.material_pointing_cement))).ThrowIfFail();
-        _raster = (from program in library.Compile(wall)
-                   from raster in program.Raster(new MaterialDomain.Tile(PixelExtent.Validated(Texels, Texels).ThrowIfFail()) { Width = UnitsNet.Length.FromMeters(1) })
-                   select raster).Run();
-        Verify();
+        MaterialDomain.Tile tile = new(PixelExtent.Validated(Texels, Texels).ThrowIfFail()) { Width = UnitsNet.Length.FromMeters(1) };
+        EnvIO scope = EnvIO.New(token: CancellationToken.None);
+        try {
+            _raster = use(library.Compile(wall)).Bind(program => use(program.Raster(tile))).Run(scope);
+            RequireShare();
+            _scope = scope;
+        } catch {
+            scope.Dispose();
+            throw;
+        }
     }
 
     [Benchmark]
@@ -36,5 +43,10 @@ public class MaterialInfluenceBenchmarks {
     }
 
     [GlobalCleanup]
-    public void Verify() => DigestValidator.RequireFiniteInRange(nameof(Found), Found(), 0.01, 1d);
+    public void Verify() {
+        using EnvIO released = DigestValidator.Required(_scope);
+        RequireShare();
+    }
+
+    private void RequireShare() => DigestValidator.RequireFiniteInRange(nameof(Found), Found(), 0.01, 1d);
 }
