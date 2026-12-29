@@ -110,7 +110,7 @@ TEST_CASE("Tallies keep odd whole numbers past what a float holds", "[gpu][analy
                 {{.index = 0, .buffer = image.uniform(Placed_scope{.scope = scope, .place = {.whole = {source.size(), 1U}, .pixels = source.size()}})},
                     {.index = 1, .buffer = image.uniform(Scope_batch{.count = 1U, .bins = initial.size()})},
                     {.index = 2, .buffer = bins}},
-            .textures = {{.index = 0, .texture = image.plane(source, source.size())}}
+            .textures = {{.index = 0, .texture = image.plane(source, source.size())}, {.index = 3, .texture = nil}}
         }}));
         CHECK_THAT(test::metal::buffer_span<const std::uint32_t>(bins), Catch::Matchers::RangeEquals(expected));
     });

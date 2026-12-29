@@ -87,7 +87,7 @@ auto base_offset(const metal::texture2d_array<float, metal::access::sample> leve
     constexpr float falloff = 0.5F / 2.4F;
     const float2 sum = fold(Steps<side * side>(), float2(0.0F), [&](const uint tap, const float2 held) {
         const int2 offset = int2(tap % side, tap / side) - int(side / 2U);
-        const float4 color = clamped(picture, int2(position), offset);
+        const float4 color = clamped(picture, int2(position) + offset);
         const float weight = metal::saturate(color.a) * metal::exp(-falloff * metal::length_squared(float2(offset)));
         return held + weight * float2(pulled(level_of(color, tone) - own, tone.edge), 1.0F);
     });
@@ -245,11 +245,11 @@ auto equalized(const metal::texture2d<float, metal::access::sample> curves, cons
     each(Steps<most_side * most_side>(side * side), [&](const uint tap) {
         const uint2 step(tap % side, tap / side);
         const float2 near = 1.0F - metal::abs(graphics::shading::sample_position(step) / float(reach) - 1.0F);
-        const float4 color = clamped(picture, origin, int2(step));
+        const float4 color = clamped(picture, origin + int2(step));
         const float weight = metal::saturate(color.a) * near.x * near.y / float(reach * reach);
         const float level = level_of(color, tone);
         const auto passed = [&] {
-            const float share = metal::is_null_texture(veil) ? least_transmission(unpremultiply(color).rgb, light) : 1.0F - metal::saturate(clamped(veil, origin, int2(step)).r);
+            const float share = metal::is_null_texture(veil) ? least_transmission(unpremultiply(color).rgb, light) : 1.0F - metal::saturate(clamped(veil, origin + int2(step)).r);
             return metal::powr(share, tone.haze.veil_power);
         };
         each(quads, [&](const uint slice) {

@@ -20,6 +20,7 @@
 #include "padding.h"
 
 using graphics::scheduling::buffer;
+using graphics::scheduling::constant;
 using graphics::scheduling::every;
 using graphics::scheduling::Plan;
 using graphics::scheduling::plane;
@@ -66,6 +67,7 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
     const auto positions = plan.supplied(imaging_erosion_role_positions);
     const auto charts = asked.continuations > 0U ? plan.required(imaging_erosion_role_charts, plan.picture(scheduling_format_any)) : plan.supplied(imaging_erosion_role_charts);
     const auto rows = asked.continuations > 0U ? plan.required(imaging_erosion_role_continuations, buffer(std::uint64_t{asked.continuations} * sizeof(imaging_continuation))) : Resource::none;
+    const auto crossings = constant(imaging_erosion_constant_crossings, rows != Resource::none);
     const auto each_past = std::views::indices(std::min(asked.continuations, 1U));
     constexpr auto texels_beside = 4U;
 
@@ -83,7 +85,9 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
             return texture(slot, planes[slot], slot < written.size() ? scheduling_access_written : scheduling_access_read);
         });
         const scheduling_pass work{.function = function, .grid = {count > 0U ? count : width, count > 0U ? texels_beside : height, 1U}, .cut = scheduling_axis_flags_all};
-        plan.add(work, std::move(arguments), {.records = {Record{asked.process}, Record{over(level)}, Record{dose}}});
+        plan.add(work,
+            std::move(arguments),
+            {.records = {Record{asked.process}, Record{over(level)}, Record{dose}}, .constants = {crossings, constant(imaging_erosion_constant_arrivals, crossing.arrived != Resource::none)}});
     };
     const auto begun = [&](const auto& target, const auto& coarse, std::uint32_t level, Resource pasts) {
         pass("imaging_erosion_begin", level, 0U, std::array{target[0], target[1], target[2], target[4]}, std::array{coarse[0], coarse[1], coarse[4]}, {.pasts = pasts});
@@ -121,7 +125,7 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
             const auto access = found == Resource::none ? scheduling_access_updated : scheduling_access_read;
             plan.add(work,
                 {texture(0U, charts), storage(3U, Resource::none), storage(4U, rows), storage(5U, nearness, access), storage(7U, found, scheduling_access_updated)},
-                {.records = {Record{asked.process}, Record{over(level)}, Record{dose}, Record{std::array{width, height}}}});
+                {.records = {Record{asked.process}, Record{over(level)}, Record{dose}, Record{std::array{width, height}}}, .constants = {crossings}});
         };
         const auto held_planes = [&](const auto& held, Resource sent) { return std::array{held[0], held[1], held[2], around[0], sent, around[1], around[2], held[4], charts, held[3]}; };
         std::ranges::for_each(each_past, [&](std::uint32_t) {

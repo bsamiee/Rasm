@@ -9,6 +9,8 @@
 #include "graphics/scheduling/plan.h"
 #endif
 
+enum { imaging_erosion_constant_crossings, imaging_erosion_constant_arrivals };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(relief) imaging_erosion_storm {

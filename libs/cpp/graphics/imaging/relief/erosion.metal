@@ -17,14 +17,17 @@ enum { plane_state, plane_matter, plane_crust, plane_stance, plane_share, plane_
 
 enum { plane_runoff = plane_stance, plane_airborne, made_planes };
 
+constant bool crossings_stated [[function_constant(imaging_erosion_constant_crossings)]];
+constant bool arrivals_stated [[function_constant(imaging_erosion_constant_arrivals)]];
+
 constant float brim_falling = -1.0F;
 constant float brim_unmet = -2.0F;
 
 constant imaging_relief_erosion* constant process [[buffer(0)]];
 constant imaging_relief_domain* constant domain [[buffer(1)]];
 constant float2* constant doses [[buffer(2)]];
-const device uint* constant pasts [[buffer(3)]];
-const device imaging_continuation* constant rows [[buffer(4)]];
+const device uint* constant pasts [[buffer(3), function_constant(crossings_stated)]];
+const device imaging_continuation* constant rows [[buffer(4), function_constant(crossings_stated)]];
 
 namespace {
 
@@ -47,7 +50,7 @@ struct Chart_borders {
     }
 
     MEANING("Row that stands for a texel past a chart, counted from 1, the closest to its middle") auto row(const uint2 texel) const -> uint {
-        return pasts != nullptr ? pasts[texel.y * extent.x + texel.x] : 0U;
+        return crossings_stated ? pasts[texel.y * extent.x + texel.x] : 0U;
     }
 
     auto site(const uint2 texel) const -> uint2 {
@@ -464,7 +467,7 @@ struct Level {
     metal::texture2d<float, metal::access::write> brims [[texture(1)]],
     metal::array<metal::texture2d<float, metal::access::read>, held_planes> held [[texture(2)]],
     metal::texture2d<uint, metal::access::read> charts [[texture(10)]],
-    device imaging_relief_crossing* arrived [[buffer(5)]]) {
+    device imaging_relief_crossing* arrived [[buffer(5), function_constant(arrivals_stated)]]) {
     const uint2 pixel = grid_position();
     const Level level{held, {charts, texture_extent(output)}};
     const float4 state = held[plane_state].read(pixel);
@@ -489,7 +492,7 @@ struct Level {
         return lowered < rim.x - lasting_fall(rim.x) ? brim_falling : unmet ? brim_unmet : metal::max(peak - lowered, 0.0F);
     };
     write_bound(brims, float4(covered ? float2(lowered, followed()) : rim, 0.0F, 0.0F), pixel);
-    arrived != nullptr ? void(arrived[pixel.y * level.borders.extent.x + pixel.x] = imaging_relief_crossing{}) : void();
+    arrivals_stated ? void(arrived[pixel.y * level.borders.extent.x + pixel.x] = imaging_relief_crossing{}) : void();
 }
 
 [[kernel]] void imaging_erosion_step(metal::array<metal::texture2d<float, metal::access::write>, made_planes> made [[texture(0)]],
@@ -497,7 +500,7 @@ struct Level {
     metal::texture2d<uint, metal::access::read> charts [[texture(13)]],
     metal::texture2d<float, metal::access::sample> upwind [[texture(14)]],
     metal::array<metal::texture2d<float, metal::access::sample>, imaging_erosion_role_positions> given [[texture(15)]],
-    const device imaging_relief_crossing* arrived [[buffer(5)]]) {
+    const device imaging_relief_crossing* arrived [[buffer(5), function_constant(arrivals_stated)]]) {
     constexpr float armoring = 0.0005F;
     constexpr float densest = 0.5F;
     const uint2 texel = grid_position();
@@ -510,7 +513,7 @@ struct Level {
     const float4 arrival = held[plane_arrival].read(pixel);
     const float4 loose = read_or(held[plane_matter], pixel, float4(0.0F));
     const float4 salts = read_or(held[plane_crust], pixel, float4(0.0F));
-    const Exchange exchange = level.exchanged(pixel, arrived != nullptr ? arrived[pixel.y * level.borders.extent.x + pixel.x] : imaging_relief_crossing{});
+    const Exchange exchange = level.exchanged(pixel, arrivals_stated ? arrived[pixel.y * level.borders.extent.x + pixel.x] : imaging_relief_crossing{});
     const auto control = [&](const imaging_erosion_role role, const float4 absent) { return averaged(given[role], graphics::shading::sample_position(pixel), level.borders.extent, absent); };
     const float2 dose = *doses / stance.w;
     const float travel = step_length() * stance.w;

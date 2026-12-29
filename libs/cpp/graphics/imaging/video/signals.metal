@@ -10,8 +10,6 @@
 #include "graphics/shading/textures.h"
 #include "signals.h"
 
-namespace {
-
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant float sync_level = -0.4F;
@@ -595,8 +593,6 @@ template <typename Read>
     const float3 light = color.z > 0.0F ? metal::powr(metal::max(drive, 0.0F), receiver.gamma) : float3(0.0F);
     const float coverage = receiver.open_lines != 0U ? color.z * metal::saturate(held.w) : 1.0F;
     return float4(light * coverage, coverage);
-}
-
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
