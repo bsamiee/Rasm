@@ -117,14 +117,14 @@ template <typename Power>
 }
 
 [[gnu::always_inline]] inline auto star_of_waves(const imaging_diffraction star, const float2 offset, const metal::texture2d<float, metal::access::sample> waves, const uint2 extent) -> float3 {
-    constexpr metal::sampler linear(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
+    constexpr Texture_filter filter{.sampling = shading_texture_filter_cubic, .across = shading_texture_wrap_clamp, .down = shading_texture_wrap_clamp, .bend = catmull_rom_bend};
     const float narrowest = imaging_airy_zero / imaging_diffraction_narrowest(star);
     const float side = 2.0F * star.iris.circumradius / math_tau;
     const float2 middle = float2(extent / 2U) + 0.5F;
     const auto power = [&](const float4 frequency, const metal::float2x4 axes) {
         const float4 closer = frequency / narrowest;
         const float4 seen = lanes_of<4, float>([&](const int lane) {
-            const float3 wave = waves.sample(linear, (middle + closer[lane] * float2(axes[0][lane], axes[1][lane])) / float2(extent)).xyz;
+            const float3 wave = graphics::shading::sampled(waves, (middle + closer[lane] * float2(axes[0][lane], axes[1][lane])) * float2(texture_extent(waves)) / float2(extent), filter).xyz;
             return safe_div(metal::length_squared(wave.xy), wave.z);
         });
         return seen * frequency * frequency * (side * side / star.iris.squeeze);

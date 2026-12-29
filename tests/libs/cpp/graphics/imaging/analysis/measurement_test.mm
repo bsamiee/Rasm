@@ -142,7 +142,7 @@ TEST_CASE("Tones of uneven tiles are their exact ends or a rank to a 63rd of dis
                 const auto y = at / size.width;
                 return covered(x, y) && within(x, tile % tiles.columns, tiles.columns, size.width) && within(y, tile / tiles.columns, tiles.rows, size.height);
             }) | std::views::transform([&](std::uint32_t at) {
-                return std::clamp(level(at % size.width, at / size.width), 0.0F, 1.0F);
+                return std::max(level(at % size.width, at / size.width), 0.0F);
             }) | std::ranges::to<std::vector>();
             std::ranges::sort(levels);
             const auto ranked = [&](float share) {
