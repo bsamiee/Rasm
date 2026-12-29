@@ -283,12 +283,14 @@ Inference rules:
 
 `nx check <member>` includes ty for the member's workspace. Use `nx affected -t check` to include affected consumers. The root targets `nx check rasm` and `nx check rasm-blender-workspace` check their locks and run ty. Each member owns its other diagnostics. The repository root also runs checks for other languages.
 
-For every Python file, script, lock and member in both workspaces, run the file checks and the Python targets together.
+For a repository-wide Python pass, one owner runs the file checks and the Python targets once on the combined changes. Send each finding to the owner of its source.
 
 ```sh
 hk check --all --glob '**/*.py' --glob '**/*.pyi' --glob '**/*.py.lock' --glob '**/pyproject.toml' --glob '**/blender_manifest.toml'
 nx run-many -t check--uv check--ty-darwin check--ty-linux check--ty-win32 check--mypy check--refurb check--vulture check--blender
 ```
+
+After repairs, give hk the edited paths. Group the changed members and affected consumers in one `nx run-many -t check -p <projects>` call. Keep the cache enabled. A member already requests its workspace's ty targets. Run `check--uv` on the owning root for lock changes.
 
 ### [05.2]-[COMMANDS]
 
@@ -309,6 +311,7 @@ Suites, support distributions, and Blender host runs:
 - `rasm.testing.plugin` layers profiles `default` and `thorough` on Hypothesis's own, and `--hypothesis-profile thorough` selects the wider one
 - `blender-pytest` installs the archive in an isolated offline profile. Blender starts pytest with `-p rasm.blender_host.plugin`
 - `test-host` launches pytest from an environment its suite owns, which later launches reuse. Each launch gets its own profile, `HOME`, and extensions
+- On a GPU host, `nx test-host <suite> -- --blender-gpu` includes cases that request `gpu_backend`. Without that flag the harness deselects them. To repeat a failed case after a repair, append `-k <case>` to the pytest arguments
 - A case that hangs without a window ends at its timeout. A watchdog ends Blender at twice that, which also stops a windowed one and cases blocked in native code. A fresh Blender runs the remaining cases. Measured sessions also have a default deadline
 - `test-host` requires a pytest XML report with no skipped cases. It prints pytest's report with the output and native stack of each failed case. After a failure the evidence stays in the temporary folder its last line names
 - Set `artifactsPath` or `BLENDER_TEST_ARTIFACTS` to keep the last run's evidence. `workers/<n>/` in it holds the log and native stack of each Blender, and the folders and scenes of its failed cases. `main/` holds the native stack and extension logs of the Blender that reports
