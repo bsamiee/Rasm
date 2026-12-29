@@ -71,10 +71,8 @@ const plugin = Plugin({
                 nodes,
                 relations.map(({ node, target }) => [node, target] as const),
             );
-        const linkedReferences = projectReferences.filter(Struct.get('linked'));
         const references = graph(projectReferences);
-        const compiled = graph(linkedReferences);
-        const copied = graph(linkedReferences.filter(Struct.get('copied')));
+        const compiled = graph(projectReferences.filter(Struct.get('linked')));
         const unreleased = graph(projectReferences.filter(({ target }) => !target.released));
         const released = nodes.filter(Struct.get('released'));
         const binders = Array.groupBy(released.flatMap(Struct.get('boundLibraries')), Function.identity);
@@ -133,13 +131,13 @@ const plugin = Plugin({
                     const releases = Array.flatMapNullishOr(unreleased.reachable([node]), Struct.get('releases'));
                     const inputs = Array.dedupe(closure.flatMap(Struct.get('inputs')));
                     const produced = (paths: readonly string[]) => Array.match(Array.dedupe(paths), { onEmpty: Array.empty<{ dependentTasksOutputFiles: string; transitive: boolean }>, onNonEmpty: (globs) => [{ dependentTasksOutputFiles: globs.length === 1 ? globs[0] : `{${globs.join(',')}}`, transitive: true }] });
-                    const runtimeProjects = copied.reachable([node]);
+                    const linked = projectReferencesOf.get(node) ?? [];
+                    const runtimeProjects = [node, ...compiled.reachable(linked.filter((reference) => reference.linked && reference.copied).map(Struct.get('target')))];
                     const nativeAssets = runtimeProjects.flatMap(Struct.get('nativeAssets'));
                     const nativeInputs = nativeAssets.length > 0 ? produced(['**/bindings/*.digest', ...nativeAssets.flatMap(({ file }) => [literal(file), literal(`${file}.digest`)])]) : [];
                     const content = node.nativeContent.map((folder) => ({ target: buildName, projects: [posix.basename(folder)], configuration: posix.basename(posix.dirname(folder)) }));
                     const archives = platform === 'darwin' && node.nativeRuntimes.includes('darwin') ? Array.dedupe(node.implicit.map(Struct.get('name'))) : [];
                     const packers = Array.intersection(['darwin', 'linux'] as const, node.nativeRuntimes).slice(0, 1);
-                    const linked = projectReferencesOf.get(node) ?? [];
                     const compiles = compiled.reachable([node], 'outgoing', true);
                     const compileInputs = [
                         ...(node.implicit.some(Struct.get('linked')) ? ['^default'] : []),

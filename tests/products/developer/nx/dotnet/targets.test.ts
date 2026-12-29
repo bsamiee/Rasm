@@ -7,7 +7,7 @@ import { buildExecutor } from '@rasm/nx-dotnet/executors/build/executor';
 import { formatExecutor } from '@rasm/nx-dotnet/executors/format/executor';
 import { runExecutor } from '@rasm/nx/executors/run/executor';
 import type { Workspace } from '@rasm/testing-nx/workspace';
-import { Option, Predicate, Record, Schema, Struct } from 'effect';
+import { Formatter, Option, Predicate, Record, Schema, Struct } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
@@ -183,6 +183,28 @@ describe('test host, benchmark, and affected discovery', () => {
         await expect(affected('apps/Plugin/Plugin.cs')).resolves.toStrictEqual(new Set(['Installed:test-host']));
         await expect(affected('libs/Core/Core.cs')).resolves.toStrictEqual(new Set(['Installed:build', 'Installed:check', 'Installed:fix', 'Installed:test-host']));
         expect({ tasks: new Set(Record.keys(tasks)), hostTest: new Set(dependencies['Installed:test-host']?.map(({ id }) => id)) }).toStrictEqual({ tasks: new Set(['Installed:test-host', 'Installed:build', 'Core:build', 'Plugin:pack', 'Plugin:build']), hostTest: new Set(['Installed:build', 'Plugin:pack']) });
+    });
+
+    it('schedules transitive native assets only for the benchmark that copies the library and skips analyzer assets', async ({ workspace }) => {
+        const binding = (name: string, producer: string) => ({
+            [`libs/${name}/${name}.csproj`]: project(
+                '<_NativeRuntimeIdentifier>linux-x64</_NativeRuntimeIdentifier>',
+                `<NativeAsset Include="../../native/${producer}/lib${producer}.so" RuntimeIdentifier="linux-x64" NxImplicitDependency="${producer}" /><NxImplicitDependency Include="${producer}" Configuration="release" ReferenceOutputAssembly="false" Private="false" />`,
+            ),
+            [`native/${producer}/project.json`]: Formatter.formatJson({ name: producer, targets: { build: { executor: 'nx:noop', configurations: { release: {} } } } }),
+        });
+        const graph = await workspace
+            .write({
+                'bench/run/Run.csproj': project('<OutputType>Exe</OutputType>', `${BENCHMARK}${CORE_REFERENCE}`),
+                'libs/Core/Core.csproj': project('', '<ProjectReference Include="../Geometry/Geometry.csproj" Private="false" /><ProjectReference Include="../Checks/Checks.csproj" ReferenceOutputAssembly="false" OutputItemType="Analyzer" />'),
+                ...binding('Geometry', 'meshes'),
+                ...binding('Checks', 'parser'),
+            })
+            .graph(plugin);
+        const producers = (name: string) => Record.values(createTaskGraph(graph, {}, [name], ['build'], undefined, {}).tasks).flatMap(({ target }) => (graph.nodes[target.project]?.data.root.startsWith('native/') === true ? [target] : []));
+
+        expect(producers('Run')).toStrictEqual([{ project: 'meshes', target: 'build', configuration: 'release' }]);
+        expect(producers('Core')).toStrictEqual([]);
     });
 
     it('runs only executable benchmark projects as uncached Release benchmarks', ({ discovered: { graph } }) => {
