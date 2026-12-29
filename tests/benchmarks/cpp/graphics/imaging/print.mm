@@ -9,6 +9,7 @@
 #include <span>
 #include <vector>
 
+#include "data/outcomes/borrowed.hxx"
 #include "graphics/imaging/presets.h"
 #include "graphics/imaging/print/proof.h"
 #include "metal/runner.hxx"
@@ -35,7 +36,7 @@ auto crumpled(const benchmark::State& state) -> Work {
 
     const auto [width, height] = extent_of(state);
     const shading_sheet_crease crease{.from = {-0.5F, 0.0F}, .to = {0.5F, 0.02F}, .angle = 0.22F, .radius = 1.8e-4F, .wear = 0.55F, .band = 7.0e-4F, .crossing = shading_sheet_crossing_turning};
-    const auto sheet = std::make_shared<Sheet>(Sheet{.folds = std::vector(static_cast<std::size_t>(state.range(2)), crease), .proof = print_proof_offset});
+    const auto sheet = std::make_shared<Sheet>(Sheet{.folds = std::vector(static_cast<std::size_t>(state.range(2)), crease), .proof = imaging_print_proof_offset});
     sheet->proof.columns = width;
     sheet->proof.rows = height;
     sheet->proof.sheet.folds = {.first = sheet->folds.data(), .count = static_cast<std::uint32_t>(sheet->folds.size())};
@@ -58,9 +59,9 @@ auto separated(const benchmark::State& state) -> Work {
     };
 
     const auto [width, height] = extent_of(state);
-    const auto inks = std::span{print_proof_offset.plates.first, print_proof_offset.plates.count};
+    const auto inks = data::outcomes::borrowed(imaging_print_proof_offset.plates.first, imaging_print_proof_offset.plates.count);
     const auto plate = [inks](std::int64_t at) { return inks[static_cast<std::size_t>(at) % inks.size()]; };
-    const auto job = std::make_shared<Job>(Job{.plates = std::views::indices(state.range(2)) | std::views::transform(plate) | std::ranges::to<std::vector>(), .proof = print_proof_offset});
+    const auto job = std::make_shared<Job>(Job{.plates = std::views::indices(state.range(2)) | std::views::transform(plate) | std::ranges::to<std::vector>(), .proof = imaging_print_proof_offset});
     job->proof.plates = {.first = job->plates.data(), .count = static_cast<std::uint32_t>(job->plates.size())};
     job->proof.columns = width;
     job->proof.rows = height;

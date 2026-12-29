@@ -1,6 +1,6 @@
 #include "liquid.hxx"
 
-#include <Metal/Metal.h>
+#import <Metal/Metal.h>
 #include <objc/objc.h>
 
 #include <array>
@@ -23,18 +23,14 @@ namespace graphics::simulation {
 namespace {
 
 struct Liquid {
-    struct Kept {};
-
     static constexpr std::uint32_t velocity = simulation_liquid_role_velocity;
     static constexpr std::uint32_t openness = simulation_liquid_role_openness;
-
-    static auto kept(const simulation_liquid_scene&) -> Kept { return {}; }
 
     static auto given(const simulation_liquid_scene& scene) -> std::array<Given, 1> { return {{{.texture = scene.sea, .member = "sea", .role = simulation_liquid_role_sea}}}; }
 
     static auto pictures(const simulation_liquid_step& step) -> std::vector<field_picture_slot> { return pictures_in(liquid_sources(step).value_or(Rows{})); }
 
-    static auto record(const simulation_liquid_scene& scene, const simulation_domain& domain, const std::array<std::uint32_t, 3>& cells, Field_moment moment, const Kept&) -> simulation_liquid_step {
+    static auto record(const simulation_liquid_scene& scene, const simulation_domain& domain, const std::array<std::uint32_t, 3>& cells, Field_moment moment) -> simulation_liquid_step {
         return {
             .frame =
                 {.domain = domain,
@@ -53,7 +49,7 @@ struct Liquid {
         };
     }
 
-    static auto quantities(const Kept&, double) -> std::array<Quantity, simulation_liquid_quantity_temperature + 1U> {
+    static auto quantities(double) -> std::array<Quantity, simulation_liquid_quantity_temperature + 1U> {
         return {{
             {.role = simulation_liquid_role_grid, .unit = parameter_unit_meter_per_second, .lanes = 3U},
             {.role = simulation_liquid_role_grid, .first = 3U},
@@ -68,7 +64,7 @@ struct Liquid {
 
 }
 
-struct simulation_liquid {
+extern "C" struct simulation_liquid {
     graphics::simulation::Handle<graphics::simulation::Grid_solver<graphics::simulation::Liquid, simulation_liquid_scene, simulation_liquid_plan>> held;
 };
 

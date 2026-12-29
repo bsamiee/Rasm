@@ -1,5 +1,6 @@
 #include "captures.h"
 
+#import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <RhRdkPlugIn.h>
 #include <RhinoSdkRenderOverlays.h>
@@ -9,7 +10,6 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -60,8 +60,7 @@ namespace {
 
 static_assert(render::matching_flags<rhino_overlay_features_flags, ERenderOverlayFeatures>);
 
-constexpr int half_float_range = 1;
-constexpr int line_depth = sizeof(std::uint32_t) * CHAR_BIT;
+constexpr int color_depth = std::numeric_limits<std::uint32_t>::digits;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -212,8 +211,7 @@ auto Offscreen::draw(CRhinoDoc& document, const CRhinoViewport& source, const Of
                 .and_then([&] {
                     const auto paint_frame = [&] {
                         return mask ? draw_mask(drawing, bitmap_, style, size, *mask)
-                                    : require(bitmap_.ReuseDib(size.cx, size.cy, std::numeric_limits<std::uint32_t>::digits, false) && drawing.DrawToDib(bitmap_, size.cx, size.cy, style),
-                                          values::Rhino_error::declined);
+                                    : require(bitmap_.ReuseDib(size.cx, size.cy, color_depth, false) && drawing.DrawToDib(bitmap_, size.cx, size.cy, style), values::Rhino_error::declined);
                     };
                     const auto record = [&] {
                         const auto resume = boost::scope::make_scope_exit([&drawing, saves = CRhinoDisplayPipeline::FrameBufferCaptureEnabled(), prints = drawing.IsPrinting()] noexcept {
@@ -258,20 +256,20 @@ auto with_lines(const CRhinoDoc& document, const ON_3dmView& view, const CDispla
     return require(overlays.CreateOverlays(view, attributes, extent.cx, extent.cy, flags, combine), values::Rhino_error::failed)
         .and_then([&] { return require(overlays.GetOverlay(lines, flags) && lines.IsAllocated(), values::Rhino_error::missing); })
         .and_then([&] { return require(lines.Width() == extent.cx && (lines.Height() == extent.cy || lines.Height() == -extent.cy), values::Rhino_error::mismatched); })
-        .and_then([&] { return require(lines.ColorDepth() == line_depth, values::Rhino_error::unsupported); })
+        .and_then([&] { return require(lines.ColorDepth() == color_depth, values::Rhino_error::unsupported); })
         .and_then([&] { return use(overlays, std::as_const(lines)); });
 }
 
 auto combine_lines(CRhinoRenderOverlays& overlays, const CRhinoDib& lines, const rhino_pixels& picture) -> std::expected<void, values::Rhino_error> {
     const auto [left, top, width, height] = picture.region;
     const auto lay = [&](const CRhinoDib& source) {
-        CRhinoDib image{width, height, line_depth};
+        CRhinoDib image{width, height, color_depth};
         return values::write_dib_pixels(image, std::bind_front(values::copy_pixels, std::cref(picture)))
             .and_then([&] { return require(overlays.CombineOverlays(source, image), values::Rhino_error::declined); })
             .and_then([&] { return values::read_dib_pixels(image, std::nullopt, std::bind_back(values::copy_pixels, std::cref(picture))); });
     };
     const auto lay_part = [&] {
-        CRhinoDib part{width, height, line_depth};
+        CRhinoDib part{width, height, color_depth};
         return require(part.BitBlt({0, 0, width, height}, lines, {left, top}), values::Rhino_error::declined).and_then([&] { return lay(part); });
     };
     return lines.Width() == width && std::abs(lines.Height()) == height ? lay(lines) : lay_part();
@@ -281,7 +279,7 @@ auto draw_lines(const CRhinoDoc& document, const ON_3dmView& view, const CDispla
     -> std::expected<void, values::Rhino_error> {
     const auto extent = view.m_vp.ScreenPortSize();
     const auto over = [&](const rhino_pixels& picture, rhino_overlay_features_flags features) {
-        return require(render::fits(picture.region, extent), values::Rhino_error::out_of_range)
+        return require(values::fits(picture.region, extent), values::Rhino_error::out_of_range)
             .and_then([&] {
                 return features == rhino_overlay_features_flags_none
                            ? all<values::Rhino_error>()
@@ -293,7 +291,7 @@ auto draw_lines(const CRhinoDoc& document, const ON_3dmView& view, const CDispla
         const auto clear = [](const rhino_pixels& pixels) static {
             return values::rows_of(pixels).transform([](auto rows) static { std::ranges::for_each(rows, [](std::span<std::byte> row) static { std::ranges::fill(row, std::byte{}); }); });
         };
-        CRhinoDib lines{extent.cx, extent.cy, line_depth};
+        CRhinoDib lines{extent.cx, extent.cy, color_depth};
         return values::write_dib_pixels(lines, clear).and_then([&] { return values::read_dib_pixels(lines, std::nullopt, publish); });
     };
     const auto alone = [&](rhino_overlay_features_flags features) {
@@ -486,7 +484,7 @@ namespace {
 auto capture_layer(CRhinoDoc& document, const ON_3dmView& view, const CDisplayPipelineAttributes& style, const rhino_view_capture& request, const rhino_rows& receiver)
     -> std::expected<void, values::Rhino_error> {
     const auto size = view.m_vp.ScreenPortSize();
-    const rhino_region whole{.x = 0, .y = 0, .width = size.cx, .height = size.cy};
+    const auto scale = scale_of(request);
     const bool renders = hosts_renderer(style);
     const auto publish = [&receiver](const rhino_view_image& image) { return values::answer(receiver, image); };
     const auto shaded = [&] {
@@ -496,19 +494,18 @@ auto capture_layer(CRhinoDoc& document, const ON_3dmView& view, const CDisplayPi
     const auto shoot = [&](const Offscreen_shot& shot, auto take) {
         return viewport_in(document, request.viewport).and_then([&](const CRhinoViewport& source) {
             Offscreen target;
-            return target.draw(document, source, shot).and_then([&](const CRhinoDib& picture) { return take(picture); });
+            return target.draw(document, source, shot).and_then(std::move(take));
         });
     };
     const auto picture_with = [&](double gamma) {
         return [&, gamma](const CRhinoDib& picture) { return read_picture(picture, size, [&](const rhino_pixels& pixels) { return publish({.pixels = pixels, .gamma = gamma}); }); };
     };
-    const auto draw_picture = [&] {
-        return shoot({.camera = view.m_vp, .attributes = style, .focus = view, .scale = scale_of(request), .conduits = request.conduits}, picture_with(gamma_of(document, style)));
-    };
+    const auto draw_picture = [&] { return shoot({.camera = view.m_vp, .attributes = style, .focus = view, .scale = scale, .conduits = request.conduits}, picture_with(gamma_of(document, style))); };
     const auto draw_light = [&] {
         CDisplayPipelineAttributes deep{style};
+        constexpr int half_float_range = 1;
         deep.SetDynamicRangeQuality(half_float_range);
-        id<MTLBuffer> sums = nil;
+        NS_VALID_UNTIL_END_OF_SCOPE id<MTLBuffer> sums = nil;
         const auto keep_linear = [](CRhinoDisplayPipeline& drawn) static {
             return present(drawn.Engine(), values::Rhino_error::unsupported).transform([](CRhinoDisplayEngine& engine) static {
                 auto workflow = engine.LinearWorkflow();
@@ -529,7 +526,7 @@ auto capture_layer(CRhinoDoc& document, const ON_3dmView& view, const CDisplayPi
                 .and_then([&](Light_sum& light) { return light.add(pass, sums, static_cast<std::uint32_t>(size.cx)); });
         };
         const auto gather = [&](CRhinoDisplayPipeline& drawn) { return draw_in_pass(drawn, sum); };
-        return shoot({.camera = view.m_vp, .attributes = deep, .focus = view, .scale = scale_of(request), .conduits = request.conduits, .before_frame = keep_linear, .in_frame = gather},
+        return shoot({.camera = view.m_vp, .attributes = deep, .focus = view, .scale = scale, .conduits = request.conduits, .before_frame = keep_linear, .in_frame = gather},
             [&](const CRhinoDib&) { return publish({.pixels = light_in(size, sums.contents), .gamma = 1.0}); });
     };
     const auto render_view = [&] {
@@ -538,7 +535,7 @@ auto capture_layer(CRhinoDoc& document, const ON_3dmView& view, const CDisplayPi
     };
     const auto draw_masked = [&] {
         return shaded().and_then([&](const CDisplayPipelineAttributes& solid) {
-            return shoot({.camera = view.m_vp, .attributes = solid, .mask = request.mask, .scale = scale_of(request), .conduits = request.conduits}, picture_with(1.0));
+            return shoot({.camera = view.m_vp, .attributes = solid, .mask = request.mask, .scale = scale, .conduits = request.conduits}, picture_with(1.0));
         });
     };
     const auto measure = [&] {
@@ -546,7 +543,7 @@ auto capture_layer(CRhinoDoc& document, const ON_3dmView& view, const CDisplayPi
             std::vector<float> distances;
             const auto collect = [&](CRhinoDisplayPipeline& drawn) { return camera_distances(drawn, size).transform([&](std::vector<float> found) { distances = std::move(found); }); };
             return shoot({.camera = view.m_vp, .attributes = solid, .conduits = request.conduits, .in_frame = collect},
-                [&](const CRhinoDib&) { return publish({.pixels = {.region = whole}, .distances = distances.data(), .gamma = 1.0}); });
+                [&](const CRhinoDib&) { return publish({.pixels = {.region = {.width = size.cx, .height = size.cy}}, .distances = distances.data(), .gamma = 1.0}); });
         });
     };
     return values::visit_enumerator(request.layer,
@@ -556,9 +553,7 @@ auto capture_layer(CRhinoDoc& document, const ON_3dmView& view, const CDisplayPi
             [&](magic_enum::enum_constant<rhino_view_layer_mask>) { return draw_masked(); },
             [&](magic_enum::enum_constant<rhino_view_layer_lines>) {
                 CDisplayPipelineAttributes used{style};
-                const auto found = viewport_in(document, request.viewport);
-                const auto shown = borrowed(found ? &found->get() : nullptr);
-                std::ranges::for_each(shown, [&](const CRhinoViewport& source) { scale_items(used, source, scale_of(request)); });
+                const auto _ = viewport_in(document, request.viewport).transform([&](const CRhinoViewport& source) { scale_items(used, source, scale); });
                 return draw_lines(document, view, used, request, [&](const rhino_pixels& pixels) { return publish({.pixels = pixels, .gamma = 1.0}); });
             },
             [&](magic_enum::enum_constant<rhino_view_layer_depth>) { return measure(); }
@@ -571,13 +566,6 @@ auto with_view(const rhino_view_capture& request, auto use) {
         render::view_of(request.view),
         request.description == nullptr ? values::display_attributes_of(request.mode)
                                        : values::display_attributes_of(*request.description).transform([](const CDisplayPipelineAttributes& stated) static { return std::cref(stated); }));
-}
-
-auto capture_view(const rhino_view_capture& request, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
-    const bool over = request.lines_over != nullptr;
-    return require(over ? request.layer == rhino_view_layer_lines : receiver.receive != nullptr, values::Rhino_error::invalid).and_then([&] {
-        return with_view(request, [&](CRhinoDoc& document, const ON_3dmView& view, const CDisplayPipelineAttributes& style) { return capture_layer(document, view, style, request, receiver); });
-    });
 }
 
 }
@@ -596,7 +584,13 @@ auto read_render(const Displays& displays, const rhino_rows& receiver, rhino_han
 }
 
 extern "C" rhino_status rhino_view_capture_read(const rhino_view_capture* capture, rhino_rows images) noexcept {
-    return values::boundary([&images](const rhino_view_capture& request) { return capture_view(request, images); }, borrowed(capture));
+    return values::boundary(
+        [&images](const rhino_view_capture& request) {
+            return require(request.lines_over != nullptr ? request.layer == rhino_view_layer_lines : images.receive != nullptr, values::Rhino_error::invalid).and_then([&] {
+                return with_view(request, std::bind_back(capture_layer, std::cref(request), std::cref(images)));
+            });
+        },
+        borrowed(capture));
 }
 
 // --- [TILES]

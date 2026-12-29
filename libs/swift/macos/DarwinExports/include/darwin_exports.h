@@ -10,11 +10,8 @@
 #include <ptrcheck.h>
 #endif
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-#pragma clang assume_nonnull begin
+CF_EXTERN_C_BEGIN
+CF_ASSUME_NONNULL_BEGIN
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -91,8 +88,5 @@ typedef enum [[clang::enum_extensibility(open)]] CF_SWIFT_NAME(UnifiedLogPrivacy
 
 [[gnu::nothrow]] void darwin_unified_log_close(struct darwin_unified_log* _Nullable log) CF_SWIFT_NAME(closeUnifiedLog(_:));
 
-#pragma clang assume_nonnull end
-
-#ifdef __cplusplus
-}
-#endif
+CF_ASSUME_NONNULL_END
+CF_EXTERN_C_END

@@ -53,7 +53,7 @@ auto drawable(const effect_star_field& field, std::uint32_t width, std::uint32_t
 
 auto planned(const effect_star_field_scene& scene, const scheduling_request& request) -> std::expected<scheduling::Plan, scheduling_refusal> {
     constexpr Population_controls controls{.elements = "field.stars.spacing", .clusters = "field.clusters.spacing", .members = "field.clusters.gain"};
-    const Canvas canvas{scene.canvas, request, effect_star_field_role_picture, effect_star_field_role_scene, effect_star_field_role_followed};
+    const Canvas canvas{.canvas = scene.canvas, .request = request, .picture = effect_star_field_role_picture, .scene = effect_star_field_role_scene, .followed = effect_star_field_role_followed};
     constexpr auto stars = offsetof(effect_star_field, stars);
     constexpr auto clusters = offsetof(effect_star_field, clusters);
     constexpr auto spread = offsetof(effect_star_field, spread);
@@ -66,7 +66,7 @@ auto planned(const effect_star_field_scene& scene, const scheduling_request& req
         Effect_table{.role = effect_star_field_role_reach, .offset = spread + offsetof(effect_star_spread, reach)}
     };
     auto asked = with_tables(scene.field, tables, request);
-    asked.crowding = canvas.follows(offsetof(effect_star_field, stars.density)) ? 0.0F : asked.crowding;
+    asked.crowding = canvas.follows(offsetof(effect_star_field, stars.density)) ? 0.0F : scene.field.crowding;
     return canvas.fits(std::size_t{scene.field.colors} + scene.field.gas_colors).and_then([&] { return drawable(asked, canvas.whole.x, canvas.whole.y, controls); }).transform([&] {
         return canvas.drawn(effect_backing_black,
             {.kernels = {.even = "effect_star_field", .varied = "effect_star_field_varied"},

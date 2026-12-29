@@ -34,7 +34,8 @@ constexpr auto region_of(const shading_sample_region& region, std::uint32_t widt
 }
 
 constexpr auto region_extent(const shading_sample_region& region) -> std::array<std::uint32_t, 2> {
-    return {static_cast<std::uint32_t>(std::max(region.right - region.left, 0)), static_cast<std::uint32_t>(std::max(region.bottom - region.top, 0))};
+    const auto length = [](std::int32_t from, std::int32_t to) static { return static_cast<std::uint32_t>(std::max<std::int64_t>(std::int64_t{to} - from, 0)); };
+    return {length(region.left, region.right), length(region.top, region.bottom)};
 }
 
 constexpr auto format_ceiling(scheduling_format format) -> float {

@@ -27,9 +27,9 @@ constexpr shading_color_pixel codes{.encoding = {.primaries = shading_color_prim
 
 auto taped(const benchmark::State& state) -> Work {
     constexpr auto light = 0.25F;
-    imaging_video video{.path = {.standard = video_standard_ntsc, .receiver = video_receiver_comb, .seed = 1U}};
-    video.path.links[0] = {.channel = {.wiring = imaging_video_wiring_composite}, .tape = video_tape_vhs, .copies = static_cast<std::uint32_t>(state.range(2))};
-    video.path.receiver.gamma = video_standard_ntsc.gamma;
+    imaging_video video{.path = {.standard = imaging_video_standard_ntsc, .receiver = imaging_video_receiver_comb, .seed = 1U}};
+    video.path.links[0] = {.channel = {.wiring = imaging_video_wiring_composite}, .tape = imaging_video_tape_vhs, .copies = static_cast<std::uint32_t>(state.range(2))};
+    video.path.receiver.gamma = video.path.standard.gamma;
     return {
         .plan = {imaging_video_plan, video},
         .given = {{.role = imaging_video_role_picture, .content = evenly(Texel::of(light, light, light))}},

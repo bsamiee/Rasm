@@ -12,6 +12,7 @@
 #include <span>
 #include <vector>
 
+#include "data/parameters/vectors.h"
 #include "graphics/imaging/camera/defocus.h"
 #include "graphics/imaging/camera/diffraction.h"
 #include "graphics/imaging/camera/flares.h"
@@ -66,9 +67,9 @@ auto watchmaker(const benchmark::State& state, float sharp) -> Work {
         .lens =
             {.pupil = {.iris = {.blades = 9, .roundness = 0.3F, .squeeze = 1.0F, .circumradius = imaging_iris_circumradius(9, 0.3F)}, .barrel = 0.2F},
                 .glass = {.rings = 9.0F, .ring_depth = 0.2F, .dust = 0.04F, .speck = 0.03F, .seed = specks}},
-        .limit = 0.1F,
         .strength = {1.0F, 1.0F},
         .channel_scale = {1.0F, 1.0F, 1.0F, 1.0F},
+        .limit = 0.1F,
         .detail = 6.0F,
         .highlight_detail = static_cast<float>(state.range(2)),
         .border = shading_texture_wrap_clamp
@@ -102,9 +103,9 @@ auto hand_over_ground(const benchmark::State& state) -> Work {
                                 {.projection = {.kind = shading_camera_projection_rectilinear, .width = extent.width, .height = extent.height, .size = {2.0F, 2.0F}},
                                     .focus = {.focal_length = 0.085F, .f_number = 1.4F, .sensor_height = 0.024F, .distance = 2.0F},
                                     .pupil = {.iris = {.blades = 9, .roundness = 0.5F, .squeeze = 1.0F, .circumradius = 1.0F}, .barrel = 0.5F}},
-                            .limit = 0.01F * static_cast<float>(state.range(2)),
                             .strength = {1.0F, 1.0F},
                             .channel_scale = {1.0F, 1.0F, 1.0F, 1.0F},
+                            .limit = 0.01F * static_cast<float>(state.range(2)),
                             .detail = 8.0F,
                             .border = shading_texture_wrap_clamp}
                 }},
@@ -171,7 +172,7 @@ auto panned(const benchmark::State& state) -> Work {
     const auto [width, height] = extent_of(state);
     const auto turned = [lens = shading_camera_lens{.kind = shading_camera_projection_rectilinear, .width = width, .height = height, .size = {2.0F, 2.0F}}](std::uint32_t pose) {
         const auto half = 0.01F * static_cast<float>(pose);
-        return imaging_camera_turned(lens, {0.0F, std::sin(half), 0.0F, std::cos(half)});
+        return imaging_camera_turned(lens, packed_quaternion{0.0F, std::sin(half), 0.0F, std::cos(half)});
     };
     const auto exposure = std::make_shared<Exposure>(Exposure{.poses = std::views::indices(poses) | std::views::transform(turned) | std::ranges::to<std::vector>()});
     exposure->scene = {
@@ -194,8 +195,8 @@ auto glowing(const benchmark::State& state) -> Work {
 
     const auto reach = 0.01F * static_cast<float>(state.range(2));
     const auto spread = std::make_shared<Spread>(Spread{
-        .cause = {.kind = imaging_glare_kind_halo, .halo = {.share = {0.12F, 0.1F, 0.08F}, .reach = {reach, reach, reach}, .core = 0.001F, .falloff = 0.25F}},
-        .scene = {.glare = {.tint = {1.0F, 1.0F, 1.0F}}, .strength = 1.0F, .size = 1.0F}
+        .cause = {.kind = imaging_glare_kind_halo, .halo = {.share = {.x = 0.12F, .y = 0.1F, .z = 0.08F}, .reach = {.x = reach, .y = reach, .z = reach}, .core = 0.001F, .falloff = 0.25F}},
+        .scene = {.glare = {.tint = {.x = 1.0F, .y = 1.0F, .z = 1.0F}}, .strength = 1.0F, .size = 1.0F}
     });
     spread->scene.causes = {.first = &spread->cause, .count = 1U};
     return {
@@ -214,17 +215,17 @@ auto flared(const benchmark::State& state, Flare_part part) -> Work {
 
     const auto [width, height] = extent_of(state);
     const auto lit = std::make_shared<Lit>(
-        Lit{.lamp = {.anchor = {.position = {0.4F * static_cast<float>(width), 0.3F * static_cast<float>(height)}}, .light = {40.0F, 36.0F, 30.0F}, .radius = 0.01F},
+        Lit{.lamp = {.anchor = {.position = {0.4F * static_cast<float>(width), 0.3F * static_cast<float>(height)}}, .light = {.x = 40.0F, .y = 36.0F, .z = 30.0F}, .radius = 0.01F},
             .scene = imaging_flare_scene_classic});
     lit->scene.lamps = {.first = &lit->lamp, .count = 1U};
     lit->scene.flare.lens.focus = {.focal_length = 0.0995F, .f_number = 5.0F, .sensor_height = 0.05F, .distance = 100.0F};
-    lit->scene.elements = part == Flare_part::drawn ? lit->scene.elements : imaging_flare_element_rows{};
-    lit->scene.glass = part == Flare_part::traced ? lens_prescription_double_gauss : imaging_lens_prescription{};
+    lit->scene.elements = part == Flare_part::drawn ? imaging_flare_scene_classic.elements : imaging_flare_element_rows{};
+    lit->scene.glass = part == Flare_part::traced ? imaging_lens_prescription_double_gauss : imaging_lens_prescription{};
     lit->scene.ghosts =
         part == Flare_part::copied ? imaging_ghost_copies{.count = 32U, .sizes = {-1.0F, 0.5F}, .softness = {0.002F, 0.02F}, .modulation = 0.35F, .shift = 0.01F} : imaging_ghost_copies{};
     lit->scene.shafts =
         part == Flare_part::shafts
-            ? imaging_shafts{.lamp = lit->lamp, .light = {1.0F, 1.0F, 1.0F}, .reach = 0.65F, .density = 1.0F, .falloff = 1.0F, .jitter = 0.5F, .samples = 32U, .shade = 0.2F, .seed = specks}
+            ? imaging_shafts{.lamp = lit->lamp, .light = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .reach = 0.65F, .density = 1.0F, .falloff = 1.0F, .jitter = 0.5F, .samples = 32U, .shade = 0.2F, .seed = specks}
             : imaging_shafts{};
     return {
         .plan = {imaging_flare_plan, std::shared_ptr<const imaging_flare_scene>{lit, &lit->scene}},

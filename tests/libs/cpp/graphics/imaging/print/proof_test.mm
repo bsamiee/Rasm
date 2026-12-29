@@ -78,13 +78,13 @@ TEST_CASE("A view one millimeter across takes no picture wider than itself, what
     proof.columns = side;
     proof.rows = side;
     proof.sheet.paper.duplex = 1.0F;
-    proof.light = {.toward = {-1.0F, 0.0F, 0.1F}, .spread = 0.05F};
+    proof.light = {.toward = {.x = -1.0F, .y = 0.0F, .z = 0.1F}, .spread = 0.05F};
     proof.sheet.marks = {.first = &drops, .count = 1U};
     proof.sheet.curls = {.first = &curl, .count = 1U};
     const scheduling_request request{.width = 4096U, .height = 4096U, .held = std::uint64_t{1} << std::to_underlying(imaging_print_role_picture)};
     std::vector<std::max_align_t> storage(imaging_print_plan(&proof, &request, nullptr, 0U, nullptr) / sizeof(std::max_align_t) + 1U);
     REQUIRE(imaging_print_plan(&proof, &request, storage.data(), storage.size() * sizeof(std::max_align_t), nullptr) > 0U);
-    const auto& plan = *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()));
+    const auto& plan = *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan)));
     CHECK(std::ranges::all_of(
         data::outcomes::borrowed(plan.resources, plan.resource_count), [](const scheduling_resource& resource) static { return std::max(resource.extent[0], resource.extent[1]) <= 4096U; }));
 }

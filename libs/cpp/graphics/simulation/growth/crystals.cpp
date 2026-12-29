@@ -9,6 +9,8 @@
 #include <iterator>
 #include <ranges>
 
+#include "data/parameters/vectors.h"
+#include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/simulation/domain.hxx"
 
@@ -29,19 +31,19 @@ auto barriers(float temperature) -> packed_float2 {
     };
 
     constexpr std::array<Face, 13> narrow{
-        {{2.0F, 0.04F, 0.20F},
-            {3.0F, 0.15F, 0.13F},
-            {4.0F, 0.20F, 0.093F},
-            {5.0F, 0.30F, 0.11F},
-            {6.0F, 0.50F, 0.22F},
-            {7.0F, 0.48F, 0.40F},
-            {8.0F, 0.40F, 0.47F},
-            {10.0F, 0.34F, 0.62F},
-            {12.0F, 0.35F, 1.95F},
-            {15.0F, 0.48F, 2.0F},
-            {20.0F, 1.9F, 3.6F},
-            {30.0F, 10.0F, 7.0F},
-            {40.0F, 22.0F, 13.0F}}
+        {{.cold = 2.0F, .prism = 0.04F, .basal = 0.20F},
+            {.cold = 3.0F, .prism = 0.15F, .basal = 0.13F},
+            {.cold = 4.0F, .prism = 0.20F, .basal = 0.093F},
+            {.cold = 5.0F, .prism = 0.30F, .basal = 0.11F},
+            {.cold = 6.0F, .prism = 0.50F, .basal = 0.22F},
+            {.cold = 7.0F, .prism = 0.48F, .basal = 0.40F},
+            {.cold = 8.0F, .prism = 0.40F, .basal = 0.47F},
+            {.cold = 10.0F, .prism = 0.34F, .basal = 0.62F},
+            {.cold = 12.0F, .prism = 0.35F, .basal = 1.95F},
+            {.cold = 15.0F, .prism = 0.48F, .basal = 2.0F},
+            {.cold = 20.0F, .prism = 1.9F, .basal = 3.6F},
+            {.cold = 30.0F, .prism = 10.0F, .basal = 7.0F},
+            {.cold = 40.0F, .prism = 22.0F, .basal = 13.0F}}
     };
     const auto cold = std::clamp(273.15F - temperature, narrow.front().cold, narrow.back().cold);
     const auto right = std::ranges::lower_bound(narrow | std::views::drop(1), cold, {}, &Face::cold);
@@ -73,17 +75,17 @@ auto planned(const simulation_crystal_step& frame, const scheduling_request& req
                 Resource state;
                 Resource height;
             };
-            const auto blank = [&] { return Front{plan.scratch(cell), plan.scratch(level)}; };
+            const auto blank = [&] { return Front{.state = plan.scratch(cell), .height = plan.scratch(level)}; };
             const auto begin = [&] {
                 const auto first = blank();
                 run(plan, "simulation_crystal_seed", cells, {first.state, first.height}, {.resources = {seeds, walls}, .records = {Record{frame}}});
                 return first;
             };
-            const auto start = state.previous != Resource::none && height.previous != Resource::none ? Front{state.previous, height.previous} : begin();
+            const auto start = state.previous != Resource::none && height.previous != Resource::none ? Front{.state = state.previous, .height = height.previous} : begin();
             const auto count = static_cast<std::uint32_t>(std::max(1.0, std::ceil(double{frame.interval} * pace / stable)));
             const auto faces = barriers(frame.parameters.temperature);
             const std::array drafts{blank(), blank()};
-            const auto at = [&](std::uint32_t index) { return index == 0U ? start : index == count ? Front{state.next, height.next} : drafts[index % drafts.size()]; };
+            const auto at = [&](std::uint32_t index) { return index == 0U ? start : index == count ? Front{.state = state.next, .height = height.next} : drafts[index % drafts.size()]; };
             std::ranges::for_each(std::views::indices(count), [&](std::uint32_t index) {
                 auto step = frame;
                 step.interval /= static_cast<float>(count);
@@ -94,7 +96,7 @@ auto planned(const simulation_crystal_step& frame, const scheduling_request& req
                     "simulation_crystal_grow",
                     cells,
                     {after.state, after.height},
-                    {.resources = {before.state, before.height, vapor, walls}, .records = {Record{simulation_crystal_growth{step, faces}}}});
+                    {.resources = {before.state, before.height, vapor, walls}, .records = {Record{simulation_crystal_growth{.step = step, .barriers = faces}}}});
             });
             return plan;
         });
@@ -102,8 +104,8 @@ auto planned(const simulation_crystal_step& frame, const scheduling_request& req
 
 }
 
-extern "C" auto simulation_crystal_plan(const simulation_crystal_step* step, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*step, *request); }, storage, size, refusal);
+extern "C" auto simulation_crystal_plan(const simulation_crystal_step* frame, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return scheduling::stated([&] { return planned(*frame, *request); }, storage, size, refusal);
 }
 
 }

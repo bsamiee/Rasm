@@ -102,7 +102,7 @@ typedef struct SUBJECT(color) material_constituent {
         return metal::exp(-distance * float4(float3(absorption), (1.0F - asymmetry) * graphics::shading::channel_mean(float3(scattering))));
     }
 
-    auto filling(const shading_surface_properties host, const float thickness) const -> shading_surface_properties;
+    auto filling(const shading_surface_properties& host, const float thickness) const -> shading_surface_properties;
 
     [[gnu::always_inline]] auto surface(const shading_surface_properties host = dielectric_surface()) const -> shading_surface_properties {
         return with<&shading_surface_properties::roughness>(filling(host, host.thickness), roughness);
@@ -112,7 +112,7 @@ typedef struct SUBJECT(color) material_constituent {
         return laid_over(matter().sheet(depth), graphics::shading::Sheet{ground, float3(0.0F)}).reflected;
     }
 
-    auto over(const shading_surface_properties bed, const float depth, const float polish) const -> shading_surface_properties;
+    auto over(const shading_surface_properties& bed, const float depth, const float polish) const -> shading_surface_properties;
 
     auto resistance(const Dual<2> beneath) const -> Dual<2> { return hardness > 0.0F ? Dual<2>(hardness) : beneath; }
 #endif
@@ -445,7 +445,7 @@ static inline auto read_through(const material_constituent face, const float3 in
 
 // --- [SURFACES]
 
-[[gnu::always_inline]] static inline auto sheeted(const shading_surface_properties body) -> shading_surface_properties {
+[[gnu::always_inline]] static inline auto sheeted(const shading_surface_properties& body) -> shading_surface_properties {
     return by_reference([&]() __attribute__((always_inline)) -> shading_surface_properties {
         const auto flesh = material_constituent{.color = body.subsurface.rgb, .free_path = body.subsurface_radius.rgb, .asymmetry = body.subsurface_radius.a, .ior = 1.0F}.matter();
         const graphics::shading::Sheet covered{body.base.rgb * (body.base.a * (1.0F - body.subsurface.a)), float3(0.0F)};
@@ -454,7 +454,7 @@ static inline auto read_through(const material_constituent face, const float3 in
     });
 }
 
-[[gnu::always_inline]] inline auto material_constituent::filling(const shading_surface_properties host, const float thickness) const -> shading_surface_properties {
+[[gnu::always_inline]] inline auto material_constituent::filling(const shading_surface_properties& host, const float thickness) const -> shading_surface_properties {
     return by_reference([&]() __attribute__((always_inline)) -> shading_surface_properties {
         const material_constituent body = solved();
         const float3 scattered(body.scattering);
@@ -489,7 +489,7 @@ static inline auto read_through(const material_constituent face, const float3 in
     });
 }
 
-[[gnu::always_inline]] static inline auto recolored(const shading_surface_properties surface, const float3 color, const float smoothing = 0.0F) -> shading_surface_properties {
+[[gnu::always_inline]] static inline auto recolored(const shading_surface_properties& surface, const float3 color, const float smoothing = 0.0F) -> shading_surface_properties {
     return by_reference([&]() __attribute__((always_inline)) -> shading_surface_properties {
         const float3 kept = metal::saturate(color);
         const float forward = surface.subsurface_radius.a;
@@ -510,12 +510,12 @@ static inline auto read_through(const material_constituent face, const float3 in
     });
 }
 
-[[gnu::always_inline]] static inline auto recolored(const shading_surface_properties surface, const Band_spectrum reflected, const float smoothing = 0.0F) -> shading_surface_properties {
+[[gnu::always_inline]] static inline auto recolored(const shading_surface_properties& surface, const Band_spectrum reflected, const float smoothing = 0.0F) -> shading_surface_properties {
     return with<&shading_surface_properties::metamerism>(recolored(surface, reflected.color(), smoothing), reflected.metamerism());
 }
 
 MEANING("Light that layers inside a body send back in a color of their own, taken from what the body returns. The body may be darker than it") [[gnu::always_inline]] static inline auto flashing(
-    const shading_surface_properties body, const float3 flash, const float roughness, const float2 lean) -> shading_surface_properties {
+    const shading_surface_properties& body, const float3 flash, const float roughness, const float2 lean) -> shading_surface_properties {
     return by_reference([&]() __attribute__((always_inline)) -> shading_surface_properties {
         const float3 left = (1.0F - flash) * graphics::shading::sheet_light(body).reflected;
         const float3 part = safe_div(flash, flash + left);
@@ -529,7 +529,7 @@ MEANING("Light that layers inside a body send back in a color of their own, take
     });
 }
 
-[[gnu::always_inline]] static inline auto beneath(const shading_surface_properties host, const float3 color) -> shading_surface_properties {
+[[gnu::always_inline]] static inline auto beneath(const shading_surface_properties& host, const float3 color) -> shading_surface_properties {
     return with<&shading_surface_properties::base,
         &shading_surface_properties::conductor,
         &shading_surface_properties::transmission,
@@ -537,11 +537,11 @@ MEANING("Light that layers inside a body send back in a color of their own, take
         &shading_surface_properties::metamerism>(host, float4(color, 1.0F), float4(host.conductor.rgb, 0.0F), float4(host.transmission.rgb, 0.0F), float4(host.subsurface.rgb, 0.0F), float4(0.0F));
 }
 
-[[gnu::always_inline]] static inline auto beneath(const shading_surface_properties host, const Band_spectrum reflected) -> shading_surface_properties {
+[[gnu::always_inline]] static inline auto beneath(const shading_surface_properties& host, const Band_spectrum reflected) -> shading_surface_properties {
     return with<&shading_surface_properties::metamerism>(beneath(host, reflected.color()), reflected.metamerism());
 }
 
-[[gnu::always_inline]] static inline auto overlaid(const shading_surface_properties bed, const float3 passed, const float index, const float roughness, const float depth)
+[[gnu::always_inline]] static inline auto overlaid(const shading_surface_properties& bed, const float3 passed, const float index, const float roughness, const float depth)
     -> shading_surface_properties {
     const float4 seen(passed * metal::mix(float3(1.0F), bed.coat.rgb, bed.coat.a), 1.0F);
     const float flesh = (1.0F - bed.transmission.a) * bed.subsurface.a * (1.0F - bed.thin_wall) * float(bed.thickness > 0.0F);
@@ -555,11 +555,11 @@ MEANING("Light that layers inside a body send back in a color of their own, take
 
 MEANING("The same where the layer turns light aside: the share that crosses straight shows the bed, the rest a veil, both under one tint, as one record holds a single coat")
 [[gnu::always_inline]] static inline auto
-overlaid(const shading_surface_properties bed, const shading_surface_properties veil, const float3 passed, const float straight, const float index, const float roughness, const float depth)
+overlaid(const shading_surface_properties& bed, const shading_surface_properties& veil, const float3 passed, const float straight, const float index, const float roughness, const float depth)
     -> shading_surface_properties {
     const auto clear = overlaid(bed, passed, index, roughness, depth);
     const float3 tint = metal::mix(float3(1.0F), clear.coat.rgb, straight);
-    const auto under = [&](const shading_surface_properties part, const float3 seen) __attribute__((always_inline)) {
+    const auto under = [&](const shading_surface_properties& part, const float3 seen) __attribute__((always_inline)) {
         const float4 left(safe_div(seen, tint), 1.0F);
         return with<&shading_surface_properties::base, &shading_surface_properties::conductor, &shading_surface_properties::subsurface>(
             part, metal::saturate(part.base * left), part.conductor * left, metal::saturate(part.subsurface * left));
@@ -568,13 +568,13 @@ overlaid(const shading_surface_properties bed, const shading_surface_properties 
 }
 
 MEANING("Lies over a face as a varnish, a film of water, a tape or a pane laid on it. A clear body, a cloudy one and a sheet still let light through") [[gnu::always_inline]] inline auto
-material_constituent::over(const shading_surface_properties bed, const float depth, const float polish) const -> shading_surface_properties {
+material_constituent::over(const shading_surface_properties& bed, const float depth, const float polish) const -> shading_surface_properties {
     return by_reference([&]() __attribute__((always_inline)) -> shading_surface_properties {
         const material_constituent body = solved();
         const float4 crossed = body.transmitted(2.0F * depth);
         const auto layer = body.matter().sheet(depth);
         const Clear_matter own = Clear_matter::of(bed);
-        const auto veiled = [&](const shading_surface_properties ground) __attribute__((always_inline)) {
+        const auto veiled = [&](const shading_surface_properties& ground) __attribute__((always_inline)) {
             constexpr float deeper = 0.27F;
             const graphics::shading::Sheet entered{layer.reflected / (1.0F + deeper * body.kept() * (1.0F - layer.reflected - layer.transmitted)), layer.transmitted};
             const float3 tint = metal::mix(float3(1.0F), ground.coat.rgb, ground.coat.a);
@@ -603,15 +603,15 @@ template <typename Absorption>
 
 // --- [EMBEDDED_BODIES]
 
-[[gnu::always_inline]] static inline auto immersed(const Surface_state& held, const shading_surface_properties body, const Clear_matter matter, const float depth, const Dual<2> share, const uint kind)
-    -> Surface_state {
+[[gnu::always_inline]] static inline auto immersed(
+    const Surface_state& held, const shading_surface_properties& body, const Clear_matter matter, const float depth, const Dual<2> share, const uint kind) -> Surface_state {
     const auto seen = depth > 0.0F ? matter.medium.over(body, depth, matter.roughness) : body;
     return held.replaced(seen, share, kind).with<&Surface_state::height>(select(held.height, held.coat - depth, share.value > 0.5F));
 }
 
 MEANING("A body light crosses with matter stirred into it, which turns light aside and absorbs it that often on one way through, and that share of its own left")
 [[gnu::always_inline]] static inline auto
-suspended(const shading_surface_properties body, const Clear_matter own, const float3 turned, const float3 absorbed, const float left = 1.0F) -> shading_surface_properties {
+suspended(const shading_surface_properties& body, const Clear_matter own, const float3 turned, const float3 absorbed, const float left = 1.0F) -> shading_surface_properties {
     const auto& matter = own.medium;
     const float rate = 1.0F / own.thickness;
     return matter.attenuating(left * float3(matter.absorption) + rate * absorbed, left * (1.0F - matter.asymmetry) * float3(matter.scattering) + rate * turned, 0.0F).filling(body, own.thickness);
@@ -641,7 +641,7 @@ suspended(const shading_surface_properties body, const Clear_matter own, const f
 // --- [CLOUDING]
 
 MEANING("Stirs matter into the body, by the light it scatters and absorbs over what an opaque body scattered, and on one way through a clear one") [[gnu::always_inline]] static inline auto turbid(
-    const shading_surface_properties surface, const float scattering, const Band_spectrum absorption = 0.0F) -> shading_surface_properties {
+    const shading_surface_properties& surface, const float scattering, const Band_spectrum absorption = 0.0F) -> shading_surface_properties {
     return by_reference([&]() __attribute__((always_inline)) -> shading_surface_properties {
         const auto opaque = [&]() __attribute__((always_inline)) {
             return graphics::shading::repigmented(surface, [&](const Pigment own) { return Pigment{own.absorption + absorption * own.scattering, own.scattering * (1.0F + scattering)}; });

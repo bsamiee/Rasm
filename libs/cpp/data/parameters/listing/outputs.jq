@@ -29,8 +29,6 @@ def facts($read): ($read | .digest = $ARGS.named.interface) as $told | [looks($t
 
 # --- [LOOKS_AS_CODE]
 
-def steps: [scan("\\w+|\\[\\d+\\]") | if startswith("[") then .[1:-1] | tonumber else . end];
-
 def shipped(made): (.symbolic = true) as $book | [looks($book; .record as $record | .name | IN($book.chosen[$record][]?))] | accepted($book.own; $book.faults[], (.[].refused | values)) | .[] | select(.preset) | .record as $record
     | "\($record | ascii_downcase)_\(.name)" as $symbol | .preset | if [.. | objects | .follows?, .responses?, .pictures?, .measured? | values] == [] and all($book.fields[$record][]; .pointer | not) then . + {$book, $record, $symbol} | made
         else "\($symbol) follows a field, or holds a picture, a pointer or a path, so no constant states it\n" | stderr | empty end;

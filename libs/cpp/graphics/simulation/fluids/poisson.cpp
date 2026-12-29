@@ -9,7 +9,6 @@
 #include <vector>
 
 #include "graphics/imaging/potentials/multigrid.hxx"
-#include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/simulation/domain.h"
 #include "graphics/simulation/domain.hxx"

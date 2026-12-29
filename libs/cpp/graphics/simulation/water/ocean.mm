@@ -1,5 +1,7 @@
 #include "ocean.h"
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -9,6 +11,7 @@
 
 #include "foam.hxx"
 #include "graphics/scheduling/errors.hxx"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/simulation/world.hxx"
@@ -35,7 +38,7 @@ struct Ocean {
 
     auto scene(const simulation_ocean_sea& sea, double) const -> std::expected<Scene, scheduling::Failure> {
         const simulation_ocean_frame frame{.sea = sea, .side = side, .time = 0.0};
-        return accepted(operation_of<simulation_ocean_plan>(frame)).transform([&](std::optional<std::int64_t> memory) {
+        return memory_of(operation_of<simulation_ocean_plan>(frame)).transform([&](std::optional<std::int64_t> memory) {
             return Scene{.sea = sea, .bands = simulation_ocean_bands(&sea, side), .needs = {.memory = memory}};
         });
     }
@@ -43,7 +46,7 @@ struct Ocean {
     auto stepped(Step& step, const Scene& scene, const State&) const -> std::expected<State, scheduling::Failure> {
         const simulation_ocean_frame frame{.sea = scene.sea, .side = side, .time = step.moment.end()};
         std::vector<scheduling::Bound> resources(simulation_ocean_role_spectrum + 1U);
-        return step.run(operation_of<simulation_ocean_plan>(frame, resources, roles(simulation_ocean_role_waves, simulation_ocean_role_motion))).transform([&](Results made) {
+        return step.run(operation_of<simulation_ocean_plan>(frame, resources, scheduling::role_mask(simulation_ocean_role_waves, simulation_ocean_role_motion))).transform([&](Results made) {
             return State{.made = std::move(made), .bands = scene.bands};
         });
     }
@@ -71,11 +74,11 @@ struct Foam {
 
 }
 
-struct simulation_ocean {
+extern "C" struct simulation_ocean {
     graphics::simulation::Handle<graphics::simulation::Ocean> held;
 };
 
-struct simulation_foams {
+extern "C" struct simulation_foams {
     graphics::simulation::Handle<graphics::simulation::Foam> held;
 };
 
@@ -87,8 +90,10 @@ namespace graphics::simulation {
 
 auto Foam::scene(const simulation_foam_scene& stated, double frame) const -> std::expected<Scene, scheduling::Failure> {
     const simulation_foam_frame first{.foam = stated.foam, .before = {}, .bands = {}, .side = side, .interval = static_cast<float>(frame), .time = 0.0};
-    return scheduling::valid({{.holds = (stated.ocean != nullptr) + (stated.liquid != nullptr) + (stated.shallow != nullptr) == 1, .reason = "names one sea, sheet or liquid", .control = "water"}})
-        .and_then([&] { return accepted(operation_of<simulation_foam_plan>(first)); })
+    return scheduling::valid({{.holds = std::ranges::count(std::array{stated.ocean != nullptr, stated.liquid != nullptr, stated.shallow != nullptr}, true) == 1,
+                                 .reason = "names one sea, sheet or liquid",
+                                 .control = "water"}})
+        .and_then([&] { return memory_of(operation_of<simulation_foam_plan>(first)); })
         .transform([&](std::optional<std::int64_t> memory) {
             const auto sea = [&] {
                 return Foam_input::from(stated.ocean->held, [](const Ocean&, const Ocean::State& state) static {
@@ -135,7 +140,7 @@ auto simulation_ocean_edit(simulation_ocean* ocean, const simulation_ocean_sea* 
 auto simulation_ocean_planes_read(const simulation_ocean* ocean, const simulation_frame* frame, simulation_ocean_planes* planes, void** error) noexcept -> scheduling_status {
     return reported(error, [&] {
         return ocean->held.state(*frame).transform([&](const Ocean::State& state) {
-            *planes = {.waves = state.made.at(simulation_ocean_role_waves), .motion = state.made.at(simulation_ocean_role_motion), .bands = state.bands, .time = frame->held->time()};
+            *planes = {.waves = state.made.at(simulation_ocean_role_waves), .motion = state.made.at(simulation_ocean_role_motion), .bands = state.bands, .time = frame->held->seconds};
         });
     });
 }

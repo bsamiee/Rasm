@@ -173,22 +173,6 @@ auto motion_at(const Reader& reader, const rhino_motion& motion, std::invocable<
         const auto turn = [&, axes = axes_of(plane)](std::uint32_t axis) { return ON_Xform::RotationTransformationFromAngleRadians(amount(axis, 0.0), axes[axis], plane.origin); };
         return std::ranges::fold_left_first(std::views::indices(coordinates) | std::views::filter(moves) | std::views::transform(turn), std::multiplies{}).value_or(ON_Xform::IdentityTransformation);
     };
-    const auto carried = [&] {
-        std::array<ON_3dPoint, 1> points{};
-        std::array<ON_3dVector, 1> tangents{};
-        sample(reader, motion.track, std::array{value(0U)}, points, tangents);
-        return valid(points.front())
-            .transform([&](const ON_3dPoint& point) {
-                const ON_Xform shift = ON_Xform::TranslationTransformation(point - plane.origin);
-                const auto turned = [&] {
-                    ON_Xform rotation;
-                    rotation.Rotation(plane.xaxis, tangents.front(), plane.origin);
-                    return shift * rotation;
-                };
-                return follows && tangents.front().IsNotZero() ? turned() : shift;
-            })
-            .value_or(ON_Xform::IdentityTransformation);
-    };
     const auto raised = [&] {
         const ON_Xform shift = ON_Xform::TranslationTransformation(value(0U) * plane.zaxis);
         return follows ? shift * framed(plane) : shift;
@@ -202,7 +186,7 @@ auto motion_at(const Reader& reader, const rhino_motion& motion, std::invocable<
         case rhino_motion_kind_rotate:
             return rotated();
         case rhino_motion_kind_along:
-            return carried();
+            return along_track(reader, motion, plane, value_at(0U), follows).value_or(ON_Xform::IdentityTransformation);
         case rhino_motion_kind_outward:
             return raised();
         }
@@ -265,6 +249,21 @@ auto motion_value_of(const Reader& reader, const rhino_motion& motion, std::size
     const std::span<const rhino_scalar> spans = slice(reader.rows().scalars, motion.spans);
     const rhino_component& component = reader.rows().components[motion.components.first + index];
     return spans.size() >= (2U * index) + 2U ? std::lerp(evaluate(reader, spans[2U * index]), evaluate(reader, spans[(2U * index) + 1U]), scale_of(component).bounded().fraction_of(value)) : value;
+}
+
+auto along_track(const Reader& reader, const rhino_motion& motion, const ON_Plane& plane, double value, bool follows) -> std::optional<ON_Xform> {
+    std::array<ON_3dPoint, 1> points{};
+    std::array<ON_3dVector, 1> tangents{};
+    sample(reader, motion.track, std::array{motion_value_of(reader, motion, 0U, value)}, points, tangents);
+    return valid(points.front()).transform([&](const ON_3dPoint& point) {
+        const ON_Xform shift = ON_Xform::TranslationTransformation(point - plane.origin);
+        const auto turned = [&] {
+            ON_Xform rotation;
+            rotation.Rotation(plane.xaxis, tangents.front(), plane.origin);
+            return shift * rotation;
+        };
+        return follows && tangents.front().IsNotZero() ? turned() : shift;
+    });
 }
 
 auto station_of(const Reader& reader, const rhino_motion& motion) -> ON_Plane {

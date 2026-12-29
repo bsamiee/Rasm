@@ -71,7 +71,8 @@ TEST_CASE("Accumulation without a half life is the mean of every frame, and a su
     CAPTURE(meters);
     @autoreleasepool {
         const View view;
-        std::ranges::for_each(std::array<std::array<float, 4>, 3>{{{0.0F, 1.0F, 0.5F, 1.0F}, {1.0F, 0.0F, 0.5F, 1.0F}, {0.5F, 0.5F, 0.0F, 1.0F}}}, [&](const auto& light) { view.shown(light); });
+        std::ranges::for_each(
+            std::array<std::array<float, 4>, 3>{{{0.0F, 1.0F, 0.5F, 1.0F}, {1.0F, 0.0F, 0.5F, 1.0F}, {0.5F, 0.5F, 0.0F, 1.0F}}}, [&](const auto& light) { return view.shown(light); });
         std::ranges::for_each(view.shown(std::array{0.5F, 1.0F, 1.0F, 1.0F}, meters), [&](const auto& texel) { CHECK_THAT(texel, Catch::Matchers::RangeEquals(want, test::Tolerance{1.0e-4})); });
     }
 }
@@ -139,7 +140,7 @@ TEST_CASE("A steady point of light keeps its brightness on a dark wall", "[gpu][
         view.history.accumulation.clip = 1.25F;
         view.history.accumulation.certainty = 3.0F;
         const auto wall = [](std::uint32_t x, std::uint32_t y) static { return level(x == 1U && y == 1U ? 4.0F : 0.3F); };
-        std::ranges::for_each(std::views::repeat(wall, 7), [&](const auto& light) { view.shown(light); });
+        std::ranges::for_each(std::views::repeat(wall, 7), [&](const auto& light) { return view.shown(light); });
         CHECK_THAT(view.shown(wall)[side + 1U][0], Catch::Matchers::WithinAbs(4.0, 1.0e-4));
     }
 }

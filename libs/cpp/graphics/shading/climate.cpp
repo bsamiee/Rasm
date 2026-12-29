@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -17,8 +18,36 @@ namespace {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr auto months = 12UZ;
-constexpr auto month_days = 365.25 / months;
-constexpr auto day_seconds = 86400.0;
+constexpr auto day_hours = double{std::chrono::hours{std::chrono::days{1}}.count()};
+constexpr auto month_days = double{shading_climate_year_hours} / (day_hours * months);
+constexpr auto day_seconds = double{std::chrono::seconds{std::chrono::days{1}}.count()};
+
+// --- [UPRIGHT FACES] -------------------------------------------------------------------
+
+auto upright_drying(const shading_climate_light& light, double warming, double cooling) -> double {
+    const auto diffuse = 0.5 * (warming * (double{light.sky} + double{light.ground}) - cooling);
+    const auto north = warming * double{shading_climate_beam_on(light, {.x = 1.0F})};
+    const auto south = warming * double{shading_climate_beam_on(light, {.x = -1.0F})};
+    const auto east = warming * double{shading_climate_beam_on(light, {.z = 1.0F})};
+    const auto quadratic = 0.5 * (north + south) - east;
+    const auto linear = 0.5 * (north - south);
+    const auto offset = east + std::min(diffuse, 0.0);
+    const auto mean = 0.5 * quadratic + offset;
+    const auto discriminant = linear * linear - 4.0 * quadratic * offset;
+    const auto clipped = [&] {
+        const auto numerator = -0.5 * (linear + std::copysign(std::sqrt(discriminant), linear));
+        const auto first = quadratic != 0.0 ? numerator / quadratic : 1.0;
+        const auto last = offset / numerator;
+        const auto primitive = [&](double cosine) {
+            const auto x = std::clamp(cosine, -1.0, 1.0);
+            return (mean * std::acos(x) + (linear + 0.5 * quadratic * x) * std::sqrt(1.0 - x * x)) * std::numbers::inv_pi;
+        };
+        const auto start = primitive(std::max(first, last));
+        const auto end = primitive(std::min(first, last));
+        return std::max(start, 0.0) + std::max(end - start, 0.0) + std::max(mean - end, 0.0);
+    };
+    return std::max(diffuse, 0.0) + (discriminant > 0.0 ? clipped() : std::max(mean, 0.0));
+}
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -50,15 +79,7 @@ struct Sums {
         };
     }
 
-    auto upright() const -> double { return drying + std::max((warming * upright_light() - 0.5 * cooling), 0.0); }
-
-private:
-    auto upright_light() const -> double {
-        constexpr std::array around{packed_float3{.x = 1.0F}, packed_float3{.z = 1.0F}, packed_float3{.x = -1.0F}, packed_float3{.z = -1.0F}};
-        const auto lit = light(1.0);
-        const auto sum = std::ranges::fold_left(around, 0.0, [&](double total, const packed_float3& normal) { return total + double{shading_climate_light_on(lit, normal)}; });
-        return level > 0.0 ? sum / (static_cast<double>(around.size()) * level) : 0.0;
-    }
+    auto upright() const -> double { return drying + upright_drying(light(1.0), level > 0.0 ? warming / level : 0.0, cooling); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -112,7 +133,7 @@ auto month_of(const shading_climate& climate, std::size_t month) -> Sums {
     const auto reach = std::cos(latitude) * std::cos(declination);
     const auto nearness = 1.0 + std::copysign(0.033, double{climate.latitude}) * std::cos(turn);
     const auto above = solar * day_seconds / std::numbers::pi * nearness * (sunset * rise + reach * std::sin(sunset));
-    const auto hours = 24.0 / std::numbers::pi * sunset;
+    const auto hours = day_hours / std::numbers::pi * sunset;
     const auto shining = hours > 0.0 ? std::clamp(double{climate.sunshine} / months * (1.0 + double{climate.sunshine_season} * bright) / (month_days * hours), 0.0, 1.0) : 0.0;
     const auto clearness = 0.25 + 0.5 * shining;
     const auto level = clearness * above * double{climate.daylight};
@@ -202,9 +223,12 @@ auto shading_climate_year_of(const shading_climate* const climate) noexcept -> s
     };
 }
 
+auto shading_climate_drying_around(const shading_climate_year* const year) noexcept -> float {
+    return year->drying + static_cast<float>(upright_drying(year->light, double{year->drying_light}, double{year->drying_sky}));
+}
+
 auto shading_climate_storm_of(const shading_climate* const climate, float season, float north, std::uint32_t seed) noexcept -> shading_weather_spell {
     constexpr auto melting = 274.15F;
-    constexpr auto hours = 8766.0F;
     const auto year = shading_climate_year_of(climate);
     const auto air = climate->temperature + season * climate->temperature_season;
     const auto depth = climate->rain_days > 0.0F ? climate->rain / climate->rain_days : 0.0F;
@@ -218,7 +242,7 @@ auto shading_climate_storm_of(const shading_climate* const climate, float season
                 .seed = seed},
         .fall = {.rate = climate->rain_rate, .frozen = 1.0F / (1.0F + std::exp(1.7F * (air - melting) / climate->temperature_spread)), .temperature = 258.0F, .seed = seed},
         .seconds = climate->rain_rate > 0.0F ? depth * 3.6e6F / climate->rain_rate : 0.0F,
-        .drying = shading_climate_drying_on(year, {.y = 1.0F}) * (1.0F + season * year.drying_season) * 1000.0F / hours,
+        .drying = shading_climate_drying_on(year, {.y = 1.0F}) * (1.0F + season * year.drying_season) * 1000.0F / shading_climate_year_hours,
         .air = air
     };
 }

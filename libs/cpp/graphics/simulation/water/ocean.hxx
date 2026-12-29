@@ -5,8 +5,15 @@
 #include "graphics/effects/water/surface.h"
 #include "ocean.h"
 
-#ifndef __METAL_VERSION__
+#ifdef __METAL_VERSION__
+#include <metal_stdlib>
+
+constexpr constant float simulation_ocean_full_turn = 2.0F * M_PI_F;
+#else
+#include <numbers>
+
 extern "C" {
+static constexpr float simulation_ocean_full_turn = 2.0F * std::numbers::pi_v<float>;
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -74,21 +81,21 @@ static inline float simulation_ocean_narrowing(const simulation_ocean_system sys
     const float level = __builtin_logf(omega / system.peak);
     const float rising = 2.61F * __builtin_expf(1.3F * level);
     const float falling = 2.28F * __builtin_expf(-1.3F * level);
-    const float fanned = __builtin_expf(2.3025851F * (0.8393F * __builtin_expf(-1.134F * level) - 0.4F));
+    const float fanned = __builtin_powf(10.0F, 0.8393F * __builtin_expf(-1.134F * level) - 0.4F);
     const float measured = level < -0.051293F ? rising : level < 0.4700036F ? falling : fanned;
     const float kept = system.gathering > 0.0F ? system.narrowing * measured : system.narrowing;
     return kept > 0.001F ? kept : 0.001F;
 }
 
 static inline float simulation_ocean_directed(const float narrowing, const float opposing, const float angle) {
-    const float half_turn = __builtin_expf(-3.1415927F * narrowing);
+    const float half_turn = __builtin_expf(-0.5F * simulation_ocean_full_turn * narrowing);
     const float whole_turn = half_turn * half_turn;
     const float ahead = (1.0F - half_turn) * (1.0F + whole_turn) / ((1.0F + half_turn) * (1.0F - whole_turn));
     const float aside = __builtin_fabsf(angle);
     const float faded = __builtin_expf(-2.0F * narrowing * aside);
     const float bell = 4.0F * faded / ((1.0F + faded) * (1.0F + faded));
     const float even = 0.5F * narrowing * (1.0F + whole_turn) / (1.0F - whole_turn);
-    return even * bell * (aside > 1.5707964F ? opposing : 1.0F) / (ahead + opposing * (1.0F - ahead));
+    return even * bell * (aside > 0.25F * simulation_ocean_full_turn ? opposing : 1.0F) / (ahead + opposing * (1.0F - ahead));
 }
 
 static inline float simulation_ocean_gain_between(const simulation_ocean_gain below, const simulation_ocean_gain above, const float wavelength) {
@@ -98,7 +105,7 @@ static inline float simulation_ocean_gain_between(const simulation_ocean_gain be
 }
 
 static inline float simulation_ocean_resolved(const float size, const float side, const float wave) {
-    const float reach = wave * size / (3.1415927F * side);
+    const float reach = wave * size / (0.5F * simulation_ocean_full_turn * side);
     const float climbed = reach > 0.64F ? (reach < 1.0F ? (reach - 0.64F) / 0.36F : 1.0F) : 0.0F;
     return 1.0F - climbed * climbed * (3.0F - 2.0F * climbed);
 }

@@ -93,10 +93,11 @@ public:
             progress.advance(1.0);
             return std::expected<void, mesh_status>{};
         };
-        const auto built = [&] {
-            return oneapi::tbb::this_task_arena::isolate([&] { return std::invoke(build, progress); }).transform([&](Value&& made) { value_ = std::make_unique<const Value>(std::move(made)); });
-        };
-        return data::outcomes::require(taken, mesh_status_cancelled).and_then([&] { return value_ ? known() : built(); });
+        return data::outcomes::require(taken, mesh_status_cancelled).and_then([&] {
+            return value_
+                       ? known()
+                       : oneapi::tbb::this_task_arena::isolate([&] { return std::invoke(build, progress); }).transform([&](Value&& made) { value_ = std::make_unique<const Value>(std::move(made)); });
+        });
     }
 
 private:
@@ -212,9 +213,7 @@ struct Shape {
 
     auto corners(std::uint32_t triangle) const -> Eigen::Matrix3f {
         const auto& [first, second, third] = triangles[triangle];
-        Eigen::Matrix3f places;
-        places << points[first], points[second], points[third];
-        return places;
+        return (Eigen::Matrix3f{} << points[first], points[second], points[third]).finished();
     }
 
     auto box(std::uint32_t triangle) const -> Eigen::AlignedBox3f {
@@ -229,9 +228,8 @@ struct Shape {
     }
 
     auto mapped(std::uint32_t triangle) const -> Eigen::Matrix<float, 2, 3> {
-        Eigen::Matrix<float, 2, 3> places;
-        places << coordinates[3UZ * triangle], coordinates[3UZ * triangle + 1UZ], coordinates[3UZ * triangle + 2UZ];
-        return places;
+        const auto first = 3UZ * triangle;
+        return (Eigen::Matrix<float, 2, 3>{} << coordinates[first], coordinates[first + 1UZ], coordinates[first + 2UZ]).finished();
     }
 
     auto rates(std::uint32_t triangle, const Eigen::Matrix<float, 2, 3>& plane) const -> Rates;
@@ -395,12 +393,12 @@ auto lanes(const void* _Nullable first [[clang::lifetimebound]], std::size_t cou
 
 template <typename Item, std::invocable Make>
 auto put(std::span<Item> rows, std::size_t index, const Make& make) -> void {
-    std::ranges::for_each(rows.subspan(std::min(index, rows.size())) | std::views::take(1), [&](Item& row) { row = std::invoke(make); });
+    std::ranges::for_each(data::outcomes::at(rows, index), [&](Item& row) { row = std::invoke(make); });
 }
 
 template <typename Item>
 auto list(std::span<const Item> found, std::span<Item> rows, std::size_t& count) -> void {
-    std::ranges::copy(found | std::views::take(static_cast<std::ptrdiff_t>(rows.size())), rows.begin());
+    std::ranges::copy(found.first(std::min(found.size(), rows.size())), rows.begin());
     count = found.size();
 }
 
@@ -439,20 +437,22 @@ auto each_in_turn(std::size_t count, const Progress& progress, const Work& work)
     });
 }
 
-template <typename Item, typename Each>
-auto binned(std::size_t bins, std::size_t count, const Progress& progress, const Item& item_at, const Each& each_bin) -> std::expected<Bins, mesh_status> {
+template <typename Items, typename Each>
+    requires std::ranges::random_access_range<const Items> && std::ranges::sized_range<const Items>
+auto binned(std::size_t bins, const Items& items, const Progress& progress, const Each& each_bin) -> std::expected<Bins, mesh_status> {
     Bins made{.starts = std::vector<std::size_t>(bins + 1UZ), .items = {}};
-    const auto tally = [&](std::size_t index) { std::invoke(each_bin, std::invoke(item_at, index), [&](std::size_t bin) { ++made.starts[bin + 1UZ]; }); };
+    const auto item_at = [first = std::ranges::begin(items)](std::size_t index) { return *std::ranges::next(first, static_cast<std::ranges::range_difference_t<const Items>>(index)); };
+    const auto tally = [&](std::size_t index) { std::invoke(each_bin, item_at(index), [&](std::size_t bin) { ++made.starts[bin + 1UZ]; }); };
     const auto fill = [&] {
         std::partial_sum(made.starts.begin(), made.starts.end(), made.starts.begin());
         made.items.resize(made.starts.back());
         std::vector<std::size_t> filled(made.starts.begin(), std::ranges::prev(made.starts.end()));
-        return each_in_turn(count, progress.part(0.5), [&](std::size_t index) {
-            const std::uint32_t item = std::invoke(item_at, index);
+        return each_in_turn(std::ranges::size(items), progress.part(0.5), [&](std::size_t index) {
+            const auto item = item_at(index);
             std::invoke(each_bin, item, [&](std::size_t bin) { made.items[filled[bin]++] = item; });
         });
     };
-    return each_in_turn(count, progress.part(0.5), tally).and_then(fill).transform([&] { return std::move(made); });
+    return each_in_turn(std::ranges::size(items), progress.part(0.5), tally).and_then(fill).transform([&] { return std::move(made); });
 }
 
 // --- [NUMBERS]

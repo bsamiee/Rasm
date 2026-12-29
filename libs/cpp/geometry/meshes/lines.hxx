@@ -4,6 +4,7 @@
 
 #include <Eigen/Core>
 #include <array>
+#include <concepts>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -39,7 +40,11 @@ struct Lines {
     std::unique_ptr<RTCSceneTy, std::constant_wrapper<rtcReleaseScene>> tree;
 
     auto from(std::uint32_t segment, const Eigen::Vector3f& point) const -> Nearest;
-    auto near(const Eigen::Vector3f& point, float reach, const std::function<float(const Nearest&, float)>& visit) const -> void;
+
+    auto near(const Eigen::Vector3f& point, float reach, const std::invocable<const Nearest&, float> auto& visit) const -> void {
+        each_near(*tree, point, reach, [&](std::uint32_t, std::uint32_t segment, float radius) { return std::invoke(visit, from(segment, point), radius); });
+    }
+
     auto nearest(const Eigen::Vector3f& point, const Eigen::Vector3f& facing, float reach, std::uint32_t guess) const -> std::optional<Nearest>;
     auto place(const Nearest& found) const -> Eigen::Vector3f;
 };

@@ -1,6 +1,4 @@
-#import <Foundation/Foundation.h>
-#import <objc/runtime.h>
-
+#import "associations.h"
 #include "pace.h"
 
 #pragma clang assume_nonnull begin
@@ -8,13 +6,10 @@
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 scheduling_clock* scheduling_clock_of(id<MTL4CommandQueue> queue) {
-    const SEL key = sel_registerName("schedulingClock");
-    @synchronized(queue) {
-        NSMutableData* const found = objc_getAssociatedObject(queue, key);
-        NSMutableData* const held = found != nil ? found : [NSMutableData dataWithLength:sizeof(scheduling_clock)];
-        objc_setAssociatedObject(queue, key, held, OBJC_ASSOCIATION_RETAIN);
-        return (scheduling_clock*)held.mutableBytes;
-    }
+    NSMutableData* const held = scheduling_associated(queue, @selector(schedulingClock), ^{
+        return [NSMutableData dataWithLength:sizeof(scheduling_clock)];
+    });
+    return (scheduling_clock*)held.mutableBytes;
 }
 
 #pragma clang assume_nonnull end

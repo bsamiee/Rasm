@@ -66,10 +66,14 @@ typedef enum __attribute__((enum_extensibility(open))) effect_volume_role : uint
         + effect_volume_most_grids,
     effect_volume_role_shade MEANING("Depth of the scene drawn from a lamp, one role for each shade from here on") = effect_volume_role_lamp + effect_volume_most_pictures,
     effect_volume_role_sprites MEANING("effect_sprite rows a volume of sprites takes its light from, placed by the camera of the view") = effect_volume_role_shade + effect_volume_most_shades,
-    effect_volume_role_sprite_count MEANING("How many there are, where the GPU counted them. Without it the buffer is full"),
+    effect_volume_role_sprite_count MEANING("How many there are, where the GPU counted them. Without it the buffer is full") = effect_volume_role_sprites + 1,
     effect_volume_role_whole_depth
-    MEANING("Depth of the whole picture at any size, coded as its camera states, which the caller gives for a tile where surfaces cut shafts. Without it the tile's own depth cuts them"),
-    effect_volume_role_bent MEANING("The scene as hot air bends it, without the volumes over it, for a host that draws sprites among them, as embers, and lays the light over both")
+        MEANING("Depth of the whole picture at any size, coded as its camera states, which the caller gives for a tile where surfaces cut shafts. Without it the tile's own depth cuts them") =
+            effect_volume_role_sprite_count
+        + 1,
+    effect_volume_role_bent MEANING("The scene as hot air bends it, without the volumes over it, for a host that draws sprites among them, as embers, and lays the light over both") =
+            effect_volume_role_whole_depth
+        + 1
 } effect_volume_role;
 
 // --- [MATTER]

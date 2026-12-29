@@ -28,7 +28,7 @@ private:
         Dual<2> edge MEANING("Meters past the edge of the cut, below 0 inside it") = INFINITY;
     };
 
-    auto cut(const Surface_state held) const -> Engraved;
+    auto cut(const Surface_state& held) const -> Engraved;
 
     MEANING("How far one line leaves another it meets, from 0 beside it to 1 where it runs out into it") auto running_out(
         const struct Drawn_stroke& way, const Surface_location& at, const float reach) const -> Dual<2>;
@@ -77,7 +77,7 @@ inline auto material_engraving::running_out(const Drawn_stroke& way, const Surfa
 
 // --- [ENGRAVING]
 
-[[gnu::always_inline]] inline auto material_engraving::cut(const Surface_state held) const -> Engraved {
+[[gnu::always_inline]] inline auto material_engraving::cut(const Surface_state& held) const -> Engraved {
     return by_reference([&]() __attribute__((always_inline)) -> Engraved {
         constexpr float2 yielding(0.15F, 0.3F);
         const Steps<field_rows_limit> passes(tools.count);

@@ -5,6 +5,7 @@ module EffectsLayout {
     use ReconstructionLayout
     use SchedulingLayout
     use ShadingLayout
+    use VectorLayout
     use ViewportLayout
     umbrella "."
     export *

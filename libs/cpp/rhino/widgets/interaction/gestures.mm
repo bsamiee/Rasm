@@ -383,12 +383,8 @@ auto accepts(CRhinoGet::result result) noexcept -> bool { return std::ranges::co
 
 auto retire(List& list, Authority& authority, Clock::time_point at) -> bool {
     const bool finished = authority.finish();
-    const auto released = [&] {
-        auto next = list.interaction;
-        next.pressed.reset();
-        return finished && !authority.superseded_press && list.interaction.held(authority.contact.hold) ? std::optional{next} : std::nullopt;
-    };
-    std::ranges::for_each(released(), [&](const Interaction& next) { interact(list, at, [&next](Interaction& current) { current = next; }); });
+    const auto released = finished && !authority.superseded_press ? list.interaction.held(authority.contact.hold) : std::nullopt;
+    std::ranges::for_each(released, [&](std::uint32_t) { interact(list, at, [](Interaction& next) static { next.pressed.reset(); }); });
     return finished;
 }
 

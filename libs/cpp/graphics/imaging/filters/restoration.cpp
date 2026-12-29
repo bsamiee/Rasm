@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <iterator>
 #include <limits>
 #include <ranges>
 #include <vector>
@@ -40,7 +41,7 @@ using scheduling::within_limits;
 
 // --- [NOISE]
 
-auto over_cells(const auto& function) -> scheduling_pass { return {.function = function, .grid = {1U, 1U, 1U}, .unit = scheduling_unit_groups, .group = {32U, 32U, 1U}}; }
+auto over_cells(const auto& function) -> scheduling_pass { return {.function = std::data(function), .grid = {1U, 1U, 1U}, .unit = scheduling_unit_groups, .group = {32U, 32U, 1U}}; }
 
 auto quieted(Plan& plan, const imaging_noise_reduction& reduction, const Noise_seen& seen, Resource strength) -> Resource {
     constexpr Reach beside{.across = 1U, .down = 1U};

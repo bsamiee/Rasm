@@ -58,8 +58,9 @@ struct Folded_sheet {
 
     auto tented() const -> float {
         constexpr float spanned = 4.0F;
-        const float reached = safe_div(metal::abs(crease.away.value), spanned * metal::max(rise.value, 0.0F), INFINITY);
-        return metal::max(rise.value, 0.0F) * metal::exp(-reached * reached);
+        const float height = metal::max(rise.value, 0.0F);
+        const float reached = safe_div(metal::abs(crease.away.value), spanned * height, INFINITY);
+        return height * metal::exp(-reached * reached);
     }
 };
 #endif
@@ -179,7 +180,7 @@ MEANING("Nearest of an opening along the nearest fold, one in from the edge and 
     const thread Creased_sheet& sheet, const Surface_location& at, const Dual<2> edge, const uint field) const -> Split_opening {
     constexpr float clean = 0.12F;
     constexpr float farthest = 64.0F;
-    const Nearest_crease near = sheet.nearest;
+    const Nearest_crease& near = sheet.nearest;
     const float side = width > 0.0F ? undulation(at, 2.0F * length, branch(field, 1U)).value : 0.0F;
     const auto chance = [](const float wanted) { return normal_quantile(metal::clamp(wanted, FLT_EPSILON, 1.0F - FLT_EPSILON)); };
     const auto nearer = [&](const Split_opening& before, const Dual<2> off, const Dual<2> gaping) -> Split_opening {
@@ -279,7 +280,6 @@ MEANING("Nearest of an opening along the nearest fold, one in from the edge and 
     constexpr float loose = 0.2F;
     const Surface_location at = held.stock;
     const Surface_location laid = lay_axes(tears.direction, tears.stretch) * at;
-    const auto around = [&] { return tears.outline(tears.level(held, at, 1U)); };
     const Dual<2> line = outline.field != 0U ? -outline.edge(at) : Dual<2>(INFINITY);
 
     struct Puncture {
@@ -299,7 +299,7 @@ MEANING("Nearest of an opening along the nearest fold, one in from the edge and 
     const Puncture hole = metal::all(float2(flap.size) > 0.0F) ? bent() : Puncture{};
     const float thickness = held.surface.thickness * depth;
     const Sheet_roll strip = roll.turned(held, at, thickness, years, safe_div(stray, roll.sizes.most), branch(tears.seed, 5U));
-    const Dual<2> nearest = min(min(strip.outside, hole.outside), tears.share * tears.sizes.most > 0.0F ? min(line, around()) : line);
+    const Dual<2> nearest = min(min(strip.outside, hole.outside), tears.share * tears.sizes.most > 0.0F ? min(line, tears.outline(tears.level(held, at, 1U))) : line);
 
     const auto torn = [&]() __attribute__((always_inline)) -> Surface_state {
         const float shown = bevel * (0.5F + 0.5F * pull);

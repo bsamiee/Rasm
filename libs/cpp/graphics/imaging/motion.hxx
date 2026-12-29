@@ -5,8 +5,8 @@
 #include <cstdint>
 #include <vector>
 
-#include "camera/motion_blur.h"
 #include "data/parameters/vectors.h"
+#include "graphics/imaging/camera/motion_blur.h"
 #include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"

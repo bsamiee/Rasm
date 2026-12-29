@@ -326,12 +326,13 @@ auto spacing_rows(std::vector<Pattern_record> records, std::span<const std::span
 auto measured(const Program& program) -> std::expected<Spacing_rows, Failure> {
     const auto& library = *program.library;
     auto records = pattern_records(program.surfaces, *library.catalog, [&](std::string_view kernel) { return library.queue->library(std::string{kernel}) != nil; });
+    std::deque<Record_bytes> variants{};
     std::vector<Question> questions{};
     const auto vary = [&](const Pattern_record& record) {
         const auto& node = program.surfaces.nodes[record.node];
         return each(std::views::indices(record.variants()), [&](std::size_t variant) {
             return with_made_lists(*library.catalog->record(node.stage), record.written(node.made, variant), node.place).transform([&](Record_bytes made) {
-                questions.push_back({.kernel = record.kernel, .record = std::move(made), .at = record.at});
+                questions.push_back({.kernel = record.kernel, .record = variants.emplace_back(std::move(made)), .at = record.at});
             });
         });
     };

@@ -5,8 +5,9 @@
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "baking/region.h"
 #include "graphics/imaging/relief/domain.h"
+#include "graphics/materials/baking/region.h"
+#include "graphics/materials/sampling/pages.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/preparation.h"
 #include "graphics/shading/fields/repeats.h"
@@ -14,7 +15,6 @@
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "loss.h"
-#include "sampling/pages.h"
 #include "stage.h"
 #include "texel.h"
 #endif

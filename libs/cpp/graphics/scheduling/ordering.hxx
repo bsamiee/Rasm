@@ -42,9 +42,7 @@ struct Indexed {
 constexpr auto counts(std::uint32_t capacity) -> scheduling_resource { return buffer((std::uint64_t{capacity} / 4U + 1U) * 4U * sizeof(std::uint32_t)); }
 
 inline auto counting(Reads reads, std::uint32_t capacity, Resource count) -> Reads {
-    const auto known = count == Resource::none;
-    reads.resources.append_range(std::views::repeat(count, known ? 0 : 1));
-    reads.records.insert_range(reads.records.begin(), std::views::repeat(Record{capacity}, known ? 1 : 0));
+    count == Resource::none ? void(reads.records.emplace(reads.records.begin(), capacity)) : reads.resources.push_back(count);
     return reads;
 }
 

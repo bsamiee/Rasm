@@ -20,10 +20,12 @@
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <map>
 #include <memory>
 #include <optional>
 #include <print>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -86,36 +88,12 @@ auto made_by(std::invocable<Made**, void**> auto call) -> std::expected<std::uni
     return done_by([&](void** error) { return call(std::out_ptr(made), error); }).transform([&] { return std::move(made); });
 }
 
-auto design_of(const material_library& library, std::string_view text) {
-    return made_by<material_design_destroy, material_design>([&](material_design** design, void** error) { return material_design_read(&library, text.data(), text.size(), design, error); });
-}
-
-auto program_of(const material_design& design) {
-    return made_by<material_program_destroy, material_program>([&](material_program** program, void** error) { return material_design_compile(&design, nullptr, 0U, nullptr, program, error); });
-}
-
-auto bake_of(material_program& program, const material_domain& domain) {
-    constexpr scheduling_pace whole{.share = 1.0F};
-    return made_by<material_bake_destroy, material_bake>([&](material_bake** bake, void** error) { return material_bake_create(&program, nullptr, &domain, nullptr, 0.0F, whole, bake, error); });
-}
-
 // --- [LISTING]
 
-auto stages_of(const material_library& library) -> std::span<const material_stage> {
-    const material_stage* first{};
-    const auto count = material_library_stages_read(&library, &first);
-    return data::outcomes::borrowed(first, count);
-}
-
-auto ground_of(const material_library& library) -> packed_float4 {
-    const material_channel* first{};
-    const auto count = material_library_channels_read(&library, &first);
-    return std::ranges::find(data::outcomes::borrowed(first, count), material_property_color, &material_channel::property)->unformed;
-}
-
-auto chains_of(const material_library& library) -> std::span<const material_chain> {
-    const material_chain* first{};
-    const auto count = material_library_chains_read(&library, &first);
+template <typename Row>
+auto listed_by(const material_library& library, std::size_t (*read)(const material_library*, const Row**)) -> std::span<const Row> {
+    const Row* first{};
+    const auto count = read(&library, &first);
     return data::outcomes::borrowed(first, count);
 }
 
@@ -145,51 +123,51 @@ auto domain_of(material_program& program) -> std::expected<material_domain, std:
 
 auto encoded(float linear) -> std::uint8_t { return static_cast<std::uint8_t>(std::lround(255.0F * shading_srgb_encoded(std::clamp(linear, 0.0F, 1.0F)))); }
 
-auto stored(std::span<const packed_float4> texels, std::uint32_t rows, const std::filesystem::path& file) -> std::expected<void, std::string> {
+auto stored(std::span<const packed_float4> texels, const material_domain& domain, const std::filesystem::path& file) -> std::expected<void, std::string> {
     const auto lanes = texels
                        | std::views::transform([](const packed_float4& texel) static { return std::array{encoded(texel.x), encoded(texel.y), encoded(texel.z)}; })
                        | std::views::join
                        | std::ranges::to<std::vector>();
-    std::uint8_t* first{};
-    const auto size = WebPEncodeRGB(lanes.data(), static_cast<int>(columns), static_cast<int>(rows), static_cast<int>(3U * columns), quality, &first);
-    const std::unique_ptr<std::uint8_t, std::constant_wrapper<WebPFree>> held{first};
-    const auto bytes = data::outcomes::borrowed(held.get(), size) | std::views::transform([](std::uint8_t byte) static { return static_cast<char>(byte); }) | std::ranges::to<std::string>();
+    std::unique_ptr<void, std::constant_wrapper<WebPFree>> held{};
+    const auto size = WebPEncodeRGB(lanes.data(), static_cast<int>(domain.width), static_cast<int>(domain.height), static_cast<int>(3U * domain.width), quality, std::out_ptr<std::uint8_t*>(held));
+    const auto bytes = data::outcomes::borrowed(static_cast<const char*>(held.get()), size);
     return size > 0U && glz::buffer_to_file(bytes, file.string()) == glz::error_code::none ? std::expected<void, std::string>{} : std::unexpected{std::format("{} was not written", file.string())};
 }
 
 // --- [LOOKS]
 
-auto shown_by(const material_library& library) -> std::vector<Shown> {
+auto shown_by(std::span<const material_stage> stages, std::span<const material_chain> chains) -> std::vector<Shown> {
     const auto alone = [](const material_stage& stage) static { return stage.surfaces == 1U && stage.role != material_role_field; };
     const auto presets = [&](const material_stage& stage) {
         return data::outcomes::borrowed(stage.presets, stage.preset_count) | std::views::transform([&stage](const material_preset& preset) {
             return Shown{.stage = stage.name, .name = preset.name, .design = std::format(R"({{"formed": [{{"stage": "{}", "base": "{}"}}]}})", stage.name, preset.name)};
         });
     };
-    auto made = stages_of(library) | std::views::filter(alone) | std::views::transform(presets) | std::views::join | std::ranges::to<std::vector>();
-    made.append_range(chains_of(library) | std::views::transform([](const material_chain& chain) static { return Shown{.name = chain.name, .design = chain.text}; }));
+    auto made = stages | std::views::filter(alone) | std::views::transform(presets) | std::views::join | std::ranges::to<std::vector>();
+    made.append_range(chains | std::views::transform([](const material_chain& chain) static { return Shown{.name = chain.name, .design = chain.text}; }));
     return made;
 }
 
-auto digest_of(const material_library& library, const Shown& shown, std::string_view shaders) -> std::string {
-    const auto stages = stages_of(library);
-    const auto lines = shaders | std::views::split('\n') | std::views::transform([](const auto& line) static { return std::string_view{line}; }) | std::ranges::to<std::vector>();
-    const auto forms = [](std::string_view line, std::string_view family) static { return line.contains(std::format("/materials/{}/", family)); };
-    const auto digest = [&](const auto& design) {
-        const auto& graph = *material_design_graph_read(design.get());
+auto shader_digests(std::span<const material_stage> stages, std::string_view shaders) {
+    auto families =
+        stages | std::views::transform([](const material_stage& stage) static { return std::pair{std::string_view{stage.name}, std::string_view{stage.family}}; }) | std::ranges::to<std::map>();
+    const auto paths = families | std::views::values | std::ranges::to<std::set>() | std::views::transform([](std::string_view family) static {
+        return std::pair{family, std::format("/materials/{}/", family)};
+    }) | std::ranges::to<std::vector>();
+    auto sources = shaders | std::views::split('\n') | std::views::transform([&](const auto& row) {
+        const std::string_view line{row};
+        return std::pair{line.substr(0U, line.find(' ')), paths | std::views::filter([&](const auto& path) { return line.contains(path.second); }) | std::views::keys | std::ranges::to<std::vector>()};
+    }) | std::ranges::to<std::vector>();
+    return [by_stage = std::move(families), hashes = std::move(sources)](const material_design& design) {
+        const auto& graph = *material_design_graph_read(&design);
         const auto nodes = std::views::concat(data::outcomes::borrowed(graph.nodes, graph.count), data::outcomes::borrowed(graph.fields, graph.field_count));
-        const auto read = [&](std::string_view line) {
-            const auto holds = [&](const material_stage& stage) { return forms(line, stage.family); };
-            return std::ranges::none_of(stages, holds) || std::ranges::any_of(nodes, [&](const material_node& node) {
-                return holds(*std::ranges::find(stages, std::string_view{node.stage}, [](const material_stage& stage) static { return std::string_view{stage.name}; }));
-            });
-        };
+        const auto used = nodes | std::views::transform([&](const material_node& node) { return data::outcomes::find(by_stage, node.stage); }) | std::views::join | std::ranges::to<std::set>();
+        const auto read = [&](const auto& source) { return source.second.empty() || std::ranges::any_of(source.second, [&](std::string_view family) { return used.contains(family); }); };
         scheduling::Digest held{};
-        held.add(std::string_view{material_design_text_read(design.get())});
-        std::ranges::for_each(lines | std::views::filter(read), [&](std::string_view line) { held.add(line.substr(0U, line.find(' '))); });
+        held.add(std::string_view{material_design_text_read(&design)});
+        std::ranges::for_each(hashes | std::views::filter(read) | std::views::keys, [&](std::string_view hash) { held.add(hash); });
         return std::format("{:016x}", held.value());
     };
-    return design_of(library, shown.design).transform(digest).value_or(std::string{});
 }
 
 auto numbers(std::ranges::input_range auto lanes) -> glz::generic {
@@ -197,51 +175,51 @@ auto numbers(std::ranges::input_range auto lanes) -> glz::generic {
 }
 
 auto measured(const imaging_appearance_measurement& seen) -> glz::generic {
-    auto colors = std::span{seen.colors}.first(seen.color_count)
-                  | std::views::transform([](const imaging_appearance_color& held) static { return std::bit_cast<std::array<float, sizeof(held) / sizeof(float)>>(held); })
-                  | std::views::join;
-    auto octaves = std::span{seen.octaves}.first(seen.octave_count)
-                   | std::views::transform([](const imaging_appearance_octave& held) static { return std::bit_cast<std::array<float, sizeof(held) / sizeof(float)>>(held); })
-                   | std::views::join;
+    const auto lanes = []<typename Row>(std::span<const Row> rows) static {
+        return numbers(rows | std::views::transform([](const Row& held) static { return std::bit_cast<std::array<float, sizeof(Row) / sizeof(float)>>(held); }) | std::views::join);
+    };
     glz::generic::object_t made{};
-    made["colors"] = numbers(std::move(colors));
-    made["octaves"] = numbers(std::move(octaves));
+    made["colors"] = lanes(std::span{seen.colors}.first(seen.color_count));
+    made["octaves"] = lanes(std::span{seen.octaves}.first(seen.octave_count));
     made["finest"] = static_cast<double>(seen.finest);
     made["width"] = static_cast<double>(seen.width);
     return made;
 }
 
-auto look_of(const material_library& library, const Shown& shown, const std::string& digest, const std::filesystem::path& pictures) -> std::expected<glz::generic, std::string> {
+auto look_of(const material_design& design, const Shown& shown, const std::string& digest, const std::filesystem::path& pictures) -> std::expected<glz::generic, std::string> {
     const auto formed = [&](const auto& program, const material_domain& domain) {
+        constexpr scheduling_pace whole{.share = 1.0F};
         const auto rows = domain.height;
-        std::vector<packed_float4> texels(std::size_t{columns} * rows);
-        shading_texture_memory memory{.first = texels.data(), .width = columns, .height = rows, .lanes = 4U, .scalar = shading_texture_scalar_float32};
+        std::vector<packed_float4> texels(std::size_t{domain.width} * rows);
+        shading_texture_memory memory{.first = texels.data(), .width = domain.width, .height = rows, .lanes = 4U, .scalar = shading_texture_scalar_float32};
         const auto color = [](std::uint32_t lane) static { return material_lane{.property = material_property_color, .lane = lane}; };
         const material_plane plane{.texture = &memory, .lanes = {color(0U), color(1U), color(2U), {.property = material_property_coverage}}, .lane_count = 4U};
         const material_window window{.planes = &plane, .plane_count = 1U};
-        return bake_of(*program, domain)
-            .and_then([&](const auto& bake) { return done_by([&](void** error) { return material_bake_write(bake.get(), &window, nullptr, 0U, nullptr, nullptr, error); }); })
-            .and_then([&] {
-                const auto name = std::format("{}.webp", shown.key());
-                const auto width = domain.placement.texel * static_cast<float>(columns);
-                imaging_appearance_measurement seen{};
-                return done_by([&](void** error) {
-                    return material_appearance_measure(texels.data(), columns, rows, width, &seen, error);
-                }).and_then([&] {
-                      return stored(texels, rows, pictures / name);
-                  }).transform([&] {
-                    glz::generic::object_t made{};
-                    made["appearance"] = measured(seen);
-                    made["picture"] = name;
-                    made["extent"] = numbers(std::array{width, domain.placement.texel * static_cast<float>(rows)});
-                    made["digest"] = digest;
-                    return glz::generic(std::move(made));
-                });
+        return made_by<material_bake_destroy, material_bake>([&](material_bake** bake, void** error) {
+            return material_bake_create(program.get(), nullptr, &domain, nullptr, 0.0F, whole, bake, error);
+        }).and_then([&](const auto& bake) {
+              return done_by([&](void** error) { return material_bake_write(bake.get(), &window, nullptr, 0U, nullptr, nullptr, error); });
+          }).and_then([&] {
+            const auto name = std::format("{}.webp", shown.key());
+            const auto width = domain.placement.texel * static_cast<float>(domain.width);
+            imaging_appearance_measurement seen{};
+            return done_by([&](void** error) {
+                return material_appearance_measure(texels.data(), domain.width, rows, width, &seen, error);
+            }).and_then([&] {
+                  return stored(texels, domain, pictures / name);
+              }).transform([&] {
+                glz::generic::object_t made{};
+                made["appearance"] = measured(seen);
+                made["picture"] = name;
+                made["extent"] = numbers(std::array{width, domain.placement.texel * static_cast<float>(rows)});
+                made["digest"] = digest;
+                return glz::generic(std::move(made));
             });
+        });
     };
-    return design_of(library, shown.design).and_then([](const auto& design) static { return program_of(*design); }).and_then([&](const auto& program) {
-        return domain_of(*program).and_then([&](const material_domain& domain) { return formed(program, domain); });
-    });
+    return made_by<material_program_destroy, material_program>([&](material_program** program, void** error) {
+        return material_design_compile(&design, nullptr, 0U, nullptr, program, error);
+    }).and_then([&](const auto& program) { return domain_of(*program).and_then([&](const material_domain& domain) { return formed(program, domain); }); });
 }
 
 // --- [CATALOG]
@@ -268,17 +246,24 @@ auto write_looks(const material_library& library, const std::filesystem::path& l
             return same ? std::optional<const glz::generic&>{look} : std::nullopt;
         });
     };
-    const auto ground = ground_of(library);
+    const auto stages = listed_by(library, material_library_stages_read);
+    const auto channels = listed_by(library, material_library_channels_read);
+    const auto ground = std::ranges::find(channels, material_property_color, &material_channel::property)->unformed;
+    const auto digest_of = shader_digests(stages, shaders);
     glz::generic::object_t made{{"ground", numbers(std::array{ground.x, ground.y, ground.z})}, {"stages", glz::generic::object_t{}}, {"chains", glz::generic::object_t{}}};
-    const auto offered = shown_by(library);
+    const auto offered = shown_by(stages, listed_by(library, material_library_chains_read));
     const auto asked = [&](const Shown& shown) { return chosen.empty() || std::ranges::contains(chosen, shown.key()); };
     auto refused = chosen | std::views::filter([&](const std::string& name) { return !std::ranges::contains(offered, name, &Shown::key); }) | std::views::transform([](const std::string& name) static {
         return std::format("{} is no look of the library", name);
     }) | std::ranges::to<std::vector>();
     std::ranges::for_each(offered | std::views::filter(asked) | std::views::drop(first) | std::views::stride(stride), [&](const Shown& shown) {
-        const auto digest = digest_of(library, shown, shaders);
-        const auto held = kept(shown, digest);
-        auto look = held ? std::expected<glz::generic, std::string>{*held} : look_of(library, shown, digest, pictures);
+        auto look = made_by<material_design_destroy, material_design>([&](material_design** design, void** error) {
+            return material_design_read(&library, shown.design.data(), shown.design.size(), design, error);
+        }).and_then([&](const auto& design) {
+            const auto digest = digest_of(*design);
+            const auto held = kept(shown, digest);
+            return held ? std::expected<glz::generic, std::string>{*held} : look_of(*design, shown, digest, pictures);
+        });
         auto& group = shown.stage.empty() ? made["chains"] : made["stages"][shown.stage];
         look ? void(group[shown.name] = *std::move(look)) : refused.push_back(std::format("{}: {}", shown.key(), look.error()));
     });

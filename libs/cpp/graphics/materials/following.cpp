@@ -20,10 +20,11 @@
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "design.h"
-#include "fields/place.h"
-#include "fields/reading.h"
-#include "fields/surface_readings.h"
 #include "forming.h"
+#include "graphics/materials/fields/place.h"
+#include "graphics/materials/fields/reading.h"
+#include "graphics/materials/fields/surface_readings.h"
+#include "graphics/materials/weathering/growth.h"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/evaluation.h"
@@ -35,7 +36,6 @@
 #include "records.hxx"
 #include "slots.h"
 #include "texel.h"
-#include "weathering/growth.h"
 
 #pragma clang assume_nonnull begin
 

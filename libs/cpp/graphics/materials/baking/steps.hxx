@@ -3,12 +3,14 @@
 #include <Metal/Metal.h>
 #include <objc/objc.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <expected>
 #include <functional>
 #include <initializer_list>
+#include <limits>
 #include <map>
 #include <memory>
 #include <span>
@@ -32,7 +34,7 @@ namespace graphics::materials {
 // --- [RECORDING]
 
 struct Planned {
-    std::vector<scheduling::Bound> bound;
+    std::array<scheduling::Bound, std::numeric_limits<std::uint64_t>::digits> bound{};
 
     auto texture(std::uint32_t role) const -> id<MTLTexture> _Nullable { return static_cast<id<MTLTexture>>(bound[role].resource); }
 
@@ -87,12 +89,23 @@ struct Recorder {
     auto enqueue(const scheduling::Pass& pass) -> void;
 
     template <auto Plan>
-    auto run(const auto& asked, MTLSize extent, const std::map<std::uint32_t, id<MTLResource> _Nullable>& given, const std::map<std::uint32_t, id<MTLResource> _Nullable>& wanted) -> Planned {
-        return run(scheduling::Operation{.planner = scheduling::planner_of<Plan>, .record = &asked}, extent, given, wanted);
+    auto enqueue(const auto& asked, MTLSize extent, const std::map<std::uint32_t, id<MTLResource> _Nullable>& given, const std::map<std::uint32_t, id<MTLResource> _Nullable>& wanted) -> void {
+        Planned outputs{};
+        encode({.planner = scheduling::planner_of<Plan>, .record = &asked, .resources = outputs.bound}, extent, given, wanted);
     }
 
-    auto run(scheduling::Operation operation, MTLSize extent, const std::map<std::uint32_t, id<MTLResource> _Nullable>& given, const std::map<std::uint32_t, id<MTLResource> _Nullable>& wanted)
-        -> Planned;
+    template <auto Plan>
+    auto run(const auto& asked, MTLSize extent, const std::map<std::uint32_t, id<MTLResource> _Nullable>& given, std::initializer_list<std::uint32_t> roles) -> Planned {
+        Planned outputs{};
+        encode({.planner = scheduling::planner_of<Plan>, .record = &asked, .resources = outputs.bound}, extent, given, {}, roles);
+        return outputs;
+    }
+
+    auto encode(scheduling::Operation operation,
+        MTLSize extent,
+        const std::map<std::uint32_t, id<MTLResource> _Nullable>& given,
+        const std::map<std::uint32_t, id<MTLResource> _Nullable>& outputs,
+        std::initializer_list<std::uint32_t> allocated = {}) -> void;
 
     template <auto Plan>
     MEANING("Bytes such a run holds, its results as kept and the most of its scratch at once as working, with the roles in later given by then") static auto footprint(

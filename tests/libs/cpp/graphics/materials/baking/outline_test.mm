@@ -49,7 +49,7 @@ struct Brick {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("bricks drawn as paths bake into units with exact distances, lots and sides of their own, over the border of a tile too", "[native][gpu][materials]") {
-    constexpr Region tile{
+    static constexpr Region tile{
         .texel = 0x1p-8F,
         .width = 64U,
         .height = 32U,
@@ -87,7 +87,10 @@ TEST_CASE("bricks drawn as paths bake into units with exact distances, lots and 
         const auto y = pixel / tile.width;
         const simd_double2 at{(static_cast<double>(x) + 0.5) * double{tile.texel}, -(static_cast<double>(y) + 0.5) * double{tile.texel}};
         const auto nearest = [&](const Brick& own) {
-            return std::ranges::min(std::views::indices(9) | std::views::transform([&](int copy) { return own.distance(at + simd_double2{0.25 * (copy % 3 - 1), 0.125 * (copy / 3 - 1)}); }));
+            return std::ranges::min(std::views::indices(9) | std::views::transform([&](int copy) {
+                const auto row = copy / 3;
+                return own.distance(at + simd_double2{0.25 * (copy % 3 - 1), 0.125 * (row - 1)});
+            }));
         };
         const auto distances = bricks | std::views::transform(nearest) | std::ranges::to<std::vector>();
         const auto closest = std::ranges::min_element(distances);

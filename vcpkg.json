@@ -46,7 +46,10 @@
     "boost-scope": {
       "description": "Scope guards for cleanup and rollback, and ownership of resources with custom release operations",
       "dependencies": [
-        "boost-scope"
+        {
+          "name": "boost-scope",
+          "platform": "osx & arm64"
+        }
       ]
     },
     "boost-unordered": {
@@ -140,7 +143,10 @@
     "openvdb": {
       "description": "Read and write simulation frames as sparse volumes",
       "dependencies": [
-        "openvdb"
+        {
+          "name": "openvdb",
+          "platform": "osx & arm64"
+        }
       ]
     },
     "sqlite-vec": {
@@ -155,7 +161,10 @@
     "unordered-dense": {
       "description": "Contiguous vector-backed open-addressing hash maps and sets with bulk extraction",
       "dependencies": [
-        "unordered-dense"
+        {
+          "name": "unordered-dense",
+          "platform": "osx & arm64"
+        }
       ]
     },
     "utf8proc": {

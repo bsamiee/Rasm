@@ -31,7 +31,7 @@ auto reduced(const Operation_stage& stage, const imaging_pyramid& settings, id<M
     }) | std::ranges::to<std::vector>();
     const Supplied picture{.role = imaging_pyramid_role_picture, .object = source};
     stage.run(imaging_pyramid_plan, settings, targets, std::span{&picture, 1UZ});
-    return targets | std::views::transform([&](const Supplied& target) { return stage.texels(static_cast<id<MTLTexture>>(target.object)); }) | std::ranges::to<std::vector>();
+    return targets | std::views::transform([](const Supplied& target) static { return Operation_stage::texels(static_cast<id<MTLTexture>>(target.object)); }) | std::ranges::to<std::vector>();
 }
 
 }

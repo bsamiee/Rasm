@@ -1,6 +1,7 @@
 #include "system.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -12,6 +13,7 @@
 #include "data/outcomes/borrowed.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/pictures.h"
@@ -100,7 +102,7 @@ Particles::Design::Design(const simulation_particle_design& design)
 
 auto Particles::scene(const simulation_particle_design& stated, double) const -> std::expected<Scene, Failure> {
     const auto design = std::make_shared<const Design>(stated);
-    return accepted(operation_of<simulation_particles_plan>(step_of(*design, 0.0, 1.0))).transform([&](std::optional<std::int64_t>) {
+    return plan_size(operation_of<simulation_particles_plan>(step_of(*design, 0.0, 1.0))).transform([&](std::size_t) {
         Needs needs{.named = named(design->lists.textures(), "fields"), .passing = stated.passing != 0U};
         needs.followed.append_range(std::views::repeat(design->air, design->air ? 1 : 0));
         return Scene{.design = design, .needs = std::move(needs)};
@@ -110,7 +112,7 @@ auto Particles::scene(const simulation_particle_design& stated, double) const ->
 // --- [STEPS]
 
 auto Particles::stepped(Step& step, const Scene& scene, const State& before) const -> std::expected<State, Failure> {
-    constexpr auto wanted = roles(simulation_particles_role_particles, simulation_particles_role_homes, simulation_particles_role_order, simulation_particles_role_store);
+    constexpr auto wanted = scheduling::role_mask(simulation_particles_role_particles, simulation_particles_role_homes, simulation_particles_role_order, simulation_particles_role_store);
     const auto record = step_of(*scene.design, step.moment.start(), step.moment.interval);
     const auto read = pictures(record);
     const auto solved = [&](const std::vector<field_picture_slot>& slots) {
@@ -154,7 +156,7 @@ auto simulation_particles_buffers_read(const simulation_particles* particles, co
                 .homes = buffer(simulation_particles_role_homes),
                 .order = buffer(simulation_particles_role_order),
                 .store = buffer(simulation_particles_role_store),
-                .time = frame->held->time()
+                .time = frame->held->seconds
             };
         });
     });

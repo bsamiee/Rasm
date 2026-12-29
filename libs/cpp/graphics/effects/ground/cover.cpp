@@ -15,6 +15,7 @@
 #include "data/outcomes/borrowed.hxx"
 #include "graphics/effects/ground/weather.h"
 #include "graphics/effects/seen_scene.hxx"
+#include "graphics/effects/storm.h"
 #include "graphics/effects/storm.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"

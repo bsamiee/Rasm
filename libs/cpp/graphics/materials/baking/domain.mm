@@ -84,8 +84,8 @@ auto map_mask(Recorder& recorder, const Domain& domain, const material_outline& 
     const id<MTLTexture> mask = recorder.storing.kept([&] { return scheduling::required(levels_of(id<MTLTexture>{outline.mask}, 0U, 1U, channels), "the mask has no view of its channel"); });
     auto covered = domain.mesh(imaging_region_role_positions, imaging_region_role_charts, imaging_region_role_continuations);
     covered.emplace(imaging_region_role_values, mask);
-    const auto found = recorder.run<imaging_regions_plan>(
-        units_of(domain, outline), domain.extent.grid(), covered, {{imaging_region_role_numbers, nil}, {imaging_region_role_regions, nil}, {imaging_region_role_distances, nil}});
+    const auto found =
+        recorder.run<imaging_regions_plan>(units_of(domain, outline), domain.extent.grid(), covered, {imaging_region_role_numbers, imaging_region_role_regions, imaging_region_role_distances});
     const id<MTLBuffer> regions = found.buffer(imaging_region_role_regions);
     const auto capacity = regions.length / sizeof(imaging_region);
     const id<MTLBuffer> rows = recorder.storing.room<material_set_unit>(capacity);
@@ -360,7 +360,10 @@ auto Environment::hold(scheduling::Storing& storing) -> void {
         const auto size = vector_paths_areas(drawing.paths, drawing.rule, drawing.flatness, areas.data(), nullptr, 0U, &refusal);
         storing.outcome = storing.outcome.and_then([&] { return size > 0U ? std::expected<void, scheduling::Failure>{} : std::expected<void, scheduling::Failure>{scheduling::refused(refusal)}; });
         outlines = storing.room<std::byte>(size, MTLResourceStorageModeShared);
-        vector_paths_areas(drawing.paths, drawing.rule, drawing.flatness, nullptr, outlines.contents, outlines != nil ? size : 0U, nullptr);
+        storing.outcome = storing.outcome.and_then([&] {
+            const auto written = vector_paths_areas(drawing.paths, drawing.rule, drawing.flatness, nullptr, outlines.contents, size, &refusal);
+            return written > 0U ? std::expected<void, scheduling::Failure>{} : std::expected<void, scheduling::Failure>{scheduling::refused(refusal)};
+        });
         const auto stated = data::outcomes::borrowed(drawing.units, count);
         units = storing.copy(std::views::indices(count) | std::views::transform([&](std::size_t path) {
             const auto& area = areas[path];
@@ -380,7 +383,7 @@ auto place(Recorder& recorder, const Domain& domain, const Environment& environm
                                            : Placement_maps{.rows = environment.units, .stock = recorder.storing.copy(std::span{&outline.stock, 1UZ}), .outlines = environment.outlines};
     };
     const auto risen = [&](id<MTLTexture> normals) {
-        return recorder.run<imaging_relief_plan>(rising(domain, normals, environment), MTLSizeMake(normals.width, normals.height, 1U), shaded_by(domain, normals), {{imaging_relief_role_heights, nil}})
+        return recorder.run<imaging_relief_plan>(rising(domain, normals, environment), MTLSizeMake(normals.width, normals.height, 1U), shaded_by(domain, normals), {imaging_relief_role_heights})
             .texture(imaging_relief_role_heights);
     };
     auto maps = environment.outline.transform(drawn).value_or(Placement_maps{});

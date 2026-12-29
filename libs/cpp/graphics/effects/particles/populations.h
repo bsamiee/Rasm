@@ -27,7 +27,14 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum { effect_population_most_painted = 2048, effect_population_budget = 4096, effect_cluster_knots = 16 };
+enum {
+    effect_population_most_painted = 2048,
+    effect_population_budget = 4096,
+    effect_cluster_knots = 16,
+    effect_population_radius = 2,
+    effect_population_span = 2 * effect_population_radius + 1,
+    effect_population_neighbors = effect_population_span * effect_population_span
+};
 
 typedef struct SUBJECT(pattern) effect_cluster {
     float core PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radius of the dense center as a share of the cluster's");
@@ -106,7 +113,7 @@ typedef enum __attribute__((enum_extensibility(open))) effect_population_role : 
 typedef struct MEANING("Rounds in which the elements of a repeating tile push each other apart") SUBJECT(motion) effect_population_relaxation {
     uint32_t seed SUPPLIED("Seed of the scatter that uses the tile");
     uint32_t rounds PARAMETER(parameter_unit_one, 0, 1024, "Times every site is pushed. 0 leaves them as they are drawn") USUAL(0, 256);
-    float reach PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Distance over which sites push each other apart") USUAL(0.1F, 2.0F);
+    float reach PARAMETER(parameter_unit_one, 0.0F, effect_population_radius, "Distance over which sites push each other apart") USUAL(0.1F, 2.0F);
     float step PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Farthest a site moves in one round");
 } effect_population_relaxation;
 

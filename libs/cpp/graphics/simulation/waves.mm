@@ -1,6 +1,6 @@
 #include "waves.h"
 
-#include <Metal/Metal.h>
+#import <Metal/Metal.h>
 
 #include <array>
 #include <cstdint>
@@ -20,12 +20,8 @@ namespace graphics::simulation {
 namespace {
 
 struct Waves {
-    struct Kept {};
-
     static constexpr std::uint32_t openness = simulation_wave_role_openness;
     static constexpr bool keeps_raised = true;
-
-    static auto kept(const simulation_wave_scene&) -> Kept { return {}; }
 
     static auto given(const simulation_wave_scene& scene) -> std::array<Given, 3> {
         return {{
@@ -35,13 +31,13 @@ struct Waves {
         }};
     }
 
-    static auto record(const simulation_wave_scene& scene, const simulation_domain& domain, const std::array<std::uint32_t, 3>& cells, Field_moment moment, const Kept&) -> simulation_wave_step {
+    static auto record(const simulation_wave_scene& scene, const simulation_domain& domain, const std::array<std::uint32_t, 3>& cells, Field_moment moment) -> simulation_wave_step {
         return {
             .domain = domain, .cells = {cells[0], cells[1], cells[2]}, .speed = scene.speed, .damping = scene.damping, .absorption = scene.absorption, .interval = static_cast<float>(moment.interval)
         };
     }
 
-    static auto quantities(const Kept&, double) -> std::array<Quantity, simulation_wave_quantity_count> {
+    static auto quantities(double) -> std::array<Quantity, simulation_wave_quantity_count> {
         return {{
             {.role = simulation_wave_role_state, .unit = parameter_unit_meter},
             {.role = simulation_wave_role_state, .unit = parameter_unit_meter_per_second, .first = 1U},
@@ -55,7 +51,7 @@ struct Waves {
 
 }
 
-struct simulation_waves {
+extern "C" struct simulation_waves {
     graphics::simulation::Handle<graphics::simulation::Grid_solver<graphics::simulation::Waves, simulation_wave_scene, simulation_waves_plan>> held;
 };
 

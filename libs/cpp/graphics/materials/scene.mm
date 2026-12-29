@@ -1,7 +1,7 @@
 #include "scene.h"
 
-#include <Foundation/Foundation.h>
-#include <Metal/Metal.h>
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
 #include <objc/objc.h>
 #include <simd/simd.h>
 
@@ -32,13 +32,13 @@
 #include <vector>
 
 #include "bake.hxx"
-#include "baking/domain.hxx"
-#include "baking/steps.hxx"
 #include "catalog.hxx"
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "graphics/imaging/camera/lens.h"
+#include "graphics/materials/baking/domain.hxx"
+#include "graphics/materials/baking/steps.hxx"
 #include "graphics/reconstruction/frames.h"
 #include "graphics/reconstruction/history.h"
 #include "graphics/scheduling/plan.hxx"
@@ -81,7 +81,6 @@ using graphics::scheduling::Operation;
 using graphics::scheduling::Pass;
 using graphics::scheduling::planner_of;
 using graphics::scheduling::Range;
-using graphics::scheduling::required;
 using graphics::scheduling::Rule;
 using graphics::scheduling::Schedule;
 using graphics::scheduling::Shape;
@@ -142,17 +141,17 @@ constexpr auto least_radius = 1.0e-6F;
 constexpr auto least_distance = 1.01F;
 constexpr auto guide_count = 8UZ;
 constexpr material_bounds nowhere{
-    .least = {std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity()},
-    .most = {-std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()}
+    .least = {.x = std::numeric_limits<float>::infinity(), .y = std::numeric_limits<float>::infinity(), .z = std::numeric_limits<float>::infinity()},
+    .most = {.x = -std::numeric_limits<float>::infinity(), .y = -std::numeric_limits<float>::infinity(), .z = -std::numeric_limits<float>::infinity()}
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Panorama_sun {
     simd_float3 toward;
-    float radius;
     simd_float3 irradiance;
     simd_float3 clear;
+    float radius;
     material_sky_patch patch;
 };
 
@@ -171,17 +170,17 @@ struct Surrounding_maps {
 
 struct Placed_rig {
     explicit Placed_rig(const shading_light_rig& rig)
-        : lights(rig.lamps.count + shading_light_rig_added_lamps),
-          emitters(lights.size()),
-          cards(rig.cards.count),
-          placed{shading_rig_place(&rig, &shading_light_daylight_measured, standing, lights.data(), emitters.data(), cards.data())} {}
+        : lights_(rig.lamps.count + shading_light_rig_added_lamps),
+          emitters_(lights_.size()),
+          cards_(rig.cards.count),
+          placed_{shading_rig_place(&rig, &shading_light_daylight_measured, standing, lights_.data(), emitters_.data(), cards_.data())} {}
 
     auto sources() const [[clang::lifetimebound]] -> material_light_sources {
         return {
-            .lights = {.first = lights.data(), .count = placed.lamps},
-            .masks = {.first = cards.data(), .count = placed.cards},
-            .emitters = {.first = emitters.data(), .count = placed.lamps},
-            .backdrop = placed.surroundings,
+            .lights = {.first = lights_.data(), .count = placed_.lamps},
+            .masks = {.first = cards_.data(), .count = placed_.cards},
+            .emitters = {.first = emitters_.data(), .count = placed_.lamps},
+            .backdrop = placed_.surroundings,
             .gain = {.x = 1.0F, .y = 1.0F, .z = 1.0F}
         };
     }
@@ -189,27 +188,27 @@ struct Placed_rig {
 private:
     static constexpr packed_float4x4 standing{.rows = {{0.5F, 0.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 0.5F, 0.0F}, {0.0F, -0.5F, 0.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}}};
 
-    std::vector<shading_light> lights;
-    std::vector<shading_lamp> emitters;
-    std::vector<shading_light_mask> cards;
-    shading_light_rig_placed placed;
+    std::vector<shading_light> lights_;
+    std::vector<shading_lamp> emitters_;
+    std::vector<shading_light_mask> cards_;
+    shading_light_rig_placed placed_;
 };
 
 struct Lighting {
+    Surrounding_maps maps;
+    std::optional<Surrounding_maps> reflection;
+    std::optional<Surrounding_maps> background;
     std::uint64_t key;
-    material_light_sources rig;
     std::vector<shading_light> lights;
     std::vector<shading_light_mask> masks;
     std::vector<shading_lamp> emitters;
     std::vector<shading_lamp_source> sources;
     std::vector<id<MTLAllocation>> reached;
-    Surrounding_maps maps;
-    std::optional<Surrounding_maps> reflection;
-    std::optional<Surrounding_maps> background;
+    std::map<id<MTLTexture>, id<MTLTexture>> leveled{};
     shading_light_environment environment;
     shading_light_environment mirrored;
     shading_light_environment distant;
-    std::map<id<MTLTexture>, id<MTLTexture>> leveled{};
+    material_light_sources rig;
 };
 
 struct Surface_key {
@@ -371,22 +370,23 @@ struct Affine {
 }
 
 struct material_lighting {
-    explicit material_lighting(std::shared_ptr<const graphics::materials::Library> owner)
-        : library{std::move(owner)} {}
+    explicit material_lighting(std::shared_ptr<const Library> opened)
+        : library_{std::move(opened)} {}
 
     auto standing() const -> std::shared_ptr<const Lighting> {
-        const std::unique_lock held{turn};
-        return lit;
+        const std::unique_lock held{turn_};
+        return lit_;
     }
 
-    auto edit(const material_light_sources& rig) -> std::expected<void, Failure>;
+    auto edit(std::optional<const material_light_sources&> rig = std::nullopt) -> std::expected<void, Failure>;
 
-    std::shared_ptr<const graphics::materials::Library> library;
+    auto owner() const [[clang::lifetimebound]] -> const Library& { return *library_; }
 
 private:
-    std::shared_ptr<const Lighting> lit{};
-    std::mutex editing{};
-    mutable std::mutex turn{};
+    std::shared_ptr<const Library> library_;
+    std::shared_ptr<const Lighting> lit_{};
+    std::mutex editing_{};
+    mutable std::mutex turn_{};
 };
 
 struct material_scene {
@@ -658,7 +658,7 @@ auto domain_of(const material_program& program, const material_shape& shape, con
 
 auto finest_of(material_domain domain) -> material_domain {
     constexpr auto finest = 1.0e-4F;
-    constexpr auto longest = 1U << std::numeric_limits<float>::digits;
+    constexpr auto longest = 1U << std::uint32_t{std::numeric_limits<float>::digits};
     const auto most = std::bit_floor(longest / std::max(domain.width, domain.height));
     const auto finer = std::min(most, std::bit_ceil(static_cast<std::uint32_t>(std::clamp(domain.placement.texel / finest, 1.0F, static_cast<float>(most)))));
     domain.width *= finer;
@@ -841,12 +841,12 @@ auto frame_of(const material_shape& shape) -> Affine {
 }
 
 auto unit_lengths(const material_shape& shape) -> packed_float3 {
-    const auto lengths = [](const mesh_frame& frame) static { return packed_float3{simd_length(loaded(frame.x)), simd_length(loaded(frame.y)), simd_length(loaded(frame.z))}; };
-    return data::outcomes::borrowed(shape.mesh->frame).transform(lengths).value_or(packed_float3{1.0F, 1.0F, 1.0F});
+    const auto lengths = [](const mesh_frame& frame) static { return packed_float3{.x = simd_length(loaded(frame.x)), .y = simd_length(loaded(frame.y)), .z = simd_length(loaded(frame.z))}; };
+    return data::outcomes::borrowed(shape.mesh->frame).transform(lengths).value_or(stored(simd_float3(1.0F)));
 }
 
 auto described(const Affine& frame) -> material_frame {
-    return {.axes = {stored(frame.axes.columns[0]), stored(frame.axes.columns[1]), stored(frame.axes.columns[2])}, .origin = stored(frame.origin)};
+    return {.axes = {.c0 = stored(frame.axes.columns[0]), .c1 = stored(frame.axes.columns[1]), .c2 = stored(frame.axes.columns[2])}, .origin = stored(frame.origin)};
 }
 
 auto joined(const material_bounds& first, const material_bounds& second) -> material_bounds {
@@ -1238,10 +1238,10 @@ auto strand_depths(std::span<const material_strand_point> controls, std::span<co
         const auto pieces = whole(std::ceil(speed));
         const auto along = [&](float t) { return from + t * (entering + t * (bend + t * turn)); };
         std::ranges::for_each(std::views::indices(pieces), [&](std::uint32_t piece) {
-            const auto a = along(static_cast<float>(piece) / static_cast<float>(pieces));
-            const auto b = along(static_cast<float>(piece + 1U) / static_cast<float>(pieces));
-            const auto middle = 0.5F * (a + b);
-            const auto span = b.xyz - a.xyz;
+            const auto start = along(static_cast<float>(piece) / static_cast<float>(pieces));
+            const auto end = along(static_cast<float>(piece + 1U) / static_cast<float>(pieces));
+            const auto middle = 0.5F * (start + end);
+            const auto span = end.xyz - start.xyz;
             const auto length = simd_length(span);
             const auto axis = length > 0.0F ? span / length : simd_float3(0.0F);
             const auto density = 2.0F * std::max(middle.w, 0.0F) * length;
@@ -1281,7 +1281,13 @@ auto strand_depths(std::span<const material_strand_point> controls, std::span<co
             depth.c2 = stored(loaded(depth.c2) + share * 3.0F * way);
         });
     });
-    return std::pair{material_strand_grid{.origin = bounds.least, .pitch = pitch, .columns = columns, .rows = rows, .layers = layers}, std::move(depths)};
+
+    struct Strand_depths {
+        material_strand_grid grid;
+        std::vector<packed_float3x3> depths;
+    };
+
+    return Strand_depths{.grid = {.origin = bounds.least, .pitch = pitch, .columns = columns, .rows = rows, .layers = layers}, .depths = std::move(depths)};
 }
 
 auto pend_strands(const Library& library, const material_shape& shape) -> std::expected<Pending_form, Failure> {
@@ -1400,8 +1406,10 @@ auto make_tables(const Library& library, std::span<const Placed_shape> placed, s
         const auto& form = *forms[static_cast<std::size_t>(index)];
         parts.append_range(form.sections | std::views::transform([&](const Section& section) { return part_of(shape, section); }));
         reached.append_range(form.reached);
-        reached.append_range(
-            shape.surfaces | std::views::transform([](const auto& surface) static { return std::array{filled(surface->rows), filled(surface->ranges)}; }) | std::views::join | std::views::join);
+        std::ranges::for_each(shape.surfaces, [&](const auto& surface) {
+            reached.append_range(filled(surface->rows));
+            reached.append_range(filled(surface->ranges));
+        });
     });
     Storing storing{.memory = library.queue->memory()};
     const id<MTLBuffer> placement = storing.copy(instances);
@@ -1758,9 +1766,9 @@ auto sun_in(std::span<const material_sky_cell> cells, std::span<const material_s
     const auto found = [&] {
         return Panorama_sun{
             .toward = toward,
-            .radius = std::max(radius, sun_radius),
             .irradiance = irradiance,
             .clear = clear(),
+            .radius = std::max(radius, sun_radius),
             .patch = {.toward = stored(toward), .radius = ring_breadth * static_cast<float>(cut), .radiance = around.radiance}
         };
     };
@@ -1886,8 +1894,10 @@ auto make_lighting(const Library& library, material_light_sources rig, const std
             return shading_light_environment{.radiance = {handle(around.radiance)}, .filtered = {handle(around.filtered)}, .turn = source.turn, .gain = source.gain};
         };
         const auto lighting = std::make_shared<Lighting>(Lighting{
+            .maps = maps,
+            .reflection = reflection,
+            .background = background,
             .key = key,
-            .rig = rig,
             .lights = rows_of(rig.lights) | std::ranges::to<std::vector>(),
             .masks = rows_of(rig.masks) | std::ranges::to<std::vector>(),
             .emitters = rows_of(rig.emitters) | std::ranges::to<std::vector>(),
@@ -1895,12 +1905,10 @@ auto make_lighting(const Library& library, material_light_sources rig, const std
                 return shading_lamp_source{.emitter = emitter, .rendering = shading_lamp_rendering(emitter)};
             }) | std::ranges::to<std::vector>(),
             .reached = {maps.radiance, maps.filtered},
-            .maps = maps,
-            .reflection = reflection,
-            .background = background,
             .environment = environment(maps, rig),
             .mirrored = reflection ? environment(*reflection, rig.reflection) : shading_light_environment{},
-            .distant = background ? environment(*background, rig.background) : shading_light_environment{}
+            .distant = background ? environment(*background, rig.background) : shading_light_environment{},
+            .rig = rig
         });
         std::ranges::for_each(std::views::concat(reflection, background), [&](const Surrounding_maps& around) {
             lighting->reached.push_back(around.radiance);
@@ -1957,7 +1965,7 @@ auto sized(shading_camera_view view, MTLSize size) -> shading_camera_view {
 }
 
 auto framed(const material_bounds& bounds, const material_view& view, float aspect) -> shading_camera_view {
-    constexpr packed_float3 upright{0.0F, 0.0F, 1.0F};
+    constexpr packed_float3 upright{.z = 1.0F};
     const auto given = [=](packed_float3 heading) { return simd_length_squared(loaded(heading)) > 0.0F ? heading : upright; };
     const auto low = loaded(bounds.least);
     const auto high = loaded(bounds.most);
@@ -1993,19 +2001,19 @@ auto lamps_of(const Lighting& lighting, const material_bounds& bounds, const gra
         const auto known = lighting.leveled.find(supplied(map));
         return shading_texture_picture{.handle = known != lighting.leveled.end() ? handle(known->second) : 0U};
     };
-    const auto placed = [&](auto held) {
+    const auto center = [&](packed_float3 point) { return stored(size * loaded(point) + middle); };
+    const auto placed = [&](auto held, packed_float3 at) {
         held.picture = readied(held.picture);
-        held.center = stored(size * loaded(held.center) + middle);
+        held.center = at;
         held.across = stored(size * loaded(held.across));
         held.up = stored(size * loaded(held.up));
         return held;
     };
-    const auto masks = lighting.masks | std::views::transform(placed) | std::ranges::to<std::vector>();
+    const auto masks = lighting.masks | std::views::transform([&](const shading_light_mask& mask) { return placed(mask, center(mask.center)); }) | std::ranges::to<std::vector>();
     return buffer(memory, std::as_bytes(std::span{masks})).transform([&](id<MTLBuffer> table) {
         const auto lit = [&](const shading_light& light) {
-            auto lamp = placed(light);
+            auto lamp = placed(light, light.shape == shading_light_shape_distant ? light.center : center(light.center));
             lamp.profile = readied(light.profile);
-            lamp.center = light.shape == shading_light_shape_distant ? light.center : lamp.center;
             lamp.masks = table.gpuAddress;
             lamp.mask_count = static_cast<std::uint32_t>(masks.size());
             return lamp;
@@ -2130,7 +2138,7 @@ auto trace(Drawing& drawing, Schedule& schedule, const material_path_view& first
             .workload = digest_of(workload.value(), view.round).value()
         });
     };
-    const auto stored = [&]() -> std::expected<void, Failure> {
+    const auto stored = [&] -> std::expected<void, Failure> {
         const auto keep = [&](id<MTLBuffer> made) { drawing.paths = made; };
         return drawing.paths.length >= length ? std::expected<void, Failure>{} : buffer(library.queue->memory(), length).transform(keep);
     };
@@ -2616,11 +2624,11 @@ auto render(material_scene& scene,
 
 // --- [LIFETIME]
 
-auto material_lighting::edit(const material_light_sources& rig) -> std::expected<void, Failure> {
-    const std::unique_lock changing{editing};
-    return make_lighting(*library, rig, standing()).transform([&](std::shared_ptr<const Lighting> made) {
-        const std::unique_lock held{turn};
-        lit = std::move(made);
+auto material_lighting::edit(std::optional<const material_light_sources&> rig) -> std::expected<void, Failure> {
+    const std::unique_lock changing{editing_};
+    return make_lighting(*library_, rig ? *rig : usual_rig(*library_).sources(), standing()).transform([&](std::shared_ptr<const Lighting> made) {
+        const std::unique_lock held{turn_};
+        lit_ = std::move(made);
     });
 }
 
@@ -2631,13 +2639,13 @@ auto material_lighting_create(material_library* library, const material_light_so
     return answered(data::outcomes::borrowed(error), contain([&] {
         return graphics::materials::on_device(*library).and_then([&](const Library& opened) {
             auto made = std::make_unique<material_lighting>(opened.shared_from_this());
-            return made->edit(sources != nullptr ? *sources : usual_rig(opened).sources()).transform([&] { *lighting = made.release(); });
+            return made->edit(data::outcomes::borrowed(sources)).transform([&] { *lighting = made.release(); });
         });
     }));
 }
 
 auto material_lighting_edit(material_lighting* lighting, const material_light_sources* _Nullable sources, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
-    return answered(data::outcomes::borrowed(error), contain([&] { return lighting->edit(sources != nullptr ? *sources : usual_rig(*lighting->library).sources()); }));
+    return answered(data::outcomes::borrowed(error), contain([&] { return lighting->edit(data::outcomes::borrowed(sources)); }));
 }
 
 auto material_lighting_sources_read(const material_lighting* lighting) noexcept -> material_light_sources { return lighting->standing()->rig; }
@@ -2698,13 +2706,12 @@ auto material_scene_render(material_scene* scene,
     const uint32_t* _Nullable cancelled,
     void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
-        const auto& library = *scene->library;
         const auto stated = data::outcomes::borrowed(shots, count);
-        const auto usual = [&] { return scene->usual.edit(usual_rig(library).sources()).transform([&] { return scene->usual.standing(); }); };
+        const auto usual = [&] { return scene->usual.edit().transform([&] { return scene->usual.standing(); }); };
         const auto lit = [&] -> std::expected<std::shared_ptr<const Lighting>, Failure> {
-            return lighting == nullptr                               ? usual()
-                   : lighting->library.get() != scene->library.get() ? failure(Cause::invalid, "the lighting belongs to another material library")
-                                                                     : std::expected<std::shared_ptr<const Lighting>, Failure>{lighting->standing()};
+            return lighting == nullptr                          ? usual()
+                   : &lighting->owner() != scene->library.get() ? failure(Cause::invalid, "the lighting belongs to another material library")
+                                                                : std::expected<std::shared_ptr<const Lighting>, Failure>{lighting->standing()};
         };
         const auto formed = [&] -> std::expected<std::shared_ptr<const Shapes>, Failure> {
             const std::unique_lock editing{scene->editing};
@@ -2720,7 +2727,7 @@ auto material_scene_render(material_scene* scene,
             const bool opaque = shapes->plane && shapes->placed.front().surfaces.front()->is_opaque(is_sheet(shapes->placed.front().grid));
             return shapes->rays || opaque || std::ranges::none_of(stated, takes_rays) ? std::expected<std::shared_ptr<const Shapes>, Failure>{shapes} : formed();
         };
-        return accepted(library, stated, planes_of(*picture)).and_then(lit).and_then([&](const std::shared_ptr<const Lighting>& used) {
+        return accepted(*scene->library, stated, planes_of(*picture)).and_then(lit).and_then([&](const std::shared_ptr<const Lighting>& used) {
             return standing().and_then([&](const std::shared_ptr<const Shapes>& shapes) { return render(*scene, shapes, used, stated, *picture, pace, {.cancelled = cancelled}); });
         });
     }));

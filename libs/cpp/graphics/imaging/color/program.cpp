@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <expected>
 #include <iterator>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -115,13 +116,13 @@ auto step_of(std::span<const std::byte> bytes, std::size_t start, const imaging_
 auto joined(const imaging_color_work& work, const std::vector<Step>& steps) -> Program {
     constexpr imaging_color_step bare{.stride = sizeof(imaging_color_step)};
     Program program{};
-    const auto laid = [&](scheduling_function function, std::span<const std::byte> bytes) {
-        program.functions.push_back(function);
-        program.bytes.append_range(bytes);
+    const auto laid = [&](scheduling_function function, std::span<const std::byte> bytes, bool wanted) {
+        std::ranges::for_each(wanted ? std::optional{function} : std::nullopt, [&](const scheduling_function& next) {
+            program.functions.push_back(next);
+            program.bytes.append_range(bytes);
+        });
     };
-    const auto added = [&](const char* function, bool wanted) {
-        std::ranges::for_each(std::views::repeat(function, wanted ? 1 : 0), [&](const char* name) { laid({.name = name}, std::as_bytes(std::span{&bare, 1UZ})); });
-    };
+    const auto added = [&](const char* function, bool wanted) { laid({.name = function}, std::as_bytes(std::span{&bare, 1UZ}), wanted); };
     const auto turned = [&](shading_color_alpha held, shading_color_alpha wanted) {
         const auto code = wanted == shading_color_alpha_straight ? imaging_color_step_code_unpremultiplied : imaging_color_step_code_premultiplied;
         added(imaging_color_step_name(code), held != wanted && held != shading_color_alpha_opaque && wanted != shading_color_alpha_opaque);
@@ -133,7 +134,7 @@ auto joined(const imaging_color_work& work, const std::vector<Step>& steps) -> P
         const auto& [held, step] = pair;
         turned(held, step.forms.takes);
         program.starts.push_back(program.bytes.size());
-        std::ranges::for_each(std::views::repeat(&step, step.turns ? 0 : 1), [&](const Step* own) { laid(own->function, own->bytes); });
+        laid(step.function, step.bytes, !step.turns);
     });
     const auto left = steps.empty() ? work.given : steps.back().forms.leaves;
     const auto taken = !steps.empty() && steps.back().presents ? left : work.taken;
@@ -201,7 +202,8 @@ auto handles_of(Plan& plan, const imaging_color_work& work, const std::vector<St
     };
     const auto made = [&](std::uint32_t role, std::size_t index) {
         const auto rendering = loaded<imaging_aces>(steps[index].bytes.subspan(sizeof(imaging_color_step))).rendering;
-        const auto table = plan.prepared(role, table_of(role), [&](Plan& apart) { return apart.run({.function = "imaging_aces_table"}, table_of(role), {.records = {Record{rendering}}}); });
+        const auto content = table_of(role);
+        const auto table = plan.prepared(role, content, [&](Plan& apart) { return apart.run({.function = "imaging_aces_table"}, content, {.records = {Record{rendering}}}); });
         return Handle{.record = 0UZ, .offset = program.starts[index] + sizeof(imaging_color_step) + offsetof(imaging_aces, tables), .texture = table};
     };
     auto handles = std::views::zip_transform(stated, std::views::iota(std::uint32_t{imaging_color_role_textures}), borrowed(work.textures, work.texture_count)) | std::ranges::to<std::vector>();

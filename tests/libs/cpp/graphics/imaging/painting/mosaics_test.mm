@@ -32,7 +32,7 @@ constexpr imaging_mosaic_setting flat{.grout = {.x = 0.1F, .y = 0.2F, .z = 0.3F}
 auto pieces_of(const Operation_stage& stage, const imaging_mosaic& work, std::initializer_list<Supplied> supplied) -> std::vector<std::uint32_t> {
     const auto drawn = stage.target(MTLPixelFormatR32Uint);
     stage.run(imaging_mosaic_plan, work, {.role = imaging_mosaic_role_pieces, .object = drawn}, supplied);
-    return stage.texels<std::uint32_t>(drawn);
+    return Operation_stage::texels<std::uint32_t>(drawn);
 }
 
 }

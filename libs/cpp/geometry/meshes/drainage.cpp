@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <bit>
 #include <cmath>
 #include <concepts>
 #include <cstddef>
@@ -47,6 +46,9 @@ constexpr auto level_slope = 1.0e-3F;
 constexpr auto capillary_length = 2.7e-3F;
 constexpr auto most_columns = 4096.0F;
 constexpr auto fixed_unit = 0x1p36;
+constexpr auto lane_bits = std::numeric_limits<std::uint64_t>::digits / Eigen::Vector3f::SizeAtCompileTime;
+constexpr auto lane_bias = 1ULL << (lane_bits - 1);
+constexpr auto lane_mask = 2ULL * lane_bias - 1ULL;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -182,17 +184,13 @@ struct Returned {
 auto counted(float length, float step) -> std::uint32_t { return static_cast<std::uint32_t>(std::clamp(std::ceil(length / step), 1.0F, most_columns)); }
 
 auto voxel(const Eigen::Vector3f& place, float size) -> std::uint64_t {
-    const auto lane = [&](float held) { return static_cast<std::uint64_t>(static_cast<std::int64_t>(std::floor(held / size)) + 0x10'0000) & 0x1F'FFFFU; };
-    return lane(place.x()) << 42U | lane(place.y()) << 21U | lane(place.z());
+    const auto lane = [&](float held) { return (static_cast<std::uint64_t>(static_cast<std::int64_t>(std::floor(held / size))) + lane_bias) & lane_mask; };
+    return lane(place.x()) << (2 * lane_bits) | lane(place.y()) << lane_bits | lane(place.z());
 }
 
 auto voxel_center(std::uint64_t key, float size) -> Eigen::Vector3f {
-    const auto lane = [&](std::uint32_t shift) { return (static_cast<float>(key >> shift & 0x1F'FFFFU) - 0x1p20F + 0.5F) * size; };
-    return {lane(42U), lane(21U), lane(0U)};
-}
-
-auto settings(const mesh_rain& rain) -> std::array<std::uint32_t, sizeof(mesh_rain) / sizeof(std::uint32_t)> {
-    return std::bit_cast<std::array<std::uint32_t, sizeof(mesh_rain) / sizeof(std::uint32_t)>>(rain);
+    const auto lane = [&](int shift) { return (static_cast<float>(key >> shift & lane_mask) - static_cast<float>(lane_bias) + 0.5F) * size; };
+    return {lane(2 * lane_bits), lane(lane_bits), lane(0)};
 }
 
 struct Drainage {
@@ -214,6 +212,12 @@ struct Drainage {
     std::vector<std::uint64_t> near_sources;
 
     auto step() const -> float { return 4.0F * rain.spacing; }
+
+    auto voxel_size() const -> float { return rain.rebound / 6.0F; }
+
+    auto splash_reach() const -> float { return 2.5F * rain.rebound; }
+
+    auto settings() const [[clang::lifetimebound]] -> std::span<const std::byte> { return std::as_bytes(std::span{&rain, 1UZ}); }
 
     auto shape(std::uint32_t body) const -> const Shape& { return *scene->bodies[body].shape; }
 
@@ -554,7 +558,7 @@ struct Drainage {
             found = std::ranges::min(found, candidate, {}, &Nearest::distance);
             return std::min(radius, candidate.distance);
         };
-        lines->near(place, std::numeric_limits<float>::infinity(), std::ref(closer));
+        lines->near(place, std::numeric_limits<float>::infinity(), closer);
         const auto off = [&] {
             const auto& segment = lines->segments[found.segment];
             const float half = 0.5F * step() / std::max((vector_of(segment.end.place) - vector_of(segment.start.place)).norm(), step());
@@ -787,7 +791,7 @@ struct Drainage {
 
     auto scatter(const Progress& progress) -> std::expected<void, mesh_status> {
         constexpr auto rising = 0.3F;
-        const float size = rain.rebound / 6.0F;
+        const float size = voxel_size();
         oneapi::tbb::enumerable_thread_specific<std::vector<Source>> found;
         const auto collect = [&](std::size_t index) {
             const auto strip = static_cast<std::uint32_t>(index);
@@ -800,7 +804,7 @@ struct Drainage {
                 return Source{.key = key, .volume = rain.splash * arriving[first_slot[strip] + row + 1U] * area, .area = area};
             }));
         };
-        const auto wide = [&](const Source& source) { return voxel(voxel_center(source.key, size), 2.5F * rain.rebound); };
+        const auto wide = [&](const Source& source) { return voxel(voxel_center(source.key, size), splash_reach()); };
         return each(rain.splash > 0.0F && rain.rebound > 0.0F ? laid() : 0UZ, sites_per_task, progress, collect).transform([&] {
             auto cells = found | std::views::join | std::ranges::to<std::vector>();
             oneapi::tbb::parallel_sort(cells);
@@ -820,11 +824,11 @@ struct Drainage {
         constexpr std::uint32_t arcs = 96U;
         constexpr std::uint32_t arc_steps = 8U;
         constexpr auto least_height = 0.05F;
-        const float size = rain.rebound / 6.0F;
+        const float size = voxel_size();
         const Eigen::Vector3f place = point.place();
         const auto around = [&](std::uint32_t index) -> Eigen::Vector3f { return Eigen::Vector3<std::uint32_t>{index % 3U, index / 3U % 3U, index / 9U}.cast<float>() - Eigen::Vector3f::Ones(); };
         const bool near = !near_sources.empty() && std::ranges::any_of(std::views::indices(27U), [&](std::uint32_t index) {
-            return std::ranges::binary_search(near_sources, voxel(place + 2.5F * rain.rebound * around(index), 2.5F * rain.rebound));
+            return std::ranges::binary_search(near_sources, voxel(place + splash_reach() * around(index), splash_reach()));
         });
         const auto thrown = [&](const Eigen::Vector3f& at) {
             const Eigen::Vector3f low = at - Eigen::Vector3f::Constant(0.5F * size);
@@ -864,8 +868,9 @@ struct Drainage {
                         return leaves ? thrown(from) * height_gained / std::max(launched, least_height * rain.rebound) : 0.0F;
                     });
                 };
-                auto struck = std::views::indices(arc_steps) | std::views::transform(strike) | std::views::join | std::views::take(1);
-                return std::ranges::fold_left(struck, 0.0F, std::plus{});
+                auto struck = std::views::indices(arc_steps) | std::views::transform(strike) | std::views::join;
+                const auto first = struck.begin();
+                return first == struck.end() ? 0.0F : *first;
             };
             return std::ranges::fold_left(std::views::indices(arcs) | std::views::transform(arc), 0.0F, std::plus{}) / static_cast<float>(arcs);
         };
@@ -971,7 +976,7 @@ auto drained(const std::shared_ptr<const Scene>& scene, const mesh_rain& rain, s
         const Shape& shape = *body.shape;
         const auto fan = [&](const Progress& held) {
             const auto beside = [&](std::uint32_t corner, const auto& visit) { std::invoke(visit, shape.triangles[corner / 3U][corner % 3U]); };
-            return binned(shape.points.size(), 3UZ * shape.triangles.size(), held, [](std::size_t corner) static { return static_cast<std::uint32_t>(corner); }, beside);
+            return binned(shape.points.size(), std::views::indices(static_cast<std::uint32_t>(3UZ * shape.triangles.size())), held, beside);
         };
         return require(body.shelters, [&] { return shape.connect(part.part(0.8)).and_then([&] { return shape.fans.make(part.part(0.2), fan); }); });
     };
@@ -1005,7 +1010,9 @@ auto drained(const std::shared_ptr<const Scene>& scene, const mesh_rain& rain, s
         made->courses.push_back({.up = made->up, .first_facet = facets, .channels = {}, .exits = {}});
     };
     const auto expose = [&] {
-        const auto alike = [&](const mesh_drainage& held) { return settings(held.rain) == settings(made->rain) ? std::optional<const Drainage&>{held} : std::nullopt; };
+        const auto alike = [&](const mesh_drainage& held [[clang::lifetimebound]]) {
+            return std::ranges::equal(held.settings(), made->settings()) ? std::optional<const Drainage&>{held} : std::nullopt;
+        };
         return made->expose(before.and_then(alike), progress.part(0.4));
     };
     return data::outcomes::each(scene->bodies, connect)
@@ -1021,13 +1028,13 @@ auto drained(const std::shared_ptr<const Scene>& scene, const mesh_rain& rain, s
 auto changed(const Atlas& atlas, const Drainage& before, const Drainage& after, std::uint32_t body, const Progress& progress) -> std::expected<std::vector<mesh_window>, mesh_status> {
     const auto& now = after.scene->bodies[body];
     const auto& then = before.scene->bodies[body];
-    const bool alike = settings(before.rain) == settings(after.rain) && now.stands_as(then) && now.shelters == then.shelters;
-    const float size = after.rain.rebound / 6.0F;
+    const bool alike = std::ranges::equal(before.settings(), after.settings()) && now.stands_as(then) && now.shelters == then.shelters;
+    const float size = after.voxel_size();
     std::vector<Source> thrown;
     std::ranges::set_symmetric_difference(before.sources, after.sources, std::back_inserter(thrown));
     const auto beside = [&](const Cell_reach& cell) {
         const Eigen::Vector3f center = now.outside(cell.bounds.center());
-        const float radius = 0.5F * cell.bounds.sizes().norm() + 2.5F * after.rain.rebound + size;
+        const float radius = 0.5F * cell.bounds.sizes().norm() + after.splash_reach() + size;
         return std::ranges::any_of(thrown, [&](const Source& source) { return (voxel_center(source.key, size) - center).norm() < radius; });
     };
     const auto wetter = [&](std::uint32_t triangle) { return after.differs(before, body, triangle); };

@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "appearance.hxx"
+#include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "library.hxx"
 #include "photograph.hxx"
@@ -90,7 +91,7 @@ auto compare(const std::filesystem::path& file, std::string_view filter, std::sp
             const auto unpaired = library.stages()
                                   | std::views::filter([](const material_stage& stage) static { return stage.surfaces == 1U; })
                                   | std::views::transform([](const material_stage& stage) static {
-                                        return test::material::span_of(stage.presets, stage.preset_count)
+                                        return data::outcomes::borrowed(stage.presets, stage.preset_count)
                                                | std::views::transform([&](const material_preset& preset) { return std::format("{}/{}", stage.name, preset.name); })
                                                | std::ranges::to<std::vector>();
                                     })

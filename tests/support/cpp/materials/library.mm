@@ -10,6 +10,7 @@
 #include <optional>
 #include <ranges>
 
+#include "data/outcomes/borrowed.hxx"
 #include "graphics/materials/interface_digest.h"
 
 namespace test::material {
@@ -51,7 +52,8 @@ Library::Library(std::shared_ptr<material_library> library)
     : library_{std::move(library)} {
     const material_stage* listed = nullptr;
     const std::size_t count = material_library_stages_read(&handle(), &listed);
-    stages_.assign_range(span_of(listed, count) | std::views::filter([](const material_stage& held) static { return held.role != material_role_part && held.role != material_role_field; }));
+    stages_.assign_range(
+        data::outcomes::borrowed(listed, count) | std::views::filter([](const material_stage& held) static { return held.role != material_role_part && held.role != material_role_field; }));
 }
 
 auto Library::handle() const -> material_library& { return *library_; }
@@ -61,7 +63,7 @@ auto Library::stages() const -> std::span<const material_stage> { return stages_
 auto Library::channels() const -> std::span<const material_channel> {
     const material_channel* listed = nullptr;
     const std::size_t count = material_library_channels_read(&handle(), &listed);
-    return span_of(listed, count);
+    return data::outcomes::borrowed(listed, count);
 }
 
 auto Library::usage() const -> scheduling_usage { return material_library_usage_read(&handle()); }

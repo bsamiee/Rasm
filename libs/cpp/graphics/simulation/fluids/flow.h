@@ -118,8 +118,6 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_quantity : u
 
 enum { simulation_quantity_count = simulation_quantity_skin + 1 };
 
-typedef struct REFERENCE simulation_fluid simulation_fluid;
-
 typedef enum __attribute__((enum_extensibility(closed))) simulation_scheme : uint32_t {
     simulation_scheme_projection MEANING("Move the velocity and project it once per step"),
     simulation_scheme_reflection MEANING("Reflect the velocity about its projection halfway through the step, then project again at the end to retain small eddies")
@@ -325,6 +323,8 @@ extern "C" {
 #endif
 
 #pragma clang assume_nonnull begin
+
+typedef struct REFERENCE simulation_fluid simulation_fluid;
 
 // --- [PASS_ORDER]
 

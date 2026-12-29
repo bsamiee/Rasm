@@ -1,9 +1,10 @@
+#include <float.h>
+#include <limits.h>
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#include "graphics/shading/fields/paths.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -11,25 +12,31 @@
 #define LANE(type, place, lane) stated(((const type*)&(place))[lane]);
 #define TRUTH(holds) puts((holds) ? "true" : "false");
 #define SCALAR_TYPE(type) \
-    printf("\"%s%zu\"\n", _Generic((type)0, _Float16: "float", float: "float", double: "float", default: (type)-1 < (type)1 ? "int" : "uint"), 8 * sizeof(type));
+    printf("\"%s%zu\"\n", _Generic((type)0, _Float16: "float", float: "float", double: "float", default: (type)-1 < (type)1 ? "int" : "uint"), CHAR_BIT * sizeof(type));
+
+static void stated(const double number) { isfinite(number) ? printf("%.*g\n", DBL_DECIMAL_DIG, number) : puts("null"); }
+
+#if __has_include("graphics/shading/fields/paths.h")
+#include "graphics/shading/fields/paths.h"
+
 #define PATH(text, place, stops) refused |= unread(text, place) && (stops);
 
-static void stated(const double number) { isfinite(number) ? printf("%.17g\n", number) : puts("null"); }
-
 static bool unread(const char* const path, const char* const place) {
-    const field_path_reading reading = field_path_read((const uint8_t*)path, strlen(path), nullptr, 0U);
+    const size_t length = strlen(path);
+    const field_path_reading reading = field_path_read((const uint8_t*)path, length, nullptr, 0U);
     const uint32_t count = reading.stopped > 0U ? 0U : reading.count;
-    field_waypoint* const rows = calloc(count + 1U, sizeof(field_waypoint));
-    field_path_read((const uint8_t*)path, strlen(path), rows, count);
+    field_waypoint* const rows = calloc(count, sizeof(*rows));
+    field_path_read((const uint8_t*)path, length, rows, count);
     printf("[");
     for (uint32_t index = 0U; index < count; ++index) {
         const field_waypoint row = rows[index];
-        printf("%s{\"values\":{\"position\":[%.17g,%.17g,0],\"facing\":[0,0,1],\"pressure\":[1],\"from\":[%u],\"smoothness\":[%g]}}", index > 0U ? "," : "", row.position.x, row.position.y, row.from, row.smoothness);
+        printf("%s{\"values\":{\"position\":[%.*g,%.*g,%g],\"facing\":[%g,%g,%g],\"pressure\":[%g],\"from\":[%u],\"smoothness\":[%g]}}", index > 0U ? "," : "", DBL_DECIMAL_DIG, row.position.x, DBL_DECIMAL_DIG, row.position.y, row.position.z, row.facing.x, row.facing.y, row.facing.z, row.pressure, row.from, row.smoothness);
     }
     puts("]");
     free(rows);
     return reading.stopped > 0U && fprintf(stderr, "%s is no SVG path data from letter %u on: %s\n", place, reading.stopped, path + reading.stopped - 1U) > 0;
 }
+#endif
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

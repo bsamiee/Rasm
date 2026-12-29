@@ -1,17 +1,39 @@
-#import <AppKit/AppKit.h>
+#import <AppKit/NSAlert.h>
+#import <AppKit/NSApplication.h>
+#import <AppKit/NSDocument.h>
+#import <AppKit/NSDocumentController.h>
+#import <AppKit/NSRunningApplication.h>
+#import <AppKit/NSTextField.h>
+#import <AppKit/NSView.h>
+#import <AppKit/NSWindow.h>
 #import <AppKit/NSWindowScripting.h>
 #include <ApplicationServices/ApplicationServices.h>
+#include <CoreFoundation/CFArray.h>
+#include <CoreFoundation/CFBase.h>
+#include <CoreFoundation/CFDictionary.h>
 #include <CoreFoundation/CFPreferences.h>
-#include <CoreFoundation/CFString.h>
+#import <Foundation/NSArray.h>
+#import <Foundation/NSBundle.h>
+#import <Foundation/NSCharacterSet.h>
+#import <Foundation/NSData.h>
+#import <Foundation/NSDictionary.h>
+#import <Foundation/NSError.h>
+#import <Foundation/NSFileHandle.h>
+#import <Foundation/NSObjCRuntime.h>
+#import <Foundation/NSObject.h>
+#import <Foundation/NSPathUtilities.h>
+#import <Foundation/NSProcessInfo.h>
+#import <Foundation/NSString.h>
+#import <Foundation/NSThread.h>
+#import <Foundation/NSUserDefaults.h>
 #include <dispatch/dispatch.h>
 #include <errno.h>
 #include <fcntl.h>
-#import <objc/message.h>
-#import <objc/runtime.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 #include <os/lock.h>
 #include <os/log.h>
 #include <stdatomic.h>
-#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <sys/stat.h>
@@ -23,7 +45,7 @@
 #include "background.h"
 #endif
 
-NS_ASSUME_NONNULL_BEGIN
+#pragma clang assume_nonnull begin
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -72,10 +94,8 @@ static bool contain(void(NS_NOESCAPE ^ work)()) {
 }
 
 static bool locked(os_unfair_lock* lock, void(NS_NOESCAPE ^ work)()) {
-    const bool completed = contain(^{
-        os_unfair_lock_lock(lock);
-        work();
-    });
+    os_unfair_lock_lock(lock);
+    const bool completed = contain(work);
     os_unfair_lock_unlock(lock);
     return completed;
 }
@@ -110,9 +130,7 @@ static const struct Host_application* _Nullable host_application() {
             const struct Host_application* const cached = atomic_load_explicit(&cache.published, memory_order_relaxed);
             NSBundle* const bundle = cached == nullptr && [NSBundle respondsToSelector:@selector(rhinoApplicationBundle)] ? NSBundle.rhinoApplicationBundle : nil;
             if (bundle != nil) {
-                NSString* const identifier = bundle.bundleIdentifier;
-                NSDictionary<NSString*, id>* const info = bundle.infoDictionary;
-                cache.value = (struct Host_application){.identifier = identifier, .info = info};
+                cache.value = (struct Host_application){.identifier = bundle.bundleIdentifier, .info = bundle.infoDictionary};
                 atomic_store_explicit(&cache.published, &cache.value, memory_order_release);
             }
         });
@@ -126,15 +144,17 @@ static const struct Host_application* _Nullable host_application() {
 
 // --- [PREFERENCES]
 
-static bool matches_bundle_identifier(CFStringRef app, NSString* _Nullable identifier) { return identifier != nil && CFEqual(app, (__bridge CFStringRef)identifier) != 0U; }
-
 static CFStringRef preference_domain(const struct Background_profile* _Nullable profile, CFStringRef app) {
-    if (profile != nullptr && app != nullptr && app != kCFPreferencesAnyApplication && CFEqual(app, (__bridge CFStringRef)profile->domain) == 0U) {
-        const bool current_app = app == kCFPreferencesCurrentApplication || CFEqual(app, (__bridge CFStringRef)profile->process) != 0U || matches_bundle_identifier(app, profile->bundle_identifier);
-        const struct Host_application* const host = current_app ? nullptr : host_application();
-        return current_app || (host != nullptr && matches_bundle_identifier(app, host->identifier)) ? (__bridge CFStringRef)profile->domain : app;
+    if (profile == nullptr || app == nullptr || app == kCFPreferencesAnyApplication) {
+        return app;
     }
-    return app;
+    NSString* const name = (__bridge NSString*)app;
+    if ([profile->domain isEqualToString:name]) {
+        return app;
+    }
+    const bool current = app == kCFPreferencesCurrentApplication || [profile->process isEqualToString:name] || [profile->bundle_identifier isEqualToString:name];
+    const struct Host_application* const host = current ? nullptr : host_application();
+    return current || (host != nullptr && [host->identifier isEqualToString:name]) ? (__bridge CFStringRef)profile->domain : app;
 }
 
 static NSString* redirected_name(const struct Background_profile* profile, NSString* name) { return (__bridge NSString*)preference_domain(profile, (__bridge CFStringRef)name); }
@@ -233,25 +253,20 @@ static void report_refusal(const struct Background_profile* profile, NSString* _
     if (on_main) {
         record_refusal(profile, describe);
     }
-    if (completion != nil) {
+    if (!on_main || completion != nil) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!on_main) {
                 record_refusal(profile, describe);
             }
             @autoreleasepool {
-                const bool called = contain(^{
-                    completion(NSModalResponseAbort);
-                });
-                if (!called) {
+                if (completion != nil && !contain(^{
+                        completion(NSModalResponseAbort);
+                    })) {
                     record_refusal(profile, ^{
                         return @"sheet cancellation callback failed";
                     });
                 }
             }
-        });
-    } else if (!on_main) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            record_refusal(profile, describe);
         });
     }
 }
@@ -311,15 +326,13 @@ static Class _Nullable document_class(NSArray<NSDictionary<NSString*, id>*>* _Nu
 }
 
 static NSArray<NSString*>* _Nullable extension_tags(NSArray<NSDictionary<NSString*, id>*>* _Nullable declarations, NSString* type) {
-    const NSUInteger entry = [declarations indexOfObjectPassingTest:^BOOL(NSDictionary<NSString*, id>* row, NSUInteger index, BOOL* stop) {
-        NSString* const identifier = row[@"UTTypeIdentifier"];
-        (void)index;
-        (void)stop;
-        return [identifier isEqualToString:type];
-    }];
-    NSDictionary<NSString*, id>* const tags = entry != NSNotFound ? declarations[entry][@"UTTypeTagSpecification"] : nil;
-    NSObject* const extensions = tags[@"public.filename-extension"];
-    return [extensions isKindOfClass:NSString.class] ? @[ (NSString*)extensions ] : [extensions isKindOfClass:NSArray.class] ? (NSArray<NSString*>*)extensions : nil;
+    for (NSDictionary<NSString*, id>* row in declarations) {
+        if ([row[@"UTTypeIdentifier"] isEqualToString:type]) {
+            NSObject* const extensions = row[@"UTTypeTagSpecification"][@"public.filename-extension"];
+            return [extensions isKindOfClass:NSString.class] ? @[ (NSString*)extensions ] : [extensions isKindOfClass:NSArray.class] ? (NSArray<NSString*>*)extensions : nil;
+        }
+    }
+    return nil;
 }
 
 static Class _Nullable host_document_class(NSString* type) {
@@ -331,24 +344,23 @@ static Class _Nullable host_document_class(NSString* type) {
         NSArray<NSString*>* const identifiers = row[@"LSItemContentTypes"];
         return [name isEqualToString:type] || [identifiers containsObject:type];
     });
-    if (named == Nil) {
-        NSArray<NSString*>* const exported = extension_tags(info[@"UTExportedTypeDeclarations"], type);
-        NSArray<NSString*>* const extensions = exported != nil ? exported : extension_tags(info[@"UTImportedTypeDeclarations"], type);
-        return extensions.count == 0 ? Nil : document_class(rows, ^BOOL(NSDictionary<NSString*, id>* row) {
-            NSArray<NSString*>* const identifiers = row[@"LSItemContentTypes"];
-            NSArray<NSString*>* const legacy = row[@"CFBundleTypeExtensions"];
-            return identifiers.count == 0 && legacy.count > 0 && [legacy indexOfObjectPassingTest:^BOOL(NSString* candidate, NSUInteger index, BOOL* stop) {
-                (void)index;
-                (void)stop;
-                return [extensions indexOfObjectPassingTest:^BOOL(NSString* extension, NSUInteger extension_index, BOOL* stop_extension) {
-                    (void)extension_index;
-                    (void)stop_extension;
-                    return [candidate caseInsensitiveCompare:extension] == NSOrderedSame;
-                }] != NSNotFound;
-            }] != NSNotFound;
-        });
+    if (named != Nil) {
+        return named;
     }
-    return named;
+    NSArray<NSString*>* const exported = extension_tags(info[@"UTExportedTypeDeclarations"], type);
+    NSArray<NSString*>* const extensions = exported != nil ? exported : extension_tags(info[@"UTImportedTypeDeclarations"], type);
+    return extensions.count == 0 ? Nil : document_class(rows, ^BOOL(NSDictionary<NSString*, id>* row) {
+        NSArray<NSString*>* const identifiers = row[@"LSItemContentTypes"];
+        NSArray<NSString*>* const legacy = identifiers.count == 0 ? row[@"CFBundleTypeExtensions"] : nil;
+        for (NSString* candidate in legacy) {
+            for (NSString* extension in extensions) {
+                if ([candidate caseInsensitiveCompare:extension] == NSOrderedSame) {
+                    return YES;
+                }
+            }
+        }
+        return NO;
+    });
 }
 
 static void order_document_behind(NSWindow* window, SEL selector, IMP _Nullable original) {
@@ -542,7 +554,7 @@ static bool install_profile(struct Installation* state, NSString* domain, NSStri
     return true;
 }
 
-static NSString* _Nullable utf8_string(const char* _Nullable text) { return text == nullptr ? nil : CFBridgingRelease(CFStringCreateWithCString(kCFAllocatorDefault, text, kCFStringEncodingUTF8)); }
+static NSString* _Nullable utf8_string(const char* _Nullable text) { return text == nullptr ? nil : [NSString stringWithUTF8String:text]; }
 
 static bool install_background(const char* _Nullable preferences, const char* _Nullable alerts, NSString* _Nonnull(NS_NOESCAPE ^ _Nonnull process)()) {
     struct Installation* const state = installation();
@@ -552,18 +564,14 @@ static bool install_background(const char* _Nullable preferences, const char* _N
             NSString* const domain = utf8_string(preferences);
             NSString* const log_path = utf8_string(alerts);
             const struct Background_profile* const installed = active_profile();
-            if (domain.length != 0 && log_path.length != 0) {
-                if (installed != nullptr) {
-                    accepted = [installed->domain isEqualToString:domain] && [installed->alerts isEqualToString:log_path];
-                } else {
-                    accepted = install_profile(state, domain, log_path, process());
-                }
-            }
+            accepted = domain.length != 0 && log_path.length != 0
+                       && ((installed != nullptr && [installed->domain isEqualToString:domain] && [installed->alerts isEqualToString:log_path])
+                           || (installed == nullptr && install_profile(state, domain, log_path, process())));
         });
         if (!completed) {
             os_log_error(OS_LOG_DEFAULT, "Could not install the background profile");
         }
-        return accepted;
+        return completed && accepted;
     }
 }
 
@@ -621,4 +629,4 @@ void rhino_test_install(const char* _Nullable preferences, const char* _Nullable
 void rhino_test_license_progress_set(int32_t active) { *license_progress() = active != 0; }
 #endif
 
-NS_ASSUME_NONNULL_END
+#pragma clang assume_nonnull end

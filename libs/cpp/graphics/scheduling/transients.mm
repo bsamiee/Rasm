@@ -1,10 +1,9 @@
 #include "transients.hxx"
 
-#include <objc/runtime.h>
-
 #include <functional>
 #include <memory>
 
+#import "associations.h"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/traversal.hxx"
 
@@ -73,7 +72,7 @@ auto pack(std::span<Heap_block> blocks) -> void {
 // --- [CACHES]
 
 Memory::Registration::Registration(const Memory& memory, Cache cache)
-    : caches_{memory.caches}, entry_{static_cast<NSMutableData* _Nonnull>([NSMutableData dataWithLength:sizeof(Entry)])} {
+    : caches_{memory.caches}, entry_{[NSMutableData dataWithLength:sizeof(Entry)]} {
     std::construct_at(static_cast<Entry*>(entry_.mutableBytes), cache);
     @synchronized(caches_) {
         [caches_ addObject:entry_];
@@ -91,18 +90,13 @@ Memory::Registration::~Registration() {
 
 auto Memory::trim() const -> void {
     std::ranges::for_each(filled(caches), [](NSMutableArray<NSMutableData*>* list) static {
-        const SEL key = sel_registerName("schedulingCacheSweep");
-        const auto opened = [&] {
-            NSMutableData* const gate = [NSMutableData dataWithLength:sizeof(Sweep)];
-            std::construct_at(static_cast<Sweep*>(gate.mutableBytes));
-            objc_setAssociatedObject(list, key, gate, OBJC_ASSOCIATION_RETAIN);
-            return gate;
-        };
-        NSMutableData* gate = nil;
+        NSMutableData* const gate = scheduling_associated(list, @selector(schedulingCacheSweep), ^{
+            NSMutableData* const storage = [NSMutableData dataWithLength:sizeof(Sweep)];
+            std::construct_at(static_cast<Sweep*>(storage.mutableBytes));
+            return storage;
+        });
         NSArray<NSMutableData*>* entries = nil;
         @synchronized(list) {
-            NSMutableData* const held = objc_getAssociatedObject(list, key);
-            gate = held != nil ? held : opened();
             entries = [list copy];
         }
         @synchronized(gate) {

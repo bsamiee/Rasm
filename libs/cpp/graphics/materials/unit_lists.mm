@@ -5,6 +5,7 @@
 #include <cavc/polyline.hpp>
 #include <cavc/polylinecombine.hpp>
 #include <cavc/staticspatialindex.hpp>
+#include <glaze/core/meta.hpp>
 #include <simd/simd.h>
 
 #include <algorithm>
@@ -37,18 +38,18 @@
 #include "data/parameters/vectors.h"
 #include "design.hxx"
 #include "following.hxx"
+#include "graphics/materials/ceramics/fired_clay.h"
+#include "graphics/materials/layouts/bonds.h"
+#include "graphics/materials/layouts/unit_list.h"
+#include "graphics/materials/layouts/units.h"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
-#include "layouts/bonds.h"
-#include "layouts/unit_list.h"
-#include "layouts/units.h"
 #include "library.hxx"
 #include "records.hxx"
 
 #pragma clang assume_nonnull begin
 
-using data::outcomes::each;
 using data::outcomes::traverse;
 using graphics::scheduling::bytes;
 using graphics::scheduling::Cause;
@@ -251,6 +252,8 @@ auto segment(float chord, float bulge) -> float {
     return std::abs(bulge) > flat ? curved() : chord * chord * bulge / 3.0F;
 }
 
+auto same_ring(const material_set_corner& first, const material_set_corner& second) -> bool { return first.ring == second.ring; }
+
 auto sides_of(std::span<const material_set_corner> outline) -> std::vector<Side> {
     const auto joined = [&](auto&& ring) {
         return std::views::zip_transform(
@@ -262,8 +265,7 @@ auto sides_of(std::span<const material_set_corner> outline) -> std::vector<Side>
             std::views::concat(ring | std::views::drop(1), ring | std::views::take(1)));
     };
     std::vector<Side> sides{};
-    std::ranges::for_each(
-        outline | std::views::chunk_by([](const material_set_corner& a, const material_set_corner& b) static { return a.ring == b.ring; }), [&](auto&& ring) { sides.append_range(joined(ring)); });
+    std::ranges::for_each(outline | std::views::chunk_by(same_ring), [&](auto&& ring) { sides.append_range(joined(ring)); });
     return sides;
 }
 
@@ -346,7 +348,7 @@ auto ordered(std::vector<Item> items, float saw) -> std::vector<material_unit_or
     };
     const auto order = [&](auto&& rows) {
         const Item& first = *std::ranges::begin(rows);
-        const auto alike = [](const Item& a, const Item& b) static { return a.sawing.layers == b.sawing.layers; };
+        const auto alike = [](const Item& left, const Item& right) static { return left.sawing.layers == right.sawing.layers; };
         return material_unit_order{
             .lot_name = nullptr,
             .kind_name = nullptr,
@@ -356,7 +358,7 @@ auto ordered(std::vector<Item> items, float saw) -> std::vector<material_unit_or
             .count = std::ranges::fold_left(rows | std::views::chunk_by(alike), 0U, units)
         };
     };
-    return items | std::views::chunk_by([&](const Item& a, const Item& b) { return product(a) == product(b); }) | std::views::transform(order) | std::ranges::to<std::vector>();
+    return items | std::views::chunk_by([&](const Item& left, const Item& right) { return product(left) == product(right); }) | std::views::transform(order) | std::ranges::to<std::vector>();
 }
 
 // --- [TALLIES]
@@ -372,8 +374,8 @@ auto counted(const Unit_lists& lists, std::span<const std::uint32_t> molded, flo
         return held;
     };
     const auto stock_units = sorted(units);
-    const auto of_unit = std::views::chunk_by([&](const material_set_unit& a, const material_set_unit& b) { return named(a) == named(b); });
-    const auto of_piece = std::views::chunk_by([](const material_set_unit& a, const material_set_unit& b) static { return a.piece == b.piece; });
+    const auto of_unit = std::views::chunk_by([&](const material_set_unit& left, const material_set_unit& right) { return named(left) == named(right); });
+    const auto of_piece = std::views::chunk_by([](const material_set_unit& left, const material_set_unit& right) static { return left.piece == right.piece; });
     const auto extent = [&](const material_set_unit& face) { return measured(face, corners); };
     const auto counted_in = [&](Share held, auto&& faces) {
         const auto cut = std::ranges::any_of(faces, [&](const material_set_unit& face) {
@@ -419,7 +421,7 @@ auto counted(const Unit_lists& lists, std::span<const std::uint32_t> molded, flo
         const std::array sides{parted ? whole[0U] : left.length + extra[0U], parted ? whole[1U] : left.height + extra[1U], unit.piece_depth};
         const auto stock = longest_first({unit.stock.x, unit.stock.y, unit.stock.z});
         const auto own = longest_first({nominal(whole[0U]), nominal(whole[1U]), nominal(whole[2U])});
-        const auto from_stock = stock[0U] > 0.0F ? sawn(whole, stock, saw).and_then([&](const Sawing&) { return sawn(sides, stock, saw); }) : std::nullopt;
+        const auto from_stock = stock[0U] > 0.0F && sawn(whole, stock, saw) ? sawn(sides, stock, saw) : std::nullopt;
         const auto from_own = [&] { return sawn(sides, own, saw).value_or(Sawing{.length = own[0U], .width = own[1U], .layers = 1U}); };
         const bool itself = unit.address[2] != material_leaf_voussoir && std::ranges::contains(molded, unit.kind);
         return from_stock ? Item{.lot = unit.lot, .kind = itself ? unit.kind : 0U, .stock = stock, .sawing = *from_stock}
@@ -427,7 +429,7 @@ auto counted(const Unit_lists& lists, std::span<const std::uint32_t> molded, flo
     };
     const auto shares_of = [&](const auto& pieces) {
         return pieces
-               | std::views::chunk_by([&](const material_set_unit& a, const material_set_unit& b) { return batch(a) == batch(b); })
+               | std::views::chunk_by([&](const material_set_unit& left, const material_set_unit& right) { return batch(left) == batch(right); })
                | std::views::transform(shared)
                | std::ranges::to<std::vector>();
     };
@@ -455,14 +457,14 @@ auto shown(const Graph& graph, std::size_t node_number) -> std::vector<Shown_sta
     const auto step = [&](Reached held, std::size_t surface) {
         const auto& node = graph.nodes[surface - 1U];
         const auto visit = [&](std::size_t kiln) {
-            const auto next = node.stage == "material_fired_clay" ? surface : kiln;
+            const auto next = node.stage == glz::name_v<material_fired_clay> ? surface : kiln;
             const auto follow = [&](std::size_t input) {
                 const auto other = held.kilns[input].value_or(0U);
                 held.kilns[input] = other > 0U && next > 0U ? std::min(other, next) : std::max(other, next);
             };
             follow(node.before);
             follow(node.second);
-            held.surfaces.push_back({surface, kiln});
+            held.surfaces.push_back({.surface = surface, .kiln = kiln});
         };
         std::ranges::for_each(held.kilns[surface], visit);
         return held;
@@ -480,8 +482,6 @@ auto followed_stages(const Graph& graph) -> std::expected<std::vector<Followed_s
         .transform_error([&](const field_lowered& answer) { return field_failure(graph.fields, answer); });
 }
 
-auto called(const Layout_record& record, std::uint32_t number) -> const char* _Nullable { return data::outcomes::find(record.names, number).value_or(nullptr); }
-
 // --- [CUTS]
 
 auto lines_of(std::span<const material_set_corner> corners) -> std::vector<cavc::Polyline<double>> {
@@ -491,14 +491,12 @@ auto lines_of(std::span<const material_set_corner> corners) -> std::vector<cavc:
         std::ranges::for_each(ring, [&](const material_set_corner& corner) { made.addVertex(double{corner.place.x}, double{corner.place.y}, double{corner.bulge}); });
         return made;
     };
-    const auto alike = [](const material_set_corner& a, const material_set_corner& b) static { return a.ring == b.ring; };
-    return corners | std::views::chunk_by(alike) | std::views::transform(line) | std::ranges::to<std::vector>();
+    return corners | std::views::chunk_by(same_ring) | std::views::transform(line) | std::ranges::to<std::vector>();
 }
 
 auto rows_of(const Record_bytes& record, const Address& at, std::size_t member) -> std::span<const std::byte> {
-    const auto linked = [&](const List_link& link) { return link.block == at.list && link.offset == at.offset + member; };
-    const auto found = std::ranges::find_if(record.links, linked);
-    return found != record.links.end() ? std::span<const std::byte>{record.lists[found->target - 1U]} : std::span<const std::byte>{};
+    const auto target = record.list_at({.list = at.list, .offset = at.offset + member});
+    return target != 0U ? std::span<const std::byte>{record.lists[target - 1U]} : std::span<const std::byte>{};
 }
 
 auto edges_of(const Record_bytes& record, std::span<const Address> objects, std::uint32_t object) -> std::vector<material_set_corner> {
@@ -565,7 +563,7 @@ auto zones_of(const Set_units& whole) -> std::vector<material_unit_zone> {
 }
 
 auto zone_lines(const Set_units& whole) -> std::vector<Zone_line> {
-    auto rows = whole.units | std::views::filter(is_line);
+    const auto rows = whole.units | std::views::filter(is_line);
     const auto named = [](const material_set_unit& unit) static { return std::pair{unit.kind, unit.address[1]}; };
     std::map<std::pair<std::uint32_t, std::int32_t>, std::uint32_t> first{};
     std::ranges::for_each(rows | std::views::filter(&material_set_unit::kind), [&](const material_set_unit& unit) {
@@ -601,7 +599,7 @@ auto zone_lines(const Set_units& whole) -> std::vector<Zone_line> {
 
 auto zoned(std::vector<Shape> shapes, const material_set_unit& unit, std::uint32_t order, std::span<const Zone_line> lines) -> std::vector<Shape> {
     const auto met = std::ranges::equal_range(lines, unit.region, {}, &Zone_line::region);
-    const auto same_zone = [](const Zone_line& a, const Zone_line& b) static { return a.order == b.order; };
+    const auto same_zone = [](const Zone_line& left, const Zone_line& right) static { return left.order == right.order; };
     return std::ranges::fold_left(met | std::views::chunk_by(same_zone), std::move(shapes), [&](const std::vector<Shape>& before, auto&& zone) {
         const Zone_line& first = *std::ranges::begin(zone);
         const bool own = first.panel && order == first.order;
@@ -618,7 +616,7 @@ auto zoned(std::vector<Shape> shapes, const material_set_unit& unit, std::uint32
 
 auto corners_of(const Shape& shape, std::span<const material_set_corner> before) -> std::vector<material_set_corner> {
     const auto molded = lines_of(before);
-    const auto starts = before | std::views::chunk_by([](const material_set_corner& a, const material_set_corner& b) static { return a.ring == b.ring; }) | std::views::transform([&](auto&& ring) {
+    const auto starts = before | std::views::chunk_by(same_ring) | std::views::transform([&](auto&& ring) {
         return static_cast<std::size_t>(&*std::ranges::begin(ring) - before.data());
     }) | std::ranges::to<std::vector>();
     const auto stated = [&](const cavc::Vector2<double>& at) {
@@ -689,7 +687,7 @@ auto layout_record(const material_design& design, std::span<const material_node>
                 const auto places = [&](std::string_view record) {
                     return inner | std::views::filter([=](const Part& part) { return part.definition->name == record; }) | std::views::transform(&Part::at) | std::ranges::to<std::vector>();
                 };
-                const auto objects = places("material_unit_object");
+                const auto objects = places(glz::name_v<material_unit_object>);
                 const auto joint = [&](const Address& at) { return got<material_joint_width>(made.at(at)).name; };
                 const auto kind = [&](const Address& at) { return got<material_unit_kind>(made.at(at)).name; };
                 const auto molded = [&](const Address& at) { return rows_of(made, at, offsetof(material_unit_kind, section.corners)).size() >= 2U * sizeof(field_section_corner); };
@@ -700,13 +698,13 @@ auto layout_record(const material_design& design, std::span<const material_node>
                     .at = layout->at,
                     .kernels = kernels(*layout),
                     .objects = objects,
-                    .choices = places("material_unit_choice"),
+                    .choices = places(glz::name_v<material_unit_choice>),
                     .edges = edges_of(made, objects, object),
                     .names = entries | std::views::filter(&material_entry::name) | std::views::transform([](const material_entry& entry) static {
                         return std::pair<const std::uint32_t, const char* _Nullable>{word_number(text_of(entry.name)), entry.name};
                     }) | std::ranges::to<std::map<std::uint32_t, const char* _Nullable>>(),
-                    .joints = places("material_joint_width") | std::views::transform(joint) | std::ranges::to<std::vector>(),
-                    .molded = places("material_unit_kind") | std::views::filter(molded) | std::views::transform(kind) | std::ranges::to<std::vector>(),
+                    .joints = places(glz::name_v<material_joint_width>) | std::views::transform(joint) | std::ranges::to<std::vector>(),
+                    .molded = places(glz::name_v<material_unit_kind>) | std::views::filter(molded) | std::views::transform(kind) | std::ranges::to<std::vector>(),
                 };
             };
             return layout != parts.end() ? std::optional{found()} : std::nullopt;
@@ -727,7 +725,7 @@ auto layout_record(const material_design& design, std::span<const material_node>
                                     return std::move(found);
                                 });
                             };
-                            return found && found->divided() && stage.kiln != 0U && found->stage->name != "material_fired_clay"
+                            return found && found->divided() && stage.kiln != 0U && found->stage->name != glz::name_v<material_fired_clay>
                                        ? fired()
                                        : std::expected<std::optional<Layout_record>, Failure>{found ? std::move(found) : std::move(held)};
                         });
@@ -794,9 +792,9 @@ auto faces(const Layout_record& record, const material_unit_request& request, co
     const auto until = [&](float limit, float repeat) { return ended(limit, repeat > 0.0F ? repeat : limit); };
     const auto from = [&](float limit, float repeat) { return ended(limit, repeat > 0.0F ? 0.0F : limit); };
     const material_unit_region whole{
-        .low = {from(outer[0U], measure.repeat.x), from(outer[1U], measure.repeat.y), low[2U]},
-        .high = {until(outer[2U], measure.repeat.x), until(outer[3U], measure.repeat.y), high[2U]},
-        .facing = {0.0F, 0.0F, -1.0F}
+        .low = {.x = from(outer[0U], measure.repeat.x), .y = from(outer[1U], measure.repeat.y), .z = low[2U]},
+        .high = {.x = until(outer[2U], measure.repeat.x), .y = until(outer[3U], measure.repeat.y), .z = high[2U]},
+        .facing = {.z = -1.0F}
     };
     return stated.empty() ? std::vector{whole} : stated | std::ranges::to<std::vector>();
 }
@@ -858,14 +856,14 @@ auto expected_units(std::span<const Unit_search> searches) -> material_unit_tota
 
 // --- [RESULTS]
 
-auto unit_address(const material_set_unit& unit) {
-    const auto [along, course, leaf] = std::to_array(unit.address);
-    return std::tuple{unit.region, course, along, leaf, unit.element, unit.zone};
+auto earlier(const material_set_unit& left, const material_set_unit& right) -> bool {
+    const auto address = [](const material_set_unit& unit) static { return std::tie(unit.region, unit.address[1], unit.address[0], unit.address[2], unit.element, unit.zone); };
+    return address(left) < address(right);
 }
 
 auto arranged(std::span<const material_set_unit> units, std::span<const material_set_corner> corners) -> Set_units {
     Set_units made{.units = units | std::ranges::to<std::vector>()};
-    std::ranges::sort(made.units, {}, unit_address);
+    std::ranges::sort(made.units, earlier);
     made.corners.reserve(corners.size());
     std::ranges::for_each(made.units, [&](material_set_unit& unit) {
         const auto first = static_cast<std::uint32_t>(made.corners.size());
@@ -922,7 +920,7 @@ auto joint_sides(const Set_units& found) -> std::vector<Joint_side> {
     std::ranges::for_each(std::views::enumerate(found.units), [&](const auto& entry) {
         const auto& [number, unit] = entry;
         const auto outline = std::span{found.corners}.subspan(unit.first_corner, unit.corner_count);
-        std::ranges::for_each(outline | std::views::chunk_by([](const material_set_corner& a, const material_set_corner& b) static { return a.ring == b.ring; }), [&](auto&& ring) {
+        std::ranges::for_each(outline | std::views::chunk_by(same_ring), [&](auto&& ring) {
             const auto first = sides.size();
             const auto count = static_cast<std::size_t>(std::ranges::distance(ring));
             sides.append_range(std::views::indices(count) | std::views::transform([&](std::size_t index) {
@@ -1034,7 +1032,7 @@ auto crossing_of(const Joint_side& side, simd_double2 at, simd_double2 normal) -
     const double span = simd_dot(aside, side.along);
     const auto straight = [&] {
         const double along = simd_dot(aside, at - side.from) / span;
-        return along >= 0.0 && along <= side.length ? simd_dot(side.from + side.along * along - at, normal) : double{none};
+        return along >= 0.0 && along <= side.length ? simd_dot(side.from + side.along * along - at, normal) : std::numeric_limits<double>::infinity();
     };
     const auto curved = [&] {
         const auto center = side.center();
@@ -1043,26 +1041,26 @@ auto crossing_of(const Joint_side& side, simd_double2 at, simd_double2 normal) -
         const auto reach = std::sqrt(std::max(0.0, radius * radius - offset * offset));
         const auto way = std::copysign(1.0, side.bulge);
         const auto distance = simd_dot(center - at, normal) + way * reach;
-        return std::abs(offset) <= radius && way * simd_dot(at + distance * normal - side.from, side.outward()) >= 0.0 ? distance : double{none};
+        return std::abs(offset) <= radius && way * simd_dot(at + distance * normal - side.from, side.outward()) >= 0.0 ? distance : std::numeric_limits<double>::infinity();
     };
-    return side.bulge != 0.0 ? curved() : span > 0.0 ? straight() : double{none};
+    return side.bulge != 0.0 ? curved() : span > 0.0 ? straight() : std::numeric_limits<double>::infinity();
 }
 
 auto joints_of(const Unit_lists& lists, const Layout_record& record, simd_double2 repeat, double widest) -> std::vector<material_set_joint> {
     const auto& found = lists.nominal;
     const auto placed = lists.placed ? joint_sides(*lists.placed) : std::vector<Joint_side>{};
-    const auto address = [&](const Joint_side& side) { return unit_address(lists.faces().units[side.unit]); };
+    const auto placed_unit = [&](const Joint_side& side) -> const material_set_unit& { return lists.faces().units[side.unit]; };
     const auto crossing = [&](std::size_t index, simd_double2 at, simd_double2 normal) {
         struct Hit {
             double distance;
             std::size_t unit;
         };
-        const auto met = std::ranges::equal_range(placed, unit_address(found.units[index]), {}, address);
+        const auto met = std::ranges::equal_range(placed, found.units[index], earlier, placed_unit);
         const auto nearest = [&](Hit held, const Joint_side& side) {
             const auto next = crossing_of(side, at, normal);
-            return std::abs(next) < std::abs(held.distance) ? Hit{next, side.unit} : held;
+            return std::abs(next) < std::abs(held.distance) ? Hit{.distance = next, .unit = side.unit} : held;
         };
-        return std::ranges::fold_left(met, Hit{double{none}, index}, nearest);
+        return std::ranges::fold_left(met, Hit{.distance = std::numeric_limits<double>::infinity(), .unit = index}, nearest);
     };
     const auto own = joint_sides(found);
     auto sides = repeated(own, repeat);
@@ -1124,7 +1122,7 @@ auto joints_of(const Unit_lists& lists, const Layout_record& record, simd_double
         const auto entry = std::size_t{std::max(side.joint, other.joint)};
         const auto number = entry > 0U && entry <= record.joints.size() ? record.joints[entry - 1U] : 0U;
         const material_set_joint drawn{
-            .joint_name = called(record, number),
+            .joint_name = data::outcomes::find(record.names, number).value_or(nullptr),
             .from = from,
             .to = to,
             .bulge = bulge,
@@ -1145,15 +1143,15 @@ auto joints_of(const Unit_lists& lists, const Layout_record& record, simd_double
                     return std::pair{side.center() + radial, simd_normalize(radial) * way};
                 };
                 const auto [at, normal] = side.bulge != 0.0 ? turned() : std::pair{side.from + along * side.along, side.outward()};
-                const auto a = crossing(side.unit, at, normal);
-                const auto b = crossing(other.unit, at + pair.gap * normal - offset, -normal);
+                const auto left = crossing(side.unit, at, normal);
+                const auto right = crossing(other.unit, at + pair.gap * normal - offset, -normal);
                 struct Section {
                     double shift;
                     double gap;
                     std::size_t first;
                     std::size_t second;
                 };
-                return Section{0.5 * (a.distance - b.distance), pair.gap - a.distance - b.distance, a.unit, b.unit};
+                return Section{.shift = 0.5 * (left.distance - right.distance), .gap = pair.gap - left.distance - right.distance, .first = left.unit, .second = right.unit};
             };
             const auto mid = center(0.5);
             const auto shifted = [&](packed_float2 end, double share) {
@@ -1218,7 +1216,7 @@ auto start_of(const Set_units& found, const Unit_count& count, material_landing 
         }) | std::ranges::to<std::vector>();
         const auto least = [&](auto touches) {
             auto lengths = extents | std::views::filter(touches) | std::views::transform([](const Reach& extent) static { return extent.most - extent.least; });
-            const auto shortest = std::ranges::fold_left(lengths, none, [](float a, float b) static { return std::min(a, b); });
+            const auto shortest = std::ranges::fold_left(lengths, none, std::ranges::min);
             return std::isfinite(shortest) ? shortest : 0.0F;
         };
         return std::pair{least([low](const Reach& extent) { return extent.least <= low + near; }), least([high](const Reach& extent) { return extent.most >= high - near; })};
@@ -1238,8 +1236,8 @@ auto start_of(const Set_units& found, const Unit_count& count, material_landing 
 
 auto write(const Layout_record& record, const Set_units& found, Unit_count count, material_unit_list& list) -> void {
     const auto name = [&](auto& row) {
-        row.kind_name = called(record, row.kind);
-        row.lot_name = called(record, row.lot);
+        row.kind_name = data::outcomes::find(record.names, row.kind).value_or(nullptr);
+        row.lot_name = data::outcomes::find(record.names, row.lot).value_or(nullptr);
     };
     std::ranges::for_each(count.tallies, name);
     std::ranges::for_each(count.orders, name);
@@ -1254,7 +1252,7 @@ auto write(const Layout_record& record, const Set_units& found, Unit_count count
     fill(count.orders, list.orders, list.order_capacity, list.order_count);
     fill(found.joints, list.joints, list.joint_capacity, list.joint_count);
     const auto titled = [&](material_unit_zone zone) {
-        zone.name = called(record, zone.named);
+        zone.name = data::outcomes::find(record.names, zone.named).value_or(nullptr);
         return zone;
     };
     fill(found.zones | std::views::transform(titled) | std::ranges::to<std::vector>(), list.zones, list.zone_capacity, list.zone_count);
@@ -1273,18 +1271,20 @@ auto read(id<MTLBuffer> buffer, std::size_t count) -> std::span<const Item> {
 
 auto bound_layout(const Library& library, const Layout_record& layout, material_unit_site site) -> std::expected<Bound_layout, Failure> {
     return with_made_lists(*layout.stage, layout.made, {}).and_then([&](const Record_bytes& record) {
-        return uploaded(library.queue->memory(), record).and_then([&](id<MTLBuffer> held) {
+        return uploaded(library.queue->memory(), record).and_then([&](const Uploaded& held) {
             const auto kiln = [&] {
-                return with_made_lists(*layout.firing->stage, layout.firing->made, {}).and_then([&](const Record_bytes& made) { return uploaded(library.queue->memory(), made); });
+                return with_made_lists(*layout.firing->stage, layout.firing->made, {}).and_then([&](const Record_bytes& made) {
+                    return uploaded(library.queue->memory(), made).transform([](const Uploaded& fire) static { return fire.buffer; });
+                });
             };
-            const bool separate = site.fired != 0U && layout.firing && layout.stage->name != "material_fired_clay";
-            return (separate ? kiln() : std::expected<id<MTLBuffer>, Failure>{held}).transform([&](id<MTLBuffer> fire) {
+            const bool separate = site.fired != 0U && layout.firing;
+            return (separate ? kiln() : std::expected<id<MTLBuffer>, Failure>{held.buffer}).transform([&](id<MTLBuffer> fire) {
                 const auto textures = layout.made.pictures | std::views::transform([&](const Picture_slot& slot) { return texture_of(got<field_picture_slot>(layout.made.at(slot.at))); });
                 auto present = textures | std::views::filter([](id<MTLTexture> _Nullable texture) static { return texture != nil; });
                 return Bound_layout{
                     .library = library,
                     .kernels = layout.kernels,
-                    .record = {.buffer = held, .offset = record.laid_at(layout.at)},
+                    .record = {.buffer = held.buffer, .offset = held.offset(layout.at)},
                     .firing = {.buffer = fire},
                     .pictures = present | std::ranges::to<std::vector<id<MTLAllocation>>>(),
                     .site = site,
@@ -1367,7 +1367,7 @@ auto found_within(const Bound_layout& layout, std::span<const Unit_search> searc
 }
 
 auto set_out(const Library& library, const Layout_record& record, const material_unit_request& request, std::optional<const material_instance&> instance) -> std::expected<Unit_lists, Failure> {
-    const bool fired = request.state == material_unit_state_laid && (record.firing || record.stage->name == "material_fired_clay");
+    const bool fired = request.state == material_unit_state_laid && (record.firing || record.stage->name == glz::name_v<material_fired_clay>);
     return bound_layout(library,
         record,
         {.object = instance ? instance->object : 0U, .stretch = request.stretch, .tile = request.tile, .instance = instance ? instance->instance : 0U, .fired = static_cast<std::uint32_t>(fired)})

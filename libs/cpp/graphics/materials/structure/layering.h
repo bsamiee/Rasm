@@ -51,7 +51,7 @@ typedef struct SUBJECT(relief) material_fold {
     float evenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the waves that keep an even beat, as curl in wood does, 0 where their distances vary as freely as those of any noise");
     uint32_t octaves PARAMETER(parameter_unit_one, 0, material_fold_octaves, "Halvings of the wavelength, none leaving the layers flat");
 #ifdef __METAL_VERSION__
-    auto restored(const struct Strata_point held, const uint field, const float bed = 0.0F, const float contrast = 0.0F) const -> struct Strata_point;
+    auto restored(const struct Strata_point& held, const uint field, const float bed = 0.0F, const float contrast = 0.0F) const -> struct Strata_point;
 #endif
 } material_fold;
 
@@ -109,7 +109,7 @@ typedef struct SUBJECT(pattern) material_accretion {
 #ifdef __METAL_VERSION__
     auto active() const -> bool { return metal::min(nuclei.x, nuclei.y) * relief > 0.0F; }
 
-    auto grown(const struct Strata_point floor, const uint field) const -> struct Strata_point;
+    auto grown(const struct Strata_point& floor, const uint field) const -> struct Strata_point;
 #endif
 } material_accretion;
 
@@ -136,7 +136,7 @@ typedef struct SUBJECT(relief) material_terraces {
     float curl PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height the free edge of a layer lifts") USUAL(0.0F, 0.004F);
     float curl_reach PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance from its edge over which it lifts") USUAL(0.001F, 0.01F);
 #ifdef __METAL_VERSION__
-    auto cut(const struct Layer layer, const struct Strata_point at, const Dual<2> loss) const -> struct Terrace_sample;
+    auto cut(const struct Layer& layer, const struct Strata_point& at, const Dual<2> loss) const -> struct Terrace_sample;
 #endif
 } material_terraces;
 
@@ -150,7 +150,7 @@ typedef struct SUBJECT(pattern) material_splitting {
     auto active() const -> bool { return walls.active(); }
 
     template <typename Read>
-    auto split(const struct Strata_point sawn, const Surface_location at, const Read read, const uint field, const float3 origin = 0.0F) const -> struct Split_face;
+    auto split(const struct Strata_point& sawn, const Surface_location at, const Read read, const uint field, const float3 origin = 0.0F) const -> struct Split_face;
 #endif
 } material_splitting;
 
@@ -174,11 +174,11 @@ typedef struct SUBJECT(pattern) material_layering {
     float wander PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Spread of the dip direction between beds");
     uint32_t seed SEED("Draw of the block");
 #ifdef __METAL_VERSION__
-    auto restored(const struct Strata_point block) const -> struct Strata_point;
+    auto restored(const struct Strata_point& block) const -> struct Strata_point;
     auto restored(const Surface_location at) const -> struct Strata_point;
-    auto bed(const struct Strata_point at, const struct Layer_grading graded) const -> struct Layer;
-    auto graded_layer(const struct Strata_point at, const material_variation variation) const -> struct Layer;
-    auto laminated(const struct Strata_point at, const struct Layer bed, const struct Layer_grading graded, const bool renewed = false) const -> struct Stratigraphy_sample;
+    auto bed(const struct Strata_point& at, const struct Layer_grading graded) const -> struct Layer;
+    auto graded_layer(const struct Strata_point& at, const material_variation variation) const -> struct Layer;
+    auto laminated(const struct Strata_point& at, const struct Layer& bed, const struct Layer_grading graded, const bool renewed = false) const -> struct Stratigraphy_sample;
 #endif
 } material_layering;
 
@@ -465,7 +465,7 @@ inline auto material_attitude::operator()() const -> metal::float3x3 {
 
 // --- [DEFORMATION]
 
-[[gnu::always_inline]] inline auto material_fold::restored(const Strata_point held, const uint field, const float bed, const float contrast) const -> Strata_point {
+[[gnu::always_inline]] inline auto material_fold::restored(const Strata_point& held, const uint field, const float bed, const float contrast) const -> Strata_point {
     return by_reference([&]() __attribute__((always_inline)) -> Strata_point {
         constexpr float lacunarity = 2.0F;
         const Steps<material_fold_octaves> steps(octaves);
@@ -510,7 +510,7 @@ inline auto material_attitude::operator()() const -> metal::float3x3 {
     });
 }
 
-[[gnu::always_inline]] static inline auto unfolded(const material_fold_rows folds, const Strata_point block, const uint seed, const float bed = 0.0F, const float contrast = 0.0F) -> Strata_point {
+[[gnu::always_inline]] static inline auto unfolded(const material_fold_rows folds, const Strata_point& block, const uint seed, const float bed = 0.0F, const float contrast = 0.0F) -> Strata_point {
     return fold(Steps<field_rows_limit>(folds.count), block, [&](const uint generation, const Strata_point& held) __attribute__((always_inline)) {
         const material_fold wave = folds.first[generation];
         return wave.restored(held, branch(seed, generation), bed, contrast);
@@ -543,7 +543,7 @@ inline auto material_shear::travel(const Dual<3>& depth, const uint field) const
     });
 }
 
-[[gnu::always_inline]] inline auto material_layering::restored(const Strata_point block) const -> Strata_point {
+[[gnu::always_inline]] inline auto material_layering::restored(const Strata_point& block) const -> Strata_point {
     return by_reference([&]() __attribute__((always_inline)) -> Strata_point {
         const Strata_point flat = unfolded(folds, block, seed, beds.thickness, beds.pinching);
         const auto ringed = [&]() __attribute__((always_inline)) {
@@ -561,7 +561,7 @@ inline auto material_shear::travel(const Dual<3>& depth, const uint field) const
 
 [[gnu::always_inline]] inline auto material_layering::restored(const Surface_location at) const -> Strata_point { return restored(Strata_point::framed(attitude, at)); }
 
-[[gnu::always_inline]] inline auto material_accretion::grown(const Strata_point floor, const uint field) const -> Strata_point {
+[[gnu::always_inline]] inline auto material_accretion::grown(const Strata_point& floor, const uint field) const -> Strata_point {
     return by_reference([&]() __attribute__((always_inline)) -> Strata_point {
         const float2 pitch(nuclei);
 
@@ -602,7 +602,7 @@ static inline auto log_variance(const T variation) -> T {
     return metal::log(1.0F + variation * variation);
 }
 
-[[gnu::always_inline]] static inline auto layer(const material_rhythm sequence, const Layer_grading gradings, const Strata_point at, const uint field) -> Layer {
+[[gnu::always_inline]] static inline auto layer(const material_rhythm sequence, const Layer_grading gradings, const Strata_point& at, const uint field) -> Layer {
     return by_reference([&]() __attribute__((always_inline)) -> Layer {
         struct Group {
             Dual<3> base;
@@ -737,9 +737,9 @@ static inline auto log_variance(const T variation) -> T {
     });
 }
 
-[[gnu::always_inline]] inline auto material_layering::bed(const Strata_point at, const Layer_grading graded) const -> Layer { return layer(beds, graded, at, branch(seed, beds.seed)); }
+[[gnu::always_inline]] inline auto material_layering::bed(const Strata_point& at, const Layer_grading graded) const -> Layer { return layer(beds, graded, at, branch(seed, beds.seed)); }
 
-[[gnu::always_inline]] inline auto material_layering::laminated(const Strata_point at, const Layer bed, const Layer_grading graded, const bool renewed) const -> Stratigraphy_sample {
+[[gnu::always_inline]] inline auto material_layering::laminated(const Strata_point& at, const Layer& bed, const Layer_grading graded, const bool renewed) const -> Stratigraphy_sample {
     return by_reference([&]() __attribute__((always_inline)) -> Stratigraphy_sample {
         const bool dipped = foreset > 0.0F && beds.thickness > 0.0F;
         const bool own = dipped || renewed;
@@ -760,18 +760,19 @@ static inline auto log_variance(const T variation) -> T {
     });
 }
 
-[[gnu::always_inline]] inline auto material_layering::graded_layer(const Strata_point at, const material_variation variation) const -> Layer {
+[[gnu::always_inline]] inline auto material_layering::graded_layer(const Strata_point& at, const material_variation variation) const -> Layer {
     return by_reference([&]() __attribute__((always_inline)) -> Layer {
         const bool bedded = beds.thickness > 0.0F;
         const bool laminated = laminae.thickness > 0.0F;
         const float contrast = variation.contrast;
         const float scale = bedded && laminated ? metal::rsqrt(1.0F + metal::sqrt(1.0F + contrast * contrast)) : 1.0F;
         const Layer_grading graded = Layer_grading::of({contrast * scale, variation.coherence});
+        const Layer base = bed(at, bedded ? graded : Layer_grading{});
         const auto fine = [&]() __attribute__((always_inline)) {
-            const auto both = this->laminated(at, bed(at, bedded ? graded : Layer_grading{}), graded);
+            const auto both = this->laminated(at, base, graded);
             return with<&Layer::grade, &Layer::unseen>(both.lamina, both.grade, both.unseen);
         };
-        return laminated ? fine() : bed(at, bedded ? graded : Layer_grading{});
+        return laminated ? fine() : base;
     });
 }
 
@@ -825,7 +826,7 @@ inline auto material_seam::laid(const Stratigraphy_sample& layers, const uint fi
     return thickness > 0.0F && draw.x < occupancy ? covered() : Seam_sample{};
 }
 
-[[gnu::always_inline]] inline auto material_terraces::cut(const Layer layer, const Strata_point at, const Dual<2> loss) const -> Terrace_sample {
+[[gnu::always_inline]] inline auto material_terraces::cut(const Layer& layer, const Strata_point& at, const Dual<2> loss) const -> Terrace_sample {
     return by_reference([&]() __attribute__((always_inline)) -> Terrace_sample {
         const auto projected = [&](const Dual<3> axis) { return along(axis, at.pixel[0], at.pixel[1]); };
         const Dual<2> place = projected(layer.place);
@@ -875,7 +876,7 @@ inline auto material_rings::settled(const Dual<2> inward) const -> Dual<2> {
 }
 
 template <typename Read>
-[[gnu::always_inline]] inline auto material_splitting::split(const Strata_point sawn, const Surface_location at, const Read read, const uint field, const float3 origin) const -> Split_face {
+[[gnu::always_inline]] inline auto material_splitting::split(const Strata_point& sawn, const Surface_location at, const Read read, const uint field, const float3 origin) const -> Split_face {
     return by_reference([&]() __attribute__((always_inline)) -> Split_face {
         constexpr float steepest = 0.35F;
         constexpr float skin = 0x1p-5F;

@@ -163,7 +163,7 @@ auto panorama(id<MTLDevice> device, const std::filesystem::path& file) -> std::e
     const std::unique_ptr<std::remove_pointer_t<CGImageRef>, std::constant_wrapper<CFRelease>> image {
         source ? CGImageSourceCreateImageAtIndex(source.get(), 0U, (__bridge CFDictionaryRef) @{(__bridge NSString*)kCGImageSourceShouldAllowFloat : @YES}) : nullptr
     };
-    const auto filled = [&]() -> std::expected<id<MTLTexture>, Compute_error> {
+    const auto filled = [&] -> std::expected<id<MTLTexture>, Compute_error> {
         const auto linear = space(kCGColorSpaceExtendedLinearSRGB);
         const auto width = CGImageGetWidth(image.get());
         const auto height = CGImageGetHeight(image.get());
@@ -302,7 +302,7 @@ auto lit(const Stand& stand, NSDictionary* light) -> std::expected<std::shared_p
     NSDictionary* const lamp = light[@"distant_lamp"];
     const auto facing = number(lamp, @"irradiance_facing_it");
     const auto toward = stored(direction(number(lamp, @"elevation"), number(lamp, @"azimuth")));
-    const auto distant = shading_light_facing(shading_light_shape_distant, toward, 0.5F * degree * number(lamp, @"width"), {facing, facing, facing});
+    const auto distant = shading_light_facing(shading_light_shape_distant, toward, 0.5F * degree * number(lamp, @"width"), {.x = facing, .y = facing, .z = facing});
     return panorama(stand.device, stand.folder / "block" / text(light[@"panorama"])).and_then([&](id<MTLTexture> surroundings) {
         const material_light_sources rig{
             .lights = {.first = &distant, .count = lamp != nil ? 1U : 0U}, .panorama = surroundings, .gain = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .size = 1.0F, .side = surrounding_side
@@ -426,7 +426,11 @@ auto read_rows(const Stand& stand, const Shown_design& design, NSDictionary* poi
         return each(std::views::indices(static_cast<std::uint32_t>(material_texel_rows)) | std::views::stride(rows_at_once), read).and_then([&] {
             NSMutableArray* const absent = [NSMutableArray new];
             std::ranges::for_each(names(design.row[@"reads"]) | std::views::filter(std::not_fn(is_stored)), [&](const std::string& name) { [absent addObject:ns_string(name)]; });
-            NSArray<NSArray<NSNumber*>*>* const stated = [places valueForKey:@"place"];
+            NSMutableArray* const stated = [NSMutableArray arrayWithCapacity:places.count];
+            std::ranges::for_each(std::views::indices(places.count), [&](NSUInteger index) {
+                const id point = places[index][@"place"];
+                [stated addObject:point != nil ? point : NSNull.null];
+            });
             return written(
                 @{
                     @"design" : ns_string(design.name),
@@ -509,7 +513,7 @@ auto show(const Stand& stand, NSDictionary* points, const std::string& name, NSD
 auto show_all(std::span<const std::string> words) -> std::expected<void, Compute_error> {
     const std::filesystem::path folder{words[0]};
     const std::filesystem::path output{words[1]};
-    const auto samples = [&]() -> std::expected<std::uint32_t, Compute_error> {
+    const auto samples = [&] -> std::expected<std::uint32_t, Compute_error> {
         std::uint32_t count{};
         const auto& word = words[2];
         const auto read = std::from_chars(std::to_address(word.begin()), std::to_address(word.end()), count);

@@ -62,7 +62,7 @@ struct Hardware_event {
     perf_hw_id id;
     double Counters::* counter;
 
-    auto opened() const -> File {
+    auto opened() const -> int {
         const perf_event_attr attributes{
             .type = PERF_TYPE_HARDWARE,
             .size = sizeof(perf_event_attr),
@@ -71,7 +71,7 @@ struct Hardware_event {
             .exclude_kernel = 1,
             .exclude_hv = 1
         };
-        return File{::fdopen(static_cast<int>(open_event(SYS_perf_event_open, &attributes, 0, -1, -1, PERF_FLAG_FD_CLOEXEC)), "r")};
+        return static_cast<int>(open_event(SYS_perf_event_open, &attributes, 0, -1, -1, PERF_FLAG_FD_CLOEXEC));
     }
 };
 
@@ -89,21 +89,16 @@ struct Package {
     std::int64_t spent{};
 };
 
-struct Meters {
-    std::vector<File> events;
-    std::vector<Package> packages;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto occurred(const File& event) -> double {
+auto occurred(int event) -> double {
     struct Reading {
         std::uint64_t count;
         std::uint64_t enabled;
         std::uint64_t running;
     } reading{};
 
-    const bool counted = event != nullptr && std::cmp_equal(::read(::fileno(event.get()), &reading, sizeof(reading)), sizeof(reading)) && reading.running != 0U;
+    const bool counted = event >= 0 && std::cmp_equal(::read(event, &reading, sizeof(reading)), sizeof(reading)) && reading.running != 0U;
     return counted ? static_cast<double>(reading.count) * static_cast<double>(reading.enabled) / static_cast<double>(reading.running) : uncounted;
 }
 
@@ -129,14 +124,28 @@ auto spent(double held, Package& package) -> double {
     return held + 1000.0 * static_cast<double>(package.spent);
 }
 
+struct Meters {
+    std::vector<Package> energy = packages();
+    std::array<int, hardware_events.size()> events{};
+
+    Meters() { std::ranges::transform(hardware_events, events.begin(), &Hardware_event::opened); }
+
+    Meters(Meters&&) = delete;
+    auto operator=(Meters&&) -> Meters& = delete;
+
+    ~Meters() {
+        std::ranges::for_each(events | std::views::filter([](int descriptor) static { return descriptor >= 0; }), ::close);
+    }
+};
+
 auto thread_counters() -> std::function<Counters()> {
-    return [meters = std::make_shared<Meters>(Meters{.events = hardware_events | std::views::transform(&Hardware_event::opened) | std::ranges::to<std::vector>(), .packages = packages()})] {
+    return [meters = std::make_shared<Meters>()] {
         auto counters = std::ranges::fold_left(std::views::zip(hardware_events, meters->events), Counters{}, [](Counters held, const auto& row) static {
             const auto& [event, file] = row;
             held.*event.counter = occurred(file);
             return held;
         });
-        counters.energy_nj = meters->packages.empty() ? uncounted : std::ranges::fold_left(meters->packages, 0.0, spent);
+        counters.energy_nj = meters->energy.empty() ? uncounted : std::ranges::fold_left(meters->energy, 0.0, spent);
         return counters;
     };
 }

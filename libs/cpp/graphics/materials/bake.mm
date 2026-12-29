@@ -17,6 +17,8 @@
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "design.hxx"
+#include "graphics/materials/fields/reading.h"
+#include "graphics/materials/weathering/exposure.h"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
 
@@ -137,7 +139,7 @@ auto holds_guide(const Definition& definition) -> bool {
 
 auto validate_program(const Program& program, const material_domain& domain) -> std::expected<void, Failure> {
     const auto& library = *program.library;
-    const bool measures = program.measures("material_weathering", "material_shelter", "material_curvature", "material_edge");
+    const bool measures = program.measures<material_weathering, material_shelter, material_curvature, material_edge>();
     return scheduling::valid(
         {{.holds = library.state_size > 0U, .reason = "the shader libraries lack the buffer layout of a required bake kernel"},
             {.holds = !measures || (domain.placement.texel > 0.0F && std::max(domain.width, domain.height) <= library.longest_side()),
@@ -148,7 +150,7 @@ auto validate_domain(const Library& library, const material_domain& domain, cons
     const auto& passes = environment.passes;
     const auto* const outline = passes.outline;
     const auto supplies = data::outcomes::borrowed(environment.supplies, environment.supply_count);
-    const std::array surfaces{id<MTLTexture>{domain.positions}, id<MTLTexture>{outline != nullptr ? outline->mask : nullptr}};
+    const std::array surfaces{id<MTLTexture>{domain.positions}, outline != nullptr ? id<MTLTexture>{outline->mask} : nil};
     const std::array labels{id<MTLTexture>{domain.charts}, id<MTLTexture>{domain.slots}};
     const auto absent = [](const auto& images) static { return std::ranges::all_of(images, [](id<MTLTexture> _Nullable image) static { return image == nil; }); };
     const auto readable = [&](const auto& images, MTLDataType kind) {
@@ -164,7 +166,7 @@ auto validate_domain(const Library& library, const material_domain& domain, cons
     const auto most = library.longest_side();
     const bool pictured = relief || !absent(surfaces) || !absent(labels);
     return scheduling::valid(
-        {{.holds = domain.width > 0U && domain.height > 0U && std::max(domain.width, domain.height) <= (pictured ? most : std::uint32_t{1U << std::numeric_limits<float>::digits}),
+        {{.holds = domain.width > 0U && domain.height > 0U && std::max(domain.width, domain.height) <= (pictured ? most : (1U << std::uint32_t{std::numeric_limits<float>::digits})),
              .reason = "the domain is empty or longer than this device can address"},
             {.holds = std::isfinite(domain.placement.texel) && (domain.placement.texel > 0.0F || ((sampled || domain.positions != nullptr) && !relief && domain.placement.texel >= 0.0F)),
                 .reason = "the domain states no finite meters per texel"},
@@ -196,8 +198,8 @@ auto validate_domain(const Library& library, const material_domain& domain, cons
 
 // --- [FORMATION]
 
-Formation::Formation(std::shared_ptr<Recorder> into, std::shared_ptr<const Program> stated, const Domain& over, Environment around)
-    : recorder{std::move(into)}, domain{over}, environment{std::move(around)} {
+Formation::Formation(std::shared_ptr<Recorder> into, std::shared_ptr<const Program> stated, Domain over, Environment around)
+    : recorder{std::move(into)}, domain{std::move(over)}, environment{std::move(around)} {
     domain.hold(recorder->storing);
     environment.hold(recorder->storing);
     open(std::move(stated));
@@ -211,7 +213,7 @@ auto Formation::open(std::shared_ptr<const Program> stated) -> void {
 auto Formation::inputs() const -> std::vector<id<MTLTexture>> {
     const auto& bounds = domain.bounds;
     return std::views::concat(environment.maps(),
-               std::array{id<MTLTexture>{bounds.positions}, id<MTLTexture>{bounds.charts}, id<MTLTexture>{bounds.slots}, id<MTLTexture>{environment.outline ? environment.outline->mask : nullptr}})
+               std::array{id<MTLTexture>{bounds.positions}, id<MTLTexture>{bounds.charts}, id<MTLTexture>{bounds.slots}, environment.outline ? id<MTLTexture>{environment.outline->mask} : nil})
            | std::views::filter([](id<MTLTexture> _Nullable texture) static { return texture != nil; })
            | std::ranges::to<std::vector<id<MTLTexture>>>();
 }
@@ -225,13 +227,7 @@ auto Formation::laying_tasks() -> std::vector<Task> {
     return made;
 }
 
-auto Formation::run(Progress progress) -> std::expected<void, Failure> { return recorder->advance(work_over(largest_batch.texels(), count()), stages.program->backing, progress); }
-
-auto Formation::ask(Wanted_measures more) -> bool {
-    const bool changed = surveys.ask(more);
-    std::ranges::for_each(std::views::indices(changed ? 1 : 0), [this](int) { stages.drop(stages.program->surfaces.graph.formed); });
-    return changed;
-}
+auto Formation::run(Progress progress) const -> std::expected<void, Failure> { return recorder->advance(work_over(largest_batch.texels(), count()), stages.program->backing, progress); }
 
 auto Formation::change(std::shared_ptr<const Program> stated, Host_object owner, std::optional<Environment> around) -> Unchanged {
     const auto prior = stages.program;
@@ -264,8 +260,8 @@ auto Formation::change(std::shared_ptr<const Program> stated, Host_object owner,
 
 // --- [LIFETIME]
 
-Bake::Bake(std::shared_ptr<Recorder> into, std::shared_ptr<const Program> stated, const Domain& over, Environment around, double bytes, bool crosses)
-    : Formation{std::move(into), std::move(stated), over, std::move(around)}, budget_{bytes}, crosses_{crosses} {
+Bake::Bake(std::shared_ptr<Recorder> into, std::shared_ptr<const Program> stated, Domain over, Environment around, double bytes, bool crosses)
+    : Formation{std::move(into), std::move(stated), std::move(over), std::move(around)}, budget_{bytes}, crosses_{crosses} {
     plan_overview(false);
 }
 
@@ -275,7 +271,7 @@ auto Bake::create(const material_program& program,
     std::optional<const material_environment&> outside,
     float memory,
     scheduling_pace pace) -> std::expected<std::unique_ptr<material_bake, std::constant_wrapper<material_bake_destroy>>, Failure> {
-    const auto around = outside ? *outside : material_environment{};
+    const auto around = outside.value_or(material_environment{});
     const auto made = [&](std::shared_ptr<const Program> stated) -> std::expected<std::unique_ptr<material_bake, std::constant_wrapper<material_bake_destroy>>, Failure> {
         const auto share = static_cast<double>(memory > 0.0F ? std::min(memory, 1.0F) : usual_memory);
         const auto bytes = share * static_cast<double>(stated->library->room());
@@ -331,13 +327,13 @@ auto Bake::plan_overview(bool surrounded) -> void {
     const auto storm = crosses_ ? surveys.pitch() : 0.0F;
     const bool weathers = coarsens && storm >= 2.0F * bounds.placement.texel;
     const auto pitch = weathers ? storm : seams.pitch();
-    const auto over = coarsens && std::isfinite(pitch) ? domain.at_pitch(pitch) : domain;
-    const bool coarser = over.all().texels() < domain.all().texels() && std::min(over.extent.x, over.extent.y) >= Seams::least_side;
+    auto over = coarsens && std::isfinite(pitch) ? domain.at_pitch(pitch) : domain;
+    const bool coarser = over.all().texels() < domain.all().texels() && std::cmp_greater_equal(std::min(over.extent.x, over.extent.y), Seams::least_side);
     auto taken = coarser && overview_ != nullptr && overview_->domain.extent == over.extent && overview_->crosses_ == weathers ? std::move(overview_) : nullptr;
     auto around = environment;
     around.borrows = true;
     std::ranges::for_each(data::outcomes::borrowed(taken.get()), [&](Bake& held) { held.adopt(stages.program, domain.owner, surrounded ? std::optional{around} : std::optional<Environment>{}); });
-    overview_ = !coarser ? nullptr : taken != nullptr ? std::move(taken) : std::make_unique<Bake>(recorder, stages.program, over, around, budget_, weathers);
+    overview_ = !coarser ? nullptr : taken != nullptr ? std::move(taken) : std::make_unique<Bake>(recorder, stages.program, std::move(over), std::move(around), budget_, weathers);
     surveys.storms = overview_ != nullptr && weathers ? &overview_->surveys : nullptr;
 }
 
@@ -380,7 +376,7 @@ auto Bake::window_tasks(const Window& window, std::optional<std::size_t> survey,
         const auto expand = [this, survey, into, part, tile_task] {
             const auto reduction = into().reduction;
             auto made = measuring_tasks(part, survey);
-            made.append_range(tiles_in(part, domain.extent, stages.side / reduction * reduction) | std::views::transform(tile_task));
+            made.append_range(tiles_in(part, domain.extent, std::int64_t{stages.side / reduction} * reduction) | std::views::transform(tile_task));
             recorder->add(std::move(made));
         };
         return Task{.run = expand, .work = measuring_work(part, survey) + work_over(part.texels(), surface), .expands = true};
@@ -433,7 +429,9 @@ auto Bake::preparing_tasks() -> std::vector<Task> {
             const auto cut = cuts[axis];
             closes.push_back({.run = [this, axis, cut] { seams.find(axis, cut); }, .work = 2.0 * work_over(static_cast<double>(cut.x) * cut.y, count())});
         });
-        closes.push_back({.run = [this] { close(overview_ != nullptr ? overview_->seams.cuts : seams.cuts); }, .undone = [this] { seams.found = false; }});
+        closes.push_back(
+            {.run = [this] { close(data::outcomes::borrowed(overview_.get()).transform([](const Bake& held) static { return held.seams.cuts; }).value_or(seams.cuts)); },
+                .undone = [this] { seams.found = false; }});
         return closes;
     };
     made.append_range(seams.found ? std::vector<Task>{} : closing());
@@ -486,11 +484,7 @@ auto Bake::planned(double budget, std::uint32_t reduction) const -> Memory_plan 
 }
 
 auto Bake::fit(std::uint32_t reduction, double beside) -> void {
-    const auto across = stages.fitting_side(surface_share * budget_, reduction);
-    std::ranges::for_each(std::views::indices(across != stages.side ? 1 : 0), [this, across](int) {
-        stages.resize(across);
-        delivery.forget();
-    });
+    delivery.fit(surface_share * budget_, reduction);
     const auto standing = laid_bytes().kept + static_cast<double>(stages.tile_texels()) * static_cast<double>(stages.evaluations.texel_bytes());
     std::ranges::for_each(data::outcomes::borrowed(overview_.get()), [&](Bake& held) { held.fit(1U, beside + standing); });
     const auto overview = overview_ != nullptr ? overview_->cost() : material_cost{};
@@ -524,7 +518,7 @@ auto Bake::cost() const -> material_cost {
 
 auto Bake::keep(const Window& window, std::uint32_t reduction, Texels part, std::uint32_t side) -> void {
     const auto formed = parts_of(window, part)
-                        | std::views::transform([&](const Window& block) { return tiles_in(block, domain.extent, side / reduction * reduction); })
+                        | std::views::transform([&](const Window& block) { return tiles_in(block, domain.extent, std::int64_t{side / reduction} * reduction); })
                         | std::views::join
                         | std::views::transform([&](const Tile& tile) { return std::views::repeat(tile, seams.copies(tile)); })
                         | std::views::join
@@ -533,7 +527,7 @@ auto Bake::keep(const Window& window, std::uint32_t reduction, Texels part, std:
 }
 
 auto Bake::begin(const Output& wanted) -> std::expected<void, Failure> {
-    const auto queued = [&]() -> std::expected<void, Failure> {
+    const auto queued = [&] -> std::expected<void, Failure> {
         const auto padded = delivery.padded(wanted);
         keep(wanted.window, wanted.reduction, plan_.part, stages.side);
         delivery.begin(wanted);
@@ -550,7 +544,8 @@ auto Bake::begin(const Output& wanted) -> std::expected<void, Failure> {
         return recorder->storing.outcome;
     };
     abandon();
-    ask(domain.relief.texel_size.x > 0.0F ? wanted.measures() : Wanted_measures{});
+    const auto changed = domain.relief.texel_size.x > 0.0F && surveys.ask(wanted.measures()) ? std::optional{stages.program->surfaces.graph.formed} : std::nullopt;
+    std::ranges::for_each(changed, [this](std::size_t surface) { stages.drop(surface); });
     return fitted(wanted.reduction, delivery.padding_bytes(wanted)).and_then([&] { return contain(queued).or_else(std::bind_front(&Bake::undone, this)); });
 }
 
@@ -560,8 +555,10 @@ auto Bake::write(const material_window& window, Progress progress) -> std::expec
 }
 
 auto Bake::measure(std::uint64_t rows, Progress progress) -> std::expected<std::optional<material_measure>, Failure> {
-    const Output wanted{.row_mask = rows != 0U ? rows : ~std::uint64_t{0U} >> (std::numeric_limits<std::uint64_t>::digits - material_texel_rows), .window = domain.all(), .ranged = true};
-    return (continues(wanted) ? std::expected<void, Failure>{} : begin(wanted)).and_then([&] { return advance(progress); }).transform([&]() -> std::optional<material_measure> {
+    const Output wanted{
+        .row_mask = rows != 0U ? rows : ~std::uint64_t{0U} >> (std::uint32_t{std::numeric_limits<std::uint64_t>::digits} - material_texel_rows), .window = domain.all(), .ranged = true
+    };
+    return (continues(wanted) ? std::expected<void, Failure>{} : begin(wanted)).and_then([&] { return advance(progress); }).transform([&] -> std::optional<material_measure> {
         auto found = delivery.measured();
         found.varying &= wanted.row_mask;
         return recorder->tasks.empty() ? std::optional{found} : std::nullopt;
@@ -578,7 +575,7 @@ auto Bake::record(const material_window& window, id<NSObject> commands) -> std::
         scheduling_commands lent{.current = static_cast<decltype(scheduling_commands::current)>(commands), .longest = static_cast<double>(scheduling_pace_resolve(recorder->pace).command)};
         return recorder->queue->encode(gathered.steps, lent, stages.program).outcome.transform([&] { return gathered.prepares; }).transform_error(refused);
     };
-    const auto recorded = [&]() -> std::expected<void, Failure> {
+    const auto recorded = [&] -> std::expected<void, Failure> {
         const auto outcome = contain([&] { return recorder->gather(); }).and_then(encoded);
         abandon();
         rest();
@@ -641,7 +638,7 @@ auto Bake::compare(const material_program& program, std::optional<const material
             other.close(seams.cuts);
             recorder->add(other.preparing_tasks());
         };
-        const auto queued = [&]() -> std::expected<void, Failure> {
+        const auto queued = [&] -> std::expected<void, Failure> {
             const Texels part{.x = std::min(plan_.part.x, other.plan_.part.x), .y = std::min(plan_.part.y, other.plan_.part.y)};
             stages.keep_before(unchanged);
             keep(domain.all(), 1U, part, std::min(stages.side, other.stages.side));

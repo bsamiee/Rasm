@@ -36,7 +36,7 @@ auto through(const imaging_video_standard& standard, imaging_video_wiring wiring
 }
 
 auto received(const Operation_stage& stage, const imaging_video_path& path, auto light) -> std::vector<std::array<float, 4>> {
-    return stage.picture(imaging_video_plan, imaging_video{.path = path}, imaging_video_role_seen, {{imaging_video_role_picture, stage.plane(light)}});
+    return stage.picture(imaging_video_plan, imaging_video{.path = path}, imaging_video_role_seen, {{.role = imaging_video_role_picture, .object = stage.plane(light)}});
 }
 
 // --- [DISPLAYS]
@@ -44,7 +44,7 @@ auto received(const Operation_stage& stage, const imaging_video_path& path, auto
 auto seen(const Operation_stage& stage, const imaging_display& tube, const imaging_display_viewing& view, std::array<float, 4> color) -> std::vector<std::array<float, 4>> {
     const imaging_video video{.display = tube, .view = view, .width = 1U, .height = 1U};
     const auto even = stage.plane({.width = 1U, .height = 1U}, [&](std::uint32_t, std::uint32_t) { return color; });
-    return stage.picture(imaging_video_plan, video, imaging_video_role_seen, {{imaging_video_role_shown, even}});
+    return stage.picture(imaging_video_plan, video, imaging_video_role_seen, {{.role = imaging_video_role_shown, .object = even}});
 }
 
 auto mean_light(const Operation_stage& stage, const imaging_display& tube, const imaging_display_viewing& view, std::array<float, 4> color) -> std::array<double, 3> {

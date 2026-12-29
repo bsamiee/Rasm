@@ -56,16 +56,17 @@ auto planned(const imaging_pose_hold& hold, const scheduling_request& request) -
             const auto plate = plan.supplied(imaging_pose_role_plate);
             const auto last = poses.empty() ? 0U : std::ranges::max(poses | std::views::transform(&imaging_pose::object));
             std::vector<std::uint32_t> table(last + 1U, 1U);
+            std::array<bool, imaging_pose_longest + 1UZ> active{};
             std::ranges::for_each(std::views::zip(std::views::iota(1U), poses), [&](const auto& numbered) {
                 const auto& [order, pose] = numbered;
                 table[pose.object] = order * imaging_pose_stride + pose.frames;
+                active[pose.frames] = true;
             });
             const auto timing = plan.run({.function = "imaging_pose_timing"}, plan.picture(scheduling_format_r32_float), {.resources = {objects}, .records = {Record{table}, Record{last}}});
             auto field = moving ? hold.camera : shading_motion_field_displacement(-1.0F);
             field.confident = hold.camera.confident;
             const auto seconds = moving && hold.interval > 0.0F ? -hold.interval : -std::abs(field.span);
-            const auto active = [&](std::uint32_t frames) { return std::ranges::contains(poses, frames, &imaging_pose::frames); };
-            auto durations = std::views::iota(2U, std::uint32_t{imaging_pose_longest} + 1U) | std::views::filter(active);
+            auto durations = std::views::iota(2U, static_cast<std::uint32_t>(active.size())) | std::views::filter([&](std::uint32_t frames) { return active[frames]; });
             std::array<Resource, imaging_pose_layers> light{};
             std::array<Resource, imaging_pose_layers> labels{};
             std::ranges::for_each(durations, [&](std::uint32_t frames) {

@@ -1,6 +1,7 @@
 #include <metal_stdlib>
 
 #include "coverage.hxx"
+#include "distances.hxx"
 #include "drawings.h"
 #include "drawings.hxx"
 #include "graphics/shading/fields/paths.h"
@@ -9,6 +10,10 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constant bool multichannel [[function_constant(vector_result_constant_multichannel)]];
 
 namespace {
 
@@ -178,7 +183,7 @@ struct Painted_order {
     const auto moved = [&](const packed_float2 at) { return packed_float2(float2(at) + float2(part.corner)); };
     const float2 middle = 0.5F * (float2(edge.start) + float2(edge.end)) + float2(part.corner);
     pairs[row] = uint2(morton_code(uint2(metal::clamp(middle / part.extent * cells, 0.0F, cells - 1.0F))), row);
-    gathered[row] = {moved(edge.start), moved(edge.control), moved(edge.end), edge.along, edge.half_width, edge.side};
+    gathered[row] = {moved(edge.start), moved(edge.control), moved(edge.end), edge.along, edge.half_width, edge.side, edge.channels};
 }
 
 [[kernel]] void vector_tree_leaves(
@@ -187,7 +192,7 @@ struct Painted_order {
     const auto placed = [&] {
         const vector_edge edge = gathered[pairs[index].y];
         const auto place = [](const packed_float2 at) { return packed_float3(float3(float2(at), 0.0F)); };
-        Tree_writer{tree, layout}.leaves()[index] = {place(edge.start), edge.along.x, place(edge.control), edge.along.y, place(edge.end), 0U, edge.half_width, packed_float2(edge.side), field_none};
+        Tree_writer{tree, layout}.leaves()[index] = {place(edge.start), edge.along.x, place(edge.control), edge.along.y, place(edge.end), 0U, edge.half_width, packed_float2(edge.side), edge.channels};
     };
     index == 0U ? void(*reinterpret_cast<device field_tree*>(tree) = layout) : void();
     index < layout.leaf_count ? placed() : void();
@@ -222,7 +227,12 @@ struct Painted_order {
         const float2 center = float2(pixel) + offset;
         return Tile_region{levels, placed, strips, references, {drawing}, {window, tiles, segments, nullptr}, lists[tile_index(window, tile)], tile}.covered(center, center).x;
     };
-    place_result(output, window, [&] { return Edge_distance{Path_tree{tree}}(float2(pixel) + float2(part.corner), part.reach, inside); });
+    place_result(output, window, [&] {
+        const float2 corner = float2(pixel) + float2(part.corner);
+        const Path_tree edges{tree};
+        return is_function_constant_defined(multichannel) && multichannel ? Channel_distances::sample<&field_tree_leaf::contour>(edges, corner + 0.5F, part.reach, inside(float2(0.5F)), part.reach)
+                                                                          : Edge_distance{edges}(corner, part.reach, inside);
+    });
 }
 
 [[kernel]] void vector_stroke_places(const metal::texture2d<float, metal::access::write> output [[texture(0)]],

@@ -38,7 +38,6 @@ s/,\n *\}/)/
 }
 s/(^ +|\.|->)(as|base|checked|decimal|event|explicit|fixed|implicit|in|interface|internal|is|lock|object|operator|out|override|params|readonly|ref|string)([^A-Za-z0-9_ (]| [^A-Za-z0-9_ (@"[]|$)/\1@\2\3/g
 s/^( +)([A-Za-z0-9_.]+)\[\] (@?[A-Za-z0-9_]+ = )new (\2\[[0-9]+\])$/\1\2* \3stackalloc \4/
-s/\) \? 1 : 0 \? /) ? /g
 s/(\([^()]* ([<>]|[<>=!]=) [^()]*\)) == 0/!\1/g
 /^ *[A-Za-z0-9_.]+\*+ @?[A-Za-z0-9_]+ = &/!s/&(([A-Za-z0-9_@]+(->|\.))+[A-Za-z0-9_@]+\[)/\1/g
 s/((->|\.)[A-Za-z0-9_@]+\[)([^][]*[A-Za-z_][^][]*)\]/\1(int)(\3)]/g

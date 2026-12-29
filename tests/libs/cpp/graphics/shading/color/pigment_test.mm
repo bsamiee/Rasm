@@ -24,10 +24,10 @@ struct Two_flux {
 
     auto reflected() const -> double {
         const auto turned = [this] {
-            const auto a = 1.0 + absorption / scattering;
-            const auto b = std::sqrt(a * a - 1.0);
-            const auto c = b / std::tanh(b * scattering);
-            return (1.0 - ground * (a - c)) / (a - ground + c);
+            const auto extinction = 1.0 + absorption / scattering;
+            const auto attenuation = std::sqrt(extinction * extinction - 1.0);
+            const auto diffuse = attenuation / std::tanh(attenuation * scattering);
+            return (1.0 - ground * (extinction - diffuse)) / (extinction - ground + diffuse);
         };
         const auto clear = [this] { return ground * std::exp(-2.0 * absorption); };
         const auto white = [this] { return (scattering * (1.0 - ground) + ground) / (scattering * (1.0 - ground) + 1.0); };
@@ -36,9 +36,9 @@ struct Two_flux {
 
     auto passed() const -> double {
         const auto turned = [this] {
-            const auto a = 1.0 + absorption / scattering;
-            const auto b = std::sqrt(a * a - 1.0);
-            return b / (a * std::sinh(b * scattering) + b * std::cosh(b * scattering));
+            const auto extinction = 1.0 + absorption / scattering;
+            const auto attenuation = std::sqrt(extinction * extinction - 1.0);
+            return attenuation / (extinction * std::sinh(attenuation * scattering) + attenuation * std::cosh(attenuation * scattering));
         };
         return scattering == 0.0 ? std::exp(-absorption) : absorption == 0.0 ? 1.0 / (1.0 + scattering) : turned();
     }

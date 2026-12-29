@@ -11,6 +11,7 @@
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/climate.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/weather.h"
 
 namespace graphics::effects {

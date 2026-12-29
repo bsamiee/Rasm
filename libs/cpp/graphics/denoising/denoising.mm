@@ -108,8 +108,9 @@ __attribute__((objc_subclassing_restricted, visibility("hidden")))
         dispatch_group_enter(run->parts);
         [made addCompletedHandler:^(id<MTLCommandBuffer> done) {
             const std::scoped_lock held{run->lock};
-            const auto part = done.status == MTLCommandBufferStatusError ? failure(done.error, "the GPU could not finish the denoising") : std::expected<void, Failure>{};
-            run->outcome = run->outcome.and_then([&] { return part; });
+            run->outcome = std::move(run->outcome).and_then([&] {
+                return done.status == MTLCommandBufferStatusError ? failure(done.error, "the GPU could not finish the denoising") : std::expected<void, Failure>{};
+            });
             dispatch_group_leave(run->parts);
         }];
     });
@@ -164,8 +165,9 @@ struct Plane {
         const auto crossed = [&](std::uint64_t mine, std::uint64_t theirs) {
             return NSIntersectionRange(NSMakeRange(mine + offset, length(extent)), NSMakeRange(theirs + other.offset, other.length(extent))).length != 0U;
         };
-        const auto mapped = [](id<MTLBuffer> held) static { return held.storageMode == MTLStorageModeShared ? std::bit_cast<std::uint64_t>(held.contents) : 0U; };
-        return crossed(buffer.gpuAddress, other.buffer.gpuAddress) || (mapped(buffer) != 0U && mapped(other.buffer) != 0U && crossed(mapped(buffer), mapped(other.buffer)));
+        return crossed(buffer.gpuAddress, other.buffer.gpuAddress)
+               || (buffer.storageMode == MTLStorageModeShared && other.buffer.storageMode == MTLStorageModeShared
+                   && crossed(std::bit_cast<std::uint64_t>(buffer.contents), std::bit_cast<std::uint64_t>(other.buffer.contents)));
     }
 };
 
@@ -363,19 +365,22 @@ struct denoising_filter {
             const auto recorded = record(request, run);
             const bool notify = recorded && request.finished != nullptr;
             const bool wait = !notify || request.cancelled != nullptr || request.share != nullptr;
-            std::ranges::for_each(filled(wait ? run->parts : nil), [](dispatch_group_t parts) static { dispatch_group_wait(parts, DISPATCH_TIME_FOREVER); });
+            const auto finished = request.finished;
+            void* const _Nullable context = request.context;
+            const auto completion = ^{
+                void* _Nullable error = nullptr;
+                const auto status = reported(&error, [&] { return run->outcome; });
+                finished(context, status, error);
+            };
             const auto tell = [&] -> std::expected<void, Failure> {
-                const auto ended = run;
-                const auto finished = request.finished;
-                void* const _Nullable context = request.context;
-                dispatch_group_notify(run->parts, reports_, ^{
-                    void* _Nullable error = nullptr;
-                    const auto status = reported(&error, [&] { return ended->outcome; });
-                    finished(context, status, error);
-                });
+                dispatch_group_notify(run->parts, reports_, completion);
                 return {};
             };
-            return notify ? tell() : drained(recorded, run->outcome);
+            const auto join = [&] {
+                dispatch_group_wait(run->parts, DISPATCH_TIME_FOREVER);
+                return notify ? tell() : drained(recorded, run->outcome);
+            };
+            return wait ? join() : tell();
         });
     }
 
@@ -507,37 +512,31 @@ private:
                 .output = picture.cleaned
             };
         };
-        const auto passes =
-            std::array{first(denoising_kind_albedo, pictures[0]), first(denoising_kind_normal, pictures[1]), pictures[2].transform(last)} | std::views::join | std::ranges::to<std::vector>();
-        const auto span = 1.0 / static_cast<double>(passes.size());
+        const std::array guides{first(denoising_kind_albedo, pictures[0]), first(denoising_kind_normal, pictures[1])};
+        const auto count = std::ranges::distance(guides | std::views::join);
+        const auto span = 1.0 / static_cast<double>(count + 1);
+        const auto perform = [&](oidn::FilterRef filter, std::ptrdiff_t index) {
+            Progress progress{.cancelled = request.cancelled, .share = request.share, .done = static_cast<double>(index) * span, .span = span};
+            const bool followed = progress.cancelled != nullptr || progress.share != nullptr;
+            filter.setProgressMonitorFunction(followed ? static_cast<oidn::ProgressMonitorFunction>(advanced) : nullptr, followed ? &progress : nullptr);
+            followed ? filter.execute() : filter.executeAsync();
+            return answered(device_);
+        };
         const auto entering = [&](const Placed& placed) {
             const id<MTLTexture> from = placed.copied;
             return laid(placed.source, extent).transform([&](id<MTLTexture> into) { return Copy{.from = from, .into = into}; });
         };
-        const auto leaving = [&](const Placed& placed) {
-            const id<MTLTexture> into = request.output;
-            return laid(placed.cleaned, extent).transform([&](id<MTLTexture> from) { return Copy{.from = from, .into = into}; });
+        const auto leaving = [&] { return laid(pictures.back()->cleaned, extent).and_then([&](id<MTLTexture> from) { return copy(std::array{Copy{.from = from, .into = request.output}}); }); };
+        const auto prepare = [&](const auto& entry) {
+            const auto& [index, pass] = entry;
+            return committed(request, pass, layout).and_then([&](oidn::FilterRef filter) { return perform(std::move(filter), index); });
         };
-        const auto copied = [&](const std::vector<Copy>& pairs) { return copy(pairs); };
-        return committed(request, passes.back(), layout)
-            .and_then([&](const oidn::FilterRef&) { return traverse(pictures | std::views::join | std::views::filter([](const Placed& placed) static { return placed.copied != nil; }), entering); })
-            .and_then(copied)
-            .and_then([&] {
-                return each(std::views::enumerate(passes), [&](const auto& entry) {
-                    const auto& [index, pass] = entry;
-                    return perform(request, pass, layout, Progress{.cancelled = request.cancelled, .share = request.share, .done = static_cast<double>(index) * span, .span = span});
-                });
-            })
-            .and_then([&] { return traverse(pictures | std::views::drop(layout.direct ? 3 : 2) | std::views::join, leaving); })
-            .and_then(copied);
-    }
-
-    auto perform(const denoising_request& request, const Pass& pass, const Layout& layout, Progress progress) -> std::expected<void, Failure> {
-        const bool followed = progress.cancelled != nullptr || progress.share != nullptr;
-        return committed(request, pass, layout).and_then([&](oidn::FilterRef filter) {
-            filter.setProgressMonitorFunction(followed ? static_cast<oidn::ProgressMonitorFunction>(advanced) : nullptr, &progress);
-            followed ? filter.execute() : filter.executeAsync();
-            return answered(device_);
+        return committed(request, last(*pictures.back()), layout).and_then([&](oidn::FilterRef final) {
+            return traverse(pictures | std::views::join | std::views::filter([](const Placed& placed) static { return placed.copied != nil; }), entering)
+                .and_then([&](const std::vector<Copy>& pairs) { return copy(pairs); })
+                .and_then([&] { return each(std::views::enumerate(guides | std::views::join), prepare); })
+                .and_then([&] { return perform(std::move(final), count); })
+                .and_then([&] { return layout.direct ? std::expected<void, Failure>{} : leaving(); });
         });
     }
 
@@ -562,7 +561,7 @@ private:
             const auto bind = [&](const char* name, const Plane& plane) {
                 filter.setImage(name, device_.newBuffer(plane.buffer), plane.channels(), setup.width, setup.height, plane.offset, pixel_bytes(plane.format), plane.row);
             };
-            const auto image_slot = [](denoising_kind kind) static -> std::string_view {
+            const auto image_slot = [](denoising_kind kind) static -> const char* {
                 switch (kind) {
                 case denoising_kind_beauty:
                 case denoising_kind_lightmap:
@@ -578,7 +577,7 @@ private:
                 filter.commit();
                 return answered(device_);
             };
-            bind(image_slot(pass.kind).data(), pass.image);
+            bind(image_slot(pass.kind), pass.image);
             std::ranges::for_each(pass.albedo, std::bind_front(bind, "albedo"));
             std::ranges::for_each(pass.normal, std::bind_front(bind, "normal"));
             bind("output", pass.output);
@@ -634,6 +633,7 @@ private:
 
 auto denoising_filter_create(METAL_OBJECT(MTLCommandQueue) queue, denoising_filter* _Nullable* _Nonnull filter, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return reported(error, [&] {
+        *filter = nullptr;
         return valid({{.holds = queue != nil, .reason = "a denoiser needs a command queue"}}).and_then([&] {
             DNOWatchedQueue* const watched = [[DNOWatchedQueue alloc] initWithQueue:queue];
             std::ignore = oidn::getError();

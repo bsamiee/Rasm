@@ -116,37 +116,28 @@ auto proximity(const Reader& reader, std::span<double> stack, std::size_t top, c
     return first + 1U;
 }
 
-auto in_group_of(const Rows& rows, std::uint32_t part, std::optional<std::uint32_t> target) noexcept [[clang::nonallocating]] -> bool {
-    const std::uint32_t group = rows.parts[part].group;
-    return target == group || in_group(rows, group, target);
-}
-
-auto hovered_in(const Reader& reader, std::uint32_t part) noexcept [[clang::nonallocating]] -> bool {
-    const Evaluation& evaluation = reader.evaluation();
-    return !evaluation.complete && evaluation.placements[part].state != rhino_style_state_disabled && in_group_of(reader.rows(), part, reader.list().interaction.hovered);
-}
-
-auto focused_in(const Reader& reader, std::uint32_t part) noexcept [[clang::nonallocating]] -> bool {
-    const Evaluation& evaluation = reader.evaluation();
-    const Interaction& interaction = reader.list().interaction;
-    return !evaluation.complete && evaluation.placements[part].state != rhino_style_state_disabled && (interaction.focus_viewport == 0U || interaction.focus_viewport == evaluation.viewport)
-           && in_group_of(reader.rows(), part, interaction.focused);
+auto active_in(const Reader& reader, std::uint32_t part, rhino_style_state state) noexcept [[clang::nonallocating]] -> bool {
+    const auto& evaluation = reader.evaluation();
+    const auto& interaction = reader.list().interaction;
+    const bool focus = state == rhino_style_state_focused;
+    const auto viewport = focus ? interaction.focus_viewport : interaction.hover_viewport;
+    const auto target = focus ? interaction.focused : interaction.hovered;
+    const auto group = reader.rows().parts[part].group;
+    return !evaluation.complete && evaluation.placements[part].state != rhino_style_state_disabled && (viewport == 0U || viewport == evaluation.viewport)
+           && (target == group || in_group(reader.rows(), group, target));
 }
 
 auto in_state(const Reader& reader, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> double {
-    const std::uint32_t asked = operation.second - 1U;
-    const bool hover = asked == rhino_style_state_hover;
-    const bool focus = asked == rhino_style_state_focused;
-    const bool stands = !hover && !focus && asked == std::to_underlying(placement_of(reader, operation).state);
-    return static_cast<double>(stands || (hover && hovered_in(reader, operation.component)) || (focus && focused_in(reader, operation.component)));
+    const auto asked = static_cast<rhino_style_state>(operation.second - 1U);
+    return static_cast<double>(asked == rhino_style_state_hover || asked == rhino_style_state_focused ? active_in(reader, operation.component, asked) : placement_of(reader, operation).state == asked);
 }
 
 auto state_weight(const Reader& reader, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> double {
     const Placement& part = placement_of(reader, operation);
     const auto has = [mask = operation.second](rhino_style_state state) noexcept { return (mask & (1U << std::to_underlying(state))) != 0U; };
     const auto weight = [&has](rhino_style_state state) noexcept { return has(state) ? 1.0 : 0.0; };
-    const bool focused = has(rhino_style_state_focused) && focused_in(reader, operation.component);
-    const bool hovered = has(rhino_style_state_hover) && part.state == rhino_style_state_selected && hovered_in(reader, operation.component);
+    const bool focused = has(rhino_style_state_focused) && active_in(reader, operation.component, rhino_style_state_focused);
+    const bool hovered = has(rhino_style_state_hover) && part.state == rhino_style_state_selected && active_in(reader, operation.component, rhino_style_state_hover);
     return focused || hovered ? 1.0 : std::lerp(weight(part.previous_state), weight(part.state), part.entry);
 }
 

@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #import <Metal/Metal.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -59,9 +55,9 @@ TEST_CASE("The cut of an open mesh fills where its curve closes, whichever faces
         },
         std::array{test::metal::Supplied{.role = viewport_model_role_bodies, .object = stage.buffer(std::array{placed.row})}},
         placed.reached);
-    const auto facing = stage.texels(normals);
-    const auto name = stage.texels<std::array<std::uint32_t, 2>>(names);
-    scene.each_pixel(stage.texels(places), [&](std::uint32_t column, std::uint32_t row, const std::array<float, 4>& place) {
+    const auto facing = test::metal::Operation_stage::texels(normals);
+    const auto name = test::metal::Operation_stage::texels<std::array<std::uint32_t, 2>>(names);
+    scene.each_pixel(test::metal::Operation_stage::texels(places), [&](std::uint32_t column, std::uint32_t row, const std::array<float, 4>& place) {
         const auto at = (row * scene.side) + column;
         const auto [object, material, cut] = viewport_identity_unpacked(simd_uint2{name[at][0], name[at][1]});
         CAPTURE(column, row);

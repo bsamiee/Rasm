@@ -1,3 +1,4 @@
+#import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <benchmark/benchmark_api.h>
 #include <benchmark/state.h>
@@ -88,7 +89,8 @@ auto view_of(id<MTLDevice> device, Extent extent) -> std::expected<View, std::st
         .enlarged = plane(device, extent, MTLPixelFormatRGBA16Float, MTLStorageModePrivate),
         .between = plane(device, extent, MTLPixelFormatRGBA16Float, MTLStorageModePrivate)
     };
-    return call<reconstruction_scaler_create>(device, std::out_ptr(view.scaler)).transform([&] { return std::move(view); });
+    const auto opened = call<reconstruction_scaler_create>(device, std::out_ptr(view.scaler));
+    return opened.transform([&] { return std::move(view); });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -124,25 +126,33 @@ auto draw(View& view, bool interpolates, bool resets) -> std::expected<double, s
     }
 }
 
-auto light_of(const View& view, id<MTLTexture> picture) -> double {
+auto light_of(const View& view, id<MTLTexture> picture) -> std::expected<double, std::string> {
     const auto row = picture.width * sizeof(Texel);
-    const id<MTLBuffer> bytes = [picture.device newBufferWithLength:row * picture.height options:MTLResourceStorageModeShared];
+    NS_VALID_UNTIL_END_OF_SCOPE const id<MTLBuffer> bytes = [picture.device newBufferWithLength:row * picture.height options:MTLResourceStorageModeShared];
     const id<MTLCommandBuffer> commands = [view.queue commandBuffer];
     const id<MTLBlitCommandEncoder> encoder = [commands blitCommandEncoder];
-    [encoder copyFromTexture:picture
-                     sourceSlice:0U
-                     sourceLevel:0U
-                    sourceOrigin:MTLOriginMake(0U, 0U, 0U)
-                      sourceSize:MTLSizeMake(picture.width, picture.height, 1U)
-                        toBuffer:bytes
-               destinationOffset:0U
-          destinationBytesPerRow:row
-        destinationBytesPerImage:row * picture.height];
-    [encoder endEncoding];
-    [commands commit];
-    [commands waitUntilCompleted];
-    const auto texels = test::metal::buffer_span<const Texel>(bytes);
-    return std::ranges::fold_left(texels | std::views::transform([](const Texel& texel) static { return static_cast<double>(texel.lanes[0]); }), 0.0, std::plus{}) / static_cast<double>(texels.size());
+    const auto read = [&](id<MTLBuffer> _Nonnull destination) -> std::expected<double, std::string> {
+        [encoder copyFromTexture:picture
+                         sourceSlice:0U
+                         sourceLevel:0U
+                        sourceOrigin:MTLOriginMake(0U, 0U, 0U)
+                          sourceSize:MTLSizeMake(picture.width, picture.height, 1U)
+                            toBuffer:destination
+                   destinationOffset:0U
+              destinationBytesPerRow:row
+            destinationBytesPerImage:row * picture.height];
+        [encoder endEncoding];
+        [commands commit];
+        [commands waitUntilCompleted];
+        const auto mean = [&] {
+            const auto texels = test::metal::buffer_span<const Texel>(destination);
+            const auto total = std::ranges::fold_left(texels | std::views::transform([](const Texel& texel) static { return static_cast<double>(texel.lanes[0]); }), 0.0, std::plus{});
+            return total / static_cast<double>(texels.size());
+        };
+        return commands.status == MTLCommandBufferStatusCompleted ? std::expected<double, std::string>{mean()}
+                                                                  : std::unexpected{std::string{graphics::scheduling::text(commands.error.localizedDescription)}};
+    };
+    return bytes != nil && encoder != nil ? read(bytes) : std::expected<double, std::string>{std::unexpect, "Cannot allocate the reconstruction readback"};
 }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
@@ -151,9 +161,10 @@ auto reconstruct(benchmark::State& state, bool interpolates) -> void {
     const id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     auto prepared = device != nil ? view_of(device, extent_of(state)) : std::expected<View, std::string>{std::unexpect, "Cannot find a Metal device"};
     const auto measured = prepared.and_then([&](View& view) {
-        return measure_gpu(state, [&] { return draw(view, interpolates, false); }).and_then([&] { return draw(view, interpolates, true); }).transform([&](double) {
-            return std::abs(light_of(view, interpolates ? view.between : view.enlarged) - double{level}) < 0.1 * double{level};
-        });
+        return measure_gpu(state, [&] { return draw(view, interpolates, false); })
+            .and_then([&] { return draw(view, interpolates, true); })
+            .and_then([&](double) { return light_of(view, interpolates ? view.between : view.enlarged); })
+            .transform([](double light) static { return std::abs(light - double{level}) < 0.1 * double{level}; });
     });
     verify(state, measured.value_or(false), measured.error_or("The view lost the light it was drawn with"));
 }

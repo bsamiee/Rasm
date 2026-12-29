@@ -1,6 +1,7 @@
 #pragma once
 
 #import <Metal/Metal.h>
+#include <magic_enum/magic_enum.hpp>
 
 #include <array>
 #include <cstddef>
@@ -89,7 +90,7 @@ private:
     auto find(const Pass::Format& format, const Stage& stage) const -> std::optional<id<MTLRenderPipelineState>>;
 
     id<MTLDevice> _Nonnull device_;
-    std::array<std::array<id<MTLDepthStencilState>, 2>, 3> depths_;
+    std::array<std::array<id<MTLDepthStencilState>, 2>, magic_enum::enum_count<Depth_test::Shown>()> depths_;
     std::vector<Compiled> compiled_{};
     values::Unfair_lock gate_{};
 };

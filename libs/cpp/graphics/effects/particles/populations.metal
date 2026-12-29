@@ -36,7 +36,7 @@ struct Population_fields {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Use>
-[[gnu::always_inline]] static inline auto followed(const device uchar* const fields, const effect_population_emission emission, const Use use) {
+[[gnu::always_inline]] static inline auto followed(const device uchar* const fields, constant effect_population_emission& emission, const Use use) {
     const Population_fields host{Field_textures::behind(fields, float2(1.0F)), transform(emission.within)};
     const Field_site origin(Surface_location{float3(0.0F), float3(0.0F), float3(0.0F)}, emission.population.elements.time);
     const auto read = [&](const uint first) __attribute__((always_inline)) {
@@ -46,7 +46,7 @@ template <typename Use>
 }
 
 template <typename Store>
-[[gnu::always_inline]] static inline auto emitted(const effect_population_emission emission, const device uchar* const fields, const uint3 cell, const Store store) -> uint {
+[[gnu::always_inline]] static inline auto emitted(constant effect_population_emission& emission, const device uchar* const fields, const uint3 cell, const Store store) -> uint {
     const float2 origin(emission.origin);
     const Population_view view{.at = origin + (float2(cell.xy) + 0.5F) * emission.tile, .stratum = int(cell.z)};
     const auto reach = [&](const float, const float, const Scatter_lattice) { return M_SQRT1_2_F * emission.tile; };
@@ -162,16 +162,14 @@ INSTANTIATE_EFFECT(effect_population_layer);
     metal::texture2d<float, metal::access::read> sites [[texture(1)]],
     constant effect_population_relaxation& relaxation [[buffer(0)]]) {
     const uint2 position = grid_position();
-    constexpr int around = 2;
-    constexpr uint span = 2U * uint(around) + 1U;
     const auto drawn = [&] {
         const float2 offset = unit_draws(int4(int2(position), 0, 0), relaxation.seed).xy - 0.5F;
         return float4(offset, Scatter::even_rank(0.5F, int3(int2(position), 0), relaxation.seed, 1.0F), 1.0F);
     };
     const auto relaxed = [&] {
         const float4 held = sites.read(position);
-        const float2 push = fold(Steps<span * span>(), float2(0.0F), [&](const uint index, const float2 sum) {
-            const int2 step = int2(int(index % span), int(index / span)) - around;
+        const float2 push = fold(Steps<effect_population_neighbors>(), float2(0.0F), [&](const uint index, const float2 sum) {
+            const int2 step = int2(int(index % effect_population_span), int(index / effect_population_span)) - effect_population_radius;
             const float2 apart = held.xy - (float2(step) + texel(sites, int2(position) + step, shading_texture_wrap_periodic, shading_texture_wrap_periodic).xy);
             const float distance = metal::length(apart);
             const float near = metal::max(1.0F - distance / relaxation.reach, 0.0F);

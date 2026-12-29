@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <expected>
 #include <iterator>
-#include <limits>
 #include <numbers>
 #include <ranges>
 #include <span>
@@ -19,7 +18,9 @@
 #include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+#include "graphics/shading/primitives.h"
 #include "graphics/simulation/domain.hxx"
+#include "graphics/simulation/particles/state.h"
 #include "ocean.hxx"
 
 namespace graphics::simulation {
@@ -42,7 +43,6 @@ using scheduling::within_limits;
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr auto water_density = 1000.0F;
-constexpr auto full_turn = 2.0F * std::numbers::pi_v<float>;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -88,7 +88,7 @@ auto wind_sea(const simulation_ocean_sea& sea) -> simulation_ocean_system {
 auto arrived(const simulation_ocean_swell& swell) -> simulation_ocean_system {
     constexpr auto bell_deviation = 0.9068997F;
     const auto deviation = swell.height / 4.0F;
-    const auto peak = full_turn / swell.period;
+    const auto peak = simulation_ocean_full_turn / swell.period;
     return {
         .heading = heading_of(swell.heading),
         .peak = peak,
@@ -128,7 +128,8 @@ auto laddered(std::span<const simulation_ocean_system> systems, const simulation
     const auto ratio = static_cast<float>(side) / 9.0F;
     const auto step = repeats ? std::max(std::floor(ratio), 2.0F) : ratio;
     const auto rung = [&](float size) { return std::log(size) / std::log(step); };
-    const auto longest = std::ranges::fold_left(systems, sea.shortest, [&](float held, const simulation_ocean_system& system) { return std::max(held, full_turn / wave_of(system.peak, sea.depth)); });
+    const auto longest =
+        std::ranges::fold_left(systems, sea.shortest, [&](float held, const simulation_ocean_system& system) { return std::max(held, simulation_ocean_full_turn / wave_of(system.peak, sea.depth)); });
     const auto first = repeats ? rung(sea.tile) : std::ceil(rung(waves_across * longest) - 1.0e-4F);
     const auto wanted = std::ceil(first - rung(finest_share * static_cast<float>(side) * sea.shortest)) + 1.0F;
     const auto size = [&](std::uint32_t band) {
@@ -155,13 +156,13 @@ auto sloped(effect_water_bands bands, std::span<const simulation_ocean_system> s
     constexpr auto steps = 160U;
     const auto width = static_cast<float>(side);
     const std::span sizes = std::span{bands.sizes}.first(bands.count);
-    const auto longest = full_turn / sizes.front();
+    const auto longest = simulation_ocean_full_turn / sizes.front();
     const auto octaves = std::log(std::numbers::pi_v<float> * width / sizes.back() / longest) / float{steps};
     Slopes raised{};
     std::ranges::for_each(std::views::indices(steps), [&](std::uint32_t at) {
         const auto wave = longest * std::exp(octaves * (static_cast<float>(at) + 0.5F));
         const auto pulse = simulation_ocean_pulse_of(wave, sea.depth, sea.tension / water_density);
-        const auto gain = gain_at(sea, full_turn / wave);
+        const auto gain = gain_at(sea, simulation_ocean_full_turn / wave);
         std::ranges::for_each(systems, [&](const simulation_ocean_system& system) {
             const auto risen = simulation_ocean_density(system, wave, pulse) * wave * wave * octaves;
             const auto slopes = turned_by(system, pulse.omega).scaled(risen * wave * wave);
@@ -219,7 +220,7 @@ auto spectra_of(const simulation_ocean_sea& sea, const effect_water_bands& bands
     simulation_ocean_spectra spectra{
         .depth = sea.depth,
         .tension = sea.tension / water_density,
-        .repeat = sea.repeat > 0.0F ? full_turn / sea.repeat : 0.0F,
+        .repeat = sea.repeat > 0.0F ? simulation_ocean_full_turn / sea.repeat : 0.0F,
         .count = static_cast<std::uint32_t>(systems.size()),
         .gain_count = sea.gain_count,
         .seed = sea.seed

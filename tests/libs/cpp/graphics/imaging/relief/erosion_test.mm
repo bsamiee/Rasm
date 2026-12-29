@@ -97,9 +97,9 @@ TEST_CASE("Rates act by the meter, so still water dries and clears alike at ever
                 {settings, domain, dose},
                 {},
                 {},
-                {{imaging_erosion_constant_crossings, false}, {imaging_erosion_constant_arrivals, false}});
+                {{.index = imaging_erosion_constant_crossings, .value = false}, {.index = imaging_erosion_constant_arrivals, .value = false}});
         };
-        const std::vector still(side * side, std::array{1.0F, 0.0F, 1.0F, static_cast<float>(load)});
+        const std::vector still(std::size_t{side} * side, std::array{1.0F, 0.0F, 1.0F, static_cast<float>(load)});
         image.each_pixel(std::ranges::fold_left(std::views::indices(steps), still, stepped), [&](std::size_t x, std::size_t y, const auto& state) {
             CAPTURE(x, y);
             CHECK_THAT(double{state[0]}, Catch::Matchers::WithinAbs(1.0, 1e-5));
@@ -131,7 +131,7 @@ TEST_CASE("Coarse erosion refines onto finer relief, keeping its detail and ever
                     {.index = 6, .texture = nil},
                     {.index = 7, .texture = ground.levels(domain, detail)},
                     {.index = 18, .texture = nil}},
-            .constants = {{imaging_erosion_constant_crossings, false}}
+            .constants = {{.index = imaging_erosion_constant_crossings, .value = false}}
         });
         image.each_pixel(refined, [&](std::size_t x, std::size_t y, const auto& state) {
             CAPTURE(x, y);
@@ -171,7 +171,7 @@ TEST_CASE("One storm takes from rammed earth and from limestone what each loses 
     const Ground wall{};
     const auto hardness = wall.lane([](std::uint32_t, std::uint32_t y) static { return y < side / 2U ? 0.15 : 0.3; });
     const auto states = wall.worn(asked, flat, {{.role = imaging_erosion_role_hardness, .object = hardness}});
-    const auto a_year = [&](std::uint32_t row) { return -double{states[row * side][0]} * rain_a_year / double{asked.process.storm.rain * asked.process.storm.storms}; };
+    const auto a_year = [&](std::uint32_t row) { return -double{states[std::size_t{row} * side][0]} * rain_a_year / double{asked.process.storm.rain * asked.process.storm.storms}; };
     CAPTURE(a_year(8U), a_year(24U));
     CHECK((a_year(8U) > 0.1e-3 && a_year(8U) < 3.5e-3));
     CHECK((a_year(24U) > 7e-6 && a_year(24U) < 45e-6));
@@ -211,7 +211,10 @@ TEST_CASE("Wind clears open ground past the still air behind a ridge, lays there
     const auto ridge = [](std::uint32_t at) static { return at == 4U || at == 5U ? height : 0.0; };
     const imaging_erosion asked{
         .domain = domain_of(1.0F),
-        .process = {.storm = {.up = {0.0F, 0.0F, 1.0F}, .push = {blowing, 0.0F}, .wake = wake, .storms = 31.0F}, .ground = {.travel = 31.0F, .repose = 0.5F, .strength = 1.0e6F, .settling = 3.0F}}
+        .process = {
+            .storm = {.up = {.x = 0.0F, .y = 0.0F, .z = 1.0F}, .push = {blowing, 0.0F}, .wake = wake, .storms = 31.0F},
+            .ground = {.travel = 31.0F, .repose = 0.5F, .strength = 1.0e6F, .settling = 3.0F}
+        }
     };
     const Ground ground{};
     const auto blown = [&](auto lying) {
@@ -231,7 +234,8 @@ TEST_CASE("Wind clears open ground past the still air behind a ridge, lays there
 TEST_CASE("Loose grains slide to their angle of repose and keep their volume", "[gpu][relief]") {
     const float repose = GENERATE(0.4F, 0.8F);
     const imaging_erosion asked{
-        .domain = domain_of(1.0F, shading_texture_wrap_clamp), .process = {.storm = {.up = {0.0F, 0.0F, 1.0F}, .storms = 1.0F}, .ground = {.travel = 31.0F, .repose = repose, .strength = 1.0e6F}}
+        .domain = domain_of(1.0F, shading_texture_wrap_clamp),
+        .process = {.storm = {.up = {.x = 0.0F, .y = 0.0F, .z = 1.0F}, .storms = 1.0F}, .ground = {.travel = 31.0F, .repose = repose, .strength = 1.0e6F}}
     };
     const Ground ground{};
     const auto pile = [](std::uint32_t x, std::uint32_t y) static { return std::max(0.0, 8.0 - 2.0 * std::hypot(x - 15.5, y - 15.5)); };

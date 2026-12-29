@@ -2,7 +2,12 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+#include "primitives.h"
 #include "weather.h"
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+CONSTANT float shading_climate_year_hours = 365.25F * 24.0F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -127,15 +132,20 @@ static inline float shading_climate_evaporation(const float temperature, const f
 
 // --- [FACES]
 
-MEANING("Light of a year on a face, whose normal is stated to the north, up and to the east") MEMBER(shading_climate_light, received(self:facing:)) static inline float shading_climate_light_on(
-    const shading_climate_light light, const packed_float3 normal) {
+static inline float shading_climate_beam_on(const shading_climate_light light, const packed_float3 normal) {
     const float north = normal.x;
     const float up = normal.y;
     const float east = normal.z;
     const float straight = light.toward.x * north + light.toward.y * up;
     const float sideways = light.beam - light.across.x - light.across.z;
     const float squared = light.across.x * north * north + 2.0F * light.across.y * north * up + light.across.z * up * up + sideways * east * east;
-    const float struck = 0.25F * light.beam + 0.5F * straight + 0.15625F * (3.0F * squared - light.beam);
+    return 0.25F * light.beam + 0.5F * straight + 0.15625F * (3.0F * squared - light.beam);
+}
+
+MEANING("Light of a year on a face, whose normal is stated to the north, up and to the east") MEMBER(shading_climate_light, received(self:facing:)) static inline float shading_climate_light_on(
+    const shading_climate_light light, const packed_float3 normal) {
+    const float up = normal.y;
+    const float struck = shading_climate_beam_on(light, normal);
     return (struck > 0.0F ? struck : 0.0F) + 0.5F * (light.sky * (1.0F + up) + light.ground * (1.0F - up));
 }
 
@@ -215,6 +225,8 @@ shading_climate_rain_on(const shading_climate climate, const packed_float3 norma
 
 [[gnu::nothrow]] MEANING("What a year brings to a place, summed over its months: light from every side, how fast water dries, frosts and wet hours")
 PROPERTY(shading_climate, year) shading_climate_year shading_climate_year_of(const shading_climate* _Nonnull climate);
+
+[[gnu::nothrow]] MEANING("Meters of water the air takes in a year, averaged over all upright faces") float shading_climate_drying_around(const shading_climate_year* _Nonnull year);
 
 [[gnu::nothrow]] MEANING("The storm of one day of rain in its mean year, at midsummer for a season of 1 and midwinter for -1, in a scene where north lies this far from -z toward x")
 MEMBER(shading_climate, storm(self:season:north:seed:)) shading_weather_spell

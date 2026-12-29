@@ -295,7 +295,7 @@ auto Pipelines::open(id<MTLDevice> device, const Opening& opening) -> std::expec
     const auto stored = [&] {
         const auto file = [](const scheduling_shaders& shaders) static { return std::filesystem::path{shaders.path != nullptr ? shaders.path : ""}; };
         const auto beside = [](std::filesystem::path path) static { return path.empty() ? embedded_archive() : path.replace_extension(archive_suffix); };
-        auto paths = std::views::concat(opening.shaders | std::views::transform(file), opening.library_paths) | std::views::transform(beside);
+        const auto paths = std::views::concat(opening.shaders | std::views::transform(file), opening.library_paths) | std::views::transform(beside);
         const auto embedded = opening.libraries.size() > opening.library_paths.size() ? std::optional{embedded_archive()} : std::nullopt;
         std::vector<Archive> archives{};
         std::set<std::filesystem::path> seen{};

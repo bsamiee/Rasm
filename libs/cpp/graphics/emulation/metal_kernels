@@ -177,7 +177,7 @@ inline auto dispatch_threads_per_threadgroup() -> vec<uint, 3> { return counts_o
 
 inline auto threadgroup_position_in_grid() -> vec<uint, 3> { return bound.position / dispatch_threads_per_threadgroup(); }
 
-inline auto threadgroups_per_grid() -> vec<uint, 3> { return (threads_per_grid() + dispatch_threads_per_threadgroup() - 1U) / dispatch_threads_per_threadgroup(); }
+inline auto threadgroups_per_grid() -> vec<uint, 3> { return (threads_per_grid() - 1U) / dispatch_threads_per_threadgroup() + 1U; }
 
 inline auto thread_position_in_threadgroup() -> vec<uint, 3> { return bound.position % dispatch_threads_per_threadgroup(); }
 

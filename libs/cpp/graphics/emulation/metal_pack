@@ -46,10 +46,10 @@ constexpr auto each_color(const vec<float, 4> value, float (*const step)(float))
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#define PACKED_FORMAT(name, count, Signed, ...)                                                                                                                                                         \
-    constexpr auto pack_float_to_##name(const vec<float, count> value) -> uint { return emulation::Packing<Signed, __VA_ARGS__>::packed(value); }                                                       \
-    constexpr auto pack_half_to_##name(const vec<half, count> value) -> uint { return emulation::Packing<Signed, __VA_ARGS__>::packed(vec<float, count>(value)); }                                      \
-    constexpr auto unpack_##name##_to_float(const uint code) -> vec<float, count> { return emulation::Packing<Signed, __VA_ARGS__>::unpacked(code); }                                                   \
+#define PACKED_FORMAT(name, count, Signed, ...) \
+    constexpr auto pack_float_to_##name(const vec<float, count> value) -> uint { return emulation::Packing<Signed, __VA_ARGS__>::packed(value); } \
+    constexpr auto pack_half_to_##name(const vec<half, count> value) -> uint { return emulation::Packing<Signed, __VA_ARGS__>::packed(vec<float, count>(value)); } \
+    constexpr auto unpack_##name##_to_float(const uint code) -> vec<float, count> { return emulation::Packing<Signed, __VA_ARGS__>::unpacked(code); } \
     constexpr auto unpack_##name##_to_half(const uint code) -> vec<half, count> { return vec<half, count>(emulation::Packing<Signed, __VA_ARGS__>::unpacked(code)); }
 
 PACKED_FORMAT(unorm4x8, 4, false, 8, 8, 8, 8)

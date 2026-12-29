@@ -86,20 +86,22 @@ namespace emulation {
 template <typename T, typename Step>
 auto settled(volatile atomic<T>* const held, const memory_order order, const Step step) -> T {
     T before = atomic_load_explicit(held, memory_order_relaxed);
-    for (T next = step(before); !__atomic_compare_exchange(&held->value, &before, &next, true, int(order), __ATOMIC_RELAXED);) next = step(before);
+    for (T next = step(before); !__atomic_compare_exchange(&held->value, &before, &next, true, int(order), __ATOMIC_RELAXED);) {
+        next = step(before);
+    }
     return before;
 }
 
 }
 
-#define ATOMIC_FETCH(name, ...)                                                                                                                                                                         \
-    template <typename T>                                                                                                                                                                               \
-    auto atomic_fetch_##name##_explicit(volatile atomic<T>* const held, const std::type_identity_t<T> b, const memory_order order, const auto...) -> T {                                                \
-        return emulation::settled(held, order, [&](const T a) { return T(__VA_ARGS__); });                                                                                                                         \
-    }                                                                                                                                                                                                   \
-    template <typename T>                                                                                                                                                                               \
-    auto atomic_fetch_##name(volatile atomic<T>* const held, const std::type_identity_t<T> b) -> T {                                                                                                    \
-        return atomic_fetch_##name##_explicit(held, b, memory_order_seq_cst);                                                                                                                           \
+#define ATOMIC_FETCH(name, ...) \
+    template <typename T> \
+    auto atomic_fetch_##name##_explicit(volatile atomic<T>* const held, const std::type_identity_t<T> b, const memory_order order, const auto...) -> T { \
+        return emulation::settled(held, order, [&](const T a) { return T(__VA_ARGS__); }); \
+    } \
+    template <typename T> \
+    auto atomic_fetch_##name(volatile atomic<T>* const held, const std::type_identity_t<T> b) -> T { \
+        return atomic_fetch_##name##_explicit(held, b, memory_order_seq_cst); \
     }
 
 ATOMIC_FETCH(add, a + b)
@@ -107,7 +109,7 @@ ATOMIC_FETCH(sub, a - b)
 ATOMIC_FETCH(min, metal::min(a, b))
 ATOMIC_FETCH(max, metal::max(a, b))
 ATOMIC_FETCH(or, a | b)
-ATOMIC_FETCH(and, a & b)
+ATOMIC_FETCH(and, a& b)
 ATOMIC_FETCH(xor, a ^ b)
 
 #undef ATOMIC_FETCH

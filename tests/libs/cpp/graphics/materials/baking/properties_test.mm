@@ -14,6 +14,7 @@
 #include <format>
 #include <functional>
 #include <latch>
+#include <memory>
 #include <ranges>
 #include <set>
 #include <span>
@@ -22,6 +23,7 @@
 #include <thread>
 #include <vector>
 
+#include "data/outcomes/borrowed.hxx"
 #include "graphics/materials/interface_digest.h"
 #include "materials/library.hxx"
 #include "metal/compute_harness.hxx"
@@ -36,7 +38,6 @@ using test::material::color_and_roughness;
 using test::material::Library;
 using test::material::Node;
 using test::material::Region;
-using test::material::span_of;
 using test::metal::checked;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -79,7 +80,7 @@ auto chained(const material_stage& stage, const material_preset& preset) -> std:
 }
 
 auto cases_of(const material_stage& stage) -> std::vector<Case> {
-    return span_of(stage.presets, stage.preset_count)
+    return data::outcomes::borrowed(stage.presets, stage.preset_count)
            | std::views::transform([&](const material_preset& preset) { return Case{.name = std::format("{}/{}", stage.name, preset.name), .chain = chained(stage, preset)}; })
            | std::ranges::to<std::vector>();
 }
@@ -180,15 +181,14 @@ TEST_CASE("a listing that differs from its shader library opens none", "[refusal
         NSMutableDictionary* const listing =
             checked(test::metal::present([NSJSONSerialization JSONObjectWithData:beside options:NSJSONReadingMutableContainers error:nil], test::metal::Compute_failure::library, "listing"));
         change(listing);
-        NSData* const stated = [NSJSONSerialization dataWithJSONObject:listing options:0U error:nil];
+        NS_VALID_UNTIL_END_OF_SCOPE NSData* const stated = [NSJSONSerialization dataWithJSONObject:listing options:0U error:nil];
         const material_source shaders{.shaders = {.path = path.c_str()}, .listing = static_cast<const char*>(stated.bytes), .listing_size = stated.length};
-        material_library* made = nullptr;
+        std::unique_ptr<material_library, std::constant_wrapper<material_library_destroy>> made;
         const auto given = answer([&](void** error) {
             const auto verified = material_interface_verify(materials_interface_digest);
-            return verified == scheduling_status_done ? material_library_open(queue, &shaders, 1U, nullptr, &made, error) : verified;
+            return verified == scheduling_status_done ? material_library_open(queue, &shaders, 1U, nullptr, std::out_ptr(made), error) : verified;
         });
         const bool opened = made != nullptr;
-        material_library_destroy(made);
         CAPTURE(reason, given.message);
         CHECK(given.status == status);
         CHECK(opened == (status == scheduling_status_done));

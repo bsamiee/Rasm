@@ -14,6 +14,7 @@
 #include "graphics/simulation/particles/solver.h"
 #include "graphics/simulation/particles/sources.h"
 #include "graphics/simulation/particles/state.h"
+#include "metal/buffer.hxx"
 #include "metal/operation.hxx"
 
 namespace {
@@ -29,7 +30,9 @@ constexpr auto middle = 50.0F;
 constexpr auto fall = 9.80665;
 
 auto source_of(const simulation_particle_emission& emission, const simulation_particle_birth& birth) -> simulation_particle_shape_source {
-    return {.shape = {.center = {middle, middle, middle}, .extent = {1e-6F, 1e-6F, 1e-6F}, .turn = {0.0F, 0.0F, 0.0F, 1.0F}}, .emission = emission, .birth = birth, .even = 1U};
+    return {
+        .shape = {.center = {.x = middle, .y = middle, .z = middle}, .extent = {.x = 1e-6F, .y = 1e-6F, .z = 1e-6F}, .turn = {0.0F, 0.0F, 0.0F, 1.0F}}, .emission = emission, .birth = birth, .even = 1U
+    };
 }
 
 template <typename Record>
@@ -53,7 +56,7 @@ struct Trial {
         const simulation_particle_step stated{
             .design = &design,
             .domain =
-                {.size = {2.0F * middle, 2.0F * middle, 2.0F * middle},
+                {.size = {.x = 2.0F * middle, .y = 2.0F * middle, .z = 2.0F * middle},
                     .lower = {simulation_side_open, simulation_side_open, simulation_side_open},
                     .upper = {simulation_side_open, simulation_side_open, simulation_side_open}},
             .capacity = capacity,
@@ -62,7 +65,7 @@ struct Trial {
         };
         const std::array next{
             Supplied{.role = simulation_particles_role_particles, .object = stage.buffer(std::vector<simulation_particle>(capacity))},
-            Supplied{.role = simulation_particles_role_order, .object = stage.buffer(std::vector<std::uint32_t>((capacity / 4U + 1U) * 4U))},
+            Supplied{.role = simulation_particles_role_order, .object = stage.buffer(std::vector<std::uint32_t>((capacity / 4UZ + 1UZ) * 4UZ))},
             Supplied{.role = simulation_particles_role_store, .object = stage.buffer(std::vector<simulation_particle_store>(1U))},
             Supplied{.role = simulation_particles_role_homes, .object = stage.buffer(std::vector<simulation_particle_home>(capacity))}
         };
@@ -78,7 +81,8 @@ struct Trial {
 
     template <typename Item>
     auto held(simulation_particles_role role) const -> std::vector<Item> {
-        return test::metal::buffer_span<const Item>(static_cast<id<MTLBuffer>>(before.at(role).object)) | std::ranges::to<std::vector>();
+        const auto buffer = std::ranges::find(before, role, &Supplied::role);
+        return test::metal::buffer_span<const Item>(static_cast<id<MTLBuffer>>(buffer->object)) | std::ranges::to<std::vector>();
     }
 
     auto store() const -> simulation_particle_store { return held<simulation_particle_store>(simulation_particles_role_store_before).front(); }
@@ -86,7 +90,7 @@ struct Trial {
     auto living() const -> std::vector<simulation_particle> {
         const auto particles = held<simulation_particle>(simulation_particles_role_before);
         return held<std::uint32_t>(simulation_particles_role_order_before) | std::views::take(store().living) | std::views::transform([&particles](std::uint32_t place) {
-            return particles.at(place);
+            return particles[place];
         }) | std::ranges::to<std::vector>();
     }
 

@@ -63,7 +63,7 @@ struct Reading {
     }
 };
 
-auto planned(const std::shared_ptr<Reading>& reading) -> Plan { return {imaging_measurement_plan, std::shared_ptr<const imaging_measurement>{reading, &reading->asked}}; }
+auto measurement(const std::shared_ptr<Reading>& reading) -> std::shared_ptr<const imaging_measurement> { return {reading, &reading->asked}; }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
@@ -96,7 +96,7 @@ auto counted(const benchmark::State& state, imaging_scope_kind kind) -> Work {
         return width / columns * (ramped ? first_row(level + 1U) - first_row(level) : level == middle ? height : 0U);
     };
     return {
-        .plan = planned(reading),
+        .plan = {imaging_measurement_plan, measurement(reading)},
         .given = {{.role = imaging_measurement_role_picture, .content = content}},
         .wanted = imaging_measurement_role_tallies,
         .expected = std::views::indices(columns * levels * planes) | std::views::transform(pixels) | std::ranges::to<std::vector>()
@@ -105,7 +105,7 @@ auto counted(const benchmark::State& state, imaging_scope_kind kind) -> Work {
 
 auto measured(const benchmark::State&) -> Work {
     return {
-        .plan = planned(Reading::of()),
+        .plan = {imaging_measurement_plan, measurement(Reading::of())},
         .given = {{.role = imaging_measurement_role_picture, .content = [](std::uint32_t x, std::uint32_t) static { return Texel::of(x % 2U == 0U ? 0.25F : 0.75F, 0.25F, 0.5F); }}},
         .wanted = imaging_measurement_role_readings,
         .expected =
@@ -125,12 +125,13 @@ auto clustered(const benchmark::State& state) -> Work {
     reading->palette = {.count = count, .turns = 16U, .perceived = 0U, .gamut = shading_color_gamut_rec709};
     reading->asked.palette = &reading->palette;
     return {
-        .plan = planned(reading),
+        .plan = {imaging_measurement_plan, measurement(reading)},
         .given =
             {{.role = imaging_measurement_role_picture,
                 .content =
                     [count, width = extent.width](std::uint32_t x, std::uint32_t) {
-                        const auto light = (static_cast<float>(x * count / width) + 0.5F) / static_cast<float>(count);
+                        const auto band = x * count / width;
+                        const auto light = (static_cast<float>(band) + 0.5F) / static_cast<float>(count);
                         return Texel::of(light, light, light);
                     }}},
         .wanted = imaging_measurement_role_palette,
@@ -150,13 +151,14 @@ auto tiled(const benchmark::State& state) -> Work {
     reading->tiles = {.columns = tiles.width, .rows = tiles.height, .low = margin, .high = 1.0F - margin};
     reading->asked.tiles = &reading->tiles;
     return {
-        .plan = planned(reading),
+        .plan = {imaging_measurement_plan, measurement(reading)},
         .given = {{.role = imaging_measurement_role_picture, .content = evenly(Texel::of(level, level, level))}},
         .wanted = imaging_measurement_role_tones,
         .expected =
             [](std::span<const Texel> texels) static {
-                return std::ranges::all_of(
-                    texels, [](const Texel& tone) static { return std::abs(float{tone.lanes[0]} - level) < 0.03F && std::abs(float{tone.lanes[1]} - level) < 0.03F && tone.lanes[3] == _Float16{1}; });
+                return std::ranges::all_of(texels, [](const Texel& tone) static {
+                    return std::abs(float{tone.lanes[0]} - level) < 0.03F && std::abs(float{tone.lanes[1]} - level) < 0.03F && std::equal_to{}(tone.lanes[3], _Float16{1});
+                });
             },
         .size = tiles
     };

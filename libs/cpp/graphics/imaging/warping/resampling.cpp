@@ -4,6 +4,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -12,12 +13,14 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+#include "graphics/imaging/analysis/pyramids.hxx"
 #include "graphics/imaging/motion.hxx"
 #include "graphics/imaging/records.hxx"
 #include "graphics/scheduling/plan.h"
@@ -127,11 +130,13 @@ struct Chain {
 };
 
 struct Kind {
-    imaging_warp_map_kind code;
     std::size_t size;
     std::size_t row;
     Move (*move)(const Box& from, std::span<const std::byte> record, const Frame& frame);
 };
+
+template <typename Rows, typename Row>
+concept Rows_of = std::ranges::bidirectional_range<Rows> && std::same_as<std::ranges::range_value_t<Rows>, Row>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -146,10 +151,10 @@ auto chains_of(std::span<const std::byte> moments, std::uint32_t count) -> std::
 }
 
 template <typename Row>
-auto rows_of(std::span<const std::byte> record) -> std::vector<Row> {
+auto rows_of(std::span<const std::byte> record) {
     const auto listed = record.subspan(std::min(first_row, record.size()));
     const auto count = std::min(std::size_t{loaded<imaging_warp_rows>(record).count}, listed.size() / sizeof(Row));
-    return std::views::indices(count) | std::views::transform([listed](std::size_t index) { return loaded<Row>(listed.subspan(index * sizeof(Row))); }) | std::ranges::to<std::vector>();
+    return std::views::indices(count) | std::views::transform([listed](std::size_t index) { return loaded<Row>(listed.subspan(index * sizeof(Row))); });
 }
 
 auto cell_of(const Box& part, std::size_t index) -> Box {
@@ -255,26 +260,25 @@ auto moved(const Box& from, const imaging_warp_edges& edges, const Frame& frame)
     return carried(from, Box::of(across, curled));
 }
 
-template <typename Row, typename Reach>
-auto summed(const Box& from, std::span<const Row> rows, const Frame& frame, Reach reach) -> Move {
-    const auto total = frame.side() * std::ranges::fold_left(rows, 0.0F, [&](float held, const Row& row) { return held + reach(row, frame.distances(from, row.center)); });
+auto summed(const Box& from, std::ranges::input_range auto rows, const Frame& frame, auto reach) -> Move {
+    const auto total = frame.side() * std::ranges::fold_left(rows, 0.0F, [&](float held, const auto& row) { return held + reach(row, frame.distances(from, row.center)); });
     return carried(from, Box::around(total, total));
 }
 
-auto moved(const Box& from, std::span<const imaging_warp_ripple> ripples, const Frame& frame) -> Move {
+auto moved(const Box& from, Rows_of<imaging_warp_ripple> auto ripples, const Frame& frame) -> Move {
     return summed(from, ripples, frame, [](const imaging_warp_ripple& ripple, const Range& distance) static {
         const auto front = ripple.speed * ripple.age;
         return front > distance.low ? std::abs(ripple.amplitude) * std::exp(-ripple.decay * std::max(front - distance.high, 0.0F)) : 0.0F;
     });
 }
 
-auto moved(const Box& from, std::span<const imaging_warp_pole> poles, const Frame& frame) -> Move {
+auto moved(const Box& from, Rows_of<imaging_warp_pole> auto poles, const Frame& frame) -> Move {
     return summed(from, poles, frame, [](const imaging_warp_pole& pole, const Range& distance) static {
         return pole.core > 0.0F ? std::hypot(pole.strength, pole.circulation) * std::pow(pole.core / std::max(distance.low, pole.core), pole.exponent) : 0.0F;
     });
 }
 
-auto moved(const Box& from, std::span<const imaging_warp_stroke> strokes, const Frame& frame) -> Move {
+auto moved(const Box& from, Rows_of<imaging_warp_stroke> auto strokes, const Frame& frame) -> Move {
     return std::ranges::fold_left(strokes | std::views::reverse, carried(from, Box::around(0.0F, 0.0F)), [&](const Move& held, const imaging_warp_stroke& stroke) {
         const auto brush =
             Box::point(frame.at(stroke.center)) + Box::around((0.5F * std::abs(stroke.travel.x)) + stroke.radius, (0.5F * std::abs(stroke.travel.y)) + stroke.radius).scaled(frame.side());
@@ -284,7 +288,7 @@ auto moved(const Box& from, std::span<const imaging_warp_stroke> strokes, const 
     });
 }
 
-auto moved(const Box& from, std::span<const imaging_warp_face> faces, const Frame&) -> Move {
+auto moved(const Box& from, Rows_of<imaging_warp_face> auto faces, const Frame&) -> Move {
     return landed(from, std::ranges::fold_left(faces, Box::nothing(), [&](const Box& held, const imaging_warp_face& face) {
         const auto onto = projected(from, face.onto).place;
         return held.joined(onto.is_bounded() ? projected(onto, face.shown).place : onto);
@@ -304,7 +308,8 @@ auto moved(const Box& from, const imaging_warp_lens& lens, const Frame& frame) -
         const auto point = shading_camera_image_point(lens.input, packed_float3{.x = taken.x, .y = taken.y, .z = taken.z});
         return simd_make_float2(point.x, point.y) * frame.extent / size_of(lens.input);
     };
-    const auto points = std::views::indices(sites * sites) | std::views::transform(shown) | std::ranges::to<std::vector>();
+    std::array<simd_float2, sites * sites> points{};
+    std::ranges::transform(std::views::indices(points.size()), points.begin(), shown);
     const auto seen = [](simd_float2 point) static { return std::isfinite(point.x) && std::isfinite(point.y); };
     const auto step = [&](std::size_t apart) {
         return std::ranges::fold_left(std::views::indices(points.size() - apart), simd_make_float2(0.0F, 0.0F), [&](simd_float2 held, std::size_t index) {
@@ -321,12 +326,10 @@ auto moved(const Box& from, const imaging_warp_lens& lens, const Frame& frame) -
 // --- [KINDS]
 
 #define WARP_STATED(name, type) \
-    Kind{.code = imaging_warp_map_kind_##name, .size = sizeof(type), .row = 0UZ, .move = [](const Box& from, std::span<const std::byte> record, const Frame& frame) static { \
-             return moved(from, loaded<type>(record), frame); \
-         }},
+    Kind{.size = sizeof(type), .row = 0UZ, .move = [](const Box& from, std::span<const std::byte> record, const Frame& frame) static { return moved(from, loaded<type>(record), frame); }},
 #define WARP_LISTED(name, type) \
-    Kind{.code = imaging_warp_map_kind_##name, .size = sizeof(imaging_warp_rows), .row = sizeof(type), .move = [](const Box& from, std::span<const std::byte> record, const Frame& frame) static { \
-             return moved(from, std::span<const type>{rows_of<type>(record)}, frame); \
+    Kind{.size = sizeof(imaging_warp_rows), .row = sizeof(type), .move = [](const Box& from, std::span<const std::byte> record, const Frame& frame) static { \
+             return moved(from, rows_of<type>(record), frame); \
          }},
 
 constexpr std::array known_kinds{WARP_MAPS(WARP_STATED, WARP_STATED, WARP_LISTED)};
@@ -381,7 +384,7 @@ auto chained(const Box& cell, const Chain& chain, const Frame& frame) -> Move {
         const auto map = loaded<imaging_warp_map>(record);
         const auto passed = [&] {
             const auto stepped = [&](const Kind& kind) { return kind.move(held.place, record, frame); };
-            const auto next = held.place.is_bounded() ? kind_of(loaded<imaging_warp_map>(record).kind).transform(stepped).value_or(carried(held.place, Box::around(0.0F, 0.0F)))
+            const auto next = held.place.is_bounded() ? kind_of(map.kind).transform(stepped).value_or(carried(held.place, Box::around(0.0F, 0.0F)))
                                                       : Move{.place = everywhere, .way = everywhere, .delay = everywhere};
             const auto way = next.way.scaled(map.share);
             const auto straight = held.place + way;
@@ -437,7 +440,7 @@ auto accepted(const imaging_warp& warp, const scheduling_request& request, std::
             const auto movement = loaded<imaging_warp_motion>(map);
             return motion_span(movement.field, movement.plane.handle != 0U, "moments.maps.field.span", row);
         };
-        return every(within("moments.maps.kind", std::to_underlying(code), known_kinds.front().code, known_kinds.back().code, row),
+        return every(within("moments.maps.kind", std::to_underlying(code), 0U, known_kinds.size() - 1UZ, row),
             within("moments.maps.bytes", map.size(), size, map.size(), row),
             within("moments.maps.count", rows, 0, std::min(room, std::size_t{imaging_warp_most_rows}), row),
             code == imaging_warp_map_kind_motion ? motion() : std::expected<void, scheduling_refusal>{});
@@ -465,8 +468,9 @@ auto accepted(const imaging_warp& warp, const scheduling_request& request, std::
 auto bounds_of(const imaging_warp_sampling& sampling, std::span<const Chain> chains, packed_float2 extent, imaging_warp_box part) -> imaging_warp_bounds {
     const Frame frame{.extent = simd_make_float2(extent.x, extent.y)};
     const auto drawn = Box::of({.low = part.low.x, .high = part.high.x}, {.low = part.low.y, .high = part.high.y});
-    const auto found = std::ranges::fold_left(std::views::indices(cuts * cuts * chains.size()), Move::nothing(), [&](const Move& held, std::size_t index) {
-        return held.joined(reads_of(cell_of(drawn, index / chains.size()), chains[index % chains.size()], sampling, frame));
+    const auto found = std::ranges::fold_left(std::views::indices(cuts * cuts), Move::nothing(), [&](const Move& held, std::size_t index) {
+        const auto cell = cell_of(drawn, index);
+        return std::ranges::fold_left(chains, held, [&](const Move& prior, const Chain& chain) { return prior.joined(reads_of(cell, chain, sampling, frame)); });
     });
     const auto farthest = simd_clamp(found.way.farthest(), simd_make_float2(0.0F, 0.0F), frame.extent);
     const auto lasting = found.delay.along(0UZ);
@@ -478,8 +482,8 @@ auto bounds_of(const imaging_warp_sampling& sampling, std::span<const Chain> cha
 }
 
 auto reach_of(const imaging_warp_sampling& sampling, std::span<const Chain> chains, const scheduling_request& request) -> Reach {
-    const auto& region = sampling.region;
-    const packed_float2 extent{static_cast<float>(region.right - region.left), static_cast<float>(region.bottom - region.top)};
+    const auto [width, height] = region_extent(sampling.region);
+    const packed_float2 extent{static_cast<float>(width), static_cast<float>(height)};
     const auto shown = simd_make_float2(static_cast<float>(sampling.whole.x), static_cast<float>(sampling.whole.y)) / simd_make_float2(extent.x, extent.y);
     const auto low = simd_make_float2(static_cast<float>(sampling.origin.x), static_cast<float>(sampling.origin.y)) / shown;
     const auto high = low + simd_make_float2(static_cast<float>(request.width), static_cast<float>(request.height)) / shown;
@@ -495,11 +499,12 @@ auto planned(const imaging_warp& warp, const scheduling_request& request) -> std
         Plan plan{request, imaging_warp_role_plane};
         auto sampling = warp.sampling;
         sampling.whole = scheduling::whole_of(sampling, request);
-        const auto maps = chains | std::views::transform(&Chain::maps) | std::views::join | std::views::transform([](std::span<const std::byte> map) static {
-            return loaded<imaging_warp_map>(map);
-        }) | std::ranges::to<std::vector>();
-        const auto kinds = std::ranges::fold_left(maps, 0U, [](std::uint32_t held, const imaging_warp_map& map) static { return held | 1U << std::to_underlying(map.kind); });
-        const auto follows = sampling.fields != 0U || std::ranges::any_of(maps, [](const imaging_warp_map& map) static { return map.fields != 0U; });
+        const auto [kinds, follows, maps] = std::ranges::fold_left(
+            chains | std::views::transform(&Chain::maps) | std::views::join, std::tuple{0U, sampling.fields != 0U, 0U}, [](const auto& state, std::span<const std::byte> record) static {
+                const auto& [bits, fields, count] = state;
+                const auto map = loaded<imaging_warp_map>(record);
+                return std::tuple{bits | 1U << std::to_underlying(map.kind), fields || map.fields != 0U, count + 1U};
+            });
         const auto known = sampling.region.right > sampling.region.left && sampling.region.bottom > sampling.region.top;
         const auto frames = borrowed(warp.frames, warp.frame_count);
         const auto recalled = sampling.frames > 1U && std::ranges::any_of(frames, [](const imaging_warp_frame& frame) static { return frame.motion.handle != 0U; });
@@ -527,7 +532,7 @@ auto planned(const imaging_warp& warp, const scheduling_request& request) -> std
         const auto held = std::ranges::fold_left(std::views::indices(planes.size()), 0U, [&](std::uint32_t bits, std::size_t index) {
             return planes[index] != Resource::none ? bits | std::to_underlying(contents[index]) << 4U * index : bits;
         });
-        const auto traces = 5.0F * static_cast<float>(maps.size());
+        const auto traces = 5.0F * static_cast<float>(maps);
         const auto reads = static_cast<float>(sampling.taps) * static_cast<float>(planes.size() - static_cast<std::size_t>(std::ranges::count(planes, Resource::none)));
         traced("imaging_warp", planes, {request.width, request.height}, traces + reads, Record{frames}, held);
 

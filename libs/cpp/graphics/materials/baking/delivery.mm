@@ -8,6 +8,7 @@
 #include <limits>
 #include <map>
 #include <string>
+#include <utility>
 
 #include "data/outcomes/borrowed.hxx"
 #include "graphics/imaging/relief/padding.h"
@@ -123,6 +124,13 @@ auto Output::measures() const -> Wanted_measures {
 
 // --- [WRITING]
 
+auto Delivery::fit(double budget, std::uint32_t reduction, std::uint64_t rows) -> void {
+    const auto side = stages.fitting_side(budget, reduction);
+    const auto resized = side != stages.side ? std::optional{side} : std::nullopt;
+    held_rows = std::exchange(read_, rows) == rows && !resized ? held_rows : nil;
+    std::ranges::for_each(resized, [this](std::uint32_t across) { stages.resize(across); });
+}
+
 auto Delivery::begin(const Output& output) -> void { range = output.ranged ? stages.recorder.storing.copy(std::array{unmeasured()}) : nil; }
 
 auto Delivery::row_tile(std::uint64_t mask, std::uint32_t step) -> id<MTLTexture> {
@@ -183,7 +191,7 @@ auto Delivery::write(const Output& output, id<MTLBuffer> state, const Tile& tile
 auto Delivery::measured() const -> material_measure {
     constexpr auto sign = 1U << 31U;
     constexpr std::size_t row = sizeof(simd_float4) / sizeof(float);
-    const auto found = range != nil ? *static_cast<const material_texel_range*>(range.contents) : unmeasured();
+    const auto found = data::outcomes::borrowed(static_cast<const material_texel_range*>(range.contents)).value_or(unmeasured());
     const auto valued = [](std::span<const std::uint32_t, material_texel_lanes> ranks) static {
         std::array<float, material_texel_lanes> values{};
         std::ranges::transform(ranks, values.begin(), [](std::uint32_t rank) static { return std::bit_cast<float>((rank & sign) != 0U ? rank ^ sign : ~rank); });
@@ -201,7 +209,7 @@ auto Delivery::measured() const -> material_measure {
 // --- [PADDING]
 
 auto Delivery::pads(const Output& output) const -> bool {
-    const auto extends = [](const Plane& plane) static { return static_cast<std::uint32_t>(std::popcount(plane.kept())) < plane.lanes.count; };
+    const auto extends = [](const Plane& plane) static { return std::cmp_less(std::popcount(plane.kept()), plane.lanes.count); };
     return stages.domain.bounds.padding > 0U && !stages.domain.covers_all() && std::ranges::any_of(output.planes, extends);
 }
 
@@ -275,7 +283,7 @@ auto Delivery::pad(const Output& output, const Padded_output& padded) -> void {
             std::ranges::for_each(std::views::indices(std::uint32_t{material_plane_lanes}) | std::views::filter([&](std::uint32_t channel) { return (plane.kept() >> channel & 1U) != 0U; }),
                 [&](std::uint32_t channel) { std::span{asked.lanes}[material_plane_lanes * place + channel].turn = imaging_turn_kept; });
         });
-        stages.recorder.run<imaging_padding_plan>(asked, output.size(), given, wanted);
+        stages.recorder.enqueue<imaging_padding_plan>(asked, output.size(), given, wanted);
     });
 }
 

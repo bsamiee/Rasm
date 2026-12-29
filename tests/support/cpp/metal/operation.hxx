@@ -42,6 +42,23 @@ struct Picture_size {
 template <typename Planner, typename Record>
 concept Plans = std::is_invocable_r_v<std::size_t, Planner, const Record*, const scheduling_request*, void*, std::size_t, scheduling_refusal*>;
 
+struct Answer {
+    scheduling_status status{};
+    NSError* _Nullable error;
+};
+
+auto answered(auto call, auto&&... stated) -> Answer {
+    void* error = nullptr;
+    const auto status = std::invoke(call, std::forward<decltype(stated)>(stated)..., &error);
+    return {.status = status, .error = (__bridge_transfer NSError*)error};
+}
+
+auto done(auto call, auto&&... stated) -> void {
+    const auto [status, error] = answered(call, std::forward<decltype(stated)>(stated)...);
+    INFO(([NSString stringWithFormat:@"%@", error].UTF8String));
+    REQUIRE(status == scheduling_status_done);
+}
+
 struct Operation_stage {
     Picture_size size;
     id<MTLDevice> _Nullable device = MTLCreateSystemDefaultDevice();
@@ -72,7 +89,7 @@ struct Operation_stage {
         return made;
     }
 
-    auto target(MTLPixelFormat format, bool mipmapped = false) const -> id<MTLTexture> _Nonnull { return target(size, format, mipmapped); }
+    auto target(MTLPixelFormat format = MTLPixelFormatRGBA32Float, bool mipmapped = false) const -> id<MTLTexture> _Nonnull { return target(size, format, mipmapped); }
 
     template <std::regular_invocable<std::uint32_t, std::uint32_t> Sample>
     auto filled(Picture_size extent, MTLPixelFormat format, Sample sample) const -> id<MTLTexture> _Nonnull {
@@ -101,7 +118,7 @@ struct Operation_stage {
     }
 
     template <typename Texel = std::array<float, 4>>
-    auto texels(id<MTLTexture> _Nonnull picture, NSUInteger level = 0U) const -> std::vector<Texel> {
+    static auto texels(id<MTLTexture> _Nonnull picture, NSUInteger level = 0U) -> std::vector<Texel> {
         const auto region = MTLRegionMake2D(0U, 0U, std::max<NSUInteger>(picture.width >> level, 1U), std::max<NSUInteger>(picture.height >> level, 1U));
         std::vector<Texel> held(region.size.width * region.size.height);
         [picture getBytes:held.data() bytesPerRow:region.size.width * sizeof(Texel) fromRegion:region mipmapLevel:level];
@@ -148,11 +165,7 @@ struct Operation_stage {
             .reached_count = reached.size(),
             .stream = stream.get()
         };
-        void* error = nullptr;
-        const auto status = graphics_session_run(session.get(), &operation, 1U, nullptr, &error);
-        NSError* const refusal = (__bridge_transfer NSError*)error;
-        INFO(([NSString stringWithFormat:@"%@", refusal].UTF8String));
-        REQUIRE(status == scheduling_status_done);
+        done(graphics_session_run, session.get(), &operation, 1UZ, nullptr);
     }
 
     template <typename Record>

@@ -39,18 +39,16 @@ using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto firsts(std::span<const imaging_match_region> regions, std::uint32_t imaging_match_region::* count) -> std::vector<std::uint32_t> {
-    const auto counts = regions | std::views::transform(count) | std::ranges::to<std::vector>();
-    std::vector<std::uint32_t> starts(counts.size() + 1U);
+auto firsts(std::span<const imaging_match_region> regions, std::uint32_t imaging_match_region::* count) {
+    const auto counts = regions | std::views::transform(count);
+    std::array<std::uint32_t, imaging_match_regions + 1U> starts{};
     std::partial_sum(counts.begin(), counts.end(), std::next(starts.begin()));
     return starts;
 }
 
 // --- [REFUSALS]
 
-auto carried(const imaging_match& match, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    const auto& fit = match.fit;
-    const auto regions = borrowed(match.regions, match.region_count);
+auto carried(std::span<const imaging_match_region> regions, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto referred = [&] {
         return each_row(regions, [&](const auto& region, std::uint32_t row) {
             const auto least = includes(request.held, imaging_match_role_changes + row - 1U) ? 0U : 1U;
@@ -62,17 +60,13 @@ auto carried(const imaging_match& match, const scheduling_request& request) -> s
     return sized(request)
         .and_then([&] { return supplies(request, imaging_match_role_scene, "scene"); })
         .and_then([&] { return within("region_count", regions.size(), 1.0, imaging_match_regions); })
-        .and_then(referred)
-        .and_then([&] { return within("regions.references", firsts(regions, &imaging_match_region::references).back(), 0.0, imaging_match_references); })
-        .and_then([&] { return within("anchor_count", borrowed(match.anchors, match.anchor_count).size(), firsts(regions, &imaging_match_region::anchors).back(), greatest_finite); })
-        .and_then([&] { return within_limits(match, fit.rounds, fit.side, fit.smoothing, fit.span, fit.peak); });
+        .and_then(referred);
 }
 
 // --- [TABLES]
 
-auto fitted(Plan& plan, const imaging_match_fit& fit, std::uint32_t region, std::span<const std::uint32_t> references) -> Resource {
+auto fitted(Plan& plan, const imaging_match_fit& fit, std::uint32_t region, std::ranges::input_range auto references, const scheduling_resource& table) -> Resource {
     const auto given = [&](std::uint32_t role) { return plan.supplied(role, plane(scheduling_format_any, 0U, 0U)); };
-    const auto table = plane(scheduling_format_rgba16_float, fit.side * fit.side, fit.side);
     const auto finished = as_role(imaging_match_role_changes + region, table);
     const auto steps = fit.rounds + fit.smoothing;
     const auto written = [&](std::uint32_t step) { return step + 1U == steps ? finished : table; };
@@ -96,44 +90,51 @@ auto fitted(Plan& plan, const imaging_match_fit& fit, std::uint32_t region, std:
 // --- [PICTURE]
 
 auto planned(const imaging_match& match, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return carried(match, request).transform([&] {
-        Plan plan{request, imaging_match_role_picture};
-        const auto regions = borrowed(match.regions, match.region_count);
+    const auto regions = borrowed(match.regions, match.region_count);
+    const auto supplied = borrowed(match.anchors, match.anchor_count);
+    return carried(regions, request).and_then([&] {
         const auto count = static_cast<std::uint32_t>(regions.size());
         const auto first_reference = firsts(regions, &imaging_match_region::references);
         const auto first_anchor = firsts(regions, &imaging_match_region::anchors);
-        const auto anchors = borrowed(match.anchors, match.anchor_count).first(first_anchor.back());
-        const auto part = [&](std::uint32_t role) { return plan.supplied(role, plane(scheduling_format_any, 0U, 0U)); };
-        const auto table = plane(scheduling_format_rgba16_float, match.fit.side * match.fit.side, match.fit.side);
-        auto changes = std::views::indices(count) | std::views::transform([&](std::uint32_t region) {
-            const auto references = std::views::iota(first_reference[region], first_reference[region + 1U]) | std::ranges::to<std::vector>();
-            return plan.prepared(imaging_match_role_changes + region, table, [&](Plan& made) { return fitted(made, match.fit, region, references); });
-        }) | std::ranges::to<std::vector>();
-        changes.resize(imaging_match_regions, Resource::none);
-        const auto rows = std::views::indices(count) | std::views::transform([&](std::uint32_t region) {
-            return imaging_match_row{.change = regions[region].change, .first_anchor = first_anchor[region], .anchors = regions[region].anchors};
-        }) | std::ranges::to<std::vector>();
-        const Record record{imaging_match_pass{.regions = count, .peak = match.fit.peak}, rows};
+        const auto& fit = match.fit;
+        return scheduling::every(within("regions.references", first_reference[count], 0.0, imaging_match_references),
+            within("anchor_count", supplied.size(), first_anchor[count], greatest_finite),
+            within_limits(match, fit.rounds, fit.side, fit.smoothing, fit.span, fit.peak))
+            .transform([&] {
+                Plan plan{request, imaging_match_role_picture};
+                const auto anchors = supplied.first(first_anchor[count]);
+                const auto part = [&](std::uint32_t role) { return plan.supplied(role, plane(scheduling_format_any, 0U, 0U)); };
+                const auto table = plane(scheduling_format_rgba16_float, fit.side * fit.side, fit.side);
+                auto changes = std::views::indices(count) | std::views::transform([&](std::uint32_t region) {
+                    const auto references = std::views::iota(first_reference[region], first_reference[region + 1U]);
+                    return plan.prepared(imaging_match_role_changes + region, table, [&](Plan& made) { return fitted(made, fit, region, references, table); });
+                }) | std::ranges::to<std::vector>();
+                changes.resize(imaging_match_regions, Resource::none);
+                const auto rows = std::views::indices(count) | std::views::transform([&](std::uint32_t region) {
+                    return imaging_match_row{.change = regions[region].change, .first_anchor = first_anchor[region], .anchors = regions[region].anchors};
+                }) | std::ranges::to<std::vector>();
+                const Record record{imaging_match_pass{.regions = count, .peak = fit.peak}, rows};
 
-        // --- [ANCHORS]
+                // --- [ANCHORS]
 
-        const auto content = scheduling::buffer(std::max(anchors.size(), 1UZ) * sizeof(imaging_color_move), true);
-        const auto moves = anchors.empty() ? plan.scratch(content)
-                                           : plan.run({.function = "imaging_match_anchored", .grid = {static_cast<std::uint32_t>(anchors.size()), 1U, 1U}, .cut = scheduling_axis_flags_x},
-                                                 content,
-                                                 {.resources = changes, .records = {record, Record{anchors}}});
+                const auto content = scheduling::buffer(std::max(anchors.size(), 1UZ) * sizeof(imaging_color_move), true);
+                const auto moves = anchors.empty() ? plan.scratch(content)
+                                                   : plan.run({.function = "imaging_match_anchored", .grid = {static_cast<std::uint32_t>(anchors.size()), 1U, 1U}, .cut = scheduling_axis_flags_x},
+                                                         content,
+                                                         {.resources = changes, .records = {record, Record{anchors}}});
 
-        // --- [REGIONS]
+                // --- [REGIONS]
 
-        std::vector reads{plan.supplied(imaging_match_role_scene), part(imaging_match_role_kept)};
-        reads.append_range(std::views::indices(std::uint32_t{imaging_match_regions})
-                           | std::views::transform([&](std::uint32_t region) { return region < count ? part(imaging_match_role_mattes + region) : Resource::none; }));
-        reads.append_range(changes);
-        reads.push_back(moves);
-        plan.output({.function = "imaging_match_applied", .weight = static_cast<float>(count)},
-            as_role(imaging_match_role_picture, plan.picture(scheduling_format_any)),
-            {.resources = std::move(reads), .records = {record}});
-        return plan;
+                std::vector reads{plan.supplied(imaging_match_role_scene), part(imaging_match_role_kept)};
+                reads.append_range(std::views::indices(std::uint32_t{imaging_match_regions})
+                                   | std::views::transform([&](std::uint32_t region) { return region < count ? part(imaging_match_role_mattes + region) : Resource::none; }));
+                reads.append_range(changes);
+                reads.push_back(moves);
+                plan.output({.function = "imaging_match_applied", .weight = static_cast<float>(count)},
+                    as_role(imaging_match_role_picture, plan.picture(scheduling_format_any)),
+                    {.resources = std::move(reads), .records = {record}});
+                return plan;
+            });
     });
 }
 

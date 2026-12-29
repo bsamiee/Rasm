@@ -19,26 +19,35 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+namespace {
+
+auto matching_at(float wavelength) -> simd_float3 {
+    const auto& observer = shading_spectrum_observer_cie_1931;
+    const auto curves = std::span{observer.matching};
+    const auto place = shading_table_place(wavelength, observer.shortest, observer.interval, static_cast<float>(curves.size() - 1UZ));
+    const auto row = std::min(static_cast<std::size_t>(place), curves.size() - 2UZ);
+    const auto matching = shading_between(curves[row], curves[row + 1UZ], place - static_cast<float>(row));
+    return {matching.x, matching.y, matching.z};
+}
+
+}
+
 auto shading_lamp_rendering(shading_lamp lamp) noexcept -> shading_lamp_colors {
-    constexpr auto steps = 256U;
-    constexpr auto curves = std::span{shading_spectrum_observer_cie_1931.matching};
-    constexpr auto rows = curves.size();
+    constexpr std::uint32_t steps = shading_spectral_most_wavelengths;
+    const auto& observer = shading_spectrum_observer_cie_1931;
     const auto end = [](const auto& table, std::size_t count) static { return table.shortest + table.interval * static_cast<float>(count - 1UZ); };
     const bool sampled = lamp.spectrum == shading_lamp_spectrum_sampled;
-    const float first = sampled ? std::max(shading_spectrum_observer_cie_1931.shortest, lamp.sampled.shortest) : shading_spectrum_observer_cie_1931.shortest;
-    const float last = sampled ? std::min(end(shading_spectrum_observer_cie_1931, rows), end(lamp.sampled, std::size(lamp.sampled.values))) : end(shading_spectrum_observer_cie_1931, rows);
+    const float first = sampled ? std::max(observer.shortest, lamp.sampled.shortest) : observer.shortest;
+    const float longest = end(observer, std::size(observer.matching));
+    const float last = sampled ? std::min(longest, end(lamp.sampled, std::size(lamp.sampled.values))) : longest;
     const float width = std::max(last - first, 0.0F) / static_cast<float>(steps);
-    const auto answered = [&](std::int32_t band) {
-        return std::ranges::fold_left(std::views::indices(steps), simd_float3{}, [&](const simd_float3 sum, std::uint32_t step) {
-            const float wavelength = first + width * (static_cast<float>(step) + 0.5F);
-            const float place = shading_table_place(wavelength, shading_spectrum_observer_cie_1931.shortest, shading_spectrum_observer_cie_1931.interval, static_cast<float>(rows - 1UZ));
-            const auto row = std::min(static_cast<std::size_t>(place), rows - 2UZ);
-            const auto matching = shading_between(curves[row], curves[row + 1UZ], place - static_cast<float>(row));
-            return sum + simd_float3{matching.x, matching.y, matching.z} * (shading_lamp_power(lamp, wavelength) * shading_band_share(band, wavelength));
-        });
-    };
-    const auto light = [&]<std::int32_t... Band>(std::integer_sequence<std::int32_t, Band...>) { return std::array{answered(Band)...}; }(
-                           std::make_integer_sequence<std::int32_t, shading_spectral_bands>{});
+    const auto light = std::ranges::fold_left(std::views::indices(steps), std::array<simd_float3, shading_spectral_bands>{}, [&](const auto& sum, std::uint32_t step) {
+        const float wavelength = first + width * (static_cast<float>(step) + 0.5F);
+        const auto matching = matching_at(wavelength);
+        const float power = shading_lamp_power(lamp, wavelength);
+        return [&]<std::size_t... Band>(std::index_sequence<Band...>) { return std::array{(sum[Band] + matching * (power * shading_band_share(static_cast<std::int32_t>(Band), wavelength)))...}; }(
+                   std::make_index_sequence<shading_spectral_bands>{});
+    });
     const float luminance = std::ranges::fold_left(light, simd_float3{}, std::plus{}).y;
     const auto shown = [&](const auto reading) {
         const simd_float3 seen = std::ranges::fold_left(std::views::indices(light.size()), simd_float3{}, [&](const simd_float3 sum, std::size_t band) { return sum + light[band] * reading(band); });
@@ -76,10 +85,7 @@ auto visible(const shading_lamp& lamp) -> float {
         0.0F,
         [&lamp, step, shortest = shading_spectrum_samples_visible.shortest, offset = shading_spectrum_samples_visible.offset](float sum, std::uint32_t index) {
             const float wavelength = shortest + step * (static_cast<float>(index) + offset);
-            const auto curves = std::span{shading_spectrum_observer_cie_1931.matching};
-            const float place = shading_table_place(wavelength, shading_spectrum_observer_cie_1931.shortest, shading_spectrum_observer_cie_1931.interval, static_cast<float>(curves.size() - 1UZ));
-            const auto row = std::min(static_cast<std::size_t>(place), curves.size() - 2UZ);
-            return sum + step * shading_between(curves[row], curves[row + 1UZ], place - static_cast<float>(row)).y * shading_lamp_power(lamp, wavelength);
+            return sum + step * matching_at(wavelength).y * shading_lamp_power(lamp, wavelength);
         });
 }
 

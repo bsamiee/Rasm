@@ -81,7 +81,7 @@ struct Rows {
 
 auto welded(std::span<const packed_float3> positions) -> std::vector<std::uint32_t> {
     const auto place = [=](std::uint32_t at) { return std::bit_cast<std::array<std::uint32_t, 3>>(std::array{positions[at].x + 0.0F, positions[at].y + 0.0F, positions[at].z + 0.0F}); };
-    const auto last = std::bit_ceil((2UZ * positions.size()) + 1U) - 1U;
+    const auto last = std::bit_ceil(2UZ * positions.size()) - 1UZ;
     const auto scattered = [=](const std::array<std::uint32_t, 3>& bits) {
         constexpr auto spread = 0x9E3779B97F4A7C15UZ;
         const auto mixed = std::ranges::fold_left(bits, 0UZ, [](std::size_t held, std::uint32_t lane) static { return std::rotl((held ^ lane) * spread, 29); });
@@ -101,8 +101,8 @@ auto welded(std::span<const packed_float3> positions) -> std::vector<std::uint32
 }
 
 auto edged(const viewport_mesh& mesh, std::span<viewport_edge> written, std::span<std::uint32_t> sided, std::span<std::uint32_t> marked) -> viewport_edge_counts {
-    const auto corners = 3U * mesh.triangle_count;
-    const auto places = corners + mesh.line_count;
+    const auto places = static_cast<std::uint32_t>(written.size());
+    const auto corners = places - mesh.line_count;
     const auto positions = borrowed(mesh.positions, mesh.vertex_count);
     const auto vertices = borrowed(mesh.triangles, corners);
     const auto authored = borrowed(mesh.lines, 2UZ * mesh.line_count);
@@ -152,23 +152,21 @@ auto edged(const viewport_mesh& mesh, std::span<viewport_edge> written, std::spa
 
     std::vector<std::uint32_t> starts(mesh.vertex_count + 1UZ);
     std::ranges::for_each(std::views::indices(places), [&](std::uint32_t place) { starts[ends(place).first + 1UZ] += 1U; });
-    std::inclusive_scan(starts.begin(), starts.end(), starts.begin());
-    auto next = starts;
+    std::exclusive_scan(starts.begin(), starts.end(), starts.begin(), 0U);
     std::vector<Edge_use> uses(places);
     std::ranges::for_each(std::views::indices(places), [&](std::uint32_t place) {
         const auto [low, high] = ends(place);
-        uses[next[low]] = {.high = high, .place = place};
-        next[low] += 1U;
+        uses[starts[low + 1UZ]++] = {.high = high, .place = place};
     });
     const auto around = [&](std::uint32_t low) { return std::span{uses}.subspan(starts[low], starts[low + 1UZ] - starts[low]); };
-    std::ranges::for_each(std::views::indices(mesh.vertex_count), [&](std::uint32_t low) { std::ranges::sort(around(low)); });
-    const auto each_edge = [&] {
-        return uses | std::views::chunk_by([&](const Edge_use& one, const Edge_use& other) { return one.high == other.high && ends(one.place).first == ends(other.place).first; });
-    };
+    const auto buckets = std::views::indices(mesh.vertex_count) | std::views::transform(around);
+    std::ranges::for_each(buckets, [](auto bucket) static { std::ranges::sort(bucket); });
+    const auto groups = [](auto bucket) static { return bucket | std::views::chunk_by([](Edge_use one, Edge_use other) static { return one.high == other.high; }); };
+    const auto edges = [&] { return buckets | std::views::transform(groups) | std::views::join; };
     std::vector<std::uint32_t> drawn{0U};
-    std::ranges::for_each(each_edge(), [&](auto same) { drawn.push_back(drawn.back() + (is_smooth(same) ? 0U : 1U)); });
-    std::ranges::for_each(std::views::zip(std::views::iota(0U), each_edge()), [&](const auto& row) {
-        const auto [at, same] = row;
+    std::ranges::for_each(edges(), [&](auto same) { drawn.push_back(drawn.back() + (is_smooth(same) ? 0U : 1U)); });
+    std::ranges::for_each(std::views::zip(std::views::iota(0U), edges()), [&](const auto& row) {
+        const auto& [at, same] = row;
         const auto before = drawn[at];
         const auto edge = drawn[at + 1UZ] > before ? before : drawn.back() + at - before;
         const auto lines = std::ranges::subrange{std::ranges::lower_bound(same, corners, {}, &Edge_use::place), same.end()};
@@ -289,7 +287,7 @@ extern "C" auto viewport_edges_write(const viewport_mesh* mesh, viewport_edge* e
     return scheduling::contain([&] -> std::expected<viewport_edge_counts, scheduling::Failure> {
         const auto corners = 3UZ * mesh->triangle_count;
         const auto places = corners + mesh->line_count;
-        return edged(*mesh, borrowed(edges, places), borrowed(sides, corners), borrowed(marks, places));
+        return std::in_range<std::uint32_t>(places) ? edged(*mesh, borrowed(edges, places), borrowed(sides, corners), borrowed(marks, places)) : viewport_edge_counts{};
     }).value_or(viewport_edge_counts{});
 }
 

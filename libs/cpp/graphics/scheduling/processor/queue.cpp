@@ -22,6 +22,7 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
@@ -78,8 +79,9 @@ auto proceeds(std::optional<const std::uint32_t&> cancelled) -> std::expected<vo
 // --- [BINDING]
 
 auto bytes_of(const Range& range) -> std::span<std::byte> {
-    const auto whole = borrowed(static_cast<std::byte*>(range.buffer.contents), range.buffer.length).subspan(range.offset);
-    return whole.first(range.length > 0U ? range.length : whole.size());
+    const auto whole = borrowed(static_cast<std::byte*>(range.buffer.contents), range.buffer.length);
+    const auto left = whole.subspan(std::min(range.offset, whole.size()));
+    return left.first(range.length > 0U ? std::min(range.length, left.size()) : left.size());
 }
 
 auto counts_of(const MTLSize& size) -> std::array<std::uint32_t, 3U> {
@@ -102,20 +104,20 @@ auto grid_of(const Pass& pass, std::optional<const emulation::Kernel&> kernel) -
     return grid;
 }
 
-auto work_of(const Pass& pass, std::optional<const emulation::Kernel&> kernel) -> double { return std::ranges::fold_left(grid_of(pass, kernel), pass.weight, std::multiplies<double>{}); }
+auto work_of(const Pass& pass, const std::array<std::uint32_t, 3>& grid) -> double { return std::ranges::fold_left(grid, pass.weight > 0.0 ? pass.weight : 1.0, std::multiplies<double>{}); }
 
 auto passes_of(std::span<const Step> steps) -> std::vector<std::reference_wrapper<const Pass>> {
-    std::vector<std::reference_wrapper<const Pass>> passes{};
-    std::ranges::for_each(steps, [&](const Step& step) {
-        step.visit<void>(Overloaded{[&](const Pass& pass) { passes.emplace_back(pass); }, [](const One_of<Fill, Copy, Command, Framework, Mapping, Drawing> auto&) static {}});
-    });
-    return passes;
+    return steps
+           | std::views::transform([](const Step& step [[clang::lifetimebound]]) static { return borrowed(std::get_if<Pass>(&step)); })
+           | std::views::join
+           | std::ranges::to<std::vector<std::reference_wrapper<const Pass>>>();
 }
 
-auto bound(const Pass& pass, std::optional<const emulation::Kernel&> kernel, std::vector<Argument>& arguments) -> std::expected<emulation::Bindings, Failure> {
+auto bound(const Pass& pass, std::optional<const emulation::Kernel&> kernel, const std::array<std::uint32_t, 3>& grid, std::vector<Argument>& arguments)
+    -> std::expected<emulation::Bindings, Failure> {
     emulation::Bindings bindings{};
     bindings.group = group_of(pass, kernel);
-    bindings.grid = grid_of(pass, kernel);
+    bindings.grid = grid;
     bindings.origin = counts_of(pass.origin);
     std::ranges::for_each(pass.memory, [&](const Group_memory& memory) { bindings.memory[memory.slot] = memory.bytes; });
     std::ranges::for_each(pass.kernel.constants, [&](const Constant& constant) { bindings.state(constant.index, constant.value); });
@@ -300,7 +302,7 @@ auto Queue::pipeline(const Kernel& kernel) const -> std::expected<id<MTLComputeP
 auto Queue::demand(std::span<const Step> steps) const -> std::expected<Demand, Failure> {
     const auto add = [&](Demand held, const Pass& pass) {
         const auto cost = state_->known(pass.kernel).transform([&](Timings& known) { return known.timing(pass.workload)->read(); }).value_or(scheduling_cost{});
-        const auto seconds = known(cost) ? scheduling_cost_estimate(cost, work_of(pass, state_->named(pass.kernel.name))) : 0.0;
+        const auto seconds = known(cost) ? scheduling_cost_estimate(cost, work_of(pass, grid_of(pass, state_->named(pass.kernel.name)))) : 0.0;
         held.seconds += seconds;
         held.indivisible = std::max(held.indivisible, seconds);
         held.unmeasured += known(cost) ? 0U : 1U;
@@ -326,8 +328,6 @@ auto Queue::encode(std::span<const Operation>, scheduling_commands& commands) co
 
 // --- [SCHEDULE]
 
-Schedule::~Schedule() = default;
-
 namespace {
 
 class Recorder final : public Schedule {
@@ -337,10 +337,9 @@ public:
 
     auto wait() -> std::expected<void, Failure> override { return {}; }
 
-protected:
-    auto perform(std::span<const Pass> passes, Portion portion) -> std::expected<void, Failure> override { return follow(passes, portion); }
+    auto run(std::span<const Pass> passes, Portion portion) -> std::expected<void, Failure> override { return follow(passes, portion); }
 
-    auto perform(std::span<const Step> steps, Portion portion) -> std::expected<void, Failure> override { return follow(steps, portion); }
+    auto run(std::span<const Step> steps, Portion portion) -> std::expected<void, Failure> override { return follow(steps, portion); }
 
 private:
     auto follow(const auto& steps, Portion portion) -> std::expected<void, Failure> {
@@ -351,9 +350,9 @@ private:
 
     auto take(const Pass& pass) -> std::expected<void, Failure> {
         const auto kernel = state_.named(pass.kernel.name);
-        const auto work = work_of(pass, kernel);
-        auto arguments = pass.arguments;
+        const auto grid = grid_of(pass, kernel);
         const auto dispatched = [&](Timings& known, const emulation::Bindings& bindings) -> std::expected<void, Failure> {
+            const auto work = work_of(pass, grid);
             const auto workers = workers_of(submission_.pace);
             const auto start = state_.now();
             const bool ended = kernel && emulation::dispatch(*kernel, bindings, workers);
@@ -363,8 +362,11 @@ private:
             state_.spend(elapsed);
             return ended ? std::expected<void, Failure>{} : failure(Cause::failed, pass.kernel.name + " ends some threads of a group while the others wait at its threadgroup_barrier");
         };
-        const auto run = [&](Timings& known) { return bound(pass, kernel, arguments).and_then([&](const emulation::Bindings& bindings) { return dispatched(known, bindings); }); };
-        return work > 0.0 ? state_.find(pass.kernel).and_then(run) : std::expected<void, Failure>{};
+        const auto run = [&](Timings& known) {
+            auto arguments = pass.arguments;
+            return bound(pass, kernel, grid, arguments).and_then([&](const emulation::Bindings& bindings) { return dispatched(known, bindings); });
+        };
+        return std::ranges::contains(grid, 0U) ? std::expected<void, Failure>{} : state_.find(pass.kernel).and_then(run);
     }
 
     auto take(const Step& step) -> std::expected<void, Failure> {
@@ -390,7 +392,7 @@ private:
 
 }
 
-auto Queue::perform(const std::function<std::expected<void, Failure>(Schedule&)>& record, const Submission& submission) const -> std::expected<void, Failure> {
+auto Queue::perform(const std::function<std::expected<void, Failure>(Schedule&)>& record, const Submission& submission, std::shared_ptr<const void>) const -> std::expected<void, Failure> {
     Recorder recorder{*state_, submission};
     return contain([&] { return std::invoke(record, recorder); });
 }

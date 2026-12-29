@@ -12,10 +12,10 @@
 #include "graphics/imaging/relief/padding.h"
 #include "graphics/imaging/relief/regions.h"
 #include "graphics/imaging/relief/sky_view.h"
+#include "graphics/materials/layouts/drawn.h"
 #include "graphics/scheduling/pace.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/textures.h"
-#include "layouts/drawn.h"
 #include "library.h"
 #include "texel.h"
 #endif

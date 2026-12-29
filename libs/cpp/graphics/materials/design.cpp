@@ -1,5 +1,6 @@
 #include "design.hxx"
 
+#include <glaze/core/meta.hpp>
 #include <glaze/json/generic_fwd.hpp>
 #include <magic_enum/magic_enum.hpp>
 
@@ -33,15 +34,16 @@
 #include "data/outcomes/traversal.hxx"
 #include "design.h"
 #include "following.hxx"
+#include "graphics/materials/textiles/weave.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/queue.h"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/pictures.h"
+#include "graphics/shading/fields/values.h"
 #include "library.h"
 #include "records.hxx"
 #include "stage.h"
-#include "textiles/weave.hxx"
 
 using data::outcomes::borrowed;
 using data::outcomes::each;
@@ -558,7 +560,7 @@ struct Builder {
         return chain(step.chain, place).and_then([&](const Chain& held) {
             const auto stranger = std::ranges::find_if(step.handed, [&](const auto& row) { return !held.fields.contains(row.first); });
             const auto counted = held.fields.find(step.repeat.field);
-            const auto constant = [](const Step& field) static { return field.record.definition != nullptr && field.record.definition->name == "field_value"; };
+            const auto constant = [](const Step& field) static { return field.record.definition != nullptr && field.record.definition->name == glz::name_v<field_value>; };
             const bool counts = step.repeat.field.empty() || (counted != held.fields.end() && constant(counted->second));
             const auto run = [&] {
                 return data::outcomes::fold(std::views::indices(step.repeat.times), start, [&](std::uint32_t last, std::uint32_t pass) {
@@ -1163,7 +1165,9 @@ auto built(const Catalog& catalog, const Document& document) -> std::expected<Bu
 
 auto textured(Built made, const material_instance& instance) -> Built {
     const auto textures = data::outcomes::borrowed(instance.textures, instance.texture_count);
-    const auto pictures = [](Node& node) static { return node.made.pictures | std::views::transform([&node](const Picture_slot& slot) { return node.made.at(slot.at); }); };
+    const auto pictures = [](Node& node [[clang::lifetimebound]]) static {
+        return node.made.pictures | std::views::transform([&node](const Picture_slot& slot [[clang::lifetimebound]]) { return node.made.at(slot.at); });
+    };
     std::ranges::for_each(std::views::zip(std::views::concat(made.nodes, made.fields) | std::views::transform(pictures) | std::views::join, textures), [](const auto& pair) static -> void {
         const auto& [record, given] = pair;
         auto slot = got<field_picture_slot>(record);

@@ -234,8 +234,8 @@ auto Shot_key::of(const Exposure& exposure, const Frame& frame, std::uint64_t de
     const auto& styles = document.SectionStyleTable();
     const auto section_style = [&styles](std::uint64_t digest, int index) { return mixed(digest, borrowed(styles[index]).transform(&ON_SectionStyle::ContentVersionNumber).value_or(0U)); };
     auto clipping = view.m_clipping_planes
-                          | std::views::transform([serial = document.RuntimeSerialNumber()](const ON_ClippingPlaneInfo& plane) { return borrowed(CRhinoObject::FromId(serial, plane.m_plane_id)); })
-                          | std::views::join;
+                    | std::views::transform([serial = document.RuntimeSerialNumber()](const ON_ClippingPlaneInfo& plane) { return borrowed(CRhinoObject::FromId(serial, plane.m_plane_id)); })
+                    | std::views::join;
     ON_Xform model;
     ON_Xform marked;
     int mark{};

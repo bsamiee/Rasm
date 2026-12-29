@@ -38,7 +38,7 @@ typedef struct SUBJECT(age) material_foam {
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of a bubble's skin with the finer bubbles on it");
     uint32_t seed SEED("Draw of the rafts");
 #ifdef __METAL_VERSION__
-    auto operator()(const Surface_state wet, const Dual<2> depth) const -> Surface_state;
+    auto operator()(const Surface_state& wet, const Dual<2> depth) const -> Surface_state;
 #endif
 } material_foam;
 
@@ -174,7 +174,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_leaks {
     material_spring_rows springs MEANING("Points and ledges it leaks from that somebody chose one by one, beside the drawn ones");
     STAGE
 #ifdef __METAL_VERSION__
-    auto over(const Surface_state held, const Surface_state fed, const material_fronts opened, const Dual<2> years) const -> Surface_state;
+    auto over(const Surface_state& held, const Surface_state& fed, const material_fronts& opened, const Dual<2> years) const -> Surface_state;
 #endif
 } material_leaks;
 
@@ -223,7 +223,7 @@ struct material_run::Course {
 
 // --- [STANDING]
 
-[[gnu::always_inline]] inline auto material_foam::operator()(const Surface_state wet, const Dual<2> depth) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_foam::operator()(const Surface_state& wet, const Dual<2> depth) const -> Surface_state {
     const auto floating = [&]() __attribute__((always_inline)) {
         const Dual<2> dense = min(amount * uneven(wet.site, patch, unevenness, branch(seed, 1U)) * exp(depth * -safe_div(1.0F, reach)), 1.0F);
         const auto laced = [&]() -> Dual<2> {
@@ -323,7 +323,7 @@ struct material_run::Course {
 // --- [DROPS]
 
 MEANING("Drop that hangs by its top from a point that far right and down of here, clear against the air and lying over whatever stands behind it") [[gnu::always_inline]] static inline auto hung(
-    const Surface_state held, const material_constituent liquid, const Surface_location at, const float2 from, const float2 down, const float width) -> Surface_state {
+    const Surface_state& held, const material_constituent liquid, const Surface_location at, const float2 from, const float2 down, const float width) -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         constexpr float neck = 1.3F;
         const float radius = 0.5F * width;
@@ -446,7 +446,7 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
                 covering * drawn.sieve.hidden() * cap.steepness() * standing});
     });
 
-    const auto dripping = [&](const Surface_state wetted) __attribute__((always_inline)) {
+    const auto dripping = [&](const Surface_state& wetted) __attribute__((always_inline)) {
         constexpr float level = 0.05F;
         constexpr float apart = 0.024F;
         constexpr float gathering = 8.0F * level / apart;
@@ -664,7 +664,7 @@ inline auto material_run::operator()(const Front_ground& field, const Surface_st
 
 // --- [RESIDUE]
 
-[[gnu::always_inline]] inline auto material_leaks::over(const Surface_state held, const Surface_state fed, const material_fronts opened, const Dual<2> years) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_leaks::over(const Surface_state& held, const Surface_state& fed, const material_fronts& opened, const Dual<2> years) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         constexpr float closed = 0.05F;
         constexpr float parting = 1.2F;

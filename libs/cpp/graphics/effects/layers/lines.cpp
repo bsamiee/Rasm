@@ -5,10 +5,11 @@
 #include <cstdint>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/parameters/vectors.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extern "C" auto effect_layer_line_tone(const simd_float4* colors, std::uint32_t count, float share) noexcept -> simd_float4 {
+extern "C" auto effect_layer_line_tone(const simd_float4* const colors, std::uint32_t count, float share) noexcept -> simd_float4 {
     const auto ink = data::outcomes::borrowed(colors, count);
     const auto tone = [&] {
         const auto end = ink.size() - 1UZ;

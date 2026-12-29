@@ -175,6 +175,8 @@ struct vector_span {
     uint32_t contour;
     uint32_t previous MEANING("Curve of some length before this one along the contour, vector_none where there is none");
     uint32_t next MEANING("Curve of some length after this one along the contour, vector_none where there is none");
+    uint16_t channels MEANING("Distance channels along this curve, one bit each");
+    uint16_t closing MEANING("Distance channels of the line closing an open fill");
 };
 
 struct vector_piece {
@@ -190,6 +192,7 @@ struct vector_arc {
     packed_float2 control;
     packed_float2 end;
     uint32_t placed MEANING("Placed shape it belongs to");
+    uint32_t channels;
 };
 
 struct vector_run {
@@ -316,6 +319,7 @@ struct vector_edge {
     packed_float2 along MEANING("Distance along its stroke at both ends, 0 for an outline");
     packed_float2 half_width MEANING("Of its stroke at both ends, 0 for an outline");
     float side MEANING("1 where the left of its stroke lies on its left, -1 in a view that mirrors the stroke");
+    uint32_t channels;
 };
 
 struct vector_crowded_tile {
@@ -370,15 +374,15 @@ struct vector_deep_request {
     packed_float2 page MEANING("Pixels of the target a draw covers");
 };
 
-enum vector_result_constant : uint32_t { vector_result_constant_color, vector_result_constant_coverage, vector_result_constant_identity };
+enum vector_result_constant : uint32_t { vector_result_constant_color, vector_result_constant_coverage, vector_result_constant_identity, vector_result_constant_multichannel };
 
-static_assert(sizeof(vector_span) == 20U && sizeof(vector_piece) == 20U && sizeof(vector_arc) == 28U && sizeof(vector_run) == 28U);
+static_assert(sizeof(vector_span) == 24U && sizeof(vector_piece) == 20U && sizeof(vector_arc) == 32U && sizeof(vector_run) == 28U);
 static_assert(sizeof(vector_item) == 100U && alignof(vector_item) == 4U);
 static_assert(sizeof(vector_level) == 64U && sizeof(vector_batch) == 136U && sizeof(vector_block) == 196U);
 static_assert(sizeof(vector_room) == 48U && sizeof(vector_totals) == 128U && sizeof(vector_window) == 188U && sizeof(vector_distance_part) == 20U);
 static_assert(sizeof(vector_tile_range) == 16U && alignof(vector_tile_range) == 8U);
 static_assert(sizeof(vector_placed) == 120U && alignof(vector_placed) == 8U && __builtin_offsetof(vector_placed, tiles) == 72U);
-static_assert(sizeof(vector_strip) == 20U && sizeof(vector_tile) == 16U && sizeof(vector_segment) == 32U && sizeof(vector_edge) == 44U && sizeof(vector_crowded_tile) == 12U);
+static_assert(sizeof(vector_strip) == 20U && sizeof(vector_tile) == 16U && sizeof(vector_segment) == 32U && sizeof(vector_edge) == 48U && sizeof(vector_crowded_tile) == 12U);
 static_assert(sizeof(vector_found) == 44U && sizeof(vector_query_part) == 28U);
 static_assert(sizeof(vector_reference) == 8U && sizeof(vector_tile_list) == 20U && sizeof(vector_row_shapes) == 8U);
 

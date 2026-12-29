@@ -11,7 +11,6 @@
 #include <limits>
 #include <memory>
 #include <numbers>
-#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -20,6 +19,7 @@
 #include "data/outcomes/borrowed.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/shading/fields/pictures.h"
@@ -124,12 +124,16 @@ auto Fluid::scene(const simulation_fluid_scene& given, double frame) const -> st
                 const auto start = static_cast<double>(source.active.x) + frame;
                 return std::isfinite(start) ? std::fmax(held, start) : held;
             });
-            auto step = stated(made.stated, 0.0, begun);
-            const auto cycled = accepted(operation_of<simulation_fluid_plan>(step));
-            step.even = 1U;
-            const auto direct = accepted(operation_of<simulation_fluid_plan>(step));
-            made.direct = direct.has_value();
-            return (resolution_.solver == simulation_solver_transform ? direct : cycled).transform([&](std::optional<std::int64_t>) { return std::move(made); });
+            const auto plan = [&](bool even) {
+                auto step = stated(made.stated, 0.0, begun);
+                step.even = even ? 1U : 0U;
+                return plan_size(operation_of<simulation_fluid_plan>(step));
+            };
+            const bool direct = resolution_.solver == simulation_solver_transform;
+            return plan(direct).transform([&](std::size_t) {
+                made.direct = direct || (resolution_.solver == simulation_solver_automatic && resolution_.sleep <= 0.0F && plan(true).has_value());
+                return std::move(made);
+            });
         });
 }
 
@@ -159,7 +163,7 @@ auto Fluid::stated(const State& state) const -> simulation_fluid_step {
 
 auto Fluid::divided(const Scene& scene, const State& before, const Moment& moment) const -> simulation_fluid_step {
     const auto speed = std::fmax(before.measured(simulation_measure_crossed), driven(scene.drives, moment, &Drive::speed) / narrowest(domain_, cells_));
-    const auto uneven = std::fmax(before.measured(simulation_measure_uneven), driven(scene.drives, moment, &Drive::uneven));
+    const auto even = [&] { return std::fmax(before.measured(simulation_measure_uneven), driven(scene.drives, moment, &Drive::uneven)) <= even_share; };
     const auto crossed = speed * static_cast<float>(moment.interval);
     const auto counted = [](float wanted, std::uint32_t most) static { return static_cast<std::uint32_t>(std::fmin(std::fmax(std::ceil(wanted), 1.0F), static_cast<float>(most))); };
     auto frame = stated(scene.stated, moment.start(), moment.interval);
@@ -168,7 +172,7 @@ auto Fluid::divided(const Scene& scene, const State& before, const Moment& momen
     const auto measurements = before.made.at<id<MTLBuffer>>(simulation_fluid_role_measures);
     const auto words = borrowed(static_cast<const std::uint32_t*>(measurements.contents), measurements.length / sizeof(std::uint32_t));
     frame.awake = words.size() > simulation_measure_count ? words.subspan(simulation_measure_count).data() : nullptr;
-    frame.even = resolution_.solver == simulation_solver_transform || (resolution_.solver == simulation_solver_automatic && frame.sleep <= 0.0F && uneven <= even_share && scene.direct) ? 1U : 0U;
+    frame.even = scene.direct && (resolution_.solver == simulation_solver_transform || even()) ? 1U : 0U;
     return frame;
 }
 
@@ -176,7 +180,7 @@ auto Fluid::solved(Step& step, const Scene& scene, const State& before, const si
     std::array<field_picture_slot, simulation_fluid_picture_limit> slots{};
     const auto read = simulation_fluid_pictures_read(&frame, slots.data(), slots.size());
     auto resources = bound_after(simulation_fluid_role_pictures, std::span{slots}.first(read));
-    return step.run(operation_of<simulation_fluid_plan>(frame, resources, roles(simulation_fluid_role_measures)), before.made.frames).transform([&](Results made) {
+    return step.run(operation_of<simulation_fluid_plan>(frame, resources, scheduling::role_mask(simulation_fluid_role_measures)), before.made.frames).transform([&](Results made) {
         return State{.made = std::move(made), .scene = scene.stated, .lists = scene.lists, .time = frame.time, .interval = frame.interval, .steps = frame.steps};
     });
 }
@@ -229,7 +233,8 @@ auto Fluid::played(const scheduling::Queue& queue, const State& before, const St
     auto readings = std::views::indices(+simulation_fluid_role_measures) | std::views::filter(wanted) | std::views::transform(placed) | std::ranges::to<std::vector>();
     const auto plans = readings | std::views::transform([](Reading& item) static {
         const bool flat = item.blend.role == simulation_fluid_role_motion && item.blend.cells[2] == 1U;
-        return operation_of<simulation_fluid_blend_plan>(item.blend, item.resources, roles(simulation_blend_role_result) | (flat ? roles(simulation_blend_role_picture) : 0U));
+        return operation_of<simulation_fluid_blend_plan>(
+            item.blend, item.resources, scheduling::role_mask(simulation_blend_role_result) | (flat ? scheduling::role_mask(simulation_blend_role_picture) : 0U));
     }) | std::ranges::to<std::vector>();
     return queue.run(plans).transform([&] {
         State mixed{.scene = after.scene, .lists = after.lists, .time = after.time, .interval = after.interval, .steps = after.steps};
@@ -282,23 +287,16 @@ auto simulation_fluid_play(
     return reported(error, [&] {
         const auto& flow = fluid->held;
         const auto [time, rate] = simulation_play_at(play, shot);
-        const auto first = before->held->time();
-        const auto interval = after->held->time() - first;
+        const auto first = before->held->seconds;
+        const auto interval = after->held->seconds - first;
         const auto share = interval > 0.0 ? (time - first) / interval : 1.0;
-        return valid({{.holds = first <= time && time <= after->held->time() && std::isfinite(rate), .reason = "the frames enclose the time of the flow", .control = "shot"}})
+        return valid({{.holds = first <= time && time <= after->held->seconds && std::isfinite(rate), .reason = "the frames enclose the time of the flow", .control = "shot"}})
             .and_then([&] {
                 return flow.state(*before).and_then([&](const Fluid::State& earlier) {
                     return flow.state(*after).and_then([&](const Fluid::State& later) { return flow.track->solver().played(flow.world->queue(), earlier, later, interval, share, rate); });
                 });
             })
-            .transform([&](Fluid::State made) {
-                using graphics::simulation::Frame;
-                *frame = std::make_unique<simulation_frame>(
-                    simulation_frame{
-                        .held = std::make_shared<const Frame>(
-                            Frame{.clock = flow.world->clock(), .seconds = time, .states = {{flow.track->order(), std::make_shared<const Fluid::State>(std::move(made))}}})
-                    }).release();
-            });
+            .transform([&](Fluid::State made) { *frame = flow.snapshot(time, std::move(made)).release(); });
     });
 }
 

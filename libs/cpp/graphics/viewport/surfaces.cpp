@@ -43,8 +43,6 @@ namespace graphics::viewport {
 
 namespace {
 
-using graphics::shading::Vector3;
-
 using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::each_row;
@@ -58,6 +56,7 @@ using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
 using scheduling::within_limits;
+using shading::Vector3;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -76,7 +75,7 @@ struct Picture {
 
 struct Seat {
     viewport_plane plane{};
-    std::vector<simd_double2> starts{std::vector<simd_double2>(3U)};
+    std::array<simd_double2, 3> starts{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -85,7 +84,9 @@ auto flat(scheduling::Control_name control, const shading_camera_view& camera) -
     return within(control, shading_camera_matrices_of(camera).exact, 1.0, 1.0);
 }
 
-auto entire(const shading_camera_view& whole, const shading_camera_view& camera) -> shading_camera_view { return whole.camera.lens.width != 0U ? whole : camera; }
+auto entire(const shading_camera_view& whole [[clang::lifetimebound]], const shading_camera_view& camera [[clang::lifetimebound]]) -> const shading_camera_view& {
+    return whole.camera.lens.width != 0U ? whole : camera;
+}
 
 auto surface_of(Plan& plan) -> std::vector<Resource> {
     const auto depths = plan.supplied(viewport_surface_role_depths);
@@ -148,11 +149,10 @@ auto planned(const viewport_toning& toning, const scheduling_request& request) -
         within("table.colors", table.colors, 0.0, toning.colors != nullptr ? 0xFFFFFFF : 0.0),
         within_limits(toning))
         .transform([&] {
-            const auto colors = borrowed(static_cast<const float*>(__builtin_assume_aligned(toning.colors, alignof(float))), 4UZ * table.colors);
             return drawn(request,
                 {.function = "viewport_toned", .result = viewport_tone_role_picture},
                 {{.role = viewport_tone_role_table, .any_size = true}, {.role = viewport_tone_role_color}, {.role = viewport_tone_role_measure}, {.role = viewport_tone_role_tint}},
-                {Record{table}, listed(colors, std::array{1.0F, 1.0F, 1.0F, 1.0F})});
+                {Record{table}, listed(borrowed(toning.colors, table.colors), packed_float4{1.0F, 1.0F, 1.0F, 1.0F})});
         });
 }
 
@@ -201,7 +201,7 @@ auto seated(const viewport_sheet& sheet, Vector3 scene, bool solid) -> Seat {
     const auto right = start.dot(across);
     const auto top = start.dot(up);
     const viewport_plane plane{.origin = ((solid ? 0.0 : away) * normal).packed(), .across = across.packed(), .up = up.packed()};
-    return {.plane = plane, .starts = solid ? std::vector{simd_double2{top, away}, simd_double2{right, away}, simd_double2{right, top}} : std::vector{simd_double2{right, top}}};
+    return {.plane = plane, .starts = {solid ? simd_double2{top, away} : simd_double2{}, solid ? simd_double2{right, away} : simd_double2{}, simd_double2{right, top}}};
 }
 
 auto seated(const viewport_marking& marking) -> Seat {
@@ -209,7 +209,7 @@ auto seated(const viewport_marking& marking) -> Seat {
     const auto& marks = marking.marks;
     const auto& lens = marks.camera.camera.lens;
     const simd_double2 density{lens.width / double{lens.size.x}, lens.height / double{lens.size.y}};
-    return {.plane = marks.frame, .starts = {double{marks.pixel} * density * (corner(entire(marking.whole, marks.camera).camera.lens) - corner(lens))}};
+    return {.plane = marks.frame, .starts = {simd_double2{}, simd_double2{}, double{marks.pixel} * density * (corner(entire(marking.whole, marks.camera).camera.lens) - corner(lens))}};
 }
 
 auto start_of(const shading_hatch_family& family, double period, simd_double2 from, double largest) -> shading_hatch_start {
@@ -236,7 +236,7 @@ auto start_of(const shading_hatch_family& family, double period, simd_double2 fr
 }
 
 auto height_of(const viewport_marking& marking) -> double {
-    const auto camera = entire(marking.whole, marking.marks.camera).camera;
+    const auto& camera = entire(marking.whole, marking.marks.camera).camera;
     const auto eye = camera.view_to_world.rows[3];
     const auto away = camera.lens.kind == shading_camera_projection_orthographic ? 1.0 : std::hypot(double{eye.x}, double{eye.y}, double{eye.z});
     return marking.visible > 0 ? marking.visible : double{camera.lens.size.y} * away;
@@ -295,14 +295,13 @@ auto planned(const viewport_marking& marking, const scheduling_request& request)
             const bool solid = stated.paper == viewport_paper_model || stated.paper == viewport_paper_cut;
             const auto frame = stated.paper == viewport_paper_screen ? seated(marking) : seated(sheets.front(), scene, solid);
             const auto cuts = sheets | std::views::drop(1) | std::views::transform([&](const viewport_sheet& sheet) { return seated(sheet, scene, false); }) | std::ranges::to<std::vector>();
-            const auto padding = std::vector<simd_double2>(3U - frame.starts.size());
             const auto sections = cuts | std::views::take(viewport_section_most_planes);
-            const auto froms = std::views::concat(padding, frame.starts, sections | std::views::transform(&Seat::starts) | std::views::join);
+            const auto froms = std::views::concat(frame.starts, sections | std::views::transform([](const Seat& seat) static { return seat.starts.back(); }));
             const auto starts = froms
                                 | std::views::transform([&](simd_double2 from) {
                                       return std::views::zip_transform(
                                           [&, from](const viewport_mark& mark, double period) {
-                                              const auto origin = mark.sheet > 0U ? cuts[mark.sheet - 1U].starts.front() : from;
+                                              const auto origin = mark.sheet > 0U ? cuts[mark.sheet - 1U].starts.back() : from;
                                               return start_of(mark.family, period, origin / double{stated.unit}, largest);
                                           },
                                           rows,
@@ -354,7 +353,7 @@ auto levels_of(Plan& plan, const viewport_texturing& texturing, bool plain) -> i
     return colored && !plain ? imaging::kept_scores(plan, read, levels, as_role(viewport_texture_role_table, imaging::score_table(levels))) : mixed();
 }
 
-auto starts_of(const viewport_texturing& texturing) -> std::vector<viewport_texture_start> {
+auto starts_of(const viewport_texturing& texturing) {
     const auto& sheet = texturing.sheet;
     const auto across = place_of(sheet.across);
     const auto up = place_of(sheet.up);
@@ -363,14 +362,16 @@ auto starts_of(const viewport_texturing& texturing) -> std::vector<viewport_text
     const std::array<std::array<Vector3, 2>, 6> planes{{{-normal, up}, {normal, up}, {across, -normal}, {across, normal}, {across, up}, {-across, up}}};
     const auto cosine = std::cos(double{texturing.texture.turn});
     const auto sine = std::sin(double{texturing.texture.turn});
-    return planes | std::views::transform([&](const std::array<Vector3, 2>& plane) {
+    std::array<viewport_texture_start, planes.size()> starts{};
+    std::ranges::transform(planes, starts.begin(), [&](const std::array<Vector3, 2>& plane) {
         const auto right = offset.dot(plane[0]);
         const auto top = offset.dot(plane[1]);
         const simd_double2 turned{(cosine * right) + (sine * top), (cosine * top) - (sine * right)};
         const simd_double2 skewed{right - (top / std::numbers::sqrt3), 2 * top / std::numbers::sqrt3};
         const auto rest = [](double place) static { return static_cast<float>(place - std::floor(place)); };
         return viewport_texture_start{.turned = {rest(turned.x), rest(turned.y)}, .ahead = {rest(skewed.x), rest(skewed.y)}, .cell = {numbered(std::floor(skewed.x)), numbered(std::floor(skewed.y))}};
-    }) | std::ranges::to<std::vector>();
+    });
+    return starts;
 }
 
 auto planned(const viewport_texturing& texturing, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
@@ -401,7 +402,7 @@ auto planned(const viewport_board& board, const scheduling_request& request) -> 
 
 // --- [VISIBILITY]
 
-auto rounds_of(const shading_visibility_filter& filter, const scheduling_request& request) -> std::vector<shading_visibility_filter> {
+auto rounds_of(shading_visibility_filter filter, const scheduling_request& request) {
     constexpr auto widest = 2.0;
     const auto stride = std::min(double{filter.stride}, double{filter.pixel} * std::max(request.width, request.height));
     const auto wide = stride / (widest * double{filter.pixel});
@@ -415,7 +416,7 @@ auto rounds_of(const shading_visibility_filter& filter, const scheduling_request
             .stride = static_cast<float>(stride * share),
             .pixel = filter.pixel
         };
-    }) | std::ranges::to<std::vector>();
+    });
 }
 
 auto planned(const viewport_occlusion& occlusion, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {

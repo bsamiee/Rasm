@@ -2,10 +2,11 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <span>
-#include <utility>
 #include <vector>
 
+#include "data/outcomes/traversal.hxx"
 #include "data/parameters/parameter.h"
 
 namespace graphics::imaging {
@@ -20,17 +21,19 @@ auto loaded(std::span<const std::byte> bytes) -> Value {
 }
 
 inline auto step_starts(std::span<const std::byte> bytes, std::size_t most) -> std::vector<std::size_t> {
-    const auto advance = [&](this const auto& next, std::vector<std::size_t> starts) -> std::vector<std::size_t> {
-        const auto start = starts.back();
+    std::vector<std::size_t> starts;
+    starts.reserve(1UZ + std::min(most, bytes.size() / sizeof(parameter_step)));
+    const auto end = data::outcomes::iterate(0UZ, [&](std::size_t start) {
         const auto rest = bytes.subspan(start);
         const auto size = std::size_t{loaded<parameter_step>(rest).stride};
-        const auto following = [&] {
-            starts.push_back(start + size);
-            return next(std::move(starts));
+        const auto next = [&] {
+            starts.push_back(start);
+            return start + size;
         };
-        return starts.size() <= most && size >= sizeof(parameter_step) && size <= rest.size() ? following() : std::move(starts);
-    };
-    return advance({0UZ});
+        return starts.size() < most && size >= sizeof(parameter_step) && size <= rest.size() ? std::optional{next()} : std::nullopt;
+    });
+    starts.push_back(end);
+    return starts;
 }
 
 }

@@ -98,9 +98,13 @@ private:
         for (uint index = 0U; index < owned.count * columns; ++index) {
             const auto place = get_multidimensional_index(index);
             if constexpr (Tensor::get_rank() == 1U) {
-                if (place[0U] < other.get_extent(0U)) visit(index, other[place[0U]]);
+                if (place[0U] < other.get_extent(0U)) {
+                    visit(index, other[place[0U]]);
+                }
             } else {
-                if (place[0U] < other.get_extent(0U) && place[1U] < other.get_extent(1U)) visit(index, other[place[0U], place[1U]]);
+                if (place[0U] < other.get_extent(0U) && place[1U] < other.get_extent(1U)) {
+                    visit(index, other[place[0U], place[1U]]);
+                }
             }
         }
     }

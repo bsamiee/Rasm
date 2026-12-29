@@ -13,7 +13,7 @@
 #include "graphics/simulation/fields.h"
 #endif
 #ifdef __OBJC__
-#include <Metal/Metal.h>
+#import <Metal/Metal.h>
 #include <objc/objc.h>
 #include <simd/packed.h>
 
@@ -214,7 +214,7 @@ public:
 
     auto domain() const -> const simulation_domain& { return domain_; }
 
-    auto scene(const simulation_fluid_scene& stated, double frame) const -> std::expected<Scene, scheduling::Failure>;
+    auto scene(const simulation_fluid_scene& given, double frame) const -> std::expected<Scene, scheduling::Failure>;
     auto field(const State& state, simulation_quantity quantity, double time) const -> std::expected<field_picture, scheduling::Failure>;
     auto stated(const State& state [[clang::lifetimebound]]) const -> simulation_fluid_step;
     auto played(const scheduling::Queue& queue, const State& before, const State& after, double interval, double share, double rate) const -> std::expected<State, scheduling::Failure>;

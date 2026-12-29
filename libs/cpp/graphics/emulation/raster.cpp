@@ -6,9 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <memory>
-#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -45,27 +43,30 @@ auto texel(const Image_level& level, std::uint32_t lanes, std::uint64_t x, std::
 
 template <typename Stored>
 auto reduce(const Image_level& finer, const Image_level& coarser, std::uint32_t lanes) -> void {
-    const auto averaged = [&](std::uint32_t x, std::uint32_t y, std::uint32_t z) {
+    const auto area = static_cast<double>(finer.width) * finer.height * finer.depth;
+    const auto averaged = [&](std::span<Stored> output, const auto& columns, const auto& rows, const auto& slices) {
         std::array<double, 4U> sums{};
-        double area{};
-        std::ranges::for_each(covered(z, finer.depth, coarser.depth), [&](const auto& slice) {
-            std::ranges::for_each(covered(y, finer.height, coarser.height), [&](const auto& row) {
-                std::ranges::for_each(covered(x, finer.width, coarser.width), [&](const auto& column) {
+        std::ranges::for_each(slices, [&](const auto& slice) {
+            std::ranges::for_each(rows, [&](const auto& row) {
+                std::ranges::for_each(columns, [&](const auto& column) {
                     const auto weight = column.second * row.second * slice.second;
-                    std::ranges::transform(texel<const Stored>(finer, lanes, column.first, row.first, slice.first), sums, sums.begin(), [weight](Stored held, double sum) {
-                        return sum + weight * static_cast<double>(held);
-                    });
-                    area += weight;
+                    const auto pixel = texel<const Stored>(finer, lanes, column.first, row.first, slice.first);
+                    std::ranges::transform(pixel, sums, sums.begin(), [weight](Stored held, double sum) { return sum + weight * static_cast<double>(held); });
                 });
             });
         });
-        std::ranges::transform(sums | std::views::take(lanes), texel<Stored>(coarser, lanes, x, y, z).begin(), [&](double sum) {
+        std::ranges::transform(sums | std::views::take(lanes), output.begin(), [area](double sum) {
             const auto mean = sum / area;
             return static_cast<Stored>(std::is_integral_v<Stored> ? std::rint(mean) : mean);
         });
     };
-    std::ranges::for_each(std::views::indices(coarser.depth), [&](std::uint32_t z) {
-        std::ranges::for_each(std::views::indices(coarser.height), [&](std::uint32_t y) { std::ranges::for_each(std::views::indices(coarser.width), [&](std::uint32_t x) { averaged(x, y, z); }); });
+    const auto along = [&](std::uint32_t Image_level::* length, const auto& visit) {
+        std::ranges::for_each(std::views::indices(coarser.*length), [&](std::uint32_t at) { visit(at, covered(at, finer.*length, coarser.*length)); });
+    };
+    along(&Image_level::depth, [&](std::uint32_t z, const auto& slices) {
+        along(&Image_level::height, [&](std::uint32_t y, const auto& rows) {
+            along(&Image_level::width, [&](std::uint32_t x, const auto& columns) { averaged(texel<Stored>(coarser, lanes, x, y, z), columns, rows, slices); });
+        });
     });
 }
 
@@ -91,12 +92,12 @@ auto Raster_shape::bytes() const -> std::size_t {
 
 Raster::Raster(const Raster_shape& shape)
     : pixels_{shape.bytes()}, levels_(shape.levels), image_{.level = levels_.data(), .levels = shape.levels, .lanes = shape.lanes, .scalar = shape.scalar} {
-    std::ranges::transform(std::views::indices(shape.levels), levels_.begin(), [&](std::uint32_t at) { return shape.level(at); });
-    std::vector<std::size_t> offsets(levels_.size());
-    std::transform_exclusive_scan(levels_.begin(), levels_.end(), offsets.begin(), 0UZ, std::plus{}, [](const Image_level& size) static { return size.slice * size.depth; });
-    std::ranges::transform(levels_, offsets, levels_.begin(), [this](Image_level size, std::size_t offset) {
-        size.first = pixels_.view().subspan(offset, size.slice * size.depth).data();
-        return size;
+    auto pixels = pixels_.view();
+    std::ranges::for_each(std::views::indices(shape.levels), [&](std::uint32_t at) {
+        auto& level = levels_[at];
+        level = shape.level(at);
+        level.first = pixels.data();
+        pixels = pixels.subspan(level.slice * level.depth);
     });
 }
 
@@ -105,13 +106,13 @@ auto selected_levels(const Image& image, std::size_t first, std::size_t count, s
     const auto chosen = first < levels.size() && count <= levels.size() - first ? levels.subspan(first, count) : std::span<const Image_level>{};
     const auto sliced = [&](std::size_t at) {
         const auto slice = [at](Image_level level) {
-#pragma clang unsafe_buffer_usage begin
-            level.first = static_cast<std::byte*>(level.first) + at * level.slice;
-#pragma clang unsafe_buffer_usage end
+            const auto bytes = data::outcomes::borrowed(static_cast<std::byte*>(level.first), level.depth * level.slice);
+            level.first = bytes.subspan(at * level.slice).data();
             level.depth = 1U;
             return level;
         };
-        return !chosen.empty() && at < chosen.back().depth ? chosen | std::views::transform(slice) | std::ranges::to<std::vector>() : std::vector<Image_level>{};
+        return std::ranges::all_of(chosen, [at](const Image_level& level) { return at < level.depth; }) ? chosen | std::views::transform(slice) | std::ranges::to<std::vector>()
+                                                                                                        : std::vector<Image_level>{};
     };
     return plane ? sliced(*plane) : std::vector<Image_level>{std::from_range, chosen};
 }

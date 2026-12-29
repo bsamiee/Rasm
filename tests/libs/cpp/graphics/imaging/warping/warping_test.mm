@@ -97,7 +97,7 @@ auto drawn(const Operation_stage& stage, const imaging_warp& warp, std::uint32_t
     const auto picture = stage.plane(extent);
     const Supplied result{.role = role, .object = picture};
     stage.run(imaging_warp_plan, warp, std::span{&result, 1UZ}, std::span<const Supplied>{}, reached);
-    return stage.texels(picture);
+    return Operation_stage::texels(picture);
 }
 
 auto warped(const Operation_stage& stage, const std::vector<std::byte>& moment, id<MTLTexture> picture, std::vector<id<MTLResource>> reached = {}) -> std::vector<std::array<float, 4>> {

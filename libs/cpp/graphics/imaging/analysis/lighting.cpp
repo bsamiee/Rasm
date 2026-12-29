@@ -16,9 +16,11 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/lookup.hxx"
 #include "data/parameters/vectors.h"
 #include "graphics/imaging/color/measures.h"
 #include "graphics/imaging/filters/downsampling.hxx"
@@ -136,11 +138,11 @@ struct Equations {
 struct Cap {
     float light;
     float slope;
-};
 
-struct Line {
-    float slope;
-    float base;
+    static auto at(float cosine, float edge) -> Cap {
+        const auto past = std::clamp((cosine + edge) / (2.0F * edge), 0.0F, 1.0F);
+        return {.light = cosine > edge ? cosine : edge * past * past, .slope = past};
+    }
 };
 
 struct Fitted {
@@ -251,43 +253,34 @@ auto weighed(std::span<const Facing> faces, std::invocable<const Facing&> auto v
     return std::ranges::fold_left(faces, 0.0F, [&](float held, const Facing& face) { return held + face.weight * std::invoke(value, face); });
 }
 
-auto faces_of(const imaging_light_weights& light, std::span<const float> facings) -> std::vector<Facing> {
+auto faces_of(const imaging_light_weights& light, std::span<const float> facings, std::span<Facing> storage) -> std::span<const Facing> {
     constexpr auto side = std::size_t{imaging_light_facing_side};
     const auto lanes = [&](std::size_t index) { return facings.subspan(4U * index).first<4>(); };
-    const auto seen = std::views::indices(facings.size() / 4U) | std::views::filter([&](std::size_t index) { return lanes(index)[3] > 0.0F; }) | std::ranges::to<std::vector>();
+    auto seen = std::views::indices(facings.size() / 4U) | std::views::filter([&](std::size_t index) { return lanes(index)[3] > 0.0F; });
     const auto total = std::ranges::fold_left(seen, 0.0F, [&](float held, std::size_t index) { return held + lanes(index)[3]; });
-    const auto faces = seen | std::views::transform([&](std::size_t index) {
+    const auto end = std::ranges::transform(seen, storage.begin(), [&](std::size_t index) {
         const auto texel = lanes(index);
         const auto along = [](std::size_t cell) static { return static_cast<float>(2U * cell + 1U) / static_cast<float>(side) - 1.0F; };
         const auto across = simd_make_float2(along(index % side), -along(index / side));
         const auto squared = simd_length_squared(across);
         const auto color = simd_make_float3(texel[0], texel[1], texel[2]);
         return Facing{.way = simd_make_float3(2.0F * across, 1.0F - squared) / (1.0F + squared), .color = color, .light = simd_dot(color, unpacked(light.rgb)), .weight = texel[3] / total};
-    }) | std::ranges::to<std::vector>();
+    }).out;
+    const auto faces = storage.first(static_cast<std::size_t>(end - storage.begin()));
     const auto mean = weighed(faces, &Facing::light);
-    return faces | std::views::transform([mean](Facing face) {
-        face.light = over(face.light, mean);
-        return face;
-    }) | std::ranges::to<std::vector>();
+    std::ranges::for_each(faces, [mean](Facing& face) { face.light = over(face.light, mean); });
+    return faces;
 }
 
-auto lit_by_cap(float cosine, float half_angle) -> Cap {
-    const auto edge = std::sin(half_angle);
-    const auto past = std::clamp((cosine + edge) / (2.0F * edge), 0.0F, 1.0F);
-    return {.light = cosine > edge ? cosine : edge * past * past, .slope = past};
-}
-
-auto cap_toward(simd_float3 way, float half_angle) {
-    return [way, half_angle](const Facing& face) { return lit_by_cap(simd_dot(face.way, way), half_angle).light; };
-}
-
-auto line(std::span<const Facing> faces, std::invocable<const Facing&> auto given, std::invocable<const Facing&> auto wanted) -> Line {
-    const auto middle = weighed(faces, given);
-    const auto level = weighed(faces, wanted);
-    const auto varied = weighed(faces, [&](const Facing& face) { return (std::invoke(given, face) - middle) * (std::invoke(given, face) - middle); });
-    const auto shared = weighed(faces, [&](const Facing& face) { return (std::invoke(given, face) - middle) * (std::invoke(wanted, face) - level); });
-    const auto slope = over(shared, varied);
-    return {.slope = slope, .base = level - slope * middle};
+auto line(std::span<const Facing> faces, simd_float3 way, float edge, std::invocable<const Facing&> auto wanted) {
+    const auto pair = [&](const Facing& face) { return simd_make_float2(Cap::at(simd_dot(face.way, way), edge).light, std::invoke(wanted, face)); };
+    const auto mean = std::ranges::fold_left(faces, simd_float2{}, [&](simd_float2 held, const Facing& face) { return held + face.weight * pair(face); });
+    const auto sums = std::ranges::fold_left(faces, simd_float2{}, [&](simd_float2 held, const Facing& face) {
+        const auto delta = pair(face) - mean;
+        return held + face.weight * (delta.x * delta);
+    });
+    const auto slope = over(sums.y, sums.x);
+    return std::pair{slope, mean.y - slope * mean.x};
 }
 
 auto solved(std::ranges::input_range auto equations) -> simd_float3 {
@@ -306,18 +299,19 @@ auto solved(std::ranges::input_range auto equations) -> simd_float3 {
 auto fitted(std::span<const Facing> faces, simd_float3 start, float half_angle) -> Fitted {
     constexpr auto turns = 25U;
     constexpr auto weakest = 1e-4F;
+    const auto edge = std::sin(half_angle);
     const auto way = std::ranges::fold_left(std::views::indices(turns), start, [&](simd_float3 held, std::uint32_t) {
-        const auto found = line(faces, cap_toward(held, half_angle), &Facing::light);
+        const auto [slope, base] = line(faces, held, edge, &Facing::light);
         const auto step = solved(faces | std::views::transform([&](const Facing& face) {
             const auto cosine = simd_dot(face.way, held);
-            const auto seen = lit_by_cap(cosine, half_angle);
-            return Equation{.factors = std::max(found.slope, weakest) * seen.slope * (face.way - cosine * held), .value = face.light - found.slope * seen.light - found.base, .weight = face.weight};
+            const auto seen = Cap::at(cosine, edge);
+            return Equation{.factors = std::max(slope, weakest) * seen.slope * (face.way - cosine * held), .value = face.light - slope * seen.light - base, .weight = face.weight};
         }));
         return unit(held + step);
     });
-    const auto found = line(faces, cap_toward(way, half_angle), &Facing::light);
-    const auto missed = [&, toward = cap_toward(way, half_angle)](const Facing& face) {
-        const auto apart = face.light - found.slope * toward(face) - found.base;
+    const auto [slope, base] = line(faces, way, edge, &Facing::light);
+    const auto missed = [&](const Facing& face) {
+        const auto apart = face.light - slope * Cap::at(simd_dot(face.way, way), edge).light - base;
         return apart * apart;
     };
     return {.way = way, .half_angle = half_angle, .error = weighed(faces, missed)};
@@ -337,23 +331,24 @@ auto shaded_by(std::span<const Facing> faces) -> Shaded {
     constexpr auto rounding = 1e-6F;
     const auto level = weighed(faces, &Facing::light);
     const auto start = unit(solved(faces | std::views::transform([level](const Facing& face) { return Equation{.factors = face.way, .value = face.light - level, .weight = face.weight}; })));
-    const auto fits = half_angles | std::views::transform([&](float half_angle) { return fitted(faces, start, half_angle); }) | std::ranges::to<std::vector>();
+    std::array<Fitted, half_angles.size()> fits{};
+    std::ranges::transform(half_angles, fits.begin(), [&](float half_angle) { return fitted(faces, start, half_angle); });
     const auto total = weighed(faces, [level](const Facing& face) { return (face.light - level) * (face.light - level); });
     const auto least = std::ranges::min(fits, {}, &Fitted::error).error;
     const auto trust = [&, scale = std::max({least, rounding * total, std::numeric_limits<float>::min()})](const Fitted& fit) { return std::exp(sharpness * (least - fit.error) / scale); };
     const auto way = unit(std::ranges::fold_left(fits, simd_float3{}, [&](simd_float3 held, const Fitted& fit) { return held + trust(fit) * fit.way; }));
     const auto trusted = std::ranges::fold_left(fits, 0.0F, [&](float held, const Fitted& fit) { return held + trust(fit); });
     const auto half_angle = std::ranges::fold_left(fits, 0.0F, [&](float held, const Fitted& fit) { return held + trust(fit) * fit.half_angle; }) / trusted;
-    const auto lane = [&](auto channel) { return line(faces, cap_toward(way, half_angle), channel); };
-    const auto red = lane([](const Facing& face) static { return face.color.x; });
-    const auto green = lane([](const Facing& face) static { return face.color.y; });
-    const auto blue = lane([](const Facing& face) static { return face.color.z; });
+    const auto lane = [&, edge = std::sin(half_angle)](auto channel) { return line(faces, way, edge, channel); };
+    const auto [red, red_base] = lane([](const Facing& face) static { return face.color.x; });
+    const auto [green, green_base] = lane([](const Facing& face) static { return face.color.y; });
+    const auto [blue, blue_base] = lane([](const Facing& face) static { return face.color.z; });
     return {
         .toward = way,
         .spread = within_degrees(spreads, over(total - least, total)),
         .half_angle = half_angle,
-        .lamp = simd_max(simd_make_float3(red.slope, green.slope, blue.slope), simd_float3{}),
-        .surround = simd_max(simd_make_float3(red.base, green.base, blue.base), simd_float3{})
+        .lamp = simd_max(simd_make_float3(red, green, blue), simd_float3{}),
+        .surround = simd_max(simd_make_float3(red_base, green_base, blue_base), simd_float3{})
     };
 }
 
@@ -418,7 +413,8 @@ auto answered(const imaging_lighting& settings, std::span<const float> table, st
     const auto slopes = read(table, imaging_light_row_slopes);
     const auto layout = light_gradient(read(table, imaging_light_row_present), read(table, imaging_light_row_place));
     const auto picture = picture_direction(settings, layout, slopes);
-    const auto faces = faces_of(settings.light, facings);
+    std::array<Facing, std::size_t{imaging_light_facing_side} * imaging_light_facing_side> storage{};
+    const auto faces = faces_of(settings.light, facings, storage);
     const auto shape = faces.empty() ? Shaded{.half_angle = std::ranges::fold_left(half_angles, 0.0F, std::plus{}) / static_cast<float>(half_angles.size()),
                                            .lamp = simd_max(simd_make_float3(key.mean - fill.mean), simd_float3{}),
                                            .surround = simd_make_float3(fill.mean)}
@@ -466,7 +462,7 @@ auto gel_through(const shading_light_rig& rig, packed_float3 color) -> shading_l
     return {.color = packed(simd_max(seen + simd_float3{rig.keeps_color, rig.keeps_color, rig.keeps_color}, simd_float3{}))};
 }
 
-auto lamps_of(const shading_light_rig& rig, const shading_light_daylight& daylight) -> std::vector<shading_light_rig_lamp> {
+auto with_lamps(const shading_light_rig& rig, const shading_light_daylight& daylight, std::invocable<std::span<const shading_light_rig_lamp>> auto follow) noexcept -> shading_light_rig try {
     const auto own = data::outcomes::borrowed(rig.lamps.first, rig.lamps.count);
     const auto sun = shading_light_rig_lamp_at(&rig, &daylight, rig.lamps.count);
     const bool sunlit = std::isfinite(sun.stops) && !std::ranges::contains(own, shading_light_rig_role_key, &shading_light_rig_lamp::role);
@@ -474,12 +470,15 @@ auto lamps_of(const shading_light_rig& rig, const shading_light_daylight& daylig
         lamp.azimuth *= side;
         return lamp;
     };
-    return std::views::concat(std::views::single(sun) | std::views::take(sunlit ? 1 : 0), own | std::views::transform(sided)) | std::ranges::to<std::vector>();
+    const auto lamps = std::views::concat(std::views::single(sun) | std::views::take(sunlit ? 1 : 0), own | std::views::transform(sided)) | std::ranges::to<std::vector>();
+    return std::invoke(follow, std::span{lamps});
+} catch (const std::exception&) {
+    return rig;
 }
 
-auto followed_by(const shading_light_rig& rig, std::span<const shading_light_rig_lamp> own, const imaging_light& light, std::span<const imaging_light_accent> accents)
+auto followed_by(const shading_light_rig& rig, std::span<const shading_light_rig_lamp> own, const imaging_light& light, std::span<const imaging_light_accent> accents, std::uint32_t most)
     -> std::vector<shading_light_rig_lamp> {
-    const auto in_role = [&](shading_light_rig_role role) { return data::outcomes::borrowed(std::ranges::find(own, role, &shading_light_rig_lamp::role), own.end()); };
+    const auto in_role = [&](shading_light_rig_role role) { return data::outcomes::find(own, role, &shading_light_rig_lamp::role); };
     const auto level = in_role(shading_light_rig_role_key).transform([](const shading_light_rig_lamp& key) static { return key.stops; }).value_or(0.0F);
     const auto stood = [&](shading_light_rig_lamp lamp, simd_float3 toward, float stops, packed_float3 color) {
         lamp.azimuth = std::atan2(toward.x, toward.z);
@@ -490,32 +489,28 @@ auto followed_by(const shading_light_rig& rig, std::span<const shading_light_rig
         return lamp;
     };
     const auto way = unpacked(light.direction);
-    auto standing = own
-                    | std::views::transform([&](shading_light_rig_lamp lamp) -> std::optional<shading_light_rig_lamp> {
-                          lamp.stops -= level;
-                          switch (lamp.role) {
-                          case shading_light_rig_role_key:
-                              return stood(lamp, way, 0.0F, light.key);
-                          case shading_light_rig_role_fill:
-                              return stood(lamp, simd_float3{-way.x, 0.0F, way.z}, std::lerp(-light.ratio, lamp.stops, rig.keeps_fill), light.fill);
-                          case shading_light_rig_role_rim:
-                              return brightest(light.rim) > 0.0F && light.backlight >= backlit ? std::optional{stood(lamp, simd_float3{-way.x, way.y, -way.z}, lamp.stops + light.backlight, light.rim)}
-                                                                                               : std::nullopt;
-                          case shading_light_rig_role_top:
-                              return lamp;
-                          case shading_light_rig_role_accent:
-                              return std::nullopt;
-                          }
-                          __builtin_verbose_trap("imaging", "a lamp in no role");
-                      })
-                    | std::views::join
-                    | std::ranges::to<std::vector>();
-    standing.append_range(
+    auto standing = own | std::views::transform([&](shading_light_rig_lamp lamp) -> std::optional<shading_light_rig_lamp> {
+        lamp.stops -= level;
+        switch (lamp.role) {
+        case shading_light_rig_role_key:
+            return stood(lamp, way, 0.0F, light.key);
+        case shading_light_rig_role_fill:
+            return stood(lamp, simd_float3{-way.x, 0.0F, way.z}, std::lerp(-light.ratio, lamp.stops, rig.keeps_fill), light.fill);
+        case shading_light_rig_role_rim:
+            return brightest(light.rim) > 0.0F && light.backlight >= backlit ? std::optional{stood(lamp, simd_float3{-way.x, way.y, -way.z}, lamp.stops + light.backlight, light.rim)} : std::nullopt;
+        case shading_light_rig_role_top:
+            return lamp;
+        case shading_light_rig_role_accent:
+            return std::nullopt;
+        }
+        __builtin_verbose_trap("imaging", "a lamp in no role");
+    }) | std::views::join;
+    const auto form = in_role(shading_light_rig_role_accent).or_else([&] { return in_role(shading_light_rig_role_rim); });
+    const auto raised = form && form->role == shading_light_rig_role_accent ? form->stops - level : 0.0F;
+    auto extra =
         accents | std::views::filter([](const imaging_light_accent& accent) static { return brightest(accent.color) > 0.0F; }) | std::views::transform([&](const imaging_light_accent& accent) {
             constexpr auto narrow = 0.296706F;
-            const auto form = in_role(shading_light_rig_role_accent).or_else([&] { return in_role(shading_light_rig_role_rim); });
             auto lamp = form ? *form : shading_light_lamp_of(packed_float2{0.0F, 0.0F}, 0.0F, {.x = 1.0F, .y = 1.0F, .z = 1.0F});
-            const auto raised = form && form->role == shading_light_rig_role_accent ? form->stops - level : 0.0F;
             const auto across = half_turn * (accent.place.x - 0.5F);
             const auto up = half_turn * (0.5F - accent.place.y);
             lamp.role = shading_light_rig_role_accent;
@@ -525,8 +520,8 @@ auto followed_by(const shading_light_rig& rig, std::span<const shading_light_rig
                 simd_float3{std::cos(up) * std::sin(across), std::sin(up), std::cos(up) * std::cos(across)},
                 raised + stops_between(shading_luminance(accent.color), shading_luminance(light.key)),
                 accent.color);
-        }));
-    return standing;
+        });
+    return std::views::concat(std::move(standing), std::move(extra)) | std::views::take(most) | std::ranges::to<std::vector>();
 }
 
 // --- [PASSES]
@@ -685,36 +680,34 @@ extern "C" auto imaging_rig_follow(const shading_light_rig* rig,
     std::size_t accent_count,
     std::uint32_t most,
     shading_light_rig_lamp* lamps,
-    shading_light_rig_card* cards) noexcept -> shading_light_rig try {
-    const auto own = lamps_of(*rig, *daylight);
-    const bool turned = light->steepest > 0.0F;
-    const auto standing = turned ? followed_by(*rig, own, *light, data::outcomes::borrowed(accents, accent_count)) : std::vector<shading_light_rig_lamp>{};
-    const auto count = std::min(standing.size(), std::size_t{most});
-    std::ranges::copy_n(standing.begin(), static_cast<std::ptrdiff_t>(count), data::outcomes::borrowed(lamps, count).begin());
-    const auto key = data::outcomes::borrowed(std::ranges::find(own, shading_light_rig_role_key, &shading_light_rig_lamp::role), own.end());
-    const auto side = rig->mirrored != 0U ? -1.0F : 1.0F;
-    const auto turn = turned ? std::atan2(light->direction.x, light->direction.z) - key.transform([](const shading_light_rig_lamp& lamp) static { return lamp.azimuth; }).value_or(0.0F) : 0.0F;
-    std::ranges::transform(data::outcomes::borrowed(rig->cards.first, rig->cards.count), data::outcomes::borrowed(cards, rig->cards.count).begin(), [=](shading_light_rig_card card) {
-        card.azimuth = side * card.azimuth + turn;
-        return card;
+    shading_light_rig_card* cards) noexcept -> shading_light_rig {
+    return with_lamps(*rig, *daylight, [&](std::span<const shading_light_rig_lamp> own) {
+        const bool turned = light->steepest > 0.0F;
+        const auto standing = turned ? followed_by(*rig, own, *light, data::outcomes::borrowed(accents, accent_count), most) : std::vector<shading_light_rig_lamp>{};
+        std::ranges::copy(standing, data::outcomes::borrowed(lamps, standing.size()).begin());
+        const auto key = data::outcomes::find(own, shading_light_rig_role_key, &shading_light_rig_lamp::role);
+        const auto side = rig->mirrored != 0U ? -1.0F : 1.0F;
+        const auto turn = turned ? std::atan2(light->direction.x, light->direction.z) - key.transform([](const shading_light_rig_lamp& lamp) static { return lamp.azimuth; }).value_or(0.0F) : 0.0F;
+        std::ranges::transform(data::outcomes::borrowed(rig->cards.first, rig->cards.count), data::outcomes::borrowed(cards, rig->cards.count).begin(), [=](shading_light_rig_card card) {
+            card.azimuth = side * card.azimuth + turn;
+            return card;
+        });
+        const auto even = [&] { return shading_light_sky{.level = 1.0F, .horizon = 1.0F, .ground = 1.0F, .gel = gel_through(*rig, light->key)}; };
+        const auto around = [&] {
+            const auto level = over(shading_luminance(light->ambient), shading_luminance(light->key));
+            return shading_light_sky{.level = level, .horizon = rig->sky.horizon, .ground = rig->sky.ground, .gel = gel_through(*rig, light->ambient)};
+        };
+        auto followed = *rig;
+        followed.illuminance = shading_light_rig_exposed(rig, daylight).illuminance;
+        followed.mirrored = 0U;
+        followed.sky = !turned ? even() : rig->sky.level > 0.0F ? around() : rig->sky;
+        followed.sky.sun = 0.0F;
+        followed.lamps = {.first = lamps, .count = static_cast<std::uint32_t>(standing.size())};
+        followed.cards = {.first = cards, .count = rig->cards.count};
+        followed.gradient = {};
+        followed.rim.amount = 0.0F;
+        return followed;
     });
-    const auto even = [&] { return shading_light_sky{.level = 1.0F, .horizon = 1.0F, .ground = 1.0F, .gel = gel_through(*rig, light->key)}; };
-    const auto around = [&] {
-        const auto level = over(shading_luminance(light->ambient), shading_luminance(light->key));
-        return shading_light_sky{.level = level, .horizon = rig->sky.horizon, .ground = rig->sky.ground, .gel = gel_through(*rig, light->ambient)};
-    };
-    auto followed = *rig;
-    followed.illuminance = shading_light_rig_exposed(rig, daylight).illuminance;
-    followed.mirrored = 0U;
-    followed.sky = !turned ? even() : rig->sky.level > 0.0F ? around() : rig->sky;
-    followed.sky.sun = 0.0F;
-    followed.lamps = {.first = lamps, .count = static_cast<std::uint32_t>(count)};
-    followed.cards = {.first = cards, .count = rig->cards.count};
-    followed.gradient = {};
-    followed.rim.amount = 0.0F;
-    return followed;
-} catch (const std::exception&) {
-    return *rig;
 }
 
 }

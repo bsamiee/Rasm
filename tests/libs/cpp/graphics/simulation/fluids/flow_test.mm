@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -17,7 +13,7 @@
 #include <ranges>
 #include <vector>
 
-#include "../library.hxx"
+#include "graphics/simulation/library.hxx"
 
 namespace {
 
@@ -81,7 +77,7 @@ TEST_CASE_METHOD(Library, "plate drag slows each liquid by its viscosity and lea
     setting.domain.size.z = std::sqrt(12.0F * viscosity * frame);
     setting.scene.fluid.viscosity = 3.0F * viscosity;
     setting.scene.mixture = {.density = setting.scene.air.density, .viscosity = viscosity, .gap = setting.domain.size.z};
-    setting.sources = {{.shape = setting.whole(), .velocity = {0.1F, 0.0F, 0.0F}, .push = at_once, .active = {0.0F, forever}, .fraction = ink ? 1.0F : 0.0F, .replacement = at_once}};
+    setting.sources = {{.shape = setting.whole(), .velocity = {.x = 0.1F}, .push = at_once, .active = {0.0F, forever}, .fraction = ink ? 1.0F : 0.0F, .replacement = at_once}};
     const Fluid fluid{*this, setting};
     const auto velocity = fluid.at(1.0 / 60.0, simulation_quantity_velocity);
     const auto fraction = fluid.values(simulation_quantity_mixture);

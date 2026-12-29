@@ -61,7 +61,7 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_dressing {
 #ifdef __METAL_VERSION__
 
 private:
-    auto worked(const Surface_state held) const -> struct Dressed_face;
+    auto worked(const Surface_state& held) const -> struct Dressed_face;
 #endif
 } material_dressing;
 
@@ -91,7 +91,7 @@ inline auto material_margin::inside(const Surface_state& held) const -> Dual<2> 
     return present(half_extent) && metal::any(bands < widest) ? parted() : -held.edge - widest;
 }
 
-[[gnu::always_inline]] inline auto material_dressing::worked(const Surface_state held) const -> Dressed_face {
+[[gnu::always_inline]] inline auto material_dressing::worked(const Surface_state& held) const -> Dressed_face {
     return by_reference([&]() __attribute__((always_inline)) -> Dressed_face {
         constexpr float apart = 4.0F;
         constexpr float volume = 0.9F;

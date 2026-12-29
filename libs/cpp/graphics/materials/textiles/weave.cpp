@@ -26,6 +26,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/lookup.hxx"
 #include "graphics/materials/catalog.hxx"
 #include "graphics/materials/library.h"
 #include "graphics/materials/records.hxx"
@@ -66,6 +67,18 @@ struct Drawdown {
     std::vector<std::size_t> treadling;
 };
 
+template <typename Value>
+struct Numbered {
+    std::map<Value, std::size_t> indices;
+    std::vector<Value> rows;
+
+    auto number(Value value) -> std::size_t {
+        const auto entry = indices.try_emplace(std::move(value), rows.size()).first;
+        rows.resize(indices.size(), entry->first);
+        return entry->second;
+    }
+};
+
 auto trimmed(std::string_view text [[clang::lifetimebound]]) -> std::string_view {
     const auto first = std::min(text.find_first_not_of(" \t\r"), text.size());
     return text.substr(first, text.find_last_not_of(" \t\r") + 1U - first);
@@ -76,34 +89,40 @@ auto lowered(std::string_view text) -> std::string {
 }
 
 struct Weaving_file {
-    std::map<std::string, std::map<std::string, std::string, std::less<>>, std::less<>> sections{};
+    std::map<std::string, std::map<std::string, std::string_view, std::less<>>, std::less<>> sections{};
 
-    auto stated(std::string_view section, std::string_view key) const [[clang::lifetimebound]] -> std::string_view {
-        const auto block = sections.find(section);
-        const auto read = [&] {
-            const auto row = block->second.find(key);
-            return row == block->second.end() ? std::string_view{} : std::string_view{row->second};
-        };
-        return block == sections.end() ? std::string_view{} : read();
+    explicit Weaving_file(std::string_view text [[clang::lifetimebound]]) {
+        const auto heading = [](std::string_view line) static { return line.starts_with('[') && line.contains(']'); };
+        const auto lines = std::views::split('\n') | std::views::transform([](const auto& row) static { return trimmed(std::string_view{row}); });
+        const auto entry = [](std::string_view line) static { return !line.starts_with(';') && line.contains('='); };
+        std::ranges::for_each(text | lines | std::views::drop_while(std::not_fn(heading)) | std::views::chunk_by([&](auto, auto next) { return !heading(next); }), [&](const auto& group) {
+            const auto title = group.front();
+            auto& section = sections[lowered(trimmed(title.substr(1U, title.find(']') - 1U)))];
+            std::ranges::for_each(group | std::views::drop(1) | std::views::filter(entry), [&](std::string_view line) {
+                const auto equals = line.find('=');
+                section.try_emplace(lowered(trimmed(line.substr(0U, equals))), trimmed(line.substr(equals + 1U)));
+            });
+        });
     }
 
-    auto numbers(std::string_view section, std::string_view key) const -> std::vector<double> {
+    auto stated(std::string_view section, std::string_view key) const [[clang::lifetimebound]] -> std::string_view {
+        return data::outcomes::find(sections, section).and_then([&](const auto& rows [[clang::lifetimebound]]) { return data::outcomes::find(rows, key); }).value_or(std::string_view{});
+    }
+
+    auto numbers(std::string_view section, std::string_view key) const [[clang::lifetimebound]] {
         const auto text = stated(section, key);
-        return text.substr(0U, text.find(';'))
-               | std::views::split(',')
-               | std::views::transform([](const auto& part) static {
-                     const std::string_view held{part};
-                     const auto digits = held.substr(std::min(held.find_first_not_of(" \t+"), held.size()));
-                     double value{};
-                     return std::from_chars(std::to_address(digits.begin()), std::to_address(digits.end()), value).ec == std::errc{} && std::isfinite(value) ? std::optional{value} : std::nullopt;
-                 })
-               | std::views::join
-               | std::ranges::to<std::vector<double>>();
+        return text.substr(0U, text.find(';')) | std::views::split(',') | std::views::transform([](const auto& part) static {
+            const std::string_view held{part};
+            const auto digits = held.substr(std::min(held.find_first_not_of(" \t+"), held.size()));
+            double value{};
+            return std::from_chars(std::to_address(digits.begin()), std::to_address(digits.end()), value).ec == std::errc{} && std::isfinite(value) ? std::optional{value} : std::nullopt;
+        }) | std::views::join;
     }
 
     auto number(std::string_view section, std::string_view key, double absent = 0.0) const -> double {
-        const auto values = numbers(section, key);
-        return values.empty() ? absent : values.front();
+        auto values = numbers(section, key);
+        const auto first = values.begin();
+        return first == values.end() ? absent : *first;
     }
 
     auto counts(std::string_view section, std::size_t key) const -> std::vector<std::size_t> {
@@ -128,36 +147,13 @@ struct Weaving_file {
 
 // --- [READING]
 
-auto read_file(std::string_view text) -> Weaving_file {
-    struct Reading {
-        Weaving_file file;
-        std::string section;
-    };
-
-    return std::ranges::fold_left(text | std::views::split('\n'), Reading{}, [](Reading held, const auto& row) static {
-        const auto line = trimmed(std::string_view{row});
-        const auto equals = line.find('=');
-        const bool opens = line.starts_with('[') && line.contains(']');
-        const bool states = !opens && !line.starts_with(';') && equals != std::string_view::npos;
-        auto section = opens ? lowered(trimmed(line.substr(1U, line.find(']') - 1U))) : std::move(held.section);
-        held.file.sections[section].insert_range(std::views::repeat(std::pair{lowered(trimmed(line.substr(0U, equals))), std::string{trimmed(line.substr(equals + 1U))}}, states ? 1 : 0));
-        return Reading{.file = std::move(held.file), .section = std::move(section)};
-    }).file;
-}
-
-template <typename T>
-auto place_among(std::vector<T>& kinds, const T& wanted) -> std::size_t {
-    const auto found = std::ranges::find(kinds, wanted);
-    const auto place = static_cast<std::size_t>(found - kinds.begin());
-    kinds.insert(kinds.end(), found == kinds.end() ? 1U : 0U, wanted);
-    return place;
-}
-
 auto drawdown_of(const Weaving_file& file) -> Drawdown {
     const auto drawn = [&](std::string_view section, std::size_t threads, std::size_t alone) {
-        auto kinds = std::views::indices(alone) | std::views::transform([](std::size_t index) static { return std::vector{index + 1U}; }) | std::ranges::to<std::vector>();
-        auto lines = std::views::indices(threads) | std::views::transform([&](std::size_t index) { return place_among(kinds, file.counts(section, index + 1U)); }) | std::ranges::to<std::vector>();
-        return std::pair{std::move(kinds), std::move(lines)};
+        Numbered<std::vector<std::size_t>> kinds;
+        std::ranges::for_each(std::views::indices(alone), [&](std::size_t index) { return kinds.number({index + 1U}); });
+        std::vector<std::size_t> lines(threads);
+        std::ranges::for_each(std::views::indices(threads), [&](std::size_t index) { lines[index] = kinds.number(file.counts(section, index + 1U)); });
+        return std::pair{std::move(kinds.rows), std::move(lines)};
     };
     const bool lifted = file.lists("liftplan") && !file.lists("treadling");
     const bool rising = file.holds("weaving", "rising shed");
@@ -179,14 +175,18 @@ auto drawdown_of(const Weaving_file& file) -> Drawdown {
 auto strands_of(const Weaving_file& file, const Side& side) -> std::vector<Strand<std::size_t>> {
     const auto unit = lowered(file.stated(side.name, "units"));
     const double meters = unit.starts_with("inch") ? 0.0254 : unit.starts_with("deci") ? 0.0254 / 720.0 : 1.0 / centimeters;
-    const auto section = [&](std::string_view kind) { return std::format("{} {}", side.name, kind); };
+    const auto colors = std::format("{} colors", side.name);
+    const auto spacings = std::format("{} spacing", side.name);
+    const auto thicknesses = std::format("{} thickness", side.name);
     const auto color = file.number(side.name, "color");
     const auto thickness = file.number(side.name, "thickness");
     const auto spacing = file.number(side.name, "spacing", thickness);
     return std::views::indices(file.count(side.name, "threads")) | std::views::transform([&](std::size_t index) {
-        const auto own = [&](std::string_view kind, double usual) { return file.number(section(kind), std::to_string(index + 1U), usual); };
+        const auto key = std::to_string(index + 1U);
         return Strand<std::size_t>{
-            .color = static_cast<std::size_t>(std::max(own("colors", color), 0.0)), .spacing = own("spacing", spacing) * meters, .thickness = own("thickness", thickness) * meters
+            .color = static_cast<std::size_t>(std::max(file.number(colors, key, color), 0.0)),
+            .spacing = file.number(spacings, key, spacing) * meters,
+            .thickness = file.number(thicknesses, key, thickness) * meters
         };
     }) | std::ranges::to<std::vector>();
 }
@@ -195,14 +195,15 @@ auto strands_of(const Weaving_file& file, const Side& side) -> std::vector<Stran
 
 auto held_number(const glz::generic& of, std::string_view key) -> double {
     const auto stated = member(of, key);
-    return stated && stated->is_object() ? number_in(*stated, "value") : number_in(of, key);
+    return stated && stated->is_object() ? number_in(*stated, "value") : as<double>(stated).value_or(0.0);
 }
 
 auto entry_in(const glz::generic& of, std::string_view key, std::span<const glz::generic> list [[clang::lifetimebound]]) -> std::optional<const glz::generic&> {
     const auto name = text_in(of, key);
-    const auto named = std::ranges::find_if(list, [&](const glz::generic& row) { return !name.empty() && text_in(row, "name") == name; });
-    const auto index = static_cast<std::size_t>(std::max(held_number(of, key), 0.0));
-    return named != list.end() ? std::optional<const glz::generic&>{*named} : index > 0U && index <= list.size() ? std::optional<const glz::generic&>{list[index - 1U]} : std::nullopt;
+    const auto index = name.empty() ? static_cast<std::size_t>(std::max(held_number(of, key), 0.0)) : 0UZ;
+    return !name.empty()                        ? data::outcomes::find(list, name, [](const glz::generic& row [[clang::lifetimebound]]) static { return text_in(row, "name"); })
+           : index > 0U && index <= list.size() ? std::optional<const glz::generic&>{list[index - 1U]}
+                                                : std::nullopt;
 }
 
 auto strands_of(const glz::generic& weave, const Side& side) -> std::vector<Strand<std::array<double, 3U>>> {
@@ -266,41 +267,39 @@ auto drawdown_of(const glz::generic& ground) -> Drawdown {
 }
 
 auto numbers_text(auto&& numbers) -> std::string {
-    return std::forward<decltype(numbers)>(numbers)
-           | std::views::transform([](std::size_t number) static { return std::to_string(number); })
-           | std::views::join_with(std::string_view{","})
-           | std::ranges::to<std::string>();
-}
-
-auto section_text(std::string_view name, auto&& rows) -> std::string {
-    const auto line = [](std::size_t index, const auto& row) static { return std::format("{}={}\n", index, row); };
-    return std::format("\n[{}]\n{}", name, std::views::zip_transform(line, std::views::iota(1UZ), std::forward<decltype(rows)>(rows)) | std::views::join | std::ranges::to<std::string>());
+    std::string text;
+    std::ranges::for_each(numbers, [&](std::size_t number) { std::format_to(std::back_inserter(text), "{}{}", text.empty() ? "" : ",", number); });
+    return text;
 }
 
 }
 
 auto is_weaving_file(std::string_view text) -> bool {
-    return std::ranges::any_of(text | std::views::split('\n'), [](const auto& row) static { return lowered(trimmed(std::string_view{row})).starts_with("[wif]"); });
+    static constexpr std::string_view heading{"[wif]"};
+    return std::ranges::any_of(text | std::views::split('\n'), [](const auto& row) static { return lowered(trimmed(std::string_view{row}).substr(0U, heading.size())) == heading; });
 }
 
 auto weave_of(std::string_view text, const std::optional<glz::generic>& standing) -> std::expected<glz::generic, Refusal> {
-    const auto file = read_file(text);
+    const Weaving_file file{text};
     const auto plan = drawdown_of(file);
-    const auto range = file.numbers("color palette", "range");
+    const auto range = file.numbers("color palette", "range") | std::ranges::to<std::vector>();
     const double least = range.size() > 1U ? range[0] : 0.0;
     const double most = range.size() > 1U ? range[1] : 255.0;
     const std::array strands{strands_of(file, sides[0]), strands_of(file, sides[1])};
     const std::array usual{strands[0].empty() ? Strand<std::size_t>{} : strands[0].front(), strands[1].empty() ? Strand<std::size_t>{} : strands[1].front()};
     const auto indices = strands | std::views::join | std::views::transform(&Strand<std::size_t>::color) | std::ranges::to<std::set>();
-    auto colors = indices | std::views::transform([&](std::size_t index) { return std::pair{index, file.numbers("color table", std::to_string(index))}; }) | std::ranges::to<std::map>();
+    auto colors = indices
+                  | std::views::transform([&](std::size_t index) { return std::pair{index, file.numbers("color table", std::to_string(index)) | std::ranges::to<std::vector>()}; })
+                  | std::ranges::to<std::map>();
     std::erase_if(colors, [](const auto& row) static { return row.second.size() != 3U; });
     const auto dye_name = [](std::size_t color) static { return std::format("color_{}", color); };
     const auto yarn_name = [](std::size_t side, double thickness) static { return std::format("{}_{:.0f}_um", sides[side].name, thickness * 1.0e6); };
 
+    const auto stated = [](double length) static { return length > 0.0 ? std::optional{glz::generic(length)} : std::nullopt; };
     const auto spun = [&](std::size_t side, double thickness) {
         const auto held = standing.and_then([side](const glz::generic& weave [[clang::lifetimebound]]) { return member(weave, sides[side].name); })
                               .and_then([](const glz::generic& yarns [[clang::lifetimebound]]) static { return member(yarns, "yarn"); });
-        return json_object({{"diameter", thickness > 0.0 ? std::optional{glz::generic(thickness)} : std::nullopt}}, held && held->is_object() ? *held : json_object({{"base", "cable_cotton"}}));
+        return json_object({{"diameter", stated(thickness)}}, held && held->is_object() ? *held : json_object({{"base", "cable_cotton"}}));
     };
     const auto wound = [&](std::size_t side) {
         const auto run = [&](const auto& same) {
@@ -315,25 +314,20 @@ auto weave_of(std::string_view text, const std::optional<glz::generic>& standing
     };
     const auto system = [&](std::size_t side) {
         const auto& own = usual[side];
-        const auto stated = [](double length) static { return length > 0.0 ? std::optional{glz::generic(length)} : std::nullopt; };
-        const auto yarn = [&] { return standing ? json_object({{"diameter", stated(own.thickness)}}) : spun(side, own.thickness > 0.0 ? own.thickness : own.spacing); };
-        return json_object({{"yarn", yarn()}, {"pitch", stated(own.spacing)}});
+        auto yarn = standing ? json_object({{"diameter", stated(own.thickness)}}) : spun(side, own.thickness > 0.0 ? own.thickness : own.spacing);
+        return json_object({{"yarn", std::move(yarn)}, {"pitch", stated(own.spacing)}});
     };
     const auto creel = [&] {
-        std::map<std::string, glz::generic> kinds{};
+        std::map<std::string, std::pair<std::size_t, double>> kinds;
         std::ranges::for_each(std::views::indices(sides.size()), [&](std::size_t side) {
-            std::ranges::for_each(strands[side] | std::views::filter([&](const auto& own) { return std::is_neq(own.thickness <=> usual[side].thickness); }), [&](const auto& own) {
-                const auto name = yarn_name(side, own.thickness);
-                kinds.try_emplace(name,
-                    json_object(
-                        {{"name", glz::generic(name)},
-                            {"yarn", spun(side, own.thickness)},
-                            {"pitch", glz::generic(usual[side].spacing)},
-                            {"crimp", glz::generic(0.5)},
-                            {"compression", glz::generic(0.3)}}));
-            });
+            std::ranges::for_each(strands[side] | std::views::filter([&](const auto& own) { return std::is_neq(own.thickness <=> usual[side].thickness); }),
+                [&](const auto& own) { kinds.try_emplace(yarn_name(side, own.thickness), side, own.thickness); });
         });
-        return json_array(kinds | std::views::values, std::identity{});
+        return json_array(kinds, [&](const auto& row) {
+            const auto& [side, thickness] = row.second;
+            return json_object(
+                {{"name", glz::generic(row.first)}, {"yarn", spun(side, thickness)}, {"pitch", glz::generic(usual[side].spacing)}, {"crimp", glz::generic(0.5)}, {"compression", glz::generic(0.3)}});
+        });
     };
     const auto dyes = [&] {
         return json_array(colors, [&](const auto& row) {
@@ -358,11 +352,11 @@ auto weave_of(std::string_view text, const std::optional<glz::generic>& standing
     const auto weave = [&] {
         const auto fresh = [&](std::string_view word) { return standing ? std::nullopt : text_json(word); };
         return json_object(
-            {{"warp", system(0U)},
-                {"weft", system(1U)},
+            {{sides[0].name, system(0U)},
+                {sides[1].name, system(1U)},
                 {"creel", creel()},
-                {"ends", wound(0U)},
-                {"picks", wound(1U)},
+                {sides[0].order, wound(0U)},
+                {sides[1].order, wound(1U)},
                 {"dyes", dyes()},
                 {"ground", ground()},
                 {"stage", fresh("material_weave")},
@@ -387,9 +381,9 @@ auto weaving_file(const glz::generic& weave, const std::string& place) -> std::e
         const auto repeated = [](const auto& rows [[clang::lifetimebound]], std::size_t count) static {
             return std::views::indices(count) | std::views::transform([&rows](std::size_t index) -> const auto& { return rows[index % rows.size()]; });
         };
-        std::vector<std::array<double, 3U>> palette{};
-        std::ranges::for_each(wound | std::views::join, [&](const auto& own) { return place_among(palette, own.color); });
-        const auto color_of = [&](const auto& own) { return static_cast<std::size_t>(std::ranges::find(palette, own.color) - palette.begin()) + 1U; };
+        Numbered<std::array<double, 3U>> palette;
+        std::ranges::for_each(wound | std::views::join, [&](const auto& own) { return palette.number(own.color); });
+        const auto color_of = [&](const auto& own) { return palette.indices.find(own.color)->second + 1U; };
         const auto length = [](double meters) static { return std::format("{:.6g}", meters * centimeters); };
 
         const auto shafts = [](const std::vector<bool>& raised) static {
@@ -402,36 +396,43 @@ auto weaving_file(const glz::generic& weave, const std::string& place) -> std::e
             }));
         };
         const auto lines = [&](const auto& held, std::size_t count) { return repeated(held, count) | std::views::transform([](std::size_t index) static { return index + 1U; }); };
-        const auto summary = [&](std::size_t side, std::string_view name) {
+        std::string contents;
+        std::string body;
+        const auto section = [&](std::string_view name) {
+            std::format_to(std::back_inserter(contents), "{}=yes\n", name);
+            std::format_to(std::back_inserter(body), "\n[{}]\n", name);
+        };
+        const auto table = [&](std::string_view name, auto&& rows) {
+            section(name);
+            std::ranges::for_each(std::views::enumerate(std::forward<decltype(rows)>(rows)), [&](const auto& row) {
+                const auto& [index, entry] = row;
+                std::format_to(std::back_inserter(body), "{}={}\n", index + 1, entry);
+            });
+        };
+        constexpr std::array<std::string_view, sides.size()> names{"WARP", "WEFT"};
+        section("COLOR PALETTE");
+        std::format_to(std::back_inserter(body), "Entries={}\nRange=0,{:.0f}\n", palette.rows.size(), color_range);
+        section("WEAVING");
+        std::format_to(std::back_inserter(body), "Shafts={}\nTreadles={}\nRising Shed=yes\n", plan.raised.front().size(), plan.raised.size());
+        std::ranges::for_each(std::views::indices(sides.size()), [&](std::size_t side) {
             const auto& own = wound[side].front();
-            return std::format("\n[{}]\nThreads={}\nColor={}\nUnits=Centimeters\nSpacing={}\nThickness={}\n", name, threads[side], color_of(own), length(own.spacing), length(own.thickness));
-        };
-        const auto details = [&](std::size_t side, std::string_view name) {
-            const auto varies = [&](auto lane) { return std::ranges::any_of(wound[side], [&](const auto& own) { return lane(own) != lane(wound[side].front()); }); };
-            const auto table = [&](std::string_view kind, auto lane) {
-                return varies(lane) ? section_text(std::format("{} {}", name, kind), repeated(wound[side], threads[side]) | std::views::transform(lane)) : std::string{};
+            section(names[side]);
+            std::format_to(std::back_inserter(body), "Threads={}\nColor={}\nUnits=Centimeters\nSpacing={}\nThickness={}\n", threads[side], color_of(own), length(own.spacing), length(own.thickness));
+        });
+        table("COLOR TABLE", palette.rows | std::views::transform(triplet));
+        table("THREADING", lines(plan.threading, threads[0]));
+        table("TIEUP", plan.raised | std::views::transform(shafts));
+        table("TREADLING", lines(plan.treadling, threads[1]));
+        std::ranges::for_each(std::views::indices(sides.size()), [&](std::size_t side) {
+            const auto column = [&](std::string_view kind, auto lane) {
+                const auto first = lane(wound[side].front());
+                const auto title = std::ranges::all_of(wound[side], [&](const auto& own) { return lane(own) == first; }) ? std::nullopt : std::optional{std::format("{} {}", names[side], kind)};
+                std::ranges::for_each(title, [&](const auto& name) { table(name, repeated(wound[side], threads[side]) | std::views::transform(lane)); });
             };
-            return table("COLORS", color_of) + table("SPACING", [&](const auto& own) { return length(own.spacing); }) + table("THICKNESS", [&](const auto& own) { return length(own.thickness); });
-        };
-        const auto body = std::format("\n[COLOR PALETTE]\nEntries={}\nRange=0,{:.0f}\n\n[WEAVING]\nShafts={}\nTreadles={}\nRising Shed=yes\n{}{}{}{}{}{}{}{}",
-            palette.size(),
-            color_range,
-            plan.raised.front().size(),
-            plan.raised.size(),
-            summary(0U, "WARP"),
-            summary(1U, "WEFT"),
-            section_text("COLOR TABLE", palette | std::views::transform(triplet)),
-            section_text("THREADING", lines(plan.threading, threads[0])),
-            section_text("TIEUP", plan.raised | std::views::transform(shafts)),
-            section_text("TREADLING", lines(plan.treadling, threads[1])),
-            details(0U, "WARP"),
-            details(1U, "WEFT"));
-        const auto contents = body
-                              | std::views::split('\n')
-                              | std::views::filter([](const auto& row) static { return std::string_view{row}.starts_with('['); })
-                              | std::views::transform([](const auto& row) static { return std::format("{}=yes\n", std::string_view{row}.substr(1U, std::string_view{row}.size() - 2U)); })
-                              | std::views::join
-                              | std::ranges::to<std::string>();
+            column("COLORS", color_of);
+            column("SPACING", [&](const auto& own) { return length(own.spacing); });
+            column("THICKNESS", [&](const auto& own) { return length(own.thickness); });
+        });
         return std::format("[WIF]\nVersion=1.1\nDate=April 20, 1997\nDevelopers=wif@mhsoft.com\nSource Program=Materials\n\n[CONTENTS]\n{}{}", contents, body);
     };
     return !drawn || std::ranges::any_of(sides, [&](const Side& side) { return !member(weave, side.name); })

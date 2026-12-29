@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <initializer_list>
+#include <iterator>
 #include <vector>
 
 #include "graphics/scheduling/plan.h"
@@ -53,8 +55,8 @@ struct Averages {
 
     auto lines(const Plan& plan) const -> scheduling_resource { return layers(plan, scalar ? 1U : (colored ? 4U : 2U)); }
 
-    auto pass(Plan& plan, const auto& function, const scheduling_resource& output, const std::vector<Resource>& reads, Reach reach, Averaging averaging = {}) const -> Resource {
-        return plan.run({.function = function},
+    auto pass(Plan& plan, const auto& function, const scheduling_resource& output, std::initializer_list<Resource> reads, Reach reach, Averaging averaging = {}) const -> Resource {
+        return plan.run({.function = std::data(function)},
             output,
             {.resources = reads,
                 .records = {Record{imaging_guided{.guide = filter.guide, .tolerance = filter.tolerance * filter.tolerance, .radius = static_cast<float>(cells())}}},

@@ -1,8 +1,8 @@
 module CDarwin {
     module Backtrace { header "backtrace.h" export * }
-    module DiskArbitration { header "disk_arbitration.h" export * }
+    module DiskArbitration { header "disk_arbitration.h" link framework "DiskArbitration" export * }
     module IOMessage { header "io_message.h" export * }
-    module PowerSources { header "power_sources.h" export * }
+    module PowerSources { header "power_sources.h" link framework "IOKit" export * }
     module Quarantine { header "quarantine.h" export * }
     module Responsibility { header "responsibility.h" export * }
 }

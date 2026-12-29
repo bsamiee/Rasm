@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -20,6 +21,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <tuple>
 #include <vector>
 
 #include "atlas.hxx"
@@ -40,9 +42,6 @@ using data::outcomes::require;
 
 constexpr auto facing_most = -0.25F;
 constexpr auto facing_least = -0.75F;
-constexpr auto turn_least = 1.8234766F;
-constexpr auto turn_most = 2.4188584F;
-constexpr auto leaf_triangles = 4U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -58,7 +57,8 @@ struct Bending {
 
 struct Cluster {
     std::array<const Cluster*, 2> children{};
-    std::array<std::uint32_t, leaf_triangles> triangles{absent, absent, absent, absent};
+    std::array<std::uint32_t, 4> triangles{};
+    std::size_t count{};
     Eigen::AlignedBox3f bounds;
     Bending whole;
     Eigen::Vector3f axis{Eigen::Vector3f::Zero()};
@@ -66,7 +66,7 @@ struct Cluster {
 
     auto turn(const Ball& ball) const -> float { return angle_between(axis, ball.facing); }
 
-    auto apart(const Ball& ball) const -> bool { return bounds.squaredExteriorDistance(ball.center) >= ball.radius * ball.radius || turn(ball) - spread >= turn_most; }
+    auto apart(const Ball& ball) const -> bool { return bounds.squaredExteriorDistance(ball.center) >= ball.radius * ball.radius || turn(ball) - spread >= std::acos(facing_least); }
 };
 
 struct Principal {
@@ -128,7 +128,8 @@ auto leaf_of(const Clusters& clusters, std::span<const RTCBuildPrimitive> primit
     const auto& edges = shape.edges();
     Cluster leaf;
     std::ranges::transform(primitives, leaf.triangles.begin(), &RTCBuildPrimitive::primID);
-    const auto held = leaf.triangles | std::views::take(primitives.size());
+    leaf.count = primitives.size();
+    const auto held = std::span{leaf.triangles}.first(leaf.count);
     std::ranges::for_each(held, [&](std::uint32_t triangle) {
         leaf.bounds.extend(shape.box(triangle));
         leaf.whole = std::ranges::fold_left(edges.sides[triangle],
@@ -173,8 +174,8 @@ auto grown(const Shape& shape, const Progress& progress) -> std::expected<std::s
         made->tree.reset(rtcNewBVH(device().get()));
         auto build = rtcDefaultBuildArguments();
         build.maxDepth = 64U;
-        build.sahBlockSize = leaf_triangles;
-        build.maxLeafSize = leaf_triangles;
+        build.sahBlockSize = std::tuple_size_v<decltype(Cluster::triangles)>;
+        build.maxLeafSize = build.sahBlockSize;
         build.bvh = made->tree.get();
         build.primitives = primitives.data();
         build.primitiveCount = primitives.size();
@@ -210,6 +211,20 @@ auto clustered(const Shape& shape, const Progress& progress) -> std::expected<vo
 
 auto facing_share(float cosine) -> float { return std::clamp((cosine - facing_least) / (facing_most - facing_least), 0.0F, 1.0F); }
 
+template <int Dimensions>
+auto clipped(
+    const Eigen::Vector<double, Dimensions>& start, const Eigen::Vector<double, Dimensions>& side, double radius, const std::invocable auto& outside, const std::invocable<double, double> auto& inside)
+    -> double {
+    const double length = side.squaredNorm();
+    const double middle = -start.dot(side);
+    const double discriminant = middle * middle - length * (start.squaredNorm() - radius * radius);
+    const auto cut = [&] {
+        const double half = std::sqrt(discriminant);
+        return std::invoke(inside, std::clamp((middle - half) / length, 0.0, 1.0), std::clamp((middle + half) / length, 0.0, 1.0));
+    };
+    return length > 0.0 && discriminant > 0.0 ? cut() : std::invoke(outside);
+}
+
 auto disc_area(const Eigen::Matrix<double, 2, 3>& corners, double radius) -> double {
     const auto cross = [](const Eigen::Vector2d& first, const Eigen::Vector2d& second) static { return first.x() * second.y() - first.y() * second.x(); };
     const auto sector = [&](const Eigen::Vector2d& start, const Eigen::Vector2d& end) { return 0.5 * radius * radius * std::atan2(cross(start, end), start.dot(end)); };
@@ -217,18 +232,16 @@ auto disc_area(const Eigen::Matrix<double, 2, 3>& corners, double radius) -> dou
         const Eigen::Vector2d from = corners.col(corner);
         const Eigen::Vector2d into = corners.col((corner + 1) % 3);
         const Eigen::Vector2d side = into - from;
-        const double length = side.squaredNorm();
-        const double middle = -from.dot(side);
-        const double inside = middle * middle - length * (from.squaredNorm() - radius * radius);
-        const auto cut = [&] {
-            const double half = std::sqrt(inside);
-            const double enter = std::clamp((middle - half) / length, 0.0, 1.0);
-            const double leave = std::clamp((middle + half) / length, 0.0, 1.0);
-            const Eigen::Vector2d first = from + enter * side;
-            const Eigen::Vector2d last = from + leave * side;
-            return (enter > 0.0 ? sector(from, first) : 0.0) + 0.5 * cross(first, last) + (leave < 1.0 ? sector(last, into) : 0.0);
-        };
-        return length > 0.0 && inside > 0.0 ? cut() : sector(from, into);
+        return clipped(
+            from,
+            side,
+            radius,
+            [&] { return sector(from, into); },
+            [&](double enter, double leave) {
+                const Eigen::Vector2d first = from + enter * side;
+                const Eigen::Vector2d last = from + leave * side;
+                return (enter > 0.0 ? sector(from, first) : 0.0) + 0.5 * cross(first, last) + (leave < 1.0 ? sector(last, into) : 0.0);
+            });
     };
     return std::abs(beside(0) + beside(1) + beside(2));
 }
@@ -236,12 +249,7 @@ auto disc_area(const Eigen::Matrix<double, 2, 3>& corners, double radius) -> dou
 auto inside_share(const Ball& ball, const Eigen::Vector3f& from, const Eigen::Vector3f& along) -> float {
     const Eigen::Vector3d start = (from - ball.center).cast<double>();
     const Eigen::Vector3d side = along.cast<double>();
-    const double length = side.squaredNorm();
-    const double middle = -start.dot(side);
-    const auto radius = static_cast<double>(ball.radius);
-    const double inside = middle * middle - length * (start.squaredNorm() - radius * radius);
-    const auto cut = [&] { return std::max(0.0, std::min(1.0, (middle + std::sqrt(inside)) / length) - std::max(0.0, (middle - std::sqrt(inside)) / length)); };
-    return length > 0.0 && inside > 0.0 ? static_cast<float>(cut()) : 0.0F;
+    return static_cast<float>(clipped(start, side, static_cast<double>(ball.radius), [] static { return 0.0; }, [](double enter, double leave) static { return leave - enter; }));
 }
 
 auto exact(const Clusters& clusters, const Ball& ball, std::uint32_t triangle) -> Bending {
@@ -272,18 +280,15 @@ constexpr auto within = [](this const auto& self, const Clusters& clusters, cons
     const float extent = cluster.bounds.sizes().norm();
     const auto whole = [&] {
         const Eigen::Vector3f farthest = (cluster.bounds.min() - ball.center).cwiseAbs().cwiseMax((cluster.bounds.max() - ball.center).cwiseAbs());
-        return farthest.squaredNorm() <= ball.radius * ball.radius && cluster.turn(ball) + cluster.spread <= turn_least;
+        return farthest.squaredNorm() <= ball.radius * ball.radius && cluster.turn(ball) + cluster.spread <= std::acos(facing_most);
     };
     const auto fine = [&] {
         const float distance = (cluster.bounds.center() - ball.center).norm();
         return cluster.whole * (facing_share(cluster.axis.dot(ball.facing)) * std::clamp((ball.radius - distance) / extent + 0.5F, 0.0F, 1.0F));
     };
     const auto leaf = [&] {
-        return std::ranges::fold_left(cluster.triangles | std::views::take_while([](std::uint32_t triangle) static { return triangle != absent; }) | std::views::transform([&](std::uint32_t triangle) {
-            return exact(clusters, ball, triangle);
-        }),
-            Bending{},
-            std::plus{});
+        return std::ranges::fold_left(
+            std::span{cluster.triangles}.first(cluster.count), Bending{}, [&](const Bending& held, std::uint32_t triangle) { return held + exact(clusters, ball, triangle); });
     };
     return cluster.apart(ball)                 ? Bending{}
            : whole()                           ? cluster.whole

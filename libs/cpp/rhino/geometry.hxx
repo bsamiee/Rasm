@@ -96,9 +96,20 @@ auto assign_range(ON_SimpleArray<Element>& array, const Range& range, Projection
 template <std::ranges::sized_range Range,
     std::indirectly_regular_unary_invocable<std::ranges::iterator_t<const Range>> Projection = std::identity,
     typename Element = std::remove_cvref_t<std::indirect_result_t<Projection&, std::ranges::iterator_t<const Range>>>>
+    requires(!data::outcomes::Outcome<Element>)
 auto simple_array_of(const Range& range, Projection projection = {}) -> std::expected<ON_SimpleArray<Element>, Rhino_error> {
     ON_SimpleArray<Element> array;
     return assign_range(array, range, projection).transform([&] { return std::move(array); });
+}
+
+template <std::ranges::sized_range Range, typename Decode, data::outcomes::Outcome Result = std::invoke_result_t<Decode&, std::ranges::range_reference_t<const Range>>>
+auto simple_array_of(const Range& range, Decode decode) -> std::expected<ON_SimpleArray<typename Result::value_type>, Rhino_error> {
+    return bounded_count<int>(std::ranges::size(range)).and_then([&](int count) {
+        ON_SimpleArray<typename Result::value_type> array{static_cast<std::size_t>(count)};
+        return data::outcomes::require(array.Capacity() >= count, Rhino_error::out_of_memory)
+            .and_then([&] { return data::outcomes::each(range, [&](const auto& row) { return std::invoke(decode, row).transform([&](const auto& item) { array.Append(item); }); }); })
+            .transform([&] { return std::move(array); });
+    });
 }
 
 // --- [CHECKS]

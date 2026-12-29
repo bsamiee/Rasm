@@ -126,8 +126,8 @@ def written($book; $record; $path; $around): . as $look | ($around + [.held]) as
         | if $member.kind == "word" and $name == "name" then $look.name | values | [word] | group("values"; $at)
           elif $member.counts != null and $look.held[$member.counts] != null then [$look.held[$member.counts] | length / ($book.fields[$record][$member.counts].lanes // 1)] | group("values"; $at)
           elif . == null then empty
-          elif $member.kind == "rows" and type == "object" then .path as $text | ("\($book.place).\($at)" | located($book; $book.place)) as $told | ($told.path == null or ($told.path | owned($book.own))) as $stops
-              | {measured: "PATH(\($text | tojson), \("\($told.path // "listing.jq"):\($told.line // 1): \(if $stops then "error" else "warning" end): \($told.what)" | tojson), \($stops))", scalar: "float32"} | group("rows"; $at)
+          elif $member.kind == "rows" and type == "object" then ("\($book.place).\($at)" | located($book; $book.place) | diagnostic($book.own)) as $told
+              | {measured: "PATH(\(.path | tojson), \($told.text | tojson), \($told.stops))", scalar: "float32"} | group("rows"; $at)
           elif $member.kind == "rows" then map(told + ([written($book; $member.part; ""; $around)] | pairs)) | group("rows"; $at)
           elif $member.kind == "part" then (if $member.count == null then {key: "", value: .} else to_entries[] | .key |= "[\(.)]" end) as $entry
               | "\($at)\($entry.key)" as $at | $entry.value | (select($member.count != null).name | values | group("names"; $at)), written($book; $member.part; $at; $around)
@@ -149,5 +149,6 @@ def preset($book): .name as $name | .record as $record | .look | (.name = $name 
 
 def looks($book; chosen): $book.documents | to_entries[] | .key as $record | select($book.fields[$record] != null) | .value | to_entries[] | .key as $name | select({$record, $name} | chosen) | "\($record).\($name)" as $place | .value as $node
     | ($book | .place = $place) as $book | try (if $book.constants[$record]["\($record | ascii_downcase)_\($name)"] != null then refused($place; "is a constant of its header already, and one name holds one look") else {$record, $name, look: (null | formed($book; $record; $place; $node))} end
-        | (.look | faults) as $faults | if $faults == [] then .preset = preset($book) | (.preset | faults) as $faults | if $faults == [] then . else error($faults) end else error($faults) end)
+        | def resolved: faults as $faults | if $faults == [] then . else error($faults) end;
+          .look |= resolved | .preset = (preset($book) | resolved))
       catch {refused: ((arrays[], (select(type != "array"))) | located($book; $place))};

@@ -61,7 +61,7 @@ TEST_CASE("Grain is as strong wherever the gate holds the film, and a negative g
         const auto negative = stage.plane(stage.size);
         auto photograph = slide_on(imaging_film_gauge_super16);
         photograph.whole = {.x = across, .y = 1080U};
-        photograph.camera.grain = {1.0F, 1.0F, 1.0F};
+        photograph.camera.grain = {.x = 1.0F, .y = 1.0F, .z = 1.0F};
         imaging_film_gate gate{.opening = {2.0F, 2.0F}};
         photograph.showing.gate = &gate;
         const auto still = stage.picture(imaging_film_plan, photograph, imaging_film_role_projected, {{.role = imaging_film_role_scene, .object = scene}});

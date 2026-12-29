@@ -7,14 +7,6 @@
 
 // --- [LAYOUT]
 
-static MTLPixelFormat transfer_format(MTLPixelFormat format, MTLBlitOption options) {
-    const bool parted = format == MTLPixelFormatDepth32Float_Stencil8;
-    return options == MTLBlitOptionNone                                ? format
-           : parted && options == MTLBlitOptionDepthFromDepthStencil   ? MTLPixelFormatDepth32Float
-           : parted && options == MTLBlitOptionStencilFromDepthStencil ? MTLPixelFormatStencil8
-                                                                       : MTLPixelFormatInvalid;
-}
-
 #define TEXEL(Component, Scalar, Channels, Sampled, ...) \
     return (imaging_pixel_layout) { \
         .block = {sizeof(Scalar) * (Channels), 1, 1}, .component = MTLDataType##Component, .sampled = MTLDataType##Sampled, .channels = (Channels)__VA_OPT__(, .srgb = __VA_ARGS__) \
@@ -54,7 +46,11 @@ static MTLPixelFormat transfer_format(MTLPixelFormat format, MTLBlitOption optio
         BLOCK(16, Width, Height, Float)
 
 imaging_pixel_layout imaging_pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
-    const NSUInteger plane = transfer_format(format, options);
+    const bool parted = format == MTLPixelFormatDepth32Float_Stencil8;
+    const NSUInteger plane = options == MTLBlitOptionNone                                ? format
+                             : parted && options == MTLBlitOptionDepthFromDepthStencil   ? MTLPixelFormatDepth32Float
+                             : parted && options == MTLBlitOptionStencilFromDepthStencil ? MTLPixelFormatStencil8
+                                                                                         : MTLPixelFormatInvalid;
     switch (plane) {
         CHANNELS(R, 1);
         CHANNELS(RG, 2);
@@ -147,10 +143,10 @@ imaging_pixel_transfer imaging_pixel_transfer_footprint(imaging_pixel_block bloc
     const size_t columns = imaging_pixel_transfer_row_blocks(block, extent.width);
     const bool valid_shape = columns != 0U && block.bytes != 0U && block.height != 0U && extent.height != 0U && extent.depth != 0U;
     const bool supplied = image_stride.packing == imaging_pixel_plane_packing_supplied;
-    const bool aligned = valid_shape && supplied == (image_stride.bytes != 0U) && row_stride % block.bytes == 0U && image_stride.bytes % block.bytes == 0U;
+    const bool aligned = valid_shape && row_stride % block.bytes == 0U && (supplied ? image_stride.bytes != 0U && image_stride.bytes % block.bytes == 0U : image_stride.bytes == 0U);
 
     size_t row_bytes = 0U;
-    const bool row_fits = aligned && (row_stride == 0U || row_stride / block.bytes >= columns) && !ckd_mul(&row_bytes, columns, block.bytes);
+    const bool row_fits = aligned && !ckd_mul(&row_bytes, columns, block.bytes) && (row_stride == 0U || row_stride >= row_bytes);
     const size_t pitch = row_stride == 0U ? row_bytes : row_stride;
     size_t preceding_rows = 0U;
     size_t image_bytes = 0U;

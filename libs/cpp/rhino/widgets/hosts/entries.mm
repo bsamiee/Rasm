@@ -650,7 +650,7 @@ auto enter_value(Overlay& overlay, const CRhinoDoc& document, Part part, std::op
     const auto eligible = [&](const CRhinoViewport& view) { return view.DocumentRuntimeSerialNumber() == document_serial && overlay.shows(view); };
     return require(source && target.transform(eligible).value_or(false) && overlay.gesture.stage() != Stage::commanded, values::Rhino_error::declined).and_then([&] {
         const auto requested = current->reference();
-        const auto dragging = overlay.gesture.held<Dragging>().transform(&Dragging::state).value_or(nullptr);
+        const auto dragging = overlay.gesture.editing<Pointer_drag>();
         const auto earlier = overlay.entry;
         std::ranges::for_each(borrowed(earlier.get()), [&](Entry& held) { held.close(overlay, now); });
         const bool idle = !dragging && (!earlier || (!overlay.entry && overlay.gesture.stage() == Stage::idle));
@@ -666,10 +666,10 @@ auto enter_value(Overlay& overlay, const CRhinoDoc& document, Part part, std::op
             const auto field = resolve_field(overlay, row, port, *current->rows, *source);
             const auto view = viewport::viewport_of(port);
             const auto visible = [&](const CRhinoViewport& at) { return eligible(at) && admits_entry(overlay, row, at); };
-            const auto held = overlay.gesture.held<Dragging>();
-            const bool compatible = !dragging
-                                    || (held && held->state == dragging && dragging->held && dragging->held->authority->active() && !dragging->sampling && dragging->held->list == row.list
-                                        && dragging->held->part() == row.index && dragging->down.viewport == port && field && dragging->held->increments.contains(field->component));
+            const bool compatible =
+                !dragging
+                || (overlay.gesture.editing<Pointer_drag>() == dragging && dragging->held && dragging->held->authority->active() && !dragging->sampling && dragging->held->list == row.list
+                    && dragging->held->part() == row.index && dragging->down.viewport == port && field && dragging->held->increments.contains(field->component));
             return require(field && compatible && view.transform(visible).value_or(false), values::Rhino_error::declined).and_then([&] { return open(row, *field, *view, dragging); });
         });
     });

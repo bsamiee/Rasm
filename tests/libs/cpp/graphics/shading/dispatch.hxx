@@ -16,8 +16,8 @@
 #include <utility>
 #include <vector>
 
-#include "math.metal"
 #include "metal/compute_harness.hxx"
+#include "probes.h"
 
 namespace graphics::shading {
 

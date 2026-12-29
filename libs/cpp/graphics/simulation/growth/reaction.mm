@@ -1,6 +1,6 @@
 #include "reaction.h"
 
-#include <Metal/Metal.h>
+#import <Metal/Metal.h>
 
 #include <array>
 #include <cstdint>
@@ -20,14 +20,12 @@ namespace graphics::simulation {
 namespace {
 
 struct Reaction {
-    struct Kept {
-        id<MTLTexture> _Nullable raised{};
-        float height{};
-    };
+    id<MTLTexture> _Nullable raised{};
+    float height{};
 
     static constexpr std::uint32_t openness = simulation_reaction_role_openness;
 
-    static auto kept(const simulation_reaction_scene& scene) -> Kept { return {.raised = scene.raised, .height = scene.parameters.height}; }
+    static auto kept(const simulation_reaction_scene& scene) -> Reaction { return {.raised = scene.raised, .height = scene.parameters.height}; }
 
     static auto given(const simulation_reaction_scene& scene) -> std::array<Given, 4> {
         return {{
@@ -38,24 +36,23 @@ struct Reaction {
         }};
     }
 
-    static auto record(const simulation_reaction_scene& scene, const simulation_domain& domain, const std::array<std::uint32_t, 3>& cells, Field_moment moment, const Kept& before)
-        -> simulation_reaction_step {
+    auto record(const simulation_reaction_scene& scene, const simulation_domain& domain, const std::array<std::uint32_t, 3>& cells, Field_moment moment) const -> simulation_reaction_step {
         return {
             .domain = domain,
             .cells = {cells[0], cells[1], cells[2]},
             .parameters = scene.parameters,
             .time = static_cast<float>(moment.time),
             .interval = static_cast<float>(moment.interval),
-            .begins = scene.raised != before.raised ? 1U : 0U
+            .begins = scene.raised != raised ? 1U : 0U
         };
     }
 
-    static auto quantities(const Kept& kept, double time) -> std::array<Quantity, simulation_reaction_quantity_count> {
+    auto quantities(double time) const -> std::array<Quantity, simulation_reaction_quantity_count> {
         constexpr std::uint32_t role = simulation_reaction_role_state;
         return {{
             {.role = role},
             {.role = role, .first = 1U},
-            {.role = role, .unit = parameter_unit_meter, .scale = kept.height},
+            {.role = role, .unit = parameter_unit_meter, .scale = height},
             {.role = role, .unit = parameter_unit_second, .first = 2U},
             {.role = role, .unit = parameter_unit_second, .scale = -1.0F, .offset = static_cast<float>(time), .first = 2U},
             {.role = role, .unit = parameter_unit_meter, .first = 3U},
@@ -67,7 +64,7 @@ struct Reaction {
 
 }
 
-struct simulation_reaction {
+extern "C" struct simulation_reaction {
     graphics::simulation::Handle<graphics::simulation::Grid_solver<graphics::simulation::Reaction, simulation_reaction_scene, simulation_reaction_plan>> held;
 };
 

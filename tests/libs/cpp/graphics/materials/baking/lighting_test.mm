@@ -20,8 +20,8 @@
 #include <utility>
 #include <vector>
 
-#include "../rain.hxx"
 #include "graphics/materials/interface.h"
+#include "graphics/materials/rain.hxx"
 #include "materials/library.hxx"
 #include "metal/compute_harness.hxx"
 
@@ -202,12 +202,13 @@ TEST_CASE("A sun drawn into a panorama leaves it as a lamp, with the light it ha
     static constexpr std::size_t height = 1024;
     static constexpr float half_width = 0.00465F;
     static constexpr float flux = 5;
-    static const simd_float3 toward = simd_normalize(simd_float3{-0.5F, 0.5F, std::numbers::sqrt2_v<float> / 2});
+    const auto toward = simd_normalize(simd_float3{-0.5F, 0.5F, std::numbers::sqrt2_v<float> / 2});
     const Bench bench;
-    const auto sky = [](float most) {
-        return std::views::indices(2 * height * height) | std::views::transform([most](std::size_t texel) {
+    const auto sky = [toward](float most) {
+        return std::views::indices(2 * height * height) | std::views::transform([most, toward](std::size_t texel) {
             const float turn = 2 * std::numbers::pi_v<float> * (0.5F - ((static_cast<float>(texel % (2 * height)) + 0.5F) / static_cast<float>(2 * height)));
-            const float rise = std::numbers::pi_v<float> * (0.5F - ((static_cast<float>(texel / (2 * height)) + 0.5F) / static_cast<float>(height)));
+            const auto row = texel / (2 * height);
+            const float rise = std::numbers::pi_v<float> * (0.5F - ((static_cast<float>(row) + 0.5F) / static_cast<float>(height)));
             const simd_float3 seen{std::cos(rise) * std::cos(turn), std::cos(rise) * std::sin(turn), std::sin(rise)};
             const float off = std::acos(std::min(simd_dot(seen, toward), 1.0F)) / half_width;
             const float light = float(rise > 0) + (flux * std::numbers::inv_pi_v<float> / (half_width * half_width) * std::exp(-off * off));
@@ -219,7 +220,8 @@ TEST_CASE("A sun drawn into a panorama leaves it as a lamp, with the light it ha
         const auto panorama = checked(bench.gpu.texture(MTLSizeMake(2 * height, height, 1U), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{pixels})));
         const auto room = bench.lighting({.panorama = panorama, .sun = sun});
         shading_light lamp{};
-        material_lighting_environment_read(room.get(), nullptr, nullptr, &lamp);
+        const auto environment = material_lighting_environment_read(room.get(), nullptr, nullptr, &lamp);
+        CAPTURE(environment.gain.x, environment.gain.y, environment.gain.z);
         const auto matte = surface_of(changed([](auto& surface) { surface.specular.w = 0; }));
         const auto seen = bench.lit(shape_of(material_form_plane, matte, 1), *room, shot_from(simd_float3{0, 0, 1}, 0.01F, 256));
         const float spread = std::numbers::pi_v<float> * std::sin(lamp.angular_radius) * std::sin(lamp.angular_radius);
@@ -235,7 +237,7 @@ TEST_CASE("A sun drawn into a panorama leaves it as a lamp, with the light it ha
 
 TEST_CASE("A grain bed beside a solid lets no light through at any share", "[gpu][materials][lighting]") {
     const Bench bench;
-    const auto room = bench.lighting({.backdrop = {.sky = {1, 1, 1}, .ground = 1, .horizon_width = 0.1F, .softbox_width = 0.1F}});
+    const auto room = bench.lighting({.backdrop = {.sky = {.x = 1, .y = 1, .z = 1}, .ground = 1, .horizon_width = 0.1F, .softbox_width = 0.1F}});
     const auto black = changed([](auto& surface) {
         surface.subsurface = {0, 0, 0, 1};
         surface.specular = {};
@@ -264,14 +266,13 @@ TEST_CASE("A grain bed beside a solid lets no light through at any share", "[gpu
 
 TEST_CASE("Light entering dark stone crosses the relief before it comes out again", "[gpu][materials][lighting]") {
     const Bench bench;
-    const auto room = bench.lighting({.backdrop = {.sky = {1, 1, 1}, .ground = 1, .horizon_width = 0.1F, .softbox_width = 0.1F}});
-    constexpr auto side = Bench::side;
+    const auto room = bench.lighting({.backdrop = {.sky = {.x = 1, .y = 1, .z = 1}, .ground = 1, .horizon_width = 0.1F, .softbox_width = 0.1F}});
     constexpr float rise = 0.06F;
-    const auto heights = std::views::indices(side * side) | std::views::transform([](NSUInteger index) static {
-        const auto across = (static_cast<float>(index % side) + 0.5F) / static_cast<float>(side);
+    const auto heights = std::views::indices(Bench::side * Bench::side) | std::views::transform([](NSUInteger index) static {
+        const auto across = (static_cast<float>(index % Bench::side) + 0.5F) / static_cast<float>(Bench::side);
         return std::array{rise * (across - 0.5F), rise, 0.0F, 0.0F};
     }) | std::ranges::to<std::vector>();
-    const auto rows = checked(bench.gpu.texture(MTLSizeMake(side, side, 1U), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{heights}), {.slices = 1U}));
+    const auto rows = checked(bench.gpu.texture(MTLSizeMake(Bench::side, Bench::side, 1U), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{heights}), {.slices = 1U}));
     const auto stone = changed([](auto& surface) {
         surface.subsurface = {0.06F, 0.06F, 0.06F, 1};
         surface.subsurface_radius = {0.0003F, 0.0003F, 0.0003F, 0};

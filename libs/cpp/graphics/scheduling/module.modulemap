@@ -1,11 +1,10 @@
 module SchedulingLayout {
     use ParametersLayout
     umbrella "."
+    exclude header "associations.h"
     exclude header "processor/host/Foundation/Foundation.h"
     exclude header "processor/host/Metal/MTLAllocation.h"
     exclude header "processor/host/Metal/MTLBuffer.h"
-    exclude header "processor/host/Metal/MTLCommandBuffer.h"
-    exclude header "processor/host/Metal/MTLComputeCommandEncoder.h"
     exclude header "processor/host/Metal/MTLPixelFormat.h"
     exclude header "processor/host/Metal/MTLTexture.h"
     exclude header "processor/host/Metal/MTLTypes.h"

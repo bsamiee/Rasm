@@ -59,23 +59,21 @@ static inline float material_fading_dose(const float lightfastness, const float 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto incident_daylight(const Surface_state& held, const float sun, const float lean, const float heading) -> float {
-    constexpr float path = 0.4F;
-    const Surface_surroundings around = held.surroundings;
-    const float3 toward = held.toward(lean, heading);
-    const float open = metal::saturate(around.visibility.value * held.local_visibility);
-    const float past = metal::dot(toward, around.sky) - metal::sqrt(1.0F - open);
-    const float struck = metal::max(metal::dot(slope_normal(metric_relief(held.site, held.height).slope), toward), 0.0F) * smootherstep(-path, path, past);
-    return metal::mix(open, struck, sun);
-}
-
 [[gnu::always_inline]] inline auto material_fading::operator()(const Surface_state held) const -> Surface_state {
     constexpr float daylight_year = 90.0F;
     constexpr float noticed = 0.04F;
     constexpr float behind_glass = 1.585F;
     constexpr float absorption_tail = 0.05F;
     const float duration = metal::min(years, held.age);
-    const float light = duration * brightness * (1.0F - hidden) * metal::mix(incident_daylight(held, sun, lean, heading), 1.0F, even)
+    const float sky = metal::saturate(held.surroundings.visibility.value * held.local_visibility);
+    const auto illuminated = [&] {
+        constexpr float path = 0.4F;
+        const float3 toward = held.toward(lean, heading);
+        const float past = metal::dot(toward, held.surroundings.sky) - metal::sqrt(1.0F - sky);
+        const float direct = metal::max(metal::dot(slope_normal(metric_relief(held.site, held.height).slope), toward), 0.0F) * smootherstep(-path, path, past);
+        return metal::mix(sky, direct, sun);
+    };
+    const float light = duration * brightness * (1.0F - hidden) * metal::mix(sun > 0.0F ? illuminated() : sky, 1.0F, even)
                         * (sizes.rate(held) * uneven(sizes.field(held.stock, seed, patch_wavelength), unevenness)).value;
     const float crown = metal::saturate(held.shape(crest).convexity.x * crest);
     const auto kept = [&](const float lasting) __attribute__((always_inline)) {

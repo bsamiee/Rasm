@@ -55,16 +55,14 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_sawing {
     uint32_t shared PARAMETER(parameter_unit_one, 0U, 1U, "1 where every piece of every object comes from one log, as the parts of a chair do, 0 where each object has logs of its own");
     uint32_t seed SEED("Draw of the boards");
 #ifdef __METAL_VERSION__
-    auto row() const -> float2 { return float2(match == material_match_box ? 2.0F : 1.0F, match == material_match_box || match == material_match_book ? 2.0F : 1.0F); }
-
-    auto leafed() const -> bool { return match != material_match_continuous && metal::any(leaf > 0.0F); }
+    auto joints() const -> bool2 { return match != material_match_continuous && leaf > 0.0F; }
 
     MEANING("Girth of the log along the side of a tile a peel runs round it, 0 for a flat cut, along a side that ends at joints, and at a slant, which no tile closes") auto girth() const -> float2 {
         const bool2 onward = metal::abs(bearing(direction)).yx > 1.0F - 0x1p-20F;
-        return metal::select(float2(0.0F), float2(safe_div(math_tau, arc)), onward && !(leafed() && leaf > 0.0F));
+        return metal::select(float2(0.0F), float2(safe_div(math_tau, arc)), onward && !joints());
     }
 
-    auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{grid_steps(metal::select(girth(), row() * leaf, leafed() && leaf > 0.0F))}}; }
+    auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{grid_steps(metal::select(girth(), Matched_piece::period(match) * leaf, joints()))}}; }
 
     auto cut(const Surface_state& held, const Dual<2> level = {}, const Dual_vector<3, 2>& motion = {}) const -> struct Wood_cut;
 #endif
@@ -120,17 +118,18 @@ struct Wood_cut {
         const Dual_vector<2, 2> face{{{own[0], round ? bowed() : own[1]}}};
         const auto laid = whole ? rotation(run) * face + middle : face + float2(scattered || boxed ? 0.0F : metal::dot(middle, run), 0.0F);
         const Pattern_period tile = held.period.on(whole ? held.site : within);
-        const Lattice_repeat leaves = Lattice_repeat::fitted(tile, float2(leaf), row());
-        const float2 index = leafed() ? metal::floor(safe_div(laid.value(), leaves.pitch)) : whole ? float2(0.0F) : float2(int3(held.unit.address).xy);
-        const float2 cell = leafed() ? leaves.wrapped(index) : index;
+        const bool leafed = metal::any(joints());
+        const Lattice_repeat leaves = Lattice_repeat::fitted(tile, float2(leaf), Matched_piece::period(match));
+        const float2 index = leafed ? metal::floor(safe_div(laid.value(), leaves.pitch)) : whole ? float2(0.0F) : float2(int3(held.unit.address).xy);
+        const float2 cell = leafed ? leaves.wrapped(index) : index;
         const Matched_piece piece = Matched_piece::of(match, cell, flitch);
-        const float2 seat = leafed() ? (index - cell + piece.seat + 0.5F) * leaves.pitch : float2(0.0F);
+        const float2 seat = leafed ? (index - cell + piece.seat + 0.5F) * leaves.pitch : float2(0.0F);
 
         // --- [PLACE_IN_THE_LOG]
 
         const int panel = as_type<int>(held.element);
         const uint yard = branch(seed, held.object.object ^ shading_mixed_word(held.object.instance));
-        const uint lot = scattered && !leafed() ? held.element : hashed(int4(int2(piece.block), leafed() ? panel : 0, int(!scattered)), yard).x;
+        const uint lot = scattered && !leafed ? held.element : hashed(int4(int2(piece.block), leafed ? panel : 0, int(!scattered)), yard).x;
         const uint log = shared != 0U ? branch(seed, 0U) : lot;
         const float4 place = float4(height, across, distance, turn)
                              + float4(stem_scatter, face_scatter, pith_scatter, turn_scatter) * (unit_draws(int4(as_type<int>(lot), 0, 0, 0), seed) - float4(0.0F, 0.5F, 0.5F, 0.5F));
@@ -173,7 +172,7 @@ struct Wood_cut {
         const float wider = safe_div(1.0F, curve) - safe_div(1.0F, arc);
         constexpr float centered = 0x1p-4F;
         const bool rolled = match == material_match_slip && metal::abs(arc * distance - 1.0F) < centered;
-        const float clipped = leafed() ? leaves.pitch.y : pieced ? 2.0F * half_extent.y : 0.0F;
+        const float clipped = leafed ? leaves.pitch.y : pieced ? 2.0F * half_extent.y : 0.0F;
         const Dual<2> along = local[1] + (place.y + (rolled ? piece.order * clipped : 0.0F));
         const Dual<2> depth =
             (own[2] + extent.surface + level.without_unresolved_variance()) * side - (rolled ? 0.0F : piece.depth(feed, kerf, side)) - along * (closed ? 0.0F : feed * arc / math_tau);

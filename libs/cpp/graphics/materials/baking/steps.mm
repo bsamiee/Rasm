@@ -6,7 +6,6 @@
 #include <concepts>
 #include <cstddef>
 #include <iterator>
-#include <limits>
 #include <ranges>
 
 #include "data/outcomes/borrowed.hxx"
@@ -14,7 +13,6 @@
 #include "graphics/scheduling/plan.h"
 
 using graphics::scheduling::Argument;
-using graphics::scheduling::Bound;
 using graphics::scheduling::bytes;
 using graphics::scheduling::Cause;
 using graphics::scheduling::failure;
@@ -94,14 +92,14 @@ auto Recorder::enqueue(const Pass& pass) -> void {
     storing.outcome = storing.outcome.and_then([&] { return send(std::span{&step, 1UZ}); });
 }
 
-auto Recorder::run(Operation operation, MTLSize extent, const std::map<std::uint32_t, id<MTLResource> _Nullable>& given, const std::map<std::uint32_t, id<MTLResource> _Nullable>& wanted) -> Planned {
-    constexpr auto most_roles = std::numeric_limits<std::uint64_t>::digits;
-    Planned made{.bound = std::vector<Bound>(most_roles)};
-    std::ranges::for_each(std::views::concat(given, wanted), [&](const auto& entry) { made.bound[entry.first].resource = entry.second; });
-    operation.request = request_over(extent, held_roles(given), roles_of(wanted | std::views::keys));
-    operation.resources = made.bound;
+auto Recorder::encode(Operation operation,
+    MTLSize extent,
+    const std::map<std::uint32_t, id<MTLResource> _Nullable>& given,
+    const std::map<std::uint32_t, id<MTLResource> _Nullable>& outputs,
+    std::initializer_list<std::uint32_t> allocated) -> void {
+    std::ranges::for_each(std::views::concat(given, outputs), [&](const auto& entry) { operation.resources[entry.first].resource = entry.second; });
+    operation.request = request_over(extent, held_roles(given), roles_of(outputs | std::views::keys) | roles_of(allocated));
     storing.outcome = storing.outcome.and_then([&] { return queue->steps(std::span{&operation, 1UZ}); }).and_then([&](const Recording& recording) { return send(recording.steps); });
-    return made;
 }
 
 auto Recorder::footprint(const Operation& operation,
@@ -147,7 +145,7 @@ auto Recorder::weight(const Operation& operation, std::initializer_list<std::uin
 auto Recorder::image(MTLPixelFormat format, MTLSize extent) -> id<MTLTexture> { return storing.image({.format = format, .extent = extent}); }
 
 auto Recorder::wait(bool reads) -> void {
-    const auto ended = [&]() -> std::expected<void, Failure> {
+    const auto ended = [&] -> std::expected<void, Failure> {
         return land    ? land()
                : reads ? failure(Cause::unsupported, "a step reads what an earlier one measured, and nothing comes back from a command the caller still holds. Do it without a command buffer first")
                        : std::expected<void, Failure>{};
@@ -191,7 +189,7 @@ auto Recorder::batch(double most, id<NSObject> _Nullable backing, const Progress
             taken.pop_front();
         });
     };
-    const auto take = [&]() -> std::expected<void, Failure> {
+    const auto take = [&] -> std::expected<void, Failure> {
         const auto& task = taken.emplace_back(std::move(tasks.front()));
         tasks.pop_front();
         queued -= task.expands ? task.work : 0.0;

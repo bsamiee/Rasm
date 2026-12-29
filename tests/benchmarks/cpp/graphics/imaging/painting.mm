@@ -64,10 +64,10 @@ auto brushed(const benchmark::State& state, float radius) -> Work {
 auto rounded(const benchmark::State& state, bool diffuses) -> Work {
     constexpr auto level = 0.3125F;
     const auto colors = static_cast<std::uint32_t>(state.range(2));
-    imaging_dither dither{
+    const imaging_dither dither{
         .rounding = {.max_code = 15.0F, .amount = 1.0F, .dither = {.frames = 1U, .doublings = 3U, .source = imaging_threshold_dispersed, .cell = 1.0F}},
+        .errors = diffuses ? imaging_error_diffusion_floyd_steinberg : imaging_error_diffusion{}
     };
-    dither.errors = diffuses ? imaging_error_diffusion_floyd_steinberg : dither.errors;
     std::vector<Given> given{{.role = imaging_dither_role_scene, .content = evenly(Texel::of(level, level, level))}};
     given.insert(given.end(), colors > 0U ? 1U : 0U, {.role = imaging_dither_role_palette, .size = Extent{.width = colors, .height = 1U}, .content = [colors](std::uint32_t x, std::uint32_t) {
                                                           const auto light = static_cast<float>(x) / static_cast<float>(colors - 1U);

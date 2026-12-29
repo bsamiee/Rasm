@@ -10,7 +10,6 @@
 #include <cstdint>
 #include <expected>
 #include <flat_map>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <stop_token>
@@ -19,7 +18,6 @@
 
 #include "data/outcomes/requirements.hxx"
 #include "realtime.h"
-#include "rhino/boundary.hxx"
 #include "rhino/enumerations.hxx"
 #include "rhino/errors.hxx"
 #include "rhino/identities.h"
@@ -53,12 +51,8 @@ inline constexpr bool matching_flags = std::cmp_equal(flag_mask<Encoded>, flag_m
 
 // --- [SESSIONS]
 
-auto control_session(const rhino_uuid& id, rhino_render_session_command command) -> std::expected<void, values::Rhino_error>;
-
 struct Dispose_session {
-    static auto operator()(const ON_UUID& session) noexcept -> void {
-        values::contain([&session] { return control_session(std::bit_cast<rhino_uuid>(session), rhino_render_session_command_dispose); });
-    }
+    static auto operator()(const ON_UUID& session) noexcept -> void;
 };
 
 // --- [REALTIME_MODES]
@@ -115,10 +109,6 @@ constexpr auto encoded(auto native) {
     return data::outcomes::present(magic_enum::enum_cast<Code>(std::to_underlying(native)), values::Rhino_error::unsupported);
 }
 
-inline auto session_of(const rhino_uuid& id) -> std::expected<std::reference_wrapper<IRhRdkRenderSession>, values::Rhino_error> {
-    return require_rdk(values::Rhino_error::missing).and_then([&id] { return data::outcomes::present(RhRdkFindRenderSession(std::bit_cast<ON_UUID>(id)), values::Rhino_error::missing); });
-}
-
 auto open_session(const CRhinoDoc& document, const ON_UUID& engine, const ON_3dmView& camera, ON_2iSize size)
     -> std::expected<boost::scope::unique_resource<ON_UUID, Dispose_session>, values::Rhino_error>;
 
@@ -139,10 +129,5 @@ auto read_camera(const ON_3dmView& source, std::optional<ON_Viewport&> destinati
 }
 
 auto read_channel(IRhRdkRenderWindow& window, const ON_UUID& channel, const rhino_pixels& block) -> std::expected<void, values::Rhino_error>;
-
-inline auto fits(const rhino_region& region, ON_2iSize extent) -> bool {
-    const auto [left, top, width, height] = region;
-    return left >= 0 && top >= 0 && width > 0 && height > 0 && std::int64_t{left} + width <= extent.cx && std::int64_t{top} + height <= extent.cy;
-}
 
 }

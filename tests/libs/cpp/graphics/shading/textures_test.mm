@@ -71,7 +71,7 @@ auto filtered(std::span<const float> row, float place, const shading_sample_inpu
     const double middle = double(place) - 0.5;
     const auto nearest = static_cast<int>(std::floor(middle));
     const auto summed = [&](auto value) {
-        const auto tapped = [&](int tap) { return weight({item.sampling, item.reach}, middle - tap) * value(tap); };
+        const auto tapped = [&](int tap) { return weight({.sampling = item.sampling, .reach = item.reach}, middle - tap) * value(tap); };
         return std::ranges::fold_left(std::views::iota(nearest + 1 - item.reach, nearest + 1 + item.reach) | std::views::transform(tapped), 0.0, std::plus{});
     };
     const auto held = [&](int tap) {
@@ -95,7 +95,12 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Linear, cubic and Lanczos reads wei
     const auto inputs = graphics::shading::crossed(sampled_at,
         std::array{std::array{2.35F, 1.7F}, std::array{-0.6F, 4.3F}, std::array{4.9F, -0.7F}, std::array{0.25F, 0.4F}},
         borders,
-        std::array{Filter{shading_texture_filter_linear, 1}, Filter{shading_texture_filter_cubic, 2}, Filter{shading_texture_filter_lanczos, 2}, Filter{shading_texture_filter_lanczos, 3}});
+        std::array{
+            Filter{.sampling = shading_texture_filter_linear, .reach = 1},
+            Filter{.sampling = shading_texture_filter_cubic, .reach = 2},
+            Filter{.sampling = shading_texture_filter_lanczos, .reach = 2},
+            Filter{.sampling = shading_texture_filter_lanczos, .reach = 3}
+        });
     const auto result = texture_probe<std::array<float, 4>, std::array{shading_sample_case_straight}>("sample_probe", inputs.size(), MTLSizeMake(across.size(), down.size(), 1), image, inputs);
     std::ranges::for_each(std::views::zip(inputs, result), [&](const auto& row) {
         const auto& [item, actual] = row;
@@ -112,7 +117,8 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Nearest sampling selects the texel 
     constexpr std::array image{std::array<float, 4>{1, 0, 0, 1}, std::array<float, 4>{0, 1, 0, 1}, std::array<float, 4>{0, 0, 1, 1}};
     constexpr std::array lost{std::array{nan, 0.5F}, std::array{0.5F, inf}, std::array{-inf, 0.5F}};
     const auto places = std::views::iota(-8, 10) | std::views::transform([](int x) static { return std::array{float(x) + 0.5F, 0.5F}; });
-    const auto inputs = graphics::shading::crossed(sampled_at, std::views::concat(places, lost) | std::ranges::to<std::vector>(), borders, std::array{Filter{shading_texture_filter_nearest, 1}});
+    const auto inputs =
+        graphics::shading::crossed(sampled_at, std::views::concat(places, lost) | std::ranges::to<std::vector>(), borders, std::array{Filter{.sampling = shading_texture_filter_nearest, .reach = 1}});
     const auto result = texture_probe<std::array<float, 4>, std::array{shading_sample_case_straight}>("sample_probe", inputs.size(), MTLSizeMake(image.size(), 1, 1), image, inputs);
     std::ranges::for_each(std::views::zip(inputs, result), [&](const auto& row) {
         const auto [input, pixel] = row;
@@ -180,7 +186,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Signed-lobe reconstruction clears n
     constexpr std::array<float, 4> opaque{0.25F, 0.5F, 0.75F, 1};
     constexpr std::array image{opaque, clear, clear, opaque, opaque, clear};
     const auto inputs = graphics::shading::crossed([](Filter filter, float x) static { return sampled_at({x, 0.5F}, shading_texture_wrap_clamp, filter); },
-        std::array{Filter{shading_texture_filter_cubic, 2}, Filter{shading_texture_filter_lanczos, 3}},
+        std::array{Filter{.sampling = shading_texture_filter_cubic, .reach = 2}, Filter{.sampling = shading_texture_filter_lanczos, .reach = 3}},
         std::array{2.0F, 4.0F});
     const auto result = texture_probe<std::array<float, 4>, magic_enum::enum_values<shading_sample_case>()>("sample_probe", inputs.size(), MTLSizeMake(image.size(), 1, 1), image, inputs);
     std::ranges::for_each(result.zip(inputs), [&](const auto& row) {

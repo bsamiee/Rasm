@@ -40,7 +40,6 @@ using data::outcomes::each;
 using data::outcomes::filled;
 using data::outcomes::present;
 using data::outcomes::require;
-using data::outcomes::traverse;
 
 namespace rhino::viewport {
 
@@ -169,7 +168,7 @@ extern "C" rhino_status rhino_viewport_edit_apply(CRhinoViewport* viewport, cons
 namespace {
 
 auto draw_list(std::span<const rhino_object> objects) -> std::expected<ObjectArray, values::Rhino_error> {
-    return traverse(objects, values::object_of).and_then([](const auto& resolved) static { return values::simple_array_of(resolved, [](const CRhinoObject& object) static { return &object; }); });
+    return values::simple_array_of(objects, [](const rhino_object& object) static { return values::object_of(object).transform([](const CRhinoObject& held) static { return &held; }); });
 }
 
 auto set_objects(Settings& held, CRhinoDisplayPipeline& pipeline, const rhino_viewport_settings& request) -> std::expected<void, values::Rhino_error> {

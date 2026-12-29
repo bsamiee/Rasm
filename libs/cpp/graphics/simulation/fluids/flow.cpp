@@ -19,7 +19,10 @@
 #include "combustion.h"
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
+#include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+#include "flow.h"
+#include "graphics/effects/volumes/steam.h"
 #include "graphics/imaging/potentials/multigrid.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/plan.h"
@@ -29,11 +32,13 @@
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/weather.h"
 #include "graphics/simulation/bodies.hxx"
+#include "graphics/simulation/domain.h"
 #include "graphics/simulation/domain.hxx"
 #include "graphics/simulation/fields.h"
 #include "graphics/simulation/fields.hxx"
 #include "matter.h"
 #include "poisson.hxx"
+#include "recording.h"
 
 namespace graphics::simulation {
 
@@ -150,18 +155,18 @@ auto refined(std::array<std::uint32_t, 3> cells, std::uint32_t refinement) -> st
 }
 
 struct Stage {
-    simulation_domain domain;
-    std::array<std::uint32_t, 3> coarse;
-    std::array<std::uint32_t, 3> fine;
+    simulation_domain domain{};
+    std::array<std::uint32_t, 3> coarse{};
+    std::array<std::uint32_t, 3> fine{};
     Bound_pictures pictures;
-    Resource faces;
-    Resource walls;
-    Resource skins;
-    Resource burning;
-    std::uint32_t cycles;
-    bool reflects;
-    bool curled;
-    bool varying_viscosity;
+    Resource faces{Resource::none};
+    Resource walls{Resource::none};
+    Resource skins{Resource::none};
+    Resource burning{Resource::none};
+    std::uint32_t cycles{};
+    bool reflects{};
+    bool curled{};
+    bool varying_viscosity{};
 };
 
 struct Filled {
@@ -439,12 +444,12 @@ auto blocks_of(std::array<std::uint32_t, 3> cells) -> std::array<std::uint32_t, 
 
 auto joined(std::vector<Region> boxes, std::size_t axis) -> std::vector<Region> {
     const auto key = [&](const Region& box) {
-        const auto a = (axis + 1U) % 3U;
-        const auto b = (axis + 2U) % 3U;
-        return std::array{box.first[a], box.first[b], box.cells[a], box.cells[b]};
+        const auto width = (axis + 1U) % 3U;
+        const auto height = (axis + 2U) % 3U;
+        return std::array{box.first[width], box.first[height], box.cells[width], box.cells[height]};
     };
     std::ranges::sort(boxes, {}, [&](const Region& box) { return std::pair{key(box), box.first[axis]}; });
-    const auto beside = [&](const Region& a, const Region& b) { return key(a) == key(b) && a.first[axis] + a.cells[axis] == b.first[axis]; };
+    const auto beside = [&](const Region& left, const Region& right) { return key(left) == key(right) && left.first[axis] + left.cells[axis] == right.first[axis]; };
     return boxes | std::views::chunk_by(beside) | std::views::transform([&](const auto& row) {
         auto cells = row.front().cells;
         cells[axis] = row.back().first[axis] + row.back().cells[axis] - row.front().first[axis];
@@ -459,7 +464,7 @@ auto awake(const simulation_fluid_step& step, const std::array<std::uint32_t, 3>
     const auto block = [&](std::uint32_t index) { return std::array{index % blocks[0], index / blocks[0] % blocks[1], index / blocks[0] / blocks[1]}; };
     std::vector<std::uint8_t> active(count);
     const auto earlier = borrowed(step.awake, count);
-    std::ranges::transform(earlier, active.begin(), [](std::uint32_t word) static { return std::uint8_t(word != 0U); });
+    std::ranges::transform(earlier, active.begin(), [](std::uint32_t word) static { return static_cast<std::uint8_t>(word != 0U); });
     const auto mark = [&](const auto& objects, std::size_t list) {
         std::ranges::for_each(std::views::enumerate(objects), [&](const auto& entry) {
             const auto& [index, object] = entry;
@@ -478,8 +483,8 @@ auto awake(const simulation_fluid_step& step, const std::array<std::uint32_t, 3>
     mark(sources_of(scene), sources_list);
     mark(bodies_of(scene), bodies_list);
     const auto offsets = std::views::iota(-1, 2);
-    const auto live = [&](std::uint32_t i) {
-        const auto at = block(i);
+    const auto live = [&](std::uint32_t index) {
+        const auto at = block(index);
         const auto near = [&](std::size_t axis, int delta) {
             const auto side = blocks[axis];
             const bool wraps = std::span{step.domain.lower}[axis] == simulation_side_periodic;
@@ -619,14 +624,13 @@ auto divided(Plan& plan, const Stage& stage, const Lowered& given, const simulat
     run(plan, "simulation_forces", coarse, {acceleration, balance}, fed(stage, frame, force_rows, {from.velocity, curl, loads, stage.faces}), force_rows.count);
     // --- [ADVECTION_AND_PROJECTION]
 
-    const auto projected = [&](Resource velocity, Resource path, Resource output, Resource reflected, Resource pressure, Resource guess) {
+    const auto project = [&](Resource velocity, Resource path, Resource output, Resource reflected, Resource pressure, Resource guess, Resource provisional) {
         auto step = frame;
         step.interval *= stage.reflects ? 0.5F : 1.0F;
         const auto predicted = made(scheduling_format_rgba16_float, coarse);
         run(plan, "simulation_velocity_predict", coarse, {predicted}, {.resources = {velocity, stage.faces, path}, .records = {Record{step}}});
         const float viscosity = step.numbers.fluid.viscosity;
         const bool viscous = stage.varying_viscosity || viscosity > 0.0F;
-        const auto provisional = made(scheduling_format_rgba32_float, coarse);
         const auto source = made(scheduling_format_rgba32_float, coarse, viscous);
         const auto drains = made(scheduling_format_rgba32_float, coarse, viscous);
         run(plan, "simulation_velocity", coarse, {provisional, source, drains}, fed(stage, step, force_rows, {velocity, stage.faces, predicted, acceleration, loads, stage.walls, path, skin}));
@@ -639,16 +643,16 @@ auto divided(Plan& plan, const Stage& stage, const Lowered& given, const simulat
         run(plan, "simulation_divergence", coarse, {equation.source}, alone({provisional, stage.faces, stage.walls, acceleration, balance}));
         frame.even != 0U ? solve_spectrally(plan, stage.domain, coarse, equation) : pressed(plan, stage, frame, loads, equation, guess);
         run(plan, "simulation_project", coarse, {output, reflected}, alone({provisional, pressure, loads, stage.faces, stage.walls}));
-        return provisional;
     };
     const auto reflected = made(scheduling_format_rgba16_float, coarse, stage.reflects);
     const auto middle = made(scheduling_format_rgba16_float, coarse, stage.reflects);
     const auto final_pressure = stage.reflects ? made(scheduling_format_r32_float, coarse) : into.pressure;
+    const auto provisional = made(scheduling_format_rgba32_float, coarse);
     const auto reflected_step = [&] {
-        projected(from.velocity, from.velocity, middle, reflected, into.pressure, from.pressure);
-        return projected(reflected, middle, into.velocity, Resource::none, final_pressure, into.pressure);
+        project(from.velocity, from.velocity, middle, reflected, into.pressure, from.pressure, made(scheduling_format_rgba32_float, coarse));
+        project(reflected, middle, into.velocity, Resource::none, final_pressure, into.pressure, provisional);
     };
-    const auto provisional = stage.reflects ? reflected_step() : projected(from.velocity, from.velocity, into.velocity, Resource::none, into.pressure, from.pressure);
+    stage.reflects ? reflected_step() : project(from.velocity, from.velocity, into.velocity, Resource::none, into.pressure, from.pressure, provisional);
 
     // --- [TRANSPORT]
 

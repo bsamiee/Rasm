@@ -6,7 +6,8 @@ include(metallib)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(${PROJECT_NAME} SHARED presets.cpp session.mm)
+file(GLOB units CONFIGURE_DEPENDS "*.cpp" "*.mm")
+add_library(${PROJECT_NAME} SHARED ${units})
 target_interface(${PROJECT_NAME})
 target_components(
     ${PROJECT_NAME}

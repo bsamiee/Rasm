@@ -6,6 +6,7 @@
 #include "graphics/shading/climate.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/weather.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/surfaces/location.h"
@@ -98,9 +99,8 @@ static inline packed_float4 material_standing_drying(const shading_climate_year 
 }
 
 static inline packed_float4 material_standing_rain(const shading_climate climate, const float shelter, const packed_float3 normal) {
-    const float height = 10.0F;
     const float days = climate.rain_days;
-    const float fallen = shading_climate_rain_on(climate, normal, height).depth * (1.0F - shelter);
+    const float fallen = shading_climate_rain_on(climate, normal, shading_weather_wind_height).depth * (1.0F - shelter);
     const packed_float4 rain = {fallen, days, days > 0.0F ? 1.0F - __builtin_expf(-693.1472F * fallen / days) : 0.0F, climate.rain_season};
     return rain;
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #import <AppKit/NSApplication.h>
+#import <AppKit/NSWindow.h>
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

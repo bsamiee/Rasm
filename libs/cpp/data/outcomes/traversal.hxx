@@ -44,23 +44,19 @@ constexpr auto fold(Rows&& rows, State state, Step step, Place place = {}) -> st
     auto row = std::ranges::begin(range);
     const auto last = std::ranges::end(range);
     std::expected<State, Refusal> held{std::in_place, std::move(state)};
-    std::size_t at{};
+    std::size_t index{};
     while (held && row != last) {
-        held = std::invoke(step, *std::move(held), *row).transform_error([&](auto&& refusal) { return std::invoke(place, std::forward<decltype(refusal)>(refusal), at); });
+        held = std::invoke(step, *std::move(held), *row).transform_error([&](auto&& refusal) { return std::invoke(place, std::forward<decltype(refusal)>(refusal), index); });
         std::ranges::advance(row, held ? 1 : 0);
-        ++at;
+        ++index;
     }
     return held;
 }
 
 template <std::ranges::input_range Rows, typename Step, typename Place = Unplaced, Outcome Result = std::remove_cvref_t<std::invoke_result_t<Step&, std::ranges::range_reference_t<Rows>>>>
 constexpr auto each(Rows&& rows, Step step, Place place = {}) -> std::expected<void, std::invoke_result_t<Place&, typename Result::error_type, std::size_t>> {
-    return fold(
-        std::forward<Rows>(rows),
-        std::monostate{},
-        [&step](std::monostate, auto&& row) { return std::invoke(step, std::forward<decltype(row)>(row)).transform([](auto&&...) static { return std::monostate{}; }); },
-        std::move(place))
-        .transform([](std::monostate) static {});
+    const auto advance = [&step](std::monostate, auto&& row) { return std::invoke(step, std::forward<decltype(row)>(row)).transform([](auto&&...) static { return std::monostate{}; }); };
+    return fold(std::forward<Rows>(rows), std::monostate{}, advance, std::move(place)).transform([](std::monostate) static {});
 }
 
 template <std::ranges::input_range Rows,

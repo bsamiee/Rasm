@@ -9,7 +9,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <mutex>
+#include <optional>
 #include <ranges>
 #include <semaphore>
 #include <span>
@@ -25,7 +27,7 @@ namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-constexpr std::uint32_t most_lanes = 64U;
+constexpr std::uint32_t most_lanes = std::numeric_limits<std::uint64_t>::digits;
 
 enum class State : std::uint8_t { running, waiting, finished };
 
@@ -60,12 +62,13 @@ public:
     Group(const std::uint32_t most, const std::uint32_t lanes)
         : lanes_(most), width_(std::clamp(lanes, 1U, most_lanes)) {}
 
-    auto placed(const std::uint32_t index) -> std::span<Lane> { return std::span{lanes_}.first(count_).subspan(std::min<std::size_t>(index, count_)).first(index < count_ ? 1U : 0U); }
+    auto placed(const std::uint32_t index) -> std::span<Lane> { return index < count_ ? std::span{lanes_}.subspan(index, 1UZ) : std::span<Lane>{}; }
 
     auto whole() const -> bool { return whole_; }
 
     auto open(const std::uint32_t count) -> void {
         count_ = std::min<std::size_t>(count, lanes_.size());
+        running_ = count_;
         std::ranges::for_each(std::views::indices(static_cast<std::uint32_t>(count_)), [&](const std::uint32_t index) {
             const std::uint32_t simdgroup = index / width_;
             lanes_[index].state = State::running;
@@ -103,47 +106,46 @@ public:
     }
 
 private:
-    template <typename Test>
-    static auto chosen(const std::span<Lane> lanes, const Test test) -> std::vector<Lane*> {
-        return lanes | std::views::filter(test) | std::views::transform([](Lane& lane [[clang::lifetimebound]]) { return &lane; }) | std::ranges::to<std::vector>();
-    }
-
-    static auto release(Lane& lane, const std::uint64_t met) -> void {
+    auto release(Lane& lane, const std::uint64_t met) -> void {
+        ++running_;
         lane.met = met;
         lane.state = State::running;
         lane.released.release();
     }
 
-    static auto join(const std::span<Lane> beside, const Lane& first) -> void {
-        const auto members = chosen(beside, [&](const Lane& lane) { return first.meets(lane); });
-        const auto met = std::ranges::fold_left(members, std::uint64_t{0U}, [](const std::uint64_t held, const Lane* const lane) { return held | (std::uint64_t{1U} << lane->position()); });
-        std::ranges::for_each(members, [&](const Lane* const reader) {
-            std::ranges::for_each(members, [&](const Lane* const stated) {
-                const auto value = stated->at.value;
-                std::ranges::copy(value, reader->at.gathered.subspan(stated->position() * value.size(), value.size()).begin());
-            });
+    auto join(const std::span<Lane> beside, const Lane& first) -> void {
+        std::array<std::size_t, most_lanes> storage{};
+        const auto end = std::ranges::copy_if(std::views::indices(beside.size()), storage.begin(), [&](std::size_t at) { return first.meets(beside[at]); }).out;
+        const auto indices = std::span{storage}.first(static_cast<std::size_t>(end - storage.begin()));
+        const auto members = indices | std::views::transform([beside](std::size_t at) -> Lane& { return beside[at]; });
+        const auto met = std::ranges::fold_left(members, std::uint64_t{0U}, [](std::uint64_t held, const Lane& lane) static { return held | (std::uint64_t{1U} << lane.position()); });
+        const auto sends = [](const Lane& lane) static { return !lane.at.value.empty(); };
+        std::ranges::for_each(members | std::views::filter(sends), [&](const Lane& stated) {
+            const auto value = stated.at.value;
+            const auto offset = stated.position() * value.size();
+            std::ranges::for_each(members, [&](const Lane& reader) { std::ranges::copy(value, reader.at.gathered.subspan(offset, value.size()).begin()); });
         });
-        std::ranges::for_each(members, [&](Lane* const lane) { release(*lane, met); });
+        std::ranges::for_each(members, [&](Lane& lane) { release(lane, met); });
     }
 
     auto settle(const Lane& own) -> void {
-        const auto blocked = [](const Lane& lane) { return lane.state != State::running; };
+        --running_;
         const auto all = std::span{lanes_}.first(count_);
         const auto beside = all.subspan(std::size_t{own.place.simdgroup} * width_, own.place.lanes);
-        const bool met = std::ranges::all_of(beside, blocked);
-        const auto leads = [&](const Lane& lane) {
-            const auto first = std::ranges::find_if(beside, [&](const Lane& other) { return lane.meets(other); });
-            return met && lane.at.scope != emulation_scope_threadgroup && first != beside.end() && &*first == &lane;
-        };
-        std::ranges::for_each(chosen(beside, leads), [&](const Lane* const lane) { join(beside, *lane); });
-        const bool reached = std::ranges::all_of(all, blocked);
-        const auto waiting = chosen(all, [&](const Lane& lane) { return reached && lane.state == State::waiting; });
-        whole_ = whole_ && (waiting.empty() || waiting.size() == all.size());
-        std::ranges::for_each(waiting, [](Lane* const lane) { release(*lane, 0U); });
+        const auto waiting = std::views::transform([](Lane& lane [[clang::lifetimebound]]) static -> std::optional<Lane&> {
+            return lane.state == State::waiting ? std::optional<Lane&>{lane} : std::nullopt;
+        }) | std::views::join;
+        const auto local = [](const Lane& lane) static { return lane.at.scope != emulation_scope_threadgroup; };
+        const auto ready = std::ranges::contains(beside, State::running, &Lane::state) ? std::span<Lane>{} : beside;
+        std::ranges::for_each(ready | waiting | std::views::filter(local), [&](const Lane& lane) { join(beside, lane); });
+        const auto barrier = running_ == 0UZ ? all : std::span<Lane>{};
+        std::ranges::for_each(barrier | waiting, [&](Lane& lane) { release(lane, 0U); });
+        whole_ = whole_ && (barrier.empty() || running_ == 0UZ || running_ == count_);
     }
 
     std::vector<Lane> lanes_;
     std::size_t count_ = 0U;
+    std::size_t running_ = 0U;
     std::uint32_t width_;
     bool whole_ = true;
     std::mutex guard_{};

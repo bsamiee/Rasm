@@ -9,6 +9,7 @@
 #include <expected>
 #include <ranges>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "foreground.hxx"
@@ -34,7 +35,6 @@ using scheduling::halved;
 using scheduling::includes;
 using scheduling::Kept;
 using scheduling::Plan;
-using scheduling::Reads;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::standing_whole;
@@ -81,43 +81,36 @@ auto parted(Plan& plan, const imaging_foreground& settings, Resource picture, Re
     const auto split = settings.halvings;
     const bool resumed = plan.holds(imaging_foreground_role_front);
     const bool coarse = plan.holds(imaging_foreground_role_light);
-    const auto base = coarse ? halved(light, split) : light;
-    {
-        const auto reach = around(scheduling::texels(static_cast<float>(1U << split)));
-        plan.output({.function = "imaging_foreground_sample"},
-            std::array{as_role(imaging_foreground_role_light, halved(light, split)), as_role(imaging_foreground_role_mask, halved(plan.picture(scheduling_format_r16_float), split))},
-            {.resources = {picture, matte}, .records = {Record{split}}, .reach = {reach, reach}});
-    }
-    const auto source = coarse ? std::vector{plan.required(imaging_foreground_role_light, base), plan.required(imaging_foreground_role_mask, halved(plan.picture(scheduling_format_r16_float), split))}
-                               : std::vector{picture, matte};
+    const auto small = halved(light, split);
+    const auto mask = halved(plan.picture(scheduling_format_r16_float), split);
+    const auto base = coarse ? small : light;
+    const auto reach = around(scheduling::texels(static_cast<float>(1U << split)));
+    plan.output({.function = "imaging_foreground_sample"},
+        std::array{as_role(imaging_foreground_role_light, small), as_role(imaging_foreground_role_mask, mask)},
+        {.resources = {picture, matte}, .records = {Record{split}}, .reach = {reach, reach}});
+    const auto [source, alpha] = coarse ? std::array{plan.required(imaging_foreground_role_light, base), plan.required(imaging_foreground_role_mask, mask)} : std::array{picture, matte};
     const auto shared = standing_whole(halved(scheduling::plane(light.format, settings.whole.x, settings.whole.y), split));
-    const std::vector first{plan.supplied(imaging_foreground_role_front, shared), plan.supplied(imaging_foreground_role_back, shared)};
-    const auto sweeps = std::views::indices(resumed ? split : most_levels(base))
-                        | std::views::reverse
-                        | std::views::transform([&](std::uint32_t level) { return std::views::repeat(level, level + (coarse ? split : 0U) > coarse_level ? 3U * settings.sweeps : settings.sweeps); })
-                        | std::views::join
-                        | std::ranges::to<std::vector>();
-    const auto reads = [&](const std::vector<Resource>& held, std::size_t index) {
-        const auto scale = resumed ? 1U << sweeps[index] : 0U;
-        const auto prior = resumed ? 1U << (index > 0U ? sweeps[index - 1U] : split) : 0U;
-        const auto span = around(scheduling::texels(static_cast<float>(2U * scale)));
-        const auto offset = resumed && index == 0U ? settings.origin : shading_kernel_origin{};
-        return Reads{
-            .resources = {source.front(), source.back(), held.front(), held.back()},
-            .records = {Record{settings}, Record{scale}, Record{prior}, Record{offset}},
-            .reach = resumed ? std::vector{span, span, around(2U), around(2U)} : std::vector<scheduling::Reach>{}
-        };
+    const auto levels = resumed ? split : most_levels(base);
+    const std::array finished{
+        as_role(coarse ? imaging_foreground_role_front : imaging_foreground_role_subject, base), as_role(coarse ? imaging_foreground_role_back : imaging_foreground_role_backdrop, base), cutout
     };
-    const auto last = std::ranges::fold_left(std::views::indices(sweeps.size() - 1U), first, [&](const std::vector<Resource>& held, std::size_t index) {
-        const auto level = sweeps[index];
+    std::vector first{plan.supplied(imaging_foreground_role_front, shared), plan.supplied(imaging_foreground_role_back, shared)};
+    return std::ranges::fold_left(std::views::indices(levels) | std::views::reverse, std::move(first), [&](std::vector<Resource> layers, std::uint32_t level) {
         const auto smaller = resumed ? halved(base, level) : level_of(base, level);
-        return plan.run(estimate, std::array{smaller, smaller, scheduling_resource{}}, reads(held, index));
+        const auto sweeps = level + (coarse ? split : 0U) > coarse_level ? 3U * settings.sweeps : settings.sweeps;
+        const auto scale = resumed ? 1U << level : 0U;
+        const auto span = around(scheduling::texels(static_cast<float>(2U * scale)));
+        return std::ranges::fold_left(std::views::indices(sweeps), std::move(layers), [&](const std::vector<Resource>& held, std::uint32_t sweep) {
+            const auto prior = sweep == 0U ? 2U * scale : scale;
+            const auto offset = resumed && level + 1U == levels && sweep == 0U ? settings.origin : shading_kernel_origin{};
+            const bool last = level == 0U && sweep + 1U == sweeps;
+            return plan.run(estimate,
+                last ? finished : std::array{smaller, smaller, scheduling_resource{}},
+                {.resources = {source, alpha, held[0], held[1]},
+                    .records = {Record{settings}, Record{scale}, Record{prior}, Record{offset}},
+                    .reach = resumed ? std::vector{span, span, around(2U), around(2U)} : std::vector<scheduling::Reach>{}});
+        });
     });
-    return plan.run(estimate,
-        std::array{
-            as_role(coarse ? imaging_foreground_role_front : imaging_foreground_role_subject, base), as_role(coarse ? imaging_foreground_role_back : imaging_foreground_role_backdrop, base), cutout
-        },
-        reads(last, sweeps.size() - 1U));
 }
 
 auto compose(Plan& plan, const imaging_foreground& settings, Resource backdrop, Resource cutout) -> void {

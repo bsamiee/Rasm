@@ -205,8 +205,8 @@ struct Mapping {
 struct Step : std::variant<Pass, Fill, Copy, Command, Framework, Mapping, Drawing> {
     using variant::variant;
 
-    auto drawing() -> std::optional<Drawing&> {
-        return visit<std::optional<Drawing&>>(data::outcomes::Overloaded{[](Drawing& held) static { return std::optional<Drawing&>{held}; }, [](auto&) static { return std::optional<Drawing&>{}; }});
+    auto drawing() [[clang::lifetimebound]] -> std::optional<Drawing&> {
+        return visit<std::optional<Drawing&>>(data::outcomes::Overloaded{[](Drawing& value [[clang::lifetimebound]]) static -> Drawing& { return value; }, [](auto&) static { return std::nullopt; }});
     }
 };
 
@@ -331,19 +331,17 @@ public:
 
     virtual auto wait() -> std::expected<void, Failure> = 0;
 
-    auto run(std::span<const Pass> passes, Portion portion = {}) -> std::expected<void, Failure> { return perform(passes, portion); }
+    virtual auto run(std::span<const Pass> passes, Portion portion) -> std::expected<void, Failure> = 0;
 
-    auto run(std::span<const Step> steps, Portion portion = {}) -> std::expected<void, Failure> { return perform(steps, portion); }
+    virtual auto run(std::span<const Step> steps, Portion portion) -> std::expected<void, Failure> = 0;
+
+    auto run(const std::ranges::contiguous_range auto& steps) -> std::expected<void, Failure> { return run(steps, {}); }
 
     auto run(const Step& step, Portion portion = {}) -> std::expected<void, Failure> { return run(std::span{&step, 1UZ}, portion); }
 
     auto copy(id<MTLTexture> from, id<MTLTexture> into) -> std::expected<void, Failure> { return run(Copy{.from = from, .into = into}); }
 
     auto fill(Range range, std::uint8_t value = 0U) -> std::expected<void, Failure> { return run(Fill{.range = range, .value = value}); }
-
-protected:
-    virtual auto perform(std::span<const Pass> passes, Portion portion) -> std::expected<void, Failure> = 0;
-    virtual auto perform(std::span<const Step> steps, Portion portion) -> std::expected<void, Failure> = 0;
 };
 
 struct Lent {
@@ -416,7 +414,7 @@ private:
     class Cache;
     class Lowering;
 
-    auto perform(const std::function<std::expected<void, Failure>(Schedule&)>& record, const Submission& submission) const -> std::expected<void, Failure>;
+    auto perform(const std::function<std::expected<void, Failure>(Schedule&)>& record, const Submission& submission, std::shared_ptr<const void> backing = {}) const -> std::expected<void, Failure>;
     auto lowered(std::span<const Operation> operations, bool ahead, bool lent = false) const -> std::expected<std::shared_ptr<Lowering>, Failure>;
     auto recorded(std::span<const Operation> operations, bool marked, bool lent = false, std::optional<const Submission&> running = {}) const -> std::expected<Recording, Failure>;
     static auto followed(std::span<const Operation> operations, std::expected<void, Failure> outcome) -> std::expected<void, Failure>;

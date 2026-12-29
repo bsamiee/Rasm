@@ -5,7 +5,6 @@
 #include <CoreFoundation/CFBase.h>
 #include <CoreFoundation/CFCGTypes.h>
 #include <CoreFoundation/CFDictionary.h>
-#include <CoreFoundation/CFString.h>
 #include <CoreFoundation/CFUUID.h>
 #include <CoreGraphics/CGError.h>
 #include <CoreGraphics/CGEventTypes.h>
@@ -127,49 +126,30 @@ SPI_WEAK_SYMBOL(int32_t, sls_current_cursor_seed, SLSCurrentCursorSeed, void);
 SPI_WEAK_SYMBOL(CGError, sls_get_cursor_scale, SLSGetCursorScale, int32_t connection, float* scale);
 SPI_WEAK_SYMBOL(const char* _Nullable, sls_cursor_name_for_system_cursor, SLSCursorNameForSystemCursor, int32_t cursor);
 
+#define SLS_CURSOR_DATA void *__sized_by_or_null(*length) _Nullable CF_NOESCAPE data, int32_t *length, int32_t *_Nullable row_bytes
+#define SLS_CURSOR_FORMAT int32_t* _Nullable depth, int32_t* _Nullable components, int32_t* _Nullable bits
+#define SLS_CURSOR_BOUNDS SLS_CURSOR_DATA, CGRect *bounds, CGPoint *hot_spot, SLS_CURSOR_FORMAT
+
 SPI_WEAK_SYMBOL(CGError, sls_get_global_cursor_data_size, SLSGetGlobalCursorDataSize, int32_t connection, int32_t* length);
-SPI_WEAK_SYMBOL(CGError,
-    sls_get_global_cursor_data,
-    SLSGetGlobalCursorData,
-    int32_t connection,
-    void* __sized_by_or_null(*length) _Nullable CF_NOESCAPE data,
-    int32_t* length,
-    int32_t* _Nullable row_bytes,
-    CGRect* bounds,
-    CGPoint* hot_spot,
-    int32_t* _Nullable depth,
-    int32_t* _Nullable components,
-    int32_t* _Nullable bits);
+SPI_WEAK_SYMBOL(CGError, sls_get_global_cursor_data, SLSGetGlobalCursorData, int32_t connection, SLS_CURSOR_BOUNDS);
 SPI_WEAK_SYMBOL(CGError, sls_get_system_defined_cursor_data_size, SLSGetSystemDefinedCursorDataSize, int32_t connection, int32_t cursor, int32_t* length);
-SPI_WEAK_SYMBOL(CGError,
-    sls_get_system_defined_cursor_data,
-    SLSGetSystemDefinedCursorData,
-    int32_t connection,
-    int32_t cursor,
-    void* __sized_by_or_null(*length) _Nullable CF_NOESCAPE data,
-    int32_t* length,
-    int32_t* _Nullable row_bytes,
-    CGRect* bounds,
-    CGPoint* hot_spot,
-    int32_t* _Nullable depth,
-    int32_t* _Nullable components,
-    int32_t* _Nullable bits);
+SPI_WEAK_SYMBOL(CGError, sls_get_system_defined_cursor_data, SLSGetSystemDefinedCursorData, int32_t connection, int32_t cursor, SLS_CURSOR_BOUNDS);
 SPI_WEAK_SYMBOL(CGError, core_cursor_get_data_size, CoreCursorGetDataSize, int32_t connection, int32_t cursor, int32_t* length);
 SPI_WEAK_SYMBOL(CGError,
     core_cursor_get_data,
     CoreCursorGetData,
     int32_t connection,
     int32_t cursor,
-    void* __sized_by_or_null(*length) _Nullable CF_NOESCAPE data,
-    int32_t* length,
-    int32_t* _Nullable row_bytes,
+    SLS_CURSOR_DATA,
     CGSize* size,
     CGPoint* _Nullable hot_spot,
-    int32_t* _Nullable depth,
-    int32_t* _Nullable components,
-    int32_t* _Nullable bits,
+    SLS_CURSOR_FORMAT,
     int32_t* frames,
     int32_t* duration);
+
+#undef SLS_CURSOR_BOUNDS
+#undef SLS_CURSOR_FORMAT
+#undef SLS_CURSOR_DATA
 
 // --- [WINDOWS]
 

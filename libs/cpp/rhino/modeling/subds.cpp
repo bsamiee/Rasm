@@ -67,6 +67,8 @@ struct Edit_report {
 struct Component_set {
     ankerl::unordered_dense::set<std::uint64_t> keys{};
 
+    auto include(const auto& component) -> void { keys.emplace(std::bit_cast<std::uint64_t>(component.ComponentIndex())); }
+
     auto add(const auto& component) -> std::optional<rhino_component_index> {
         const auto index = component.ComponentIndex();
         return keys.emplace(std::bit_cast<std::uint64_t>(index)).second ? std::optional{std::bit_cast<rhino_component_index>(index)} : std::nullopt;
@@ -96,7 +98,7 @@ auto visit_components(const ON_SubD& subd, std::invocable<ON_SubDComponentPtr> a
 auto components_of(const ON_SubD& subd) -> Component_set {
     Component_set existing;
     existing.keys.reserve(component_count(subd));
-    visit_components(subd, [&](ON_SubDComponentPtr component) { existing.add(component); });
+    visit_components(subd, [&](ON_SubDComponentPtr component) { existing.include(component); });
     return existing;
 }
 
@@ -125,8 +127,8 @@ auto boundary_of(const auto& edges) -> Component_set {
     Component_set boundary;
     std::ranges::for_each(edges, [&](const auto& item) {
         const auto& edge = *item.Edge();
-        boundary.add(edge);
-        std::ranges::for_each(vertices_of(edge), [&](const ON_SubDVertex& vertex) { boundary.add(vertex); });
+        boundary.include(edge);
+        std::ranges::for_each(vertices_of(edge), [&](const ON_SubDVertex& vertex) { boundary.include(vertex); });
     });
     return boundary;
 }
@@ -235,6 +237,7 @@ auto symmetry_of(const rhino_subd_symmetry& args) -> std::expected<ON_Symmetry, 
     const auto coordinates = args.world ? ON_Symmetry::Coordinates::World : ON_Symmetry::Coordinates::Object;
     return values::visit_enumerator(args.kind,
         Overloaded{
+            [](magic_enum::enum_constant<rhino_subd_symmetry_kind_unset>) static -> std::expected<ON_Symmetry, values::Rhino_error> { return std::unexpected{values::Rhino_error::invalid}; },
             [&](magic_enum::enum_constant<rhino_subd_symmetry_kind_reflect>) -> std::expected<ON_Symmetry, values::Rhino_error> {
                 return values::plane_of(args.mirror).transform([&](const ON_Plane& plane) { return ON_Symmetry::CreateReflectSymmetry(plane.plane_equation, coordinates); });
             },

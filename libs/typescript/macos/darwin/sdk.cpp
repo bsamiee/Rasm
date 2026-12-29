@@ -25,10 +25,8 @@
 #include <Security/SecRequirement.h>
 #include <Security/SecStaticCode.h>
 #include <Security/SecTrust.h>
-#include <dispatch/base.h>
-#include <dispatch/object.h>
-#include <dispatch/queue.h>
-#include <dispatch/source.h>
+#include <darwin_exports.h>
+#include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <launch.h>
 #include <libkern/OSThermalNotification.h>
@@ -66,7 +64,6 @@
 #include <climits>
 #include <concepts>
 #include <cstddef>
-#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <format>
@@ -78,8 +75,6 @@
 #include <tuple>
 #include <type_traits>
 #include <utility>
-
-#include "darwin_exports.h"
 
 namespace {
 
@@ -130,7 +125,7 @@ auto table(const std::string_view names, const auto& row, const auto&... values)
         const std::string_view token{part};
         return token.substr(token.find_first_not_of(' '));
     });
-    return std::apply([&](const auto&... name) { return object(entry(name, row(name, values))...); }, listed);
+    return std::apply([&](const auto&... name) { return object(entry(name, row(values))...); }, listed);
 }
 
 template <typename Member>
@@ -143,29 +138,32 @@ auto field(const std::size_t offset) -> std::string {
     return object(entry("offset", offset), entry("size", std::extent_v<Member>), entry("type", text("cstring")));
 }
 
-auto image_of(const std::uintptr_t symbol) -> std::string {
+auto image(auto resolve) -> std::string {
     Dl_info found{};
-    return dladdr(std::bit_cast<const void*>(symbol), &found) != 0 && found.dli_fname != nullptr ? text(std::string_view{found.dli_fname}) : "null";
+    return resolve(found) != 0 && found.dli_fname != nullptr ? text(std::string_view{found.dli_fname}) : "null";
 }
 
-constexpr auto constant = [](std::string_view, const auto& value) static { return +value; };
+constexpr auto constant = [](const auto& value) static { return +value; };
 
-constexpr auto string = [](std::string_view, const auto& value) static { return text(value); };
+constexpr auto string = [](const auto& value) static { return text(value); };
 
-constexpr auto image = [](std::string_view, const auto& symbol) static { return image_of(std::bit_cast<std::uintptr_t>(&symbol)); };
-
-constexpr auto signature = []<typename Result, bool Nonthrowing, typename... Parameters>(const std::string_view name, Result (* /*type*/)(Parameters...) noexcept(Nonthrowing)) static {
-    return object(entry("arguments", std::format("[{:n}]", std::tuple{ffi<Parameters>...})),
-        entry("return", text(ffi<Result>)),
-        entry("image", name.starts_with("darwin_") ? text("@rpath/libDarwinExports.dylib") : image_of(std::bit_cast<std::uintptr_t>(dlsym(RTLD_DEFAULT, std::string{name}.c_str())))),
-        entry("symbol", text(name)));
-};
+template <typename Result, bool Nonthrowing, typename... Parameters>
+auto signature(std::string_view name, Result (*function)(Parameters...) noexcept(Nonthrowing)) -> std::string {
+    const auto library = function != nullptr ? image([function](Dl_info& found) { return dladdr(std::bit_cast<const void*>(function), &found); }) : text("@rpath/libDarwinExports.dylib");
+    return entry(name,
+        object(entry("arguments", std::format("{}", std::array<std::string_view, sizeof...(Parameters)>{ffi<Parameters>...})),
+            entry("return", text(ffi<Result>)),
+            entry("image", library),
+            entry("symbol", text(name))));
+}
 
 #define GROUP(group, ...) entry(#group, object(__VA_ARGS__))
 #define CONSTANTS(group, ...) entry(#group, table(#__VA_ARGS__, constant, __VA_ARGS__))
 #define STRINGS(group, ...) entry(#group, table(#__VA_ARGS__, string, __VA_ARGS__))
-#define SYMBOLS(group, ...) entry(#group, table(#__VA_ARGS__, image, __VA_ARGS__))
-#define FUNCTIONS(group, ...) entry(#group, std::apply([](const auto... types) static { return table(#__VA_ARGS__, signature, types...); }, decltype(std::tuple{__VA_ARGS__}){}))
+#define SYMBOLS(group, ...) \
+    entry(#group, table(#__VA_ARGS__, [](const auto& symbol) static { return image([&](Dl_info& found) { return dladdr(static_cast<const void*>(&symbol), &found); }); }, __VA_ARGS__))
+#define FUNCTION(symbol) signature(#symbol, &(symbol))
+#define BUNDLED(symbol) signature(#symbol, decltype(&(symbol)){})
 #define LAYOUT(record, ...) entry(#record, []<typename Record>() static { return object(entry("size", sizeof(Record)) __VA_OPT__(, ) __VA_ARGS__); }.operator()<record>())
 #define FIELD(member) entry(#member, field<decltype(std::declval<Record>().member)>(offsetof(Record, member)))
 #define KEY(symbol, ...) entry(#symbol, object(entry("key", text(symbol)), entry("values", table(#__VA_ARGS__, string __VA_OPT__(, ) __VA_ARGS__))))
@@ -810,125 +808,125 @@ auto main() -> int {
                     KEY(kSecValuePersistentRef),
                     KEY(kSecUseAuthenticationUI, kSecUseAuthenticationUISkip),
                     KEY(kSecUseDataProtectionKeychain))),
-            FUNCTIONS(functions,
-                CFRetain,
-                CFRelease,
-                CFGetTypeID,
-                CFStringGetTypeID,
-                CFNumberGetTypeID,
-                CFBooleanGetTypeID,
-                CFDateGetTypeID,
-                CFDataGetTypeID,
-                CFArrayGetTypeID,
-                CFDictionaryGetTypeID,
-                CFURLGetTypeID,
-                CFStringCreateWithBytes,
-                CFStringCreateExternalRepresentation,
-                CFNumberCreate,
-                CFNumberGetValue,
-                CFBooleanGetValue,
-                CFDateCreate,
-                CFDateGetAbsoluteTime,
-                CFDataCreate,
-                CFDataGetBytePtr,
-                CFDataGetLength,
-                CFArrayCreate,
-                CFArrayGetCount,
-                CFArrayGetValueAtIndex,
-                CFDictionaryCreate,
-                CFDictionaryGetCount,
-                CFDictionaryGetKeysAndValues,
-                CFPropertyListCreateWithData,
-                CFPropertyListCreateData,
-                CFErrorCopyDescription,
-                CFPreferencesCopyAppValue,
-                CFPreferencesCopyKeyList,
-                CFPreferencesSetAppValue,
-                CFPreferencesAppSynchronize,
-                CFURLCreateFromFileSystemRepresentation,
-                CFURLCopyAbsoluteURL,
-                CFURLGetString,
-                CFURLCopyFileSystemPath,
-                CFBundleCreate,
-                CFBundleGetInfoDictionary,
-                CFBundleCopyExecutableURL,
-                CGColorSpaceCreateWithName,
-                CGColorSpaceGetNumberOfComponents,
-                CGDataProviderCreateWithCFData,
-                CGImageCreate,
-                darwin_vision_document_start,
-                darwin_vision_text_start,
-                darwin_vision_request_copy_result,
-                darwin_vision_request_close,
-                darwin_notify_relay,
-                darwin_low_power_mode_read,
-                darwin_low_power_mode_observe,
-                darwin_low_power_mode_stop,
-                darwin_cf_number_create_uint64,
-                darwin_cf_number_read_integer,
-                darwin_unified_log_open,
-                darwin_unified_log_is_enabled,
-                darwin_unified_log_write,
-                darwin_unified_log_close,
-                SecCopyErrorMessageString,
-                SecCertificateGetTypeID,
-                SecCertificateCopyData,
-                SecRequirementGetTypeID,
-                SecRequirementCreateWithStringAndErrors,
-                SecRequirementCopyString,
-                SecTrustGetTypeID,
-                SecTrustCopyCertificateChain,
-                SecStaticCodeCreateWithPath,
-                SecCodeCopyGuestWithAttributes,
-                SecCodeCopySigningInformation,
-                SecCodeCheckValidityWithErrors,
-                SecStaticCodeCheckValidityWithErrors,
-                SecItemCopyMatching,
-                SecItemAdd,
-                SecItemUpdate,
-                SecItemDelete,
-                IOPSCopyPowerSourcesInfo,
-                IOPSCopyPowerSourcesList,
-                IOPSGetPowerSourceDescription,
-                IOPSGetProvidingPowerSourceType,
-                IOPSGetTimeRemainingEstimate,
-                IOPSGetBatteryWarningLevel,
-                IOPSCopyExternalPowerAdapterDetails,
-                IOCopySystemLoadAdvisoryDetailed,
-                launch_activate_socket,
-                free,
-                strdup,
-                dup,
-                notify_post,
-                notify_register_check,
-                notify_register_file_descriptor,
-                notify_check,
-                notify_get_state,
-                notify_set_state,
-                notify_cancel,
-                dispatch_get_global_queue,
-                dispatch_source_create,
-                dispatch_set_context,
-                dispatch_set_finalizer_f,
-                dispatch_source_set_event_handler_f,
-                dispatch_activate,
-                dispatch_source_cancel,
-                dispatch_release,
-                sysctl,
-                sysctlbyname,
-                __error,
-                strerror,
-                mach_host_self,
-                mach_port_deallocate,
-                mach_timebase_info,
-                host_statistics64,
-                task_name_for_pid,
-                task_info,
-                mach_error_string,
-                macho_arch_name_for_cpu_type,
-                proc_pidinfo,
-                proc_pidfdinfo,
-                proc_pidpath,
-                proc_pid_rusage)),
+            GROUP(functions,
+                FUNCTION(CFRetain),
+                FUNCTION(CFRelease),
+                FUNCTION(CFGetTypeID),
+                FUNCTION(CFStringGetTypeID),
+                FUNCTION(CFNumberGetTypeID),
+                FUNCTION(CFBooleanGetTypeID),
+                FUNCTION(CFDateGetTypeID),
+                FUNCTION(CFDataGetTypeID),
+                FUNCTION(CFArrayGetTypeID),
+                FUNCTION(CFDictionaryGetTypeID),
+                FUNCTION(CFURLGetTypeID),
+                FUNCTION(CFStringCreateWithBytes),
+                FUNCTION(CFStringCreateExternalRepresentation),
+                FUNCTION(CFNumberCreate),
+                FUNCTION(CFNumberGetValue),
+                FUNCTION(CFBooleanGetValue),
+                FUNCTION(CFDateCreate),
+                FUNCTION(CFDateGetAbsoluteTime),
+                FUNCTION(CFDataCreate),
+                FUNCTION(CFDataGetBytePtr),
+                FUNCTION(CFDataGetLength),
+                FUNCTION(CFArrayCreate),
+                FUNCTION(CFArrayGetCount),
+                FUNCTION(CFArrayGetValueAtIndex),
+                FUNCTION(CFDictionaryCreate),
+                FUNCTION(CFDictionaryGetCount),
+                FUNCTION(CFDictionaryGetKeysAndValues),
+                FUNCTION(CFPropertyListCreateWithData),
+                FUNCTION(CFPropertyListCreateData),
+                FUNCTION(CFErrorCopyDescription),
+                FUNCTION(CFPreferencesCopyAppValue),
+                FUNCTION(CFPreferencesCopyKeyList),
+                FUNCTION(CFPreferencesSetAppValue),
+                FUNCTION(CFPreferencesAppSynchronize),
+                FUNCTION(CFURLCreateFromFileSystemRepresentation),
+                FUNCTION(CFURLCopyAbsoluteURL),
+                FUNCTION(CFURLGetString),
+                FUNCTION(CFURLCopyFileSystemPath),
+                FUNCTION(CFBundleCreate),
+                FUNCTION(CFBundleGetInfoDictionary),
+                FUNCTION(CFBundleCopyExecutableURL),
+                FUNCTION(CGColorSpaceCreateWithName),
+                FUNCTION(CGColorSpaceGetNumberOfComponents),
+                FUNCTION(CGDataProviderCreateWithCFData),
+                FUNCTION(CGImageCreate),
+                BUNDLED(darwin_vision_document_start),
+                BUNDLED(darwin_vision_text_start),
+                BUNDLED(darwin_vision_request_copy_result),
+                BUNDLED(darwin_vision_request_close),
+                BUNDLED(darwin_notify_relay),
+                BUNDLED(darwin_low_power_mode_read),
+                BUNDLED(darwin_low_power_mode_observe),
+                BUNDLED(darwin_low_power_mode_stop),
+                BUNDLED(darwin_cf_number_create_uint64),
+                BUNDLED(darwin_cf_number_read_integer),
+                BUNDLED(darwin_unified_log_open),
+                BUNDLED(darwin_unified_log_is_enabled),
+                BUNDLED(darwin_unified_log_write),
+                BUNDLED(darwin_unified_log_close),
+                FUNCTION(SecCopyErrorMessageString),
+                FUNCTION(SecCertificateGetTypeID),
+                FUNCTION(SecCertificateCopyData),
+                FUNCTION(SecRequirementGetTypeID),
+                FUNCTION(SecRequirementCreateWithStringAndErrors),
+                FUNCTION(SecRequirementCopyString),
+                FUNCTION(SecTrustGetTypeID),
+                FUNCTION(SecTrustCopyCertificateChain),
+                FUNCTION(SecStaticCodeCreateWithPath),
+                FUNCTION(SecCodeCopyGuestWithAttributes),
+                FUNCTION(SecCodeCopySigningInformation),
+                FUNCTION(SecCodeCheckValidityWithErrors),
+                FUNCTION(SecStaticCodeCheckValidityWithErrors),
+                FUNCTION(SecItemCopyMatching),
+                FUNCTION(SecItemAdd),
+                FUNCTION(SecItemUpdate),
+                FUNCTION(SecItemDelete),
+                FUNCTION(IOPSCopyPowerSourcesInfo),
+                FUNCTION(IOPSCopyPowerSourcesList),
+                FUNCTION(IOPSGetPowerSourceDescription),
+                FUNCTION(IOPSGetProvidingPowerSourceType),
+                FUNCTION(IOPSGetTimeRemainingEstimate),
+                FUNCTION(IOPSGetBatteryWarningLevel),
+                FUNCTION(IOPSCopyExternalPowerAdapterDetails),
+                FUNCTION(IOCopySystemLoadAdvisoryDetailed),
+                FUNCTION(launch_activate_socket),
+                FUNCTION(free),
+                FUNCTION(strdup),
+                FUNCTION(dup),
+                FUNCTION(notify_post),
+                FUNCTION(notify_register_check),
+                FUNCTION(notify_register_file_descriptor),
+                FUNCTION(notify_check),
+                FUNCTION(notify_get_state),
+                FUNCTION(notify_set_state),
+                FUNCTION(notify_cancel),
+                FUNCTION(dispatch_get_global_queue),
+                FUNCTION(dispatch_source_create),
+                FUNCTION(dispatch_set_context),
+                FUNCTION(dispatch_set_finalizer_f),
+                FUNCTION(dispatch_source_set_event_handler_f),
+                FUNCTION(dispatch_activate),
+                FUNCTION(dispatch_source_cancel),
+                FUNCTION(dispatch_release),
+                FUNCTION(sysctl),
+                FUNCTION(sysctlbyname),
+                FUNCTION(__error),
+                FUNCTION(strerror),
+                FUNCTION(mach_host_self),
+                FUNCTION(mach_port_deallocate),
+                FUNCTION(mach_timebase_info),
+                FUNCTION(host_statistics64),
+                FUNCTION(task_name_for_pid),
+                FUNCTION(task_info),
+                FUNCTION(mach_error_string),
+                FUNCTION(macho_arch_name_for_cpu_type),
+                FUNCTION(proc_pidinfo),
+                FUNCTION(proc_pidfdinfo),
+                FUNCTION(proc_pidpath),
+                FUNCTION(proc_pid_rusage))),
         "// --- [EXPORTS] ");
 }

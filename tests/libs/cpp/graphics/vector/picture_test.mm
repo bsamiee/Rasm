@@ -26,13 +26,19 @@
 #include "graphics/vector/paints.h"
 #include "graphics/vector/paths.h"
 #include "graphics/vector/picture.h"
+#include "metal/compute.hxx"
+#include "metal/compute_harness.hxx"
+#include "metal/operation.hxx"
 #include "testing/tolerance.hxx"
 
 namespace {
 
-using test::vector::answered;
+using test::metal::answered;
+using test::metal::checked;
+using test::metal::Compute_failure;
+using test::metal::done;
+using test::metal::present;
 using test::vector::Canvas;
-using test::vector::done;
 using test::vector::Drawing;
 using test::vector::Outline;
 
@@ -92,10 +98,10 @@ auto on_metal_3(const Canvas& canvas, std::invocable<id<MTLCommandBuffer>> auto 
 }
 
 auto on_metal_4(const Canvas& canvas, id<MTLTexture> output, std::invocable<id<MTL4CommandBuffer>> auto encode) -> void {
-    const id<MTL4CommandAllocator> allocator = [canvas.device newCommandAllocator];
-    const id<MTL4CommandBuffer> commands = [canvas.device newCommandBuffer];
-    const id<MTLSharedEvent> ended = [canvas.device newSharedEvent];
-    const id<MTLResidencySet> resident = [canvas.device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:nil];
+    const auto allocator = checked(present([canvas.device newCommandAllocator], Compute_failure::command, "Cannot create a Metal 4 command allocator"));
+    const id<MTL4CommandBuffer> commands = checked(present([canvas.device newCommandBuffer], Compute_failure::command, "Cannot create a Metal 4 command buffer"));
+    const auto ended = checked(present([canvas.device newSharedEvent], Compute_failure::command, "Cannot create a Metal completion event"));
+    const auto resident = checked(present([canvas.device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:nil], Compute_failure::command, "Cannot create a Metal residency set"));
     [resident addAllocation:output];
     [resident commit];
     [commands beginCommandBufferWithAllocator:allocator];
@@ -111,7 +117,7 @@ auto on_metal_4(const Canvas& canvas, id<MTLTexture> output, std::invocable<id<M
 auto recorded(vector_picture& picture, std::optional<const vector_results&> results, id<NSObject> commands, std::optional<const scheduling_attachments&> attachments = std::nullopt) -> id {
     scheduling_commands lent{.current = commands, .attachments = attachments ? &*attachments : nullptr};
     void* retained = nullptr;
-    done([&](void** error) { return vector_picture_draw(&picture, results ? &*results : nullptr, &lent, &retained, error); });
+    done(vector_picture_draw, &picture, results ? &*results : nullptr, &lent, &retained);
     return (__bridge_transfer id)retained;
 }
 
@@ -161,7 +167,7 @@ auto written_3(const Canvas& canvas, vector_picture& picture, id<MTLTexture> out
     on_metal_3(canvas, [&](id<MTLCommandBuffer> commands) {
         const vector_results results{.color = output};
         scheduling_commands lent{.current = commands};
-        done([&](void** error) { return vector_picture_draw(&picture, &results, &lent, nullptr, error); });
+        done(vector_picture_draw, &picture, &results, &lent, nullptr);
     });
 }
 
@@ -206,7 +212,7 @@ TEST_CASE("New paint shows without a new outline", "[native][gpu][vector]") {
         Canvas::draw(*picture, {.color = target});
         REQUIRE(Canvas::texels(target)[side * side / 2U + side / 2U][1] > 0.99F);
         const auto stated = red.stated();
-        done([&](void** error) { return vector_picture_update(picture.get(), &stated, nullptr, error); });
+        done(vector_picture_update, picture.get(), &stated, nullptr);
         Canvas::prepare(*picture, std::span{&red.view, 1UZ});
         Canvas::draw(*picture, {.color = target});
         check_square(target);

@@ -6,6 +6,7 @@ add_metal_suite(
     ${PROJECT_NAME}
     LIBRARIES
     rasm-materials
+    rasm-outcomes
     rasm-test-materials
     rasm-vector
     LISTING

@@ -41,7 +41,7 @@ public:
 
     auto enter() -> std::expected<void, Failure>;
     auto commit() -> std::expected<void, Failure>;
-    auto land(std::chrono::steady_clock::time_point ended, double measured = 0.0) -> Taken;
+    auto land(double measured = 0.0) -> Taken;
     auto left() const -> double;
 
 private:

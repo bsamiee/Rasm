@@ -9,6 +9,7 @@
 #include <memory>
 #include <ranges>
 #include <span>
+#include <string_view>
 #include <vector>
 
 #include "graphics/imaging/color/layers.h"
@@ -32,9 +33,9 @@ constexpr std::array<std::int64_t, 2> stack_heights{1, 8};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-constexpr auto picture_at(const char* _Nullable path) -> field_picture {
+constexpr auto picture_at(std::string_view path = {}) -> field_picture {
     return {
-        .picture = {.texture = nullptr, .path = path, .content = field_picture_content_data, .form = field_picture_form_single, .slot = 0U},
+        .picture = {.texture = nullptr, .path = path.data(), .content = field_picture_content_data, .form = field_picture_form_single, .slot = 0U},
         .sides = {shading_texture_wrap_clamp, shading_texture_wrap_clamp, shading_texture_wrap_clamp},
         .fit = shading_picture_fit_stretched,
         .sampling = field_sampling_nearest
@@ -52,7 +53,7 @@ constexpr auto both(std::uint32_t first, std::uint32_t second) -> field_combinat
 }
 
 auto face_nearby() -> std::vector<std::byte> {
-    constexpr auto canvas = picture_at(nullptr);
+    constexpr auto canvas = picture_at();
     constexpr auto hue = key(1U, imaging_measure_hue, -0.05F, 0.15F, shading_color_alpha_straight);
     constexpr auto level = key(1U, imaging_measure_light, 0.1F, 0.9F, shading_color_alpha_straight);
     constexpr auto colored = both(2U, 3U);
@@ -75,7 +76,7 @@ auto face_nearby() -> std::vector<std::byte> {
         return field_graph_lower(&graph, &storage).bytes;
     };
     std::vector<std::byte> chain(lower({}));
-    lower(chain);
+    chain.resize(lower(chain));
     return chain;
 }
 
@@ -99,7 +100,7 @@ auto selected(const benchmark::State& state) -> Work {
         .expected = [width](std::span<const Texel> texels) {
             return std::ranges::all_of(std::views::enumerate(texels), [width](const auto& row) {
                 const auto& [at, texel] = row;
-                return texel.lanes[0] == (static_cast<std::uint32_t>(static_cast<std::size_t>(at) % width) < width / 2U ? _Float16{1} : _Float16{0});
+                return std::equal_to{}(texel.lanes[0], static_cast<std::size_t>(at) % width < width / 2U ? _Float16{1} : _Float16{0});
             });
         }
     };
@@ -118,7 +119,8 @@ auto titled(const benchmark::State& state) -> Work {
     const auto [width, height] = extent_of(state);
     const auto pane = [width, height](std::uint32_t index) {
         const auto across = (static_cast<float>(index % columns) + 0.5F) / static_cast<float>(columns);
-        const auto down = (static_cast<float>(index / columns) + 0.5F) / static_cast<float>(columns);
+        const auto row = index / columns;
+        const auto down = (static_cast<float>(row) + 0.5F) / static_cast<float>(columns);
         return imaging_layer{
             .picture = {.handle = 1U},
             .mask = {.handle = 2U},

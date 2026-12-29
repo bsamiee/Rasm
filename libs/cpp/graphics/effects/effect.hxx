@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -84,7 +85,8 @@ template <typename Effect>
 auto behind(const Effect& effect, std::span<const std::byte> rows) -> scheduling::Record {
     constexpr auto alignment = sizeof(parameter_step);
     constexpr auto room = ((sizeof(Effect) + alignment - 1U) / alignment * alignment) - sizeof(Effect);
-    return scheduling::Record{effect, std::vector<std::byte>(rows.empty() ? 0UZ : room), rows};
+    constexpr std::array<std::byte, room> padding{};
+    return scheduling::Record{effect, std::span{padding}.first(rows.empty() ? 0UZ : room), rows};
 }
 
 inline auto table(scheduling::Plan& plan, std::uint32_t role) -> scheduling::Resource { return plan.supplied(role, scheduling::standing_whole(scheduling::plane(scheduling_format_any, 0U, 0U))); }
@@ -106,44 +108,43 @@ inline auto tables_of(scheduling::Plan& plan, std::span<const Effect_table> tabl
 
 // --- [PASSES]
 
-inline auto draw(scheduling::Plan& plan, std::uint32_t picture, Effect_look look, const scheduling::Field_chain& chain = {}) -> void {
+inline auto draw(scheduling::Plan& plan, std::uint32_t picture, Effect_look look, std::span<const std::byte> chain = {}) -> void {
     constexpr auto images_place = 3UZ;
-    const bool varies = !chain.bytes.empty() && read_at<field_chain_header>(chain.bytes, 0UZ).steps > 0U;
+    const auto header = scheduling::header_of(chain.data());
+    const bool varies = header.steps > 0U;
     const auto own = look.own == scheduling::Resource::none ? 0U : 1U;
-    const auto count = chain.pictures + own;
+    const auto count = header.pictures + own;
     const auto length = sizeof(effect_placement) + (count * sizeof(effect_picture_part));
     const auto start = (length + field_alignment - 1U) / field_alignment * field_alignment;
     look.placement.image = own > 0U ? count : 0U;
     look.placement.chain = varies ? static_cast<std::uint32_t>(start) : 0U;
     const std::vector parts(count, effect_picture_part{.area = {0.0F, 0.0F, 1.0F, 1.0F}, .lanes = 4U});
-    const auto image = [](std::uint32_t slot, scheduling::Resource held) static { return scheduling::Handle{.record = images_place, .offset = slot * sizeof(std::uint64_t), .texture = held}; };
+    const auto image = [](std::uint32_t slot, scheduling::Resource held) static { return scheduling::Handle{.record = images_place, .offset = slot * sizeof(shading_texture_table), .texture = held}; };
     auto handles = tables_of(plan, look.tables);
-    handles.append_range(std::views::indices(chain.pictures) | std::views::transform([&](std::uint32_t slot) { return image(slot, table(plan, look.followed + slot)); }));
-    handles.append_range(std::views::repeat(image(chain.pictures, look.own), own));
-    plan.output({.function = varies ? look.kernels.varied : look.kernels.even, .weight = look.weight},
-        scheduling::as_role(picture, plan.picture(scheduling_format_any)),
-        {.resources = {look.beneath, look.levels},
-            .records =
-                {scheduling::Record{look.placement, parts, std::vector<std::byte>(start - length), chain.bytes},
-                    std::move(look.record),
-                    scheduling::Record{look.colors},
-                    scheduling::Record{std::vector<std::uint64_t>(count)}},
-            .handles = std::move(handles),
-            .reach = {look.reach, look.reach}});
+    handles.append_range(std::views::indices(header.pictures) | std::views::transform([&](std::uint32_t slot) { return image(slot, table(plan, look.followed + slot)); }));
+    handles.append_range(std::views::repeat(image(header.pictures, look.own), own));
+    scheduling::Reads reads{.resources = {look.beneath, look.levels}, .handles = std::move(handles), .reach = {look.reach, look.reach}};
+    reads.records.reserve(images_place + 1UZ);
+    reads.records.emplace_back(look.placement, parts, std::vector<std::byte>(start - length), chain);
+    reads.records.push_back(std::move(look.record));
+    reads.records.emplace_back(look.colors);
+    reads.records.emplace_back().bytes.resize(count * sizeof(shading_texture_table));
+    plan.output({.function = varies ? look.kernels.varied : look.kernels.even, .weight = look.weight}, scheduling::as_role(picture, plan.picture(scheduling_format_any)), reads);
 }
 
 // --- [CANVAS]
 
 struct Canvas {
-    const effect_canvas& canvas;
-    const scheduling_request& request;
-    std::uint32_t picture;
-    std::uint32_t scene;
-    std::uint32_t followed;
+    effect_canvas canvas{};
+    scheduling_request request{};
+    std::uint32_t picture{};
+    std::uint32_t scene{};
+    std::uint32_t followed{};
     shading_kernel_origin whole = scheduling::whole_of(canvas, request);
-    scheduling::Field_chain chain = scheduling::chain_of(canvas.fields);
+    field_chain_header header = scheduling::header_of(canvas.fields);
+    std::span<const std::byte> chain = data::outcomes::borrowed(static_cast<const std::byte*>(canvas.fields), header.bytes);
 
-    auto follows(std::size_t control) const -> bool { return follower_of(chain.bytes, control).has_value(); }
+    auto follows(std::size_t control) const -> bool { return header.steps > 0U && follower_of(chain, control).has_value(); }
 
     auto fits(std::size_t colors) const -> std::expected<void, scheduling_refusal> {
         const auto most = double{std::numeric_limits<std::uint64_t>::digits} - followed;
@@ -151,7 +152,7 @@ struct Canvas {
             scheduling::within("canvas.origin.x", canvas.origin.x, 0.0, static_cast<double>(whole.x) - request.width),
             scheduling::within("canvas.origin.y", canvas.origin.y, 0.0, static_cast<double>(whole.y) - request.height),
             scheduling::within("canvas.color_count", canvas.color_count, colors, canvas.colors == nullptr ? 0.0 : scheduling::greatest_finite),
-            scheduling::within("canvas.fields", chain.pictures, 0.0, most),
+            scheduling::within("canvas.fields", header.pictures, 0.0, most),
             scheduling::within("canvas.reach", canvas.reach, 0.0, std::numeric_limits<double>::infinity()));
     }
 

@@ -116,11 +116,13 @@ struct Mesh {
 
 class Workers {
 public:
-    template <std::invocable Make>
-    auto start(Make make) const -> std::shared_future<std::invoke_result_t<Make&>> {
-        auto job = std::make_unique<Job<std::invoke_result_t<Make&>>>(Job<std::invoke_result_t<Make&>>{.task = std::packaged_task<std::invoke_result_t<Make&>()>{std::move(make)}});
-        auto made = job->task.get_future().share();
-        dispatch_group_async_f(group_, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0U), job.release(), Job<std::invoke_result_t<Make&>>::run);
+    template <std::invocable Make, typename Result = std::invoke_result_t<Make&>>
+    auto start(Make make) const -> std::shared_future<Result> {
+        const std::shared_ptr<std::packaged_task<Result()>> task{new std::packaged_task<Result()>{std::move(make)}, values::Release_on_main_thread<std::packaged_task<Result()>>{}};
+        auto made = task->get_future().share();
+        dispatch_group_async(group_, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0U), ^{
+            std::invoke(*task);
+        });
         return made;
     }
 
@@ -137,16 +139,6 @@ public:
     }
 
 private:
-    template <typename Result>
-    struct Job {
-        std::packaged_task<Result()> task;
-
-        static auto run(void* _Nullable context) noexcept -> void {
-            const std::unique_ptr<Job, values::Release_on_main_thread<Job>> held{static_cast<Job*>(context)};
-            std::invoke(held->task);
-        }
-    };
-
     dispatch_group_t _Nonnull group_{dispatch_group_create()};
 };
 

@@ -34,6 +34,11 @@ struct Kept_tile {
     std::array<id<MTLBuffer> _Nullable, 3U> history{};
 };
 
+struct Pending_tile {
+    std::size_t begun{};
+    std::array<std::uint32_t, 6U> key{};
+};
+
 struct Surface_cut {
     std::vector<Forming_step> begun{};
     std::map<std::array<std::uint32_t, 6U>, Kept_tile> tiles{};
@@ -67,6 +72,8 @@ struct Stages {
     bool pricing MEANING("States passes alone, without room for what they write"){};
     bool sampling{};
     bool identifying{};
+    bool sampled{};
+    bool losing{};
 
     // --- [PLANS]
 
@@ -76,16 +83,14 @@ struct Stages {
     std::vector<std::uint64_t> workloads{};
     std::vector<std::uint64_t> field_workloads{};
     std::size_t place_size{};
-    bool losing{};
     std::vector<float> sunken MEANING("Depth every texel of a stage is known to lose, 0 where they differ"){};
-    bool sampled{};
 
     // --- [STORAGE]
 
     std::unordered_map<std::string, id<MTLBuffer>> scratched{};
     std::vector<Surface_cut> cuts MEANING("Steps after which tiles are kept, the fewest first"){};
     Cut_place cut_place MEANING("What those tiles are of, by the tiles it is formed in"){};
-    std::vector<std::pair<std::size_t, std::array<std::uint32_t, 6U>>> unsettled MEANING("Tiles kept by passes the GPU has not ended"){};
+    std::vector<Pending_tile> unsettled MEANING("Tiles kept by passes the GPU has not ended"){};
 
     // --- [OPENING]
 

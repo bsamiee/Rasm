@@ -61,7 +61,6 @@ auto overhead(const viewport_plane& plane) -> shading_camera_view {
 
 auto ceilings_over(Plan& plan, const viewport_terrain_view& view, const scheduling_resource& stored) -> Resource {
     const auto peaks = plane(scheduling_format_r32_float, view.columns, view.rows);
-    const auto highest = [&](Plan& made) { return made.run({.function = "viewport_terrain_ceiling"}, peaks, {.resources = {made.required(viewport_terrain_role_heights, stored)}}); };
     auto levels = peaks;
     levels.levels = static_cast<std::uint32_t>(std::bit_width(std::max(view.columns, view.rows)));
     return plan.prepared(viewport_terrain_role_ceilings, levels, [=](Plan& made) {
@@ -69,7 +68,8 @@ auto ceilings_over(Plan& plan, const viewport_terrain_view& view, const scheduli
         const auto each_level = std::views::indices(levels.levels)
                                 | std::views::transform([target](std::uint32_t level) { return imaging::Pyramid_level{.halvings = level, .target = target, .mip = level}; })
                                 | std::ranges::to<std::vector>();
-        imaging::fill_levels(made, highest(made), peaks, each_level, {.reduction = imaging_pyramid_reduction_greatest});
+        const auto highest = made.run({.function = "viewport_terrain_ceiling"}, peaks, {.resources = {made.required(viewport_terrain_role_heights, stored)}});
+        imaging::fill_levels(made, highest, peaks, each_level, {.reduction = imaging_pyramid_reduction_greatest});
         return target;
     });
 }
@@ -137,11 +137,12 @@ auto planned(const viewport_terrain_view& view, const scheduling_request& reques
         const auto suns = borrowed(view.suns, view.exposure.suns);
         const auto whole = suns.empty() ? view.exposure.rays : view.exposure.suns;
         const auto rounds = std::max((whole + most - 1U) / most, 1U);
+        const auto camera = mapped ? overhead(view.terrain.plane) : view.exposure.camera;
         const auto shone = [&](Resource before, std::uint32_t round, const std::array<scheduling_resource, 2>& sums) {
             const auto first = round * most;
             const auto count = std::min(whole - first, most);
             auto pass = view.exposure;
-            pass.camera = mapped ? overhead(view.terrain.plane) : view.exposure.camera;
+            pass.camera = camera;
             pass.suns = suns.empty() ? 0U : count;
             pass.rays = count;
             pass.sequence += first;

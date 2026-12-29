@@ -342,7 +342,7 @@ auto solve(const ON_Surface& surface, std::span<const rhino_surface_node> nodes,
                         const auto& [index, node] = row;
                         points.Append(ON_2dPoint{node.uv.x, node.uv.y});
                         parameters.Append(node.parameter);
-                        const int anchor = static_cast<int>(index);
+                        const auto anchor = static_cast<int>(index);
                         anchors.Append(node.fixed ? 1 : 0, &anchor);
                     });
                     const auto fixed = anchors.Count();
@@ -362,8 +362,8 @@ auto solved_nodes(const Surface_path& path, std::span<const rhino_surface_node> 
         return rhino_surface_node{.uv = {.x = uv.x, .y = uv.y}, .parameter = parameter, .node = -1, .fixed = false, .reserved = {}};
     };
     auto rows = std::views::zip_transform(solved, path.uv, path.parameters) | std::ranges::to<std::vector>();
-    auto fixed = std::views::indices(static_cast<int>(nodes.size())) | std::views::filter([nodes](int node) { return nodes[static_cast<std::size_t>(node)].fixed; });
-    std::ranges::for_each(std::views::zip(fixed, path.anchors), [&rows](const auto& pair) {
+    const auto fixed = [nodes](int node) { return nodes[static_cast<std::size_t>(node)].fixed; };
+    std::ranges::for_each(std::views::zip(std::views::indices(static_cast<int>(nodes.size())) | std::views::filter(fixed), path.anchors), [&rows](const auto& pair) {
         const auto& [node, anchor] = pair;
         auto& row = rows[static_cast<std::size_t>(anchor)];
         row.node = node;

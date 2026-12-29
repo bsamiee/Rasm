@@ -1,6 +1,6 @@
 #include "shallow_water.h"
 
-#include <Metal/Metal.h>
+#import <Metal/Metal.h>
 
 #include <array>
 #include <cstdint>
@@ -21,13 +21,9 @@ namespace graphics::simulation {
 namespace {
 
 struct Shallows {
-    struct Kept {};
-
     static constexpr std::uint32_t velocity = simulation_shallow_role_velocity;
     static constexpr std::uint32_t openness = simulation_shallow_role_openness;
     static constexpr bool keeps_raised = true;
-
-    static auto kept(const simulation_shallow_scene&) -> Kept { return {}; }
 
     static auto given(const simulation_shallow_scene& scene) -> std::array<Given, 5> {
         return {{
@@ -39,11 +35,11 @@ struct Shallows {
         }};
     }
 
-    static auto record(const simulation_shallow_scene& scene, const simulation_domain& domain, const std::array<std::uint32_t, 3>& cells, Field_moment moment, const Kept&) -> simulation_shallow_step {
+    static auto record(const simulation_shallow_scene& scene, const simulation_domain& domain, const std::array<std::uint32_t, 3>& cells, Field_moment moment) -> simulation_shallow_step {
         return {.domain = domain, .cells = {cells[0], cells[1], cells[2]}, .water = scene.water, .interval = static_cast<float>(moment.interval)};
     }
 
-    static auto quantities(const Kept&, double) -> std::array<Quantity, simulation_shallow_quantity_openness + 1U> {
+    static auto quantities(double) -> std::array<Quantity, simulation_shallow_quantity_openness + 1U> {
         return {{
             {.role = simulation_shallow_role_state, .unit = parameter_unit_meter},
             {.role = simulation_shallow_role_state, .unit = parameter_unit_meter_per_second, .first = 1U, .lanes = 2U},
@@ -57,7 +53,7 @@ struct Shallows {
 
 }
 
-struct simulation_shallow {
+extern "C" struct simulation_shallow {
     graphics::simulation::Handle<graphics::simulation::Grid_solver<graphics::simulation::Shallows, simulation_shallow_scene, simulation_shallow_plan>> held;
 };
 

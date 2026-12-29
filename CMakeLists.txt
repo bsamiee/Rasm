@@ -5,19 +5,25 @@ cmake_minimum_required(VERSION 4.5)
 # --- [PORTS]
 
 option(BUILD_TESTING "Suites, benchmarks and their support" ON)
-if(NOT BUILD_TESTING AND (NOT CMAKE_HOST_APPLE OR "$ENV{PRESET_FAMILY}" STREQUAL "unreal"))
+if(NOT BUILD_TESTING)
     set(VCPKG_MANIFEST_NO_DEFAULT_FEATURES ON)
-    set(VCPKG_MANIFEST_FEATURES
-        cavalier-contours
-        eigen3
-        embree
-        glaze
-        libwebp
-        magic-enum
-        sqlite-vec
-        utf8proc
-        xxhash
-    )
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg.json" manifest)
+    string(JSON defaults ARRAY_SPLIT "${manifest}" default-features)
+    foreach(feature IN LISTS defaults)
+        string(JSON name GET "${feature}")
+        list(APPEND VCPKG_MANIFEST_FEATURES "${name}")
+    endforeach()
+    list(REMOVE_ITEM VCPKG_MANIFEST_FEATURES benchmark catch2)
+    if("$ENV{PRESET_FAMILY}" STREQUAL "unreal")
+        list(
+            REMOVE_ITEM VCPKG_MANIFEST_FEATURES
+            boost-scope
+            libwebp
+            oidn
+            openvdb
+            unordered-dense
+        )
+    endif()
 endif()
 
 # --- [METADATA]
@@ -35,6 +41,7 @@ endif()
 
 # --- [POLICY]
 
+include(.config/cmake/dialects.cmake)
 set(CMAKE_COMPILE_WARNING_AS_ERROR ON)
 set(CMAKE_LINK_WARNING_AS_ERROR ON)
 set(CMAKE_LINK_LIBRARIES_ONLY_TARGETS ON)
@@ -43,8 +50,6 @@ set(CMAKE_OPTIMIZE_DEPENDENCIES ON)
 set(CMAKE_BUILD_RPATH_USE_ORIGIN ON)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 foreach(language IN ITEMS C CXX OBJC OBJCXX)
-    set(CMAKE_${language}_STANDARD_REQUIRED ON)
-    set(CMAKE_${language}_EXTENSIONS OFF)
     set(CMAKE_${language}_VISIBILITY_PRESET hidden)
 endforeach()
 

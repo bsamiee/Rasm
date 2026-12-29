@@ -5,10 +5,8 @@
 #include <CoreFoundation/CFBase.h>
 #include <CoreFoundation/CFData.h>
 #include <CoreFoundation/CFDictionary.h>
-#include <CoreFoundation/CFString.h>
 #include <CoreGraphics/CGWindow.h>
 #include <stdbool.h>
-#include <sys/types.h>
 
 #include "weak_symbol.h"
 

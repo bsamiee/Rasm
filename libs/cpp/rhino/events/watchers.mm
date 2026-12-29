@@ -158,12 +158,14 @@ auto contents_of(const CRhRdkContentArray& contents [[clang::lifetimebound]]) {
 auto ids_of(const CRhRdkContentArray& contents) -> std::vector<rhino_uuid> { return contents_of(contents) | std::views::transform(id_of) | std::ranges::to<std::vector>(); }
 
 auto ids_of(CRhRdkUuidCollection walked) -> std::vector<rhino_uuid> {
+    std::vector<rhino_uuid> ids(values::bounded_count<std::size_t>(walked.Count()).value_or(0UZ));
     walked.ResetIterator();
-    const auto next = [&walked](std::size_t) {
+    std::ranges::generate(ids, [&walked] {
         UUID id{};
-        return walked.Next(id) ? std::optional{std::bit_cast<rhino_uuid>(id)} : std::nullopt;
-    };
-    return std::views::indices(values::bounded_count<std::size_t>(walked.Count()).value_or(0UZ)) | std::views::transform(next) | std::views::join | std::ranges::to<std::vector>();
+        static_cast<void>(walked.Next(id));
+        return std::bit_cast<rhino_uuid>(id);
+    });
+    return ids;
 }
 
 auto event_of(const rhino_object_event& object, Document_origin document) -> Event { return {.kind = rhino_event_data_kind_object, .data = {.object = object}, .document = document}; }

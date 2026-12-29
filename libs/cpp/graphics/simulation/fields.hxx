@@ -5,10 +5,10 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <exception>
 #include <expected>
 #include <functional>
+#include <memory_resource>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -37,10 +37,6 @@ public:
         std::size_t size;
         std::span<const field_member> members{};
     };
-
-    Held_lists() = default;
-
-    Held_lists(Held_lists&&) = delete;
 
     auto textures() const [[clang::lifetimebound]] -> std::span<void* const> { return textures_; }
 
@@ -103,9 +99,10 @@ private:
     }
 
     auto copied(const void* _Nullable bytes, std::size_t size) -> std::span<std::byte> {
+        const auto room = data::outcomes::borrowed(size > 0U ? static_cast<std::byte*>(rooms_.allocate(size)) : nullptr, size);
         const auto stated = data::outcomes::borrowed(static_cast<const std::byte*>(bytes), size);
-        const auto room = std::as_writable_bytes(std::span{rooms_.emplace_back(size / sizeof(std::max_align_t) + 1U)}).first(size);
         std::ranges::copy(stated, room.begin());
+        std::ranges::fill(room.subspan(stated.size()), std::byte{});
         return room;
     }
 
@@ -124,7 +121,7 @@ private:
         });
     }
 
-    std::deque<std::vector<std::max_align_t>> rooms_{};
+    std::pmr::monotonic_buffer_resource rooms_{};
     std::vector<void*> textures_{};
 };
 
@@ -178,7 +175,8 @@ template <std::invocable Read>
 auto named(Read read, field_picture_slot* _Nullable slots, std::size_t count) noexcept -> std::size_t {
     try {
         const auto found = std::invoke(read).value_or(std::vector<field_picture_slot>{});
-        std::ranges::copy(found | std::views::take(static_cast<std::ptrdiff_t>(count)), data::outcomes::borrowed(slots, count).begin());
+        const auto room = data::outcomes::borrowed(slots, count);
+        std::ranges::copy(std::span{found}.first(std::min(room.size(), found.size())), room.begin());
         return found.size();
     } catch (const std::exception&) {
         return 0U;
