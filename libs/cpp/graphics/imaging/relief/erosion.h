@@ -27,7 +27,8 @@ typedef struct SUBJECT(relief) imaging_erosion_storm {
     float film PARAMETER(parameter_unit_per_meter, 0.001F, 1.0F, "Depth water runs at over what a storm sends past a meter of width. A deep film drowns the relief under it") USUAL(0.002F, 0.05F);
     float fall PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of loose matter one storm lets fall on the mean plane") USUAL(0.0F, 0.001F);
     packed_float3 dust COLOR("Color of that matter when dry, linear Rec.709");
-    float storms PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Storms alike that follow one another, 0 for none") USUAL(1.0F, 1000.0F);
+    float storms PARAMETER(parameter_unit_one, 0.0F, 0x1p24F, "Storms alike that follow one another, 0 for none, up to the last count at which each additional storm can be distinguished")
+        USUAL(1.0F, 1000.0F);
     float behind PARAMETER(parameter_unit_one,
         0.0F,
         1.0F,
