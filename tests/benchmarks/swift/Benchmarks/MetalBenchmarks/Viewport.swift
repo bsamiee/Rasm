@@ -18,7 +18,7 @@ internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private let ground = ViewportPlane(origin: SIMD3(0, -1, -4), normal: SIMD3(0, 1, 0), across: SIMD3(1, 0, 0)) ?? .ground
+private let floorPlane = ViewportPlane(origin: SIMD3(0, -1, -4), normal: SIMD3(0, 1, 0), across: SIMD3(1, 0, 0)) ?? .ground
 private let ink = SIMD4<Float>(0.1, 0.1, 0.12, 1)
 private let side = 16
 private let up = packed_float3(x: 0, y: 1, z: 0)
@@ -71,10 +71,10 @@ extension Stage {
         let instance = MTLIndirectAccelerationStructureInstanceDescriptor(
             transformationMatrix: MTLPackedFloat4x3(columns: (MTLPackedFloat3Make(1, 0, 0), MTLPackedFloat3Make(0, 1, 0), MTLPackedFloat3Make(0, 0, 1), MTLPackedFloat3Make(0, 0, 0))),
             options: .opaque, mask: 0xFF, intersectionFunctionTableOffset: 0, userID: 0, accelerationStructureID: built.gpuResourceID)
-        let instances = try device.buffer([instance])
+        let instances = try device.buffer(withUnsafeBytes(of: instance) { bytes in unsafe Array(bytes) })
         let scene = MTL4InstanceAccelerationStructureDescriptor()
         scene.instanceDescriptorBuffer = MTL4BufferRange(bufferAddress: instances.gpuAddress, length: UInt64(instances.length))
-        (scene.instanceCount, scene.instanceDescriptorStride) = (1, MemoryLayout<MTLIndirectAccelerationStructureInstanceDescriptor>.stride)
+        scene.instanceCount = 1
         return ViewportAcceleration(try await renderer.buildAccelerationStructure(scene, reading: [instances, built]), dependencies: [built, vertices, instances])
     }
 }
@@ -223,7 +223,7 @@ extension Workload {
                 floor(place) < Stage.hills(place) ? SIMD3(0, 1, 0) : Stage.normal(place)
             }
             let mirror = viewport_reflection.ground.with { record in (record.steps, record.reflectance, record.tolerance) = (32, 0.75, 0.35) }
-            return { step, graph throws(RenderingError) in try graph.encode(.plan(surface.mirrored(mirror, on: ground, over: stage.photograph(at: step), into: stage.output))) }
+            return { step, graph throws(RenderingError) in try graph.encode(.plan(surface.mirrored(mirror, on: floorPlane, over: stage.photograph(at: step), into: stage.output))) }
         }.shows(light: 0.001...0.5, detail: 0.001...1, changed: 0.9...1)
 
         // --- [STYLES]
@@ -234,7 +234,7 @@ extension Workload {
         }
         surface("ruled-by-a-grid") { surface, stage, _, graph throws(RenderingError) in
             let grid = viewport_marks.grid.with { marks in marks.reach = 30 }
-            try graph.encode(.plan(surface.marked(viewport_mark.grid(), as: grid, on: ground, into: stage.output)))
+            try graph.encode(.plan(surface.marked(viewport_mark.grid(), as: grid, on: floorPlane, into: stage.output)))
         }
         let tones: KeyValuePairs<String, viewport_tone_table> = ["captured": .captured, "lit": .lit]
         tones.map { name, tones in
