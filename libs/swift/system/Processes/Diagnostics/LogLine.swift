@@ -172,12 +172,7 @@ private struct FollowedFiles: Sendable {
             }.present()
         }
         files = newest + opened.compactMap { file in file[case: \.success] }
-        let refused = candidates.compactMap { candidate -> FileError? in
-            switch candidate.status {
-            case .failure(let error): error
-            case .success: nil
-            }
-        }
+        let refused = candidates.compactMap { candidate in candidate.status[case: \.failure] }
         failures = [changed[case: \.failure]].compactMap(\.self) + refused + opened.compactMap { file in file[case: \.failure] }
     }
 }

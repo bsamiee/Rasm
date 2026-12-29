@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import Encoding
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
@@ -16,13 +17,14 @@ public struct SimulationStep: Hashable, Sendable {
     fileprivate func follows(_ earlier: Self) -> Bool { index > 0 && abs(time - seconds - earlier.time) <= 0.5 * seconds }
 }
 
-@MemberwiseInit(.public) public struct SimulationClock: Codable, Hashable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct SimulationClock: Hashable, Sendable {
     public var stepsPerSecond: Double = 60
     public var mostSteps: Int = 4
     public var mostLag: Double = 2
     public var loopOverlap: Double = 1
+    public var mostSnapshots: Int = 64
 
-    var isValid: Bool { stepsPerSecond.isFinite && stepsPerSecond > 0 && (1...(1 << 20)).contains(mostSteps) && mostLag >= 0 && loopOverlap >= 0 }
+    var isValid: Bool { stepsPerSecond.isFinite && stepsPerSecond > 0 && (1...(1 << 20)).contains(mostSteps) && mostLag >= 0 && loopOverlap >= 0 && mostSnapshots >= 0 }
 
     // --- [TICKS]
 
@@ -41,7 +43,10 @@ public struct SimulationStep: Hashable, Sendable {
 
     fileprivate func step(_ index: Int, at tick: Double) -> SimulationStep { SimulationStep(index: index, time: time(of: tick), seconds: index > 0 ? 1 / stepsPerSecond : 0) }
 
-    func step(reaching time: Double) -> SimulationStep { step(Int(tick(reaching: time)), at: tick(reaching: time)) }
+    func step(reaching time: Double) -> SimulationStep {
+        let tick = tick(reaching: time)
+        return step(Int(tick), at: tick)
+    }
 
     fileprivate func first(for target: Double, after held: Double, remembering past: @escaping (SimulationStep) -> Pass.Plan.Past?) -> Double {
         let asked: (UInt64) -> Pass.Plan.Past? = { tick in past(step(Int(tick), at: Double(tick))) }
@@ -69,16 +74,18 @@ struct StageTime: Sendable {
     func time(at screen: Double) -> Double { shown(at: screen) - shift }
 
     fileprivate func screen(reaching time: Double, until last: Double) -> Double {
-        let led = min(0, shift - shown(at: 0))
-        let first = shown(at: led) < shown(at: 0) ? led : 0
+        let zero = shown(at: 0)
+        let led = min(0, shift - zero)
+        let first = shown(at: led) < zero ? led : 0
+        let spans = sequence(first: (before: first, after: last)) { bounds -> (before: Double, after: Double)? in
+            let middle: Double = 0.5 * bounds.before + 0.5 * bounds.after
+            return self.time(at: middle) >= time ? (bounds.before, middle) : (middle, bounds.after)
+        }
         return switch (self.time(at: first) >= time, self.time(at: last) >= time) {
         case (true, _): first
         case (false, false): last
-        case (false, true):
-            (0..<64).reduce((before: first, after: last)) { span, _ in
-                let middle = 0.5 * (span.before + span.after)
-                return self.time(at: middle) >= time ? (span.before, middle) : (middle, span.after)
-            }.after
+        case (false, true) where !first.isFinite || !last.isFinite: last
+        case (false, true): spans.first { span in span.before.nextUp >= span.after }?.after ?? last
         }
     }
 }
@@ -239,8 +246,7 @@ struct SolverCourse: Sendable {
     }
 
     private func first(toward goal: Double, remembering past: @escaping @Sendable (SimulationStep) -> Pass.Plan.Past?) -> Double {
-        let states: [State?] = [reached] + kept
-        let ticks = states.compactMap(\.self).filter { state in state.serves(from: 0) }.map { state in clock.tick(of: state.step) }
+        let ticks = chain([reached], kept).lazy.compacted().filter { state in state.serves(from: 0) }.map { state in clock.tick(of: state.step) }
         let whole = ticks.filter { tick in tick <= goal }.max() ?? 0
         let found = clock.first(for: goal, after: whole, remembering: past)
         return found > whole ? found : 0
@@ -287,18 +293,26 @@ struct SolverCourse: Sendable {
 
     private func newest(after held: Double?, until target: Double, where fits: (State) -> Bool) -> (index: Int, tick: Double)? {
         let slots = kept.indexed().compactMap { index, state in state.flatMap { state in fits(state) ? (index: index, tick: clock.tick(of: state.step)) : nil } }
-        return slots.filter { slot in slot.tick > held ?? -1 && slot.tick <= target }.max { one, other in one.tick < other.tick }
+        return slots.lazy.filter { slot in slot.tick > held ?? -1 && slot.tick <= target }.max { one, other in one.tick < other.tick }
     }
 
     func slot(for step: SimulationStep) -> Int? {
-        let held = kept.indexed().compactMap { slot, state in state.map { state in (slot: slot, time: state.step.time) } }.sorted { earlier, later in earlier.time < later.time }
-        let times = held.map { entry in entry.time }
-        let gaps = zip(times, zip(chain([0.0], times), chain(times.dropFirst().map(Optional.some), [nil]))).map { time, around -> Double in
-            let isPast = time <= step.time
-            let before = isPast ? around.0 : max(around.0, step.time)
-            let after = isPast ? min(around.1 ?? step.time, step.time) : around.1 ?? time
-            return (after - before) / max(isPast ? step.time - before : after - step.time, .leastNormalMagnitude)
+        switch (step.index, kept.firstIndex(where: { state in state == nil })) {
+        case (0, _): return nil
+        case (_, let slot?): return slot
+        case (_, nil):
+            let held = kept.indexed().compactMap { slot, state in state.map { state in (slot: slot, time: state.step.time) } }.sorted { earlier, later in earlier.time < later.time }
+            let gaps = held.indices.lazy.map { (index: Int) -> (slot: Int, gap: Double) in
+                let entry = held[index]
+                let isPast = entry.time <= step.time
+                let previous: Double = index == held.startIndex ? 0 : held[index - 1].time
+                let next: Double? = index + 1 < held.endIndex ? held[index + 1].time : nil
+                let before = isPast ? previous : max(previous, step.time)
+                let after: Double = isPast ? min(next ?? step.time, step.time) : next ?? entry.time
+                let distance: Double = isPast ? step.time - before : after - step.time
+                return (entry.slot, (after - before) / max(distance, .leastNormalMagnitude))
+            }
+            return gaps.min { one, other in one.gap < other.gap }?.slot
         }
-        return step.index == 0 ? nil : kept.firstIndex { state in state == nil } ?? zip(held, gaps).min { one, other in one.1 < other.1 }?.0.slot
     }
 }

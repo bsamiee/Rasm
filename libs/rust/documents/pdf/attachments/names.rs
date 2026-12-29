@@ -5,8 +5,8 @@ use hayro_syntax::object::dict::keys::{COLLECTION, D, EMBEDDED_FILES, N, NAMES, 
 use itertools::Itertools as _;
 use lopdf::{Dictionary, Object, ObjectId, decode_text_string, text_string};
 
-use super::child_target;
-use crate::objects::trees::{self, Kind, Leaf};
+use super::{catalog_entry_mut, child_target};
+use crate::objects::trees::{self, Kind, Leaf, Slot};
 use crate::objects::{entry, nested, place, resolved};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -15,8 +15,13 @@ pub(super) struct Index<'document>(HashMap<String, Vec<(&'document Object, Leaf<
 
 impl<'document> Index<'document> {
     pub(super) fn member(&self, name: &str, specification: Option<&Object>) -> Result<&Leaf<'document>, lopdf::Error> {
-        let mut matches = self.0.get(name).into_iter().flatten().filter_map(|(file, leaf)| specification.is_none_or(|source| ptr::eq(source, *file)).then_some(leaf));
-        matches.next().filter(|_| matches.next().is_none()).ok_or_else(|| lopdf::Error::DictKey(format!("unique collection entry {name}")))
+        self.0
+            .get(name)
+            .into_iter()
+            .flatten()
+            .filter_map(|(file, leaf)| specification.is_none_or(|source| ptr::eq(source, *file)).then_some(leaf))
+            .exactly_one()
+            .map_err(|matches| lopdf::Error::DictKey(format!("expected one collection entry for {name}, found {}", matches.count())))
     }
 }
 
@@ -32,11 +37,7 @@ impl Navigation<'_> {
         initial
             .and_then(|name| self.aliases.get(name))
             .map(|name| {
-                let collection = match structure.catalog()?.get(COLLECTION)? {
-                    Object::Reference(owner) => structure.get_dictionary_mut(*owner)?,
-                    _ => structure.catalog_mut()?.get_mut(COLLECTION)?.as_dict_mut()?,
-                };
-                place(collection, D, name.clone().map(Object::string_literal));
+                place(catalog_entry_mut(structure, COLLECTION)?, D, name.clone().map(Object::string_literal));
                 Ok::<_, lopdf::Error>(())
             })
             .transpose()?;
@@ -220,13 +221,13 @@ pub(super) fn change(source: &lopdf::Document, structure: &mut lopdf::Document, 
 
 // --- [DIRECTORY_WRITING]
 
-pub(super) fn directory_root_mut(structure: &mut lopdf::Document) -> Result<&mut Dictionary, lopdf::Error> {
-    match structure.catalog()?.get(NAMES)? {
-        Object::Reference(id) => structure.get_dictionary_mut(*id)?,
-        _ => structure.catalog_mut()?.get_mut(NAMES)?.as_dict_mut()?,
-    }
-    .get_mut(EMBEDDED_FILES)?
-    .as_dict_mut()
+pub(super) fn member_mut(structure: &mut lopdf::Document, Slot { leaf, list, index }: Slot) -> Result<&mut Object, lopdf::Error> {
+    let entries = match (leaf, list) {
+        (_, Some(id)) => structure.get_object_mut(id)?,
+        (Some(id), None) => structure.get_dictionary_mut(id)?.get_mut(NAMES)?,
+        (None, None) => catalog_entry_mut(structure, NAMES)?.get_mut(EMBEDDED_FILES)?.as_dict_mut()?.get_mut(NAMES)?,
+    };
+    entries.as_array_mut()?.get_mut(index).ok_or(lopdf::Error::InvalidOffset(index))
 }
 
 fn write_directory(structure: &mut lopdf::Document, files: BTreeMap<Vec<u8>, Object>) -> Result<(), lopdf::Error> {

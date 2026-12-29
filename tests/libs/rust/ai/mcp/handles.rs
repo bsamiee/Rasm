@@ -96,7 +96,7 @@ impl StateMachineTest for LiveHandles {
     #[expect(clippy::expect_used, reason = "StateMachineTest::init_test is infallible and constructs a paused test runtime")]
     fn init_test(_: &HandleModel) -> Self::SystemUnderTest {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_time().start_paused(true).build().expect("paused tokio runtime");
-        let handles = runtime.block_on(async { Handles::new(SignedDuration::from_hours(1), TaskTracker::new()) });
+        let handles = Handles::new(SignedDuration::from_hours(1), 64, TaskTracker::new());
         Self { runtime, handles }
     }
 
@@ -134,7 +134,7 @@ impl StateMachineTest for LiveHandles {
 async fn handle_get_resets_idle_ttl_and_expires_after_exact_retention() -> Result<(), Failure> {
     let retention = SignedDuration::from_secs(10);
     let tracker = TaskTracker::new();
-    let handles = Handles::<Uuid, String>::new(retention, tracker.clone());
+    let handles = Handles::<Uuid, String>::new(retention, 1, tracker.clone());
     let key = uuid_of(1);
     handles.hold(key, "alive".to_owned());
 
@@ -155,7 +155,7 @@ async fn handle_get_resets_idle_ttl_and_expires_after_exact_retention() -> Resul
 
 #[tokio::test(start_paused = true)]
 async fn ended_history_keeps_64_most_recent_and_evicts_oldest_to_unknown() {
-    let handles = Handles::<Uuid, u8>::new(SignedDuration::from_hours(1), TaskTracker::new());
+    let handles = Handles::<Uuid, u8>::new(SignedDuration::from_hours(1), 64, TaskTracker::new());
     (0_u8..70).for_each(|key| {
         handles.hold(uuid_of(key), key);
         assert_matches!(handles.take(uuid_of(key)), Ok(value) if value == key, "take returns held value");

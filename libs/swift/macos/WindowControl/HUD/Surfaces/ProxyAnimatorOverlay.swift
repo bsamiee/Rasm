@@ -1,6 +1,7 @@
 internal import AppKit
 public import Color
 internal import Concurrency
+internal import Containers
 public import CoreGraphics
 public import Desktop
 public import Effects

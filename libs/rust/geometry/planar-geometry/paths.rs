@@ -13,7 +13,7 @@ use geo_types::LineString;
 use itertools::Itertools as _;
 use nalgebra::{Point2, Reflection2, Similarity2, UnitVector2};
 use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator};
-use static_aabb2d_index::{Control, NeighborPriorityQueue};
+use static_aabb2d_index::{Control, NeighborPriorityQueue, StaticAABB2DIndex};
 use typed_floats::tf64::{NonNaNFinite, StrictlyPositiveFinite};
 
 use crate::regions::{Region, Scaling, boundary};
@@ -123,10 +123,10 @@ pub(crate) fn measured<const CLOSURE: Closure>(outline: IndexedPolyline<f64>) ->
     Polyline { outline, lengths }
 }
 
-pub(crate) fn surviving<const CLOSURE: Closure>(vertices: impl Iterator<Item = PlineVertex<f64>>, tolerance: StrictlyPositiveFinite) -> Result<Option<IndexedPolyline<f64>>, PlanarError> {
-    match checked::<CLOSURE>(vertices, tolerance) {
-        Ok(outline) => Ok(Some(outline)),
+pub(crate) fn surviving<T>(result: Result<T, Defect>) -> Result<Option<T>, PlanarError> {
+    match result {
         Err(Defect::Collapsed) => Ok(None),
+        Ok(outline) => Ok(Some(outline)),
         Err(defect @ (Defect::NonFinite { .. } | Defect::SelfIntersecting { .. } | Defect::Unenclosed | Defect::Overlapping)) => Err(PlanarError::Invalid { defect }),
     }
 }
@@ -201,18 +201,13 @@ pub fn clearance(region: &Region, point: Point2<f64>, tolerance: StrictlyPositiv
     let shape = &region.shape;
     let at = Vector2::new(point.x, point.y);
     let mut pending = NeighborPriorityQueue::new();
-    let mut best: Option<(usize, &IndexedPolyline<f64>, usize, Vector2<f64>, f64)> = None;
-    shape.plines_index.visit_neighbors(point.x, point.y, &mut |index: usize, squared: f64| match best {
-        Some((.., nearest)) if squared.is_finite() && squared.sqrt() > nearest => Control::Break(()),
-        Some(_) | None => {
-            let outline = boundary(shape, index);
-            let (closest, near, distance) = nearest(outline, at, tolerance, &mut pending);
-            best = best.filter(|&(ring, .., nearest)| nearest.total_cmp(&distance).then(ring.cmp(&index)).is_le()).or(Some((index, outline, closest, near, distance)));
-            Control::Continue
-        }
+    let best = nearest_by(&shape.plines_index, at, &mut NeighborPriorityQueue::new(), |index| {
+        let outline = boundary(shape, index);
+        let (closest, near, distance) = nearest(outline, at, tolerance, &mut pending);
+        ((outline, closest, near), distance)
     });
 
-    best.map(|(_, outline, index, near, distance)| {
+    best.map(|(_, (outline, index, near), distance)| {
         let inside = distance > 0.0 && shape.plines_index.query_iter(point.x, point.y, point.x, point.y).map(|ring| boundary(shape, ring).polyline.winding_number(at)).sum::<i32>() != 0;
         Clearance {
             point: Point2::new(near.x, near.y),
@@ -237,23 +232,30 @@ fn nearest(outline: &IndexedPolyline<f64>, at: Vector2<f64>, tolerance: Strictly
     let projected = |index: usize| {
         let (start, end) = segment(path, index);
         let near = segment_closest(start, end, at, tolerance.get());
-        (index, near, (near.x - at.x).hypot(near.y - at.y))
+        (near, (near.x - at.x).hypot(near.y - at.y))
     };
-    let mut closest: Option<(usize, Vector2<f64>, f64)> = None;
-    spatial_index.visit_neighbors_with_queue(
+    nearest_by(spatial_index, at, pending, projected).unwrap_or_else(|| {
+        let (near, distance) = projected(0);
+        (0, near, distance)
+    })
+}
+
+fn nearest_by<T>(tree: &StaticAABB2DIndex<f64>, at: Vector2<f64>, pending: &mut NeighborPriorityQueue<f64>, mut measure: impl FnMut(usize) -> (T, f64)) -> Option<(usize, T, f64)> {
+    let mut best: Option<(usize, T, f64)> = None;
+    tree.visit_neighbors_with_queue(
         at.x,
         at.y,
-        &mut |index: usize, squared: f64| match closest {
+        &mut |index: usize, squared: f64| match best {
             Some((.., distance)) if squared.is_finite() && squared.sqrt() > distance => Control::Break(()),
-            previous => {
-                let found = projected(index);
-                closest = Some(cmp::min_by(previous.unwrap_or(found), found, |left, right| left.2.total_cmp(&right.2).then(left.0.cmp(&right.0))));
+            _ => {
+                let (value, distance) = measure(index);
+                best = best.take().filter(|&(previous, _, cost)| cost.total_cmp(&distance).then(previous.cmp(&index)).is_le()).or(Some((index, value, distance)));
                 Control::Continue
             }
         },
         pending,
     );
-    closest.unwrap_or_else(|| projected(0))
+    best
 }
 
 #[must_use]
@@ -274,11 +276,7 @@ fn distance_along<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, index: u
         point if point.fuzzy_eq_eps(start.pos(), reach) => lower,
         point if point.fuzzy_eq_eps(end.pos(), reach) => upper,
         _ => {
-            let chord = end.pos() - start.pos();
-            let span = chord.x.abs().max(chord.y.abs());
-            let axis = Vector2::new(chord.x / span, chord.y / span);
-            let relative = point - start.pos();
-            let at = Vector2::new(relative.x / span, relative.y / span);
+            let (axis, at, _) = chord_frame(end.pos() - start.pos(), point - start.pos());
             let fraction = match start.bulge {
                 _ if start.bulge_is_zero() => at.dot(axis) / axis.length_squared(),
                 bulge => {
@@ -432,19 +430,21 @@ fn sliced<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, [from, to]: [f64
             PlineViewData::from_slice_points(path, start_point, start_index, end_point, end_index, reach)
         }
     };
-    view.map_or(Ok(None), |view| surviving::<{ Closure::Open }>(PlineViewData { inverted_direction: inverted, ..view }.view(path).iter_vertexes(), tolerance).map(|kept| kept.map(measured)))
+    view.map_or(Ok(None), |view| surviving(checked::<{ Closure::Open }>(PlineViewData { inverted_direction: inverted, ..view }.view(path).iter_vertexes(), tolerance)).map(|kept| kept.map(measured)))
 }
 
 // --- [SEGMENTS]
 
 pub(crate) fn segment(path: &polyline::Polyline<f64>, index: usize) -> (PlineVertex<f64>, PlineVertex<f64>) { (path.at(index), path.at(path.next_wrapping_index(index))) }
 
+fn chord_frame(chord: Vector2<f64>, relative: Vector2<f64>) -> (Vector2<f64>, Vector2<f64>, f64) {
+    let span = chord.x.abs().max(chord.y.abs());
+    (Vector2::new(chord.x / span, chord.y / span), Vector2::new(relative.x / span, relative.y / span), span)
+}
+
 pub(crate) fn segment_closest(start: PlineVertex<f64>, end: PlineVertex<f64>, at: Vector2<f64>, reach: f64) -> Vector2<f64> {
     let chord = end.pos() - start.pos();
-    let span = chord.x.abs().max(chord.y.abs());
-    let relative = at - start.pos();
-    let axis = Vector2::new(chord.x / span, chord.y / span);
-    let target = Vector2::new(relative.x / span, relative.y / span);
+    let (axis, target, span) = chord_frame(chord, at - start.pos());
     match start.bulge {
         _ if start.bulge_is_zero() => start.pos() + chord.scale((target.dot(axis) / axis.length_squared()).clamp(0.0, 1.0)),
         bulge => start.pos() + polyline::seg_closest_point(PlineVertex::new(0.0, 0.0, bulge), PlineVertex::from_vector2(axis, end.bulge), target, reach / span).scale(span),

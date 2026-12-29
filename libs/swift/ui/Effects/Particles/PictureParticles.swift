@@ -1,3 +1,4 @@
+internal import Containers
 internal import EffectsLayout
 internal import Imaging
 internal import MemberwiseInit
@@ -74,6 +75,7 @@ public import SwiftUI
         let sprites = try graph.buffer(of: effect_sprite.self, count: Int(pieces.slots), label: "Effects.Pieces")
         let all = Pass.Grid.threads(MTLSize(width: Int(pieces.slots), height: 1, depth: 1))
         let grid = sorted.map { sorted in Pass.Grid.indirect(arguments: sorted.counts, offset: MemoryLayout<effect_piece_counts>.offset(of: \.dispatch) ?? 0) } ?? all
+        let points = points
         let place = EffectLibrary.pass(
             "effect_pieces_place", textures: lit,
             buffers: [
@@ -97,19 +99,21 @@ public import SwiftUI
     ) async throws(RenderingError) -> Self {
         let pictures = [source, target]
         let pieces = try pieces(of: pictures, over: extent, in: frame)
-        let keys = try Self.keys(for: pieces, by: { count throws(RenderingError) in try ring.device.buffer(of: UInt32.self, count: count, options: .storageModePrivate, label: "Effects.Pieces.Keys") })
+        let keys = try Self.keys(
+            for: pieces, pictures: pictures.count,
+            by: { count throws(RenderingError) in try ring.device.buffer(of: UInt8.self, count: count, options: .storageModePrivate, label: "Effects.Pieces.Keys") })
         let ticket = try await ring.submit(label: "Effects.Pieces.Sort", after: producers) { graph throws(RenderingError) in try Self.sort(pictures, into: keys, in: &graph) }
         _ = try await ticket.completion()
         return with { sorted in sorted.pairing = .sorted(keys) }
     }
 
-    private static func keys(for pieces: effect_pieces, by allocating: (Int) throws(RenderingError) -> any MTLBuffer) throws(RenderingError) -> Sorted {
-        let (each, room) = (4 * Int(pieces.slots), MemoryLayout<effect_piece_counts>.stride / MemoryLayout<UInt32>.stride)
-        return Sorted(keys: try allocating(each), counts: try allocating(room), pieces: pieces)
+    private static func keys(for pieces: effect_pieces, pictures: Int, by allocating: (Int) throws(RenderingError) -> any MTLBuffer) throws(RenderingError) -> Sorted {
+        let bytes = pictures * Int(pieces.slots) * MemoryLayout<SIMD2<UInt32>>.stride
+        return Sorted(keys: try allocating(bytes), counts: try allocating(MemoryLayout<effect_piece_counts>.stride), pieces: pieces)
     }
 
     private static func sorted(_ pictures: [any MTLTexture], as pieces: effect_pieces, into graph: inout PassGraph) throws(RenderingError) -> Sorted {
-        let keys = try keys(for: pieces) { count throws(RenderingError) in try graph.buffer(of: UInt32.self, count: count, label: "Effects.Pieces.Keys") }
+        let keys = try keys(for: pieces, pictures: pictures.count) { count throws(RenderingError) in try graph.buffer(of: UInt8.self, count: count, label: "Effects.Pieces.Keys") }
         try sort(pictures, into: keys, in: &graph)
         return keys
     }
@@ -118,35 +122,39 @@ public import SwiftUI
         let slots = Int(sorted.pieces.slots)
         let pipeline = try EffectLibrary.computePipeline("effect_pieces_place", device: graph.commandQueue.device)
         let group = try Pass.Grid.threads(MTLSize(width: slots, height: 1, depth: 1)).threadsPerThreadgroup(of: pipeline)
-        let keyed = EffectLibrary.pass("effect_piece_keys", textures: pictures, buffers: [.buffer(sorted.keys), .value(sorted.pieces)], grid: .threads(MTLSize(width: 2 * slots, height: 1, depth: 1)))
+        let keyed = EffectLibrary.pass(
+            "effect_piece_keys", textures: pictures, buffers: [.buffer(sorted.keys), .value(sorted.pieces)], grid: .threads(MTLSize(width: pictures.count * slots, height: 1, depth: 1)))
         let counted = EffectLibrary.pass(
             "effect_piece_count", buffers: [.buffer(sorted.keys), .value(sorted.pieces), .value(UInt32(group.width)), .buffer(sorted.counts)], grid: .threads(MTLSize(width: 1, height: 1, depth: 1)))
-        let ordered = ImageSorting.pairs(in: sorted.keys, at: [0, slots * MemoryLayout<SIMD2<UInt32>>.stride], count: slots, descending: true)
+        let starts = pictures.indices.map { index in index * slots * MemoryLayout<SIMD2<UInt32>>.stride }
+        let ordered = sorted.keys.sortPairs(at: starts, count: slots, descending: true)
         try EffectLibrary.encode([keyed] + ordered + [counted], into: &graph, label: "Effects.Pieces.Sort")
     }
 
     private func pieces(of pictures: [any MTLTexture], over extent: SIMD2<Int>, in frame: EffectFrame) throws(RenderingError) -> effect_pieces {
-        let pixels = SIMD2(Float(extent.x), Float(extent.y))
         let pixel = Double(frame.context.pixelLength)
-        let step = max(1, Int((frame.points(spacing) / pixel).rounded()))
+        let spacing = (frame.points(spacing) / pixel).rounded()
+        try RenderingError.require(extent.min() > 0 && extent.max() <= Int(Int32.max) && spacing.isFinite && pixel > 0, .parameters)
+        let pixels = SIMD2(Float(extent.x), Float(extent.y))
+        let step = Int(min(Double(extent.max()), max(1, spacing)))
         let frames = pictures.map { picture in
             let size = SIMD2(Float(picture.width), Float(picture.height))
             let placed = size * min(pixels.x / size.x, pixels.y / size.y)
             return SIMD4(lowHalf: (pixels - placed) / 2, highHalf: placed)
         }
-        let (kind, above): (effect_piece_pairing, Double) =
+        let (kind, above, pairs): (effect_piece_pairing, Double, Int?) =
             switch pairing {
-            case .place: (.place, 0)
-            case .covered(let order, let above): (order == .light ? .light : .position, above)
-            case .sorted(let sorted): (sorted.pieces.pairing, Double(sorted.pieces.least_alpha))
-            case .points: (.points, 0)
+            case .place: (.place, 0, nil)
+            case .covered(let order, let above): (order == .light ? .light : .position, above, nil)
+            case .sorted(let sorted): (sorted.pieces.pairing, Double(sorted.pieces.least_alpha), nil)
+            case .points(let pairs): (.points, 0, pairs.count)
             }
         let lattices = frames.map { frame in
             let sides = kind == .place ? extent : SIMD2(min(extent.x, Int(frame.z.rounded(.up))), min(extent.y, Int(frame.w.rounded(.up))))
             return SIMD2(UInt32((sides.x - 1) / step + 1), UInt32((sides.y - 1) / step + 1))
         }
-        let slots = kind == .points ? points.count : lattices.map { lattice in Int(lattice.x) * Int(lattice.y) }.max() ?? 0
-        try RenderingError.require(extent.min() > 0 && (1...(1 << 30)).contains(slots), .parameters)
+        let slots = pairs ?? lattices.lazy.map { lattice in Int(lattice.x) * Int(lattice.y) }.max() ?? 0
+        try RenderingError.require(slots > 0 && slots <= Int(UInt32.max) / pictures.count, .parameters)
         return effect_pieces(
             first: frames[0], second: frames[1], extent: pixels, across: lattices[0].x, down: lattices[0].y, second_across: lattices[1].x, second_down: lattices[1].y, slots: UInt32(slots),
             pairing: kind, progress: 0, radius: Float(frame.points(radius) / pixel), shrink: Float(shrink), softness: Float(softness), excursion: Float(frame.points(turbulence) / pixel),

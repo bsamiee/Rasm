@@ -1,8 +1,8 @@
+public import Containers
 public import CoreGraphics
 public import EffectsLayout
 internal import Encoding
 internal import MemberwiseInit
-public import Rendering
 public import ShadingLayout
 public import SwiftUI
 

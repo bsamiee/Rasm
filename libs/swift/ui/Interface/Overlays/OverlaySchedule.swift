@@ -409,10 +409,11 @@ extension OverlaySchedule {
     private mutating func dismiss(_ id: Overlay.Presentation.ID, reason: DismissReason, animated: Bool = true) -> [Effect] {
         switch entries[id: id] {
         case let entry? where entry.isLive && reason.isInteractive && !(entry.overlay.allowsInteractiveDismissal && (isReachable(entry) || !entry.request.isInWindow)): return []
+        case let entry? where entry.presence?.closing != nil && reason != .closed: return []
         case let entry? where entry.isLive && entry.overlay.shouldClose != nil && reason != .closed:
-            entries[id: id]?.presence?.closing = entry.presence?.closing ?? reason
+            entries[id: id]?.presence?.closing = reason
             entries[id: id]?.presence?.closesAnimated = animated
-            return entry.presence?.closing == nil ? [.confirmClose(id, reason)] : []
+            return [.confirmClose(id, reason)]
         default: return withdraw(id, reason: .dismissed(reason), animated: animated)
         }
     }
@@ -474,10 +475,10 @@ extension OverlaySchedule {
 
     private mutating func overflow(of request: Request) -> [Effect] {
         let lane = lane(request.overlay.lane)
-        let order = lane.arrival == .replacesOldest ? .lifo : lane.order
+        let (order, limit, reason): (Overlay.Lane.Order, Int, Overlay.EndReason) =
+            lane.arrival == .replacesOldest ? (.lifo, min(max(1, lane.capacity), lane.waitingLimit), .replaced) : (lane.order, lane.waitingLimit, .overflowed)
         let peers = waiting.filter { $0.route == request.route && $0.replaces == nil }.sorted { first, second in first.precedes(second, in: order) }
-        let limit = max(0, lane.arrival == .replacesOldest ? min(max(1, lane.capacity), lane.waitingLimit) : lane.waitingLimit)
-        return peers.dropFirst(limit).flatMap { withdraw($0.id, reason: lane.arrival == .replacesOldest ? .replaced : .overflowed) }
+        return peers.dropFirst(max(0, limit)).flatMap { withdraw($0.id, reason: reason) }
     }
 
     private mutating func withdraw(_ id: Overlay.Presentation.ID, reason: Overlay.EndReason, animated: Bool = true) -> [Effect] {
@@ -566,8 +567,11 @@ extension OverlaySchedule {
         refills = refills.filter { route, budget in awaitsVacancy(in: route) && budget.remaining(at: time) > .zero }
         refills.keys.forEach { refills[$0] = refills[$0]?.switched(on: admits($0), at: time) }
         let ready = waiting.filter { admits($0.route) && $0.eligibleAt <= time && isUnreserved($0) }
-        let routes = OrderedDictionary(grouping: ready.sorted { first, second in first.position < second.position }, by: \.route).values.map { peers in
-            peers.sorted { first, second in first.precedes(second, in: lane(second.overlay.lane).order) }
+        let routes = OrderedDictionary(grouping: ready.sorted { first, second in first.position < second.position }, by: \.route).values.compactMap { peers in
+            peers.first.map { leader in
+                let order = configured(leader.overlay.lane).order
+                return peers.sorted { first, second in first.precedes(second, in: order) }
+            }
         }
         let promoted = routes.joined().flatMap { request in waiting[id: request.id].map { admit($0) } ?? [] }
         return stranded + promoted + read()
@@ -612,16 +616,23 @@ extension OverlaySchedule {
 
     private mutating func read() -> [Effect] {
         let modal = modal?.id
-        let live = entries.filter(\.isLive).map { ($0, exposure(of: $0, blockedBy: modal)) }
-        live.forEach { entry, exposure in entries[id: entry.id]?.presence?.isHovered = entry.presence?.isHovered == true && exposure.acceptsInput }
-        let held = Set(entries.filter { $0.presence?.isHovered == true || $0.presence?.isReadingHeld == true }.map { group(of: $0) })
+        let live = entries.compactMap { entry in
+            entry.presence.map { current in
+                let exposure = exposure(of: entry, blockedBy: modal)
+                var presence = current
+                presence.isHovered = current.isHovered && exposure.acceptsInput
+                return (entry, presence, exposure, group(of: entry))
+            }
+        }
+        let held = Set(live.compactMap { _, presence, _, group in presence.isHovered || presence.isReadingHeld ? group : nil })
         let decks = Dictionary(grouping: ordered.filter { $0.isLive && configured($0.overlay.lane).arrangement.deck != nil }) { group(of: $0) }
         let covered = Set(decks.values.lazy.flatMap { $0.dropLast() }.map(\.id))
-        return live.compactMap { entry, exposure -> Effect? in
+        return live.compactMap { entry, current, exposure, group -> Effect? in
             let isReadable = exposure.isReadable && (exposure.acceptsInput || !entry.overlay.interaction.acceptsInput) && !host.isSuspended && entry.phase == .presented
-            let budget = entry.presence?.budget?.switched(on: isReadable && !held.contains(group(of: entry)) && !covered.contains(entry.id), at: time)
-            entries[id: entry.id]?.presence?.budget = budget
-            let announcement = isReadable ? entries[id: entry.id]?.presence?.announcement.take() : nil
+            var presence = current
+            presence.budget = current.budget?.switched(on: isReadable && !held.contains(group) && !covered.contains(entry.id), at: time)
+            let announcement = isReadable ? presence.announcement.take() : nil
+            entries[id: entry.id]?.presence = presence
             return announcement.map(Effect.announce)
         }
     }

@@ -73,7 +73,7 @@ fn open_connection(pool: &Pool<'_>, reservation: &Member, sandbox: &Sandbox, sta
             let connected = Start { connecting_ms: millis(connecting.elapsed()), ..*start };
             let member = pool
                 .store
-                .member(target.alias(), |held| {
+                .member(target.alias.as_str(), |held| {
                     (held.thread_mib_per_second, held.start) = (speed, Some(connected));
                     held.environment = Some(ObservedEnvironment::from(sandbox));
                     record.into_iter().for_each(|base| (held.recovery.base_pin, held.sync) = (base.artifact.map(BasePin::Named), base.sync));
@@ -100,7 +100,7 @@ fn requested<T, E>(demand: Result<bool, StateError>, call: impl FnOnce() -> Resu
 fn create(pool: &Pool<'_>, member: &Member) -> Result<Option<(Sandbox, bool, Option<BaseRecord>)>, PoolError> {
     let builder = member.role == Role::Builder;
     let project = &pool.project;
-    let saved_base = || wait::retry(|| pool.provider.saved_snapshot(project.base_name()));
+    let saved_base = || wait::retry(|| pool.provider.saved_snapshot(project.base.as_str()));
     let base = (!builder && (project.config.uses_base() || project.config.project.is_some())).then(saved_base).transpose()?.flatten().filter(|saved| saved.artifact.is_some());
     let record = match &base {
         Some(saved) => BaseRecord::of(pool.store.load()?.base, &pool.provider, saved)?,
@@ -115,7 +115,7 @@ fn create(pool: &Pool<'_>, member: &Member) -> Result<Option<(Sandbox, bool, Opt
         Some((LABEL_PROJECT, project.name.as_str())),
         Some((LABEL_ROLE, member.role.into_str())),
         (environment.omit_credentials == Some(true)).then_some((LABEL_NO_ENVIRONMENT, "true")),
-        builder.then(|| (LABEL_SNAPSHOT, project.base_name())),
+        builder.then_some((LABEL_SNAPSHOT, project.base.as_str())),
     ];
     let request = CreateSandbox {
         name: Some(&member.name),
@@ -174,7 +174,7 @@ fn configure(paths: &Paths, provider: &Client, target: &Target, readback: Option
     const SSH_KEY_LIMIT: Duration = Duration::from_mins(3);
     const CONNECT_RETRIES: usize = 5;
     let public_key = transport::ensure_key(paths)?;
-    let id = target.alias();
+    let id = target.alias.as_str();
     let sandbox = provider.sandbox(id);
     let access = wait::policy(SSH_KEY_LIMIT).retry_if(|| requested(demand(), || sandbox.authorize_ssh_key(&public_key)), ProviderError::can_retry_access)??;
     let read = core::fmt::from_fn(|out| readback.map_or(Ok(()), |path| write!(out, " && {{ cat -- {} 2>/dev/null || :; }}", shell_quote(path))));

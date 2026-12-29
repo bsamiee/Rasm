@@ -55,12 +55,7 @@ struct SwitcherApplication: Equatable, Sendable {
     var process: ProcessInstance?
 }
 
-@CasePathable @dynamicMemberLookup enum SwitcherCandidate: Identifiable, Equatable, Sendable {
-    enum ID: Hashable, Sendable {
-        case window(WindowSnapshot.ID)
-        case application(pid_t)
-    }
-
+@CasePathable @dynamicMemberLookup enum SwitcherCandidate: Equatable, Sendable {
     enum Target: Hashable, Sendable {
         case window(WindowSnapshot.ID, pid: pid_t, creationRank: Int)
         case application(pid_t, started: Date?)
@@ -68,13 +63,6 @@ struct SwitcherApplication: Equatable, Sendable {
 
     case window(WindowSnapshot)
     case application(SwitcherApplication)
-
-    var id: ID {
-        switch self {
-        case .window(let window): .window(window.id)
-        case .application(let app): .application(app.pid)
-        }
-    }
 
     var target: Target {
         switch self {
@@ -111,20 +99,8 @@ struct SwitcherState: Equatable, Sendable {
     }
 
     struct Input: Equatable, Sendable {
-        enum Focus: Equatable, Sendable {
-            case navigation(SwitcherHold)
-            case search
-        }
-
         let session: UInt64
-        let focus: Focus
-
-        var hold: SwitcherHold? {
-            switch focus {
-            case .navigation(let hold): hold
-            case .search: nil
-            }
-        }
+        var hold: SwitcherHold?
 
         func accepts(_ origin: SwitcherEvent.Origin) -> Bool {
             switch origin {
@@ -134,8 +110,8 @@ struct SwitcherState: Equatable, Sendable {
         }
     }
 
-    private struct Group: Equatable, Sendable {
-        let key: GroupKey
+    struct Group: Equatable, Sendable {
+        fileprivate let key: GroupKey
         let representative: SwitcherCandidate
         let members: Set<SwitcherCandidate.Target>
         let count: Int
@@ -153,7 +129,7 @@ struct SwitcherState: Equatable, Sendable {
     let displayID: Display.ID?
     let profile: SwitcherProfile
     let query: String
-    private let groups: [Group]
+    let groups: [Group]
     private let matches: [SwitcherCandidate]
     private let desktops: [Tagged<Space, UInt64>: Int]
     var columns: Int
@@ -219,32 +195,32 @@ struct SwitcherState: Equatable, Sendable {
             let selected = pinned.flatMap { target in members.first { $0.target == target } } ?? members.first
             return selected.map { item in Group(key: group, representative: item, members: Set(members.lazy.map(\.target)), count: sizes[group, default: members.count]) }
         }
-        let anchor = desktop.focusedWindowID.map(SwitcherCandidate.ID.window) ?? app.map(SwitcherCandidate.ID.application)
-        let anchorTarget = ranked.first { item in item.id == anchor }?.target
-        let initial = previous == nil ? anchorTarget.flatMap { target in groups.firstIndex { group in group.members.contains(target) } } : nil
-        let surviving = previous.flatMap { old in
-            old.groups.dropFirst(old.selectedIndex).first.flatMap { group in group.successor(in: groups) }
-                ?? old.groups.indices.filter { index in index != old.selectedIndex }.sorted { lhs, rhs in (abs(lhs - old.selectedIndex), -lhs) < (abs(rhs - old.selectedIndex), -rhs) }.firstNonNil {
-                    index in old.groups[index].successor(in: groups)
+        let selected: Int? =
+            switch previous {
+            case _ where groups.isEmpty: nil
+            case let old?:
+                old.groups.indices.firstNonNil { distance in
+                    let index = old.selectedIndex
+                    let neighbors = distance == 0 ? [index] : [index + distance, index - distance]
+                    return neighbors.firstNonNil { offset in old.groups.indices.contains(offset) ? old.groups[offset].successor(in: groups) : nil }
                 }
-        }
+            case nil: (focused.map(SwitcherCandidate.window) ?? windowless.first { $0.owner.pid == app }).flatMap { item in groups.firstIndex { group in group.members.contains(item.target) } }
+            }
         let first = direction == .previous ? max(0, groups.count - 1) : 0
         (self.input, self.displayID, self.profile, self.query, self.groups, matches) = (input, displayID, profile, query, groups, ranked)
         let columns = previous?.columns ?? desktop.policy.switcherColumns
         self.columns = columns
-        selectedIndex = initial.map { index in direction?.destination(from: index, count: groups.count, columns: columns) ?? index } ?? surviving ?? first
+        selectedIndex = selected.map { index in direction?.destination(from: index, count: groups.count, columns: columns) ?? index } ?? first
         hasNavigated = previous?.hasNavigated ?? false
         let spaces = Dictionary(grouping: desktop.managedSurfaces, by: \.displayUUID).values.filter { spaces in spaces.count > 1 }
         desktops = Dictionary(spaces.flatMap { spaces in spaces.enumerated().map { offset, surface in (surface.spaceID, offset + 1) } }) { first, _ in first }
     }
 
     var id: UInt64 { input.session }
-    var items: [SwitcherCandidate] { groups.map(\.representative) }
-    var groupCounts: [SwitcherCandidate.ID: Int] { Dictionary(uniqueKeysWithValues: groups.lazy.map { group in (group.representative.id, group.count) }) }
     var selectedCandidate: SwitcherCandidate? { groups.dropFirst(selectedIndex).first?.representative }
 
     consuming func searching() -> Self {
-        input = Input(session: id, focus: .search)
+        input.hold = nil
         return self
     }
 

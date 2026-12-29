@@ -14,17 +14,17 @@ use serde_json::json;
 use xxhash_rust::xxh3::Xxh3Default;
 
 use crate::SERVICE;
-use crate::account::{self, Account, Settings};
+use crate::account::{self, Profile, Settings};
 use crate::commands::CommandError;
 use crate::config::{Config, MAX_NAME_LENGTH, NAME_PREFIX, ProjectName, SettingsError};
 use crate::errors::AppError;
 use crate::paths::Paths;
 use crate::runner::{REMOTE_HOME, step_fingerprint};
-use crate::transport::{TransferError, shell_quote};
+use crate::transport::TransferError;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const OVERRIDES: &str = concat!(env!("CARGO_PKG_NAME"), ".toml");
+const OVERRIDES: &str = namespaced!("toml");
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -58,9 +58,9 @@ impl Workspace {
 
     pub(crate) fn snapshot(&self) -> Result<Snapshot<'_>, GitError> { Snapshot::capture(&self.worktree, SERVICE, self.commit) }
 
-    pub(crate) fn load_with(&self, account: Account<'_>) -> Result<Definition, AppError> { self.resolve(account, self.configuration()?.unwrap_or_default()) }
+    pub(crate) fn load_with(&self, profile: Profile<'_>) -> Result<Definition, AppError> { self.resolve(profile, self.configuration()?.unwrap_or_default()) }
 
-    pub(crate) fn configured(&self, account: Account<'_>) -> Result<Option<Definition>, AppError> { self.configuration()?.map(|config| self.resolve(account, config)).transpose() }
+    pub(crate) fn configured(&self, profile: Profile<'_>) -> Result<Option<Definition>, AppError> { self.configuration()?.map(|config| self.resolve(profile, config)).transpose() }
 
     fn configuration(&self) -> Result<Option<Config>, AppError> {
         let root = &self.worktree.root;
@@ -71,10 +71,10 @@ impl Workspace {
         Ok(Documents::load([Document::read_optional(&profile), overrides]).map_err(SettingsError::Documents)?)
     }
 
-    fn resolve(&self, account: Account<'_>, config: Config) -> Result<Definition, AppError> {
+    fn resolve(&self, profile: Profile<'_>, config: Config) -> Result<Definition, AppError> {
         let remote = self.worktree.remote(config.sync.remote.as_deref().map(BStr::new))?;
         let stated = config.project.as_ref().map_or_else(|| repository_name(&self.worktree, remote.as_ref()).map(Cow::Owned), |project| Ok(Cow::Borrowed(&project.name)))?;
-        let (name, settings) = account.for_project(&stated, config.sandbox.machine);
+        let (name, settings) = profile.for_project(&stated, config.sandbox.machine);
         let revision = self.commit.map(|id| id.to_string());
         Ok(Definition { name, checkout: format!("{REMOTE_HOME}/{stated}"), base: format!("{NAME_PREFIX}{stated}"), remote, revision, config, settings })
     }
@@ -84,7 +84,7 @@ impl Workspace {
 pub(crate) struct Definition {
     pub(crate) name: String,
     pub(crate) checkout: String,
-    base: String,
+    pub(crate) base: String,
     pub(crate) remote: Option<Remote>,
     pub(crate) revision: Option<String>,
     pub(crate) config: Config,
@@ -95,12 +95,6 @@ impl Definition {
     pub(crate) fn passed_env(&self) -> Vec<(String, String)> {
         env::vars_os().filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?))).filter(|(name, _)| self.config.run.passes(name)).sorted().collect()
     }
-
-    pub(crate) fn routed_command(&self, words: &[String]) -> String {
-        iter::chain(self.config.run.script.as_deref().map(|script| Cow::Borrowed(script.trim())), words.iter().map(|word| shell_quote(word))).join(" ")
-    }
-
-    pub(crate) fn base_name(&self) -> &str { &self.base }
 
     pub(crate) fn base_digest(&self, worktree: &Worktree, commit: ObjectId) -> Result<String, GitError> {
         let Config { setup, service, run, base, sync, .. } = &self.config;
@@ -205,6 +199,6 @@ fn repository_name(worktree: &Worktree, remote: Option<&Remote>) -> Result<Proje
 fn digest(text: &str, changes: &TreeChanges) -> String {
     let mut hasher = Xxh3Default::new();
     hasher.update(text.as_bytes());
-    hasher.update(changes.bytes());
+    hasher.update(&changes.bytes);
     format!("{:016x}", hasher.digest())
 }

@@ -33,23 +33,23 @@ xlsx        = ["interchange", "dep:formualizer-workbook", "dep:rust_xlsxwriter",
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-chrono             = { workspace = true, public = true, features = ["serde"] }
-derive_more        = { workspace = true }
-formualizer-common = { workspace = true, public = true }
-formualizer-eval   = { workspace = true, public = true }
-formualizer-parse  = { workspace = true, public = true }
-futures            = { workspace = true }
-futures-core       = { workspace = true, public = true }
-imbl               = { workspace = true }
-indexmap           = { workspace = true, public = true }
-itertools          = { workspace = true }
-num-order          = { workspace = true }
-petgraph           = { workspace = true }
-rasm-graphs        = { workspace = true }
-serde              = { workspace = true }
-thiserror          = { workspace = true }
-uuid               = { workspace = true, public = true }
-xxhash-rust        = { workspace = true }
+chrono                = { workspace = true, public = true, features = ["serde"] }
+derive_more.workspace = true
+formualizer-common    = { workspace = true, public = true }
+formualizer-eval      = { workspace = true, public = true }
+formualizer-parse     = { workspace = true, public = true }
+futures.workspace     = true
+futures-core          = { workspace = true, public = true }
+imbl.workspace        = true
+indexmap              = { workspace = true, public = true }
+itertools.workspace   = true
+num-order.workspace   = true
+petgraph.workspace    = true
+rasm-graphs.workspace = true
+serde.workspace       = true
+thiserror.workspace   = true
+uuid                  = { workspace = true, public = true }
+xxhash-rust.workspace = true
 
 # --- [ARROW]
 

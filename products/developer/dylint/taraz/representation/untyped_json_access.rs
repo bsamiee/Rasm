@@ -4,9 +4,9 @@ use clippy_utils::consts::{ConstEvalCtxt, Constant};
 use clippy_utils::paths::PathNS;
 use clippy_utils::res::{MaybeDef as _, MaybeResPath as _};
 use clippy_utils::source::snippet;
-use clippy_utils::{expr_or_init, fn_def_id, get_parent_expr, last_path_segment, peel_hir_expr_while, sym};
+use clippy_utils::{expr_or_init, fn_def_id, get_parent_expr, is_self, last_path_segment, peel_hir_expr_while, sym};
 use itertools::Itertools as _;
-use rustc_data_structures::fx::FxHashMap;
+use rustc_data_structures::fx::{FxHashMap, FxHashSet};
 use rustc_hir::def_id::DefId;
 use rustc_hir::{Expr, ExprKind, Node, Pat, PatExpr, PatExprKind, PatKind};
 use rustc_lint::{LateContext, LateLintPass};
@@ -14,7 +14,7 @@ use rustc_middle::ty::Ty;
 use rustc_middle::ty::print::with_forced_trimmed_paths;
 
 use crate::bodies::{fn_item_value, text_view};
-use crate::definitions::{impl_owner, item_path, path, paths, resolve};
+use crate::definitions::{associated_trait, impl_owner, item_path, path, paths, resolve};
 use crate::origins::{cargo_test_target, expanded_externally};
 use crate::report::emit;
 use crate::types::signature;
@@ -49,7 +49,7 @@ lint!(|tcx, _| {
 } Pass {
     documents: FxHashMap<DefId, Document> = documents,
     methods: FxHashMap<DefId, Document> = methods,
-
+    deserializers: FxHashSet<DefId> = paths(tcx, PathNS::Type, &["serde::de::Deserializer", "serde_core::de::Deserializer"]),
     schema: Option<DefId> = path(tcx, PathNS::Type, "schemars::Schema"),
 }; UNTYPED_JSON_ACCESS: "JSON documents accessed by variant or fixed key as an untyped `serde_json::Value` or `Map` outside test targets");
 
@@ -70,7 +70,12 @@ impl Pass {
             .any(|part| cx.typeck_results().expr_ty(part).peel_refs().opt_def_id() == self.schema)
     }
 
-    fn keyed(&self, cx: &LateContext<'_>, source: &Expr<'_>) -> bool {
+    fn delegated(&self, cx: &LateContext<'_>, source: &Expr<'_>) -> bool {
+        let receiver = peel_hir_expr_while(source, |part| match part.kind {
+            ExprKind::Field(base, _) | ExprKind::AddrOf(_, _, base) => Some(base),
+            _ => None,
+        });
+        let contract = |binding| associated_trait(cx.tcx, cx.tcx.hir_enclosing_body_owner(binding).to_def_id());
         let keys = match source.kind {
             ExprKind::MethodCall(_, _, keys, _) | ExprKind::Call(_, [_, keys @ ..])
                 if fn_def_id(cx, source).is_some_and(|method| self.methods.contains_key(&method) && cx.tcx.item_name(method) == sym::get) =>
@@ -78,16 +83,12 @@ impl Pass {
             ExprKind::Index(document, key, _) if self.document(cx.typeck_results().expr_ty(document)).is_some() => slice::from_ref(key),
             _ => &[],
         };
-        keys.iter().any(|key| {
-            key.peel_borrows().res_local_id().is_some_and(|binding| {
-                matches!(cx.tcx.parent_hir_node(binding), Node::Param(_))
-                    && cx
-                        .tcx
-                        .trait_impl_of_assoc(cx.tcx.hir_enclosing_body_owner(binding).to_def_id())
-                        .and_then(|implementation| cx.tcx.impl_opt_trait_id(implementation))
-                        .is_some_and(|implemented| !implemented.is_local())
-            })
-        })
+        receiver
+            .res_local_id()
+            .is_some_and(|binding| matches!(cx.tcx.parent_hir_node(binding), Node::Param(param) if is_self(param)) && contract(binding).is_some_and(|item| self.deserializers.contains(&item)))
+            || keys
+                .iter()
+                .any(|key| key.peel_borrows().res_local_id().is_some_and(|binding| matches!(cx.tcx.parent_hir_node(binding), Node::Param(_)) && contract(binding).is_some_and(|item| !item.is_local())))
     }
 }
 
@@ -113,7 +114,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                         && let output = signature(cx.tcx, method).output()
                         && !output.is_bool()
                         && self.document(output).is_none()
-                        && !operand.is_some_and(|operand| self.keyed(cx, operand)) =>
+                        && !operand.is_some_and(|operand| self.delegated(cx, operand)) =>
                     Some(String::from("reads an untyped JSON document by variant")),
                 (Document::Value | Document::Map, None) => None,
             }?;
@@ -161,7 +162,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     Node::Expr(&Expr { kind: ExprKind::Let(binding), .. }) => Some(binding.init),
                     _ => None,
                 })
-                .is_some_and(|scrutinee| self.generated(cx, scrutinee) || self.keyed(cx, scrutinee))
+                .is_some_and(|scrutinee| self.generated(cx, scrutinee) || self.delegated(cx, scrutinee))
         {
             emit(cx, UNTYPED_JSON_ACCESS, pat.hir_id, pat.span, format!("`Value::{}` pattern reads an untyped JSON document by variant", last_path_segment(&qpath).ident), |diag| _ = diag.help(HELP));
         }

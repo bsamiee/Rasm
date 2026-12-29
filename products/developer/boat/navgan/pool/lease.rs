@@ -9,8 +9,9 @@ use rasm_boat::lifecycle::UpdateSandbox;
 use rasm_boat::{Client, ProviderError, Sandbox};
 
 use super::{Pool, PoolError, supply, wait};
-use crate::commands::route::HELPER;
+use crate::cli::{HELPER, Task};
 use crate::errors::AppError;
+use crate::project::Definition;
 use crate::runner::Host;
 use crate::state::{AutoStop, Broken, Lease, Member, Service, Store};
 use crate::{output, sync, system};
@@ -44,16 +45,8 @@ pub(crate) fn finish(pool: &Pool<'_>, key: &str, change: impl FnOnce(&mut Member
     Ok(())
 }
 
-pub(crate) fn record_run(store: &Store, key: &str, nonce: &str) -> Result<(), PoolError> { change_own(store, key, |lease| lease.run = Some(nonce.to_owned())) }
-
-pub(crate) fn share(store: &Store, key: &str) -> Result<(), PoolError> { change_own(store, key, |lease| lease.shared = true) }
-
-fn change_own(store: &Store, key: &str, change: impl FnOnce(&mut Lease)) -> Result<(), PoolError> {
-    store.try_update(|state| {
-        let lease = state.find_mut(key).ok_or(PoolError::NoLease).and_then(own)?;
-        change(lease);
-        Ok(())
-    })
+pub(crate) fn change_own(store: &Store, key: &str, change: impl FnOnce(&mut Lease)) -> Result<(), PoolError> {
+    store.try_update(|state| state.find_mut(key).ok_or(PoolError::NoLease).and_then(own).map(change))
 }
 
 pub(crate) fn check_ports(member: &Member, ports: &[u16]) -> Result<(), PoolError> {
@@ -98,7 +91,7 @@ pub(crate) fn cancel_orphaned_runs(store: &Store, held: &Member, host: &Host<'_>
     Ok(nonces.len())
 }
 
-pub(crate) fn detach(task: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) {
+pub(crate) fn detach(task: Task, project: &Definition) {
     let spawned = system::own_executable().and_then(|program| {
         let manager =
             env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).map(|folder| fs_err::exists(folder.join("systemd/private"))).transpose()?.filter(|&available| available).and_then(
@@ -112,7 +105,7 @@ pub(crate) fn detach(task: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>
             );
         let mut command = Command::new(manager.as_ref().unwrap_or(&program));
         command.args(manager.iter().flat_map(|_| ["--user", "--scope", "--quiet", "--collect", "--"])).args(manager.as_ref().map(|_| &program));
-        command.arg(HELPER).args(task).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        command.args([HELPER, task.into_str(), &project.name]).args(&project.revision).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         tokio::process::Command::from(command).spawn()
     });
     spawned.map_or_else(|error| output::note(format_args!("warning: cannot start a detached helper: {error}")), drop);

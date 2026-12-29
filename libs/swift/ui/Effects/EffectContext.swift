@@ -1,11 +1,11 @@
 public import Color
 internal import ColorUI
+public import Containers
 public import CoreGraphics
 public import Imaging
 public import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
-public import Rendering
 internal import ShadingLayout
 public import SwiftUI
 

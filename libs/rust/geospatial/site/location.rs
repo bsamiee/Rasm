@@ -10,7 +10,7 @@ use crate::errors::GeometryDefect;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, derive_more::Into)]
 #[serde(try_from = "Degrees", into = "Degrees")]
 pub struct Position(pub(super) Point<f64>);
 
@@ -42,10 +42,6 @@ impl TryFrom<Point<f64>> for Position {
     type Error = SiteError;
 
     fn try_from(value: Point<f64>) -> Result<Self, SiteError> { Self::from_point(value).ok_or_else(|| nev![GeometryDefect::Geographic(value)].into()) }
-}
-
-impl From<Position> for Point<f64> {
-    fn from(value: Position) -> Self { value.0 }
 }
 
 #[derive(Serialize, Deserialize)]

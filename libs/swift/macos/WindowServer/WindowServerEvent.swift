@@ -53,9 +53,6 @@ public enum WindowServerEvent: Hashable, Sendable {
 
     fileprivate static func decoded(_ notification: WindowServerNotification, _ payload: RawSpan) -> Self? {
         let number = payload.loadUnaligned(fromByteOffset: 0, as: CGWindowID.self)
-        let space = payload.loadUnaligned(fromByteOffset: 0, as: UInt64.self).map(SpaceRecord.ID.init(rawValue:))
-        let member = payload.loadUnaligned(fromByteOffset: 8, as: CGWindowID.self)
-        let pid = payload.loadUnaligned(fromByteOffset: 12, as: pid_t.self)
         let window = { (change: Change) -> Self? in number.map { number in .window(number, change) } }
         return switch notification {
         case .windowDestroyed: window(.destroyed)
@@ -66,12 +63,19 @@ public enum WindowServerEvent: Hashable, Sendable {
         case .windowShown: window(.shown)
         case .windowHidden: window(.hidden)
         case .windowTitleChanged: window(.titleChanged)
-        case .windowAddedToSpace: space.flatMap { space in member.map { number in .window(number, .addedToSpace(space)) } }
-        case .windowRemovedFromSpace: space.flatMap { space in member.map { number in .window(number, .removedFromSpace(space)) } }
+        case .windowAddedToSpace, .windowRemovedFromSpace:
+            switch (
+                payload.loadUnaligned(fromByteOffset: 0, as: UInt64.self).map(SpaceRecord.ID.init(rawValue:)), payload.loadUnaligned(fromByteOffset: MemoryLayout<UInt64>.size, as: CGWindowID.self)
+            ) {
+            case (let space?, let member?): .window(member, notification == .windowAddedToSpace ? .addedToSpace(space) : .removedFromSpace(space))
+            default: nil
+            }
         case .missionControlStateChanged: nil
         case .activeSpaceChanged: .activeSpaceChanged
-        case .frontmostApplicationChanged: pid.map(Self.frontmostApplicationChanged)
-        case .applicationUnresponsive, .applicationResponsive: pid.map { .application($0, isResponsive: notification == .applicationResponsive) }
+        case .frontmostApplicationChanged, .applicationUnresponsive, .applicationResponsive:
+            payload.loadUnaligned(fromByteOffset: 12, as: pid_t.self).map { pid in
+                notification == .frontmostApplicationChanged ? .frontmostApplicationChanged(pid: pid) : .application(pid, isResponsive: notification == .applicationResponsive)
+            }
         case .secureInputEnabled, .secureInputDisabled: .secureInputChanged(enabled: notification == .secureInputEnabled)
         }
     }
@@ -79,7 +83,7 @@ public enum WindowServerEvent: Hashable, Sendable {
 
 // --- [REGISTRATION]
 
-enum WindowServerNotificationRegistry {
+extension WindowServerNotification {
     private static let handlers = CallbackRegistry<(missionControl: @Sendable () -> Void, event: @Sendable (WindowServerEvent) -> Void)>()
 
     private static let notify: @Sendable @convention(c) (UInt32, UnsafeRawPointer?, Int, UnsafeMutableRawPointer?, Int32) -> Void = { raw, data, length, context, _ in
@@ -96,14 +100,14 @@ enum WindowServerNotificationRegistry {
     }
 
     static func subscribe(
-        _ kinds: Set<WindowServerNotification>, on connection: Int32, _ handler: (missionControl: @Sendable () -> Void, event: @Sendable (WindowServerEvent) -> Void)
+        _ kinds: Set<Self>, on connection: Int32, missionControl: @escaping @Sendable () -> Void, event: @escaping @Sendable (WindowServerEvent) -> Void
     ) throws(WindowServerError) -> @Sendable () -> Void {
         let operations: (register: sls_connection_notify_proc_registration, remove: sls_connection_notify_proc_registration) =
             switch unsafe (SLSRegisterConnectionNotifyProc, SLSRemoveConnectionNotifyProc) {
             case (let register?, let remove?): unsafe (register, remove)
             case (nil, _), (_, nil): throw .absent
             }
-        let registration = handlers.register(handler)
+        let registration = handlers.register((missionControl, event))
         let ordered = kinds.sorted { lhs, rhs in lhs.rawValue < rhs.rawValue }
         let refusal = ordered.enumerated().lazy.map { index, kind in (index: index, status: unsafe operations.register(connection, notify, kind.rawValue, registration.context)) }.first { entry in
             entry.status != .success

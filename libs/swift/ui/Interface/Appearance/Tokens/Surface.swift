@@ -138,7 +138,7 @@ private struct SurfaceModifier<Outline: Shape>: ViewModifier {
         case .opaque(let role):
             return Drawing(
                 fill: AnyShapeStyle(colors[role]), border: style.opaqueBorder.map { AnyShapeStyle(colors[$0]) }, elevation: role == .raisedSurface ? nil : .flat,
-                ground: Palette.grounds.contains(role) ? nil : colors[role])
+                ground: SolvedColorScheme.Role.grounds.contains(role) ? nil : colors[role])
         }
     }
 

@@ -1,7 +1,10 @@
 use core::assert_matches;
+use core::num::NonZero;
 use core::panic::Location;
+use std::sync::LazyLock;
 
 use approx::assert_abs_diff_eq;
+use gauss_quad::GaussLegendre;
 use jiff::{SignedDuration, Timestamp};
 use proptest::{prop_assert, prop_assert_eq, property_test};
 use rasm_site::solar::Sun;
@@ -20,6 +23,8 @@ use crate::errors::Failure;
 use crate::fixtures::{observation, place};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+static QUADRATURE: LazyLock<GaussLegendre> = LazyLock::new(|| GaussLegendre::new(const { NonZero::new(3).unwrap() }));
 
 fn start() -> Result<Timestamp, jiff::Error> { "2024-03-20T11:30:00Z".parse() }
 
@@ -184,7 +189,7 @@ fn wind_interpolation_crosses_north_along_the_shorter_arc(#[strategy = 1.0_f64..
 #[test]
 fn completed_extraterrestrial_irradiance_is_zero_at_night_and_near_solar_constant_at_noon() -> Result<(), Failure> {
     let start = start()?;
-    let filled = Hours::try_new(place(0.0, 0.0, 0.0)?, vec![hour(start, 0, 3600)?, hour(start, 43_200, 3600)?])?.lit(None, None)?.completed()?;
+    let filled = Hours::try_new(place(0.0, 0.0, 0.0)?, vec![hour(start, 0, 3600)?, hour(start, 43_200, 3600)?])?.lit(None, None)?.completed(&QUADRATURE)?;
     let records: &[Hour] = filled.as_ref();
     let horizontal = records[0].extraterrestrial_horizontal.ok_or(Location::caller())?.get::<watt_per_square_meter>();
     let normal = records[0].extraterrestrial_normal.ok_or(Location::caller())?.get::<watt_per_square_meter>();
@@ -216,7 +221,7 @@ fn erbs_1982_partitions_global_into_beam_and_diffuse(#[case] clearness: f64, #[c
     assert!(cosine > 0.95, "equinox midday cosine = {cosine}");
     let global = clearness * 1367.0 * cosine / distance.powi(2);
     let hours = Hours::try_new(sun, vec![Hour { global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(global)), ..hour(start, 0, 3600)? }])?;
-    let filled = hours.completed()?;
+    let filled = hours.completed(&QUADRATURE)?;
     let records: &[Hour] = filled.as_ref();
     let direct = records[0].direct_irradiance.ok_or(Location::caller())?.get::<watt_per_square_meter>();
     let diffuse = records[0].diffuse_irradiance.ok_or(Location::caller())?.get::<watt_per_square_meter>();
@@ -242,7 +247,7 @@ fn completion_recovers_the_missing_solar_component(#[case] direct: Option<f64>, 
         diffuse_irradiance: diffuse.map(HeatFluxDensity::new::<watt_per_square_meter>),
         ..interval
     }])?
-    .completed()?;
+    .completed(&QUADRATURE)?;
     let records: &[Hour] = filled.as_ref();
     assert_abs_diff_eq!(records[0].direct_irradiance.ok_or(Location::caller())?.get::<watt_per_square_meter>(), 500.0, epsilon = 1.0e-9);
     assert_abs_diff_eq!(records[0].diffuse_irradiance.ok_or(Location::caller())?.get::<watt_per_square_meter>(), 200.0, epsilon = 1.0e-9);
@@ -261,7 +266,7 @@ fn clark_allen_infrared_follows_the_energyplus_reference(#[case] cover: f64, #[c
         ..hour(start, 0, 3600)?
     }])?
     .lit(None, None)?
-    .completed()?;
+    .completed(&QUADRATURE)?;
     let records: &[Hour] = filled.as_ref();
     assert_abs_diff_eq!(records[0].infrared.ok_or(Location::caller())?.get::<watt_per_square_meter>(), infrared, epsilon = 0.02);
     Ok(())
@@ -278,7 +283,7 @@ fn completion_derives_saturation_dewpoint_but_retains_explicit_irradiance() -> R
         ..hour(start, 0, 3600)?
     }])?
     .lit(None, None)?
-    .completed()?;
+    .completed(&QUADRATURE)?;
     let records: &[Hour] = filled.as_ref();
     let dewpoint = records[0].dew_point.ok_or(Location::caller())?.get::<degree_celsius>();
     assert_abs_diff_eq!(dewpoint, 23.0, epsilon = 1.0e-5);

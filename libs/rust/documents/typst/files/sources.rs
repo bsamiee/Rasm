@@ -5,7 +5,7 @@ use typst::foundations::Bytes;
 use typst_library::diag::FileResult;
 use typst_syntax::{FileId, Source};
 
-use super::{Cache, Slot, Storage, missing, parse};
+use super::{Cache, Slot, Storage, missing};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -68,9 +68,9 @@ impl Sources {
 }
 
 impl Storage for Sources {
-    fn source(&self, id: FileId) -> FileResult<Source> { self.get(id).ok_or_else(|| missing(id))?.source(id) }
+    fn source(&self, id: FileId) -> FileResult<Source> { self.get(id).ok_or_else(|| missing(id))?.slot.parse(id) }
 
-    fn file(&self, id: FileId) -> FileResult<Bytes> { self.get(id).ok_or_else(|| missing(id))?.bytes.clone() }
+    fn file(&self, id: FileId) -> FileResult<Bytes> { self.get(id).ok_or_else(|| missing(id))?.slot.bytes.clone() }
 
     fn source_file(&self, id: FileId) -> (FileResult<Source>, FileResult<Bytes>) {
         self.get(id).map_or_else(
@@ -78,7 +78,7 @@ impl Storage for Sources {
                 let error = missing(id);
                 (Err(error.clone()), Err(error))
             },
-            |file| (file.source(id), file.bytes.clone()),
+            |file| (file.slot.parse(id), file.slot.bytes.clone()),
         )
     }
 }
@@ -86,41 +86,17 @@ impl Storage for Sources {
 // --- [SOURCE_TEXT]
 
 #[derive(Debug)]
-enum Parsed {
-    Observed { source: FileResult<Source>, read_bytes: bool },
-    Derived(OnceLock<FileResult<Source>>),
-}
-
-#[derive(Debug)]
 struct File {
-    bytes: FileResult<Bytes>,
-    source: Parsed,
+    read_source: bool,
+    slot: Slot,
 }
 
 impl From<Slot> for File {
-    fn from(value: Slot) -> Self {
-        Self {
-            bytes: value.bytes,
-            source: value.source.into_inner().map_or_else(|| Parsed::Derived(OnceLock::new()), |source| Parsed::Observed { source, read_bytes: value.read_bytes.into_inner().is_some() }),
-        }
-    }
+    fn from(value: Slot) -> Self { Self { read_source: value.source.get().is_some(), slot: value } }
 }
 
 impl File {
-    const fn dependency(&self) -> Dependency<'_> {
-        match &self.source {
-            Parsed::Observed { source, read_bytes } => Dependency { bytes: &self.bytes, source: Some(source), read_bytes: *read_bytes },
-            Parsed::Derived(_) => Dependency { bytes: &self.bytes, source: None, read_bytes: true },
-        }
-    }
-
-    fn source(&self, id: FileId) -> FileResult<Source> {
-        match &self.source {
-            Parsed::Observed { source, .. } => source,
-            Parsed::Derived(source) => source.get_or_init(|| self.bytes.as_ref().map_err(Clone::clone).and_then(|bytes| parse(id, bytes))),
-        }
-        .clone()
-    }
+    fn dependency(&self) -> Dependency<'_> { Dependency { bytes: &self.slot.bytes, source: self.slot.source.get().filter(|_| self.read_source), read_bytes: self.slot.read_bytes.get().is_some() } }
 }
 
 // --- [FILE_READS]

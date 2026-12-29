@@ -43,8 +43,8 @@ where
     V: Send + 'static,
 {
     #[must_use]
-    pub fn new(retention: SignedDuration, tracker: TaskTracker) -> Arc<Self> {
-        Arc::new(Self { store: Mutex::new(Store { live: BTreeMap::new(), ended: VecDeque::new() }), started: Timestamp::now(), retention, tracker })
+    pub fn new(retention: SignedDuration, history: usize, tracker: TaskTracker) -> Arc<Self> {
+        Arc::new(Self { store: Mutex::new(Store { live: BTreeMap::new(), ended: VecDeque::new(), history }), started: Timestamp::now(), retention, tracker })
     }
 
     pub fn hold(self: &Arc<Self>, handle: K, value: V) {
@@ -95,14 +95,16 @@ where
 struct Store<K, V> {
     live: BTreeMap<K, (V, Instant, AbortOnDropHandle<()>)>,
     ended: VecDeque<(K, Ending, Timestamp)>,
+    history: usize,
 }
 
 impl<K: Ord, V> Store<K, V> {
     fn end(&mut self, handle: &K, by: Ending) -> Option<(V, Instant, AbortOnDropHandle<()>)> {
-        const ENDED: usize = 64;
         let (registered, held) = self.live.remove_entry(handle)?;
-        self.ended.push_front((registered, by, Timestamp::now()));
-        self.ended.truncate(ENDED);
+        (self.history > 0).then(|| {
+            self.ended.truncate(self.history - 1);
+            self.ended.push_front((registered, by, Timestamp::now()));
+        });
         Some(held)
     }
 

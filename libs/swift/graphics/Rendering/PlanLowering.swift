@@ -5,24 +5,17 @@ internal import ShadingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct PlanContent: Equatable, Sendable {
-    struct Region: Equatable, Sendable {
-        let origin: SIMD3<UInt32>
-        let extent: SIMD3<UInt32>
-
-        init(_ region: scheduling_region) {
-            origin = SIMD3(region.origin.0, region.origin.1, region.origin.2)
-            extent = SIMD3(region.extent.0, region.extent.1, region.extent.2)
-        }
-
-        var record: scheduling_region { scheduling_region(origin: (origin.x, origin.y, origin.z), extent: (extent.x, extent.y, extent.z)) }
-    }
-
-    let regions: [Region]
+    let regions: [scheduling_region]
     let kind: scheduling_resource_kind
     let format: MTLPixelFormat
     let extent: SIMD3<Int>
     let levels: Int
     let bytes: Int
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.kind == rhs.kind && lhs.format == rhs.format && lhs.extent == rhs.extent && lhs.levels == rhs.levels && lhs.bytes == rhs.bytes
+            && lhs.regions.elementsEqual(rhs.regions) { left, right in left.origin == right.origin && left.extent == right.extent }
+    }
 
     var type: MTLTextureType {
         switch kind {
@@ -59,9 +52,8 @@ struct PlanContent: Equatable, Sendable {
     fileprivate init(_ stated: scheduling_resource) {
         unsafe (source, role, pair, identity, isZeroed) = (stated.source, stated.role, stated.pair, stated.identity, stated.zeroed != 0)
         content = unsafe PlanContent(
-            regions: listed(stated.regions, stated.region_count).map(PlanContent.Region.init), kind: stated.kind,
-            format: MTLPixelFormat(rawValue: UInt(stated.format.rawValue)) ?? .invalid, extent: SIMD3(Int(stated.extent.0), Int(stated.extent.1), Int(stated.extent.2)),
-            levels: max(Int(stated.levels), 1), bytes: Int(clamping: stated.bytes))
+            regions: listed(stated.regions, stated.region_count), kind: stated.kind, format: MTLPixelFormat(rawValue: UInt(stated.format.rawValue)) ?? .invalid,
+            extent: SIMD3(Int(stated.extent.0), Int(stated.extent.1), Int(stated.extent.2)), levels: max(Int(stated.levels), 1), bytes: Int(clamping: stated.bytes))
         unsafe made = stated.made
     }
 }
@@ -101,9 +93,9 @@ private struct PlanTouches {
     private var places: [SIMD3<UInt32>] { targets.map { target in SIMD3(target.resource, max(target.level, 1), max(target.plane, 1)) } }
 
     func joins(_ group: ArraySlice<Self>) -> Bool {
-        let written = Set(group.flatMap(\.all).filter { !$0.access.writes.isEmpty }.map(\.number))
         let isContinued = !targets.isEmpty && places == group.first?.places && hasDepth == group.first?.hasDepth && targets.allSatisfy { $0.access != .written }
-        return isContinued && written.union(targets.map(\.resource)).isDisjoint(with: bound.map(\.number))
+        let read = Set(bound.map(\.number))
+        return isContinued && read.isDisjoint(with: targets.lazy.map(\.resource)) && !group.contains { step in step.bound.contains { !$0.access.writes.isEmpty && read.contains($0.number) } }
     }
 }
 
@@ -112,7 +104,7 @@ private struct PlanTouches {
 @safe struct PlanStorage: ~Copyable {
     private let bytes: UnsafeMutableRawBufferPointer
 
-    init(count: Int = 1 << 15) { unsafe bytes = .allocate(byteCount: count, alignment: 16) }
+    init(count: Int = 1 << 15) { unsafe bytes = .allocate(byteCount: count, alignment: RecordArena.alignment) }
 
     deinit { unsafe bytes.deallocate() }
 
@@ -150,7 +142,7 @@ extension [PlanTouches] {
         let touched = groups.enumerated().flatMap { number, steps in steps.flatMap { step in self[step].all.map { touch in (group: number, step: step, touch: touch) } } }
         return Dictionary(grouping: touched) { entry in Int(entry.touch.number) - 1 }.mapValues { entries in
             PlanUse(
-                groups: entries[0].group...entries[entries.count - 1].group, usage: entries.reduce(into: []) { usage, entry in usage.formUnion(entry.touch.usage) },
+                groups: entries[0].group...entries[entries.count - 1].group, usage: entries.reduce([]) { usage, entry in usage.union(entry.touch.usage) },
                 isWritten: entries.contains { !$0.touch.access.writes.isEmpty }, needsContent: entries.contains { $0.step == entries[0].step && !$0.touch.access.reads.isEmpty })
         }
     }
@@ -224,19 +216,20 @@ extension TransientPool {
             case (let use?, .next), (let use?, .caller): return try bound(resource, as: use, of: plan, filling: filled)
             }
         }
-        places.compactMap { $0?.texture }.forEach { texture in
-            VolumePages.of(texture).map { pages in changes.mappings[ObjectIdentifier(texture)] = (texture, pages) }
-        }
+        places.compactMap { $0?.texture }.forEach { texture in VolumePages.of(texture).map { pages in changes.mappings[ObjectIdentifier(texture)] = (texture, pages) } }
         let isLent = zip(resources, places).map { resource, place in place == nil && resource.source != .previous }
+        let ordered = uses.sorted { left, right in left.key < right.key }
+        let starts = Dictionary(grouping: ordered, by: \.value.groups.lowerBound)
+        let ends = Dictionary(grouping: ordered.filter { isLent[$0.key] }, by: \.value.groups.upperBound)
         let passes = try groups.enumerated().map { number, group throws(RenderingError) -> [Pass] in
-            let entering = uses.filter { $1.groups.lowerBound == number }.sorted { left, right in left.key < right.key }
+            let entering = starts[number] ?? []
             _ = try entering.filter { index, _ in isLent[index] }.map { index, use throws(RenderingError) in places[index] = try lend(resources[index].content, use.usage, storage: use.storage) }
             let clears = entering.filter { index, _ in resources[index].isZeroed }.compactMap { index, _ in
                 places[index]?.placement.map { placed in Pass.fill(placed.buffer, range: placed.offset..<(placed.offset + resources[index].content.bytes), value: 0) }
             }
-            let isEnding = isLent.enumerated().map { index, isLent in isLent && uses[index]?.groups.upperBound == number }
-            let pass = try unsafe pass(running: steps[group], in: places, isEnding: isEnding, of: plan)
-            zip(places, isEnding).forEach { place, isEnding in (isEnding ? place?.allocation : nil).map { giveBack($0) } }
+            let ending = ends[number]?.map(\.key) ?? []
+            let pass = try unsafe pass(running: steps[group], in: places, ending: ending, of: plan)
+            ending.compactMap { places[$0]?.allocation }.forEach { giveBack($0) }
             return clears + [pass]
         }
         let settled = zip(resources, zip(places, isLent)).compactMap { resource, place -> (resource: PlanResource, place: Pass.Plan.Resource)? in
@@ -314,7 +307,7 @@ extension TransientPool {
 
     // --- [PASSES]
 
-    private mutating func pass(running group: ArraySlice<scheduling_pass>, in places: [Pass.Plan.Resource?], isEnding: [Bool], of plan: Pass.Plan) throws(RenderingError) -> Pass {
+    private mutating func pass(running group: ArraySlice<scheduling_pass>, in places: [Pass.Plan.Resource?], ending: [Int], of plan: Pass.Plan) throws(RenderingError) -> Pass {
         let step = unsafe group[group.startIndex]
         let function = unsafe String(cString: step.function)
         let weight = unsafe group.reduce(0.0) { total, step in unsafe total + (step.weight > 0 ? Double(step.weight) : 1) }
@@ -325,14 +318,14 @@ extension TransientPool {
                 command.allowsSpareArguments = true
                 return command
             }
-            return Pass.render(descriptor: unsafe .drawing(draw.pointee, in: places, isEnding: isEnding), label: function, weight: weight) { commands }
+            return Pass.render(descriptor: unsafe .drawing(draw.pointee, in: places, ending: ending), label: function, weight: weight) { commands }
         case nil:
             let origin = unsafe SIMD3(step.origin.0, step.origin.1, step.origin.2)
             let start: [Pass.Binding: Pass.Argument] = origin == .zero ? [:] : [.buffer(Int(shading_grid_origin_slot)): .value(origin)]
             let bindings = try unsafe arguments(of: step, at: .main, in: places, reaching: plan.reaching).merging(start) { _, start in start }
             var pass = try unsafe Pass(
-                function, bindings: bindings, library: plan.library, constants: constants(step.constants, step.constant_count), linkage: FunctionLinkage(step),
-                grid: Pass.Grid(step, in: places), cut: step.cut, weight: weight)
+                function, bindings: bindings, library: plan.library, constants: constants(step.constants, step.constant_count), linkage: FunctionLinkage(step), grid: Pass.Grid(step, in: places),
+                cut: step.cut, weight: weight)
             pass.allowsSpareArguments = true
             return pass
         }
@@ -440,7 +433,7 @@ extension Pass.Grid {
 }
 
 extension MTL4RenderPassDescriptor {
-    fileprivate static func drawing(_ draw: scheduling_draw, in places: [Pass.Plan.Resource?], isEnding: [Bool]) -> sending MTL4RenderPassDescriptor {
+    fileprivate static func drawing(_ draw: scheduling_draw, in places: [Pass.Plan.Resource?], ending: [Int]) -> sending MTL4RenderPassDescriptor {
         func attach(_ target: scheduling_target, to attachment: MTLRenderPassAttachmentDescriptor?) {
             let place = Int(target.resource) - 1
             let texture = places.at(target.resource)?.texture
@@ -450,7 +443,7 @@ extension MTL4RenderPassDescriptor {
             attachment?.slice = isVolume ? 0 : plane
             attachment?.depthPlane = isVolume ? plane : 0
             attachment?.loadAction = target.access == .written ? .clear : .load
-            attachment?.storeAction = isEnding.indices.contains(place) && isEnding[place] ? .dontCare : .store
+            attachment?.storeAction = ending.contains(place) ? .dontCare : .store
         }
         let descriptor = MTL4RenderPassDescriptor()
         unsafe listed(draw.targets, draw.target_count).enumerated().forEach { index, target in
@@ -509,9 +502,7 @@ extension FunctionLinkage {
 
 extension FunctionLinkage.Chain {
     fileprivate init(_ stated: scheduling_chain) {
-        let steps = unsafe listed(stated.steps, stated.step_count).map { step in
-            unsafe Step(String(cString: step.name), constants: constants(step.constants, step.constant_count))
-        }
+        let steps = unsafe listed(stated.steps, stated.step_count).map { step in unsafe Step(String(cString: step.name), constants: constants(step.constants, step.constant_count)) }
         unsafe self.init(name: String(cString: stated.name), steps: steps, advance: stated.advance.map { name in unsafe String(cString: name) }, inputs: Int(stated.inputs))
     }
 }

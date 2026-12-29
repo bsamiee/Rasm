@@ -15,15 +15,11 @@ use num_dual::{Dual, DualDVec64, DualNum, DualStruct, implicit_derivative, jacob
 use rasm_stats::Bounds;
 use rayon::iter::{IntoParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _, once};
 use rayon::slice::ParallelSlice as _;
-use typed_floats::as_const;
 use typed_floats::tf64::StrictlyPositiveFinite;
 use validated::Validated;
 
+use crate::TOLERANCE;
 use crate::errors::{AnalysisError, Input, RootSource, refused_sites};
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-pub(crate) const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, almost::F64_TOLERANCE);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -187,17 +183,21 @@ pub fn polynomial(coefficients: &[f64]) -> Result<Vec<Root>, NEVec<AnalysisError
     balance_parlett_reinsch(&mut companion);
 
     let order = degree as f64;
-    let horner =
-        |at: Complex<f64>| significant.iter().rev().fold((Complex::<f64>::ZERO, Complex::<f64>::ZERO), |(value, slope), &coefficient| (value * at + coefficient / largest, slope * at + value));
+    let evaluate = |at: Complex<f64>| {
+        let (value, slope) = significant.iter().rev().fold((Complex::<f64>::ZERO, Complex::<f64>::ZERO), |(value, slope), &coefficient| (value * at + coefficient / largest, slope * at + value));
+        (at, value, slope)
+    };
     let roots = MatRef::from_column_major_slice(companion.as_slice(), degree, degree).eigenvalues().map_err(|EvdError::NoConvergence| NEVec::from(AnalysisError::NoConvergence))?;
     Ok(roots
         .into_iter()
         .map(|root| {
-            let polished = (0..2).fold(root * scale, |at, _| {
-                let (value, slope) = horner(at);
-                Some(at - value / slope).filter(|next| next.is_finite()).unwrap_or(at)
-            });
-            let (value, slope) = horner(polished);
+            let initial = evaluate(root * scale);
+            let (polished, value, slope) = iter::successors(Some(initial), |&(at, value, slope)| {
+                let next = at - value / slope;
+                next.is_finite().then(|| evaluate(next)).filter(|(_, candidate, _)| candidate.norm() < value.norm())
+            })
+            .last()
+            .unwrap_or(initial);
             let error = (order * value.norm() / slope.norm()).max(f64::EPSILON * polished.norm());
             Root { value: polished, error: Some(error).filter(|error| error.is_finite()).unwrap_or_else(|| almost::F64_TOLERANCE * polished.norm()) }
         })
@@ -209,7 +209,7 @@ pub fn real(coefficients: &[f64], interval: RangeInclusive<f64>) -> Result<Vec<f
     polynomial(coefficients).map(|roots| {
         roots
             .into_iter()
-            .filter(|&Root { value, error }| value.im.abs() <= error && RangeInclusive { start: interval.start - error, last: interval.last + error }.contains(&value.re))
+            .filter(|&Root { value, error }| !interval.is_empty() && value.im.abs() <= error && RangeInclusive { start: interval.start - error, last: interval.last + error }.contains(&value.re))
             .map(|Root { value, .. }| value.re.clamp(interval.start, interval.last))
             .sorted_by(f64::total_cmp)
             .dedup_by(|&left, &right| almost::equal(left, right))
@@ -228,7 +228,7 @@ where F: Fn(DVector<DualDVec64>) -> DVector<DualDVec64> {
     let tolerance = newton.tolerance.get();
     let evaluate = |point: DVector<DualDVec64>| {
         let values = equations(point);
-        (values.len() == dimensions).ok_or(AnalysisError::Shape { input: Input::Equations, expected: dimensions, found: values.len() }).map(|()| values)
+        Input::Equations.expects(dimensions, values.len()).map(|()| values)
     };
     let dampings = iter::successors(Some(1.0_f64), |&damping| Some(damping / 2.0).filter(|&next| next >= f64::EPSILON));
     let residual = |point: &DVector<f64>| evaluate(point.map(DualDVec64::from_re)).map(|values| magnitude(values.iter().map(|value| value.re)));

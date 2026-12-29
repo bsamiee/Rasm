@@ -59,27 +59,18 @@ struct TokenList<Token: Hashable> {
 }
 
 public struct TokenField<Token: Hashable>: View {
-    private let title: LocalizedStringResource
-    @Binding private var tokens: [Token]
-    private let prompt: LocalizedStringResource?
-    private let separators: CharacterSet
-    private let list: TokenList<Token>
-    private let suggestions: (String) -> [Token]
-
+    private let field: @MainActor (Binding<TokenList<Token>.Refusal?>) -> TokenFieldHost<Token>
     @State private var refusal: TokenList<Token>.Refusal?
 
     public init(
         _ title: LocalizedStringResource, tokens: Binding<[Token]>, prompt: LocalizedStringResource? = nil, limit: Int? = nil, separators: CharacterSet = CharacterSet(charactersIn: ",\n"),
         label: @escaping (Token) -> String, parse: @escaping (String) -> Token?, suggestions: @escaping (String) -> [Token] = { _ in [] }
     ) {
-        (self.title, _tokens, self.prompt, self.separators, self.suggestions) = (title, tokens, prompt, separators, suggestions)
-        list = TokenList(limit: limit, label: label, parse: parse)
+        let list = TokenList(limit: limit, label: label, parse: parse)
+        field = { TokenFieldHost(title: title, tokens: tokens, prompt: prompt, separators: separators, list: list, suggestions: suggestions, refusal: $0) }
     }
 
-    public var body: some View {
-        TokenFieldHost(title: title, tokens: $tokens, prompt: prompt, separators: separators, list: list, suggestions: suggestions, refusal: $refusal).fieldFrame().fieldValidation(
-            refusal.map { refusal in .warning(refusal.message) } ?? .valid)
-    }
+    public var body: some View { field($refusal).fieldFrame().fieldValidation(refusal.map { .warning($0.message) } ?? .valid) }
 }
 
 extension TokenField where Token == String {

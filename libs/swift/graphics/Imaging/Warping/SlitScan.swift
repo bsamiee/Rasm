@@ -6,6 +6,6 @@ public import Rendering
 
 extension imaging_slit_scan {
     public func plan(of picture: any MTLTexture, into shown: any MTLTexture, on stream: Pass.Plan.Stream? = nil, step: Int? = nil) -> Pass.Plan {
-        Pass.Plan(unsafe imaging_slit_scan_plan, self, reading: [imaging_slit_scan_role.picture: .texture(picture)], writing: [.shown: .texture(shown)], stream: stream, step: step, library: .imaging)
+        Pass.Plan(unsafe imaging_slit_scan_plan, self, sampling: [imaging_slit_scan_role.picture: picture], writing: [.shown: shown], stream: stream, step: step)
     }
 }

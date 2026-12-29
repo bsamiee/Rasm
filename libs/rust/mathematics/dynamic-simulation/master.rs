@@ -1,7 +1,7 @@
 use core::iter;
 use core::ops::{ControlFlow, Range};
 use core::sync::atomic::{AtomicBool, Ordering};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 
 use itertools::Itertools as _;
 use nalgebra::DMatrix;
@@ -34,12 +34,11 @@ pub enum Subsystem {
 
 impl Subsystem {
     pub fn set(&mut self, values: impl IntoIterator<Item = (usize, f64)>) -> Result<(), NEVec<DynamicsError>> {
-        let (references, values): (Vec<_>, Vec<_>) = values.into_iter().unzip();
-        references
-            .iter()
-            .filter(|&&reference| !self.as_ref().get(reference).is_some_and(|port| port.causality != Causality::Output))
-            .map(|&reference| Err(DynamicsError::Reference { reference }))
-            .collect::<Validated<(), _>>()
+        let ports = self.as_ref();
+        let (references, values) = values
+            .into_iter()
+            .map(|(reference, value)| ports.get(reference).is_some_and(|port| port.causality != Causality::Output).then_some((reference, value)).ok_or(DynamicsError::Reference { reference }))
+            .collect::<Validated<(Vec<_>, Vec<_>), _>>()
             .ok()?;
         match self {
             #[cfg(feature = "fmu")]
@@ -227,10 +226,13 @@ fn route(subsystems: &[Subsystem], connections: &[Connection], probes: &[Endpoin
         .collect::<Validated<Vec<_>, _>>()
         .ok()?;
 
-    let sources = connections.iter().map(|connection| connection.source).chain(probes.iter().copied()).collect::<BTreeSet<_>>();
     let mut routes = Vec::from_fn(subsystems.len(), |_| Route::default());
-    let slots = sources
-        .into_iter()
+    let slots = connections
+        .iter()
+        .map(|connection| connection.source)
+        .chain(probes.iter().copied())
+        .sorted_unstable()
+        .dedup()
         .enumerate()
         .map(|(slot, endpoint)| {
             let route = &mut routes[endpoint.subsystem];

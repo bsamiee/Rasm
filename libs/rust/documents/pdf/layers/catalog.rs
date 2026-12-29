@@ -2,9 +2,7 @@ use core::borrow::Borrow;
 use core::iter;
 use std::collections::HashMap;
 
-use hayro_syntax::object::dict::keys::{
-    AS, BASE_STATE, D, FORM, NAME, OC, OCG, OCGS, OCPROPERTIES, OFF, ON, ORDER, PRINT, PRINT_STATE, PROPERTIES, ROOT, SUBTYPE, TYPE, USAGE, VERSION, VIEW, VIEW_STATE, XOBJECT,
-};
+use hayro_syntax::object::dict::keys::{AS, BASE_STATE, D, FORM, NAME, OC, OCG, OCGS, OCPROPERTIES, OFF, ON, ORDER, PRINT, PROPERTIES, ROOT, SUBTYPE, TYPE, USAGE, VERSION, VIEW, XOBJECT};
 use indexmap::{IndexMap, IndexSet};
 use itertools::{Either, Itertools as _};
 use krilla::configure::{Archival, PdfVersion};
@@ -13,9 +11,9 @@ use lopdf::{Dictionary, Object, ObjectId, decode_text_string, dictionary, text_s
 use pdf_oxide::compliance::PdfUaLevel;
 use rasm_drawing::Visibility;
 
-use super::{CATEGORY, CONFIGS, EVENT, Group, applications, configuration, entries, identifiers, listed, properties};
+use super::{CATEGORY, CONFIGS, EVENT, Event, Group, applications, configuration, entries, identifiers, properties};
 use crate::conformance::{self, Standard};
-use crate::objects::{entry, nested, place, resolved, resources, streams, version};
+use crate::objects::{entry, listed, nested, place, resolved, resources, streams, version};
 use crate::{Document, PdfError, Refusal};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -99,7 +97,8 @@ fn edits(structure: &lopdf::Document, ocgs: &[(ObjectId, Group)], application: O
 fn definition(structure: &lopdf::Document, mut ocg: Dictionary, group: &Group) -> Result<Dictionary, lopdf::Error> {
     let subdictionary = |parent: &Dictionary, key: &[u8]| nested(structure, parent, &[key]).map(|found| found.cloned().unwrap_or_default());
     let mut usage = subdictionary(&ocg, USAGE)?;
-    [(PRINT, PRINT_STATE, group.print), (VIEW, VIEW_STATE, group.view)].into_iter().try_for_each(|(category, key, visibility)| {
+    [(Event::Print, group.print), (Event::View, group.view)].into_iter().try_for_each(|(event, visibility)| {
+        let [category, key] = event.keys();
         let state = match visibility {
             Visibility::Visible => ON,
             Visibility::Hidden => OFF,
@@ -116,7 +115,7 @@ fn definition(structure: &lopdf::Document, mut ocg: Dictionary, group: &Group) -
 
 // --- [CONFIGURATION]
 
-pub(super) fn save(document: &Document, selected: usize, name: &str, hidden: impl Fn(ObjectId) -> bool) -> Result<Document, PdfError> {
+pub(super) fn save(document: &Document, selected: usize, name: &str, visibility: impl Fn(ObjectId) -> Option<Visibility>) -> Result<Document, PdfError> {
     (!name.trim().is_empty()).ok_or_else(|| pdf_oxide::Error::InvalidOperation("an optional content configuration needs a name".to_owned()))?;
     let prior = document.structure()?;
     let root = prior.trailer.get(ROOT)?.as_reference()?;
@@ -128,7 +127,7 @@ pub(super) fn save(document: &Document, selected: usize, name: &str, hidden: imp
         .ok_or_else(|| pdf_oxide::Error::InvalidOperation(format!("the default optional content configuration already uses {name:?}")))?;
     let mut active = configuration(prior, &properties, selected)?.cloned().unwrap_or_default();
     active.set(NAME, text_string(name));
-    identifiers(prior)?.process_results(|groups| states(&mut active, groups, hidden))?;
+    identifiers(prior)?.process_results(|groups| states(&mut active, groups, visibility))?;
     let preserved = applications(prior, &active)?
         .map(|rule| {
             let rule = rule?;
@@ -156,8 +155,11 @@ pub(super) fn save(document: &Document, selected: usize, name: &str, hidden: imp
     document.revised([(root, Object::Dictionary(catalog))])
 }
 
-pub(super) fn states(config: &mut Dictionary, groups: impl Iterator<Item = ObjectId>, hidden: impl Fn(ObjectId) -> bool) {
-    let (off, on): (Vec<_>, Vec<_>) = groups.map(Object::Reference).partition(|group| matches!(group, Object::Reference(id) if hidden(*id)));
+pub(super) fn states(config: &mut Dictionary, groups: impl Iterator<Item = ObjectId>, visibility: impl Fn(ObjectId) -> Option<Visibility>) {
+    let (off, on): (Vec<_>, Vec<_>) = groups.partition_map(|id| match visibility(id) {
+        Some(Visibility::Hidden) => Either::Left(Object::Reference(id)),
+        Some(Visibility::Visible) | None => Either::Right(Object::Reference(id)),
+    });
     config.set(BASE_STATE, Object::Name(ON.to_vec()));
     config.set(ON, on);
     config.set(OFF, off);
@@ -251,19 +253,34 @@ fn unaffected(structure: &lopdf::Document, usage: &Dictionary, registered: &Inde
 // --- [PAGE_CONTENT]
 
 pub(crate) fn bind(structure: &mut lopdf::Document, sheets: &[ObjectId], pages: &[Vec<(Group, usize)>], application: Option<&str>) -> Result<(), PdfError> {
-    let registered = pages.iter().flat_map(|groups| occurrences(groups)).map(|(key, _)| key).collect::<IndexSet<_>>();
-    let ocgs = registered.iter().map(|&(group, _)| structure.try_add_object(dictionary! { TYPE => Object::Name(OCG.to_vec()) }).map(|id| (id, group.clone()))).collect::<Result<Vec<_>, _>>()?;
+    let mut registered = IndexSet::new();
+    let bindings = pages
+        .iter()
+        .map(|groups| {
+            let mut counts = HashMap::new();
+            groups
+                .iter()
+                .filter_map(|(group, forms)| {
+                    let count = counts.entry(group).or_insert(0_usize);
+                    *count += 1;
+                    let (index, _) = registered.insert_full((group, *count));
+                    (*forms > 0).then_some((index, *forms))
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let ocgs = registered.into_iter().map(|(group, _)| structure.try_add_object(dictionary! { TYPE => Object::Name(OCG.to_vec()) }).map(|id| (id, group.clone()))).collect::<Result<Vec<_>, _>>()?;
     let updates = edits(structure, &ocgs, application)?;
     structure.objects.extend(updates);
 
-    iter::zip(sheets, pages).filter(|(_, layers)| layers.iter().any(|(_, forms)| *forms > 0)).try_for_each(|(&page, layers)| {
-        let bound = occurrences(layers)
-            .filter(|(_, forms)| *forms > 0)
-            .map(|(key, forms)| {
-                let id = ocgs[registered.get_index_of(&key).ok_or(lopdf::Error::ObjectIdMismatch)?].0;
-                Ok::<_, lopdf::Error>((format!("oc{}", id.0).into_bytes(), id, forms))
+    iter::zip(sheets, bindings).filter(|(_, layers)| !layers.is_empty()).try_for_each(|(&page, layers)| {
+        let bound = layers
+            .into_iter()
+            .map(|(index, forms)| {
+                let id = ocgs[index].0;
+                (format!("oc{}", id.0).into_bytes(), id, forms)
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Vec<_>>();
         let mut pending = bound.iter().flat_map(|(name, _, count)| iter::repeat_n(name, *count));
         let content = streams::joined(structure, page)?.unwrap_or_default();
         let figures = resources(structure, page)?.map(|resources| nested(structure, resources, &[XOBJECT])).transpose()?.flatten();
@@ -294,13 +311,4 @@ fn form_invocation(structure: &lopdf::Document, figures: Option<&Dictionary>, op
         }
         _ => Ok(false),
     }
-}
-
-fn occurrences(groups: &[(Group, usize)]) -> impl Iterator<Item = ((&Group, usize), usize)> {
-    let mut counts = HashMap::new();
-    groups.iter().map(move |(group, forms)| {
-        let seen = counts.entry(group).or_insert(0_usize);
-        *seen += 1;
-        ((group, *seen), *forms)
-    })
 }

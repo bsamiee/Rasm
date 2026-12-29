@@ -13,7 +13,7 @@ use crate::state::Role;
 // --- [VALUES] --------------------------------------------------------------------------
 
 const HTTP_TIMEOUT: Duration = Duration::from_mins(1);
-pub(crate) const LABEL_NO_ENVIRONMENT: &str = "navgan.no-env";
+pub(crate) const LABEL_NO_ENVIRONMENT: &str = namespaced!("no-env");
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -82,4 +82,4 @@ pub(crate) fn connect() -> Result<Client, AppError> {
     Ok(Client::from_env(http)?)
 }
 
-pub(crate) fn upload_timeout(bytes: u64) -> Duration { HTTP_TIMEOUT + Duration::from_secs(bytes / (16 * 1024)) }
+pub(crate) fn upload_timeout(bytes: u64) -> Duration { HTTP_TIMEOUT + Duration::from_secs(bytes / (16 * bytesize::KIB)) }

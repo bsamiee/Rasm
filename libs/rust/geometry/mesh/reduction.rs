@@ -1,4 +1,5 @@
-use std::collections::{HashMap, HashSet};
+use core::cmp;
+use std::collections::HashMap;
 use std::io::Cursor;
 
 use itertools::{Either, Itertools as _};
@@ -85,13 +86,12 @@ pub fn reduce(reduction: Reduction, lock: impl FnMut(usize) -> SimplifyVertex, m
                 }
             };
 
-            let mut edges = HashSet::with_capacity(reduced.flat_indices().len());
             let pinched = reduced
                 .indices()
                 .iter()
-                .flat_map(|&[first, second, third]| [[first, second], [second, third], [third, first]])
-                .filter(|&edge| !edges.insert(edge))
-                .map(|[start, end]| [start.min(end), start.max(end)])
+                .flat_map(|triangle| triangle.iter().copied().circular_array_windows())
+                .duplicates()
+                .map(|[start, end]| cmp::minmax(start, end))
                 .sorted_unstable()
                 .dedup()
                 .collect();
@@ -113,7 +113,7 @@ pub fn reduce_points(cloud: Cloud<'_>, target: usize) -> Vec<u32> {
     match target.min(points.len()) {
         0 => Vec::new(),
         target => {
-            let points = points.map(|point| Vector::from(point.coords));
+            let points = points.map(Vector::from);
             let (normalize, _) = normalization(Aabb::from_points(points.clone()));
             let positions = points.map(normalize).collect::<Vec<_>>();
             meshopt::simplify_points(&adapter(&positions), colors.map(Iterator::collect::<Vec<_>>).as_deref(), color_weight, target)

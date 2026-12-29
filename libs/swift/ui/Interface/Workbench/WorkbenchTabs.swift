@@ -103,8 +103,7 @@ public struct WorkbenchTabGroup<Document: Hashable & Sendable>: Equatable, Senda
 
     func retaining(_ admits: (WorkbenchTab<Document>) -> Bool) -> Self {
         let remaining = entries.filter { _, tab in admits(tab) }
-        let position = selected.flatMap { tab in entries.index(forKey: tab.id) } ?? 0
-        let selectedID = selected.flatMap { remaining[$0.id]?.id } ?? remaining.keys.dropFirst(position).first ?? remaining.keys.last
+        let selectedID = RovingFocus.reconcile(in: Array(remaining.keys), current: history.path.last, previousOrder: Array(entries.keys))
         let path = selectedID.map { history.path + [$0] } ?? []
         return Self(entries: remaining, history: NavigationHistory(path: path, forward: history.forward))
     }
@@ -176,7 +175,7 @@ public struct WorkbenchTabLayout<Pane: Hashable & Sendable, Document: Hashable &
 
     public func opening(_ tab: WorkbenchTab<Document>, in pane: Pane, canReplacePreview: (WorkbenchTab<Document>) -> Bool = { _ in false }) -> Self {
         switch (owner(of: tab.id), groups[pane]) {
-        case (let owner?, _): return selecting(tab.id, in: owner)
+        case (let owner?, _): return updating(owner.group.selecting(tab.id), in: owner.pane, activating: true)
         case (nil, let group?): return updating(group.inserting(tab, canReplacePreview: canReplacePreview), in: pane, activating: true)
         case (nil, nil): return self
         }
@@ -210,28 +209,19 @@ public struct WorkbenchTabLayout<Pane: Hashable & Sendable, Document: Hashable &
     public func moving(_ tab: WorkbenchTab<Document>.ID, to destination: Destination, allowsSplit: (Pane, Edge) -> Bool = { _, _ in true }) -> Self {
         switch (owner(of: tab), destination) {
         case (let source?, .group(let pane, let anchor)):
-            let target = groups[pane]
-            return switch (groups[source], target, anchor == tab || anchor.map { target?[$0] == nil } == true) {
-            case (let origin?, let target?, false):
-                origin[tab].map { entry in
-                    let retained = source == pane ? groups : groups.merging([source: origin.removing(tab)]) { _, updated in updated }
-                    let moved = target.inserting(entry, before: anchor)
-                    let window = activated(pane, allows: allowsSplit)
-                    return window.activePane == pane ? Self(admitted: window, groups: retained.merging([pane: moved]) { _, updated in updated }, closed: closed) : self
-                } ?? self
-            default: self
+            switch groups[pane] {
+            case let target? where anchor != tab && (anchor.map { target[$0] != nil } ?? true):
+                let window = activated(pane, allows: allowsSplit)
+                let moved = target.inserting(source.entry, before: anchor)
+                let updates = source.pane == pane ? [pane: moved] : [source.pane: source.group.removing(tab), pane: moved]
+                return window.activePane == pane ? Self(admitted: window, groups: groups.merging(updates) { _, updated in updated }, closed: closed) : self
+            default: return self
             }
-        case (let source?, .split(let pane, let target, let placement)):
+        case (let source?, .split(let pane, let target, let placement)) where groups[pane] == nil && !window.tree.isEmpty:
             let tree = window.tree.inserting(pane, relativeTo: target, placement: placement, allows: allowsSplit)
-            return switch (groups[pane], groups[source], tree != window.tree) {
-            case (nil, let origin?, true) where window.tree.contains(target):
-                origin[tab].map { entry in
-                    let moved = groups.merging([source: origin.removing(tab), pane: WorkbenchTabGroup([entry])]) { _, updated in updated }
-                    return Self(admitted: window.replacingTree(tree, activating: pane), groups: moved, closed: closed)
-                } ?? self
-            default: self
-            }
-        case (nil, _): return self
+            let updates = [source.pane: source.group.removing(tab), pane: WorkbenchTabGroup([source.entry])]
+            return tree == window.tree ? self : Self(admitted: window.replacingTree(tree, activating: pane), groups: groups.merging(updates) { _, updated in updated }, closed: closed)
+        default: return self
         }
     }
 
@@ -253,7 +243,9 @@ public struct WorkbenchTabLayout<Pane: Hashable & Sendable, Document: Hashable &
         } ?? self
     }
 
-    func owner(of tab: WorkbenchTab<Document>.ID) -> Pane? { groups.first { _, group in group[tab] != nil }?.key }
+    func owner(of tab: WorkbenchTab<Document>.ID) -> (pane: Pane, group: WorkbenchTabGroup<Document>, entry: WorkbenchTab<Document>)? {
+        groups.firstNonNil { pane, group in group[tab].map { (pane, group, $0) } }
+    }
 
     private func activated(_ pane: Pane, allows: (Pane, Edge) -> Bool = { _, _ in true }) -> WorkbenchLayout<Pane> {
         window.replacingTree(window.tree.revealing(pane, beside: window.activePane, allows: allows), activating: pane)

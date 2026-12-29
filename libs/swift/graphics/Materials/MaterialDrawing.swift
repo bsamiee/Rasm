@@ -53,7 +53,10 @@ extension MaterialDesign {
 
         // --- [EDITS]
 
-        public func painted(_ letter: Int, at places: [Int]) -> Edit { stated(squares.indices.map { square in places.contains(square) ? letter : squares[square] }, across: columns) }
+        public func painted(_ letter: Int, at places: [Int]) -> Edit {
+            let selected = Set(places)
+            return stated(squares.indices.map { square in selected.contains(square) ? letter : squares[square] }, across: columns)
+        }
 
         public func sized(columns wide: Int, rows high: Int) -> Edit {
             stated((0..<max(1, high)).flatMap { row in (0..<max(1, wide)).map { column in letter(column: column, row: row) } }, across: max(1, wide))

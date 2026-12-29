@@ -13,46 +13,45 @@ path = "typst.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-cap-std              = { workspace = true }
-codespan-reporting   = { workspace = true }
-fs-err               = { workspace = true }
-futures              = { workspace = true }
-hayro                = { workspace = true }
-hayro-syntax         = { workspace = true }
-insta                = { workspace = true }
-itertools            = { workspace = true }
-jiff                 = { workspace = true }
-merman               = { workspace = true }
-merman-layout-shoal  = { workspace = true }
-merman-render-core   = { workspace = true }
-nonempty-collections = { workspace = true }
-png                  = { workspace = true }
-proptest             = { workspace = true }
-rasm-testing         = { workspace = true }
-rasm-typst           = { workspace = true, features = ["diagrams", "http", "ide", "stream"] }
-rayon                = { workspace = true }
-reqwest              = { workspace = true }
-rstest               = { workspace = true }
-serde                = { workspace = true }
-serde_json           = { workspace = true }
-tempfile             = { workspace = true }
-tiny-skia            = { workspace = true }
-derive_more          = { workspace = true }
-tokio                = { workspace = true, features = ["macros", "rt"] }
-toml                 = { workspace = true }
-typst                = { workspace = true }
-typst-bundle         = { workspace = true }
-typst-html           = { workspace = true }
-typst-ide            = { workspace = true }
-typst-kit            = { workspace = true, features = ["embedded-fonts"] }
-typst-layout         = { workspace = true }
-typst-pdf            = { workspace = true }
-typst-render         = { workspace = true }
-typst-svg            = { workspace = true }
-typstyle-core        = { workspace = true }
-validated            = { workspace = true }
-wiremock             = { workspace = true }
-zink_d3              = { workspace = true }
+cap-std.workspace              = true
+codespan-reporting.workspace   = true
+derive_more.workspace          = true
+fs-err.workspace               = true
+futures.workspace              = true
+hayro.workspace                = true
+hayro-syntax.workspace         = true
+insta.workspace                = true
+itertools.workspace            = true
+jiff.workspace                 = true
+merman.workspace               = true
+merman-layout-shoal.workspace  = true
+nonempty-collections.workspace = true
+png.workspace                  = true
+proptest.workspace             = true
+rasm-testing.workspace         = true
+rasm-typst                     = { workspace = true, features = ["diagrams", "http", "ide", "stream"] }
+rayon.workspace                = true
+reqwest                        = { workspace = true, features = ["blocking"] }
+rstest.workspace               = true
+serde.workspace                = true
+serde_json.workspace           = true
+tempfile.workspace             = true
+tiny-skia.workspace            = true
+tokio                          = { workspace = true, features = ["macros", "rt"] }
+toml.workspace                 = true
+typst.workspace                = true
+typst-bundle.workspace         = true
+typst-html.workspace           = true
+typst-ide.workspace            = true
+typst-kit                      = { workspace = true, features = ["embedded-fonts"] }
+typst-layout.workspace         = true
+typst-pdf.workspace            = true
+typst-render.workspace         = true
+typst-svg.workspace            = true
+typstyle-core.workspace        = true
+validated.workspace            = true
+wiremock.workspace             = true
+zink_d3.workspace              = true
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

@@ -6,12 +6,6 @@ public import SwiftUI
 
 extension Overlay {
     public struct Arrangement: Hashable, Sendable {
-        private enum Form: Hashable {
-            case column(spacing: CGFloat?)
-            case row(spacing: CGFloat?)
-            case pile
-        }
-
         public var newestAtEdge: Bool
         public var deck: Deck?
 
@@ -28,19 +22,20 @@ extension Overlay {
         }
 
         public static func column(spacing: CGFloat? = nil, newestAtEdge: Bool = true, deck: Deck? = nil) -> Self {
-            Self(Form.column(spacing: spacing), along: .vertical, newestAtEdge: newestAtEdge, deck: deck) { AnyLayout(VStackLayout(alignment: $0.alignment.horizontal, spacing: spacing)) }
+            Self(spacing, along: .vertical, newestAtEdge: newestAtEdge, deck: deck) { AnyLayout(VStackLayout(alignment: $0.alignment.horizontal, spacing: spacing)) }
         }
 
         public static func row(spacing: CGFloat? = nil, newestAtEdge: Bool = true, deck: Deck? = nil) -> Self {
-            Self(Form.row(spacing: spacing), along: .horizontal, newestAtEdge: newestAtEdge, deck: deck) { AnyLayout(HStackLayout(alignment: $0.alignment.vertical, spacing: spacing)) }
+            Self(spacing, along: .horizontal, newestAtEdge: newestAtEdge, deck: deck) { AnyLayout(HStackLayout(alignment: $0.alignment.vertical, spacing: spacing)) }
         }
 
-        public static func pile(deck: Deck? = nil) -> Self { Self(Form.pile, along: nil, newestAtEdge: false, deck: deck) { AnyLayout(ZStackLayout(alignment: $0.alignment)) } }
+        public static func pile(deck: Deck? = nil) -> Self { Self(CGFloat?.none, along: nil, newestAtEdge: false, deck: deck) { AnyLayout(ZStackLayout(alignment: $0.alignment)) } }
 
         public static func == (lhs: Self, rhs: Self) -> Bool { lhs.identity == rhs.identity && (lhs.axis, lhs.newestAtEdge, lhs.deck) == (rhs.axis, rhs.newestAtEdge, rhs.deck) }
 
         public func hash(into hasher: inout Hasher) {
             hasher.combine(identity)
+            hasher.combine(axis)
             hasher.combine(newestAtEdge)
             hasher.combine(deck)
         }
@@ -67,7 +62,7 @@ extension Overlay {
         public var visible: Int = 3
         public var foldDelay: Duration = .milliseconds(220)
 
-        func step(at depth: Int) -> CGFloat { CGFloat(min(depth, max(0, visible - 1))) }
+        func step(at depth: Int) -> CGFloat { CGFloat(min(depth, max(1, visible) - 1)) }
 
         func shows(_ depth: Int) -> Bool { depth < max(1, visible) }
 

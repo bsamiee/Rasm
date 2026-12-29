@@ -193,6 +193,6 @@ fn number(value: Value) -> HintedStrResult<String> {
     Ok(match value.cast::<DecNum>()? {
         DecNum::Int(number) => number.to_string(),
         DecNum::Float(number) => number.to_string(),
-        DecNum::Decimal(number) => number.to_string().replace('−', "-"),
+        DecNum::Decimal(number) => number.to_string().replace(typst::foundations::repr::MINUS_SIGN, "-"),
     })
 }

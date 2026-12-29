@@ -46,8 +46,27 @@ trait Generated: Sized {
     fn cells(self) -> [Data; COLUMNS];
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-struct Measure {
+macro_rules! record {
+    ($name:ident, $kind:literal, { $($field:ident: $ty:ty $(=> $convert:path)?),+ $(,)? }, $generate:item) => {
+        #[derive(Clone, PartialEq, Deserialize)]
+        struct $name {
+            $($field: $ty),+
+        }
+
+        impl Generated for $name {
+            const KIND: &str = $kind;
+            const HEADERS: [&'static str; COLUMNS] = [$(stringify!($field)),+];
+
+            $generate
+
+            fn cells(self) -> [Data; COLUMNS] { [$(record!(@cell self.$field $(=> $convert)?)),+] }
+        }
+    };
+    (@cell $value:expr) => { Data::from($value) };
+    (@cell $value:expr => $convert:path) => { $convert($value) };
+}
+
+record!(Measure, "float", {
     quantity: f64,
     price: f64,
     surcharge: f64,
@@ -58,38 +77,25 @@ struct Measure {
     net: f64,
     doubled: f64,
     total: f64,
-}
-
-impl Generated for Measure {
-    const KIND: &str = "float";
-    const HEADERS: [&'static str; COLUMNS] = ["quantity", "price", "surcharge", "discount", "cost", "extended", "combined", "net", "doubled", "total"];
-
+},
     fn generated(generator: &mut ChaCha8Rng, _row: u32) -> Self {
         let [quantity, price, surcharge, discount, cost, extended, combined, net, doubled, total] = array::from_fn(|_| f64::from(generator.random_range(0..1_000_000_u32)) / 64.0);
         Self { quantity, price, surcharge, discount, cost, extended, combined, net, doubled, total }
     }
+);
 
-    fn cells(self) -> [Data; COLUMNS] { [self.quantity, self.price, self.surcharge, self.discount, self.cost, self.extended, self.combined, self.net, self.doubled, self.total].map(Data::Float) }
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-struct Opening {
+record!(Opening, "mixed", {
     width: f64,
     count: i64,
     mark: String,
     rated: bool,
-    surveyed: civil::DateTime,
+    surveyed: civil::DateTime => serial,
     height: f64,
     level: i64,
     finish: String,
     glazed: bool,
-    issued: civil::DateTime,
-}
-
-impl Generated for Opening {
-    const KIND: &str = "mixed";
-    const HEADERS: [&'static str; COLUMNS] = ["width", "count", "mark", "rated", "surveyed", "height", "level", "finish", "glazed", "issued"];
-
+    issued: civil::DateTime => serial,
+},
     fn generated(generator: &mut ChaCha8Rng, row: u32) -> Self {
         let mut day = || must(civil::date(2016, 1, 1).at(12, 0, 0, 0).checked_add(SignedDuration::from_hours(24 * generator.random_range(0..3_650_i64))));
         let [surveyed, issued] = [day(), day()];
@@ -106,25 +112,11 @@ impl Generated for Opening {
             issued,
         }
     }
-
-    fn cells(self) -> [Data; COLUMNS] {
-        let serial = |moment: civil::DateTime| Data::DateTime(ExcelDateTime::new(moment.to_excel_serial_date(), ExcelDateTimeType::DateTime, false));
-        [
-            Data::Float(self.width),
-            Data::Int(self.count),
-            Data::String(self.mark),
-            Data::Bool(self.rated),
-            serial(self.surveyed),
-            Data::Float(self.height),
-            Data::Int(self.level),
-            Data::String(self.finish),
-            Data::Bool(self.glazed),
-            serial(self.issued),
-        ]
-    }
-}
+);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn serial(moment: civil::DateTime) -> Data { Data::DateTime(ExcelDateTime::new(moment.to_excel_serial_date(), ExcelDateTimeType::DateTime, false)) }
 
 fn encoded(datum: &Data) -> Cow<'_, [u8]> {
     match datum {
@@ -146,9 +138,7 @@ where R: Generated {
 fn tabulated<const WIDTH: usize>(headers: Option<[&str; WIDTH]>, records: impl ExactSizeIterator<Item = [Data; WIDTH]>) -> Range<Data> {
     let height = must(u32::try_from(records.len())) + u32::from(headers.is_some());
     let mut range = Range::new((0, 0), (height - 1, must(u32::try_from(WIDTH)) - 1));
-    iter::chain(headers.map(|names| names.map(|name| Data::String(name.to_owned()))), records).enumerate().for_each(|(row, cells)| {
-        iter::zip(&mut range[row], cells).for_each(|(target, datum)| *target = datum);
-    });
+    iter::chain(headers.map(|names| names.map(Data::from)), records).enumerate().for_each(|(row, mut cells)| range[row].swap_with_slice(&mut cells));
     range
 }
 
@@ -270,6 +260,8 @@ struct Ledger {
 }
 
 impl Ledger {
+    const INITIAL: u32 = 1;
+    const EDITED: u32 = 7;
     const AMOUNT: FieldId = FieldId(Uuid::from_u128(1));
     const TOTAL: FieldId = FieldId(Uuid::from_u128(2));
     const FIRST: RecordId = RecordId(Uuid::from_u128(1));
@@ -296,7 +288,7 @@ impl Ledger {
                 edit.insert(owners, id, [])?;
                 (1..=group_size).try_for_each(|offset| {
                     let row = RecordId(Uuid::from_u128(u128::from(index * group_size + offset)));
-                    edit.insert(entries, row, [(Self::AMOUNT, LiteralValue::Int(1)), (note, LiteralValue::Text(row.to_string()))])?;
+                    edit.insert(entries, row, [(Self::AMOUNT, LiteralValue::Int(Self::INITIAL.into())), (note, LiteralValue::Text(row.to_string()))])?;
                     edit.link(row, owner, id)
                 })
             })
@@ -312,14 +304,14 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
         iproduct!([256, 4_096, 65_536], [Some(16), None]),
         |(count, group)| Id::new("workbook-edit", group.map_or("all-related", |_| "fixed-fanout"), Size::new(u64::from(count), "records")),
         Ledger::new,
-        |ledger| ledger.workspace.edit(|edit| edit.set(Ledger::FIRST, Ledger::AMOUNT, LiteralValue::Int(7))),
+        |ledger| ledger.workspace.edit(|edit| edit.set(Ledger::FIRST, Ledger::AMOUNT, LiteralValue::Int(Ledger::EDITED.into()))),
         |ledger, result| {
             let changed = result.as_ref().or_refuse("edit")?;
             Refused::equal(changed.cells.len(), 2, "only the edited and rolled-up fields change")?;
             let rows = changed.cells.get(&Ledger::TOTAL).or_refuse("rollup changes")?;
             Refused::unless(rows.len() == 1 && rows.contains(&Ledger::PARENT), "only related parent changes")?;
             let total = ledger.workspace.value(Ledger::PARENT, Ledger::TOTAL).or_refuse("rolled-up balance")?.as_serial_number().or_refuse("numeric total")?;
-            Refused::equal(total, f64::from(ledger.group_size + 6), "edited sum")?;
+            Refused::equal(total, f64::from((ledger.group_size - 1) * Ledger::INITIAL + Ledger::EDITED), "edited sum")?;
             Ok(digest([total.to_le_bytes()]))
         },
     );

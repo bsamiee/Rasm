@@ -113,7 +113,7 @@ extension Design {
         let parts = parts(knowing: catalog)
         let next = settled(try change(parts) ?? .object([:]), by: parts)
         switch (content["variants"], next.content["variants"]) {
-        case let (before, after) where before != after:
+        case (let before, let after) where before != after:
             let locked = variants.first { name in before?[name] != after?[name] && place != "variants.\(name).approved" && approval(of: name) != nil }
             let invalid = next.variants.first { name in
                 let date = after?[name]?["approved"]
@@ -137,9 +137,7 @@ extension Design {
 extension Design {
     public var variants: [String] { (content["variants"]?.entries ?? [:]).keys.sorted() }
 
-    public func approval(of variant: String) -> Date? {
-        content["variants"]?[variant]?["approved"]?.double.flatMap { seconds in seconds > 0 ? Date(timeIntervalSince1970: seconds) : nil }
-    }
+    public func approval(of variant: String) -> Date? { content["variants"]?[variant]?["approved"]?.double.flatMap { seconds in seconds > 0 ? Date(timeIntervalSince1970: seconds) : nil } }
 
     public func keeping(_ changed: Self, asVariant name: String) throws(RenderingError) -> Self {
         try requireOpen("variants.\(name)")
@@ -156,9 +154,7 @@ extension Design {
     private func requireOpen(_ place: String) throws(RenderingError) {
         let steps = place.split(separator: ".")
         let isVariant = steps.count > 1 && steps[0] == "variants" && steps.dropFirst(2).first != "approved"
-        try RenderingError.require(
-            !isVariant || approval(of: String(steps[1])) == nil, .approved, at: place,
-            stating: "The variant \(steps[1]) is approved, and takes no edit until that is cleared")
+        try RenderingError.require(!isVariant || approval(of: String(steps[1])) == nil, .approved, at: place, stating: "The variant \(steps[1]) is approved, and takes no edit until that is cleared")
     }
 }
 

@@ -2,12 +2,13 @@ use core::f64::consts::{FRAC_PI_2, TAU};
 use core::{cmp, fmt, iter};
 use std::sync::Arc;
 
-use itertools::{Either, EitherOrBoth, Itertools as _};
+use itertools::{Either, Itertools as _};
 use kurbo::{Affine, Axis, Circle, Line, ParamCurve, ParamCurveArclen as _, PathEl, Point, Shape, Vec2};
 use nonempty_collections::NEVec;
 use rasm_drawing::regions::Region;
 use rasm_drawing::text::{Anchor, Baseline};
 use rasm_drawing::{Element, Placement, Side};
+use strict_num::NormalizedF64;
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 use uom::marker;
 use uom::si::angle::radian;
@@ -15,7 +16,7 @@ use uom::si::f64::{Angle, Length};
 use uom::si::{self, Quantity, SI};
 
 use crate::errors::{Geometry, indexed};
-use crate::graphics::{directed, joined, readable, transformed};
+use crate::graphics::{directed, joined, readable};
 use crate::notation::{self, Sign};
 use crate::paths::polyline;
 use crate::terminators::{Head, Terminator, terminated};
@@ -123,7 +124,7 @@ pub enum Measure {
         circle: Circle,
         at: Angle,
         size: Size,
-        jog: Option<Point> = None,
+        jog: Option<(Point, NormalizedF64)> = None,
         tolerancing: Option<Tolerancing<Length>> = None,
     },
     ArcLength {
@@ -209,24 +210,15 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
         [dimension.prefix.clone().map(plain), head, stack, dimension.suffix.clone().map(plain)]
     }
 
-    fn spanned<C>(
-        typesetter: &mut Typesetter,
-        style: &crate::Style,
-        labels: &[Option<Label>],
-        curve: &C,
-        heads: EitherOrBoth<(), ()>,
-        position: Option<Point>,
-    ) -> Result<Graphics, NEVec<DraftingError>>
-    where
-        C: Span,
-    {
+    fn spanned<C>(typesetter: &mut Typesetter, style: &crate::Style, labels: &[Option<Label>], curve: &C, double_ended: bool, position: Option<Point>) -> Result<Graphics, NEVec<DraftingError>>
+    where C: Span {
         let accuracy = style.tolerance.get();
         let settings = &style.dimension;
         let [size, overshoot] = [settings.terminator.size, settings.overshoot].each_ref().map(PositiveFinite::get);
         let length = curve.span_length(accuracy);
         (length.is_finite() && length > 0.0).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
-        let endpoints = <[_; 2]>::from(heads.left_and_right());
-        let arrow_count = endpoints.into_iter().flatten().map(|()| 1.0).sum::<f64>();
+        let opening = double_ended.then_some((0.0, -1.0));
+        let arrow_count = opening.map_or(1.0_f64, |_| 2.0);
         let along = curve.direction(0.5);
         let strip = row(typesetter, style, labels)?;
         let (width, place) = text_basis(&strip, settings.orientation, along);
@@ -238,8 +230,8 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             Some(substitute) => (1.0, substitute, overrun),
             None => (-1.0, settings.terminator.head, tail),
         };
-        let [before, after] = endpoints.map(|arrow| arrow.map_or_default(|()| extent));
-        let end = 1.0 + after;
+        let before = opening.map_or_default(|_| extent);
+        let end = 1.0 + extent;
         let middle = curve.eval(0.5);
 
         let (basis, underline) = match position {
@@ -252,7 +244,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                 (place_outside(outer, Anchor::Start), (settings.orientation == Orientation::Aligned).then_some(PathEl::LineTo(outer + closing * outside_width)))
             }
         };
-        let text = transformed(strip, basis)?;
+        let text = strip.transformed(basis)?;
 
         let crossing = position.is_none() && text_inside && settings.orientation == Orientation::Unidirectional;
         let leader = position.map(|at| Line::new(middle, at));
@@ -268,8 +260,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             stroke => stroke,
         });
         let leg = leader.map(|segment| style.stroke(segment).map(outside));
-        let arrows = iter::zip(endpoints, [(0.0, -turn), (1.0, turn)])
-            .filter_map(|(arrow, (at, sign))| arrow.map(|()| terminated(&settings.terminator, head, curve.eval(at), curve.direction(at) * sign, style.tolerance)));
+        let arrows = iter::chain(opening, [(1.0, 1.0)]).map(|(at, sign)| terminated(&settings.terminator, head, curve.eval(at), curve.direction(at) * (sign * turn), style.tolerance));
         joined(iter::once(line).chain(leg).chain(arrows), [Ok(text)])
     }
 
@@ -297,7 +288,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
     let beside = |shaper: &mut Typesetter, labels: &[Option<Label>], at: Point, direction: Vec2| {
         row(shaper, style, labels).and_then(|strip| {
             let (_, place) = text_basis(&strip, style.dimension.orientation, direction);
-            transformed(strip, place(at, Anchor::Start))
+            strip.transformed(place(at, Anchor::Start))
         })
     };
 
@@ -317,8 +308,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             };
 
             let labels = |first: Point, second: Point| lengths(None, tolerancing.as_ref(), *style.unit * measuring.dot(second - first).abs());
-            let mut span =
-                |first: Point, second: Point, level: f64| spanned(typesetter, style, &labels(first, second), &Line::new(foot(first, level), foot(second, level)), EitherOrBoth::Both((), ()), position);
+            let mut span = |first: Point, second: Point, level: f64| spanned(typesetter, style, &labels(first, second), &Line::new(foot(first, level), foot(second, level)), true, position);
             let points = iter::once(*origin).chain(ends.iter().copied());
             let flush = || Either::Left(points.clone().map(|point| (point, *offset)));
             let (reaches, spans) = match arrangement {
@@ -398,30 +388,27 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                     let [low, high] = cmp::minmax_by(direction.dot(*placement * line.p0 - center), direction.dot(*placement * line.p1 - center), f64::total_cmp);
                     extended(extension, center + direction * reach.clamp(low, high), center + direction * reach)
                 }),
-                [spanned(typesetter, style, &labels, &curve, EitherOrBoth::Both((), ()), position)],
+                [spanned(typesetter, style, &labels, &curve, true, position)],
             )
         }
         Measure::Radial { circle, at, size, jog, tolerancing } => {
             let spoke = Vec2::from_angle(at.get::<radian>());
             let center = *placement * circle.center;
-            let [rim, opposite] = [circle.radius, -circle.radius].map(|distance| *placement * (circle.center + spoke * distance));
-            let measured = match size {
-                Size::Radius | Size::ControlledRadius | Size::SphericalRadius => circle.radius,
-                Size::Diameter | Size::SphericalDiameter => circle.radius * 2.0,
-            };
-            let labels = lengths(Some(size), tolerancing.as_ref(), *style.unit * measured.abs());
-            let (start, heads, jog) = match (size, jog) {
-                (Size::Radius | Size::ControlledRadius | Size::SphericalRadius, None) => (center, EitherOrBoth::Right(()), None),
-                (Size::Radius | Size::ControlledRadius | Size::SphericalRadius, Some(relocated)) => {
+            let rim = *placement * (circle.center + spoke * circle.radius);
+            let radius = circle.radius.abs();
+            let (start, measured, diameter, jog) = match (size, jog) {
+                (Size::Radius | Size::ControlledRadius | Size::SphericalRadius, None) => (center, radius, false, None),
+                (Size::Radius | Size::ControlledRadius | Size::SphericalRadius, Some((relocated, fraction))) => {
                     let stand_in = *placement * *relocated;
                     let direction = (rim - center).normalize();
-                    let shift = direction * ((rim - stand_in).dot(direction) * 0.4);
+                    let shift = direction * ((rim - stand_in).dot(direction) * fraction.get());
                     let knee = rim - shift;
-                    (knee, EitherOrBoth::Right(()), Some(style.stroke(polyline([stand_in, stand_in + shift, knee]))))
+                    (knee, radius, false, Some(style.stroke(polyline([stand_in, stand_in + shift, knee]))))
                 }
-                (Size::Diameter | Size::SphericalDiameter, None | Some(_)) => (opposite, EitherOrBoth::Both((), ()), None),
+                (Size::Diameter | Size::SphericalDiameter, None | Some(_)) => (*placement * (circle.center - spoke * circle.radius), radius * 2.0, true, None),
             };
-            joined(jog, [spanned(typesetter, style, &labels, &Line::new(start, rim), heads, position)])
+            let labels = lengths(Some(size), tolerancing.as_ref(), *style.unit * measured);
+            joined(jog, [spanned(typesetter, style, &labels, &Line::new(start, rim), diameter, position)])
         }
         Measure::ArcLength { arc, offset, tolerancing } => {
             let accuracy = style.tolerance.get();
@@ -461,7 +448,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             let length = arc.span_length(model_accuracy);
             let labels = lengths(Some(&"⌒"), tolerancing.as_ref(), *style.unit * length);
             let [first, rest] = dimension.extensions;
-            joined([extended(first, start, near), extended(rest, end, far)].into_iter().flatten(), [spanned(typesetter, style, &labels, &curve, EitherOrBoth::Both((), ()), position)])
+            joined([extended(first, start, near), extended(rest, end, far)].into_iter().flatten(), [spanned(typesetter, style, &labels, &curve, true, position)])
         }
         Measure::Ordinate { origin, feature, axis, end, tolerancing } => {
             let [base, tip] = [feature, end].map(|&point| *placement * point);
@@ -501,7 +488,7 @@ fn row(typesetter: &mut Typesetter, style: &crate::Style, labels: &[Option<Label
                 let extent = set.bounds(Affine::IDENTITY);
                 let shift = *cursor - extent.x0;
                 *cursor += extent.width();
-                transformed(set, Affine::translate((shift, 0.0)))
+                set.transformed(Affine::translate((shift, 0.0)))
             }))
         })
         .collect()

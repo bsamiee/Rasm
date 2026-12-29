@@ -1,4 +1,5 @@
 public import Color
+internal import Containers
 internal import Darwin
 internal import Encoding
 public import Imaging
@@ -34,9 +35,10 @@ internal import simd
             let reversed = gain.baseHeadroom > gain.alternateHeadroom
             let direction: Float = reversed ? -1 : 1
             func vector(_ lanes: packed_float3) -> SIMD3<Float> { SIMD3(lanes.x, lanes.y, lanes.z) }
-            self.init(image: image.holding(.data), minimumLogGain: direction * vector(map.least), maximumLogGain: direction * vector(map.greatest),
-                headroom: min(gain.baseHeadroom, gain.alternateHeadroom)...max(gain.baseHeadroom, gain.alternateHeadroom), gamma: vector(map.gamma),
-                standardOffset: vector(map.standard_offset), hdrOffset: vector(map.alternate_offset), channels: map.isShared ? .luminance : .rgb, isHDRBase: reversed)
+            self.init(
+                image: image.holding(.data), minimumLogGain: direction * vector(map.least), maximumLogGain: direction * vector(map.greatest),
+                headroom: min(gain.baseHeadroom, gain.alternateHeadroom)...max(gain.baseHeadroom, gain.alternateHeadroom), gamma: vector(map.gamma), standardOffset: vector(map.standard_offset),
+                hdrOffset: vector(map.alternate_offset), channels: map.isShared ? .luminance : .rgb, isHDRBase: reversed)
         default: return nil
         }
     }
@@ -69,9 +71,7 @@ internal import simd
         return isHDRBase ? 1 - share : share
     }
 
-    public func draw(in frame: EffectFrame) -> EffectDraw {
-        fault == nil ? EffectDraw(record(applied: weight(on: frame.context.headroom)), picture: image) : .unchanged
-    }
+    public func draw(in frame: EffectFrame) -> EffectDraw { fault == nil ? EffectDraw(record(applied: weight(on: frame.context.headroom)), picture: image) : .unchanged }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         try refuseFault()

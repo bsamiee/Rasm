@@ -1,4 +1,4 @@
-public import Benchmark
+internal import Benchmark
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -36,36 +36,30 @@ public struct BenchmarkCase<Input: Sendable, Output>: Sendable {
                 blackHole(output)
             }, setup: input)
         benchmark?.configuration.teardown = { [weak benchmark] in
-            switch benchmark?.setupState.take() as? Input {
-            case let input?: try await verify(input, teardown: teardown)
-            case nil: throw WrongAnswer(name: name, answer: "Missing benchmark fixture")
+            let fixture =
+                switch benchmark?.setupState.take() as? Input {
+                case let input?: input
+                case nil: throw Failure.missingFixture(name)
+                }
+            let answer = await Result { () async throws(any Error) in
+                let output = try await run(fixture)
+                switch try await check(fixture, output) {
+                case true: return
+                case false: throw Failure.wrongAnswer(name: name, answer: String(describing: output))
+                }
+            }
+            let closed = await withTaskCancellationShield { await Result { () async throws(any Error) in try await teardown(fixture) } }
+            switch (answer, closed) {
+            case (.failure(let error), .failure(let cleanup)): throw Failure.teardown(error: error, cleanup: cleanup)
+            case (.failure(let error), _), (_, .failure(let error)): throw error
+            case (.success, .success): return
             }
         }
     }
 
-    private func verify(_ input: Input, teardown: @Sendable (Input) async throws(any Error) -> Void) async throws(any Error) {
-        let answer = await Result { () async throws(any Error) in
-            let output = try await run(input)
-            switch try await check(input, output) {
-            case true: return
-            case false: throw WrongAnswer(name: name, answer: String(describing: output))
-            }
-        }
-        let closed = await withTaskCancellationShield { await Result { () async throws(any Error) in try await teardown(input) } }
-        switch (answer, closed) {
-        case (.failure(let error), .failure(let cleanup)): throw TeardownFailure(error: error, cleanup: cleanup)
-        case (.failure(let error), _), (_, .failure(let error)): throw error
-        case (.success, .success): return
-        }
+    private enum Failure: Error {
+        case missingFixture(String)
+        case wrongAnswer(name: String, answer: String)
+        case teardown(error: any Error, cleanup: any Error)
     }
-}
-
-private struct TeardownFailure: Error {
-    let error: any Error
-    let cleanup: any Error
-}
-
-private struct WrongAnswer: Error {
-    let name: String
-    let answer: String
 }

@@ -12,11 +12,12 @@ use tokio::runtime::Handle;
 use tokio::time::Instant;
 
 use super::{LABEL_PROJECT, LABEL_ROLE, Pool, PoolError, lease, millis, provision, stale_start, wait};
+use crate::cli::Task;
 use crate::errors::{AppError, Failure};
 use crate::project::Definition;
 use crate::provider::ObservedEnvironment;
 use crate::runs::{self, Removal, Supplied, Timing};
-use crate::state::{AutoStop, BringingUp, Creation, Member, ProjectState, Refusal, Request, Requirements, Role, StateError, Step, Store};
+use crate::state::{AutoStop, BringingUp, Creation, Member, ProjectState, Refusal, Request, Requirements, Role, Start, Step, Store};
 use crate::{output, system, telemetry};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -28,7 +29,7 @@ struct Plan {
     ttl: Option<u64>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, strum::EnumTryAs)]
 enum Slot {
     Idle { free: bool, fits: bool },
     Incoming(Step),
@@ -36,19 +37,7 @@ enum Slot {
 }
 
 impl Slot {
-    const fn ready(self) -> bool {
-        match self {
-            Self::Idle { free, fits } => free && fits,
-            Self::Incoming(_) | Self::Occupied => false,
-        }
-    }
-
-    const fn arrival(self) -> Option<Step> {
-        match self {
-            Self::Incoming(step) => Some(step),
-            Self::Idle { .. } | Self::Occupied => None,
-        }
-    }
+    const fn ready(self) -> bool { matches!(self, Self::Idle { free: true, fits: true }) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -71,14 +60,14 @@ fn inventory<'state>(state: &'state ProjectState, requirements: &Requirements, n
 }
 
 pub(super) fn available(state: &ProjectState, requirements: &Requirements, now: u64) -> usize {
-    inventory(state, requirements, now, |_| false).filter(|(_, slot)| slot.ready() || slot.arrival().is_some()).count()
+    inventory(state, requirements, now, |_| false).filter(|(_, slot)| slot.ready() || matches!(slot, Slot::Incoming(_))).count()
 }
 
 pub(super) fn needed(state: &ProjectState, requirements: &Requirements, member: &Member, now: u64) -> bool {
     let live = inventory(state, requirements, now, |_| false).collect_vec();
     let ready = live.iter().filter(|(_, slot)| slot.ready()).count();
     let missing = state.waiting(requirements, now).saturating_sub(ready);
-    let incoming = live.iter().filter_map(|&(candidate, slot)| slot.arrival().map(|phase| (candidate, phase)));
+    let incoming = live.iter().filter_map(|&(candidate, slot)| slot.try_as_incoming().map(|phase| (candidate, phase)));
     let step = incoming.clone().find_map(|(candidate, step)| {
         let same_claim = candidate.bringing_up.as_ref().zip(member.bringing_up.as_ref()).is_some_and(|(current, original)| current.same_generation(original));
         (candidate.create_key == member.create_key && same_claim).then_some(step)
@@ -124,7 +113,7 @@ fn plan(state: &ProjectState, pool: &Pool<'_>, listed: Option<&BTreeMap<&str, &S
     let admitted = |request: &&Request| !limited && refusal.is_none_or(|refusal| request.at > refusal.at);
     let requesting = state.uncovered(requirements, now, requests.iter().copied().filter(admitted));
     let ready = live.iter().filter(|(_, slot)| slot.ready()).count().min(waiting);
-    let incoming = live.iter().filter(|(_, slot)| slot.arrival().is_some()).count();
+    let incoming = live.iter().filter(|(_, slot)| matches!(slot, Slot::Incoming(_))).count();
     let missing = requesting.saturating_sub(incoming + ready);
     let headroom = (project.settings.max_sandboxes as usize).saturating_sub(live.len());
     let launch = missing.min(headroom);
@@ -165,19 +154,17 @@ fn plan(state: &ProjectState, pool: &Pool<'_>, listed: Option<&BTreeMap<&str, &S
     Plan { launch, renew, discard, ttl }
 }
 
-pub(crate) fn try_lock(store: &Store) -> Result<Option<File>, StateError> { store.try_lock("supply") }
-
 pub(crate) fn request(store: &Store, project: &Definition) {
     let ask = |lock| {
         drop(lock);
-        lease::detach(iter::chain(["supply", project.name.as_str()], project.revision.as_deref()));
+        lease::detach(Task::Supply, project);
     };
-    try_lock(store).map_or_else(|error| output::note(format_args!("warning: cannot look for a supply helper: {error}")), |available| available.into_iter().for_each(ask));
+    store.try_lock(Task::Supply.into_str()).map_or_else(|error| output::note(format_args!("warning: cannot look for a supply helper: {error}")), |available| available.into_iter().for_each(ask));
 }
 
 fn swept(pool: &Pool<'_>, state: &mut ProjectState, listed: Option<&BTreeMap<&str, &Sandbox>>, listed_at: u64, now: u64) -> Vec<(Member, Removal)> {
     let recent = |member: &Member| {
-        let connected = member.start.as_ref().map_or(0, |start| start.at.saturating_add(start.starting_ms).saturating_add(start.connecting_ms));
+        let connected = member.start.as_ref().map_or(0, Start::connected_at);
         listed_at.saturating_sub(member.created_at.max(member.last_used_at).max(connected)) <= millis(Duration::from_mins(2))
     };
     let found = |id: &str| listed?.get(id).copied();

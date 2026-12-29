@@ -27,7 +27,7 @@ use crate::transport::TransferError;
 // --- [VALUES] --------------------------------------------------------------------------
 
 pub(crate) const SHARD_ENV: &str = "NAVGAN_SHARD";
-const KEPT: Rotation = Rotation { bytes: NonZero::new(16 << 20), age: None, files: NonZero::new(1) };
+const KEPT: Rotation = Rotation { bytes: NonZero::new(16 * bytesize::MIB), age: None, files: Some(NonZero::<usize>::MIN) };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

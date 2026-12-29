@@ -27,13 +27,12 @@ extension imaging_quantized {
     ) -> Pass.Plan {
         Pass.Plan(
             unsafe imaging_dither_plan, imaging_dither(rounding: self, errors: errors, mask: mask?.values ?? .init(), mask_side: mask?.side ?? 0),
-            reading: [imaging_dither_role.scene: .texture(scene), .palette: palette.map { .texture($0) }, .thresholds: thresholds.map { .texture($0) }], writing: [.picture: .texture(picture)],
-            library: .imaging)
+            sampling: [imaging_dither_role.scene: scene, .palette: palette, .thresholds: thresholds], writing: [.picture: picture])
     }
 }
 
 extension imaging_noise_mask {
     public func plan(ordering ranks: (any MTLTexture)? = nil, into mask: any MTLTexture) -> Pass.Plan {
-        Pass.Plan(unsafe imaging_noise_mask_plan, self, reading: [imaging_noise_mask_role.ranks: ranks.map { .texture($0) }], writing: [.mask: .texture(mask)], library: .imaging)
+        Pass.Plan(unsafe imaging_noise_mask_plan, self, sampling: [imaging_noise_mask_role.ranks: ranks], writing: [.mask: mask])
     }
 }

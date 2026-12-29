@@ -1,14 +1,30 @@
+internal import Algorithms
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private struct FittedWidth: Layout {
-    let limit: CGFloat
+private enum FittedWidth: Layout {
+    case limited(CGFloat)
+    case balanced(precision: CGFloat)
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
         subviews.first.map { content in
-            let width = min(content.sizeThatFits(.unspecified).width, proposal.width ?? limit, limit)
-            return content.sizeThatFits(ProposedViewSize(width: width, height: proposal.height))
+            let ideal = content.sizeThatFits(.unspecified)
+            switch self {
+            case .limited(let limit):
+                let width = min(ideal.width, proposal.width ?? limit, limit)
+                return content.sizeThatFits(ProposedViewSize(width: width, height: proposal.height))
+            case .balanced(let precision):
+                let wrapped = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+                let lines = (wrapped.height / ideal.height).rounded()
+                let minimum = (ideal.width / lines / precision).rounded(.down)
+                switch (Int(exactly: minimum), Int(exactly: (wrapped.width / precision).rounded(.up))) {
+                case (let lower?, let upper?) where lines > 1 && lower < upper:
+                    let width = (lower..<upper).partitioningIndex { width in content.sizeThatFits(ProposedViewSize(width: CGFloat(width) * precision, height: nil)).height <= wrapped.height }
+                    return CGSize(width: min(wrapped.width, CGFloat(width) * precision), height: wrapped.height)
+                default: return wrapped
+                }
+            }
         } ?? .zero
     }
 
@@ -32,7 +48,15 @@ private struct TruncationHelp: ViewModifier {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension View {
-    public func fittedWidth(maxWidth limit: CGFloat = .infinity) -> some View { FittedWidth(limit: limit.isNaN ? .infinity : max(0, limit)) { self } }
+    public func fittedWidth(maxWidth limit: CGFloat = .infinity) -> some View {
+        let layout = FittedWidth.limited(limit.isNaN ? .infinity : max(0, limit))
+        return layout { self }
+    }
+
+    public func balancedLines(precision: CGFloat = 1) -> some View {
+        let layout = FittedWidth.balanced(precision: precision.positiveFinite ?? 1)
+        return layout { self }
+    }
 
     public func helpWhenTruncated(_ text: Text) -> some View { modifier(TruncationHelp(text: text)) }
 }

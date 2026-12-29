@@ -19,8 +19,7 @@ public struct DomainErrorMacro: ExtensionMacro, Sendable {
         }
         let members = [
             property("errorDomain", "Swift::String", modifier: .keyword(.static, trailingTrivia: .space), literal((owners.reversed() + [target.name]).joined(separator: "."))),
-            property("reason", "Encoding::ErrorReason", target.reasonSwitch(aggregating: aggregate)), property("errorDescription", "Swift::String?", "reason.description"),
-            property("recoverySuggestion", "Swift::String?", "underlyingRecoverySuggestion"), property("errorUserInfo", "[Swift::String: Any]", "foundationUserInfo"),
+            property("reason", "Encoding::ErrorReason", target.reasonSwitch(aggregating: aggregate)),
             property(
                 "errors", "[Self]",
                 aggregate.map { entry in

@@ -27,13 +27,13 @@ struct MaterialExporter: View {
     let meters: Float?
 
     var body: some View {
+        let limit = design.library.device.maximumTexture2DExtent
+        let resolutions = Array(sequence(first: 1024) { side in side <= limit / 2 ? side * 2 : nil })
         VStack(alignment: .leading, spacing: theme.spacing.sm) {
             Picker(LocalizedStringResource("Format", bundle: .module), selection: $format) {
                 ForEach(MaterialFormat.allCases, id: \.self) { format in Text(verbatim: design.library.deliveries[format.delivery]?.title ?? format.extensions[0]) }
             }
-            Picker(LocalizedStringResource("Resolution", bundle: .module), selection: $side) {
-                ForEach([1024, 2048, 4096, 8192, 16384], id: \.self) { side in Text(side, format: .number.grouping(.never)) }
-            }
+            Picker(LocalizedStringResource("Resolution", bundle: .module), selection: $side) { ForEach(resolutions, id: \.self) { side in Text(side, format: .number.grouping(.never)) } }
             switch losses {
             case let losses? where losses.isEmpty: Text("Nothing is lost", bundle: .module)
             case let losses?: ScrollView { ForEach(losses, id: \.self) { loss in Text(verbatim: loss).frame(maxWidth: .infinity, alignment: .leading) } }.frame(maxHeight: 240)

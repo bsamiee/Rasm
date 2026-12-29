@@ -22,7 +22,9 @@ extension CALayer { fileprivate var cone: [CGColor]? { (self as? CAGradientLayer
     }
 
     @Test(arguments: [(-0.35, 0), (-0.15, 0.5), (-0.05, 0.926), (0.05, 0.5), (0.2, 0)]) func theStretchesOfABeamAddUpToItsLight(turn: Double, light: Double) {
-        let clear = effect_layer_line.beam.stretches.filter { stretch in stretch.start <= turn && turn < stretch.start + stretch.length }.reduce(1) { clear, stretch in clear * (1 - stretch.opacity) }
+        let clear = effect_layer_line.beam.stretches(bands: 32).filter { stretch in stretch.start <= turn && turn < stretch.start + stretch.length }.reduce(1) { clear, stretch in
+            clear * (1 - stretch.opacity)
+        }
         #expect(abs((1 - clear) - light) < 0.04)
     }
 

@@ -15,12 +15,6 @@ private enum Call: Decodable, Sendable { case add(Addition) }
 
 private let add = RemoteMethod<Addition, Int>("add")
 
-@Sendable private func answer(_ call: Call) -> Server.Response {
-    switch call {
-    case .add(let addition): .value(addition.left + addition.right)
-    }
-}
-
 private struct Socket: Sendable {
     let requests: [Addition]
     let connection: Connection<JSONRPCError>
@@ -33,7 +27,11 @@ private struct Socket: Sendable {
                 try await URL(filePath: "/tmp", directoryHint: .isDirectory).withTemporaryDirectory { directory async throws(any Error) in
                     let transport = Transport.socket(directory.appending(component: "rpc.sock"))
                     let client = Connection<JSONRPCError>(to: transport)
-                    let server = Server(on: transport, onReady: { opened.resolve(client) }, answer)
+                    let server = Server(on: transport, onReady: { opened.resolve(client) }) { (call: Call) in
+                        switch call {
+                        case .add(let addition): .value(addition.left + addition.right)
+                        }
+                    }
                     try await withThrowingTaskGroup(of: Void.self) { group in
                         group.addTask { try await server.run() }
                         group.addTask { try await opened.outcome()?.get().run() ?? client.close() }

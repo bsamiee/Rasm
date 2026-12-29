@@ -1,19 +1,33 @@
 use core::cmp::Ordering;
 use core::iter;
-use core::ops::ControlFlow;
 use std::collections::HashSet;
 
 use formualizer_common::LiteralValue;
 use indexmap::IndexMap;
 use itertools::{Either, Itertools as _};
 use num_order::NumOrd;
-use serde::ser::SerializeStruct as _;
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{Content, Field, FieldId, ModelError, Output, Record, RecordId, Relation, SheetId, Workspace};
 
 // --- [MODULES] -------------------------------------------------------------------------
+
+macro_rules! serialize {
+    ($name:ident { $($field:ident),+ } $entries:ident) => {
+        impl serde::Serialize for $name<'_> {
+            fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+            where S: serde::Serializer {
+                use serde::ser::SerializeStruct as _;
+
+                let mut state = serializer.serialize_struct(stringify!($name), ${count($field)} + 1)?;
+                $(state.serialize_field(stringify!($field), &self.$field)?;)+
+                state.serialize_field(stringify!($entries), self.$entries.as_slice())?;
+                state.end()
+            }
+        }
+    };
+}
 
 pub mod live;
 pub mod pivot;
@@ -98,12 +112,7 @@ impl Default for Filter {
 }
 
 impl Filter {
-    pub(crate) const fn is_unrestricted(&self) -> bool {
-        match self {
-            Self::All(filters) => filters.is_empty(),
-            Self::Any(_) | Self::Not(_) | Self::Compare { .. } | Self::CompareOrigin { .. } | Self::Linked { .. } => false,
-        }
-    }
+    pub(crate) const fn is_unrestricted(&self) -> bool { matches!(self, Self::All(filters) if filters.is_empty()) }
 
     pub fn fields(&self) -> impl Iterator<Item = FieldId> + '_ {
         self.inputs().filter_map(|input| match input {
@@ -170,7 +179,7 @@ impl Filter {
     #[must_use]
     pub fn matches<'value, T>(&self, mut read: impl FnMut(Input) -> T) -> bool
     where T: Into<Content<'value>> {
-        self.try_matches(|field| Ok::<_, !>(read(field))).unwrap_or_else(|never| match never {})
+        self.try_matches(|field| Ok::<_, !>(read(field))).into_ok()
     }
 
     pub fn try_matches<'value, T, E>(&self, mut read: impl FnMut(Input) -> Result<T, E>) -> Result<bool, E>
@@ -202,13 +211,7 @@ impl Filter {
             }),
             Self::All(filters) | Self::Any(filters) => {
                 let identity = matches!(self, Self::All(_));
-                match filters.iter().try_for_each(|filter| match filter.evaluate(read) {
-                    Ok(value) if value == identity => ControlFlow::Continue(()),
-                    settled => ControlFlow::Break(settled),
-                }) {
-                    ControlFlow::Continue(()) => Ok(identity),
-                    ControlFlow::Break(settled) => settled,
-                }
+                filters.iter().map(|filter| filter.evaluate(read)).find(|result| !matches!(result, Ok(value) if *value == identity)).unwrap_or(Ok(identity))
             }
         }
     }
@@ -281,18 +284,7 @@ pub struct Selection<'workspace> {
     pub mut(self) groups: IndexMap<Vec<Content<'workspace>>, Vec<RecordId>>,
 }
 
-impl Serialize for Selection<'_> {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where S: Serializer {
-        let mut selection = serializer.serialize_struct("Selection", 5)?;
-        selection.serialize_field("sheet", &self.sheet)?;
-        selection.serialize_field("fields", &self.fields)?;
-        selection.serialize_field("rows", &self.rows)?;
-        selection.serialize_field("dimensions", &self.dimensions)?;
-        selection.serialize_field("groups", self.groups.as_slice())?;
-        selection.end()
-    }
-}
+serialize!(Selection { sheet, fields, rows, dimensions } groups);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -459,13 +451,9 @@ fn total_order(left: &LiteralValue, right: &LiteralValue, options: Option<&Index
             let position = |choice: &str| options.get_index_of(choice).unwrap_or(usize::MAX);
             position(left).cmp(&position(right)).then_with(|| left.cmp(right))
         }
-        (LiteralValue::Array(left), LiteralValue::Array(right)) => lexicographic(left, right, |left, right| lexicographic(left, right, |left, right| total_order(left, right, options))),
+        (LiteralValue::Array(left), LiteralValue::Array(right)) => left.iter().cmp_by(right, |left, right| left.iter().cmp_by(right, |left, right| total_order(left, right, options))),
         _ => scalar_order(left, right).unwrap_or_else(|| type_order(left).cmp(&type_order(right))),
     }
-}
-
-fn lexicographic<T>(left: &[T], right: &[T], compare: impl Fn(&T, &T) -> Ordering) -> Ordering {
-    iter::zip(left, right).map(|(left, right)| compare(left, right)).find(|order| order.is_ne()).unwrap_or_else(|| left.len().cmp(&right.len()))
 }
 
 const fn type_order(value: &LiteralValue) -> u8 {

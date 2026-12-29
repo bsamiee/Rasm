@@ -1,11 +1,12 @@
 use core::iter;
 use core::ops::RangeInclusive;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 use hayro_syntax::object::dict::keys::{
     ACRO_FORM, AF, ANNOTS, COLLECTION, CROP_BOX, DESTS, ENCRYPT, EXTENSIONS, LANG, MARK_INFO, MEDIA_BOX, NAMES, OCPROPERTIES, OUTLINES, PAGE, PAGE_LABELS, PAGES, PARENT, PREV, RESOURCES, ROOT,
     ROTATE, STRUCT_PARENTS, STRUCT_TREE_ROOT, TYPE, VERSION, XREF_STM,
 };
+use indexmap::IndexSet;
 use itertools::Itertools as _;
 use lopdf::{Dictionary, Object, ObjectId};
 
@@ -20,7 +21,7 @@ use crate::prepress::parts::{DPART, DPART_ROOT, Parts};
 pub(super) struct Placement {
     pub(super) trailer: Dictionary,
     pub(super) pages: Vec<ObjectId>,
-    pub(super) originals: Vec<ObjectId>,
+    pub(super) originals: IndexSet<ObjectId>,
     pub(super) groups: Vec<(ObjectId, ObjectId)>,
     pub(super) objects: RangeInclusive<ObjectId>,
 }
@@ -80,24 +81,15 @@ pub(super) fn append(source: &Source<'_>, merged: &mut lopdf::Document, chosen: 
     }));
     merged.set_object(moved.target(root).ok_or(lopdf::Error::ObjectNotFound(root))?, moved.dictionary(catalog.map(clone_entry)));
 
-    let mut seen = HashSet::new();
-    let mut originals = Vec::new();
+    let mut originals = IndexSet::new();
     let pages = chosen
         .iter()
         .map(|&(_, page)| {
             let id = moved.target(page).ok_or(lopdf::Error::ObjectNotFound(page))?;
-            match seen.replace(id) {
-                None => {
-                    originals.push(id);
-                    Ok(id)
-                }
+            match originals.replace(id) {
+                None => Ok(id),
                 Some(original) => {
-                    let copy = merged
-                        .get_dictionary(original)?
-                        .iter()
-                        .filter(|(key, _)| ![ANNOTS, STRUCT_PARENTS].contains(&key.as_slice()))
-                        .map(|(key, value)| (key.clone(), value.clone()))
-                        .collect::<Dictionary>();
+                    let copy = merged.get_dictionary(original)?.iter().filter(|(key, _)| !matches!(key.as_slice(), ANNOTS | STRUCT_PARENTS)).map(clone_entry).collect::<Dictionary>();
                     merged.try_add_object(copy)
                 }
             }

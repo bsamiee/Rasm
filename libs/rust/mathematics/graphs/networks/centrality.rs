@@ -50,8 +50,7 @@ where
     G: Network + IntoEdgesDirected + Sync,
     G::NodeId: Send + Sync,
 {
-    let nodes = graph.node_identifiers().collect::<Vec<_>>();
-    let members = nodes.iter().copied().zip(0..).collect::<HashMap<_, _>>();
+    let members = graph.node_identifiers().enumerate().map(|(slot, node)| (node, (slot, OnceLock::new()))).collect::<HashMap<_, _>>();
     let origins = origins
         .into_iter()
         .map(|node| *node.borrow())
@@ -61,9 +60,8 @@ where
         .map_err(NetworkError::Refused)?;
 
     let directed = graph.is_directed();
-    let weights = nodes.iter().map(|_| OnceLock::new()).collect::<Vec<_>>();
-    let measured = |slot: usize, node| {
-        *weights[slot].get_or_init(|| {
+    let measured = |node| {
+        *members[&node].1.get_or_init(|| {
             let held = mass(node).get();
             let pair = match (directed, origins.contains(&node)) {
                 (false, true) => held * 0.5,
@@ -79,25 +77,24 @@ where
         dependency.clear();
         dependency.resize(tree.labels.len(), (0.0, 0.0));
         let own = tree.destinations().skip(1).fold(Centrality::default(), |own, (node, distance, arrivals)| {
-            let (weight, pair) = measured(members[&node], node);
+            let (weight, pair) = measured(node);
             let paths = arrivals.clone().map(|index| tree.labels[index].1.paths).sum::<f64>();
             arrivals.for_each(|index| {
                 dependency[index].0 = pair * (tree.labels[index].1.paths / paths);
             });
             own + Centrality { reach: weight, farness: weight * distance, gravity: weight * decay(distance), ..Centrality::default() }
         });
-        let slot = members[&origin];
-        let (carrier, _) = measured(slot, origin);
+        let (carrier, _) = measured(origin);
         tree.labels.iter().enumerate().skip(1).rev().for_each(|(position, (node, reached))| {
             let (endpoint, subsequent) = dependency[position];
             tree.predecessors[reached.predecessors.clone()].iter().for_each(|&(index, ())| {
                 let share = &mut dependency[index].1;
                 *share = (tree.labels[index].1.paths / reached.paths).mul_add(endpoint + subsequent, *share);
             });
-            let between = &mut total[members[node]].betweenness;
+            let between = &mut total[members[node].0].betweenness;
             *between = carrier.mul_add(subsequent, *between);
         });
-        total[slot] += own;
+        total[members[&origin].0] += own;
         (total, dependency, tree)
     };
     let ordered = origins.iter().copied().collect::<Vec<_>>();
@@ -111,7 +108,7 @@ where
             total
         })
         .unwrap_or_else(blank);
-    Ok(iter::zip(nodes, total).collect())
+    Ok(members.into_iter().map(|(node, (slot, _))| (node, total[slot])).collect())
 }
 
 // --- [SPECTRAL]

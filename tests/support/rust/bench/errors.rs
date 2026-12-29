@@ -23,13 +23,14 @@ where E: Display
     fn or_refuse(self, fact: &'static str) -> Result<T, Refused> { self.map_err(|error| Refused::from(format!("{fact}: {error}"))) }
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, derive_more::From, thiserror::Error)]
 pub enum Refused {
     #[error("check ran with no output of a call")]
     Uncalled,
     #[error("{fact} at {path}")]
     Output { fact: &'static str, path: serde_path_to_error::Path, source: serde_json::Error },
     #[error("{fact}")]
+    #[from(&'static str, String)]
     Predicate { fact: Cow<'static, str> },
     #[error("{fact}: {actual} is not within {tolerance} of {expected}")]
     Approximation { fact: &'static str, actual: f64, expected: f64, tolerance: f64 },
@@ -58,21 +59,10 @@ impl Refused {
     }
 }
 
-impl From<&'static str> for Refused {
-    fn from(value: &'static str) -> Self { Self::Predicate { fact: value.into() } }
-}
-
-impl From<String> for Refused {
-    fn from(value: String) -> Self { Self::Predicate { fact: value.into() } }
-}
-
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, derive_more::From, thiserror::Error)]
 #[error(transparent)]
+#[from(Fault)]
 pub struct BenchError(Box<Fault>);
-
-impl From<Fault> for BenchError {
-    fn from(value: Fault) -> Self { Self(Box::new(value)) }
-}
 
 impl From<io::Error> for BenchError {
     fn from(value: io::Error) -> Self { Fault::Io(value).into() }

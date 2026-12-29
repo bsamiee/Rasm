@@ -13,7 +13,7 @@ use rustc_lint::{LateContext, LateLintPass, Lint};
 use rustc_span::{ExpnId, MacroKind, Span};
 
 use crate::bodies::{literal_or_const, parameter, receiver_and_arguments};
-use crate::definitions::{item_path, path, paths, resolve};
+use crate::definitions::{item_path, option_result_methods, path, paths};
 use crate::gate::Gate;
 use crate::origins::expanded_externally;
 use crate::places::pattern_variant;
@@ -21,32 +21,29 @@ use crate::report::emit;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-lint!(|tcx, shared| {
-    const ON_NONE: (&str, &str) = ("`None`", "convert `None` into an error with `ok_or_else` and return it with `?`");
-    const ON_ERR: (&str, &str) = ("`Err`", "return the error with `?`");
-    const ON_OK: (&str, &str) = ("`Ok`", "match the `Result` and handle `Ok`");
-} Pass {
+lint!(|tcx, shared| Pass {
     format_args: FormatArgsStorage = shared.format_args.clone(),
-    methods: FxHashMap<DefId, (&'static Lint, (&'static str, &'static str))> = [(sym::option_unwrap, (UNWRAP_USED_IN_MACRO, ON_NONE)), (sym::option_expect, (EXPECT_USED_IN_MACRO, ON_NONE))]
-        .into_iter()
-        .filter_map(|(method, reported)| Some((tcx.get_diagnostic_item(method)?, reported)))
-        .chain(resolve(
-            tcx,
-            PathNS::Value,
-            &[
-                ("core::result::Result::unwrap", (UNWRAP_USED_IN_MACRO, ON_ERR)),
-                ("core::result::Result::unwrap_err", (UNWRAP_USED_IN_MACRO, ON_OK)),
-                ("core::result::Result::expect", (EXPECT_USED_IN_MACRO, ON_ERR)),
-                ("core::result::Result::expect_err", (EXPECT_USED_IN_MACRO, ON_OK)),
-            ],
-        ))
+    methods: FxHashMap<DefId, (&'static Lint, (&'static str, &'static str))> = option_result_methods(tcx)
+        .filter_map(|(method, owner, name)| {
+            let lint = match name {
+                sym::unwrap | sym::unwrap_err => Some(UNWRAP_USED_IN_MACRO),
+                sym::expect | sym::expect_err => Some(EXPECT_USED_IN_MACRO),
+                _ => None,
+            }?;
+            let failure = match (owner, name) {
+                (sym::Option, _) => ("`None`", "convert `None` into an error with `ok_or_else` and return it with `?`"),
+                (_, sym::unwrap_err | sym::expect_err) => ("`Ok`", "match the `Result` and handle `Ok`"),
+                _ => ("`Err`", "return the error with `?`"),
+            };
+            Some((method, (lint, failure)))
+        })
         .collect(),
 
     pins: FxHashSet<DefId> = match Gate::item(tcx, shared.msrv, path(tcx, PathNS::Macro, "core::pin::pin")) {
         Gate::Closed => FxHashSet::default(),
         Gate::Open | Gate::Feature(_) => paths(tcx, PathNS::Macro, &["tokio::pin"]),
     },
-    pin_sites: FxHashMap<LocalDefId, FxHashSet<ExpnId>> = FxHashMap::default(),
+    pin_sites: FxHashMap<LocalDefId, FxHashSet<ExpnId>>,
 };
     UNWRAP_USED_IN_MACRO: "runtime `unwrap` and `unwrap_err` on `Option` and `Result` inside local declarative macros",
     EXPECT_USED_IN_MACRO: "runtime `expect` and `expect_err` on `Option` and `Result` inside local declarative macros",

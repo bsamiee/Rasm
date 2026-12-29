@@ -2,7 +2,7 @@ use core::iter;
 use std::collections::{BTreeMap, HashSet};
 
 use hayro_syntax::object::dict::keys::NONE;
-use lopdf::{Object, ObjectId};
+use lopdf::{Dictionary, Object, ObjectId};
 
 use crate::layers::{self, Group};
 use crate::objects::{entry, nested, place};
@@ -25,7 +25,8 @@ pub struct Layer {
     pub step: Step,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, strum::AsRefStr)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, strum::AsRefStr, strum::EnumDiscriminants)]
+#[strum_discriminants(name(Category), derive(strum::EnumString), vis())]
 pub enum Step {
     Structural(Structural),
     Positions(Position),
@@ -54,22 +55,39 @@ impl Step {
 
     fn read(structure: &lopdf::Document, id: ObjectId) -> Result<Option<Self>, PdfError> {
         let metadata = nested(structure, structure.get_dictionary(id)?, &[METADATA])?;
-        let name = |key| metadata.map(|fields| entry(structure, fields, key)).transpose()?.flatten().map(Object::as_name).transpose();
+        let name = |key| attribute(structure, metadata, key);
         name(GROUP)?
             .map(|group| {
                 let subtype = name(KIND)?;
                 let colorant = name(COLORANT)?.map(Colorant::try_from).transpose()?;
-                Ok(match (group, subtype.map(str::from_utf8), colorant) {
-                    (b"Structural", Some(Ok(text)), None) if let Ok(kind) = text.parse() => Self::Structural(kind),
-                    (b"Positions", Some(Ok(text)), None) if let Ok(kind) = text.parse() => Self::Positions(kind),
-                    (b"PlateMaking", Some(Ok(text)), Some(ink)) if let Ok(kind) = text.parse() => Self::PlateMaking { kind, colorant: ink },
-                    (b"Dimensions", None, None) => Self::Dimensions,
-                    (b"Braille", None, None) => Self::Braille,
-                    (b"Legend", None, None) => Self::Legend,
-                    (b"White", None, None) => Self::White,
-                    (b"Varnish", None, None) => Self::Varnish,
-                    (b"Primer", None, None) => Self::Primer,
-                    (_, _, ink) => Self::Extension { group: group.to_vec(), kind: subtype.map(<[u8]>::to_vec), colorant: ink },
+                let category = match str::from_utf8(group) {
+                    Ok(text) if let Ok(parsed) = text.parse() => parsed,
+                    _ => Category::Extension,
+                };
+                let extension = |ink| Self::Extension { group: group.to_vec(), kind: subtype.map(<[u8]>::to_vec), colorant: ink };
+                Ok(match (subtype.map(str::from_utf8), colorant) {
+                    (None, None) => match category {
+                        Category::Dimensions => Self::Dimensions,
+                        Category::Braille => Self::Braille,
+                        Category::Legend => Self::Legend,
+                        Category::White => Self::White,
+                        Category::Varnish => Self::Varnish,
+                        Category::Primer => Self::Primer,
+                        Category::Structural | Category::Positions | Category::PlateMaking | Category::Extension => extension(None),
+                    },
+                    (Some(Ok(text)), None)
+                        if category == Category::Structural
+                            && let Ok(kind) = text.parse() =>
+                        Self::Structural(kind),
+                    (Some(Ok(text)), None)
+                        if category == Category::Positions
+                            && let Ok(kind) = text.parse() =>
+                        Self::Positions(kind),
+                    (Some(Ok(text)), Some(ink))
+                        if category == Category::PlateMaking
+                            && let Ok(kind) = text.parse() =>
+                        Self::PlateMaking { kind, colorant: ink },
+                    (_, ink) => extension(ink),
                 })
             })
             .transpose()
@@ -178,7 +196,7 @@ fn edit(structure: &lopdf::Document, delta: &mut lopdf::Document, id: ObjectId, 
     let names = step.map(Step::names).map_or_default(|(group, kind, ink)| [Some(group), kind, ink]);
     let mut edited = None;
     iter::zip([GROUP, KIND, COLORANT], names).try_for_each(|(key, name)| {
-        let previous = metadata.map(|fields| entry(structure, fields, key)).transpose()?.flatten().map(Object::as_name).transpose()?;
+        let previous = attribute(structure, metadata, key)?;
         (previous != name).then(|| place(edited.get_or_insert_with(|| metadata.cloned().unwrap_or_default()), key, name.map(|value| Object::Name(value.to_vec()))));
         Ok::<_, lopdf::Error>(())
     })?;
@@ -188,4 +206,8 @@ fn edit(structure: &lopdf::Document, delta: &mut lopdf::Document, id: ObjectId, 
         delta.set_object(actual.unwrap_or(id), layer);
     });
     Ok(())
+}
+
+fn attribute<'doc>(structure: &'doc lopdf::Document, metadata: Option<&'doc Dictionary>, key: &[u8]) -> Result<Option<&'doc [u8]>, lopdf::Error> {
+    metadata.map(|fields| entry(structure, fields, key)).transpose()?.flatten().map(Object::as_name).transpose()
 }

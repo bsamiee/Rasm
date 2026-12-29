@@ -5,6 +5,7 @@ internal import Concurrency
 @unsafe @preconcurrency internal import CoreImage
 internal import CoreMedia
 @unsafe @preconcurrency internal import CoreVideo
+internal import DequeModule
 public import Foundation
 internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
@@ -42,11 +43,11 @@ public actor ClipDecoder {
 
     private struct Run {
         let samples: ClipSamples
-        var held: [Sample] = []
+        var held: Deque<Sample> = []
 
         var last: Int { held.last?.index ?? -1 }
 
-        func holds(_ index: Int) -> Bool { index <= last && held.contains { sample in sample.index <= index } }
+        func holds(_ index: Int) -> Bool { held.first.map { first in first.index <= index && index <= last } ?? false }
 
         func reaches(_ index: Int, from start: Int) -> Bool { holds(index) || !held.isEmpty && last < index && start <= last + ClipDecoder.opening }
     }
@@ -210,7 +211,11 @@ public actor ClipDecoder {
             case let place?: runs.remove(at: place)
             case nil: try opened(at: backward ? max(index - room + 1, start) : index)
             }
-        while let sample = try await run.last < index ? next(from: run.samples) : nil { run.held = run.held.suffix((backward ? room : 2) - 1) + [sample] }
+        let capacity = backward ? room : 2
+        while let sample = try await run.last < index ? next(from: run.samples) : nil {
+            run.held.append(sample)
+            run.held.removeFirst(max(run.held.count - capacity, 0))
+        }
         runs = runs.suffix(Self.mostRuns - 1) + [run]
         return run
     }
@@ -223,13 +228,19 @@ public actor ClipDecoder {
     }
 
     private func next(from samples: ClipSamples) async throws(RenderingError) -> Sample? {
-        let buffer = try await RenderingError.bridging(as: Self.refusal(of: url)) { try await samples.next() }
-        return switch (buffer?.content, buffer?.presentationTimeStamp.duration) {
-        case (.pixelBuffer(let image)?, let time?): Sample(index: index(at: time), images: [image])
-        case (.taggedBuffers(let buffers)?, let time?): Sample(index: index(at: time), images: buffers.eyes)
-        case (.some, _): try await next(from: samples)
-        case (nil, _): nil
+        while let buffer = try await RenderingError.bridging(as: Self.refusal(of: url), { try await samples.next() }) {
+            let images: [CVReadOnlyPixelBuffer] =
+                switch buffer.content {
+                case .pixelBuffer(let image): [image]
+                case .taggedBuffers(let buffers): buffers.eyes
+                default: []
+                }
+            switch buffer.presentationTimeStamp.duration {
+            case let time? where !images.isEmpty: return Sample(index: index(at: time), images: images)
+            default: continue
+            }
         }
+        return nil
     }
 }
 

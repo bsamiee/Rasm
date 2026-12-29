@@ -6,9 +6,8 @@ use rasm_drawing::Placement;
 use rasm_drawing::text::{Anchor, Baseline};
 use typed_floats::tf64::PositiveFinite;
 
-use crate::annotations::drawn;
 use crate::errors::indexed;
-use crate::graphics::{joined, transformed};
+use crate::graphics::joined;
 use crate::paths::polyline;
 use crate::terminators::{Head, Terminator, tipped};
 use crate::text::{Frame, Typesetter};
@@ -59,7 +58,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
     let (drawn, underline) = match content {
         Content::Label(label) if label.frame == Some(Frame::Underline) =>
             (label.draw(typesetter, style, Point::new(end.x, end.y - style.gap.get()), Vec2::new(1.0, 0.0), anchor, Baseline::Bottom, label.max_advance, None)?, Some(Frame::Underline)),
-        Content::Label(_) | Content::Symbol(_) | Content::Control(_) => (drawn(typesetter, style, placement, content, end, anchor, Baseline::Middle)?, None),
+        Content::Label(_) | Content::Symbol(_) | Content::Control(_) => (content.draw(typesetter, style, placement, end, anchor, Baseline::Middle, None)?, None),
     };
     let [near, far] = match (drawn.extent(Affine::IDENTITY), anchor) {
         (None, _) => [end.x; 2],
@@ -86,5 +85,5 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
         head.map_err(NEVec::from)
     }))
     .map(|elements| Graphics { elements, .. });
-    joined([style.stroke(outline)], [heads, transformed(drawn, Affine::translate((reach, 0.0)))])
+    joined([style.stroke(outline)], [heads, drawn.transformed(Affine::translate((reach, 0.0)))])
 }

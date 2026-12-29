@@ -1,14 +1,21 @@
+use core::iter;
 use std::borrow::Cow;
 use std::net::TcpListener;
 use std::path::PathBuf;
 
 use clap::builder::NonEmptyStringValueParser;
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
+use itertools::Itertools as _;
 use rasm_ssh::forward::{Direction, Forward, parse_port};
 use serde::Serialize;
+use typed_floats::tf64::PositiveFinite;
 
-use crate::commands::route::HELPER;
 use crate::runner::MEMBER_ENV;
+use crate::transport::shell_quote;
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+pub(crate) const HELPER: &str = "__helper";
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -53,7 +60,7 @@ pub(crate) enum Command {
     },
 }
 
-#[derive(Debug, Clone, Default, Args)]
+#[derive(Debug, Default, Args)]
 pub(crate) struct CommandLine {
     #[arg(long, value_name = "LINE", conflicts_with = "command", help = "Run this shell line as given instead of a quoted argument list")]
     sh: Option<String>,
@@ -66,33 +73,41 @@ pub(crate) struct CommandLine {
 }
 
 impl CommandLine {
-    pub(crate) fn routed(words: Vec<String>) -> Self { Self { words, ..Self::default() } }
-
-    pub(crate) fn invocation(&self) -> Invocation<'_> {
-        match (self.sh.as_deref(), self.words.as_slice(), self.command.as_slice()) {
-            (Some(line), ..) => Invocation::Shell(line),
-            (None, [], []) => Invocation::Sync,
-            (None, [], arguments) => Invocation::Arguments(arguments),
-            (None, words, []) => Invocation::Routed(Cow::Borrowed(words)),
-            (None, words, literal) => Invocation::Routed(Cow::Owned([words, &["--".to_owned()], literal].concat())),
+    pub(crate) fn into_invocation(self) -> Option<Invocation> {
+        match (self.sh, self.words, self.command) {
+            (Some(line), ..) => Some(Invocation::Shell(line)),
+            (None, words, arguments) if words.is_empty() => (!arguments.is_empty()).then_some(Invocation::Arguments(arguments)),
+            (None, mut words, literal) => {
+                words.extend((!literal.is_empty()).then(|| "--".to_owned()));
+                words.extend(literal);
+                Some(Invocation::Routed(words))
+            }
         }
     }
 }
 
 #[derive(Debug)]
-pub(crate) enum Invocation<'line> {
-    Sync,
-    Shell(&'line str),
-    Arguments(&'line [String]),
-    Routed(Cow<'line, [String]>),
+pub(crate) enum Invocation {
+    Shell(String),
+    Arguments(Vec<String>),
+    Routed(Vec<String>),
 }
 
-impl Invocation<'_> {
-    pub(crate) fn words(&self) -> Option<&[String]> {
+impl Invocation {
+    pub(crate) fn words(&self) -> &[String] {
         match self {
-            Self::Sync | Self::Shell(_) => None,
-            Self::Arguments(words) => Some(words),
-            Self::Routed(words) => Some(words),
+            Self::Shell(_) => &[],
+            Self::Arguments(words) | Self::Routed(words) => words,
+        }
+    }
+
+    pub(crate) fn render(&self, script: Option<&str>) -> String {
+        match self {
+            Self::Shell(line) => line.clone(),
+            Self::Arguments(words) | Self::Routed(words) => {
+                let prefix = script.filter(|_| matches!(self, Self::Routed(_))).map(|script| Cow::Borrowed(script.trim()));
+                iter::chain(prefix, words.iter().map(|word| shell_quote(word))).join(" ")
+            }
         }
     }
 }
@@ -142,8 +157,8 @@ pub(crate) struct ServeArgs {
     pub reverses: Vec<Forward>,
     #[arg(long, value_name = "PORT", value_parser = parse_port, help = "Log once and send the event `ready` when this sandbox port listens")]
     pub ready_port: Option<u16>,
-    #[arg(long, value_name = "MINUTES", default_value = "120", value_parser = parse_minutes, help = "Stop the server after this many minutes (0: never)")]
-    pub max_minutes: f64,
+    #[arg(long, value_name = "MINUTES", default_value = "120", help = "Stop the server after this many minutes (0: never)")]
+    pub max_minutes: PositiveFinite,
     #[command(flatten)]
     #[serde(skip)]
     pub line: CommandLine,
@@ -152,18 +167,8 @@ pub(crate) struct ServeArgs {
     pub reserved: Vec<TcpListener>,
 }
 
-#[derive(Debug, thiserror::Error)]
-#[error("`{0}` is not a number of minutes (0 or more)")]
-struct MinutesError(String);
-
-fn parse_minutes(value: &str) -> Result<f64, MinutesError> {
-    match value.parse::<f64>() {
-        Ok(minutes) if minutes.is_finite() && !minutes.is_sign_negative() => Ok(minutes),
-        Ok(_) | Err(_) => Err(MinutesError(value.to_owned())),
-    }
-}
-
-#[derive(Debug, Clone, Copy, ValueEnum)]
+#[derive(Debug, Clone, Copy, ValueEnum, strum::IntoStaticStr)]
+#[strum(serialize_all = "kebab-case", const_into_str)]
 pub(crate) enum Task {
     Base,
     Supply,

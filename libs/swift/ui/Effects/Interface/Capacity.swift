@@ -3,39 +3,58 @@ internal import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
 internal import SwiftUI
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Capacity {
-    struct Cell {
-        let place: SIMD2<Double>
-        let amount: Double
+    private let cells: [(place: SIMD2<Double>, amount: Double)]
+    private let size: SIMD2<Double>
+
+    init(of edge: LayerEdge, in frame: EffectFrame, isRound: Bool = false) {
+        let silhouette = edge.silhouette(over: frame.bounds.size)
+        let bounds = silhouette.boundingRect
+        let drawable = bounds.isEmpty || bounds.isInfinite ? nil : bounds
+        (cells, size) =
+            drawable.map { extent in
+                let budget = frame.budget.silhouetteSamples
+                let scale = min(1 / Double(frame.context.pixelLength), (Double(budget) / Double(extent.width * extent.height)).squareRoot())
+                let width = min(budget, max(1, Int(exactly: (Double(extent.width) * scale).rounded()) ?? 1))
+                let height = min(budget / width, max(1, Int(exactly: (Double(extent.height) * scale).rounded()) ?? 1))
+                let cellSize = SIMD2(Double(extent.width) / Double(width), Double(extent.height) / Double(height))
+                let origin = SIMD2(Double(extent.minX), Double(extent.minY)) + 0.5 * cellSize
+                let rows = Self.filled(silhouette, over: extent, width: width, height: height).chunks(ofCount: width)
+                let samples = rows.enumerated().flatMap { down, row in
+                    let amounts = isRound ? Self.turned(row)[...] : row
+                    return amounts.enumerated().lazy.filter { cell in cell.element > 0 }.map { across, amount in (place: origin + SIMD2(Double(across), Double(down)) * cellSize, amount: amount) }
+                }
+                return (samples, cellSize)
+            } ?? ([], .zero)
     }
 
-    let cells: [Cell]
-    let size: SIMD2<Double>
-}
-
-extension Capacity {
-    private static let side = 64
-
-    init(of silhouette: Path, isRound: Bool = false) {
-        let extent = silhouette.boundingRect
-        let isDrawable = !extent.isEmpty && !extent.isInfinite
-        let size = SIMD2(Double(extent.width), Double(extent.height)) / Double(Self.side)
-        let rows = isDrawable ? Self.filled(silhouette, over: extent).chunks(ofCount: Self.side).map { row in isRound ? Self.turned(row) : Array(row) } : []
-        let cells = rows.enumerated().flatMap { down, row in
-            row.enumerated().lazy.filter { cell in cell.element > 0 }.map { across, amount in
-                Cell(place: SIMD2(Double(extent.minX), Double(extent.minY)) + (SIMD2(Double(across), Double(down)) + 0.5) * size, amount: amount)
-            }
-        }
-        self.init(cells: cells, size: size)
+    func surface(holding share: Double, falling down: SIMD2<Double>) -> effect_level_surface {
+        let across = SIMD2(down.y, -down.x)
+        let (reach, breadth) = (simd_dot(abs(down), size) / 2, simd_dot(abs(across), size) / 2)
+        let fallen = cells.map { cell in simd_dot(cell.place, down) }
+        return fallen.minAndMax().map { ends in
+            let (top, foot) = (ends.min - reach, ends.max + reach)
+            func filled(_ cell: Double, above height: Double) -> Double { min(max((cell + reach - height) / (2 * reach), 0), 1) }
+            let volume = { (height: Double) -> Double in zip(cells, fallen).reduce(0) { held, cell in held + cell.0.amount * filled(cell.1, above: height) } }
+            let steps = max(1, Int(exactly: ((foot - top) * Double(UInt8.max) / (2 * reach)).rounded(.up)) ?? 1)
+            let place = { (step: Int) in top + (foot - top) * Double(step) / Double(steps) }
+            let wanted = share * volume(top)
+            let height = place((0..<steps).partitioningIndex { step in volume(place(step)) <= wanted })
+            let met = zip(cells, fallen).lazy.filter { cell in abs(cell.1 - height) <= reach }.map { cell in simd_dot(cell.0.place, across) }.minAndMax()
+            let walls = met.map { walls in SIMD2(walls.min - breadth, walls.max + breadth) } ?? .zero
+            return effect_level_surface(down: SIMD2<Float>(down), height: Float(height), top: Float(top), foot: Float(foot), ends: SIMD2<Float>(walls))
+        } ?? effect_level_surface()
     }
 
     func reached(holding share: Double, by order: (SIMD2<Double>) -> Double) -> Double {
         let passed = cells.map { cell in (at: order(cell.place), amount: cell.amount) }.sorted { left, right in left.at < right.at }
         let volumes = passed.reductions(0) { held, cell in held + cell.amount }.dropFirst()
-        let first = volumes.partitioningIndex { volume in volume >= share * (volumes.last ?? 0) } - 1
+        let wanted = share * (volumes.last ?? 0)
+        let first = volumes.partitioningIndex { volume in volume >= wanted } - 1
         return passed.indices.contains(first) ? passed[first].at : 1
     }
 
@@ -52,16 +71,17 @@ extension Capacity {
         }
     }
 
-    private static func filled(_ silhouette: Path, over extent: CGRect) -> [Double] {
-        let scale = CGSize(width: CGFloat(side) / extent.width, height: CGFloat(side) / extent.height)
-        let context = unsafe CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(alpha: .none))
-        context?.concatenate(CGAffineTransform(a: scale.width, b: 0, c: 0, d: -scale.height, tx: -extent.minX * scale.width, ty: CGFloat(side) + extent.minY * scale.height))
+    private static func filled(_ silhouette: Path, over extent: CGRect, width: Int, height: Int) -> [Double] {
+        let scale = CGSize(width: CGFloat(width) / extent.width, height: CGFloat(height) / extent.height)
+        let context = unsafe CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: UInt8.bitWidth, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(alpha: .none))
+        context?.concatenate(CGAffineTransform(a: scale.width, b: 0, c: 0, d: -scale.height, tx: -extent.minX * scale.width, ty: CGFloat(height) + extent.minY * scale.height))
         context?.setFillColor(gray: 1, alpha: 1)
         context?.addPath(silhouette.cgPath)
         context?.fillPath(using: .evenOdd)
         return withExtendedLifetime(context) {
             let bytes = unsafe context?.data
-            return unsafe UnsafeRawBufferPointer(start: bytes, count: bytes == nil ? 0 : side * side).map { share in Double(share) / 255 }
+            return unsafe UnsafeRawBufferPointer(start: bytes, count: bytes == nil ? 0 : width * height).map { share in Double(share) / Double(UInt8.max) }
         }
     }
 }
@@ -69,7 +89,7 @@ extension Capacity {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension LayerEdge {
-    func silhouette(over size: CGSize) -> Path {
+    fileprivate func silhouette(over size: CGSize) -> Path {
         let drawn = source == .regions ? regions.map { region in region.sides > 0 ? walled(by: region) : region.silhouette } : [Path(CGRect(origin: .zero, size: size))]
         return drawn.dropFirst().reduce(drawn.first ?? Path()) { held, path in held.union(path) }
     }

@@ -27,6 +27,10 @@ public enum PanelSizing: Equatable, Sendable {
     public var topRight: CGFloat? = nil
     public var bottomLeft: CGFloat? = nil
     public var bottomRight: CGFloat? = nil
+
+    fileprivate func logical(in direction: LayoutDirection) -> (topLeading: CGFloat?, topTrailing: CGFloat?, bottomLeading: CGFloat?, bottomTrailing: CGFloat?) {
+        direction == .leftToRight ? (topLeft, topRight, bottomLeft, bottomRight) : (topRight, topLeft, bottomRight, bottomLeft)
+    }
 }
 
 @MemberwiseInit(.public) public struct PanelChromeConfiguration: Equatable, Sendable {
@@ -51,13 +55,12 @@ public enum PanelSizing: Equatable, Sendable {
 
     func outline(in direction: LayoutDirection) -> ConcentricRectangle {
         let uniform = cornerPolicy.edgeCornerStyle
-        let leadingIsLeft = direction == .leftToRight
         func style(_ radius: CGFloat?) -> Edge.Corner.Style { radius.map { .fixed(max(0, $0)) } ?? uniform }
-        return switch cornerRadii {
+        return switch cornerRadii?.logical(in: direction) {
         case let radii?:
             ConcentricRectangle(
-                topLeadingCorner: style(leadingIsLeft ? radii.topLeft : radii.topRight), topTrailingCorner: style(leadingIsLeft ? radii.topRight : radii.topLeft),
-                bottomLeadingCorner: style(leadingIsLeft ? radii.bottomLeft : radii.bottomRight), bottomTrailingCorner: style(leadingIsLeft ? radii.bottomRight : radii.bottomLeft))
+                topLeadingCorner: style(radii.topLeading), topTrailingCorner: style(radii.topTrailing), bottomLeadingCorner: style(radii.bottomLeading),
+                bottomTrailingCorner: style(radii.bottomTrailing))
         case nil: ConcentricRectangle(corners: uniform, isUniform: true)
         }
     }
@@ -70,15 +73,10 @@ public enum PanelSizing: Equatable, Sendable {
             case .concentric: theme.radii.sheet
             case .capsule(let maximum): max(0, maximum ?? theme.radii.pill)
             }
-        let leadingIsLeft = direction == .leftToRight
         func resolve(_ radius: CGFloat?) -> CGFloat { radius.map { max(0, $0) } ?? fallback }
-        return switch cornerRadii {
-        case let radii?:
-            RectangleCornerRadii(
-                topLeading: resolve(leadingIsLeft ? radii.topLeft : radii.topRight), bottomLeading: resolve(leadingIsLeft ? radii.bottomLeft : radii.bottomRight),
-                bottomTrailing: resolve(leadingIsLeft ? radii.bottomRight : radii.bottomLeft), topTrailing: resolve(leadingIsLeft ? radii.topRight : radii.topLeft))
-        case nil: RectangleCornerRadii(topLeading: fallback, bottomLeading: fallback, bottomTrailing: fallback, topTrailing: fallback)
-        }
+        let radii = cornerRadii?.logical(in: direction)
+        return RectangleCornerRadii(
+            topLeading: resolve(radii?.topLeading), bottomLeading: resolve(radii?.bottomLeading), bottomTrailing: resolve(radii?.bottomTrailing), topTrailing: resolve(radii?.topTrailing))
     }
 }
 
@@ -97,6 +95,8 @@ public enum KeyFocus: Hashable, Sendable {
 }
 
 @MemberwiseInit(.public, optionalsDefaultNil: true) public struct PanelProfile: Equatable, Sendable {
+    private static let stationary: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+
     public static let popover = Self()
     public static let menuBar = Self(allowsPinning: true)
     public static let launcher = Self(
@@ -104,12 +104,10 @@ public enum KeyFocus: Hashable, Sendable {
         allowsInactiveToolTips: false, prefersMouseMovedEvents: false)
     public static let barExtension = Self(chrome: .init(glassStyle: .clear, cornerPolicy: .themed(.panel), isInteractive: nil), dismissal: .init(dismissOnResignKey: false))
     public static let hud = Self(
-        level: .statusBar, collectionPolicy: [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle], keyFocus: .never, usesFirstMouse: false,
-        ignoresMouseEvents: true, allowsInactiveToolTips: false, prefersMouseMovedEvents: false, chrome: .init(glassStyle: .clear, cornerPolicy: .capsule(maximumRadius: nil)), dismissal: .manual)
+        level: .statusBar, collectionPolicy: stationary, keyFocus: .never, usesFirstMouse: false, ignoresMouseEvents: true, allowsInactiveToolTips: false, prefersMouseMovedEvents: false,
+        chrome: .init(glassStyle: .clear, cornerPolicy: .capsule(maximumRadius: nil)), dismissal: .manual)
     public static let tooltip = Self(keyFocus: .never, usesFirstMouse: false, ignoresMouseEvents: true, prefersMouseMovedEvents: false, chrome: .init(cornerPolicy: .themed(.card)), dismissal: .manual)
-    public static let notch = Self(
-        collectionPolicy: [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle], keyFocus: .whenNeeded, constrainToVisibleFrame: false,
-        chrome: .init(glassStyle: nil, hasShadow: false))
+    public static let notch = Self(collectionPolicy: stationary, keyFocus: .whenNeeded, constrainToVisibleFrame: false, chrome: .init(glassStyle: nil, hasShadow: false))
 
     public var level: NSWindow.Level = .popUpMenu
     public var collectionPolicy: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .transient, .ignoresCycle]
@@ -137,9 +135,8 @@ public enum KeyFocus: Hashable, Sendable {
 
     public static func hudOverlay(level: NSWindow.Level = .floating, glassStyle: NSGlassEffectView.Style? = nil, cornerPolicy: CornerRadii.Style? = nil, interactive: Bool = false) -> Self {
         Self(
-            level: level, collectionPolicy: [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle], keyFocus: .never, usesFirstMouse: interactive,
-            ignoresMouseEvents: !interactive, allowsInactiveToolTips: false, constrainToVisibleFrame: false, prefersMouseMovedEvents: interactive,
-            chrome: PanelChromeConfiguration(glassStyle: glassStyle, cornerPolicy: cornerPolicy ?? .fixed(0), hasShadow: false), dismissal: .manual)
+            level: level, collectionPolicy: stationary, keyFocus: .never, usesFirstMouse: interactive, ignoresMouseEvents: !interactive, allowsInactiveToolTips: false, constrainToVisibleFrame: false,
+            prefersMouseMovedEvents: interactive, chrome: PanelChromeConfiguration(glassStyle: glassStyle, cornerPolicy: cornerPolicy ?? .fixed(0), hasShadow: false), dismissal: .manual)
     }
 
     public var pinned: Self {

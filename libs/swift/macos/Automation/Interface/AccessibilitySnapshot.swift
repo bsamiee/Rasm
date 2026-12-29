@@ -2,6 +2,7 @@ internal import AccessibilityControl
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import CasePathsCore
+internal import Containers
 internal import CoreGraphics
 internal import Desktop
 internal import Foundation
@@ -9,7 +10,7 @@ internal import OrderedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct AccessibilitySnapshot: Sendable {
+struct AccessibilitySnapshot: Editable, Sendable {
     struct Page: Sendable {
         let collection: ElementID
         let rows: [ElementID]
@@ -48,11 +49,6 @@ struct AccessibilitySnapshot: Sendable {
             !element.referenceFailures.isEmpty || element.observations.contains(where: \.unresolved) || element.failures.contains { !$0.isAbsent || $0 == .missing || $0 == .null }
         }
         return Set(truncated).union(headers).union(page.map { [$0.collection] } ?? []).union(partial.map(\.id))
-    }
-
-    consuming func with(_ edit: (inout Self) -> Void) -> Self {
-        edit(&self)
-        return self
     }
 
     func window(of element: ElementSnapshot<ElementID>, within tolerance: CGFloat) -> CGWindowID? {

@@ -17,9 +17,7 @@ extension imaging_mosaic {
         table.map { table in record.texels = .init(x: UInt32(clamping: table.width - margins), y: UInt32(clamping: table.height - margins)) }
         let written = shown.map { target in results.merging([.shown: target]) { _, target in target } } ?? results
         let read = guides.roles(from: imaging_mosaic_role.guides).merging(laid) { guide, _ in guide }.merging([.picture: picture]) { _, picture in picture }
-        return Pass.Plan(
-            unsafe imaging_mosaic_plan, record, size: SIMD2(picture.width, picture.height), reading: read.mapValues { .texture($0) }, writing: written.mapValues { .texture($0) }, stream: stream,
-            step: step, library: .imaging)
+        return Pass.Plan(unsafe imaging_mosaic_plan, record, size: SIMD2(picture.width, picture.height), sampling: read, writing: written, stream: stream, step: step)
     }
 }
 
@@ -34,8 +32,6 @@ extension imaging_glyph_page {
         (laid[.cells] ?? laid[.choices]).map { table in record.texels = .init(x: UInt32(table.width), y: UInt32(table.height)) }
         let written = shown.map { target in results.merging([.shown: target]) { _, target in target } } ?? results
         let read = guides.roles(from: imaging_glyph_role.guides).merging(laid) { guide, _ in guide }.merging([.picture: picture, .sheet: sheet]) { _, given in given }
-        return Pass.Plan(
-            unsafe imaging_glyph_plan, record, size: SIMD2(picture.width, picture.height), reading: read.mapValues { .texture($0) }, writing: written.mapValues { .texture($0) }, stream: stream,
-            step: step, library: .imaging)
+        return Pass.Plan(unsafe imaging_glyph_plan, record, size: SIMD2(picture.width, picture.height), sampling: read, writing: written, stream: stream, step: step)
     }
 }

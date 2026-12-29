@@ -23,7 +23,6 @@ bench   = false
 
 [dependencies]
 bstr                     = { workspace = true, features = ["std"], public = true }
-either.workspace         = true
 fs-err.workspace         = true
 gix                      = { workspace = true, public = true }
 gix-actor.workspace      = true

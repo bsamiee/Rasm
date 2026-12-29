@@ -72,7 +72,7 @@ enum Direction {
 
 #[derive(Debug)]
 enum Run {
-    Held { events: Vec<Utf8Bytes>, entered: bool },
+    Held { events: Vec<Utf8Bytes>, reload: Option<CancellationToken> },
     Replaced,
     Debugged,
 }
@@ -89,7 +89,7 @@ pub(super) async fn start(runtime: &mut WebSocketStream<TcpStream>, entry: &Entr
     Ok(runtime.send_all(&mut stream::iter(iter::chain([first, second], instrumented)).map(Ok)).await?)
 }
 
-pub(super) async fn relay(runtime: &mut WebSocketStream<TcpStream>, debugger: &mut WebSocketStream<TcpStream>, reload: &CancellationToken, reloads: bool) -> Result<(), UxpError> {
+pub(super) async fn relay(runtime: &mut WebSocketStream<TcpStream>, debugger: &mut WebSocketStream<TcpStream>, on_reload: Option<CancellationToken>) -> Result<(), UxpError> {
     let resume = || command("Debugger.resume", &json!({}));
     let answer = |id: Option<i32>| text(&json!({ "id": id, "result": {} }));
     let relay = async |run, direction, message: Utf8Bytes, host: &mut WebSocketStream<TcpStream>, client: &mut WebSocketStream<TcpStream>| {
@@ -97,16 +97,16 @@ pub(super) async fn relay(runtime: &mut WebSocketStream<TcpStream>, debugger: &m
         let next = match (run, direction, inspected) {
             (run @ (Run::Held { .. } | Run::Replaced | Run::Debugged), Direction::Runtime, Inspected { id: Some(RELAY), .. })
             | (run @ Run::Replaced, Direction::Runtime, Inspected { method: Method::Resumed, .. }) => run,
-            (Run::Held { mut events, entered }, Direction::Runtime, Inspected { method: method @ (Method::ScriptParsed | Method::Paused | Method::Resumed), params: Params { reason }, .. }) => {
+            (Run::Held { mut events, reload }, Direction::Runtime, Inspected { method: method @ (Method::ScriptParsed | Method::Paused | Method::Resumed), params: Params { reason }, .. }) => {
                 events.push(message);
-                Run::Held { events, entered: entered || matches!((method, reason), (Method::Paused, Reason::Instrumentation)) }
+                Run::Held { events, reload: reload.filter(|_| !matches!((method, reason), (Method::Paused, Reason::Instrumentation))) }
             }
             (Run::Replaced, Direction::Runtime, Inspected { method: Method::Paused, .. }) => {
                 host.send(resume()).await?;
                 Run::Replaced
             }
             (Run::Replaced, Direction::Runtime, Inspected { method: Method::ExecutionContextDestroyed, .. }) => Run::Debugged,
-            (Run::Held { entered: false, .. }, Direction::Debugger, Inspected { id, method: Method::RunIfWaitingForDebugger, .. }) if reloads => {
+            (Run::Held { reload: Some(reload), .. }, Direction::Debugger, Inspected { id, method: Method::RunIfWaitingForDebugger, .. }) => {
                 let (acknowledged, resumed) = future::join(client.send(answer(id)), host.send(resume())).await;
                 acknowledged.and(resumed)?;
                 reload.cancel();
@@ -136,7 +136,7 @@ pub(super) async fn relay(runtime: &mut WebSocketStream<TcpStream>, debugger: &m
         Ok::<_, UxpError>(next)
     };
 
-    let initial = Run::Held { events: Vec::new(), entered: false };
+    let initial = Run::Held { events: Vec::new(), reload: on_reload };
     stream::try_unfold((initial, runtime, debugger), async |(state, host, client)| {
         let (direction, frame) = tokio::select! {
             frame = host.next() => (Direction::Runtime, frame.transpose()?),

@@ -279,7 +279,7 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
     }
 
     private func rebuildHierarchy() {
-        stopAnimation()
+        animation.take()?.stop()
         switch rootController {
         case let root?:
             root.view.removeFromSuperview()
@@ -374,7 +374,7 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
     private func attach(to window: NSWindow?) {
         attachedWindow = window
         switch window {
-        case nil: stopAnimation()
+        case nil: animation.take()?.stop()
         case .some: break
         }
         responderObservation = window?.observe(\.firstResponder, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.scheduleFocus() } }
@@ -382,8 +382,8 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
             WindowObservation(for: window) { [weak self] event, state in
                 switch event {
                 case .becameKey, .didEndSheet: self?.scheduleFocus()
-                case .willClose, .miniaturized: self?.stopAnimation()
-                case .changedOcclusion where state.isOccluded: self?.stopAnimation()
+                case .willClose, .miniaturized: self?.animation.take()?.stop()
+                case .changedOcclusion where state.isOccluded: self?.animation.take()?.stop()
                 default: break
                 }
             }
@@ -479,11 +479,11 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
         let previous = tree
         switch (updated == previous ? nil : updated, motionPolicy, animation) {
         case (nil, .disabled, .some):
-            stopAnimation()
+            animation.take()?.stop()
             applySplitPositions()
         case (nil, _, _): break
         case (let next?, _, _):
-            stopAnimation()
+            animation.take()?.stop()
             let keepsHierarchy = previous.hasSameTopology(as: next)
             let visible = next.visiblePanes
             pendingFocus = (pendingFocus ?? (keepsHierarchy ? nil : currentResponder())).flatMap { pane in visible.contains(pane) ? pane : nil }
@@ -529,7 +529,7 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
         case .paused:
             switch animation {
             case .some:
-                stopAnimation()
+                animation.take()?.stop()
                 applySplitPositions()
             case nil: break
             }
@@ -547,7 +547,7 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
                 let progress = min(max(tick.elapsed / duration, 0), 1)
                 self?.applySplitPositions(from: previous, progress: curve.value(at: progress))
                 switch progress {
-                case 1...: self?.stopAnimation()
+                case 1...: self?.animation.take()?.stop()
                 default: break
                 }
             }
@@ -555,11 +555,6 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
             pacer.attach(to: screen)
         case nil: applySplitPositions()
         }
-    }
-
-    private func stopAnimation() {
-        animation?.stop()
-        animation = nil
     }
 
     private func applySplitPositions(from previous: SplitTree<Pane>? = nil, progress: Double = 1) {
@@ -638,7 +633,7 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
             let next = tree.resizing(splitID: splitID, ratio: ratio, collapsedBranch: collapsed)
             switch next == tree {
             case false:
-                stopAnimation()
+                animation.take()?.stop()
                 tree = next
                 switch collapsed {
                 case nil where !SplitTree<Pane>.ratioLimits.contains(ratio): applySplitPositions()

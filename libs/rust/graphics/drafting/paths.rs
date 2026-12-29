@@ -2,6 +2,7 @@ use core::iter;
 use core::range::Range;
 
 use kurbo::{BezPath, ParamCurve as _, ParamCurveArclen as _, ParamCurveDeriv as _, PathEl, PathSeg, Point, Vec2};
+use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator as _};
 use rasm_drawing::PositiveLength;
 use uom::si::f64::Length;
 use uom::si::ratio::ratio;
@@ -9,17 +10,15 @@ use uom::si::ratio::ratio;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 pub(super) struct MeasuredPath {
-    spans: Vec<(PathSeg, f64, f64)>,
+    pub(super) mut(self) spans: NEVec<(PathSeg, f64, f64)>,
     accuracy: f64,
 }
 
 impl MeasuredPath {
-    pub(super) fn new(segments: impl IntoIterator<Item = PathSeg>, accuracy: f64) -> Self { Self { spans: measured(segments, accuracy).collect(), accuracy } }
-
-    pub(super) fn spans(&self) -> &[(PathSeg, f64, f64)] { &self.spans }
+    pub(super) fn new(segments: impl IntoIterator<Item = PathSeg>, accuracy: f64) -> Option<Self> { Some(Self { spans: measured(segments, accuracy).try_into_nonempty_iter()?.collect(), accuracy }) }
 
     pub(super) fn stations(&self, distances: impl IntoIterator<Item = f64>) -> impl Iterator<Item = Option<(PathSeg, f64)>> {
-        distances.into_iter().scan(self.spans(), move |remaining, at| {
+        distances.into_iter().scan(self.spans.as_ref().as_slice(), move |remaining, at| {
             Some(remaining.iter().position(|&(_, _, end)| end >= at).map(|index| {
                 *remaining = &remaining[index..];
                 let span @ (segment, ..) = remaining[0];
@@ -29,8 +28,9 @@ impl MeasuredPath {
     }
 
     pub(super) fn subsegments(&self, Range { start, end }: Range<f64>) -> impl Iterator<Item = PathSeg> {
-        let first = self.spans.partition_point(|&(_, _, to)| to <= start);
-        self.spans[first..]
+        let spans = self.spans.as_ref();
+        let first = spans.partition_point(|&(_, _, to)| to <= start);
+        spans[first..]
             .iter()
             .take_while(move |&&(_, from, _)| from < end)
             .map(move |&span @ (segment, ..)| segment.subsegment(parameter(span, start, self.accuracy)..parameter(span, end, self.accuracy)))

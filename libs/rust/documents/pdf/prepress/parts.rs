@@ -8,7 +8,7 @@ use lopdf::{Dictionary, Object, ObjectId, dictionary};
 use nonempty_collections::NEVec;
 use xmlparser::XmlCharExt as _;
 
-use crate::objects::{PDF_2_0, entry, nested, page_id, place, resolved, version};
+use crate::objects::{PDF_2_0, entry, listed, nested, page_id, place, reference, resolved, version};
 use crate::{Document, PdfError};
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -146,15 +146,14 @@ impl Projection<'_> {
     fn branch(&mut self, children: &NEVec<Part>, mut run: &[(usize, ObjectId)], depth: usize) -> Result<Content, PdfError> {
         Content::branch(iter::from_fn(|| {
             let &(first, _) = run.first()?;
-            Some(
-                child_at(children, first)
-                    .ok_or_else(|| PartError::Selection { page: first, start: children.first().boundary(NEVec::first).start, end: children.last().boundary(NEVec::last).end }.into())
-                    .and_then(|child| {
-                        let end = child.boundary(NEVec::last).end;
-                        let count = run.chunk_by(|left, right| left.0 < right.0 && right.0 < end).next().ok_or(PartError::Empty)?.len();
-                        self.node(child, run.split_off(..count).ok_or(PartError::Empty)?, depth)
-                    }),
-            )
+            Some(match child_at(children, first) {
+                Some(child) => {
+                    let end = child.boundary(NEVec::last).end;
+                    let count = run.chunk_by(|left, right| left.0 < right.0 && right.0 < end).next()?.len();
+                    self.node(child, run.split_off(..count)?, depth)
+                }
+                None => Err(PartError::Selection { page: first, start: children.first().boundary(NEVec::first).start, end: children.last().boundary(NEVec::last).end }.into()),
+            })
         }))
     }
 }
@@ -464,15 +463,13 @@ fn part_dictionary<'document>(source: &'document lopdf::Document, id: ObjectId, 
 
 fn managed(key: &[u8]) -> bool { matches!(key, TYPE | PARENT | DPARTS | START | END | DPM | METADATA) }
 
-fn reference(dictionary: &Dictionary, key: &[u8]) -> Result<Option<ObjectId>, lopdf::Error> { dictionary.as_hashmap().get(key).filter(|value| !value.is_null()).map(Object::as_reference).transpose() }
-
 fn children<'document>(source: &'document lopdf::Document, dictionary: &'document Dictionary) -> Result<Option<impl Iterator<Item = Result<ObjectId, PdfError>>>, PdfError> {
     let group = move |item: &'document Object| {
         let entries = resolved(source, item)?.as_array()?;
         (!entries.is_empty()).ok_or(PartError::Empty)?;
         Ok::<_, PdfError>(entries)
     };
-    Ok(entry(source, dictionary, DPARTS)?.map(Object::as_array).transpose()?.map(|arrays| arrays.iter().map(group).flatten_ok().map(|item| Ok(item?.as_reference()?))))
+    Ok(listed(source, dictionary, DPARTS)?.map(|arrays| arrays.iter().map(group).flatten_ok().map(|item| Ok(item?.as_reference()?))))
 }
 
 fn groups(refs: &[ObjectId]) -> Object {
@@ -487,7 +484,7 @@ fn record_level(source: &lopdf::Document, dictionary: &Dictionary) -> Result<Opt
 }
 
 fn level_names(source: &lopdf::Document, dictionary: &Dictionary) -> Result<Option<Vec<String>>, PdfError> {
-    entry(source, dictionary, NODE_NAME_LIST)?.map(|value| value.as_array()?.iter().map(|name| Ok(str::from_utf8(resolved(source, name)?.as_name()?)?.to_owned())).collect()).transpose()
+    listed(source, dictionary, NODE_NAME_LIST)?.map(|names| names.iter().map(|name| Ok(str::from_utf8(resolved(source, name)?.as_name()?)?.to_owned())).collect()).transpose()
 }
 
 // --- [METADATA]

@@ -1,5 +1,4 @@
 use core::cell::{LazyCell, OnceCell};
-use core::cmp::Ordering;
 use core::marker::PhantomData;
 use core::ops::RangeInclusive;
 use core::{fmt, iter};
@@ -305,54 +304,31 @@ impl<'schema> Descriptions<'schema> {
         Ok(parsed.unwrap_or_else(|| Value::String(text.into_owned().into_boxed_str())))
     }
 
-    fn scalar<E>(&self, visited: Unexpected<'_>) -> Result<Value, E>
+    fn number<E>(&self, visited: Unexpected<'_>, value: f64) -> Result<Value, E>
     where E: de::Error {
-        let number = match visited {
-            Unexpected::Signed(value) => Some(value as f64),
-            Unexpected::Unsigned(value) => Some(value as f64),
-            Unexpected::Float(value) => Some(value),
-            _ => None,
-        };
-        let decoded = |data_type: Option<&DataType>| match (data_type, visited, number) {
-            (None | Some(DataType::Boolean), Unexpected::Bool(value), _) => Ok(Value::Boolean(value)),
-            (None | Some(DataType::Integer), Unexpected::Signed(value), _) => Ok(Value::Integer(value)),
-            (Some(DataType::Integer), Unexpected::Unsigned(_), _) => Err(E::invalid_value(visited, &self)),
-            (None, _, Some(value)) => Ok(Value::Real(value)),
-            (Some(DataType::Real { quantity_kind }), _, Some(value)) => Ok(quantity_kind.map_or(Value::Real(value), |kind| Value::Quantity(stored(kind, value)))),
+        let (integer, quantity) = self.described.iter().try_fold((self.described.is_empty(), None), |(integer, quantity), description| match (&description.data_type, visited) {
+            (DataType::Integer, Unexpected::Signed(_)) => Ok((true, quantity)),
+            (DataType::Integer, Unexpected::Unsigned(_)) => Err(E::invalid_value(visited, &self)),
+            (DataType::Real { quantity_kind: Some(kind) }, _) if quantity.is_some_and(|held| held != *kind) => Err(E::invalid_value(visited, &self)),
+            (DataType::Real { quantity_kind }, _) => Ok((integer, quantity.or(*quantity_kind))),
             (
-                None
-                | Some(
-                    DataType::Real { .. }
-                    | DataType::Boolean
-                    | DataType::Integer
-                    | DataType::String
-                    | DataType::DateTime
-                    | DataType::Enum { .. }
-                    | DataType::Array { .. }
-                    | DataType::Object { .. }
-                    | DataType::Reference
-                    | DataType::Blob,
-                ),
-                ..,
+                DataType::Integer
+                | DataType::Boolean
+                | DataType::String
+                | DataType::DateTime
+                | DataType::Enum { .. }
+                | DataType::Array { .. }
+                | DataType::Object { .. }
+                | DataType::Reference
+                | DataType::Blob,
+                _,
             ) => Err(E::invalid_type(visited, &self)),
-        };
-        let specificity = |value: &Value| match value {
-            Value::Real(_) => 0,
-            Value::Integer(_) => 1,
-            Value::Boolean(_) | Value::Quantity(_) | Value::String(_) | Value::DateTime(_) | Value::Array(_) | Value::Object(_) | Value::Reference(_) | Value::Blob(_) => 2,
-        };
-        match self.described.split_first() {
-            None => decoded(None),
-            Some((first, rest)) => rest.iter().try_fold(decoded(Some(&first.data_type))?, |kept, description| {
-                let next = decoded(Some(&description.data_type))?;
-                match specificity(&kept).cmp(&specificity(&next)) {
-                    Ordering::Less => Ok(next),
-                    Ordering::Greater => Ok(kept),
-                    Ordering::Equal if kept == next => Ok(kept),
-                    Ordering::Equal => Err(E::invalid_value(visited, &self)),
-                }
-            }),
-        }
+        })?;
+        Ok(match (quantity, integer, visited) {
+            (Some(kind), ..) => Value::Quantity(stored(kind, value)),
+            (None, true, Unexpected::Signed(raw)) => Value::Integer(raw),
+            (None, ..) => Value::Real(value),
+        })
     }
 }
 
@@ -368,15 +344,6 @@ impl<'de> DeserializeSeed<'de> for &Descriptions<'_> {
     }
 }
 
-macro_rules! scalar {
-    ($($method:ident($value:ty) => $variant:ident),+) => {$(
-        fn $method<E>(self, v: $value) -> Result<Value, E>
-        where E: de::Error {
-            self.scalar(Unexpected::$variant(v))
-        }
-    )+};
-}
-
 impl<'de> Visitor<'de> for &Descriptions<'_> {
     type Value = Value;
 
@@ -387,11 +354,24 @@ impl<'de> Visitor<'de> for &Descriptions<'_> {
         }
     }
 
-    scalar!(visit_bool(bool) => Bool, visit_i64(i64) => Signed, visit_f64(f64) => Float);
+    fn visit_bool<E>(self, v: bool) -> Result<Value, E>
+    where E: de::Error {
+        self.described.iter().all(|description| matches!(description.data_type, DataType::Boolean)).then_some(Value::Boolean(v)).ok_or_else(|| E::invalid_type(Unexpected::Bool(v), &self))
+    }
+
+    fn visit_i64<E>(self, v: i64) -> Result<Value, E>
+    where E: de::Error {
+        self.number(Unexpected::Signed(v), v as f64)
+    }
 
     fn visit_u64<E>(self, v: u64) -> Result<Value, E>
     where E: de::Error {
-        self.scalar(v.checked_cast_signed().map_or(Unexpected::Unsigned(v), Unexpected::Signed))
+        v.checked_cast_signed().map_or_else(|| self.number(Unexpected::Unsigned(v), v as f64), |value| self.visit_i64(value))
+    }
+
+    fn visit_f64<E>(self, v: f64) -> Result<Value, E>
+    where E: de::Error {
+        self.number(Unexpected::Float(v), v)
     }
 
     fn visit_str<E>(self, v: &str) -> Result<Value, E>
@@ -438,7 +418,7 @@ impl<'de> Visitor<'de> for &Descriptions<'_> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn record<'node, T>(node: &'node Composed, id: &str) -> Result<Option<T>, IfcError>
+fn record<'node, T>(node: &'node Composed, id: &str) -> Result<Option<T>, IfcError>
 where T: Deserialize<'node> {
     node.attributes.get(id).map(|value| decode(node, id, value)).transpose()
 }

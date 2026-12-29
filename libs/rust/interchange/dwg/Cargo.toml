@@ -22,30 +22,30 @@ bench   = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-stacksafe            = { workspace = true, optional = true }
-nonempty-collections = { workspace = true, public = true }
-thiserror            = { workspace = true }
-almost               = { workspace = true, optional = true }
-validated            = { workspace = true, optional = true }
-strict-num           = { workspace = true, optional = true }
-typed_floats         = { workspace = true, public = true, optional = true }
-derive-where         = { workspace = true }
-derive_more          = { workspace = true }
-strum                = { workspace = true }
-itertools            = { workspace = true, optional = true }
-uom                  = { workspace = true, public = true }
-acadrust             = { workspace = true, public = true }
-color                = { workspace = true, optional = true }
-parlance             = { workspace = true, public = true, optional = true }
-kurbo                = { workspace = true, optional = true }
-linesweeper          = { workspace = true, optional = true }
-rasm-drawing         = { workspace = true, public = true, optional = true }
+acadrust               = { workspace = true, public = true, features = ["toolsets"] }
+almost                 = { workspace = true, optional = true }
+color                  = { workspace = true, optional = true }
+derive-where.workspace = true
+derive_more.workspace  = true
+itertools              = { workspace = true, optional = true }
+kurbo                  = { workspace = true, optional = true }
+linesweeper            = { workspace = true, optional = true }
+nonempty-collections   = { workspace = true, public = true }
+parlance               = { workspace = true, public = true, optional = true }
+rasm-drawing           = { workspace = true, public = true, optional = true }
+stacksafe              = { workspace = true, optional = true }
+strict-num             = { workspace = true, optional = true }
+strum.workspace        = true
+thiserror.workspace    = true
+typed_floats           = { workspace = true, public = true, optional = true }
+uom                    = { workspace = true, public = true }
+validated              = { workspace = true, optional = true }
 
 # --- [FEATURES] -------------------------------------------------------------------------
 
 [features]
 default = ["drawing"]
-drawing = ["dep:almost", "dep:stacksafe", "dep:validated", "dep:itertools", "dep:color", "dep:parlance", "dep:kurbo", "dep:linesweeper", "dep:rasm-drawing", "dep:strict-num", "dep:typed_floats"]
+drawing = ["dep:almost", "dep:color", "dep:itertools", "dep:kurbo", "dep:linesweeper", "dep:parlance", "dep:rasm-drawing", "dep:stacksafe", "dep:strict-num", "dep:typed_floats", "dep:validated"]
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

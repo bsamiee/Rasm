@@ -98,8 +98,17 @@ private struct TiledRaster: View {
 
 public struct ZoomableImage: View {
     private enum Source {
-        case display(Image)
-        case raster(RasterRevision)
+        case display(Image, CGSize)
+        case raster(RasterRevision, ImageInteractions?)
+
+        var pixelSize: CGSize? {
+            let size =
+                switch self {
+                case .display(_, let size): size
+                case .raster(let revision, _): revision.bounds.size
+                }
+            return size.isPositiveFinite ? size : nil
+        }
     }
 
     @Environment(\.canvasStyle) private var canvasStyle
@@ -110,29 +119,23 @@ public struct ZoomableImage: View {
     @State private var appliedGeometry: ImageGeometry?
 
     private let source: Source
-    private let pixelSize: CGSize?
-    private let interactions: ImageInteractions?
     private let shortcuts: CanvasZoomShortcuts
 
-    public init(_ image: Image, size: CGSize, scale: Binding<CGFloat>, shortcuts: CanvasZoomShortcuts = .init()) {
-        self.init(source: .display(image), pixelSize: size, scale: scale, interactions: nil, shortcuts: shortcuts)
-    }
+    public init(_ image: Image, size: CGSize, scale: Binding<CGFloat>, shortcuts: CanvasZoomShortcuts = .init()) { self.init(source: .display(image, size), scale: scale, shortcuts: shortcuts) }
 
     public init(_ raster: RasterRevision, scale: Binding<CGFloat>, interactions: ImageInteractions? = nil, shortcuts: CanvasZoomShortcuts = .init()) {
-        self.init(source: .raster(raster), pixelSize: raster.bounds.size, scale: scale, interactions: interactions, shortcuts: shortcuts)
+        self.init(source: .raster(raster, interactions), scale: scale, shortcuts: shortcuts)
     }
 
-    private init(source: Source, pixelSize: CGSize, scale: Binding<CGFloat>, interactions: ImageInteractions?, shortcuts: CanvasZoomShortcuts) {
+    private init(source: Source, scale: Binding<CGFloat>, shortcuts: CanvasZoomShortcuts) {
         self.source = source
-        self.pixelSize = pixelSize.isPositiveFinite ? pixelSize : nil
-        self.interactions = interactions
         self.shortcuts = shortcuts
         _scale = scale
         let initial = scale.wrappedValue.isFinite ? scale.wrappedValue : 1
         _viewport = State(initialValue: CanvasViewport(scale: initial, followsFit: initial == 1) ?? CanvasViewport())
     }
 
-    private var fit: CanvasFit { CanvasFit(maximumScale: min(viewport.scaleRange.upperBound, max(1, viewport.scaleRange.lowerBound))) }
+    private var fit: CanvasFit { CanvasFit(maximumScale: CGFloat(1)[within: viewport.scaleRange]) }
 
     private var imageBounds: CGRect { appliedGeometry?.imageBounds ?? .zero }
 
@@ -141,7 +144,7 @@ public struct ZoomableImage: View {
     // --- [PRESENTATION]
 
     public var body: some View {
-        let geometry = ImageGeometry(pixelSize: pixelSize, style: canvasStyle.image, size: viewport.viewportSize, displayScale: viewport.backingScale)
+        let geometry = ImageGeometry(pixelSize: source.pixelSize, style: canvasStyle.image, size: viewport.viewportSize, displayScale: viewport.backingScale)
         let input = ImageLayoutInput(geometry: geometry, requestedScale: scale.isFinite ? scale : nil, viewportScale: viewport.scale)
         InfiniteCanvas(
             viewport: Binding(get: { viewport }, set: receiveCanvasViewport), contentBounds: imageBounds, fit: fit, rubberBand: .standard, shortcuts: shortcuts, content: imageContent,
@@ -154,11 +157,11 @@ public struct ZoomableImage: View {
 
     @ContentBuilder private func imageContent(_ region: CanvasRegion) -> some View {
         let style = canvasStyle.image
-        let pixelScale = pixelSize.map { size in region.scale * imageBounds.width / size.width } ?? region.scale
+        let pixelScale = source.pixelSize.map { size in region.scale * imageBounds.width / size.width } ?? region.scale
         let interpolation: Image.Interpolation = pixelScale * region.backingScale >= viewport.nearestSamplingMinimumZoom ? .none : .high
         switch source {
-        case .display(let image): image.interpolation(interpolation).resizable().scaledToFit().canvasPlacement(.bounds(imageBounds))
-        case .raster(let revision):
+        case .display(let image, _): image.interpolation(interpolation).resizable().scaledToFit().canvasPlacement(.bounds(imageBounds))
+        case .raster(let revision, let interactions):
             let limit = max(1, style.maximumPreviewPixelDimension)
             let preview = ImagePixelBucket.resolve(endpointSize: imageBounds.size, displayScale: region.backingScale, naturalPixelSize: revision.bounds.size, maximumAllowedDimension: limit)
             let extent = max(imageBounds.width, imageBounds.height) * region.effectiveBackingScale
@@ -172,7 +175,7 @@ public struct ZoomableImage: View {
         switch (style.pixelGrid, pixelScale) {
         case (let grid?, viewport.pixelGridMinimumZoom...) where pixelScale.isFinite:
             CanvasViewport(scale: pixelScale, backingScale: region.backingScale, scaleRange: pixelScale...pixelScale, pixelGridMinimumZoom: viewport.pixelGridMinimumZoom).map { pixels in
-                CanvasDotGrid(viewport: pixels).environment(\.canvasStyle.grid, grid).canvasPlacement(.bounds(imageBounds))
+                CanvasDotGrid(viewport: pixels, grid: grid).canvasPlacement(.bounds(imageBounds))
             }
         default: EmptyView()
         }
@@ -194,7 +197,7 @@ public struct ZoomableImage: View {
     private func receiveCanvasViewport(_ proposed: CanvasViewport) {
         switch proposed {
         case let resized where resized.viewportSize != viewport.viewportSize || resized.backingScale != viewport.backingScale:
-            let geometry = ImageGeometry(pixelSize: pixelSize, style: canvasStyle.image, size: resized.viewportSize, displayScale: resized.backingScale)
+            let geometry = ImageGeometry(pixelSize: source.pixelSize, style: canvasStyle.image, size: resized.viewportSize, displayScale: resized.backingScale)
             let next = viewport(in: geometry, replacing: imageBounds)
             appliedGeometry = geometry
             viewport = next
@@ -206,13 +209,13 @@ public struct ZoomableImage: View {
         let nextBounds = geometry.imageBounds
         let oldCenter = viewport.center.applying(viewport.viewportToWorld)
         let configured = geometry.configure(viewport)
-        let fit = CanvasFit(maximumScale: min(configured.scaleRange.upperBound, max(1, configured.scaleRange.lowerBound)))
+        let fit = CanvasFit(maximumScale: CGFloat(1)[within: configured.scaleRange])
         switch nextBounds {
         case let bounds where bounds.isEmpty: return configured
         case let bounds where configured.followsFit: return configured.fitted(to: bounds, policy: fit) ?? configured
         case let bounds:
             let anchor = oldBounds.isEmpty ? CGPoint(x: bounds.midX, y: bounds.midY) : CGPoint(x: oldCenter.x * (bounds.width / oldBounds.width), y: oldCenter.y * (bounds.height / oldBounds.height))
-            return (configured.placing(anchor, at: configured.center, scale: configured.scale, rotation: configured.rotation, followsFit: false) ?? configured).constrained(to: bounds)
+            return configured.centering(on: anchor).constrained(to: bounds)
         }
     }
 }

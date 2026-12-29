@@ -50,7 +50,6 @@ command = [
 ]
 console = [
     "command",
-    "dep:validated",
     "dep:anstream",
     "dep:anstyle",
     "dep:comfy-table",
@@ -64,6 +63,7 @@ console = [
     "dep:serde_core",
     "dep:serde_json",
     "dep:tracing-indicatif",
+    "dep:validated",
 ]
 tui     = [
     "command",

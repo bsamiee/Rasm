@@ -2,11 +2,10 @@ use core::fmt;
 use core::net::{AddrParseError, IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use core::num::{NonZero, ParseIntError};
 use core::str::FromStr;
-use core::time::Duration;
 use std::io;
 use std::net::TcpListener;
 
-use backon::{BlockingRetryable as _, ConstantBuilder};
+use backon::{BackoffBuilder, BlockingRetryable as _};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -52,29 +51,6 @@ pub enum Direction {
     Reverse,
 }
 
-impl Direction {
-    const fn syntax(self) -> &'static str {
-        match self {
-            Self::Local => "[BIND:]LOCAL:REMOTE",
-            Self::Reverse => "[BIND:]REMOTE:LOCAL",
-        }
-    }
-
-    const fn bind(self) -> Bind {
-        match self {
-            Self::Local => Bind::Loopbacks,
-            Self::Reverse => Bind::Address(IpAddr::V4(Ipv4Addr::LOCALHOST)),
-        }
-    }
-
-    const fn flag(self) -> &'static str {
-        match self {
-            Self::Local => "-L",
-            Self::Reverse => "-R",
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Forward {
     #[serde(skip)]
@@ -97,32 +73,43 @@ impl Forward {
         let wrong = |source| ParseError::Forward { direction, value: value.to_owned(), source: Box::new(source) };
         let (front, target) = value.rsplit_once(':').ok_or_else(|| wrong(ParseError::OnePort))?;
         let (bind, listen) = front.rsplit_once(':').map_or((None, front), |(bind, listen)| (Some(bind), listen));
-        let listen = match (direction, listen) {
-            (Direction::Local, "auto") => Ok(0),
-            (Direction::Local | Direction::Reverse, port) => parse_port(port),
+        let bind = match (bind, direction) {
+            (Some(address), _) => address.parse().map_err(wrong)?,
+            (None, Direction::Local) => Bind::Loopbacks,
+            (None, Direction::Reverse) => Bind::Address(Ipv4Addr::LOCALHOST.into()),
         };
-        Ok(Self::new(direction, bind.map_or(Ok(direction.bind()), str::parse).map_err(wrong)?, listen.map_err(wrong)?, parse_port(target).map_err(wrong)?))
+        let listen = match (direction, listen) {
+            (Direction::Local, "auto") => 0,
+            (Direction::Local | Direction::Reverse, port) => parse_port(port).map_err(wrong)?,
+        };
+        Ok(Self::new(direction, bind, listen, parse_port(target).map_err(wrong)?))
     }
 
     pub fn ssh_args(&self) -> impl Iterator<Item = String> {
         let Self { direction, bind, listen, target, destination } = self;
-        let first = match bind {
-            Bind::Localhost | Bind::Any => format!("{bind}:{listen}"),
-            Bind::Loopbacks | Bind::Ipv4Loopback | Bind::Address(_) => SocketAddr::new(bind.primary(), *listen).to_string(),
+        let flag = match direction {
+            Direction::Local => "-L",
+            Direction::Reverse => "-R",
         };
-        let second = (*bind == Bind::Loopbacks).then(|| SocketAddr::new(Ipv6Addr::LOCALHOST.into(), *listen).to_string());
+        let second = (*bind == Bind::Loopbacks).then_some(Bind::Address(IpAddr::V6(Ipv6Addr::LOCALHOST)));
         let address = destination.as_deref().map(str::parse::<Ipv6Addr>);
         let formatted = fmt::from_fn(move |formatter| match address {
             Some(Ok(address)) => write!(formatter, "[{address}]:{target}"),
             Some(Err(AddrParseError { .. })) | None => write!(formatter, "{}:{target}", destination.as_deref().unwrap_or("localhost")),
         });
-        [Some(first), second].into_iter().flatten().flat_map(move |endpoint| [direction.flag().to_owned(), format!("{endpoint}:{formatted}")])
+        core::iter::chain([*bind], second).flat_map(move |endpoint| {
+            let route = match endpoint {
+                Bind::Localhost | Bind::Any => format!("{endpoint}:{listen}:{formatted}"),
+                Bind::Loopbacks | Bind::Ipv4Loopback | Bind::Address(_) => format!("{}:{formatted}", SocketAddr::new(endpoint.primary(), *listen)),
+            };
+            [flag.to_owned(), route]
+        })
     }
 
     #[must_use]
     pub const fn is_loopback(&self) -> bool { self.bind.primary().is_loopback() }
 
-    pub fn reserve_local(&mut self) -> Result<Vec<TcpListener>, PortInUse> {
+    pub fn reserve_local(&mut self, retries: impl BackoffBuilder) -> Result<Vec<TcpListener>, PortInUse> {
         let ipv6_unavailable = |error: &io::Error| {
             matches!(error.kind(), io::ErrorKind::AddrNotAvailable | io::ErrorKind::Unsupported)
                 || cfg_select! {
@@ -143,7 +130,7 @@ impl Forward {
                 Some(Err(refused)) => Err(refused),
             }
         })
-        .retry(ConstantBuilder::default().with_delay(Duration::from_millis(10)).with_max_times(50))
+        .retry(retries)
         .when(|refused| refused.source.kind() == io::ErrorKind::AddrInUse)
         .call()?;
         (self.bind, self.listen) = (bind, port);
@@ -170,11 +157,14 @@ impl Forward {
 pub enum ParseError {
     #[error("{value:?} is not a bind address (an IP address, localhost or *)")]
     Bind { value: String, source: AddrParseError },
-    #[error("{value:?} is not a port (1 to 65535)")]
+    #[error("{value:?} is not a port (1 to {})", u16::MAX)]
     Port { value: String, source: ParseIntError },
     #[error("one port alone")]
     OnePort,
-    #[error("expected {}, got {value:?}", direction.syntax())]
+    #[error("expected [BIND:]{}, got {value:?}", match direction {
+        Direction::Local => "LOCAL:REMOTE",
+        Direction::Reverse => "REMOTE:LOCAL",
+    })]
     Forward { direction: Direction, value: String, source: Box<Self> },
 }
 

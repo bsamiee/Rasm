@@ -55,7 +55,7 @@ impl Authoring {
         let space = Arc::<str>::from(space);
         layers
             .into_iter()
-            .map(|pages::Layer { name, print, view, elements }| -> Result<Handle, NEVec<CadError>> {
+            .map(|pages::Layer { name, print, view, elements }| {
                 let (off, is_plottable) = (matches!(view, Visibility::Hidden), matches!(print, Visibility::Visible));
                 let handle = match document.layers.get_mut(&name) {
                     Some(layer) => {
@@ -79,10 +79,8 @@ impl Authoring {
                     })
                     .map(|outcome| outcome.map_or_else(Validated::Fail, Validated::Good))
                     .collect::<Validated<(), _>>()
-                    .ok()
                     .map(|()| handle)
             })
-            .map(|outcome| outcome.map_or_else(Validated::Fail, Validated::Good))
             .collect::<Validated<Vec<_>, _>>()
             .ok()
     }

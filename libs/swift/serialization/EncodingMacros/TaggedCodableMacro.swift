@@ -27,12 +27,11 @@ public struct TaggedCodableMacro: ExtensionMacro, Sendable {
                 }
             } ?? false
         let entries = target.cases.map { entry in (entry, tag: isCapitalized ? entry.name.prefix(1).uppercased() + entry.name.dropFirst() : entry.name) }
-        let repeatedTags = entries.indices.filter { index in entries[..<index].contains { $0.tag == entries[index].tag } }.map { index in
-            Diagnostic(at: entries[index].0.syntax, "Tag '\(entries[index].tag)' names more than one case")
-        }
+        var tags: Set<String> = []
+        let repeatedTags = entries.compactMap { entry, tag in tags.insert(tag).inserted ? nil : Diagnostic(at: entry.syntax, "Tag '\(tag)' names more than one case") }
         let repeatedKeys = target.cases.flatMap { entry in
-            let keys = [key] + entry.keys
-            return keys.indices.filter { keys[..<$0].contains(keys[$0]) }.map { Diagnostic(at: entry.syntax, "Case '\(entry.name)' writes key '\(keys[$0])' twice") }
+            var keys: Set<String> = [key]
+            return entry.keys.compactMap { name in keys.insert(name).inserted ? nil : Diagnostic(at: entry.syntax, "Case '\(entry.name)' writes key '\(name)' twice") }
         }
         let name = attribute.attributeName.trimmedDescription
         let directions = [("Encodable", encodeMethod), ("Decodable", decodeInitializer)].filter { direction, _ in name.hasSuffix("TaggedCodable") || name.hasSuffix(direction) }

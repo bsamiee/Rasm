@@ -59,7 +59,7 @@ const OPERATION: &str = "delivery";
 const STATUS: &str = "OK";
 const WARNING: &str = "slow export";
 
-static RESOURCE: LazyLock<Resource> = LazyLock::new(|| Resource::builder_empty().with_attribute(KeyValue::new(SERVICE_NAME, SERVICE)).build());
+static RESOURCE: LazyLock<Resource> = LazyLock::new(|| Resource::builder_empty().with_service_name(SERVICE).build());
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -257,8 +257,8 @@ impl Pipeline {
             .with_scheduled_delay(OTEL_BSP_SCHEDULE_DELAY_DEFAULT)
             .build();
         let processor = BatchSpanProcessor::builder(Wire { resource: ResourceAttributesWithSchema::default(), batches: sender }).with_batch_config(config).build();
-        let providers = Providers::new(&RESOURCE, Some(processor), None::<MetricExporter>, None::<LogExporter>);
-        Self { dispatch: Dispatch::new(tracing_subscriber::registry().with(providers.layer())), tracer: providers.tracer, batches }
+        let providers = Providers::new(|_| RESOURCE.clone(), Some(processor), None::<(MetricExporter, _)>, None::<LogExporter>);
+        Self { dispatch: Dispatch::new(tracing_subscriber::registry().with(providers.layer(None))), tracer: providers.tracer, batches }
     }
 
     fn export(&self, emit: impl FnOnce()) -> Result<Vec<Vec<u8>>, OTelSdkError> {

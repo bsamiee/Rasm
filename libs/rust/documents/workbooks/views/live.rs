@@ -111,24 +111,26 @@ impl SelectionIndex {
             ranks.remove(id);
         });
         let inserted = changes.inserted.iter().copied().filter(|&id| workspace.state.record(id).is_some_and(|record| record.sheet == self.sheet));
-        let first_rank = self.next_rank;
-        let first_inserted = affected.len();
-        inserted.enumerate().for_each(|(offset, id)| {
-            ranks.insert(id, first_rank + offset);
+        let mut available = self.next_rank..;
+        inserted.zip(&mut available).for_each(|(id, rank)| {
+            ranks.insert(id, rank);
             affected.insert(id);
         });
-        let next_rank = first_rank + (affected.len() - first_inserted);
         self.view.source.is_some().then(|| affected.extend(changes.members.iter().copied().filter(|id| ranks.contains_key(id))));
         let mut edited = IndexSet::new();
         changes.cells.iter().for_each(|(field, ids)| {
             self.criteria.contains(field).then(|| affected.extend(ids.iter().copied().filter(|id| ranks.contains_key(id))));
             self.visible.contains(field).then(|| edited.extend(ids.iter().copied().filter(|id| ranks.contains_key(id))));
         });
+        let order = |data: &Workspace, tie_break: &HashMap<RecordId, usize>, left: RecordId, right: RecordId| {
+            compare(&binding, (data, left), (data, right)).then_with(|| tie_break[&left].cmp(&tie_break[&right]))
+        };
+        let position = |rows: &Vector<RecordId>, data: &Workspace, tie_break: &HashMap<RecordId, usize>, id| rows.binary_search_by(|&row| order(data, tie_break, row, id)).ok();
         let mut removals = Vec::new();
         let mut additions = Vec::new();
         let mut delta = Delta::default();
         affected.into_iter().try_for_each(|id| {
-            let old = self.ranks.contains_key(&id).then(|| position(&self.rows, &self.workspace, &binding, &self.ranks, id).1).flatten();
+            let old = self.ranks.contains_key(&id).then(|| position(&self.rows, &self.workspace, &self.ranks, id)).flatten();
             let qualifies = ranks.contains_key(&id) && self.view.in_scope(workspace, id) && {
                 let row = workspace.record(id)?;
                 self.view.filter.candidate_matches(|field| workspace.state.content_from((id, row), (field, &columns[&field])))?
@@ -155,11 +157,8 @@ impl SelectionIndex {
         removals.iter().rev().for_each(|&index| {
             rows.remove(index);
         });
-        additions.iter().for_each(|&(id, _)| {
-            let index = position(&rows, workspace, &binding, &ranks, id).0;
-            rows.insert(index, id);
-        });
-        let mut placed = additions.into_iter().filter_map(|(record, previous)| position(&rows, workspace, &binding, &ranks, record).1.map(|index| (index, record, previous))).collect::<Vec<_>>();
+        additions.iter().for_each(|&(id, _)| rows.insert_ord_by(id, |&left, &right| order(workspace, &ranks, left, right)));
+        let mut placed = additions.into_iter().filter_map(|(record, previous)| position(&rows, workspace, &ranks, record).map(|index| (index, record, previous))).collect::<Vec<_>>();
         placed.sort_unstable_by_key(|&(index, ..)| index);
         let stable = increasing(placed.iter().enumerate().filter_map(|(offset, &(index, record, previous))| {
             let previous = previous?;
@@ -172,24 +171,17 @@ impl SelectionIndex {
             .filter(|(_, record, _)| !stable.contains(record))
             .map(|(index, record, previous)| Placement { record, before: rows.get(index + 1).copied(), inserted: previous.is_none() })
             .collect();
-        edited.retain(|&id| position(&rows, workspace, &binding, &ranks, id).1.is_some());
+        edited.retain(|&id| position(&rows, workspace, &ranks, id).is_some());
         delta.edited = edited;
         self.rows = rows;
         self.ranks = ranks;
-        self.next_rank = next_rank;
+        self.next_rank = available.start;
         self.workspace = workspace.clone();
         Ok(delta)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn position(rows: &Vector<RecordId>, workspace: &Workspace, sort: &[SortColumn<'_>], ranks: &HashMap<RecordId, usize>, id: RecordId) -> (usize, Option<usize>) {
-    match rows.binary_search_by(|&row| compare(sort, (workspace, row), (workspace, id)).then_with(|| ranks[&row].cmp(&ranks[&id]))) {
-        Ok(index) => (index, Some(index)),
-        Err(insertion) => (insertion, None),
-    }
-}
 
 fn compare(sort: &[SortColumn<'_>], (left, left_id): (&Workspace, RecordId), (right, right_id): (&Workspace, RecordId)) -> Ordering {
     let pair = left.state.record(left_id).zip(right.state.record(right_id));

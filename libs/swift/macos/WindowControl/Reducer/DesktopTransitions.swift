@@ -11,38 +11,35 @@ extension DesktopState {
     // --- [EVENTS]
 
     mutating func reduce(_ event: DesktopEvent) -> [DesktopEffect] {
-        let effects = transition(on: event)
+        let effects: [DesktopEffect] =
+            switch event {
+            case .execute(let command, let target, let shiftHeld): cancelStripSwipe() + execute(command, on: target, shiftHeld: shiftHeld)
+            case .input(let input): reduce(input)
+            case .windowServer(let serverEvent): observe(serverEvent) + reconcileWorkspacePlacement()
+            case .windowObserved(let snapshot): observe([snapshot])
+            case .windowsObserved(let snapshots): observe(snapshots)
+            case .windowsReordered(let front): restack(front)
+            case .applicationsObserved(let applications): observe(applications)
+            case .settingsChanged(let settings): reconfigure(settings)
+            case .keyboardLayoutChanged: (interactionMode[case: \.switcher]?.input.hold == nil ? [] : cancelSwitcher()) + [.reconcileHotKeys]
+            case .frontmostChanged(let pid): observeFrontmost(pid)
+            case .focusObserved(let windowID): observeFocus(windowID)
+            case .displaysChanged(let displays, let activeDisplayID, let spacesByDisplay, let managed, _):
+                cancelStripSwipe() + updateDisplays(displays, active: activeDisplayID, spaces: spacesByDisplay, managed: managed) + reconcileWorkspacePlacement()
+            case .stripMotionTick(let key, let motion, let elapsed): advanceStripMotion(for: key, expected: motion, elapsed: elapsed)
+            case .stripCentered(let key, let columnID): isWorkspaceVisible(key) ? cancelStripSwipe() + centerStripColumn(columnID, in: key) : []
+            case .tabSelected(let key, let member): selectTab(member, in: key)
+            case .interactionCancelled: interruptInput()
+            case .stashRevealDue(let windowID): revealDueStash(windowID)
+            case .hoverFocusDue(let windowID, let isReachable): focusHovered(windowID, isReachable: isReachable)
+            case .workspacePlacementExpired(let revision): expireWorkspacePlacement(revision: revision)
+            case .shutdown: shutdown()
+            }
         switch event {
         case .input, .stripMotionTick, .execute: ()
         default: refreshSwitcher()
         }
         return effects
-    }
-
-    private mutating func transition(on event: DesktopEvent) -> [DesktopEffect] {
-        switch event {
-        case .execute(let command, let target, let shiftHeld): cancelStripSwipe() + execute(command, on: target, shiftHeld: shiftHeld)
-        case .input(let input): reduce(input)
-        case .windowServer(let serverEvent): observe(serverEvent) + reconcileWorkspacePlacement()
-        case .windowObserved(let snapshot): observe(snapshot)
-        case .windowsObserved(let snapshots): observe(snapshots)
-        case .windowsReordered(let front): restack(front)
-        case .applicationsObserved(let applications): observe(applications)
-        case .settingsChanged(let settings): reconfigure(settings)
-        case .keyboardLayoutChanged: (interactionMode[case: \.switcher]?.input.hold == nil ? [] : cancelSwitcher()) + [.reconcileHotKeys]
-        case .frontmostChanged(let pid): observeFrontmost(pid)
-        case .focusObserved(let windowID): observeFocus(windowID)
-        case .displaysChanged(let displays, let activeDisplayID, let spacesByDisplay, let managed, _):
-            cancelStripSwipe() + updateDisplays(displays, active: activeDisplayID, spaces: spacesByDisplay, managed: managed) + reconcileWorkspacePlacement()
-        case .stripMotionTick(let key, let motion, let elapsed): advanceStripMotion(for: key, expected: motion, elapsed: elapsed)
-        case .stripCentered(let key, let columnID): isWorkspaceVisible(key) ? cancelStripSwipe() + centerStripColumn(columnID, in: key) : []
-        case .tabSelected(let key, let member): selectTab(member, in: key)
-        case .interactionCancelled: interruptInput()
-        case .stashRevealDue(let windowID): revealDueStash(windowID)
-        case .hoverFocusDue(let windowID, let isReachable): focusHovered(windowID, isReachable: isReachable)
-        case .workspacePlacementExpired(let revision): expireWorkspacePlacement(revision: revision)
-        case .shutdown: shutdown()
-        }
     }
 
     private mutating func reconfigure(_ next: WindowSettings) -> [DesktopEffect] {
@@ -152,8 +149,8 @@ extension DesktopState {
             let effects: [DesktopEffect]
             switch (interactionMode, gesture.kind, action) {
             case (.radial, _, _): effects = steerRadial(gesture)
-            case (.idle, .swipe(let direction, _), .stripViewport(let fallback)):
-                effects = beginStripSwipe(gesture, sign: -Double(direction.step.dx + direction.step.dy))
+            case (.idle, .swipe, .stripViewport(let fallback)):
+                effects = beginStripSwipe(gesture)
                 switch (interactionMode, fallback) {
                 case (.idle, nil): return []
                 default: ()

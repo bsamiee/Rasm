@@ -53,8 +53,7 @@ extension imaging_detail {
     public init(isDenoised: Bool = false) { self.init(denoised: isDenoised ? 1 : 0, origin: .init(), whole: .init()) }
 
     public func plan(of picture: any MTLTexture, from reference: any MTLTexture, to estimate: any MTLTexture, into restored: any MTLTexture) -> Pass.Plan {
-        let reading: [imaging_detail_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .reference: .texture(reference), .estimate: .texture(estimate)]
-        return Pass.Plan(unsafe imaging_detail_plan, self, reading: reading, writing: [.restored: .texture(restored)], library: .imaging)
+        Pass.Plan(unsafe imaging_detail_plan, self, sampling: [imaging_detail_role.picture: picture, .reference: reference, .estimate: estimate], writing: [.restored: restored])
     }
 }
 
@@ -64,6 +63,6 @@ extension imaging_adaptive_sharpen {
     }
 
     public func plan(of picture: any MTLTexture, into sharp: any MTLTexture) -> Pass.Plan {
-        Pass.Plan(unsafe imaging_sharpening_plan, self, reading: [imaging_sharpening_role.picture: .texture(picture)], writing: [.sharp: .texture(sharp)], library: .imaging)
+        Pass.Plan(unsafe imaging_sharpening_plan, self, sampling: [imaging_sharpening_role.picture: picture], writing: [.sharp: sharp])
     }
 }

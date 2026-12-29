@@ -1,5 +1,5 @@
 use core::iter;
-use core::num::NonZero;
+use core::num::{NonZero, ParseIntError};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -35,8 +35,7 @@ const REFERENCE: &str = "Layout";
 enum SheetField {
     Number,
     Title,
-    #[strum(serialize = "Desc")]
-    Description,
+    Desc,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -56,7 +55,7 @@ pub fn project_pages(document: &mut CadDocument, projection: &Projection, sheets
         database.sheets().into_iter().filter_map(|sheet| sheet.named(REFERENCE).filter(belongs).map(|reference| (sheet, reference))).for_each(|(sheet, reference)| {
             let identity = match reference.prop("AcDbHandle").map(|code| u64::from_str_radix(code.trim_start_matches("0x"), 16)) {
                 Some(Ok(value)) => Some(Either::Left(Handle::new(value))),
-                Some(Err(_)) | None => None,
+                Some(Err(ParseIntError { .. })) | None => None,
             };
             let name = reference.prop("Name").map(|name| Either::Right(name.to_ascii_uppercase()));
             iter::chain(identity, name).for_each(|key| {
@@ -116,23 +115,20 @@ pub fn project_pages(document: &mut CadDocument, projection: &Projection, sheets
                 .find(|record| record.handle == layout.block_record)
                 .into_iter()
                 .flat_map(|record| &record.entity_handles)
-                .filter_map(|&handle| match document.get_entity(handle) {
-                    Some(EntityType::Viewport(viewport)) if viewport.id > 1 && viewport.is_on() => document.get_entity_arc(handle),
-                    _ => None,
-                })
+                .filter_map(|&handle| document.get_entity_arc(handle))
+                .filter(|entity| matches!(entity.as_ref(), EntityType::Viewport(viewport) if viewport.id > 1 && viewport.is_on()))
                 .collect::<Vec<_>>();
 
             let sheet = matched_sheets.get(&Either::Left(layout_handle)).or_else(|| matched_sheets.get(&Either::Right(name.to_ascii_uppercase())));
             let fields = sheet.map_or_default(|sheet| {
                 SheetField::VARIANTS
                     .iter()
-                    .filter_map(|&field| Some((field, sheet.prop(field)?)))
-                    .map(|(field, value)| (Arc::from(field), Arc::from(value)))
+                    .filter_map(|&field| Some((Arc::from(field), Arc::from(sheet.prop(field)?))))
                     .chain(custom_properties(sheet).into_iter().map(|(field, value, _)| (Arc::from(field), Arc::from(value))))
                     .collect()
             });
 
-            let drawn = projected(document, owner, &paper, projection).map_or_else(Validated::Fail, Validated::Good);
+            let drawn = projected(document, owner, &paper, projection);
             let viewports = ports
                 .iter()
                 .filter_map(|entity| match entity.as_ref() {
@@ -178,7 +174,7 @@ pub fn project_pages(document: &mut CadDocument, projection: &Projection, sheets
                         view_height: viewport.view_height,
                         ..paper
                     };
-                    let layers = projected(document, space, &inner, projection).map_or_else(Validated::Fail, Validated::Good);
+                    let layers = projected(document, space, &inner, projection);
                     Validated::from(placed).map3(Validated::from(boundary), layers, |placement, boundary, layers| pages::Viewport { boundary: Some(boundary), placement, scale, layers })
                 })
                 .collect::<Validated<Vec<_>, _>>();
@@ -286,15 +282,10 @@ pub fn author_pages(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Resu
             let refused = |index, reason| CadError::Refused { subject: Subject::Viewport { layout: key.clone(), index }, reason };
             let authored = |source| CadError::Drawing { operation: Operation::Layout(key.clone()), source };
             let write_clip = |target: &mut CadDocument, outline: &BezPath, index| {
-                let mut entities = curves::curves(outline);
-                match (entities.next(), entities.next()) {
-                    (Some(mut entity), None) => {
-                        entity.common_mut().invisible = true;
-                        entity.common_mut().owner_handle = owner;
-                        target.add_entity(entity).map_err(authored)
-                    }
-                    _ => Err(refused(index, Refusal::Boundary)),
-                }
+                let (mut entity,) = curves::curves(outline).collect_tuple().ok_or_else(|| refused(index, Refusal::Boundary))?;
+                entity.common_mut().invisible = true;
+                entity.common_mut().owner_handle = owner;
+                target.add_entity(entity).map_err(authored)
             };
 
             let drawn = layers
@@ -378,7 +369,7 @@ pub fn sheet_set(document: &CadDocument, name: &str, drawing: &str, pages: &[(Ar
         .iter()
         .map(|(key, page)| {
             (
-                [SheetField::Number, SheetField::Title, SheetField::Description].map(|field| page.fields.get(<&str>::from(field)).map(AsRef::as_ref)),
+                [SheetField::Number, SheetField::Title, SheetField::Desc].map(|field| page.fields.get(<&str>::from(field)).map(AsRef::as_ref)),
                 LayoutReference { file_name: drawing.to_owned(), name: key.to_string(), handle: layouts.and_then(|layouts| layouts.get(key)).map_or_default(|handle| format!("{handle:X}")) },
                 page,
             )
@@ -390,7 +381,7 @@ pub fn sheet_set(document: &CadDocument, name: &str, drawing: &str, pages: &[(Ar
                 .and_then(|sheet| database.find_mut(&sheet))
                 .into_iter()
                 .for_each(|element| {
-                    page.fields.iter().filter(|(field, _)| !SheetField::VARIANTS.contains(&&***field)).for_each(|(field, value)| set_custom_property(element, field, value, CUSTOM_SHEET_PROP));
+                    page.fields.iter().filter(|(field, _)| !SheetField::VARIANTS.contains(&field.as_ref())).for_each(|(field, value)| set_custom_property(element, field, value, CUSTOM_SHEET_PROP));
                 });
         });
     database

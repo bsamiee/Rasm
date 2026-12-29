@@ -51,15 +51,11 @@ pub struct Options {
     pub num_iter: Option<NonZero<usize>> = None,
     pub default_edge_length: Option<StrictlyPositiveFinite> = None,
     pub compound_padding: Option<PositiveFinite> = None,
-    pub control_point_step_size: PositiveFinite = Self::STEP_SIZE,
+    pub control_point_step_size: PositiveFinite = as_const!(PositiveFinite, 40.0),
     pub relocate_center: Option<Point> = None,
 
     pub alignment_constraint: Vec<Alignment> = Vec::new(),
     pub relative_placement_constraint: Vec<Placement> = Vec::new(),
-}
-
-impl Options {
-    const STEP_SIZE: PositiveFinite = as_const!(PositiveFinite, 40.0);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

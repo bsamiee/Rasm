@@ -41,10 +41,11 @@ public import SimulationLayout
         let bounds = SIMD2(Float(frame.bounds.width), Float(frame.bounds.height))
         let cell = metersAcross / Float(max(cells, 1))
         let size = SIMD3(bounds / bounds.min() * metersAcross, depth > 0 ? depth : cell)
-        let counts = size / cell
-        try RenderingError.require(cell > 0 && counts.max().isFinite, .parameters)
-        try RenderingError.require(counts.max() < Float(simulation_most_side) + 0.5, .capacity(Int(min(counts.max(), 1e9)), limit: Int(simulation_most_side)))
-        return Grid(size: size, cells: pointwiseMax(SIMD3<Int>(counts, rounding: .toNearestOrAwayFromZero), .one), space: self)
+        let counts = (size / cell).rounded(.toNearestOrAwayFromZero)
+        try RenderingError.require(cell > 0 && bounds.min() > 0 && counts.x.isFinite && counts.y.isFinite && counts.z.isFinite, .parameters)
+        let side = Int(exactly: counts.max()) ?? Int.max
+        try RenderingError.require(side <= Int(simulation_most_side), .capacity(side, limit: Int(simulation_most_side)))
+        return Grid(size: size, cells: pointwiseMax(SIMD3<Int>(counts), .one), space: self)
     }
 }
 

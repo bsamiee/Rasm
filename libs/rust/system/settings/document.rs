@@ -36,16 +36,17 @@ impl Document {
 
     pub fn load_or_create<T>(path: &Path, initial: impl FnOnce() -> T) -> Result<T, DocumentError>
     where T: DeserializeOwned + Serialize {
-        Self::load(path)?.map_or_else(
-            || {
+        match Self::load(path)? {
+            Some(value) => Ok(value),
+            None => {
                 let value = initial();
-                Self::write(path, Publication::Create, &value).map(|()| value).or_else(|error| match &error {
-                    DocumentError::Write { source, .. } if source.kind() == io::ErrorKind::AlreadyExists => Self::read(path.to_owned())?.decode(),
-                    DocumentError::File(_) | DocumentError::Write { .. } | DocumentError::Encode { .. } | DocumentError::Parse { .. } | DocumentError::Decode { .. } => Err(error),
-                })
-            },
-            Ok,
-        )
+                match Self::write(path, Publication::Create, &value) {
+                    Ok(()) => Ok(value),
+                    Err(DocumentError::Write { source, .. }) if source.kind() == io::ErrorKind::AlreadyExists => Self::read(path.to_owned())?.decode(),
+                    Err(error) => Err(error),
+                }
+            }
+        }
     }
 
     #[cfg(feature = "async")]

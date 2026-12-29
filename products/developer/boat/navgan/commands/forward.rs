@@ -64,7 +64,7 @@ pub(super) fn hold(ctx: &Context, pool: &Pool<'_>, mut serve: ServeArgs) -> Resu
 }
 
 pub(super) fn desktop_link(held: &Connection<'_>) -> Result<String, AppError> {
-    let sandbox = held.pool.provider.sandbox(held.taken.target.alias());
+    let sandbox = held.pool.provider.sandbox(&held.taken.target.alias);
     let url = wait::policy(Duration::from_mins(3)).retry_if(|| sandbox.desktop_link(), ProviderError::can_retry_access)?;
     output::note(format_args!("the desktop of {} is open at its signed link", Named::from(&held.taken.member)));
     Ok(url)
@@ -79,7 +79,7 @@ fn announce(ctx: &Context, held: &Connection<'_>, serve: &ServeArgs, exposed: &[
 
 fn hold_forwards(ctx: &Context, held: &Connection<'_>, interrupts: &Interrupts, serve: &ServeArgs, first: impl FnOnce()) -> Result<u8, AppError> {
     let pauses = || ExponentialBuilder::new().with_min_delay(Duration::from_millis(500)).with_max_delay(Duration::from_secs(20)).without_max_times().build().enumerate();
-    let (store, key, name) = (&held.pool.store, held.taken.target.alias(), &held.taken.member.name);
+    let (store, key, name) = (&held.pool.store, held.taken.target.alias.as_str(), &held.taken.member.name);
     let published = |started| lease::set_started(store, key, started);
     lease::serve(store, key, serve.service())?;
     let probe = ServiceMonitor::new(interrupts, None, held);
@@ -165,7 +165,10 @@ fn bring_up_again(held: &Connection<'_>) -> Result<(), AppError> {
     let state = store.load()?;
     state.find(&member.name).filter(|current| current.id != member.id).map_or_else(
         || {
-            drop(pool::connect(paths, provider, held.taken.target.alias(), true).inspect_err(|error| output::note(format_args!("could not bring {} up again ({error}); still trying", member.name))));
+            drop(
+                pool::connect(paths, provider, held.taken.target.alias.as_str(), true)
+                    .inspect_err(|error| output::note(format_args!("could not bring {} up again ({error}); still trying", member.name))),
+            );
             Ok(())
         },
         |current| Err(CommandError::Replaced { gone: member.name.clone(), member: current.name.clone() }.into()),

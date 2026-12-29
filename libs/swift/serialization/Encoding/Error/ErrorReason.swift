@@ -55,7 +55,7 @@ private func text(of value: Any) -> String? {
     let text: String =
         switch (value, parts(of: value)) {
         case (Optional<Any>.none, _): ""
-        case (let error as any Error, _): message(of: error)
+        case (let error as any Error, _): error.encodedMessage
         case (let duration as Duration, _): text(of: duration)
         case (_, let (values, separator)?): values.compactMap(text).joined(separator: separator)
         case (let described as any CustomStringConvertible, nil): described.description
@@ -75,7 +75,7 @@ private func isEqual(_ lhs: Any?, _ rhs: Any?) -> Bool {
     func matches<Value: Equatable>(_ value: Value) -> Bool { rhs as? Value == value }
     return switch (lhs, rhs) {
     case (let value as any Equatable, _): matches(value)
-    case (let error as any Error, let other as any Error): type(of: error) == type(of: other) && message(of: error) == message(of: other)
+    case (let error as any Error, let other as any Error): type(of: error) == type(of: other) && error.encodedMessage == other.encodedMessage
     case (let value?, let other?):
         switch (parts(of: value), parts(of: other)) {
         case (let left?, let right?): left.values.elementsEqual(right.values, by: isEqual)
@@ -95,16 +95,16 @@ private func words(in name: String) -> String {
     }.joined()
 }
 
-private func stated(by error: any Error) -> String? {
-    let isFoundation = type(of: error) is NSError.Type || error is any CustomNSError
-    return (error as? any LocalizedError)?.errorDescription ?? (isFoundation ? error.localizedDescription : nil)
-}
+extension Error {
+    var hasFoundationDomain: Bool { type(of: self) is NSError.Type || self is any CustomNSError }
 
-func message(of error: any Error) -> String {
-    switch error {
-    case let failure as any DomainError: failure.errorDescription ?? failure.reason.description
-    default:
-        stated(by: error).map { stated in [stated, (error as NSError).userInfo[NSDebugDescriptionErrorKey] as? String].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " ") }
-            ?? String(describing: error)
+    package var encodedMessage: String {
+        switch self {
+        case let failure as any DomainError: return failure.errorDescription ?? failure.reason.description
+        default:
+            let description = (self as? any LocalizedError)?.errorDescription ?? (hasFoundationDomain ? localizedDescription : nil)
+            return description.map { stated in [stated, (self as NSError).userInfo[NSDebugDescriptionErrorKey] as? String].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " ") }
+                ?? String(describing: self)
+        }
     }
 }

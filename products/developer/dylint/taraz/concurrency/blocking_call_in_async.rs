@@ -106,12 +106,6 @@ lint!(|tcx, _| Pass {
     lookup: Option<DefId> = path(tcx, PathNS::Value, "std::net::ToSocketAddrs::to_socket_addrs"),
 
     streams: FxHashSet<DefId> = [sym::IoRead, sym::IoWrite, sym::IoBufRead, sym::IoSeek].into_iter().filter_map(|blocking| tcx.get_diagnostic_item(blocking)).collect(),
-    consumers: FxHashSet<DefId> = paths(
-        tcx,
-        PathNS::Value,
-        &["core::iter::Iterator::next", "core::iter::Iterator::count", "core::iter::Iterator::collect", "core::iter::Iterator::fold", "core::iter::Iterator::for_each"],
-    ),
-    take: Option<DefId> = path(tcx, PathNS::Value, "core::iter::Iterator::take"),
     handles: FxHashSet<DefId> = paths(
         tcx,
         PathNS::Type,
@@ -144,7 +138,7 @@ lint!(|tcx, _| Pass {
         &["std::io::BufReader", "std::io::BufWriter", "std::io::LineWriter", "std::io::Take", "std::io::Chain", "std::io::Bytes", "std::io::Lines", "std::io::Split"],
     ),
 
-    reported: FxHashSet<Span> = FxHashSet::default(),
+    reported: FxHashSet<Span>,
 }; BLOCKING_CALL_IN_ASYNC: "blocking `std`, `fs_err`, `futures`, and `tokio` calls inside an async body");
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
@@ -183,10 +177,13 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             }
             (_, _, Some(parent), Some((_, operand, _))) if self.streams.contains(&parent) && result_parts(cx, typeck.expr_ty(expr)).is_some() => blocking_handle(operand),
             (_, Some(callee), Some(parent), Some((_, operand, _)))
-                if parent.is_lang_item(cx, LangItem::Iterator) && self.consumers.contains(&cx.tcx.opt_associated_item(callee).and_then(|item| item.trait_item_or_self().ok()).unwrap_or(callee)) =>
+                if parent.is_lang_item(cx, LangItem::Iterator) && matches!(cx.tcx.item_name(callee), sym::next | sym::count | sym::collect | sym::fold | sym::for_each) =>
                 blocking_handle(peel_hir_expr_while(operand, |part| match expr_or_init(cx, part) {
                     taken @ &Expr { kind: ExprKind::MethodCall(_, source, [limit], _) | ExprKind::Call(_, [source, limit]), .. }
-                        if self.take.is_some() && fn_def_id(cx, taken) == self.take && matches!(ConstEvalCtxt::new(cx).eval(limit), Some(Constant::Int(1..))) =>
+                        if let Some(method) = fn_def_id(cx, taken)
+                            && cx.tcx.trait_of_assoc(method).is_lang_item(cx, LangItem::Iterator)
+                            && cx.tcx.item_name(method) == sym::take
+                            && matches!(ConstEvalCtxt::new(cx).eval(limit), Some(Constant::Int(1..))) =>
                         Some(source),
                     _ => None,
                 })),

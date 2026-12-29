@@ -84,7 +84,14 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
         return layout { ForEach(items) { item in tab(item, isAvailable: available.contains(item.id), isDivided: divided.contains(item.id)) } }.motionAnimation(
             .snappy, value: selection.ids, fallback: .cut
         ).geometryGroup().padding(inset).coordinateSpace(.named(track)).background {
-            position.map { position in PageMark(position: position, frames: items.compactMap { frames[$0.id] }, fill: style.fill[.selected]) }
+            let frame = position?.frame(among: items.compactMap { frames[$0.id] })
+            switch (style.fill[.selected], frame) {
+            case (let fill?, let frame?):
+                ConcentricRectangle().fill(fill).frame(width: frame.width, height: frame.height).position(x: frame.midX, y: frame.midY).environment(\.layoutDirection, .leftToRight).allowsHitTesting(
+                    false
+                ).accessibilityHidden(true)
+            default: EmptyView()
+            }
         }.background(style.track, in: shape).containerShape(shape).pointerDrag(
             Drag.Configuration(axisLock: .horizontal), coordinateSpace: .named(track), isEnabled: !available.isEmpty && !selection.allowsSeveral, onTransition: slide)
     }
@@ -92,14 +99,10 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
     private func tab(_ item: Item, isAvailable: Bool, isDivided: Bool) -> some View {
         let (space, option) = (track, option(item))
         let title = Text(verbatim: option.text.title)
-        let (mark, traits): (ControlState, AccessibilityTraits) = selection.ids.contains(item.id) ? (.selected, .isSelected) : ([], [])
-        let state: ControlState = [mark, hovered == item.id || previewed == item.id ? .hovered : [], focused == item.id ? .focused : [], isAvailable ? [] : .disabled]
-        let selected = state.contains(.selected)
+        let selected = selection.ids.contains(item.id)
+        let state: ControlState = [selected ? .selected : [], hovered == item.id || previewed == item.id ? .hovered : [], focused == item.id ? .focused : [], isAvailable ? [] : .disabled]
         return Button {
-            switch option.explain {
-            case let explain?: explain()
-            case nil: selection.toggle(item.id)
-            }
+            option.activate { selection.toggle(item.id) }
         } label: {
             option.view.accessibilityHidden(true).font(theme.typography.font(for: style.font)).lineLimit(1).foregroundStyle(theme.colors[style.ink[state]]).padding(
                 .horizontal, style.labelPadding ?? theme.spacing.sm
@@ -113,7 +116,7 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
         }.onHoverIntent(item.id, tracking: $hovered).help(title).accessibilityLabel { existing in
             title
             existing
-        }.accessibilityAddTraits(traits).onGeometryChange(for: CGRect.self) { proxy in
+        }.accessibilityAddTraits(selected ? .isSelected : []).onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .named(space))
         } action: { frame in
             frames[item.id] = frame
@@ -129,7 +132,8 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
         case .active: previewed = target
         case .ended:
             previewed = nil
-            choose(target)
+            focused = target ?? focused
+            selection.choose(target)
         case .cancelled: previewed = nil
         case .idle, .pending: break
         }
@@ -148,11 +152,6 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
         selection.choose(selection.isRequired ? next : nil)
         return next != nil
     }
-
-    private func choose(_ id: Item.ID?) {
-        focused = id ?? focused
-        selection.choose(id)
-    }
 }
 
 extension TabRow where Mark == EmptyView {
@@ -166,18 +165,6 @@ extension TabRow where Mark == EmptyView {
 
     public init(_ title: LocalizedStringResource, _ items: [Item], selection: Binding<Set<Item.ID>>, limit: Int? = nil, option: @escaping (Item) -> PickerOption<Content>) {
         self.init(title, items, selection: OptionSelection(selection, limit: limit), option: option) { _ in EmptyView() }
-    }
-}
-
-private struct PageMark: View {
-    let position: PagePosition
-    let frames: [CGRect]
-    let fill: AnyShapeStyle?
-
-    var body: some View {
-        fill.flatMap { fill in position.frame(among: frames).map { (fill, $0) } }.map { fill, frame in
-            ConcentricRectangle().fill(fill).frame(width: frame.width, height: frame.height).position(x: frame.midX, y: frame.midY)
-        }.environment(\.layoutDirection, .leftToRight).allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 

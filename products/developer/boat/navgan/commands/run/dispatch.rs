@@ -60,10 +60,10 @@ impl Sink for Watch<'_> {
     fn note(&mut self, message: core::fmt::Arguments<'_>) { self.stream.note(message); }
 
     fn event(&mut self, event: Event) {
-        let (store, key) = (&self.connection.pool.store, self.connection.taken.target.alias());
+        let (store, key) = (&self.connection.pool.store, self.connection.taken.target.alias.as_str());
         match event {
             Event::Synced => _ = self.seen.synced.get_or_insert_with(Instant::now),
-            Event::Launching(nonce) => lease::record_run(store, key, &nonce).unwrap_or_else(|error| self.stream.note(format_args!("could not record the run: {error}"))),
+            Event::Launching(nonce) => lease::change_own(store, key, |lease| lease.run = Some(nonce)).unwrap_or_else(|error| self.stream.note(format_args!("could not record the run: {error}"))),
             Event::Timing { timing, cpu_model } => (self.seen.timing, self.seen.cpu_model) = (timing, cpu_model),
             Event::Step { name, seconds, why } => drop(self.seen.steps.insert(name, StepRun { seconds: seconds.into(), why })),
             Event::NoDirectory => self.seen.no_directory = true,
@@ -74,7 +74,7 @@ impl Sink for Watch<'_> {
                     Err(error) => self.stream.note(format_args!("the command listens on port {port}, which could not be forwarded here: {error}")),
                 }
                 self.seen.listening.push(port);
-                lease::share(store, key).unwrap_or_else(|error| self.stream.note(format_args!("could not share the sandbox: {error}")));
+                lease::change_own(store, key, |lease| lease.shared = true).unwrap_or_else(|error| self.stream.note(format_args!("could not share the sandbox: {error}")));
             }
             Event::Ready if let Some(serve) = self.serve.filter(|_| self.seen.ready.is_none()) => {
                 let after = self.launched.map_or_default(Seconds::since);
@@ -130,7 +130,7 @@ pub(super) fn drive(run: &mut Run<'_>, spec: Option<&Spec>, credentials: &RunCre
         (_, true, _) => run.stream.note(format_args!("the connection to {name} ended before the command started (ssh exit 255); reconnecting and starting it")),
         (_, _, true) => {
             run.stream.note(format_args!("{name} started from another base and its steps fail; running the command on another sandbox"));
-            lease::mark_broken(&connection.pool.store, connection.taken.target.alias(), "its steps fail on an older base")?;
+            lease::mark_broken(&connection.pool.store, connection.taken.target.alias.as_str(), "its steps fail on an older base")?;
         }
         _ => {}
     }
@@ -152,7 +152,7 @@ pub(super) fn drive(run: &mut Run<'_>, spec: Option<&Spec>, credentials: &RunCre
         RunEnd::Lost { status: Some(255) }
             if run.launched.is_some()
                 && let Some(state) = stopped_state(connection) =>
-            Err(CommandError::SandboxStopped { id: target.alias().to_owned(), state }),
+            Err(CommandError::SandboxStopped { id: target.alias.clone(), state }),
         RunEnd::Lost { status: Some(255) } => Err(CommandError::SessionLost { member: member.name.clone() }),
         RunEnd::Lost { status: Some(code) } => Err(CommandError::RunFailed { member: member.name.clone(), code }),
         RunEnd::Lost { status: None } => Err(CommandError::Cut { connection: member.name.clone() }),
@@ -181,13 +181,13 @@ fn dispatch(
     probe: &ServiceMonitor<'_>,
 ) -> Result<(sync::Outcome<RunEnd>, Progress), AppError> {
     let Taken { member, target, .. } = &connection.taken;
-    run.serve.as_ref().map(|serve| lease::serve(&connection.pool.store, target.alias(), serve.service())).transpose()?;
+    run.serve.as_ref().map(|serve| lease::serve(&connection.pool.store, target.alias.as_str(), serve.service())).transpose()?;
     let nonce = Uuid::new_v4();
     let operands = fetch::send(target, &run.record.caller.paths, nonce)?;
     let scratch = run.record.caller.scratch.as_deref().map(|path| fetch::scratch(target, path, nonce)).transpose()?;
 
     let request = connection.request(snapshot);
-    let id = target.alias();
+    let id = target.alias.as_str();
     let repair = || match stopped_state(connection) {
         Some(state) => Err(CommandError::SandboxStopped { id: id.to_owned(), state }.into()),
         None if target.answers() || target.repair_master() => Ok(true),

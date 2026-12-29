@@ -125,6 +125,8 @@ typedef struct REFERENCE simulation_reaction simulation_reaction;
 extern "C" {
 #endif
 
+[[gnu::nothrow]] MEANING("Largest cell side in meters that resolves the requested pattern spacing") double simulation_reaction_maximum_cell(const simulation_reaction_parameters* parameters);
+
 [[gnu::nothrow]] MEANING("Divides a frame into steps short enough to be stable, so the same time gives the same pattern at any frame rate") size_t simulation_reaction_plan(
     const simulation_reaction_step* frame, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 

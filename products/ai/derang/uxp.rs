@@ -214,34 +214,28 @@ impl Service {
     async fn connect(stream: TcpStream, wanted: &[String], starting: bool) -> Result<Self, UxpError> {
         let address = stream.peer_addr()?;
         let (mut socket, _) = client_async(format!("ws://{address}/socket/cli"), stream).await?;
-        let mut clients = Vec::new();
-        let added = |frame| match frame {
-            Frame::DidAddRuntimeClient { id, app } => {
-                clients.push((id, app.app_id));
-                ready(Ok(None))
-            }
-            Frame::DidRemoveRuntimeClient { id } => {
-                clients.retain(|(client, _)| *client != id);
-                ready(Ok(None))
-            }
-            Frame::DidCompleteConnection => ready(Ok(Some(()))),
-            Frame::Reply { .. } | Frame::Other => ready(Ok(None)),
-        };
-        frames(&mut socket).try_filter_map(added).try_next().await?.ok_or(UxpError::Closed)?;
-        let client = match clients.iter().find(|(_, app)| wanted.contains(app)) {
-            Some((id, _)) => Ok(*id),
-            None if starting => frames(&mut socket)
-                .try_filter_map(|frame| {
-                    ready(Ok(match frame {
-                        Frame::DidAddRuntimeClient { id, app } if wanted.contains(&app.app_id) => Some(id),
-                        Frame::DidAddRuntimeClient { .. } | Frame::DidRemoveRuntimeClient { .. } | Frame::DidCompleteConnection | Frame::Reply { .. } | Frame::Other => None,
-                    }))
-                })
-                .try_next()
-                .await?
-                .ok_or(UxpError::Closed),
+        let initial_client = |clients: Vec<(u64, String)>| match clients.iter().find(|(_, app)| wanted.contains(app)) {
+            Some((id, _)) => Ok(Some(*id)),
+            None if starting => Ok(None),
             None => Err(UxpError::Host { wanted: wanted.to_vec(), connected: clients.into_iter().map(|(_, app)| app).collect() }),
-        }?;
+        };
+        let mut initial = Some(Vec::new());
+        let select = |frame| {
+            ready(match (frame, &mut initial) {
+                (Frame::DidAddRuntimeClient { id, app }, Some(clients)) => {
+                    clients.push((id, app.app_id));
+                    Ok(None)
+                }
+                (Frame::DidAddRuntimeClient { id, app }, None) => Ok(wanted.contains(&app.app_id).then_some(id)),
+                (Frame::DidRemoveRuntimeClient { id }, Some(clients)) => {
+                    clients.retain(|(client, _)| *client != id);
+                    Ok(None)
+                }
+                (Frame::DidCompleteConnection, pending) => pending.take().map_or(Ok(None), initial_client),
+                (Frame::DidRemoveRuntimeClient { .. }, None) | (Frame::Reply { .. } | Frame::Other, _) => Ok(None),
+            })
+        };
+        let client = frames(&mut socket).try_filter_map(select).try_next().await?.ok_or(UxpError::Closed)?;
         Ok(Self { socket, client, requests: 0 })
     }
 
@@ -301,7 +295,7 @@ pub(crate) enum UxpError {
 
 pub(crate) async fn attach(target: Utf8PathBuf, tools: DeveloperTools, quit: CancellationToken, opened: oneshot::Sender<Result<SocketAddr, UxpError>>) {
     let entry = script_host(&target);
-    let reload = CancellationToken::new();
+    let reload = (entry == Entry::Plugin).then(CancellationToken::new);
     #[cfg(target_os = "macos")]
     let mut owned = None;
     let (mut loaded, mut inspector, mut waiting) = (None, None, Some(opened));
@@ -348,7 +342,7 @@ pub(crate) async fn attach(target: Utf8PathBuf, tools: DeveloperTools, quit: Can
             accepted = quit.run_until_cancelled(answered(accepting)) => accepted.transpose(),
             drained = service.drain() => drained.and(Err(UxpError::Closed)),
         }?;
-        OptionFuture::from(accepted.map(|client| relay_plugin(service, session, runtime, client, &reload, &quit, entry == Entry::Plugin))).await.unwrap_or(Ok(()))
+        OptionFuture::from(accepted.map(|client| relay_plugin(service, session, runtime, client, reload.as_ref(), &quit))).await.unwrap_or(Ok(()))
     }
     .await;
 
@@ -390,15 +384,14 @@ async fn relay_plugin(
     session: &mut Loaded,
     runtime: &mut WebSocketStream<TcpStream>,
     mut debugger: WebSocketStream<TcpStream>,
-    reload: &CancellationToken,
+    reload: Option<&CancellationToken>,
     quit: &CancellationToken,
-    reloads: bool,
 ) -> Result<(), UxpError> {
-    let mut relaying = pin!(quit.run_until_cancelled(inspector::relay(runtime, &mut debugger, reload, reloads)));
+    let mut relaying = pin!(quit.run_until_cancelled(inspector::relay(runtime, &mut debugger, reload.cloned())));
     tokio::select! {
         ended = &mut relaying => ended.unwrap_or(Ok(())),
         drained = service.drain() => drained,
-        () = reload.cancelled() => {
+        Some(()) = OptionFuture::from(reload.map(CancellationToken::cancelled)) => {
             let (replacement, interruption) = {
                 let mut reloading = pin!(answered(service.request::<Loaded>("reload", &*session)));
                 tokio::select! {

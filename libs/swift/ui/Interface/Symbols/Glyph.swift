@@ -43,16 +43,17 @@ private struct LoadedArtwork<Drawing: View>: View {
 
     @Environment(\.displayScale) private var displayScale
     @Environment(\.fileIconRules) private var rules
-    @State private var loaded: (source: SymbolSource, artwork: Artwork)?
+    @State private var loaded: (request: Request, artwork: Artwork)?
 
     let source: SymbolSource
     let size: CGFloat
     @ContentBuilder let drawing: (Artwork) -> Drawing
 
     var body: some View {
-        drawing(loaded.flatMap { $0.source == source ? $0.artwork : nil } ?? source.placeholder).task(id: Request(source: source, rules: rules, size: size, scale: displayScale)) {
-            let artwork = await source.artwork(by: rules, size: size, scale: displayScale)
-            loaded = Task.isCancelled ? loaded : (source, artwork)
+        let request = Request(source: source, rules: rules, size: size, scale: displayScale)
+        drawing(loaded.flatMap { $0.request == request ? $0.artwork : nil } ?? source.placeholder).task(id: request) {
+            let artwork = await request.source.artwork(by: request.rules, size: request.size, scale: request.scale)
+            loaded = Task.isCancelled ? loaded : (request, artwork)
         }
     }
 }

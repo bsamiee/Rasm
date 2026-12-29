@@ -31,7 +31,10 @@ internal import simd
         over picture: any MTLTexture, depth: any MTLTexture, from camera: Camera, at time: Double,
         opening open: (FieldPicture, (any MTLDevice)?) throws(RenderingError) -> Pass.Plan.Resource = { picture, device throws(RenderingError) in .texture(try picture.texture(on: device)) }
     ) throws(RenderingError) -> Pass.Plan {
-        let (clip, eye) = try placed(camera, over: picture)
+        let matrix = try camera.matrix
+        let (x, y, z, _) = matrix.columns
+        let clip = packed_float4x4(rows: (x, y, z, matrix * SIMD4(camera.scene(.zero), 1)))
+        let eye = try packed_float3(simd_make_float3(camera.placed(width: picture.width, height: picture.height).camera.view_to_world.rows.3))
         let comparison: scheduling_comparison =
             switch camera.order {
             case .forward: .less_equal
@@ -49,17 +52,6 @@ internal import simd
                 unsafe (scene.clip, scene.eye, scene.comparison) = (clip, eye, comparison)
                 return withUnsafePointer(to: scene) { scene in unsafe effect_ground_cover_plan(scene, request, storage, bytes, refusal) }
             }
-        }
-    }
-
-    private func placed(_ camera: Camera, over picture: any MTLTexture) throws(RenderingError) -> (clip: packed_float4x4, eye: packed_float3) {
-        switch camera.clipFromScene {
-        case let clip?:
-            let eye = try camera.placed(width: picture.width, height: picture.height).camera.view_to_world.rows.3
-            let columns = clip.columns
-            let origin = clip * SIMD4(-SIMD3<Float>(camera.origin), 1)
-            return (packed_float4x4(rows: (columns.0, columns.1, columns.2, origin)), packed_float3(simd_make_float3(eye)))
-        case nil: throw .unmet(.parameters)
         }
     }
 }

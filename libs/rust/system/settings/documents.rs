@@ -109,26 +109,26 @@ fn overlay<'text>(table: &mut DeTable<'text>, fields: DeTable<'text>, offset: us
     fields.into_iter().for_each(|(key, field)| match table.entry(key) {
         Entry::Occupied(entry) => {
             let previous = entry.into_mut();
-            let inherited = match previous.get_mut() {
-                DeValue::Table(held) => mem::take(held),
-                _ => DeTable::new(),
-            };
-            *previous = positioned(field, inherited, offset);
+            *previous = positioned(field, Some(previous), offset);
         }
         Entry::Vacant(entry) => {
-            entry.insert(positioned(field, DeTable::new(), offset));
+            entry.insert(positioned(field, None, offset));
         }
     });
 }
 
-fn positioned<'text>(field: Spanned<DeValue<'text>>, mut inherited: DeTable<'text>, offset: usize) -> Spanned<DeValue<'text>> {
+fn positioned<'text>(field: Spanned<DeValue<'text>>, previous: Option<&mut Spanned<DeValue<'text>>>, offset: usize) -> Spanned<DeValue<'text>> {
     let span = field.span();
     let value = match field.into_inner() {
         DeValue::Table(fields) => {
+            let mut inherited = match previous.map(Spanned::get_mut) {
+                Some(DeValue::Table(held)) => mem::take(held),
+                _ => DeTable::new(),
+            };
             overlay(&mut inherited, fields, offset);
             DeValue::Table(inherited)
         }
-        DeValue::Array(items) => DeValue::Array(items.into_iter().map(|item| positioned(item, DeTable::new(), offset)).collect()),
+        DeValue::Array(items) => DeValue::Array(items.into_iter().map(|item| positioned(item, None, offset)).collect()),
         scalar => scalar,
     };
     Spanned::new(span.start + offset..span.end + offset, value)

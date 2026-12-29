@@ -58,13 +58,12 @@ extension ServerTransport {
             case (nil, _), (_, nil): throw WindowServerError(CGError.notImplemented)
             }
         }, releaseConnection: { connection in _ = SLSReleaseConnection?(connection) }, connectionIdentity: ServerTransport.queryConnectionIdentity(of:),
-        applyTransaction: { operations, connection, synchronous throws(WindowServerError) in try WindowTransaction.commit(operations, on: connection, synchronous: synchronous) },
+        applyTransaction: WindowTransaction.commit(_:on:synchronous:),
         requestWindowNotifications: { windows, connection throws(WindowServerError) in
             try WindowServerError.check(unsafe SLSRequestNotificationsForWindows?(connection, windows, Int32(windows.count)) ?? .notImplemented)
-        },
-        subscribeNotifications: { kinds, connection, missionControl, event throws(WindowServerError) in try WindowServerNotificationRegistry.subscribe(kinds, on: connection, (missionControl, event))
-        }, processDisplayName: { pid, _ in ServerConnection.processDisplayName(of: pid) }, isExposeShieldVisible: ServerTransport.exposeShieldVisible(on:),
-        stageManagerWindows: ServerTransport.queryStageManagerWindows(on:), authenticateEvent: authenticateSkyLightEvent(_:pid:version:), postEvent: { event, pid in event.postToPid(pid) },
+        }, subscribeNotifications: WindowServerNotification.subscribe(_:on:missionControl:event:), processDisplayName: { pid, _ in ServerConnection.processDisplayName(of: pid) },
+        isExposeShieldVisible: ServerTransport.exposeShieldVisible(on:), stageManagerWindows: ServerTransport.queryStageManagerWindows(on:),
+        authenticateEvent: authenticateSkyLightEvent(_:pid:version:), postEvent: { event, pid in event.postToPid(pid) },
         hardwareButtonHeld: { button in CGEventSource.buttonState(.hidSystemState, button: button) }, setWindowCaptureIgnored: ServerTransport.ignoreCapture(_:of:on:),
         windows: { connection, selection, excludesDesktop, fields in ServerTransport.windows(selection, excludingDesktopElements: excludesDesktop, reading: fields, on: connection) },
         placements: ServerTransport.placements(of:on:), managedDisplays: ServerTransport.queryManagedDisplays(on:), windowAt: ServerTransport.window(at:on:),

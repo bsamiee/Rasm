@@ -22,8 +22,8 @@ extension ViewportSurfaces {
         record.camera = try camera.view(of: laid)
         let texturing = viewport_texturing(
             texture: record, sheet: plane.sheet, scene: (camera.origin.x, camera.origin.y, camera.origin.z), columns: UInt32(picture.width), rows: UInt32(picture.height))
-        let own: [SurfaceRole: Pass.Plan.Resource?] = [
-            SurfaceRole(viewport_texture_role.picture): .texture(picture, version: version), SurfaceRole(viewport_texture_role.under): isRaised ? nil : color.map { color in .texture(color) }
+        let own: [Pass.Plan.Role: Pass.Plan.Resource?] = [
+            .init(viewport_texture_role.picture): .texture(picture, version: version), .init(viewport_texture_role.under): isRaised ? nil : color.map { color in .texture(color) }
         ]
         try graph.encode(
             Pass.Plan(unsafe viewport_texture_plan, texturing, size: size, reading: bound.merging(own) { _, own in own }, writing: writing([viewport_texture_role.result: laid]), library: Self.library)

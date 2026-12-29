@@ -20,7 +20,7 @@ extension imaging_glare {
         spread: (any MTLTexture)? = nil, giving role: imaging_glare_role = .picture, into picture: any MTLTexture
     ) -> Pass.Plan {
         let read: [imaging_glare_role: (any MTLTexture)?] = [.scene: scene, .coverage: coverage, .distance: distance, .dirt: dirt, .spread: spread]
-        return plan(by: causes, reading: read.mapValues { held in held.map { texture in .texture(texture) } }, writing: [role: .texture(picture)])
+        return plan(by: causes, reading: read.resources, writing: [role: .texture(picture)])
     }
 
     public func plan(

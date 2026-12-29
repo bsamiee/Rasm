@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import CasePathsCore
 internal import Color
 public import Encoding
@@ -191,19 +192,20 @@ extension ResolvedPalette {
 extension ThemeDocument {
     public init(_ tokens: DesignTokens, name: String, identifier: String = DesignTokens.identifier) throws(CodingError) {
         let own = tokens.extensions[identifier]
-        let edited = tokens.tokens.keys.sorted().compactMap { path -> (appearance: Appearance, name: String, color: PerceptualColor)? in
+        let edited = tokens.tokens.keys.sorted().compactMap { path -> (appearance: Appearance, name: String, role: SolvedColorScheme.Role?, color: PerceptualColor)? in
             let names: [String] = path.split(separator: ".").lazy.filter { $0 != DesignTokens.Key.root.rawValue }.map(String.init)
-            let start = names.firstIndex { name in Appearance(rawValue: name) != nil }
-            let stated: String? =
-                switch start {
-                case let start?: names[(start + 1)...].joined(separator: ".")
-                case nil: names.dropLast().contains { name in SolvedColorScheme.Role(rawValue: name) != nil } ? nil : names.last.flatMap(SolvedColorScheme.Role.init(rawValue:))?.rawValue
-                }
+            let layer = names.indices.firstNonNil { index in Appearance(rawValue: names[index]).map { (appearance: $0, name: names[(index + 1)...].joined(separator: ".")) } }
+            let stated = layer?.name ?? names.last
+            let role = stated.flatMap(SolvedColorScheme.Role.init(rawValue:))
+            switch layer {
+            case nil where role == nil || names.dropLast().contains(where: { SolvedColorScheme.Role(rawValue: $0) != nil }): return nil
+            default: break
+            }
             let color = tokens[path].flatMap { token in PerceptualColor(token: token.value) }
             let exported = own?["exported"]?[names.joined(separator: ".")].flatMap(PerceptualColor.init(token:))
-            let isChanged = color.map { color in exported.map { exported in exported.alpha != color.alpha || exported.deltaE(to: color) > 1e-6 } ?? true } ?? false
-            return switch (stated, color) {
-            case (let stated?, let color?) where isChanged && !stated.isEmpty: (appearance: start.flatMap { start in Appearance(rawValue: names[start]) } ?? .all, name: stated, color: color)
+            return switch (stated, color, exported) {
+            case (_, let color?, let exported?) where exported.alpha == color.alpha && exported.deltaE(to: color) <= 1e-6: nil
+            case (let stated?, let color?, _) where !stated.isEmpty: (layer?.appearance ?? .all, stated, role, color)
             default: nil
             }
         }
@@ -212,10 +214,12 @@ extension ThemeDocument {
         case (nil, false): self.init(name: name)
         case (nil, true): throw .decoding(.dataCorrupted(.init(codingPath: [], debugDescription: "No color token is named for a role or an appearance of a theme")))
         }
-        let roles = edited.compactMap { entry in SolvedColorScheme.Role(rawValue: entry.name).map { role in (appearance: entry.appearance, role: role, color: entry.color) } }
-        let named = edited.filter { entry in SolvedColorScheme.Role(rawValue: entry.name) == nil }
-        self.colors = roles.reduce(into: self.colors) { layers, entry in layers[entry.appearance, default: [:]][entry.role] = entry.color }
-        self.tokens = named.reduce(into: self.tokens) { layers, entry in layers[entry.appearance, default: [:]][entry.name] = entry.color }
+        func applying<Key: Hashable>(_ changes: [(Appearance, Key, PerceptualColor)], to base: [Appearance: [Key: PerceptualColor]]) -> [Appearance: [Key: PerceptualColor]] {
+            let layers = Dictionary(grouping: changes, by: \.0).mapValues { values in Dictionary(values.map { ($0.1, $0.2) }) { _, last in last } }
+            return base.merging(layers) { held, layer in held.merging(layer) { _, edited in edited } }
+        }
+        self.colors = applying(edited.compactMap { entry in entry.role.map { (entry.appearance, $0, entry.color) } }, to: self.colors)
+        self.tokens = applying(edited.compactMap { entry in entry.role == nil ? (entry.appearance, entry.name, entry.color) : nil }, to: self.tokens)
     }
 }
 

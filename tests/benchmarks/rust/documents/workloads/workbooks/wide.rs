@@ -1,5 +1,5 @@
 use formualizer_common::LiteralValue;
-use rasm_bench::{Case, Id, Refuse, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_workbooks::{Field, FieldId, FieldKind, RecordId, Workspace};
 use uuid::Uuid;
 
@@ -37,7 +37,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
         accounts,
         |(ledger, _, field, target)| ledger.workspace.edit(|edit| edit.set_links(Ledger::FIRST, *field, [*target])),
         |(ledger, previous, field, target), result| {
-            let changed = Refuse::or_refuse(result.as_ref(), "reassign entry")?;
+            let changed = result.as_ref().or_refuse("reassign entry")?;
             let entries = changed.cells.get(field).or_refuse("entry changes")?;
             let accounts = changed.cells.get(&Ledger::TOTAL).or_refuse("balance changes")?;
             Refused::equal(changed.cells.len(), 2, "only the link and balance fields change")?;
@@ -51,8 +51,8 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
             let balance = |id| ledger.workspace.value(id, Ledger::TOTAL).or_refuse("account balance")?.as_serial_number().or_refuse("numeric balance");
             let debit = balance(Ledger::PARENT)?;
             let credit = balance(*target)?;
-            Refused::equal(debit, f64::from(ledger.group_size - 1), "previous account loses one entry")?;
-            Refused::equal(credit, f64::from(ledger.group_size + 1), "next account gains one entry")?;
+            Refused::equal(debit, f64::from((ledger.group_size - 1) * Ledger::INITIAL), "previous account loses one entry")?;
+            Refused::equal(credit, f64::from((ledger.group_size + 1) * Ledger::INITIAL), "next account gains one entry")?;
             let columns = u64::try_from(entry.values.len()).or_refuse("entry width")?;
             Ok(digest([debit.to_le_bytes(), credit.to_le_bytes(), columns.to_le_bytes()]))
         },

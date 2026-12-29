@@ -17,10 +17,6 @@ private func windows(_ count: Int) -> [CGRect] {
     }
 }
 
-private func tiled(_ count: Int) -> TilingWorkspace<Int> {
-    (1...count).reduce(TilingWorkspace()) { workspace, id in workspace.inserting(id, beside: id > 1 ? id / 2 : nil, axis: id.isMultiple(of: 2) ? .horizontal : .vertical) }.balancing()
-}
-
 private func largestFreeArea(avoiding obstacles: [CGRect]) -> CGFloat {
     let xs: [CGFloat] = Set(obstacles.flatMap { obstacle in [obstacle.minX, obstacle.maxX] }).union([display.minX, display.maxX]).sorted()
     let ys: [CGFloat] = Set(obstacles.flatMap { obstacle in [obstacle.minY, obstacle.maxY] }).union([display.minY, display.maxY]).sorted()
@@ -37,34 +33,18 @@ private func largestFreeArea(avoiding obstacles: [CGRect]) -> CGFloat {
     return areas.max() ?? 0
 }
 
-private func isLargestFree(_ frame: CGRect?, avoiding obstacles: [CGRect]) -> Bool {
-    let frame = frame ?? .null
-    let covered = obstacles.contains { obstacle in obstacle.insetBy(dx: 1e-6, dy: 1e-6).intersects(frame) }
-    let missing = largestFreeArea(avoiding: obstacles) - frame.width * frame.height
-    return !covered && display.contains(frame) && abs(missing) < 1
-}
-
 private func fillsDisplay(_ frames: [CGRect]) -> Bool {
-    let area = frames.reduce(CGFloat.zero) { (total: CGFloat, frame: CGRect) -> CGFloat in
-        let width = frame.width + gap
-        let height = frame.height + gap
-        return total + width * height
-    }
+    let area = frames.reduce(CGFloat.zero) { total, frame in total + (frame.width + gap) * (frame.height + gap) }
     let whole: CGFloat = (display.width + gap) * (display.height + gap)
     return frames.allSatisfy(display.contains) && abs(area - whole) < 1
 }
 
 private func columnWidth(_ index: Int) -> CGFloat { CGFloat(640 + index * 7 % 5 * 80) }
 
-private func strip(_ count: Int) -> StripWorkspace<Int> {
-    let columns = (0..<count).map { (index: Int) -> StripColumn<Int> in StripColumn(members: [2 * index, 2 * index + 1], width: .points(value: Double(columnWidth(index)))) }
-    return StripWorkspace(columns: columns, in: display.size, policy: StripLayoutPolicy(axis: .horizontal, gap: Double(gap)))
-}
-
 private func stripFrames(_ count: Int, at offset: Double) -> [Int: CGRect] {
     let height: CGFloat = (display.height - gap) / 2
-    let frames = (0..<count).flatMap { (index: Int) -> [(Int, CGRect)] in
-        let start = (0..<index).reduce(-CGFloat(offset)) { (total: CGFloat, earlier: Int) -> CGFloat in total + columnWidth(earlier) + gap }
+    let columns = sequence(first: (index: 0, start: -CGFloat(offset))) { column in (index: column.index + 1, start: column.start + columnWidth(column.index) + gap) }
+    let frames = columns.prefix(count).flatMap { index, start -> [(Int, CGRect)] in
         let upper = CGRect(x: start, y: 0, width: columnWidth(index), height: height)
         return [(2 * index, upper), (2 * index + 1, upper.offsetBy(dx: 0, dy: height + gap))]
     }
@@ -77,17 +57,18 @@ private struct Swipe: Sendable {
     let offsets: [Double]
 
     init(columns count: Int) {
-        strip = WindowLayoutBenchmarks.strip(count)
+        let columns = (0..<count).map { index in StripColumn(members: [2 * index, 2 * index + 1], width: .points(value: Double(columnWidth(index)))) }
+        strip = StripWorkspace(columns: columns, in: display.size, policy: StripLayoutPolicy(axis: .horizontal, gap: Double(gap)))
         windows = Set(0..<2 * count)
         offsets = (0..<32).map { step in Double(37 * step) }
     }
 
     var frames: [[Int: CGRect]] {
-        let steps = offsets.reduce(into: (solved: strip.geometry(), frames: [[Int: CGRect]]())) { (steps: inout (solved: StripWorkspace<Int>.Geometry, frames: [[Int: CGRect]]), offset: Double) in
-            steps.solved = strip.scrolling(to: StripViewport(offset: offset)).retaining(windows.contains).geometry(reusing: steps.solved)
-            steps.frames.append(steps.solved.frames(from: display.origin, at: offset))
+        var solved = strip.geometry()
+        return offsets.map { offset in
+            solved = strip.scrolling(to: StripViewport(offset: offset)).retaining(windows.contains).geometry(reusing: solved)
+            return solved.frames(from: display.origin, at: offset)
         }
-        return steps.frames
     }
 }
 
@@ -98,10 +79,14 @@ let benchmarks: @Sendable () -> Void = {
         BenchmarkCase("fill-free-space", "overlapping", count, "windows", moves: [.instructions, .counted, .timed], input: windows) { obstacles in
             WindowPlacement(.fill(avoiding: obstacles), in: display, minimumSize: .zero)?.frame
         } check: { obstacles, frame in
-            isLargestFree(frame, avoiding: obstacles)
+            let frame = frame ?? .null
+            let covered = obstacles.contains { obstacle in obstacle.insetBy(dx: 1e-6, dy: 1e-6).intersects(frame) }
+            let missing = largestFreeArea(avoiding: obstacles) - frame.width * frame.height
+            return !covered && display.contains(frame) && abs(missing) < 1
         }.register()
         BenchmarkCase("drag-window", "balanced", count, "windows", moves: [.instructions, .counted, .timed]) { count in
-            let root = tiled(count).root
+            let root = (1...count).reduce(TilingWorkspace<Int>()) { workspace, id in workspace.inserting(id, beside: id > 1 ? id / 2 : nil, axis: id.isMultiple(of: 2) ? .horizontal : .vertical) }
+                .balancing().root
             let placed = root?.frames(in: display, gap: Double(gap)) ?? [:]
             let frames = (1...count).compactMap { id in placed[id] }
             let dividers = frames.map { (frame: CGRect) -> CGPoint in CGPoint(x: frame.maxX + gap / 2, y: frame.midY) }.filter { point in point.x < display.maxX }

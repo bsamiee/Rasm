@@ -48,7 +48,7 @@ struct PanelDescriptor: Sendable {
     var save: (@MainActor @Sendable () async throws(any Error) -> Void)?
     var shouldClose: (@MainActor @Sendable () async -> Bool)?
 
-    static func closeTitle(_ title: LocalizedStringResource) -> LocalizedStringResource { LocalizedStringResource("Close \(String(localized: title))", bundle: .module) }
+    var closeTitle: LocalizedStringResource { LocalizedStringResource("Close \(String(localized: title))", bundle: .module) }
 
     private var question: CloseQuestion? {
         let cancel = Overlay.Answer(LocalizedStringResource.cancel, role: .cancel, value: CloseAnswer.cancel)

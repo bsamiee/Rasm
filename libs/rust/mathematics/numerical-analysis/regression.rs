@@ -1,17 +1,21 @@
 use core::cell::LazyCell;
 use core::iter;
 use core::num::NonZero;
+use core::range::RangeInclusive;
 
 use basin::{ArctanLoss, CauchyLoss, ConstraintSolveError, HuberLoss, LossFunction, SoftL1Loss, SquaredLoss, TerminationReport};
 use itertools::{Itertools as _, izip};
 use nalgebra::{DMatrix, DVector, Dyn, MatrixView1xX, U1};
 use nonempty_collections::NEVec;
+use rasm_stats::Bounds;
 use typed_floats::as_const;
 use typed_floats::tf64::StrictlyPositiveFinite;
 use validated::Validated;
 
 use self::diagnostics::{Estimator, Influence, Uncertainty};
-use crate::AnalysisError;
+use crate::errors::RootSource;
+use crate::roots::{SearchControl, minimum};
+use crate::{AnalysisError, TOLERANCE};
 
 // --- [MODULES] -------------------------------------------------------------------------
 
@@ -65,7 +69,7 @@ pub struct Options {
 
     pub iterations: NonZero<usize> = NonZero::new(25).unwrap(),
     pub steps: NonZero<u64> = NonZero::new(100).unwrap(),
-    pub tolerance: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, almost::F64_TOLERANCE),
+    pub tolerance: StrictlyPositiveFinite = TOLERANCE,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -188,4 +192,11 @@ pub enum EstimationError {
 
 impl From<EstimationError> for NEVec<EstimationError> {
     fn from(value: EstimationError) -> Self { Self::new(value) }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(crate) fn cross_validation(bracket: RangeInclusive<f64>, hooks: SearchControl<'_>, score: impl Fn(f64) -> Result<f64, AnalysisError>) -> Result<f64, AnalysisError> {
+    let interval = Bounds::try_new(bracket).map_err(|source| AnalysisError::Root { bracket, source: RootSource::Bounds(source) })?;
+    minimum(score, interval, as_const!(StrictlyPositiveFinite, f64::from(almost::F32_TOLERANCE)), hooks).map(|(exponent, _)| exponent)
 }

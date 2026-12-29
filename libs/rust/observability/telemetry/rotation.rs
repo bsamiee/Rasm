@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::error::Report;
 #[cfg(windows)]
 use std::fs::FileTimes;
+#[cfg(unix)]
 use std::fs::Metadata;
 use std::io::{self, Read as _, Take, Write};
 #[cfg(unix)]
@@ -14,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use camino::{Utf8Path, Utf8PathBuf};
+use either::Either;
 use file_id::FileId;
 use fs_err::{DirEntry, File, OpenOptions};
 use jiff::{SignedDuration, Timestamp};
@@ -48,6 +50,13 @@ impl Rotation {
                 _ => Ok(state),
             }
         })
+    }
+
+    fn expired(self, now: Timestamp, since: impl FnOnce() -> io::Result<SystemTime>) -> io::Result<bool> {
+        match self.age {
+            Some(limit) => Ok(now.duration_since(Timestamp::try_from(since()?).map_err(io::Error::other)?) >= limit.into_inner()),
+            None => Ok(false),
+        }
     }
 }
 
@@ -92,8 +101,12 @@ impl Write for RotatingFile {
             };
 
             let len = metadata.len();
-            let exceeded = len.saturating_add(buf.len().saturating_cast()) > rotation.bytes.map_or(u64::MAX, NonZero::get);
-            (len > 0 && (exceeded || active_age(&metadata, now)? >= rotation.age.map_or(SignedDuration::MAX, Age::into_inner)))
+            let exceeded = rotation.bytes.is_some_and(|limit| len.saturating_add(buf.len().saturating_cast()) > limit.get());
+            let created = || match metadata.created() {
+                Err(source) if source.kind() == io::ErrorKind::Unsupported => metadata.modified(),
+                timestamp => timestamp,
+            };
+            (len > 0 && (exceeded || rotation.expired(now, created)?))
                 .then(|| {
                     retained(path, *rotation, 1, now)?.into_iter().rev().try_for_each(|(index, archive)| fs_err::rename(archive, path.with_added_extension((index + 1).to_string())))?;
                     fs_err::rename(&*path, path.with_added_extension("1"))?;
@@ -129,15 +142,11 @@ fn matching_lines<'text>(finder: &FinderRev<'_>, bytes: &'text [u8]) -> impl Ite
 
 fn snapshot(path: &Path, count: Option<NonZero<usize>>) -> io::Result<Vec<Take<File>>> {
     let _lock = optional(File::open(path.with_added_extension("lock")))?.map(|file| file.lock_shared().map(|()| file)).transpose()?;
-    match count {
-        Some(count) => capture(path, (1..=count.get()).map(|index| path.with_added_extension(index.to_string()))),
-        None => capture(path, archives(path)?.into_values().map(|entry| entry.path())),
-    }
-}
-
-fn capture(path: &Path, archives: impl IntoIterator<Item = PathBuf>) -> io::Result<Vec<Take<File>>> {
-    iter::once(path.to_owned())
-        .chain(archives)
+    let retained = match count {
+        Some(count) => Either::Left((1..=count.get()).map(|index| path.with_added_extension(index.to_string()))),
+        None => Either::Right(archives(path)?.into_values().map(|entry| entry.path())),
+    };
+    iter::chain([path.to_owned()], retained)
         .map(|file| optional(File::open(file))?.map(|file| file.metadata().map(|metadata| file.take(metadata.len()))).transpose())
         .filter_map(Result::transpose)
         .collect()
@@ -188,12 +197,12 @@ fn inode(metadata: &Metadata) -> FileId { FileId::new_inode(metadata.dev(), meta
 
 // --- [RETENTION]
 
-fn retained(path: &Utf8Path, rotation: Rotation, shift: usize, now: Timestamp) -> io::Result<BTreeMap<usize, PathBuf>> {
-    let (last, limit) = (rotation.files.map_or(usize::MAX, NonZero::get).saturating_sub(shift), rotation.age.map_or(SignedDuration::MAX, Age::into_inner));
+fn retained(path: &Utf8Path, rotation: Rotation, shift: usize, now: Timestamp) -> io::Result<Vec<(usize, PathBuf)>> {
+    let last = rotation.files.map_or(usize::MAX, NonZero::get).saturating_sub(shift);
     archives(path.as_std_path())?
         .into_iter()
         .map(|(index, entry)| match index {
-            index if index <= last && age(entry.metadata()?.modified()?, now)? < limit => Ok(Some((index, entry.path()))),
+            index if index <= last && !rotation.expired(now, || entry.metadata()?.modified())? => Ok(Some((index, entry.path()))),
             _ => fs_err::remove_file(entry.path()).map(|()| None),
         })
         .filter_map(Result::transpose)
@@ -218,13 +227,3 @@ fn archives(path: &Path) -> io::Result<BTreeMap<usize, DirEntry>> {
         .filter_map(Result::transpose)
         .collect()
 }
-
-fn active_age(metadata: &Metadata, now: Timestamp) -> io::Result<SignedDuration> {
-    let created = match metadata.created() {
-        Err(source) if source.kind() == io::ErrorKind::Unsupported => metadata.modified(),
-        observed => observed,
-    }?;
-    age(created, now)
-}
-
-fn age(time: SystemTime, now: Timestamp) -> io::Result<SignedDuration> { Timestamp::try_from(time).map(|time| now.duration_since(time)).map_err(io::Error::other) }

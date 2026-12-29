@@ -9,8 +9,8 @@ use std::sync::{Arc, OnceLock, nonpoison};
 use camino::{Utf8Path, Utf8PathBuf};
 use dap_types::messages::Events;
 use dap_types::{
-    Capabilities, Module, ModuleEventReason, OutputEventCategory, Source, StackFrame, StackTraceArguments, StepInTargetsArguments, StoppedEvent, StoppedEventReason, ThreadEvent, ThreadEventReason,
-    requests,
+    Capabilities, Module, ModuleEventReason, OutputEventCategory, Source, StackFrame, StackTraceArguments, StackTraceResponse, StepInTargetsArguments, StoppedEvent, StoppedEventReason, ThreadEvent,
+    ThreadEventReason, requests,
 };
 use itertools::Itertools as _;
 use nonempty_collections::NEVec;
@@ -198,14 +198,12 @@ impl Debuggee {
     fn thread(&self, thread: Option<i64>) -> Result<i64, DerangError> { thread.or_else(|| self.threads.first().copied()).ok_or(DerangError::Thread) }
 
     async fn frame(&self, thread: Option<i64>, frame: usize) -> Result<StackFrame, DerangError> {
-        self.frames(thread, frame.saturating_cast(), Some(1)).await?.0.into_iter().next().ok_or(DerangError::Frame { frame })
+        self.frames(thread, frame.saturating_cast(), Some(1)).await?.stack_frames.into_iter().next().ok_or(DerangError::Frame { frame })
     }
 
-    async fn frames(&self, thread: Option<i64>, start: u64, count: Option<u64>) -> Result<(Vec<StackFrame>, Option<u64>), DerangError> {
-        const FRAMES: u64 = 20;
-        let asked = StackTraceArguments { thread_id: self.thread(thread)?, start_frame: Some(start), levels: Some(count.unwrap_or(FRAMES)), format: None };
-        let answer = self.connection.request::<requests::StackTrace>(asked).await?;
-        Ok((answer.stack_frames, answer.total_frames))
+    async fn frames(&self, thread: Option<i64>, start: u64, count: Option<u64>) -> Result<StackTraceResponse, DerangError> {
+        let asked = StackTraceArguments { thread_id: self.thread(thread)?, start_frame: Some(start), levels: Some(count.unwrap_or(20)), format: None };
+        self.connection.request::<requests::StackTrace>(asked).await
     }
 
     async fn step_target(&self, thread_id: i64, label: &str) -> Result<u64, DerangError> {
@@ -313,7 +311,7 @@ impl State {
                 let location = output.source.and_then(|source| source.path).zip(output.line).map(|(path, line)| format!("{path}:{line}"));
                 self.output.record(Origin { program: Some(index), label, location, quiet }, &output.output);
             }
-            (Some(_), Events::Breakpoint(changed)) => self.registry.changed(index, &changed),
+            (Some(_), Events::Breakpoint(changed)) => self.registry.changed(index, changed),
             (Some(own), Events::Module(changed)) => {
                 let own = Arc::make_mut(own);
                 own.modules.retain(|module| module.id != changed.module.id);

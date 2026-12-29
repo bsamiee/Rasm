@@ -38,8 +38,10 @@ nonisolated struct RefreshSchedule: Sendable {
         let rest = readAt.map { read in min(spacing, max(.zero, spacing - .seconds(now.timeIntervalSince(read)))) } ?? spacing
         let retry = retryAt.map { date in Duration.seconds(max(0, date.timeIntervalSince(now))) } ?? rest
         let read = isOverdue ? .zero : min(rest, wait(for: resets) ?? rest, retry)
-        let turns: [(wait: Duration, reads: Bool)?] = [(read, true), wait(for: changes).map { ($0, false) }]
-        return turns.compactMap(\.self).filter { !$0.reads || canRefresh }.min { lhs, rhs in lhs.wait < rhs.wait }
+        return switch wait(for: changes) {
+        case let change? where !canRefresh || change < read: (change, false)
+        default: canRefresh ? (read, true) : nil
+        }
     }
 
     func spacing(at now: Date) -> Duration {

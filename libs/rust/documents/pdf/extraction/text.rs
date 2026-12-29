@@ -37,9 +37,9 @@ impl Position {
         [origin, along, along + (across - origin), across]
     }
 
-    fn offset(&self, target: usize, source: usize) -> Self {
-        let shift = |offset| target + (offset - source);
-        Self { bytes: shift(self.bytes.start)..shift(self.bytes.end), corners: self.corners }
+    fn within(positions: &[Self], bytes: Range<usize>) -> impl Iterator<Item = &Self> {
+        let first = positions.partition_point(|position| position.bytes.end <= bytes.start);
+        positions[first..].iter().take_while(move |position| !bytes.is_empty() && position.bytes.start < bytes.end)
     }
 }
 
@@ -62,36 +62,36 @@ impl Text {
             quad.into_iter().all(|point| paper.contains(point)) || intersects(quad, viewport)
         };
         let mut glyphs = Vec::new();
-        let (content, positions, marked, _) = spans.iter().filter(|span| !span.clipped && !span.text.is_empty()).fold(
-            (String::new(), Vec::new(), HashMap::<_, Vec<_>>::new(), None),
-            |(mut content, mut positions, mut marked, previous), span| {
-                glyphs.clear();
-                glyphs.extend(positioned(span, transform));
-                let count = glyphs.len();
-                glyphs.retain(visible);
-                let fragments = match glyphs.as_slice() {
-                    [] => Either::Left(None.into_iter()),
-                    glyphs if glyphs.len() == count => Either::Left(Some(0..span.text.len()).into_iter()),
-                    glyphs => Either::Right(coalesced(glyphs.iter().map(|position| covering_graphemes(&span.text, position.bytes.clone())))),
+        let mut content = String::new();
+        let mut positions = Vec::new();
+        let mut marked = HashMap::<_, Vec<_>>::new();
+        let mut previous = None;
+        spans.iter().filter(|span| !span.clipped && !span.text.is_empty()).for_each(|span| {
+            glyphs.clear();
+            glyphs.extend(positioned(span, transform));
+            let count = glyphs.len();
+            glyphs.retain(visible);
+            let fragments = match glyphs.as_slice() {
+                [] => Either::Left(None.into_iter()),
+                glyphs if glyphs.len() == count => Either::Left(Some(0..span.text.len()).into_iter()),
+                glyphs => Either::Right(coalesced(glyphs.iter().map(|position| covering_graphemes(&span.text, position.bytes.clone())))),
+            };
+            fragments.filter_map(|bytes| span.text.get(bytes.clone()).map(|text| (bytes, text))).enumerate().for_each(|(fragment, (bytes, text))| {
+                let gap = match (fragment, previous.replace(span)) {
+                    (0, Some(last)) => separator(last, span),
+                    (0, None) => "",
+                    _ => " ",
                 };
-                let previous = fragments.filter_map(|bytes| span.text.get(bytes.clone()).map(|text| (bytes, text))).enumerate().fold(previous, |prior, (fragment, (bytes, text))| {
-                    let gap = match (fragment, prior) {
-                        (0, Some(last)) => separator(last, span),
-                        (0, None) => "",
-                        _ => " ",
-                    };
-                    content.push_str(gap);
-                    let start = content.len();
-                    content.push_str(text);
-                    let scope = || span.mcid_scope.clone().unwrap_or(McidScope::Page(index));
-                    span.mcid.into_iter().for_each(|mcid| marked.entry((scope(), mcid)).or_default().push(start..content.len()));
-                    let first = glyphs.partition_point(|position| position.bytes.end <= bytes.start);
-                    positions.extend(glyphs[first..].iter().take_while(|position| position.bytes.start < bytes.end).map(|position| position.offset(start, bytes.start)));
-                    Some(span)
-                });
-                (content, positions, marked, previous)
-            },
-        );
+                content.push_str(gap);
+                let start = content.len();
+                content.push_str(text);
+                let scope = || span.mcid_scope.clone().unwrap_or(McidScope::Page(index));
+                span.mcid.into_iter().for_each(|mcid| marked.entry((scope(), mcid)).or_default().push(start..content.len()));
+                let source = bytes.start;
+                let shift = |offset| start + (offset - source);
+                positions.extend(Position::within(&glyphs, bytes).map(|position| Position { bytes: shift(position.bytes.start)..shift(position.bytes.end), corners: position.corners }));
+            });
+        });
         Self { index: index as usize, size, content, positions, marked }
     }
 
@@ -107,10 +107,7 @@ impl Text {
         Search { page: self, matching, content, offsets }
     }
 
-    pub fn regions(&self, bytes: Range<usize>) -> impl Iterator<Item = [Point; 4]> {
-        let first = self.positions.partition_point(|position| position.bytes.end <= bytes.start);
-        self.positions[first..].iter().take_while(move |position| bytes.start < bytes.end && position.bytes.start < bytes.end).map(Position::quad)
-    }
+    pub fn regions(&self, bytes: Range<usize>) -> impl Iterator<Item = [Point; 4]> { Position::within(&self.positions, bytes).map(Position::quad) }
 
     pub(super) fn centers(&self) -> impl Iterator<Item = (Point, Range<usize>)> {
         self.positions.iter().map(|position| {
@@ -272,10 +269,10 @@ fn separator(prior: &TextSpan, next: &TextSpan) -> &'static str {
 
 fn positioned(span: &TextSpan, frame: Affine) -> impl Iterator<Item = Position> {
     let origin = Point::new(f64::from(span.bbox.x), f64::from(span.bbox.y));
-    let reflection = Affine::scale_non_uniform(1.0, 2.0_f64.mul_add(-f64::from(u8::from(span.mirrored)), 1.0)).pre_translate(-origin.to_vec2()).then_translate(origin.to_vec2());
-    let placement = frame * Affine::rotate_about(f64::from(span.rotation_degrees).to_radians(), origin) * reflection;
+    let rotated = frame * Affine::rotate_about(f64::from(span.rotation_degrees).to_radians(), origin);
+    let placement = if span.mirrored { rotated.pre_reflect(origin, (1.0, 0.0)) } else { rotated };
     let locate = move |bytes: Range<usize>, bounds: geometry::Rect| {
-        let Rect { x0, y0, x1, y1 } = Rect::from_origin_size((f64::from(bounds.x), f64::from(bounds.y)), (f64::from(bounds.width), f64::from(bounds.height)));
+        let Rect { x0, y0, x1, y1 } = rectangle(bounds);
         let corners = [(x0, y0), (x1, y0), (x0, y1)].map(|point| placement * Point::from(point));
         (x0 < x1 && y0 < y1 && corners.into_iter().all(Point::is_finite)).then_some(Position { bytes, corners })
     };
@@ -295,10 +292,9 @@ fn positioned(span: &TextSpan, frame: Affine) -> impl Iterator<Item = Position> 
     }
 }
 
-pub(super) fn corners(rect: Rect) -> [Point; 4] {
-    let Rect { x0, y0, x1, y1 } = rect;
-    [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(Point::from)
-}
+pub(super) fn rectangle(bounds: geometry::Rect) -> Rect { Rect::from_origin_size((f64::from(bounds.x), f64::from(bounds.y)), (f64::from(bounds.width), f64::from(bounds.height))) }
+
+pub(crate) fn corners(Rect { x0, y0, x1, y1 }: Rect) -> [Point; 4] { [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(Point::from) }
 
 pub(super) fn intersects(first: [Point; 4], second: [Point; 4]) -> bool {
     [first, second].into_iter().flat_map(|[origin, along, _, across]| [along - origin, across - origin]).all(|edge| {
@@ -331,19 +327,22 @@ fn covering_graphemes(text: &str, bytes: Range<usize>) -> Range<usize> {
 
 fn normalized(text: &str, matching: Matching, mut indexed: impl FnMut(usize, Range<usize>)) -> String {
     let mut result = String::with_capacity(text.len());
-    let groups = text.grapheme_indices(true).chunk_by(|(_, cluster)| cluster.chars().all(char::is_whitespace));
-    let units = groups.into_iter().flat_map(|(whitespace, units)| match (whitespace, units) {
-        (true, mut units) => Either::Left(
-            units
-                .next()
-                .map(|(start, first)| {
-                    let (last, segment) = units.last().unwrap_or((start, first));
-                    (" ", start..last + segment.len())
-                })
-                .into_iter(),
-        ),
-        (false, units) => Either::Right(units.map(|(start, cluster)| (cluster, start..start + cluster.len()))),
-    });
+    let units = text
+        .grapheme_indices(true)
+        .map(|(start, cluster)| {
+            let source = start..start + cluster.len();
+            (
+                match cluster {
+                    whitespace if whitespace.chars().all(char::is_whitespace) => " ",
+                    _ => cluster,
+                },
+                source,
+            )
+        })
+        .coalesce(|left, right| match (left, right) {
+            ((" ", first), (" ", last)) => Ok((" ", first.start..last.end)),
+            pair => Err(pair),
+        });
     units.for_each(|(cluster, range)| {
         let before = result.len();
         append_normalized(&mut result, cluster, matching);

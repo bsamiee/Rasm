@@ -12,7 +12,7 @@ use proptest::collection::vec;
 use proptest::test_runner::TestCaseError;
 use proptest::{prop_assert, prop_assert_eq, property_test};
 use rasm_proximity::ProximityError;
-use rasm_proximity::cloud::{Cloud, Neighborhood};
+use rasm_proximity::cloud::{Cloud, Decomposition, Neighborhood};
 use rstest::rstest;
 use typed_floats::as_const;
 use typed_floats::tf64::PositiveFinite;
@@ -87,7 +87,8 @@ fn pca_normal_of_symmetric_spherical_cap_is_radial() -> Result<(), Failure> {
         .chain([Point3::new(1.0, 0.0, 0.0)])
         .collect();
     let cloud = Cloud::new(&NESlice::try_from_slice(&points).ok_or(Location::caller())?)?;
-    let normal = cloud.normals(&[Point3::new(1.0, 0.0, 0.0)], Neighborhood::Within { radius: as_const!(PositiveFinite, 0.3) }, Some(Point3::new(3.0, 0.0, 0.0)))?[0].ok_or(Location::caller())?;
+    let normal = cloud.normals(&[Point3::new(1.0, 0.0, 0.0)], Neighborhood::Within { radius: as_const!(PositiveFinite, 0.3) }, Decomposition { .. }, Some(Point3::new(3.0, 0.0, 0.0)))?[0]
+        .ok_or(Location::caller())?;
     assert_abs_diff_eq!(normal.as_slice(), [1.0, 0.0, 0.0].as_slice(), epsilon = 1.0e-9);
     Ok(())
 }
@@ -105,7 +106,7 @@ fn pca_normals_recovers_oblique_plane_and_orients_to_viewpoint(#[case] viewpoint
         .collect();
     let cloud = Cloud::new(&NESlice::try_from_slice(&plane).ok_or(Location::caller())?)?;
     let query = Point3::new(2.0, 2.0, 1.5);
-    let normal = cloud.normals(&[query], Neighborhood::Nearest { max_qty: const { NonZero::new(9).unwrap() } }, Some(viewpoint))?[0].ok_or(Location::caller())?;
+    let normal = cloud.normals(&[query], Neighborhood::Nearest { max_qty: const { NonZero::new(9).unwrap() } }, Decomposition { .. }, Some(viewpoint))?[0].ok_or(Location::caller())?;
     let expected = Vector3::new(-0.5, 0.25, 1.0).normalize() * sign;
     assert_abs_diff_eq!(normal.as_slice(), expected.as_slice(), epsilon = 1.0e-9);
     Ok(())
@@ -118,7 +119,7 @@ fn pca_normals_recovers_oblique_plane_and_orients_to_viewpoint(#[case] viewpoint
 #[case::coincident(vec![Point3::origin(); 4], Point3::origin(), 0.1)]
 fn pca_refuses_neighborhoods_without_two_independent_tangents(#[case] points: Vec<Point3<f64>>, #[case] query: Point3<f64>, #[case] radius: f64) -> Result<(), Failure> {
     let cloud = Cloud::new(&NESlice::try_from_slice(&points).ok_or(Location::caller())?)?;
-    assert_eq!(cloud.normals(&[query], Neighborhood::Within { radius: PositiveFinite::try_from(radius)? }, None)?, vec![None]);
+    assert_eq!(cloud.normals(&[query], Neighborhood::Within { radius: PositiveFinite::try_from(radius)? }, Decomposition { .. }, None)?, vec![None]);
     Ok(())
 }
 
@@ -134,6 +135,6 @@ fn cloud_and_query_batches_accumulate_nonfinite_and_overflowing_indices() -> Res
     assert_matches!(cloud.nearest(&points), Err(ProximityError::NonFinite { indices }) if indices.as_ref() == &[1, 2]);
     let hood = Neighborhood::Within { radius: as_const!(PositiveFinite, 1.0) };
     assert_matches!(cloud.neighbors(&points, hood), Err(ProximityError::NonFinite { indices }) if indices.as_ref() == &[1, 2]);
-    assert_matches!(cloud.normals(&points, hood, Some(Point3::new(0.0,0.0,f64::INFINITY))), Err(ProximityError::NonFinite { indices }) if indices.as_ref() == &[1, 2, 3]);
+    assert_matches!(cloud.normals(&points, hood, Decomposition { .. }, Some(Point3::new(0.0,0.0,f64::INFINITY))), Err(ProximityError::NonFinite { indices }) if indices.as_ref() == &[1, 2, 3]);
     Ok(())
 }

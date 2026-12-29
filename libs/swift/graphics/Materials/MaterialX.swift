@@ -8,14 +8,7 @@ internal import Rendering
 // --- [TYPES] ---------------------------------------------------------------------------
 
 private struct OpenPbrMap {
-    enum Kind {
-        case number
-        case length
-        case color
-        case reach
-        case moment
-        case normal
-    }
+    enum Kind { case number, length, color, reach, moment, normal }
 
     let file: TextureProfile.File
     let bounds: MeasuredPicture.Bounds
@@ -43,13 +36,12 @@ private struct OpenPbrGraph {
 
     private let maps: OrderedDictionary<String, OpenPbrMap>
     private let domain: MaterialProgram.Domain
-    private let stem: String
     private let isSplit: Bool
     private let isSized: Bool
     private(set) var graph: SurfaceGraph
 
-    init(_ maps: OrderedDictionary<String, OpenPbrMap>, over domain: MaterialProgram.Domain, named stem: String, isSplit: Bool, isSized: Bool, stating statement: OrderedDictionary<String, String>) {
-        (self.maps, self.domain, self.stem, self.isSplit, self.isSized) = (maps, domain, stem, isSplit, isSized)
+    init(_ maps: OrderedDictionary<String, OpenPbrMap>, over domain: MaterialProgram.Domain, named stem: String, isSplit: Bool, isSized: Bool, stating statement: String) {
+        (self.maps, self.domain, self.isSplit, self.isSized) = (maps, domain, isSplit, isSized)
         graph = SurfaceGraph(stem, stating: statement)
         let shared = common()
         graph.surface = mixed("highlight", by: value("haze_weight")) { graph, isBroad in
@@ -60,30 +52,27 @@ private struct OpenPbrGraph {
                     let stated: [OrderedDictionary<String, SurfaceGraph.Value>] = [
                         graph.highlight(isBroad: isBroad), graph.substrate(isMetal: isMetal, isBroad: isBroad), ["geometry_thin_walled": .flag(isThin)]
                     ]
-                    return graph.graph.add(
-                        "\(layer)_\(isThin ? "sheet" : "solid")", "open_pbr_surface", "surfaceshader", stated.reduce(shared) { held, part in held.merging(part) { _, latest in latest } })
+                    return graph.graph.add("\(layer)_\(isThin ? "sheet" : "solid")", "open_pbr_surface", .surface, stated.reduce(shared) { held, part in held.merging(part) { _, latest in latest } })
                 }
             }
         }
         graph.occlusion = maps["visibility"]?.isMap == true ? value("visibility") : nil
         let outer = maps["coat_height"] == nil ? "height" : "coat_height"
         let relief = maps[outer]?.isMap == true ? value(outer) : nil
-        graph.displacement = relief.map { height in graph.add("relief", "displacement", "displacementshader", ["displacement": height]) }
+        graph.displacement = relief.map { height in graph.add("relief", "displacement", .displacement, ["displacement": height]) }
     }
-
-    func isShown(_ name: String) -> Bool { graph.nodes["\(name)_map"] != nil }
 
     // --- [SIGNALS]
 
     private mutating func image(_ name: String, _ map: OpenPbrMap) -> SurfaceGraph.Value {
-        let type =
+        let type: SurfaceGraph.Port =
             switch map.kind {
-            case .number, .length: "float"
-            case .color, .reach: "color3"
-            case .moment: "vector2"
-            case .normal: "vector3"
+            case .number, .length: .float
+            case .color, .reach: .color3
+            case .moment: .vector2
+            case .normal: .vector3
             }
-        let file = SurfaceGraph.Value.file("\(stem)_\(name).png", colorSpace: map.kind == .color ? "srgb_texture" : nil)
+        let file = SurfaceGraph.Value.file("\(graph.name)_\(name).png", colorSpace: map.kind == .color ? "srgb_texture" : nil)
         let size = SIMD2(Float(domain.width), Float(domain.height)) * domain.placement.texel
         let isTile = isSized && domain.positions == nil && domain.across == .periodic && domain.down == .periodic && domain.placement.texel > 0
         return isTile
@@ -101,10 +90,12 @@ private struct OpenPbrGraph {
             case (.length, false): return .length(most.x)
             case (.color, false), (.reach, false): return .color(most)
             case (.moment, false): return .pair(SIMD2(most.x, most.y))
-            case (.normal, false): return graph.add("\(name)_frame", "normalmap", "vector3", ["in": .vector(most * 0.5 + 0.5)])
-            case (.normal, true): return graph.add("\(name)_frame", "normalmap", "vector3", ["in": image(name, map)])
+            case (.normal, false): return graph.add("\(name)_frame", "normalmap", .vector3, ["in": .vector(most * 0.5 + 0.5)])
+            case (.normal, true): return graph.add("\(name)_frame", "normalmap", .vector3, ["in": image(name, map)])
             case (.reach, true): return image(name, map)
-            case (.color, true): return range.upperBound > 1 ? graph.scaled(name, image(name, map), by: .number(range.upperBound)) : image(name, map)
+            case (.color, true):
+                let picture = image(name, map)
+                return range.upperBound > 1 ? graph.scaled(name, picture, by: range.upperBound) : picture
             case (.number, true) where range == 0...1: return image(name, map)
             case (.number, true), (.length, true), (.moment, true):
                 let held = image(name, map)
@@ -116,10 +107,10 @@ private struct OpenPbrGraph {
     }
 
     private mutating func direction(_ moment: String, _ name: String, along normal: String, _ strength: String, _ axis: String) -> OrderedDictionary<String, SurfaceGraph.Value> {
-        func step(_ suffix: String, _ category: String, _ inputs: OrderedDictionary<String, SurfaceGraph.Value>) -> SurfaceGraph.Value { graph.add("\(name)_\(suffix)", category, "float", inputs) }
+        func step(_ suffix: String, _ category: String, _ inputs: OrderedDictionary<String, SurfaceGraph.Value>) -> SurfaceGraph.Value { graph.add("\(name)_\(suffix)", category, .float, inputs) }
         func turned(_ amount: SurfaceGraph.Value) -> SurfaceGraph.Value {
-            let facing = value(normal) ?? graph.add("normal_world", "normal", "vector3", ["space": .text("world")])
-            return graph.add("\(name)_axis", "rotate3d", "vector3", ["in": graph.add("tangent_world", "tangent", "vector3", ["space": .text("world")]), "amount": amount, "axis": facing])
+            let facing = value(normal) ?? graph.add("normal_world", "normal", .vector3, ["space": .text("world")])
+            return graph.add("\(name)_axis", "rotate3d", .vector3, ["in": graph.add("tangent_world", "tangent", .vector3, ["space": .text("world")]), "amount": amount, "axis": facing])
         }
         switch value(moment) {
         case .pair(let held)?:
@@ -162,13 +153,13 @@ private struct OpenPbrGraph {
         case .number(let share)? where share >= 1: return branch(&self, true)
         case let share?:
             let (over, under) = (branch(&self, true), branch(&self, false))
-            return graph.add(name, "mix", "surfaceshader", ["fg": over, "bg": under, "mix": share])
+            return graph.add(name, "mix", .surface, ["fg": over, "bg": under, "mix": share])
         }
     }
 
     private mutating func tinted(_ name: String, _ color: String) -> SurfaceGraph.Value? {
         switch (value(color), value("haze")) {
-        case (let own?, let tint?): graph.add("\(name)_tinted", "multiply", "color3", ["in1": own, "in2": tint])
+        case (let own?, let tint?): graph.add("\(name)_tinted", "multiply", .color3, ["in1": own, "in2": tint])
         case (let own, _): own
         }
     }
@@ -202,27 +193,28 @@ extension SurfaceGraph.Node {
         switch category {
         case _ where category.hasPrefix("Usd"): category
         case "displacement", "normalmap": "ND_\(category)_float"
-        case "extract", "magnitude": "ND_\(category)_\(inputs["in"]?.type ?? type)"
-        case "add", "subtract", "multiply", "divide", "clamp", "remap", "invert": "ND_\(category)_\(type)\(type != "float" && inputs.values.contains { value in value.type == "float" } ? "FA" : "")"
-        default: "ND_\(category)_\(type)"
+        case "extract", "magnitude": "ND_\(category)_\((inputs["in"]?.type ?? type).rawValue)"
+        case "add", "subtract", "multiply", "divide", "clamp", "remap", "invert":
+            "ND_\(category)_\(type.rawValue)\(type != .float && inputs.values.contains { value in value.type == .float } ? "FA" : "")"
+        default: "ND_\(category)_\(type.rawValue)"
         }
     }
 }
 
 extension SurfaceGraph {
     var text: String {
-        let ports = [surface.map { value in Self.input("surfaceshader", value) }, displacement.map { value in Self.input("displacementshader", value) }].compactMap(\.self)
-        let stated: [(String, String)] = statement.isEmpty ? [] : [("statement", statement.json)]
+        let ports = [surface, displacement].compactMap(\.self).map { value in Self.input(value.type.rawValue, value) }
+        let stated: [(String, String)] = statement.map { text in [("statement", text)] } ?? []
         let kinds = stated.map { name, _ in Self.element("attributedef", [("name", "AD_\(name)"), ("attrname", name), ("type", "string"), ("value", ""), ("elements", "surfacematerial")]) }
-        let rows = nodes.map { name, node in Self.element(node.category, [("name", name), ("type", node.type)], node.inputs.map { name, value in Self.input(name, value) }) }
-        let visibility = occlusion.map { value in [Self.element("output", [("name", "occlusion"), ("type", value.type)] + value.attributes)] } ?? []
+        let rows = nodes.map { name, node in Self.element(node.category, [("name", name), ("type", node.type.rawValue)], node.inputs.map { name, value in Self.input(name, value) }) }
+        let visibility = occlusion.map { value in [Self.element("output", [("name", "occlusion"), ("type", value.type.rawValue)] + value.attributes)] } ?? []
         let material = Self.element("surfacematerial", [("name", "material_\(name.identifier)"), ("type", "material")] + stated, ports)
         let document = XMLDocument(rootElement: Self.element("materialx", [("version", "1.39"), ("colorspace", "lin_rec709")], kinds + rows + visibility + [material]))
         (document.version, document.characterEncoding) = ("1.0", "UTF-8")
         return document.xmlString(options: [.nodePrettyPrint, .nodeCompactEmptyElement])
     }
 
-    private static func input(_ name: String, _ value: Value) -> XMLElement { element("input", [("name", name), ("type", value.type)] + value.attributes) }
+    private static func input(_ name: String, _ value: Value) -> XMLElement { element("input", [("name", name), ("type", value.type.rawValue)] + value.attributes) }
 
     private static func element(_ name: String, _ attributes: [(String, String)], _ children: [XMLElement] = []) -> XMLElement {
         let element = XMLElement(name: name)
@@ -278,10 +270,11 @@ extension MaterialBake {
             return (file.suffix, OpenPbrMap(file: file, bounds: bounds, range: range, isLength: library.properties[file.lanes[0].stored]?.unit == parameter_unit_meter))
         }
         let written = OpenPbrGraph(
-            OrderedDictionary(uniqueKeysWithValues: maps), over: domain, named: stem, isSplit: isSplit, isSized: isSized, stating: found.statement(for: library.deliveries["open_pbr"], over: domain))
+            OrderedDictionary(uniqueKeysWithValues: maps), over: domain, named: stem, isSplit: isSplit, isSized: isSized,
+            stating: try MaterialFindings.json(found.statement(for: .materialX, over: domain)))
         let pictures = zip(maps, reads).compactMap { row, read -> (file: PictureFile, read: @Sendable (material_texel) -> SIMD4<Float>)? in
             let (name, map) = row
-            return map.isMap && written.isShown(name) ? (file: map.file.stored(as: "\(stem)_\(name).png", in: map.file.packing.map { _ in map.range }), read: read) : nil
+            return map.isMap && written.graph.nodes["\(name)_map"] != nil ? (file: map.file.stored(as: "\(stem)_\(name).png", in: map.file.packing.map { _ in map.range }), read: read) : nil
         }
         return (written.graph, pictures, lower)
     }

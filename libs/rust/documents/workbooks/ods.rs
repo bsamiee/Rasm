@@ -5,7 +5,7 @@ use spreadsheet_ods::text::{TextP, TextS, TextTab};
 use spreadsheet_ods::{CellRange, Sheet};
 
 use crate::WorkbooksError;
-use crate::cells::{Value, values};
+use crate::cells::{Value, coordinates, values};
 use crate::schema::exact_number;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -42,7 +42,7 @@ where D: CellType + DataType {
         .map(|((first_row, first_col), (last_row, last_col))| {
             let (top, left) = origin;
             let end = (u64::from(top) + u64::from(last_row - first_row), u64::from(left) + u64::from(last_col - first_col));
-            let (bottom, right) = u32::try_from(end.0).and_then(|row| u32::try_from(end.1).map(|col| (row, col))).map_err(|source| WorkbooksError::Coordinate { cell: end, source })?;
+            let (bottom, right) = coordinates(end)?;
             (bottom < u32::MAX && right < u32::MAX).then_some(()).ok_or(WorkbooksError::OpenDocument { cell: (bottom, right), source: Refusal::Extent })?;
             let changes = values(block, origin)
                 .map(|placed| {

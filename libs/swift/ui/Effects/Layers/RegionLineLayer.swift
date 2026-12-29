@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import AppKit
 internal import Color
+internal import Containers
 public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
@@ -56,8 +57,7 @@ internal import simd
 private struct RegionStrand: Equatable, Sendable {
     enum Course { case even, turning, sweeping, running }
 
-    private static let steps = 64
-
+    let samples: Int
     let path: Path
     let line: effect_layer_line
     let cyclesPerSecond: Double
@@ -74,13 +74,15 @@ private struct RegionStrand: Equatable, Sendable {
             let ink = own.isEmpty ? [row.color] : Array(own)
             path = outline.inset(by: -CGFloat(line.place + line.side * line.width.y / 2)).path(in: region)
             (self.line, cyclesPerSecond, self.course, gamut) = (line, stated.cyclesPerSecond, course, own.isEmpty ? .sRGB : .displayP3)
+            samples = max(1, stated.samplesPerCycle)
             self.ink = ink.map { color in color * SIMD4(color.w, color.w, color.w, 1) }
         case (_, _, _): return nil
         }
     }
 
-    @safe private func colors(_ steps: Int = Self.steps, _ color: (_ ink: UnsafePointer<SIMD4<Float>>?, _ count: UInt32, _ share: Float) -> SIMD4<Float>) -> [CGColor] {
-        ink.withUnsafeBufferPointer { ink in
+    @safe private func colors(cycles: Int = 1, _ color: (_ ink: UnsafePointer<SIMD4<Float>>?, _ count: UInt32, _ share: Float) -> SIMD4<Float>) -> [CGColor] {
+        let steps = cycles * samples
+        return ink.withUnsafeBufferPointer { ink in
             (0...steps).map { step in
                 let color = unsafe color(ink.baseAddress, UInt32(ink.count), Float(step) / Float(steps))
                 return PerceptualColor(gamut: gamut, linear: SIMD3(Double(color.x), Double(color.y), Double(color.z)), alpha: Double(color.w)).cgColor
@@ -88,8 +90,8 @@ private struct RegionStrand: Equatable, Sendable {
         }
     }
 
-    private func colors(from first: Float, by span: Float, steps: Int = Self.steps) -> [CGColor] {
-        colors(steps) { ink, count, share in unsafe effect_layer_line_shown(line, ink, count, first + span * share) }
+    private func colors(from first: Float, by span: Float, cycles: Int = 1) -> [CGColor] {
+        colors(cycles: cycles) { ink, count, share in unsafe effect_layer_line_shown(line, ink, count, first + span * share) }
     }
 
     @MainActor fileprivate func layer(of drawing: RegionLineLayer.Drawing, since epoch: CFTimeInterval) -> CALayer {
@@ -99,6 +101,8 @@ private struct RegionStrand: Equatable, Sendable {
         holder.sublayers = [painted(of: drawing, in: bounds, since: epoch)]
         return holder
     }
+
+    private var bands: Int { max(1, samples / 2) }
 
     private var shed: CGFloat { line.glow.z > 0 ? CGFloat(line.glow.x * line.glow.y * line.width.y) : 0 }
 
@@ -111,9 +115,9 @@ private struct RegionStrand: Equatable, Sendable {
 
     @MainActor private func coverage(in bounds: CGRect, scale: CGFloat) -> CALayer {
         let reach = SIMD2(line.glow.x * line.width.y, line.glow.y)
-        let falling = (0...Self.steps).map { step in Double(effect_layer_tube_glow(Float(shed) * Float(step) / Float(Self.steps), reach)) }
-        let glow = (shed > 0 ? stacked(32) { share in Double(min(line.glow.z, 1)) * share } : []).map { band in
-            let away = shed * CGFloat(falling.partitioningIndex { light in light < band.share }) / CGFloat(Self.steps)
+        let falling = (0...samples).map { step in Double(effect_layer_tube_glow(Float(shed) * Float(step) / Float(samples), reach)) }
+        let glow = (shed > 0 ? stacked(bands) { share in Double(min(line.glow.z, 1)) * share } : []).map { band in
+            let away = shed * CGFloat(falling.partitioningIndex { light in light < band.share }) / CGFloat(samples)
             return stroke(wider: away, opacity: band.opacity, in: bounds, scale: scale)
         }
         let mask = CALayer(framed: bounds, scale: scale)
@@ -151,7 +155,7 @@ private struct RegionStrand: Equatable, Sendable {
             let count = (shown * waves + 2 * abs(wave.drift)).rounded(.up)
             let (length, turned) = (side * CGFloat(count / waves), wave.turns.z < 0 ? -count : count)
             let (sheet, stretched) = (CAGradientLayer(), CALayer())
-            sheet.colors = colors(from: start - turned / 2, by: turned, steps: Int(count) * Self.steps)
+            sheet.colors = colors(from: start - turned / 2, by: turned, cycles: Int(count))
             sheet.startPoint = CGPoint(x: 0.5 - heading.dx / 2, y: 0.5 - heading.dy / 2)
             sheet.endPoint = CGPoint(x: 0.5 + heading.dx / 2, y: 0.5 + heading.dy / 2)
             (sheet.bounds, sheet.position) = (CGRect(x: 0, y: 0, width: length, height: length), CGPoint(x: side / 2, y: side / 2))
@@ -161,15 +165,15 @@ private struct RegionStrand: Equatable, Sendable {
             (stretched.transform, stretched.sublayers) = (CATransform3DMakeScale(region.width / side, region.height / side, 1), [sheet])
             return stretched
         case .running:
-            let pieces = VectorSegment.contours(of: path.cgPath.flattened(threshold: 0.25)).joined().flatMap { segment in segment.quadratics(within: 1) }
-            let length = pieces.reduce(0.0) { length, piece in length + Double(simd_distance(piece.p0, piece.p2)) }
+            let pieces = VectorSegment.contours(of: path.cgPath.flattened(threshold: 0.25 / drawing.scale)).joined().lazy.filter(\.isFinite).map(\.endpoints)
+            let length = pieces.reduce(0.0) { length, piece in length + Double(simd_distance(piece.start, piece.end)) }
             let count = wave.period > 0 ? max(1, (length / Double(wave.period * line.width.y)).rounded()) : max(abs(Double(wave.turns.y)), 1)
             let (turn, laps) = (length / count, wave.period > 0 ? Double(way) : Double(way) / count)
             let tones = colors { ink, count, share in unsafe effect_layer_line_tone(ink, count, share) * SIMD4(SIMD3(repeating: line.light.y), 1) }
             let paint = CAGradientLayer(around: middle, over: bounds, colors: tones)
             let lit = CALayer(framed: bounds.offsetBy(dx: paint.bounds.midX - middle.x, dy: paint.bounds.midY - middle.y), scale: drawing.scale)
             let from = Double(wave.drift * line.phase) * (wave.period > 0 ? count : 1) - Double(wave.offset)
-            lit.sublayers = (length > 0 ? line.stretches : []).map { stretch in
+            lit.sublayers = (length > 0 ? line.stretches(bands: bands) : []).map { stretch in
                 let (band, isDashed) = (stroke(wider: shed, opacity: stretch.opacity, in: bounds, scale: drawing.scale), stretch.length < 1)
                 let dashes: [Double] = [stretch.length * turn, (1 - stretch.length) * turn]
                 band.lineDashPattern = isDashed ? dashes.map { length in NSNumber(value: length) } : nil
@@ -264,10 +268,10 @@ extension effect_layer_line {
         }
     }
 
-    var stretches: [(start: Double, length: Double, opacity: Double)] {
+    func stretches(bands: Int) -> [(start: Double, length: Double, opacity: Double)] {
         let (rise, hold, fall) = (Double(wave.pulse.rise), Double(wave.pulse.hold), Double(wave.pulse.fall))
         let shown = { (share: Double) in Double(effect_layer_raised(opacity, effect_layer_raised(SIMD2(wave.trough, 1), Float(share)))) }
-        let raised = stacked(rise + fall > 0 ? 32 : 1, shown).map { band in
+        let raised = stacked(rise + fall > 0 ? bands : 1, shown).map { band in
             let climbed = 0.5 + sin(asin(1 - 2 * band.share) / 3)
             return (start: -hold / 2 - rise * climbed, length: hold + (rise + fall) * climbed, opacity: band.opacity)
         }

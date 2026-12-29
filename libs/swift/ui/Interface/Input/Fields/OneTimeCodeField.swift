@@ -33,6 +33,7 @@ public struct OneTimeCodeField: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.fieldValidation.traits.role) private var refusal
     @State private var entry = ""
     @State private var selection: TextSelection?
     @State private var width: CGFloat = 1
@@ -51,7 +52,7 @@ public struct OneTimeCodeField: View {
             case .segmented:
                 field.textFieldStyle(.plain).focusEffectDisabled().font(theme.typography.code).padding(.vertical, theme.field.codeCellInset).opacity(0.011).overlay { cells }.modifier(FieldCaption())
             }
-        }.onChange(of: text, initial: true) { entry = format.normalized(text) }.onChange(of: entry) { _, typed in
+        }.onChange(of: format.normalized(text), initial: true) { _, code in entry = code }.onChange(of: entry) { _, typed in
             let (code, isComplete) = format.entry(typed, replacing: text)
             entry = code
             $text.commit(code)
@@ -59,21 +60,21 @@ public struct OneTimeCodeField: View {
         }
     }
 
-    private func offset(of index: String.Index) -> Int { entry.distance(from: entry.startIndex, to: min(index, entry.endIndex)) }
-
     private var active: Range<Int> {
+        func offset(of index: String.Index) -> Int { entry.distance(from: entry.startIndex, to: min(index, entry.endIndex)) }
         let last = min(entry.count, format.length - 1)
-        return switch selection?.indices {
-        case .selection(let range)? where !range.isEmpty: offset(of: range.lowerBound)..<offset(of: range.upperBound)
-        case .selection(let caret)?: Range(min(offset(of: caret.lowerBound), last)...min(offset(of: caret.lowerBound), last))
-        case .multiSelection, nil: Range(last...last)
-        @unknown default: Range(last...last)
+        switch selection?.indices {
+        case .selection(let range)?:
+            let start = min(offset(of: range.lowerBound), last)
+            return start..<(range.isEmpty ? start + 1 : max(start, offset(of: range.upperBound)))
+        case .multiSelection, nil: return Range(last...last)
+        @unknown default: return Range(last...last)
         }
     }
 
     private func select(from start: CGFloat, to end: CGFloat) {
         let cell = { (x: CGFloat) in min(max(0, Int(x / width * CGFloat(format.length))), format.length - 1) }
-        let (first, last) = (min(cell(start), cell(end)), max(cell(start), cell(end)))
+        let (first, last) = (cell(min(start, end)), cell(max(start, end)))
         let position = { (offset: Int) in entry.index(entry.startIndex, offsetBy: min(offset, entry.count)) }
         selection = first == last ? TextSelection(insertionPoint: position(first)) : TextSelection(range: position(first)..<position(last + 1))
         isFocused = true
@@ -82,31 +83,20 @@ public struct OneTimeCodeField: View {
     private var cells: some View {
         let characters = Array(entry)
         let highlighted = isEnabled && isFocused ? active : 0..<0
+        let shape = theme.surfaceShape(.control)
         return HStack(spacing: theme.field.codeCellSpacing ?? theme.spacing.xxs) {
             ForEach(0..<format.length, id: \.self) { index in
                 let ink: SolvedColorScheme.Role = !isEnabled ? .disabled : index < characters.count ? .primary : .muted
+                let selected = highlighted.contains(index)
                 Text(verbatim: (index < characters.count ? characters[index] : format.placeholder).map(String.init) ?? " ").foregroundStyle(.theme(ink)).frame(
                     maxWidth: .infinity, maxHeight: .infinity
-                ).modifier(OneTimeCodeCell(isActive: highlighted.contains(index)))
+                ).background(.theme(selected ? .selected : .surface), in: shape).hairlineBorder(
+                    .theme(refusal ?? (selected ? .accent : .borderSubtle)), in: shape, widthMultiplier: selected ? theme.controls.validationBorderMultiplier : 1)
             }
         }.font(theme.typography.code).monospacedDigit().environment(\.layoutDirection, .leftToRight).contentShape(.interaction, .rect).onGeometryChange(for: CGFloat.self, of: \.size.width) {
             measured in width = max(1, measured)
         }.gesture(DragGesture(minimumDistance: 0).onChanged { select(from: $0.startLocation.x, to: $0.location.x) }).simultaneousGesture(
             TapGesture(count: 2).onEnded { selection = TextSelection(range: entry.startIndex..<entry.endIndex) }
         ).pointerStyle(.horizontalText).accessibilityHidden(true)
-    }
-}
-
-private struct OneTimeCodeCell: ViewModifier {
-    let isActive: Bool
-
-    @Environment(\.theme) private var theme
-    @Environment(\.fieldValidation.traits.role) private var refusal
-
-    func body(content: Content) -> some View {
-        let shape = theme.surfaceShape(.control)
-        let (fill, border, width): (AnyShapeStyle, SolvedColorScheme.Role, CGFloat) =
-            isActive ? (AnyShapeStyle(SolvedColorScheme.Role.selected), .accent, theme.controls.validationBorderMultiplier) : (AnyShapeStyle(SolvedColorScheme.Role.surface), .borderSubtle, 1)
-        content.background(fill, in: shape).hairlineBorder(.theme(refusal ?? border), in: shape, widthMultiplier: width)
     }
 }

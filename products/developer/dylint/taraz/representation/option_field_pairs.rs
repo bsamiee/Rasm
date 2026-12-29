@@ -18,7 +18,7 @@ use rustc_span::Spanned;
 use crate::bodies::constructed;
 use crate::definitions::{impl_owner, paths};
 use crate::origins::exported;
-use crate::places::{Place, access, pattern_fields, place};
+use crate::places::{Access, access, accessed_field, pattern_fields};
 use crate::report::emit;
 use crate::types::{is_error, is_text};
 
@@ -30,14 +30,10 @@ enum FieldPair {
     Outcome { value: LocalDefId, error: LocalDefId },
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn combinations(states: impl IntoIterator<Item = (bool, bool)>) -> u8 { states.into_iter().fold(0, |seen, (first, second)| seen | (1 << ((u8::from(first) << 1) | u8::from(second)))) }
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|_, _| Pass {
-    observed: FxIndexMap<DefId, Vec<(FieldPair, Option<u8>)>>,
+    observed: FxIndexMap<DefId, Vec<(FieldPair, [Option<bool>; 2])>>,
     written: FxHashSet<LocalDefId>,
     serialization: OnceCell<FxHashSet<DefId>>,
 };
@@ -47,7 +43,7 @@ lint!(|_, _| Pass {
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        fn field_pairs(cx: &LateContext<'_>, adt: AdtDef<'_>, serialization: &OnceCell<FxHashSet<DefId>>) -> Vec<(FieldPair, Option<u8>)> {
+        fn field_pairs(cx: &LateContext<'_>, adt: AdtDef<'_>, serialization: &OnceCell<FxHashSet<DefId>>) -> Vec<(FieldPair, [Option<bool>; 2])> {
             let tcx = cx.tcx;
             let representation = adt.repr();
             let record = tcx.type_of(adt.did()).instantiate_identity().skip_normalization();
@@ -69,13 +65,18 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             let (errors, values) = options.iter().partition::<Vec<_>, _>(|&&(_, held)| is_error(cx, held) || is_text(cx, held));
             let flags = flags.into_iter().cartesian_product(&options).map(|(flag, &(value, _))| FieldPair::Flag { flag, value });
             let outcomes = values.iter().cartesian_product(&errors).map(|(&&(value, _), &&(error, _))| FieldPair::Outcome { value, error });
-            flags.chain(outcomes).map(|pair| (pair, Some(0))).collect()
+            flags.chain(outcomes).map(|pair| (pair, [None; 2])).collect()
         }
 
         let typeck = cx.typeck_results();
-        let built = constructed(typeck, expr).zip(typeck.expr_ty(expr).ty_adt_def()).filter(|&(_, adt)| adt.is_struct() && adt.did().is_local() && adt.non_enum_variant().fields.len() > 1);
-        let fields = built.clone().into_iter().flat_map(|((_, fields), _)| fields).map(|(field, value)| (field.did, peel_blocks(value))).collect::<FxHashMap<_, _>>();
-        let observations = built.map(|(_, adt)| self.observed.entry(adt.did()).or_insert_with(|| field_pairs(cx, adt, &self.serialization)));
+        let (observations, fields) = constructed(typeck, expr)
+            .and_then(|(_, fields)| Some((typeck.expr_ty(expr).ty_adt_def()?, fields)))
+            .filter(|(adt, _)| adt.is_struct() && adt.did().is_local() && adt.non_enum_variant().fields.len() > 1)
+            .map(|(adt, fields)| (self.observed.entry(adt.did()).or_insert_with(|| field_pairs(cx, adt, &self.serialization)), fields))
+            .filter(|(pairs, _)| !pairs.is_empty())
+            .unzip();
+        let fields = fields.into_iter().flatten().map(|(field, value)| (field.did, peel_blocks(value))).collect::<FxHashMap<_, _>>();
+        let row = |(first, second): (bool, bool)| [(!first).then_some(second), first.then_some(second)];
         let value_of = |field: LocalDefId| fields.get(&field.to_def_id()).copied();
         let present = |value: &'tcx Expr<'tcx>| constructed(typeck, value).map(|(variant, _)| Some(variant.def_id) == cx.tcx.lang_items().option_some_variant());
         let called = |call: &Expr<'_>| {
@@ -85,32 +86,31 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             ExprKind::MethodCall(_, source, [], _) if called(value) == Some(sym::ok) => source.peel_borrows(),
             _ => value,
         };
-        observations.into_iter().flatten().for_each(|(pair, observed)| {
-            let (FieldPair::Flag { flag: first, value: second } | FieldPair::Outcome { value: first, error: second }) = *pair;
-            let states = match (*pair, value_of(first), value_of(second)) {
-                (FieldPair::Flag { .. }, Some(Expr { kind: ExprKind::Lit(Spanned { node: LitKind::Bool(set), .. }), .. }), Some(value)) => present(value).map(|held| [(*set, held); 2]),
+        let observe = |pair: FieldPair| {
+            let (FieldPair::Flag { flag: first, value: second } | FieldPair::Outcome { value: first, error: second }) = pair;
+            match (pair, value_of(first), value_of(second)) {
+                (FieldPair::Flag { .. }, Some(Expr { kind: ExprKind::Lit(Spanned { node: LitKind::Bool(set), .. }), .. }), Some(value)) => present(value).map(|held| row((*set, held))),
                 (FieldPair::Flag { .. }, Some(tested @ Expr { kind: ExprKind::MethodCall(_, receiver, [], _), .. }), Some(value))
                     if eq_expr_value(cx, expr.span.ctxt(), receiver.peel_borrows(), source(value)) =>
                     match called(tested) {
-                        Some(sym::is_some | sym::is_ok) => Some([(true, true), (false, false)]),
-                        Some(sym::is_none | sym::is_err) => Some([(true, false), (false, true)]),
+                        Some(sym::is_some | sym::is_ok) => Some([Some(false), Some(true)]),
+                        Some(sym::is_none | sym::is_err) => Some([Some(true), Some(false)]),
                         _ => None,
                     },
                 (FieldPair::Outcome { .. }, Some(value @ Expr { kind: ExprKind::MethodCall(_, succeeded, [], _), .. }), Some(error @ Expr { kind: ExprKind::MethodCall(_, failed, [], _), .. }))
                     if called(value) == Some(sym::ok) && called(error) == Some(sym::err) =>
-                    eq_expr_value(cx, expr.span.ctxt(), succeeded, failed).then_some([(true, false), (false, true)]),
-                (FieldPair::Outcome { .. }, Some(value), Some(error)) => present(value).zip(present(error)).map(|both| [both; 2]),
+                    eq_expr_value(cx, expr.span.ctxt(), succeeded, failed).then_some([Some(true), Some(false)]),
+                (FieldPair::Outcome { .. }, Some(value), Some(error)) => present(value).zip(present(error)).map(row),
                 (FieldPair::Flag { .. } | FieldPair::Outcome { .. }, ..) => None,
             }
-            .map(combinations);
-            *observed = observed.zip(states).map(|(prior, added)| prior | added);
-        });
+        };
+        let consistent = |(prior, added): (&mut Option<bool>, Option<bool>)| added.is_none_or(|value| *prior.get_or_insert(value) == value);
+        observations.into_iter().for_each(|pairs| pairs.retain_mut(|(pair, observed)| observe(*pair).is_some_and(|states| iter::zip(observed, states).all(consistent))));
 
-        if let Some(Place::Field(field)) = place(cx, expr)
-            && access(cx, expr).writes()
-        {
-            self.written.insert(field);
-        }
+        self.written.extend(accessed_field(typeck, expr).and_then(DefId::as_local).filter(|_| match access(cx, expr) {
+            Access::Mutated | Access::Assigned(_) => true,
+            Access::Copied | Access::Borrowed | Access::Moved => false,
+        }));
     }
 
     fn check_pat(&mut self, cx: &LateContext<'tcx>, pat: &'tcx Pat<'tcx>) {
@@ -125,9 +125,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         let written = mem::take(&mut self.written);
         let decided = mem::take(&mut self.observed).into_values().flatten().filter_map(|(pair, states)| {
             let (FieldPair::Flag { flag: first, value: second } | FieldPair::Outcome { value: first, error: second }) = pair;
-            let states = states?;
-            let mirrored = states == combinations([(true, true), (false, false)]);
-            (!written.contains(&first) && !written.contains(&second) && (mirrored || states == combinations([(true, false), (false, true)]))).then_some((pair, mirrored))
+            let [absent, present] = states;
+            let mirrored = present?;
+            (absent? != mirrored && !written.contains(&first) && !written.contains(&second)).then_some((pair, mirrored))
         });
 
         let held = |field: LocalDefId| option_arg_ty(cx, cx.tcx.type_of(field).instantiate_identity().skip_normalization());

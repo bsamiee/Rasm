@@ -85,6 +85,13 @@ impl<'cell> Value<'cell> {
 // --- [DECODING]
 
 #[cfg(any(feature = "xlsx", feature = "ods"))]
+pub(super) fn coordinates<C>(cell: (u64, u64)) -> Result<(u32, C), WorkbooksError>
+where C: TryFrom<u64, Error = TryFromIntError> {
+    let invalid = |source| WorkbooksError::Coordinate { cell, source };
+    Ok((u32::try_from(cell.0).map_err(invalid)?, C::try_from(cell.1).map_err(invalid)?))
+}
+
+#[cfg(any(feature = "xlsx", feature = "ods"))]
 pub(super) fn values<C, D>(block: &Range<D>, (row, column): (u32, C)) -> impl Iterator<Item = Result<((u32, C), Value<'_>), WorkbooksError>>
 where
     C: Into<u64> + TryFrom<u64, Error = TryFromIntError>,
@@ -95,8 +102,7 @@ where
     block.used_cells().map(move |(down, across, cell)| -> Result<_, WorkbooksError> {
         let [down, across] = [down, across].map(usize::saturating_cast::<u32>);
         let target = (top + u64::from(down), left + u64::from(across));
-        let placed = u32::try_from(target.0).and_then(|placed_row| C::try_from(target.1).map(|placed_column| (placed_row, placed_column)));
-        Ok((placed.map_err(|source| WorkbooksError::Coordinate { cell: target, source })?, Value::from_cell((source_row + down, source_column + across), cell)?))
+        Ok((coordinates(target)?, Value::from_cell((source_row + down, source_column + across), cell)?))
     })
 }
 

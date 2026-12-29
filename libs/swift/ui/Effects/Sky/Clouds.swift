@@ -183,7 +183,8 @@ extension Clouds {
         let follows = unsafe zip(decks, rows).map { deck, row in
             unsafe row.map { row in
                 unsafe effect_cloud_following(
-                    fields: UnsafeRawPointer(arena.copy(row.record.chain)), pictures: row.first, moving: row.record.isMoving ? 1 : 0, cells: UInt32(clamping: deck.cells), geographic: deck.isGeographic ? 1 : 0)
+                    fields: UnsafeRawPointer(arena.copy(row.record.chain)), pictures: row.first, moving: row.record.isMoving ? 1 : 0, cells: UInt32(clamping: deck.cells),
+                    geographic: deck.isGeographic ? 1 : 0)
             } ?? effect_cloud_following(fields: nil, pictures: 0, moving: 0, cells: UInt32(clamping: deck.cells), geographic: deck.isGeographic ? 1 : 0)
         }
         let steps = Int64(exactly: (240 * time).rounded()) ?? 0

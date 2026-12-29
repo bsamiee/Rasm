@@ -170,7 +170,7 @@ public final class ServerConnection: Sendable {
             queryConnection.close()
             captureConnection.close()
             let release: @Sendable () -> Void = { [windowAccess, ownedClient, retired] in
-                windowAccess.invalidate()
+                windowAccess.processes?.invalidate()
                 ownedClient?.close()
                 retired.resolve()
             }

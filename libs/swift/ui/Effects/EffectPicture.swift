@@ -11,43 +11,39 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct DrawnPicture: PictureSource {
-    private struct Drawing: Equatable, Sendable {
-        let id: ConcurrencyExtras.AnyHashableSendable
-        let content: @Sendable (inout GraphicsContext, CGSize) -> Void
+enum DrawnPicture: PictureSource {
+    case image(Image)
+    case drawing(ConcurrencyExtras.AnyHashableSendable, @Sendable (inout GraphicsContext, CGSize) -> Void)
 
-        static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        switch (lhs, rhs) {
+        case (.image(let left), .image(let right)): left == right
+        case (.drawing(let left, _), .drawing(let right, _)): left == right
+        case (.image, .drawing), (.drawing, .image): false
+        }
     }
 
-    private enum Content: Equatable {
-        case image(Image)
-        case drawing(Drawing)
+    func hash(into hasher: inout Hasher) {
+        switch self {
+        case .image: ()
+        case .drawing(let id, _): hasher.combine(id)
+        }
     }
-
-    private let content: Content
-
-    init(_ image: Image) { content = .image(image) }
-
-    init(id: some Hashable & Sendable, _ content: @escaping @Sendable (inout GraphicsContext, CGSize) -> Void) {
-        self.content = .drawing(Drawing(id: ConcurrencyExtras.AnyHashableSendable(id), content: content))
-    }
-
-    func hash(into _: inout Hasher) {}
 
     fileprivate func image(in size: CGSize) -> Image {
-        switch content {
+        switch self {
         case .image(let image): image
-        case .drawing(let drawing): Image(size: size) { context in drawing.content(&context, size) }
+        case .drawing(_, let content): Image(size: size) { context in content(&context, size) }
         }
     }
 
     fileprivate func draw(in context: inout GraphicsContext, _ rect: CGRect) {
-        switch content {
+        switch self {
         case .image(let image): context.draw(image, in: rect)
-        case .drawing(let drawing):
+        case .drawing(_, let content):
             context.drawLayer { layer in
                 layer.translateBy(x: rect.minX, y: rect.minY)
-                drawing.content(&layer, rect.size)
+                content(&layer, rect.size)
             }
         }
     }
@@ -86,7 +82,7 @@ struct PackedPictures: Sendable {
                 return source
             case (.made(is FieldReading), _) where frame.grids != nil: return nil
             case (.image, .data), (.file, .data): return nil
-            case (.image, .color), (.file, .color): return try picture.opened().map { image in DrawnPicture(Image(decorative: image, scale: 1)) }
+            case (.image, .color), (.file, .color): return try picture.opened().map { image in .image(Image(decorative: image, scale: 1)) }
             case (.content, _), (.texture, _), (.made, _): throw .textureInputs
             }
         }
@@ -138,7 +134,7 @@ extension effect_placement {
 }
 
 extension FieldPicture {
-    public static func image(_ image: Image) -> Self { .made(DrawnPicture(image)) }
+    public static func image(_ image: Image) -> Self { .made(DrawnPicture.image(image)) }
 
     var held: (any MTLTexture)? {
         switch source {
@@ -234,8 +230,9 @@ extension PassGraph {
         }
     }
 
-    mutating func texture(of picture: FieldPicture?, as encoding: shading_color_pixel? = nil, over textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) -> (any MTLTexture)?
-    { try picture.map { picture throws(RenderingError) in try opened(picture, as: encoding, over: textures, in: frame) } }
+    mutating func texture(of picture: FieldPicture?, as encoding: shading_color_pixel? = nil, over textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) -> (any MTLTexture)? {
+        try picture.map { picture throws(RenderingError) in try opened(picture, as: encoding, over: textures, in: frame) }
+    }
 
     mutating func texture(
         laying picture: FieldPicture?, as encoding: shading_color_pixel? = nil, atAnySize isFree: Bool = false, sampling: field_sampling = .linear, over textures: EffectTextures, in frame: EffectFrame

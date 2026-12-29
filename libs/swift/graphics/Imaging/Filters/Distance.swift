@@ -23,8 +23,9 @@ extension imaging_distance_transform {
         sites: (any MTLTexture)? = nil, field: (any MTLTexture)? = nil
     ) -> Pass.Plan {
         let pictures: [imaging_distance_role: (any MTLTexture)?] = [.mask: mask, .coverage: covered, .charts: charts, .positions: positions]
-        let reading = pictures.mapValues { texture in texture.map { Pass.Plan.Resource.texture($0) } }.merging([.continuations: rows.isEmpty ? nil : .array(rows)]) { held, _ in held }
-        let writing = [imaging_distance_role.sites: sites, .field: field].compactMapValues { texture in texture.map { texture in Pass.Plan.Resource.texture(texture) } }
+        var reading = pictures.resources
+        reading[.continuations] = rows.isEmpty ? nil : .array(rows)
+        let writing = [imaging_distance_role.sites: sites, .field: field].resources
         var record = self
         record.continuations = UInt32(rows.count)
         return Pass.Plan(unsafe imaging_distance_plan, record, reading: reading, writing: writing, library: .imaging)

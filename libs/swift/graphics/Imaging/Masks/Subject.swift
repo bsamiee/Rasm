@@ -50,23 +50,29 @@ extension RasterRevision {
 
 extension Renderer {
     public func cutout(
-        of picture: RasterRevision, by matte: RasterRevision, before scene: RasterRevision? = nil, parting foreground: imaging_foreground = .hair
+        of picture: RasterRevision, by matte: RasterRevision, before scene: RasterRevision? = nil, parting foreground: imaging_foreground = .hair, longestSide: Int = PictureWindows.side / 2
     ) async throws(RenderingError) -> RasterRevision {
         let queue = try imageContext(color: PixelContract(keeping: picture.layout))
         let size = SIMD2(Int(picture.bounds.width), Int(picture.bounds.height))
-        let halvings = max(1, Int.bitWidth - ((size.max() - 1) / 2048).leadingZeroBitCount)
+        let halvings = PictureWindows.halvings(of: size, fitting: longestSide)
         func windows(gathering: Bool) throws(RenderingError) -> PictureWindows {
-            let reach = try foreground.reach(size: size, halved: halvings, gathering: gathering, beforeScene: scene != nil, keepingCoverage: false)
-            return PictureWindows(dividing: size, reading: reach)
+            try PictureWindows(dividing: size) { () throws(RenderingError) in
+                try foreground.reach(size: size, halved: halvings, gathering: gathering, beforeScene: scene != nil, keepingCoverage: false)
+            }
         }
         let draws = try windows(gathering: false)
-        let parts = try draws.isWhole ? nil : ForegroundWindows(size: size, halved: halvings, keepingCoverage: false) { extent, format throws(RenderingError) in
-            try queue.makeTexture(width: extent.x, height: extent.y, pixelFormat: format)
-        }
+        let parts =
+            try draws.isWhole
+            ? nil
+            : ForegroundWindows(size: size, halved: halvings, keepingCoverage: false) { extent, format throws(RenderingError) in
+                try queue.makeTexture(width: extent.x, height: extent.y, pixelFormat: format)
+            }
         let mask = matte.image().placed(in: picture.bounds, fit: .stretched)
         let backdrop = scene?.image().placed(in: picture.bounds, fit: .covering)
         func area(_ region: MTLRegion) -> CGRect {
-            CGRect(x: picture.bounds.minX + CGFloat(region.origin.x), y: picture.bounds.maxY - CGFloat(region.origin.y + region.size.height), width: CGFloat(region.size.width), height: CGFloat(region.size.height))
+            CGRect(
+                x: picture.bounds.minX + CGFloat(region.origin.x), y: picture.bounds.maxY - CGFloat(region.origin.y + region.size.height), width: CGFloat(region.size.width),
+                height: CGFloat(region.size.height))
         }
         func draw(_ window: PictureWindows.Window, gathering: Bool) async throws(RenderingError) -> CIImage {
             let bounds = area(window.drawn)
@@ -79,15 +85,14 @@ extension Renderer {
             let coverage = try await read(mask, role: .mask)
             switch (parts, gathering) {
             case (let parts?, true):
-                _ = try await queue.ring.submit { graph throws(RenderingError) in
-                    try parts.gather(foreground, of: source, matte: coverage, over: window, into: &graph)
-                }.completion()
+                _ = try await queue.ring.submit { graph throws(RenderingError) in try parts.gather(foreground, of: source, matte: coverage, over: window, into: &graph) }.completion()
                 return .empty()
             default:
-                let behind: (any MTLTexture)? = switch backdrop {
-                case let backdrop?: try await read(backdrop)
-                case nil: nil
-                }
+                let behind: (any MTLTexture)? =
+                    switch backdrop {
+                    case let backdrop?: try await read(backdrop)
+                    case nil: nil
+                    }
                 let output = try queue.makeTexture(width: window.size.x, height: window.size.y)
                 _ = try await queue.ring.submit { graph throws(RenderingError) in
                     switch parts {

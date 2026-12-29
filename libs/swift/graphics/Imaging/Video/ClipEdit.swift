@@ -1,4 +1,5 @@
 internal import Algorithms
+public import Containers
 internal import Encoding
 public import Foundation
 public import ImagingLayout
@@ -48,7 +49,7 @@ public struct ClipSpeed: ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral,
         return moving.map { leg in leg.speed < 0 } ?? false
     }
 
-    private func leg(at seconds: Double) -> Leg { legs.last { leg in leg.start <= seconds } ?? legs[0] }
+    private func leg(at seconds: Double) -> Leg { legs[max(0, legs.partitioningIndex { leg in leg.start > seconds } - 1)] }
 
     func at(_ seconds: Double) -> Double { leg(at: seconds).pace(at: seconds) }
 
@@ -60,15 +61,19 @@ public struct ClipSpeed: ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral,
         return last.speed == 0 ? last.start : min(max(0, last.start + left / last.speed), Self.longest)
     }
 
-    func knots(in range: Range<Double>) -> [Double] {
+    func knots(in range: Range<Double>, sampleRate: Double) -> [Double] {
         let inner = legs.adjacentPairs().flatMap { leg, next -> [Double] in
-            let change: Double = abs(next.speed - leg.speed) * 50
-            let steps = min(max(Int(change.rounded(.up)), 1), 256)
-            let length: Double = (next.start - leg.start) / Double(steps)
-            return (1...steps).map { step in step == steps ? next.start : leg.start + length * Double(step) }
+            let (first, last) = (max(range.lowerBound, leg.start), min(range.upperBound, next.start))
+            let reversal = leg.gain == 0 ? first : leg.start - leg.speed / leg.gain
+            let ends = first < reversal && reversal < last ? [first, reversal, last] : [first, last]
+            return ends.adjacentPairs().flatMap { lower, upper -> [Double] in
+                let span = max(upper - lower, 0)
+                let midpointError = abs(leg.gain) * span * span / 8
+                let steps = max(Int(exactly: (2 * sampleRate * midpointError).squareRoot().rounded(.up)) ?? 1, 1)
+                return span == 0 ? [] : (1...steps).map { step in step == steps ? upper : lower + span * Double(step) / Double(steps) }
+            }
         }
-        let within = inner.filter { time in time > range.lowerBound && time < range.upperBound }
-        return [[range.lowerBound], within, [range.upperBound]].flatMap(\.self)
+        return [range.lowerBound] + inner.prefix { $0 < range.upperBound } + [range.upperBound]
     }
 }
 

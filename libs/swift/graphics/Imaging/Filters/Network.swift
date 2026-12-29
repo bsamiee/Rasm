@@ -22,21 +22,18 @@ extension ImageNetwork {
     }
 
     private static func roles(_ first: imaging_neural_role, _ textures: [any MTLTexture]) -> [imaging_neural_role: Pass.Plan.Resource] {
-        let bound = textures.prefix(Int(imaging_neural_pictures)).enumerated().compactMap { index, texture in
-            imaging_neural_role(rawValue: first.rawValue + UInt32(index)).map { role in (role, Pass.Plan.Resource.texture(texture)) }
-        }
-        return Dictionary(uniqueKeysWithValues: bound)
+        first.binding(textures.prefix(Int(imaging_neural_pictures))).mapValues { .texture($0) }
     }
 
     private func plan(reading: [imaging_neural_role: Pass.Plan.Resource], writing: [imaging_neural_role: Pass.Plan.Resource], grade: imaging_neural_grade?) -> Pass.Plan {
-        let (shapes, weights, grades) = (layers.map(\.shape), layers.flatMap(\.weights), grade.map { [$0] } ?? [])
-        return Pass.Plan(reading: reading.mapValues(Optional.some), writing: writing, library: .imaging) { request, storage, size, refusal in
+        let (shapes, weights) = (layers.map(\.shape), layers.flatMap(\.weights))
+        return Pass.Plan(reading: reading, writing: writing, library: .imaging) { request, storage, size, refusal in
             shapes.withUnsafeBufferPointer { shapes in
                 weights.withUnsafeBufferPointer { weights in
-                    grades.withUnsafeBufferPointer { grades in
+                    withUnsafePointer(to: grade ?? .init()) { grading in
                         let network = unsafe imaging_neural_network(
                             layers: shapes.baseAddress.unsafelyUnwrapped, layer_count: shapes.count, weights: weights.baseAddress.unsafelyUnwrapped, weight_count: weights.count,
-                            grade: grades.isEmpty ? nil : grades.baseAddress)
+                            grade: grade == nil ? nil : grading)
                         return withUnsafePointer(to: network) { network in unsafe imaging_neural_plan(network, request, storage, size, refusal) }
                     }
                 }

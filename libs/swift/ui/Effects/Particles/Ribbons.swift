@@ -91,7 +91,8 @@ internal import simd
     }
 
     private func drawn(
-        _ history: any MTLBuffer, at last: SimulationStep, share: Float, through box: Box, into picture: any MTLTexture, over isLit: Bool, as space: PixelColorSpace, in frame: EffectFrame, graph: inout PassGraph
+        _ history: any MTLBuffer, at last: SimulationStep, share: Float, through box: Box, into picture: any MTLTexture, over isLit: Bool, as space: PixelColorSpace, in frame: EffectFrame,
+        graph: inout PassGraph
     ) throws(RenderingError) -> [Pass] {
         let extent = SIMD2(Float(picture.width), Float(picture.height))
         let (inBox, across): (Bool, Double) =
@@ -125,15 +126,16 @@ internal import simd
         let ribbons = try graph.buffer(of: vector_ribbon.self, count: runs, label: "Effects.Ribbons.Runs")
         let groups = MTLSize(width: count, height: 1, depth: 1)
         let buffers: [Pass.Argument] = [
-            .buffer(history), .value(Self.head(after: last.index, keeping: stations)), .value(look), .array(knots.isEmpty ? [field_knot()] : knots, accesses: []),
-            .buffer(joints), .buffer(lengths), .buffer(paths), .buffer(ribbons)
+            .buffer(history), .value(Self.head(after: last.index, keeping: stations)), .value(look), .array(knots.isEmpty ? [field_knot()] : knots, accesses: []), .buffer(joints), .buffer(lengths),
+            .buffer(paths), .buffer(ribbons)
         ]
         let joined = EffectLibrary.pass("effect_ribbons_join", buffers: buffers, grid: .threadgroups(groups, threadsPerThreadgroup: MTLSize(width: Int(effect_ribbon_lanes), height: 1, depth: 1)))
         let pen = VectorStrokeStyle(start: .butt, end: .butt, space: inBox ? .user : .pixels)
         let drawing = VectorRibbons(
-            strokes: [.init(width: Float(across), style: pen, softness: Float(softness))], paints: [.one], joined: .init(paths: .buffer(paths), joints: .buffer(joints), distances: .buffer(lengths)), view: view,
-            colored: true, blend: blend)
-        let ink = try drawing.pass([(ribbons: .buffer(ribbons), grid: .threadgroups(MTLSize(width: runs, height: 1, depth: 1)))], into: picture, load: isLit ? .load : .clear, label: "Effects.Ribbons", graph: &graph)
+            strokes: [.init(width: Float(across), style: pen, softness: Float(softness))], paints: [.one], joined: .init(paths: .buffer(paths), joints: .buffer(joints), distances: .buffer(lengths)),
+            view: view, colored: true, blend: blend)
+        let ink = try drawing.pass(
+            [(ribbons: .buffer(ribbons), grid: .threadgroups(MTLSize(width: runs, height: 1, depth: 1)))], into: picture, load: isLit ? .load : .clear, label: "Effects.Ribbons", graph: &graph)
         return [joined, ink]
     }
 

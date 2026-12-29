@@ -77,15 +77,15 @@ public enum RadialOutcome: Hashable, Sendable {
 public struct RadialState: Hashable, Sendable {
     public let origin: CGPoint
     public let slotCount: Int
-    public let lastAngleDegrees: Double?
-    public let unwrappedAngleDegrees: Double
-    public let currentSlot: Int?
-    public let ringIndex: Int
-    public let maxVisitedRing: Int
-    public let cancelled: Bool
-    public let accumulatedDelta: CGVector
-    private let pointer: CGPoint?
-    private var magnificationStep = 0
+    public private(set) var lastAngleDegrees: Double?
+    public private(set) var unwrappedAngleDegrees: Double
+    public private(set) var currentSlot: Int?
+    public private(set) var ringIndex: Int
+    public private(set) var maxVisitedRing: Int
+    public private(set) var cancelled: Bool
+    public private(set) var accumulatedDelta: CGVector
+    private var pointer: CGPoint?
+    private var magnificationStep: Int128 = 0
 
     public init(
         origin: CGPoint, slotCount: Int = 8, lastAngleDegrees: Double? = nil, unwrappedAngleDegrees: Double = 0, currentSlot: Int? = nil, ringIndex: Int = 0, maxVisitedRing: Int = 0,
@@ -123,36 +123,37 @@ public struct RadialState: Hashable, Sendable {
             case (_, _?, false) where ring < maxVisitedRing && !crossed: .resumeCurrent
             case (_, _, _): .slot(index: slotIndex(at: angle, metrics: metrics), ring: ring)
             }
-        let selection: (slot: Int?, ring: Int, reach: Int) =
+        var next = self
+        (next.currentSlot, next.ringIndex, next.maxVisitedRing) =
             switch outcome {
             case .center, .cancelled: (nil, 0, maxVisitedRing)
             case .resumeCurrent: (currentSlot, ringIndex, maxVisitedRing)
             case .slot(let index, let ring): (index, ring, crossed || cancelled ? ring : max(maxVisitedRing, ring))
             }
-        var next = Self(
-            origin: origin, slotCount: slotCount, lastAngleDegrees: inside ? lastAngleDegrees : angle,
-            unwrappedAngleDegrees: unwrappedAngleDegrees + (inside || abs(turn) >= metrics.antiSpinCutoffDegrees ? 0 : turn), currentSlot: selection.slot, ringIndex: selection.ring,
-            maxVisitedRing: selection.reach, cancelled: outcome == .cancelled, pointer: pointer, accumulatedDelta: displacement)
-        next.magnificationStep = magnificationStep
+        next.lastAngleDegrees = inside ? lastAngleDegrees : angle
+        next.unwrappedAngleDegrees += inside || abs(turn) >= metrics.antiSpinCutoffDegrees ? 0 : turn
+        (next.cancelled, next.pointer, next.accumulatedDelta) = (outcome == .cancelled, pointer, displacement)
         return (next, outcome)
     }
 
     public func steering(by delta: CGVector = .zero, rings: Int = 0, metrics: RadialMetrics = .standard) -> Self {
-        let swipe: Double? = hypot(delta.dx, delta.dy) >= metrics.swipeStepThreshold ? Self.degrees(of: delta) : nil
-        let ring = ring(offsetBy: rings)
-        var next = Self(
-            origin: origin, slotCount: slotCount, lastAngleDegrees: swipe ?? lastAngleDegrees, unwrappedAngleDegrees: unwrappedAngleDegrees,
-            currentSlot: swipe.map { angle in slotIndex(at: angle, metrics: metrics) } ?? currentSlot, ringIndex: ring, maxVisitedRing: max(maxVisitedRing, ring), cancelled: cancelled && swipe == nil,
-            pointer: pointer, accumulatedDelta: swipe.map { _ in delta } ?? accumulatedDelta)
-        next.magnificationStep = magnificationStep
+        var next = self
+        next.ringIndex = ring(offsetBy: rings)
+        next.maxVisitedRing = max(maxVisitedRing, next.ringIndex)
+        switch Double(hypot(delta.dx, delta.dy)) {
+        case metrics.swipeStepThreshold...:
+            let angle = Self.degrees(of: delta)
+            (next.lastAngleDegrees, next.currentSlot, next.cancelled, next.accumulatedDelta) = (angle, slotIndex(at: angle, metrics: metrics), false, delta)
+        default: break
+        }
         return next
     }
 
     public func magnifying(to scale: Double, maxRings: Int, metrics: RadialMetrics) -> Self {
-        let limit = Double(min(max(1, maxRings), Int.max / 4))
+        let limit = Double(max(1, maxRings))
         let delta = min(limit, max(-limit, (scale - 1) / metrics.magnifyStepThreshold))
-        let step = Int(exactly: delta.rounded(.towardZero)) ?? magnificationStep
-        var next = steering(rings: step - magnificationStep, metrics: metrics)
+        let step = Int128(exactly: delta.rounded(.towardZero)) ?? magnificationStep
+        var next = steering(rings: Int(clamping: step - magnificationStep), metrics: metrics)
         next.magnificationStep = step
         return next
     }
@@ -183,14 +184,13 @@ public struct RadialState: Hashable, Sendable {
 
     private func selecting(_ slot: Int?, ring: Int, reach: Int, metrics: RadialMetrics) -> Self {
         let angle = slot.map { metrics.sector(at: $0, count: slotCount).angle } ?? lastAngleDegrees
-        var state = Self(
-            origin: origin, slotCount: slotCount, lastAngleDegrees: angle, unwrappedAngleDegrees: angle ?? unwrappedAngleDegrees, currentSlot: slot, ringIndex: ring, maxVisitedRing: reach,
-            pointer: pointer, accumulatedDelta: accumulatedDelta)
-        state.magnificationStep = magnificationStep
+        var state = self
+        (state.lastAngleDegrees, state.unwrappedAngleDegrees) = (angle, angle ?? unwrappedAngleDegrees)
+        (state.currentSlot, state.ringIndex, state.maxVisitedRing, state.cancelled) = (slot, ring, reach, false)
         return state
     }
 
-    private static func degrees(of vector: CGVector) -> Double {
+    static func degrees(of vector: CGVector) -> Double {
         let degrees = Double(atan2(vector.dx, -vector.dy)) * (180 / .pi)
         return degrees < 0 ? degrees + 360 : degrees
     }

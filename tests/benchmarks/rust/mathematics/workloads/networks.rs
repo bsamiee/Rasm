@@ -229,10 +229,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 .edge_references()
                 .filter(|edge| cut.side.contains(&edge.source()) != cut.side.contains(&edge.target()))
                 .zip_longest(&cut.edges)
-                .map(|pair| {
-                    let (edge, &reported) = pair.both().or_refuse("the cut holds exactly the crossing edges")?;
-                    Refused::unless(edge.id() == reported, "the cut holds exactly the crossing edges").map(|()| f64::from(*edge.weight()))
-                })
+                .map(|pair| pair.both().filter(|(edge, reported)| edge.id() == **reported).map(|(edge, _)| f64::from(*edge.weight())).or_refuse("the cut holds exactly the crossing edges"))
                 .sum::<Result<f64, Refused>>()?;
             let mut balances = vec![0.0_f64; graph.node_count()];
             flows.iter().try_for_each(|(&edge, &sent)| {

@@ -113,7 +113,7 @@ extension HandDrawing {
         _ = try await ring.submit(label: "HandDrawing") { graph throws(RenderingError) in
             try graph.encode(imaging_structure(deviation: smoothing).plan(of: [.picture: photograph], into: form))
             try graph.encode(solved.map(\.pass))
-            try graph.encode(ImagePyramid.passes(of: photograph, into: [nil, nil, shade], reduction: .average))
+            try graph.encode(MipPyramid.passes(of: photograph, into: [nil, nil, shade]))
         }.completion()
         let texels = unsafe [SIMD4<Float>](unsafeUninitializedCapacity: small.x * small.y) { texels, count in
             count = small.x * small.y

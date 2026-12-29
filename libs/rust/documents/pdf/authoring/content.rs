@@ -1,5 +1,4 @@
 use core::iter;
-use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -44,11 +43,7 @@ struct Asset<T>(HashMap<usize, (Arc<[u8]>, T)>);
 
 impl<T> Asset<T> {
     fn get(&mut self, bytes: &Arc<[u8]>, decode: impl FnOnce(&Arc<[u8]>) -> Result<T, PdfError>) -> Result<&mut T, PdfError> {
-        Ok(&mut match self.0.entry(Arc::as_ptr(bytes).cast::<u8>().addr()) {
-            Entry::Occupied(held) => held.into_mut(),
-            Entry::Vacant(vacant) => vacant.insert((bytes.clone(), decode(bytes)?)),
-        }
-        .1)
+        self.0.entry(Arc::as_ptr(bytes).cast::<u8>().addr()).or_try_insert_with(|| decode(bytes).map(|asset| (bytes.clone(), asset))).map(|(_, asset)| asset)
     }
 }
 
@@ -58,7 +53,7 @@ pub(super) struct Drawing<'options> {
     trees: Asset<Tree>,
     rasters: Asset<(Raster, HashMap<(u32, u32), Image>)>,
     documents: Asset<(PdfDocument, usize)>,
-    faces: HashMap<(u64, u32, SmallVec<[(Tag, u32); 4]>), Option<Font>>,
+    faces: HashMap<(u64, u32, SmallVec<(Tag, u32), 4>), Option<Font>>,
 
     typesetter: Option<Typesetter>,
     positioned: Vec<KrillaGlyph>,
@@ -118,10 +113,7 @@ pub(super) fn draw(
                 },
                 Element::Text { text, .. } if text.content.is_empty() => Validated::Good(false),
                 Element::Text { text, color, opacity } => {
-                    let owner = match &mut drawing.typesetter {
-                        Some(owner) => Ok(owner),
-                        slot @ None => typesetter(drawing.options.fonts.as_deref()).map(|owner| slot.insert(owner)),
-                    };
+                    let owner = drawing.typesetter.get_or_try_insert_with(|| typesetter(drawing.options.fonts.as_deref()));
                     match owner.and_then(|owner| owner.typeset(text)) {
                         Ok(block) => block.runs.iter().fold(Validated::Good(false), |seen, run| seen.map2(located(glyphs(canvas, run, color, *opacity, drawing)), |painted, next| painted || next)),
                         Err(errors) => Validated::Fail(errors.into_nonempty_iter().map(|source| (subject(), PdfError::Typesetting { text: text.content.clone(), source })).collect()),
@@ -252,7 +244,7 @@ fn glyphs(surface: &mut Surface<'_>, run: &GlyphRun, color: &Color, opacity: Nor
             .faces
             .entry((run.font.data.id(), index, coordinates))
             .or_insert_with(|| {
-                let variations = run.variations.iter().map(|variation| (Tag::new(&variation.tag.to_bytes()), variation.value)).collect::<SmallVec<[_; 4]>>();
+                let variations = run.variations.iter().map(|variation| (Tag::new(&variation.tag.to_bytes()), variation.value)).collect::<SmallVec<_, 4>>();
                 Font::new_variable(Data::from(run.font.data.clone().into_raw_parts().0), index, &variations)
             })
             .clone()
@@ -304,11 +296,7 @@ fn placed(surface: &mut Surface<'_>, content: &Content, placement: Placement, op
             let ctm = surface.cur_transform();
             let [xx, xy, yx, yy, _, _] = (Affine::new([ctm.sx(), ctm.ky(), ctm.kx(), ctm.sy(), ctm.tx(), ctm.ty()].map(f64::from)) * *placement).as_coeffs();
             let target = rasters::target(raster, Size::new(xx.hypot(xy), yx.hypot(yy)), drawing.options.resolution);
-            let image = match images.entry(target) {
-                Entry::Occupied(held) => held.into_mut(),
-                Entry::Vacant(vacant) => vacant.insert(rasters::image(raster, target, &mut drawing.resizer)?),
-            }
-            .clone();
+            let image = images.entry(target).or_try_insert_with(|| rasters::image(raster, target, &mut drawing.resizer))?.clone();
             enclosed(surface, placement, opacity, |marked| marked.draw_image(image, unit));
         }
         Content::Pdf { bytes, page } => {

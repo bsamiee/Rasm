@@ -147,7 +147,6 @@ fn balanced_cuts(groups: &[(usize, f64, Break)], capacity: f64) -> Option<Vec<us
     let length = groups.len();
     let mut best = vec![None; length + 1];
     best[length] = Some(Cut::default());
-    let boundary = |start: usize| start.checked_sub(1).map_or(0, |index| groups[index].0);
     (0..length).rev().for_each(|start| {
         let (offset, after) = match start.checked_sub(1).map(|index| groups[index]) {
             Some((offset, _, Break::Column { after, .. })) => (offset, after),
@@ -176,9 +175,8 @@ fn balanced_cuts(groups: &[(usize, f64, Break)], capacity: f64) -> Option<Vec<us
         best[start] = choice;
     });
 
-    best.first().copied().flatten().map(|_| {
-        iter::successors(Some(0), |&start| best[start].map(|cut| cut.end).filter(|&end| end < length)).filter_map(|start| best[start].map(|cut| boundary(cut.end) - boundary(start))).collect()
-    })
+    let cuts = iter::successors(Some(best[0]?), |cut| best[cut.end].filter(|_| cut.end < length));
+    Some(iter::once(0).chain(cuts.map(|cut| groups[cut.end - 1].0)).tuple_windows().map(|(start, end)| end - start).collect())
 }
 
 fn place<T>(items: &mut impl Iterator<Item = Fragment<T>>, counts: &mut impl Iterator<Item = usize>, origins: &NEVec<Point>) -> Vec<Positioned<T>> {
@@ -198,23 +196,21 @@ pub fn paragraph(typesetter: &mut Typesetter, text: Text, [orphans, widows]: [us
     let Block { extent, runs } = typesetter.typeset(&Text { placement: Placement::default(), baseline: Baseline::Top, ..text })?;
     let blank = (runs.is_empty() && extent.height() > 0.0).then(|| Fragment::new(extent.size(), Vec::new()));
     let lines = runs.into_iter().chunk_by(|run| run.placement.translation().y);
-    let mut lines = lines.into_iter().map(|(baseline, group)| (baseline, group.collect::<Vec<_>>())).peekable();
+    let mut lines = lines.into_iter().peekable();
     let first = lines.peek().map_or(extent.y0, |(baseline, _)| *baseline);
     let mut top = extent.y0;
     let fragments = iter::from_fn(|| {
         let (_, line) = lines.next()?;
-        let bottom = lines.peek().map_or(extent.y1, |(next, _)| extent.y0 + (next - first));
-        let y = mem::replace(&mut top, bottom);
-        let origin = Affine::translate((-extent.x0, -y));
-        let size = Size::new(extent.width(), bottom - y);
+        let origin = Affine::translate((-extent.x0, -top));
         let content = line
-            .into_iter()
             .map(|run| {
                 let placement = Placement::try_new(origin * *run.placement).map_err(DraftingError::from)?;
                 Ok(GlyphRun { placement, ..run })
             })
             .collect::<Result<Vec<_>, DraftingError>>()
             .map_err(|error| nev![error]);
+        let bottom = lines.peek().map_or(extent.y1, |(next, _)| extent.y0 + (next - first));
+        let size = Size::new(extent.width(), bottom - mem::replace(&mut top, bottom));
         Some(content.map(|content| Fragment::new(size, content)))
     })
     .chain(blank.map(Ok))

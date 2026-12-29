@@ -4,18 +4,17 @@ use core::{iter, mem};
 use std::error::Report;
 use std::sync::Arc;
 
-use axum::extract::Request;
-use axum::response::Response;
 use backon::{BackoffBuilder as _, ExponentialBuilder};
 use futures::future::OptionFuture;
 use itertools::Itertools as _;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rasm_mcp::{Connection, Hub};
 use rmcp::model::{ProtocolVersion, ServerPeerInfo, SubscriptionFilter};
+use rmcp::service::DEFAULT_SUBSCRIPTION_CHANNEL_CAPACITY;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use serde::Serialize;
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
@@ -102,18 +101,25 @@ pub(crate) struct Status {
 
 pub(crate) struct Proxy {
     hub: Arc<Hub<Relay>>,
-    http: StreamableHttpService<Connection, LocalSessionManager>,
+    pub(crate) mut(self) http: StreamableHttpService<Connection, LocalSessionManager>,
 }
 
 impl Proxy {
     pub(crate) fn new(command: Arc<Command>, timeouts: Timeouts, bound: SocketAddr, stopping: CancellationToken) -> Arc<Self> {
-        let hub = Hub::from_fn(|notifier| Relay { command, timeouts, stopping, tasks: TaskTracker::new(), state: watch::Sender::new(State { launch: Launch::default(), .. }), notifier });
+        let hub = Hub::new(Relay {
+            command,
+            timeouts,
+            stopping,
+            tasks: TaskTracker::new(),
+            state: watch::Sender::new(State { launch: Launch::default(), .. }),
+            notifier: broadcast::Sender::new(DEFAULT_SUBSCRIPTION_CHANNEL_CAPACITY),
+        });
         let http = hub.http(bound, Arc::default(), StreamableHttpServerConfig::default());
         Arc::new(Self { hub, http })
     }
 
     pub(crate) async fn run(self: Arc<Self>) {
-        let relay = self.hub.service();
+        let relay = &self.hub.service;
         let _sessions = self.http.config.cancellation_token.drop_guard_ref();
         let _stop = relay.stopping.drop_guard_ref();
         let lists = SubscriptionFilter::builder().tools_list_changed().prompts_list_changed().resources_list_changed().build();
@@ -131,7 +137,7 @@ impl Proxy {
     }
 
     pub(crate) async fn refresh(&self) {
-        let relay = self.hub.service();
+        let relay = &self.hub.service;
         let observed = relay.state.borrow().route.active().filter(|generation| generation.available()).and_then(|generation| {
             let launch = generation.launch.lock();
             launch.binary.clone().map(|binary| (generation.clone(), binary, launch.search.clone()))
@@ -154,7 +160,7 @@ impl Proxy {
     }
 
     pub(crate) fn retire_unstarted(&self) -> bool {
-        let relay = self.hub.service();
+        let relay = &self.hub.service;
         relay.state.send_if_modified(|held| match held.route {
             Route::Idle if held.starts == 0 => {
                 held.route = Route::Stopped;
@@ -165,12 +171,10 @@ impl Proxy {
         })
     }
 
-    pub(crate) async fn respond(&self, request: Request) -> Response { rasm_mcp::http::handle(&self.http, request).await }
-
-    pub(crate) fn pids(&self, pids: &mut Vec<u32>) { pids.extend(self.hub.service().state.borrow().generations().filter_map(|generation| generation.launch.lock().pid)); }
+    pub(crate) fn pids(&self, pids: &mut Vec<u32>) { pids.extend(self.hub.service.state.borrow().generations().filter_map(|generation| generation.launch.lock().pid)); }
 
     pub(crate) fn status(&self) -> Status {
-        let held = self.hub.service().state.borrow();
+        let held = self.hub.service.state.borrow();
         let (phase, cause, launch) = match &held.route {
             Route::Active(generation) => {
                 let phase = match generation.ready.get() {

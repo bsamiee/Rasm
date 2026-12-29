@@ -62,7 +62,9 @@ internal import Synchronization
         public let width: Float
     }
 
-    public struct Channel: Sendable {
+    public struct Channel: Encodable, Sendable {
+        private enum CodingKeys: CodingKey { case name, exchange, meaning, code, lanes }
+
         public let name: String
         public let exchange: String
         public let meaning: String
@@ -139,10 +141,7 @@ internal import Synchronization
         let path = { (file: URL) in unsafe arena.text(file.path(percentEncoded: false)) }
         let opening = unsafe scheduling_opening(archives: archives.map(path), shipped: shipped.map(path), script: script.map(path), kept: 0, memory: memory)
         imaging = try Renderer.shared(for: queue.device).imageContext(color: PixelContract(prefersDisplayP3: false, isDeep: true))
-        let handle = try unsafe runtime.made { library, error in
-            unsafe runtime.library_open(
-                queue, arena.copy(sources), sources.count, arena.copy([opening]), library, error)
-        }
+        let handle = try unsafe runtime.made { library, error in unsafe runtime.library_open(queue, arena.copy(sources), sources.count, arena.copy([opening]), library, error) }
         self.binary = module
         self.runtime = runtime
         self.queue = queue
@@ -179,7 +178,11 @@ internal import Synchronization
     ) -> OrderedDictionary<String, Value> {
         var records: UnsafePointer<Record>?
         let count = unsafe read(library, &records)
-        return unsafe OrderedDictionary(uniqueKeysWithValues: UnsafeBufferPointer(start: records, count: count).map(value).map { value in (value[keyPath: name], value) })
+        let entries = unsafe UnsafeBufferPointer(start: records, count: count).map { record in
+            let entry = value(record)
+            return (entry[keyPath: name], entry)
+        }
+        return OrderedDictionary(uniqueKeysWithValues: entries)
     }
 
     public var usage: scheduling_usage { withExtendedLifetime(self) { unsafe runtime.library_usage_read(handle) } }

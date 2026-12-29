@@ -45,7 +45,7 @@ public import SwiftUI
             var lens = Defocus(.even(radius), look: look, opening: opening).record(over: size, in: frame)
             lens.time = 0
             let reach = abs(Double(lens.radius)) * Double(size.height) / pixel * Double(imaging_defocus_spread(lens.held.lens.pupil, lens.held.channel_scale))
-            let side = 2 * UInt32(min(reach.rounded(.up), 4096)) + 1
+            let side = UInt32(exactly: 2 * reach.rounded(.up) + 1) ?? .max
             (restoring.filter.width, restoring.filter.height) = (side, side)
             return (restoring, lens)
         case .spread(_, _, let areas):

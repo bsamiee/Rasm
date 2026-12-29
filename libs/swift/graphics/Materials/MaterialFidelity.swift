@@ -87,16 +87,16 @@ struct MaterialFindings: Sendable {
 
     func reaches(_ property: material_property) -> Bool { library.weights[property].map { gate in range(gate.lane.property, lane: gate.lane.index).upperBound > 0 } ?? true }
 
-    func statement(for delivery: MaterialDelivery?, over domain: MaterialProgram.Domain, besides others: Set<material_property> = []) -> OrderedDictionary<String, String> {
-        let lost = delivery?.outcomes(for: self).filter { outcome in outcome.rule.fidelity == .dropped }.map(\.property) ?? []
-        return OrderedDictionary(uniqueKeysWithValues: fields(over: domain, white: nil, where: others.union(lost).contains))
+    func statement(for format: MaterialFormat, over domain: MaterialProgram.Domain, besides others: Set<material_property> = []) throws(RenderingError) -> [String: String] {
+        let lost = library.deliveries[format.delivery]?.outcomes(for: self).filter { outcome in outcome.rule.fidelity == .dropped }.map(\.property) ?? []
+        return try Dictionary(uniqueKeysWithValues: fields(over: domain, white: nil, where: others.union(lost).contains))
     }
 
     private func varies(_ property: material_property, lanes: Int = 4) -> Bool { (0..<min(lanes, library.properties[property]?.lanes ?? 0)).contains { lane in constant(property, lane: lane) == nil } }
 
     private func matters(_ channel: MaterialLibrary.Channel) -> Bool {
         let property = channel.property
-        let isStated = varies(property) || (0..<channel.lanes).contains { lane in constant(property, lane: lane) != channel.unformed[lane] }
+        let isStated = (0..<channel.lanes).contains { lane in constant(property, lane: lane) != channel.unformed[lane] }
         return property == .coat_height ? seen.contains(.covered) : reaches(property) && (isStated || library.weights[property]?.isAlways == true)
     }
 

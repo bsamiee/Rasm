@@ -1,4 +1,3 @@
-internal import Algorithms
 public import CoreGraphics
 internal import EffectsLayout
 internal import Encoding
@@ -7,7 +6,6 @@ public import Interface
 internal import MemberwiseInit
 internal import Rendering
 public import SwiftUI
-internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -63,7 +61,7 @@ internal import simd
             return SIMD4(light.x, light.y, light.z, context.reduceTransparency && light.w > 0 ? 1 : light.w)
         }
         var record = effect_level()
-        record.surface = Capacity(of: edge.silhouette(over: frame.bounds.size), isRound: depth == .round).surface(holding: min(max(Double(level), 0), 1), falling: SIMD2(sin(lean), cos(lean)))
+        record.surface = Capacity(of: edge, in: frame, isRound: depth == .round).surface(holding: min(max(Double(level), 0), 1), falling: SIMD2(sin(lean), cos(lean)))
         record.rim = isIncreased && line.w > 0 ? SIMD4(line.x, line.y, line.z, 1) : line
         record.width = Float(max(frame.points(rimWidth), (isIncreased ? 2 : 1) * pixel))
         (record.lengths, record.phase) = (SIMD2<Float>(lengths), turned(rates))
@@ -83,28 +81,5 @@ extension LiquidLevel {
     public func sloshing(in size: CGSize, damping: Double = 0.06) -> SecondOrderDynamics? {
         let wave = Double.pi / Double(size.width)
         return SecondOrderDynamics(frequency: (gravity * wave * tanh(wave * Double(level * size.height))).squareRoot() / (2 * .pi), damping: damping)
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension Capacity {
-    private static let steps = 1 << 14
-
-    fileprivate func surface(holding share: Double, falling down: SIMD2<Double>) -> effect_level_surface {
-        let across = SIMD2(down.y, -down.x)
-        let (reach, breadth) = (simd_dot(abs(down), size) / 2, simd_dot(abs(across), size) / 2)
-        let fallen = cells.map { cell in simd_dot(cell.place, down) }
-        return fallen.minAndMax().map { ends in
-            let (top, foot) = (ends.min - reach, ends.max + reach)
-            func filled(_ cell: Double, above height: Double) -> Double { min(max((cell + reach - height) / (2 * reach), 0), 1) }
-            let volume = { (height: Double) -> Double in zip(cells, fallen).reduce(0) { held, cell in held + cell.0.amount * filled(cell.1, above: height) } }
-            let place = { (step: Int) in top + (foot - top) * Double(step) / Double(Self.steps) }
-            let wanted = share * volume(top)
-            let height = place((0..<Self.steps).partitioningIndex { step in volume(place(step)) <= wanted })
-            let met = zip(cells, fallen).lazy.filter { cell in abs(cell.1 - height) <= reach }.map { cell in simd_dot(cell.0.place, across) }.minAndMax()
-            let walls = met.map { walls in SIMD2(walls.min - breadth, walls.max + breadth) } ?? .zero
-            return effect_level_surface(down: SIMD2<Float>(down), height: Float(height), top: Float(top), foot: Float(foot), ends: SIMD2<Float>(walls))
-        } ?? effect_level_surface()
     }
 }

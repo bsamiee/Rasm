@@ -12,6 +12,12 @@ use crate::output::Output;
 use crate::paths::Paths;
 use crate::transport::TransferError;
 
+macro_rules! namespaced {
+    ($($name:expr),+) => {
+        concat!(env!("CARGO_PKG_NAME"), ".", $($name),+)
+    };
+}
+
 // --- [MODULES] -------------------------------------------------------------------------
 
 mod account;
@@ -61,8 +67,8 @@ impl Context {
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() -> ExitCode {
-    match commands::route::Linked::called() {
-        Some(link) => link.run(),
+    let (out, result) = match commands::route::linked() {
+        Some(result) => (Output::Text, result),
         None => {
             let Cli { json, command } = Cli::parse();
             let out = match (json, &command) {
@@ -70,10 +76,12 @@ fn main() -> ExitCode {
                 (true, Command::Run(_) | Command::Serve(_)) => Output::Frames,
                 (true, Command::Start | Command::Fetch(_) | Command::Status | Command::Release | Command::Rm(_) | Command::Helper { .. }) => Output::Json,
             };
-            ExitCode::from(Paths::from_env().map_err(AppError::from).and_then(|paths| Context::within(out, paths, |context| commands::dispatch(context, command))).unwrap_or_else(|error| {
-                out.error(&error);
-                EXIT_TOOL_FAILURE
-            }))
+            let result = Paths::from_env().map_err(AppError::from).and_then(|paths| Context::within(out, paths, |context| commands::dispatch(context, command)));
+            (out, result)
         }
-    }
+    };
+    ExitCode::from(result.unwrap_or_else(|error| {
+        out.error(&error);
+        EXIT_TOOL_FAILURE
+    }))
 }

@@ -18,32 +18,32 @@ bench = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-backon                             = { workspace = true }
-futures                            = { workspace = true }
-tokio                              = { workspace = true, features = ["macros", "process", "rt", "sync", "time"] }
-tokio-util                         = { workspace = true, features = ["rt"] }
-dirs                               = { workspace = true }
-sysexits                           = { workspace = true }
-thiserror                          = { workspace = true }
-derive_more                        = { workspace = true }
-itertools                          = { workspace = true }
-serde                              = { workspace = true, features = ["rc"] }
-serde_json                         = { workspace = true }
-jiff                               = { workspace = true }
-axum                               = { workspace = true }
-form_urlencoded                    = { workspace = true }
-http                               = { workspace = true }
-percent-encoding                   = { workspace = true }
-url                                = { workspace = true }
-rmcp                               = { workspace = true, features = ["client", "server", "transport-streamable-http-server"] }
-opentelemetry                      = { workspace = true }
-opentelemetry-semantic-conventions = { workspace = true }
-tracing                            = { workspace = true }
-clap                               = { workspace = true }
-rasm-cli                           = { workspace = true, features = ["command"] }
-rasm-processes                     = { workspace = true, features = ["identity", "streams", "supervision"] }
-rasm-telemetry                     = { workspace = true, features = ["metrics"] }
-rasm-mcp                           = { workspace = true, features = ["client", "http"] }
+axum.workspace                               = true
+backon.workspace                             = true
+clap.workspace                               = true
+derive_more.workspace                        = true
+dirs.workspace                               = true
+form_urlencoded.workspace                    = true
+futures.workspace                            = true
+http.workspace                               = true
+itertools.workspace                          = true
+jiff.workspace                               = true
+opentelemetry.workspace                      = true
+opentelemetry-semantic-conventions.workspace = true
+percent-encoding.workspace                   = true
+rasm-cli                                     = { workspace = true, features = ["command"] }
+rasm-mcp                                     = { workspace = true, features = ["http"] }
+rasm-processes                               = { workspace = true, features = ["identity", "streams", "supervision"] }
+rasm-telemetry                               = { workspace = true, features = ["metrics"] }
+rmcp                                         = { workspace = true, features = ["client", "server", "transport-async-rw", "transport-streamable-http-server"] }
+serde                                        = { workspace = true, features = ["rc"] }
+serde_json.workspace                         = true
+sysexits.workspace                           = true
+thiserror.workspace                          = true
+tokio                                        = { workspace = true, features = ["macros", "process", "rt", "sync", "time"] }
+tokio-util                                   = { workspace = true, features = ["rt"] }
+tracing.workspace                            = true
+url.workspace                                = true
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

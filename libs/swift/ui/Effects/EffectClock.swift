@@ -1,6 +1,8 @@
+internal import Containers
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct EffectClock: Equatable, Sendable {
+struct EffectClock: Editable, Equatable, Sendable {
     private var elapsed = 0.0
     private var resumed: Double?
     private var boundary = 0.0
@@ -30,11 +32,5 @@ struct EffectClock: Equatable, Sendable {
     func showing(at moment: Double, isRunning: Bool) -> (clock: Self, step: Double) {
         let next = isRunning ? self.isRunning ? self : running(true, at: moment) : resting()
         return (next.with { clock in clock.last = moment }, isRunning && self.isRunning ? max(0, moment - (last ?? moment)) : 0)
-    }
-
-    private func with(_ change: (inout Self) -> Void) -> Self {
-        var clock = self
-        change(&clock)
-        return clock
     }
 }

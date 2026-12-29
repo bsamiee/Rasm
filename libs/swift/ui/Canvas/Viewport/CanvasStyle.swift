@@ -63,8 +63,10 @@ public enum CanvasSnapping: Equatable, Sendable {
     public var panDragMinimumDistance: CGFloat = 10
     public var handleDragMinimumDistance: CGFloat = 0
     public var keyboardNudgeStep: CGFloat = 1
+    public var shiftNudgeMultiplier: CGFloat = 10
+    public var shiftPanMultiplier: CGFloat = 5
     public var zoomPresets: [CGFloat] = [0.5, 1, 2]
-    public var zoomStepFactor: CGFloat = 1.25
+    public var zoomStepFactor: CGFloat = Image.standard.stepFactor
     public var smartZoomFactor: CGFloat = 2
     public var smartZoomTolerance: CGFloat = 1.05
     public var image: Image = Image.standard

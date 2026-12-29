@@ -7,6 +7,7 @@ internal import SwiftUI
 // --- [INPUTS] --------------------------------------------------------------------------
 
 private let cell: CGFloat = 48
+private let rowHeight: CGFloat = 20
 private let tags = (0..<1_000).map { (index: Int) -> (id: Int, width: CGFloat) in (index, CGFloat(24 + index * 37 % 71)) }
 
 private func scattered(_ count: Int) -> [(id: Int, bounds: CGRect)] {
@@ -19,24 +20,12 @@ private func scattered(_ count: Int) -> [(id: Int, bounds: CGRect)] {
     }
 }
 
-private func distance(_ point: CGPoint, _ bounds: CGRect) -> CGFloat {
-    let dx: CGFloat = max(bounds.minX - point.x, 0, point.x - bounds.maxX)
-    let dy: CGFloat = max(bounds.minY - point.y, 0, point.y - bounds.maxY)
-    return (dx * dx + dy * dy).squareRoot()
-}
-
 private func filledHeight(_ width: CGFloat) -> CGFloat {
     let filled = tags.reduce((lines: 1, used: CGFloat.zero)) { row, tag in
         let used: CGFloat = row.used + tag.width
         return used <= width ? (row.lines, used) : (row.lines + 1, tag.width)
     }
-    return 20 * CGFloat(filled.lines)
-}
-
-private func source(_ bytes: Int) -> String {
-    let line = "    let total = values.reduce(0) { sum, value in sum + value }\n"
-    let (lines, padding) = bytes.quotientAndRemainder(dividingBy: line.utf8.count)
-    return String(repeating: line, count: lines) + String(repeating: " ", count: padding)
+    return rowHeight * CGFloat(filled.lines)
 }
 
 private struct Lookup: Sendable {
@@ -58,10 +47,16 @@ private struct Lookup: Sendable {
 
     var nearest: [CGFloat] { points.map { point in index.nearest(to: point)?.distance ?? .infinity } }
 
-    var nearestByScan: [CGFloat] { points.map { point in items.lazy.map { item in distance(point, item.bounds) }.min() ?? .nan } }
+    var nearestByScan: [CGFloat] {
+        points.map { point in
+            items.lazy.map { item in
+                let dx = max(item.bounds.minX - point.x, 0, point.x - item.bounds.maxX)
+                let dy = max(item.bounds.minY - point.y, 0, point.y - item.bounds.maxY)
+                return (dx * dx + dy * dy).squareRoot()
+            }.min() ?? .nan
+        }
+    }
 }
-
-private func moved(_ origins: [CGPoint]) -> CGSize? { origins.count == 2 ? CGSize(width: origins[0].x - origins[1].x, height: origins[0].y - origins[1].y) : nil }
 
 private func chain(_ count: Int) -> GraphModel<Int, Int, Int, Int> {
     let columns = Int(Double(count).squareRoot().rounded(.up))
@@ -90,7 +85,7 @@ private struct Tags: View {
     var width: CGFloat = 900
 
     var body: some View {
-        FlowLayout(spacing: 0, lineSpacing: 0) { ForEach(tags, id: \.id) { tag in Color.clear.frame(width: tag.width, height: 20) } }.frame(width: width).onGeometryChange(for: CGFloat.self) {
+        FlowLayout(spacing: 0, lineSpacing: 0) { ForEach(tags, id: \.id) { tag in Color.clear.frame(width: tag.width, height: rowHeight) } }.frame(width: width).onGeometryChange(for: CGFloat.self) {
             geometry in
             geometry.size.height
         } action: { height in
@@ -139,9 +134,12 @@ private struct Graph: View {
     private let host: NSHostingView<Content>
     private let window: NSWindow
 
-    init(_ content: Content, width: CGFloat, height: CGFloat, in make: (CGRect) -> NSWindow = { frame in NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true) }) {
+    init(
+        _ content: Content, size: CGSize = CGSize(width: 800, height: 600),
+        in make: (CGRect) -> NSWindow = { frame in NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true) }
+    ) {
         host = NSHostingView(rootView: content)
-        window = make(CGRect(x: 0, y: 0, width: width, height: height))
+        window = make(CGRect(origin: .zero, size: size))
         window.contentView = host
         host.layoutSubtreeIfNeeded()
     }
@@ -165,15 +163,17 @@ private struct Graph: View {
 }
 
 @MainActor private final class Editing {
-    let source: String
+    private let source: String
     private let session: EditorSession
     private let window: Window<CodeEditor>
     private let view: NSTextView
 
-    init(_ source: String) throws(CocoaError) {
-        self.source = source
+    init(bytes: Int) throws(CocoaError) {
+        let line = "    let total = values.reduce(0) { sum, value in sum + value }\n"
+        let (lines, padding) = bytes.quotientAndRemainder(dividingBy: line.utf8.count)
+        source = String(repeating: line, count: lines) + String(repeating: " ", count: padding)
         session = EditorSession(document: EditorDocument(source))
-        window = Window(CodeEditor("Source", session: session), width: 800, height: 600)
+        window = Window(CodeEditor("Source", session: session))
         view =
             switch window.textView {
             case let view?: view
@@ -181,18 +181,16 @@ private struct Graph: View {
             }
     }
 
-    var text: String { session.document.text }
-
     func isRestored(after lengths: [Int]) -> Bool {
         let length = source.utf16.count
-        return lengths == [length + 1, length] && text == source
+        return lengths == [length + 1, length] && session.document.text == source
     }
 
     func typeAndDelete() -> [Int] {
         let middle = source.utf16.count / 2
         return [("x", 0), ("", 1)].map { (typed: String, replaced: Int) -> Int in
             view.insertText(typed, replacementRange: NSRange(location: middle, length: replaced))
-            return text.utf16.count
+            return session.document.text.utf16.count
         }
     }
 }
@@ -209,9 +207,7 @@ private final class ShownPanel: NSPanel {
     private let window: Window<WindowRoot<Color>>
 
     init() async throws(CancellationError) {
-        window = Window(WindowRoot(overlays: overlays) { Color.clear }, width: 800, height: 600) { frame in
-            ShownPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        }
+        window = Window(WindowRoot(overlays: overlays) { Color.clear }) { frame in ShownPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true) }
         window.layOut()
         switch overlays.isAttached {
         case false where !(await overlays.events().contains(.attached)): throw CancellationError()
@@ -229,35 +225,6 @@ private final class ShownPanel: NSPanel {
     }
 }
 
-extension Window<Tags> {
-    func heights(at widths: [CGFloat]) -> [CGFloat] {
-        widths.map { width in
-            content.width = width
-            return content.observed.height
-        }
-    }
-}
-
-extension Window<Graph> {
-    func origins(of node: Int, at pans: [CGSize]) -> [CGPoint] {
-        pans.map { panned in
-            content.observed.origins = [:]
-            content.panned = panned
-            return content.observed.origins[node] ?? .zero
-        }
-    }
-}
-
-extension Window<Commands> {
-    func lit(at rows: [Int]) -> [Int] {
-        rows.flatMap { row in
-            content.observed.lit = []
-            content.highlighted = row
-            return content.observed.lit.sorted()
-        }
-    }
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 let benchmarks: @Sendable () -> Void = {
@@ -266,19 +233,28 @@ let benchmarks: @Sendable () -> Void = {
             found.elementsEqual(lookup.nearestByScan) { nearest, wanted in abs(nearest - wanted) < 1e-9 }
         }.register()
     }
-    BenchmarkCase("flow-tags", "resized", tags.count, "tags", moves: [.instructions, .timed]) { _ in
-        await MainActor.run { Window(Tags(observed: Observed()), width: 1_000, height: 4_000) }
-    } run: { window in
-        await MainActor.run { window.heights(at: [600, 900]) }
+    let widths: [CGFloat] = [600, 900]
+    BenchmarkCase("flow-tags", "resized", tags.count, "tags", moves: [.instructions, .timed]) { @MainActor _ in
+        Window(Tags(observed: Observed()), size: CGSize(width: 1_000, height: 4_000))
+    } run: { @MainActor window in
+        widths.map { width in
+            window.content.width = width
+            return window.content.observed.height
+        }
     } check: { _, heights in
-        heights == [filledHeight(600), filledHeight(900)]
+        heights == widths.map(filledHeight)
     }.register()
-    BenchmarkCase("step-list", "arrow", 10_000, "rows", moves: [.instructions, .timed]) { count in
-        await MainActor.run { Window(Commands(observed: Observed(), outline: Outline((0..<count).map(Commands.Command.init))), width: 320, height: 480) }
-    } run: { window in
-        await MainActor.run { window.lit(at: [1, 2]) }
+    let rows = [1, 2]
+    BenchmarkCase("step-list", "arrow", 10_000, "rows", moves: [.instructions, .timed]) { @MainActor count in
+        Window(Commands(observed: Observed(), outline: Outline((0..<count).map(Commands.Command.init))), size: CGSize(width: 320, height: 480))
+    } run: { @MainActor window in
+        rows.flatMap { row in
+            window.content.observed.lit = []
+            window.content.highlighted = row
+            return window.content.observed.lit.sorted()
+        }
     } check: { _, lit in
-        lit == [1, 2]
+        lit == rows
     }.register()
     [4, 256].forEach { count in
         BenchmarkCase("show-notices", "burst", count, "notices", moves: [.instructions, .timed]) { _ in
@@ -289,23 +265,29 @@ let benchmarks: @Sendable () -> Void = {
             counts == [Overlay.toast.lane.capacity, count]
         }.register()
     }
+    let pan = CGSize(width: 40, height: 24)
     [16, 1_024].forEach { nodes in
-        BenchmarkCase("pan-graph", "chained", nodes, "nodes", moves: [.instructions, .timed]) { nodes in
-            let resting = CanvasViewport(viewportSize: CGSize(width: 1_000, height: 700)) ?? CanvasViewport()
-            return await MainActor.run { Window(Graph(observed: Observed(), model: chain(nodes), resting: resting), width: 1_000, height: 700) }
-        } run: { window in
-            await MainActor.run { window.origins(of: 0, at: [CGSize(width: 40, height: 24), .zero]) }
+        BenchmarkCase("pan-graph", "chained", nodes, "nodes", moves: [.instructions, .timed]) { @MainActor nodes in
+            let size = CGSize(width: 1_000, height: 700)
+            let resting = CanvasViewport(viewportSize: size) ?? CanvasViewport()
+            return Window(Graph(observed: Observed(), model: chain(nodes), resting: resting), size: size)
+        } run: { @MainActor window in
+            [pan, .zero].map { panned in
+                window.content.observed.origins = [:]
+                window.content.panned = panned
+                return window.content.observed.origins[0] ?? .zero
+            }
         } check: { _, origins in
-            moved(origins) == CGSize(width: 40, height: 24)
+            origins.count == 2 && CGSize(width: origins[0].x - origins[1].x, height: origins[0].y - origins[1].y) == pan
         }.register()
     }
     [100_000, 10_000_000].forEach { bytes in
         BenchmarkCase("type-character", "middle", bytes, "bytes", moves: [.counted, .timed]) { bytes in
-            try await MainActor.run { try Editing(source(bytes)) }
+            try await Editing(bytes: bytes)
         } run: { editing in
-            await MainActor.run { editing.typeAndDelete() }
+            await editing.typeAndDelete()
         } check: { editing, lengths in
-            await MainActor.run { editing.isRestored(after: lengths) }
+            await editing.isRestored(after: lengths)
         }.register()
     }
 }

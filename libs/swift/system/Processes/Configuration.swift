@@ -129,7 +129,7 @@ extension Execution {
         switch group {
         case nil: return nil
         case let exit?:
-            let status = try await withTaskCancellationShield { try await (exit.outcome() ?? .failure(.canceled)).get() }
+            let status = try await exit.wait().get()
             let accepted = !stopped && !Task.isCancelled && accepts(status)
             try (accepted ? ending : self)?.killRemainingProcessGroup()
             return accepted

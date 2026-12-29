@@ -276,8 +276,7 @@ struct AccountCard: View {
             case (.otherAccount, _): ["Signed in to another account"]
             case (nil, _) where model.failure?.operation == .activate: [model.failure?.cause.presentation]
             case (nil, nil): refreshNotes
-            case (nil, let reading?) where model.usageIsStale: staleNotes(reading) + refreshNotes
-            case (nil, let reading?): currentNotes(reading) + (model.lastFailure?.operation == .refresh ? refreshNotes : [])
+            case (nil, let reading?): usageNotes(reading) + (model.usageIsStale || model.lastFailure?.operation == .refresh ? refreshNotes : [])
             }
         return parts.compactMap(\.self)
     }
@@ -293,23 +292,18 @@ struct AccountCard: View {
         }
     }
 
-    private func currentNotes(_ reading: AccountUsage) -> [String?] {
-        let hasReading = reading.windows.contains(where: reading.isCurrent) || reading.reportedRestriction?.label != nil || reading.unlimitedSpend != nil || reading.balance != nil
-        let blocks = [reading.reportedRestriction?.label, reading.retainedRestriction?.label.map { label in "Last report showed \(label.lowercased())" }]
-        return blocks + [reading.unlimitedSpend.map { "Spent \($0.formattedAmount)" }] + activity(of: reading) + [
-            hasReading ? nil : "Usage unavailable", reading.windows.allSatisfy(reading.isCurrent) ? nil : "Previous meters shown"
+    private func usageNotes(_ reading: AccountUsage) -> [String?] {
+        let stale = model.usageIsStale
+        let block = reading.reportedRestriction?.label
+        let previous = (stale ? block : nil) ?? reading.retainedRestriction?.label
+        let spend = reading.unlimitedSpend.map { stale ? "Last reported spend \($0.formattedAmount)" : "Spent \($0.formattedAmount)" }
+        let hasReading = block != nil || spend != nil || reading.balance != nil || reading.windows.contains(where: reading.isCurrent)
+        let activity: [String?] = reading.balance?.activityNotes(in: locale) ?? []
+        return [stale ? nil : block, previous.map { "Last report showed \($0.lowercased())" }, spend] + activity + [
+            stale || hasReading ? nil : "Usage unavailable", reading.windows.allSatisfy(reading.isCurrent) ? nil : "Previous meters shown",
+            stale ? "Last read \(reading.observedAt.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated).locale(locale)))" : nil
         ]
     }
-
-    private func staleNotes(_ reading: AccountUsage) -> [String?] {
-        let block = (reading.reportedRestriction?.label ?? reading.retainedRestriction?.label).map { label in "Last report showed \(label.lowercased())" }
-        return [block, reading.unlimitedSpend.map { "Last reported spend \($0.formattedAmount)" }] + activity(of: reading) + [
-            reading.windows.allSatisfy(reading.isCurrent) ? nil : "Previous meters shown",
-            "Last read \(reading.observedAt.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated).locale(locale)))"
-        ]
-    }
-
-    private func activity(of reading: AccountUsage) -> [String?] { reading.balance?.activityNotes(in: locale) ?? [] }
 
     private func providerGlyph(_ signIn: SignInCause?) -> some View {
         let store = menuBar.store

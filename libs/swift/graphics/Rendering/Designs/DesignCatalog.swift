@@ -5,20 +5,27 @@ internal import ShadingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct DesignCatalog: ExpressibleByDictionaryLiteral, Sendable {
-    package static let fields: Self = [
-        "field_combination": field_combination.self, "field_noise": field_noise.self, "field_ornament": field_ornament.self, "field_picture": field_picture.self, "field_pressing": field_pressing.self,
-        "field_ramp": field_ramp.self, "field_scatter": field_scatter.self, "field_shape": field_shape.self, "field_stroke": field_stroke.self, "field_time": field_time.self,
-        "field_touches": field_touches.self, "field_value": field_value.self
-    ]
+    package static let fields = Self([
+        field_combination.self, field_noise.self, field_ornament.self, field_picture.self, field_pressing.self, field_ramp.self, field_scatter.self, field_shape.self, field_stroke.self,
+        field_time.self, field_touches.self, field_value.self
+    ])
 
     private var types: OrderedDictionary<String, Any.Type>
     private var files: [URL: Result<any Sendable, RenderingError>]
 
-    private init(_ types: OrderedDictionary<String, Any.Type>, files: [URL: Result<any Sendable, RenderingError>] = [:]) { (self.types, self.files) = (types, files) }
+    private init(_ types: [(String, Any.Type)], files: [URL: Result<any Sendable, RenderingError>] = [:]) {
+        self.types = OrderedDictionary(types) { first, _ in first }
+        self.files = files
+    }
 
-    public init(dictionaryLiteral types: (String, Any.Type)...) { self.init(OrderedDictionary(types) { first, _ in first }) }
+    public init(dictionaryLiteral types: (String, Any.Type)...) { self.init(types) }
 
-    package init(opened files: [URL: Result<any Sendable, RenderingError>]) { self.init([:], files: files) }
+    public init(_ types: [Any.Type], under scope: Any.Type? = nil) {
+        let prefix = scope.map { Self.name(of: $0) + "_" } ?? ""
+        self.init(types.map { type in (prefix + Self.name(of: type), type) })
+    }
+
+    package init(opened files: [URL: Result<any Sendable, RenderingError>]) { self.init([], files: files) }
 
     public static func + (left: Self, right: Self) -> Self {
         var joined = left
@@ -40,8 +47,11 @@ extension DesignCatalog {
     func file(at url: URL) throws(RenderingError) -> (any Sendable)? { try files[url]?.get() }
 
     func tag(of type: Any.Type) -> (name: String, type: String?) {
+        types.elements.first { _, listed in listed == type }.map { name, _ -> (name: String, type: String?) in (name, nil) } ?? (Self.name(of: type), _mangledTypeName(type))
+    }
+
+    private static func name(of type: Any.Type) -> String {
         let words = String(describing: type).prefix { letter in letter != "<" }
-        let own = words.reduce("") { name, letter in name + (letter.isUppercase && name.last?.isLowercase == true ? "_" : "") + letter.lowercased() }
-        return types.elements.first { _, listed in listed == type }.map { name, _ -> (name: String, type: String?) in (name, nil) } ?? (own, _mangledTypeName(type))
+        return words.reduce("") { name, letter in name + (letter.isUppercase && name.last?.isLowercase == true ? "_" : "") + letter.lowercased() }
     }
 }

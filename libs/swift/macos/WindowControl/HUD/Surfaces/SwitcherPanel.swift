@@ -88,7 +88,7 @@ struct SwitcherPanelView: View {
     @State private var scroll = ScrollPosition(idType: SwitcherCandidate.Target.self)
 
     private var selected: SwitcherCandidate? { state.selectedCandidate }
-    private var defaultField: FocusField { state.input.focus == .search ? .search : .selection }
+    private var defaultField: FocusField { state.input.hold == nil ? .search : .selection }
     private var profiles: [SwitcherProfile] { policy.switcherProfiles.uniqued(on: \.slot) }
     private var capturesAreVisible: Bool { window.map { $0.isVisible && !$0.isOccluded } ?? false }
     private var isComposing: Bool { (NSApplication.shared.window(withWindowNumber: window?.windowNumber ?? 0)?.firstResponder as? any NSTextInputClient)?.hasMarkedText() == true }
@@ -127,7 +127,7 @@ struct SwitcherPanelView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let items = state.items
+            let items = state.groups.map(\.representative)
             let preview = hovered.flatMap { target in items.first { $0.target == target } } ?? selected
             let content = CGSize(width: max(0, geometry.size.width - 2 * theme.spacing.contentPadding), height: max(0, geometry.size.height - 2 * theme.spacing.contentPadding))
             let layout = SwitcherTileLayout(size: content, columns: policy.switcherColumns, theme: theme, configuration: configuration)
@@ -136,7 +136,7 @@ struct SwitcherPanelView: View {
                 search
                 profileBar
                 previewPane(preview)
-                roster(items, layout: layout)
+                roster(layout)
                 footer(count: items.count)
             }.padding(theme.spacing.contentPadding).frame(maxWidth: .infinity, maxHeight: .infinity).defaultFocus($field, defaultField).onChange(of: state.input, initial: true) { _, _ in
                 field = defaultField
@@ -236,22 +236,22 @@ struct SwitcherPanelView: View {
         ).accessibilityLabel(candidate.map { item in Text("Preview of \(item.names.label)", bundle: .module) } ?? Text(empty)).accessibilityValue(outcome?.status ?? Text("")).allowsHitTesting(false)
     }
 
-    private func roster(_ items: [SwitcherCandidate], layout: SwitcherTileLayout) -> some View {
-        let counts = state.groupCounts
-        return ScrollView(.horizontal) {
+    private func roster(_ layout: SwitcherTileLayout) -> some View {
+        ScrollView(.horizontal) {
             LazyHStack(alignment: .top, spacing: theme.spacing.item) {
-                ForEach(items, id: \.target) { candidate in
+                ForEach(state.groups, id: \.representative.target) { group in
+                    let candidate = group.representative
                     SwitcherTile(
-                        candidate: candidate, count: counts[candidate.id] ?? 1, desktop: state.desktop(of: candidate), isSelected: candidate.target == selected?.target,
-                        isHovered: candidate.target == hovered, layout: layout, borderWidthMultiplier: configuration.selectedBorderWidthMultiplier,
-                        picture: thumbnails.picture(of: candidate.target, .tile), session: state.id, send: send
+                        candidate: candidate, count: group.count, desktop: state.desktop(of: candidate), isSelected: candidate.target == selected?.target, isHovered: candidate.target == hovered,
+                        layout: layout, borderWidthMultiplier: configuration.selectedBorderWidthMultiplier, picture: thumbnails.picture(of: candidate.target, .tile), session: state.id, send: send
                     ).onHoverIntent(candidate.target, tracking: $hovered, dwell: .asymmetric)
                 }
             }.scrollTargetLayout()
         }.scrollPosition($scroll).onScrollTargetVisibilityChange(idType: SwitcherCandidate.Target.self) { visible = Set($0) }.scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize).fixedSize(
             horizontal: false, vertical: true
-        ).focusable(!items.isEmpty).focusEffectDisabled().focused($field, equals: .selection).accessibilityLabel(Text("Window results", bundle: .module)).onChange(of: selected?.target, initial: true)
-        { _, target in
+        ).focusable(!state.groups.isEmpty).focusEffectDisabled().focused($field, equals: .selection).accessibilityLabel(Text("Window results", bundle: .module)).onChange(
+            of: selected?.target, initial: true
+        ) { _, target in
             switch target {
             case let item?: scroll.scrollTo(id: item, anchor: .center)
             case nil: ()

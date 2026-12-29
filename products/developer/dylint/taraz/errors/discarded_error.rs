@@ -23,7 +23,7 @@ use rustc_middle::ty::print::with_forced_trimmed_paths;
 use rustc_span::{Span, Symbol};
 
 use crate::bodies::{fn_item_value, receiver_and_arguments};
-use crate::definitions::{associated_trait, path, paths};
+use crate::definitions::{associated_trait, option_result_methods, path, paths};
 use crate::errors::classification::{Cause, body_output, failure_cause, singular, unread, untyped_kind};
 use crate::origins::expanded_externally;
 use crate::places::pattern_variant;
@@ -91,66 +91,29 @@ fn report<'tcx>(cx: &LateContext<'tcx>, node: HirId, span: Span, discard: Discar
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-lint!(|tcx, _| {
-    let methods: [(&[&str], _); _] = [
-        (
-            &[
-                "core::result::Result::unwrap_or",
-                "core::option::Option::unwrap_or",
-                "core::result::Result::unwrap_or_default",
-                "core::option::Option::unwrap_or_default",
-                "core::result::Result::map_or",
-                "core::option::Option::map_or",
-                "core::result::Result::map_or_default",
-                "core::option::Option::map_or_default",
-            ],
-            Some((Discard::Fallback, Gate::Always)),
-        ),
-        (
-            &["core::result::Result::unwrap_or_else", "core::option::Option::unwrap_or_else", "core::result::Result::map_or_else", "core::option::Option::map_or_else"],
-            Some((Discard::Fallback, Gate::Unread)),
-        ),
-
-        (
-            &[
-                "core::result::Result::or",
-                "core::option::Option::or",
-                "core::option::Option::xor",
-                "core::option::Option::reduce",
-                "core::result::Result::or_else",
-                "core::option::Option::or_else",
-                "core::option::Option::get_or_try_insert_with",
-            ],
-            Some((Discard::Success, Gate::Succeeds)),
-        ),
-        (&["core::result::Result::ok"], Some((Discard::Absence, Gate::Relayed))),
-
-        (
-            &[
-                "core::result::Result::is_ok",
-                "core::option::Option::is_some",
-                "core::result::Result::is_err",
-                "core::option::Option::is_none",
-                "core::result::Result::is_ok_and",
-                "core::option::Option::is_some_and",
-                "core::option::Option::is_none_or",
-            ],
-            Some((Discard::View, Gate::Always)),
-        ),
-        (&["core::result::Result::is_err_and"], Some((Discard::View, Gate::Unread))),
-
-        (
-            &["core::result::Result::iter", "core::option::Option::iter", "core::result::Result::iter_mut", "core::option::Option::iter_mut", "core::iter::IntoIterator::into_iter"],
-            Some((Discard::Iterated, Gate::Always)),
-        ),
-
-        (&["tokio::sync::broadcast::Sender::send", "tokio::sync::oneshot::Sender::send"], None),
-    ];
-} Pass {
+lint!(|tcx, _| Pass {
     exit_code: Option<DefId> = path(tcx, PathNS::Type, "std::process::ExitCode"),
-    methods: FxHashMap<DefId, Option<(Discard, Gate)>> = methods
-        .into_iter()
-        .flat_map(|(listed, classification)| paths(tcx, PathNS::Value, listed).into_iter().map(move |method| (method, classification)))
+    methods: FxHashMap<DefId, Option<(Discard, Gate)>> = option_result_methods(tcx)
+        .filter_map(|(method, _, name)| {
+            let classified = match name {
+                sym::unwrap_or | sym::unwrap_or_default | sym::map_or => Some((Discard::Fallback, Gate::Always)),
+                sym::unwrap_or_else | sym::map_or_else => Some((Discard::Fallback, Gate::Unread)),
+                sym::or | sym::reduce | sym::or_else => Some((Discard::Success, Gate::Succeeds)),
+                sym::ok => Some((Discard::Absence, Gate::Relayed)),
+                sym::is_ok | sym::is_some | sym::is_err | sym::is_none | sym::is_some_and | sym::is_none_or => Some((Discard::View, Gate::Always)),
+                sym::iter | sym::iter_mut => Some((Discard::Iterated, Gate::Always)),
+                _ => match name.as_str() {
+                    "map_or_default" => Some((Discard::Fallback, Gate::Always)),
+                    "xor" | "get_or_try_insert_with" => Some((Discard::Success, Gate::Succeeds)),
+                    "is_ok_and" => Some((Discard::View, Gate::Always)),
+                    "is_err_and" => Some((Discard::View, Gate::Unread)),
+                    _ => None,
+                },
+            }?;
+            Some((method, Some(classified)))
+        })
+        .chain(tcx.lang_items().into_iter_fn().map(|method| (method, Some((Discard::Iterated, Gate::Always)))))
+        .chain(paths(tcx, PathNS::Value, &["tokio::sync::broadcast::Sender::send", "tokio::sync::oneshot::Sender::send"]).into_iter().map(|method| (method, None)))
         .collect(),
     query_results: FxHashSet<DefId> = paths(tcx, PathNS::Type, &["itertools::structs::ExactlyOneError", "itertools::structs::AllEqualValueError"]),
     inspect_err: Option<DefId> = path(tcx, PathNS::Value, "core::result::Result::inspect_err"),

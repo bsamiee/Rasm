@@ -37,12 +37,18 @@ pub enum PlanarError {
     Flattening { tolerance: StrictlyPositiveFinite },
 
     #[error("offset loop indexing failed")]
-    OffsetIndex { source: StaticAABB2DIndexBuildError },
+    OffsetIndex {
+        #[from]
+        source: StaticAABB2DIndexBuildError,
+    },
 
     #[error("{} constraint segments cross another, first from {} to {}", .segments.len(), .segments.first()[0], .segments.first()[1])]
     Crossing { segments: NEVec<[Point2<f64>; 2]> },
     #[error("{}", sites.iter().map(|(site, source)| fmt::from_fn(move |formatter| write!(formatter, "site {site} is refused as {source}"))).format(", "))]
     Insertion { sites: NEVec<(usize, InsertionError)> },
     #[error("triangulation refused positions")]
-    Extent { source: InsertionError },
+    Extent {
+        #[from]
+        source: InsertionError,
+    },
 }

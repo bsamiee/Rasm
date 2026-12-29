@@ -5,12 +5,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use bstr::BString;
-use either::Either::{Left, Right};
-use itertools::Itertools as _;
+use itertools::{Either, Itertools as _};
 use serde_with::DisplayFromStr;
 use tempfile::{Builder, NamedTempFile};
 
-use crate::command::{attempt, git, run};
+use crate::command::{attempt, run};
 use crate::{GitError, Worktree};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -84,10 +83,9 @@ impl<'tree> Patch<'tree> {
         };
         let outcomes = paths(&forward).zip(paths(&reversed).rev()).map(|(path, reverse)| {
             let name = BString::from(path);
-            let refused = select(path, &[])?.break_value().map(|reason| select(reverse, &["--check", "--reverse"]).map(|check| check.is_break().then_some(reason))).transpose()?.flatten();
-            Ok::<_, GitError>(match refused {
-                None => Left(name),
-                Some(reason) => Right((name, reason)),
+            Ok::<_, GitError>(match select(path, &[])? {
+                Break(reason) if select(reverse, &["--check", "--reverse"])?.is_break() => Either::Right((name, reason)),
+                Continue(_) | Break(_) => Either::Left(name),
             })
         });
         let (applied, (files, reasons)): (Vec<_>, (Vec<_>, Vec<_>)) = outcomes.process_results(|results| results.partition_map(core::convert::identity))?;
@@ -100,7 +98,7 @@ impl<'tree> Patch<'tree> {
     fn statistics(&self, options: impl IntoIterator<Item = &'static str>) -> Result<Vec<u8>, GitError> { self.run(iter::chain(["--numstat", "-z"], options)) }
 
     fn run(&self, options: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Result<Vec<u8>, GitError> {
-        run(git(self.worktree, &["apply"]).current_dir(self.directory).env("GIT_WORK_TREE", self.directory).args(options).arg("--").arg(self.file.path()))
+        run(self.worktree.git(&["apply"]).current_dir(self.directory).env("GIT_WORK_TREE", self.directory).args(options).arg("--").arg(self.file.path()))
     }
 }
 

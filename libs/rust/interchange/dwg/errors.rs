@@ -32,7 +32,7 @@ pub enum CadError {
         AuditLocation::Reference { owner, target } => write!(formatter, "\nreference {owner} to {target}: {message}"),
     })))]
     Audit { issues: NEVec<AuditIssue> },
-    #[error("DXF save drops architecture records{}", fmt::from_fn(|formatter| .records.iter().try_for_each(|record| write!(formatter, "\n{} {}: {}", record.name, record.handle, record.reason))))]
+    #[error("DXF save drops toolset records{}", fmt::from_fn(|formatter| .records.iter().try_for_each(|record| write!(formatter, "\n{} {}: {}", record.name, record.handle, record.reason))))]
     Omitted { records: NEVec<DxfOmission> },
 
     #[cfg(feature = "drawing")]

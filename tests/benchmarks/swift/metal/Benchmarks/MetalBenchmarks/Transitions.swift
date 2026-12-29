@@ -1,3 +1,4 @@
+internal import Containers
 internal import CoreGraphics
 internal import Effects
 internal import EffectsLayout
@@ -11,12 +12,10 @@ internal import simd
 
 extension Workload {
     private init<Drawn: RenderedTransition>(_ transition: Drawn, _ regime: String, reading maps: @escaping @Sendable (Stage) async throws(any Error) -> TransitionMaps = { _ in TransitionMaps() }) {
-        self = Self(String(describing: Drawn.self), regime) { stage in
+        self = Self(Drawn.self, regime) { stage in
             let maps = try await maps(stage)
             return { step, graph throws(RenderingError) in
-                try transition.encode(
-                    from: stage.photographs[0], progress: step.isMultiple(of: 2) ? 0.4 : 0.6, into: stage.output, graph: &graph, to: stage.photographs[1], reading: maps,
-                    in: EffectFrame(covering: stage.output))
+                try transition.encode(from: stage.photograph(at: 0), progress: step.isMultiple(of: 2) ? 0.4 : 0.6, into: stage.output, graph: &graph, to: stage.photograph(at: 1), reading: maps)
             }
         }.shows(light: 0.02...2.5, detail: 0.005...3, changed: 0.1...1)
     }
@@ -31,7 +30,8 @@ extension Workload {
         flats.map { name, transition in Self(transition, name) }
         Self(PictureTransition<FlatGeometry>.zoom.with { moving in moving.scene.frame.taps = 32 }, "zoom-32-taps")
         Self(PictureTransition<FlatGeometry>.whip.with { moving in moving.scene.frame.taps = 32 }, "whip-32-taps")
-        Self(PictureTransition<FlatGeometry>.defocus.with { lens in lens.scene.camera.defocus = 40 / 1_080 }, "defocus-40-pixels")
+        let extent = SIMD2<Float>(Stage.fullHD)
+        Self(PictureTransition<FlatGeometry>.defocus.with { lens in lens.scene.camera.defocus = 40 / extent.y }, "defocus-40-pixels")
         Self(PictureTransition<FlatGeometry>.depth.with { push in push.scene.camera.steps = 8 }, "depth-8-steps") { stage in
             let distances = try await stage.distances()
             return TransitionMaps(sourceDepth: distances, destinationDepth: distances)
@@ -41,7 +41,7 @@ extension Workload {
         Self(PictureTransition<effect_transition_page>.pagePeel, "page-peel")
         Self(
             PictureTransition<FlatGeometry>.motionMorph.with { morph in
-                let field = shading_motion_field(across: SIMD2(1_920, 0), down: SIMD2(0, 1_080), span: 1, moment: 0, confident: 0, fit: .stretched)
+                let field = shading_motion_field(across: SIMD2(extent.x, 0), down: SIMD2(0, extent.y), span: 1, moment: 0, confident: 0, fit: .stretched)
                 (morph.scene.motion, morph.scene.returning) = (field, field)
                 morph.scene.returning.span = -1
             }, "morph-by-motion"
@@ -63,18 +63,19 @@ extension Workload {
         Self(covered, "covered-by-light")
         Self(
             covered.with { pieces in
+                let side = 128
                 pieces.pairing = .points(
-                    (0..<16_384).map { index in
-                        let (across, down) = (Double(index % 128) / 128, Double(index / 128) / 128)
+                    (0..<(side * side)).map { index in
+                        let (across, down) = (Double(index % side) / Double(side), Double(index / side) / Double(side))
                         return PictureParticles.Pair(from: UnitPoint(x: across, y: down), to: UnitPoint(x: 1 - down, y: across))
                     })
             }, "by-points")
-        Self("PictureParticles", "sorted-by-light") { stage in
+        Self(PictureParticles.self, "sorted-by-light") { stage in
             let ring = try FrameRing(device: stage.device, label: "Sorting")
             let frame = EffectFrame(covering: stage.output)
-            let sorted = try await covered.sorting(stage.photographs[0], to: stage.photographs[1], over: stage.size, in: frame, on: ring)
+            let sorted = try await covered.sorting(stage.photograph(at: 0), to: stage.photograph(at: 1), over: stage.size, in: frame, on: ring)
             return { step, graph throws(RenderingError) in
-                try sorted.encode(from: stage.photographs[0], progress: step.isMultiple(of: 2) ? 0.4 : 0.6, into: stage.output, graph: &graph, to: stage.photographs[1], in: frame)
+                try sorted.encode(from: stage.photograph(at: 0), progress: step.isMultiple(of: 2) ? 0.4 : 0.6, into: stage.output, graph: &graph, to: stage.photograph(at: 1), in: frame)
             }
         }
     }

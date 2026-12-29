@@ -106,19 +106,19 @@ where
         };
         DMatrix::from_vec(items, sites, variables.add_all(permitted.iter().map(|&permitted| definition.clone().max(u8::from(permitted)))))
     };
-    let (mut objective, constraints) = model(&mut variables, &shares);
+    let (objective, constraints) = model(&mut variables, &shares);
     let integer = variables.iter_variables_with_def().any(|(_, definition)| definition.is_integer());
     let added = variables.iter_variables_with_def().skip(shares.len()).map(|(added, _)| added).collect::<Box<[_]>>();
-    objective.add_mul(1.0, weighted(izip!(costs, &permitted, &shares)));
+    let objective = objective + weighted(izip!(costs, &permitted, &shares));
     let mut problem = configure(variables.minimise(&objective).using(solver)).map_err(OptimizeError::from)?;
 
     let bounds = iter::zip(shares.row_iter(), permitted.row_iter())
         .map(|(row, permitted)| {
             let total = iter::zip(&row, &permitted).filter_map(|(&share, &permitted)| permitted.then_some(share)).sum::<Expression>();
             match coverage.last {
-                last if last <= coverage.start => [Some(problem.add_constraint(total.eq(last))), None],
-                f64::INFINITY => [Some(problem.add_constraint(total.geq(coverage.start))), None],
-                last => [Some(problem.add_constraint(total.clone().geq(coverage.start))), Some(problem.add_constraint(total.leq(last)))],
+                last if last <= coverage.start => (problem.add_constraint(total.eq(last)), None),
+                f64::INFINITY => (problem.add_constraint(total.geq(coverage.start)), None),
+                last => (problem.add_constraint(total.clone().geq(coverage.start)), Some(problem.add_constraint(total.leq(last)))),
             }
         })
         .collect::<Vec<_>>();
@@ -139,7 +139,7 @@ where
             let dual = solution.compute_dual();
             Duals {
                 capacities: DMatrix::from_row_iterator(resources.len(), sites, limits.into_iter().map(|limit| limit.map_or_default(|row| dual.dual(row)))),
-                coverage: DVector::from_iterator(items, bounds.into_iter().map(|item_bounds| item_bounds.into_iter().flatten().map(|row| dual.dual(row)).sum())),
+                coverage: DVector::from_iterator(items, bounds.into_iter().map(|(lower, upper)| dual.dual(lower) + upper.map_or_default(|row| dual.dual(row)))),
                 constraints: rows.into_iter().map(|row| dual.dual(row)).collect(),
             }
         }),

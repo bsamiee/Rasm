@@ -28,7 +28,7 @@ use usvg::{
 use validated::Validated;
 
 use crate::errors::{Feature, Lookup, Subject, validated, within};
-use crate::graphics::{colored, directed, filled, located, oriented, transformed};
+use crate::graphics::{colored, directed, filled, located, oriented};
 use crate::paths::units;
 use crate::text::{Label, Lettering, Typesetter, attributes, labelled};
 use crate::{DraftingError, Graphics};
@@ -412,7 +412,7 @@ pub(crate) fn draw(
         .map(|name| Err::<(), _>(DraftingError::Unknown { lookup: Lookup::Slot, name: name.clone() }))
         .collect::<Validated<(), _>>();
 
-    let placed = style.mask(definition.extent).map_err(NEVec::from).and_then(|mask| transformed(Graphics { elements: definition.elements.clone(), masks: vec![mask] }, basis));
+    let placed = style.mask(definition.extent).map_err(NEVec::from).and_then(|mask| Graphics { elements: definition.elements.clone(), masks: vec![mask] }.transformed(basis));
     let set = definition
         .slots
         .iter()

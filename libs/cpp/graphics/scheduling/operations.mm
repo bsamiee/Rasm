@@ -441,7 +441,13 @@ public:
 
     Lowering(Lowering&&) = delete;
 
-    ~Lowering() { cache_->give(std::move(plans_)); }
+    ~Lowering() {
+        std::ranges::for_each(mark_, [this](id<MTLBuffer> _Nullable mark) {
+            const bool written = borrowed(static_cast<const std::uint32_t*>(mark.contents)).value_or(0U) != 0U;
+            retire(mark == nil || written, written);
+        });
+        cache_->give(std::move(plans_));
+    }
 
     auto state(const Operation& operation, std::size_t index) -> std::expected<void, Failure> {
         const auto pairs = operation.stream != nullptr ? streams_.try_emplace(operation.stream, operation.stream->pairs_).first->second : std::vector<Stream::Pair>{};
@@ -464,7 +470,8 @@ public:
 
     auto timed(const Queue& queue, const Submission& trial = {}) const -> std::expected<double, Failure>;
 
-    auto commit() -> void {
+    auto commit(id<MTLBuffer> _Nullable mark) -> void {
+        mark_.emplace(mark);
         std::ranges::for_each(streams_, [](auto& row) static { row.first->pairs_ = row.second; });
         std::ranges::for_each(handed_, [](const Handed& made) static { made.bound.get().resource = made.resource; });
     }
@@ -540,6 +547,7 @@ private:
     std::map<std::uint32_t, id<MTLResource>> kept_{};
     std::vector<Prepared> fresh_{};
     std::vector<Handed> handed_{};
+    std::optional<id<MTLBuffer> _Nullable> mark_{};
     Transients scratch_{};
     std::uint64_t scratch_key_{};
     std::size_t passes_{};
@@ -1001,18 +1009,14 @@ auto Queue::lowered(std::span<const Operation> operations, bool ahead, bool lent
 }
 
 auto Queue::recorded(std::span<const Operation> operations, bool marked, bool lent, std::optional<const Submission&> running) const -> std::expected<Recording, Failure> {
-    return lowered(operations, false, lent).and_then([&](const std::shared_ptr<Lowering>& lowering) {
+    return lowered(operations, false, lent).and_then([&](std::shared_ptr<Lowering> lowering) {
         const auto measured = [&](const Submission& submission) {
             return lowering->timed(*this, {.pace = submission.pace, .cancelled = submission.cancelled, .memory = submission.memory}).transform([](double) static {});
         };
         return each(running, measured).and_then([&] { return lowering->steps(); }).and_then([&](std::vector<Step> steps) {
             const auto finished = [&](id<MTLBuffer> _Nullable mark) {
-                const auto retire = [lowering, mark](const void*) {
-                    const auto written = borrowed(static_cast<const std::uint32_t*>(mark.contents)).value_or(0U);
-                    lowering->retire(mark == nil || written != 0U, written != 0U);
-                };
-                lowering->commit();
-                return Recording{.steps = std::move(steps), .retained = std::shared_ptr<const void>{nullptr, retire}};
+                lowering->commit(mark);
+                return Recording{.steps = std::move(steps), .retained = std::move(lowering)};
             };
             const auto watched = [&](id<MTLBuffer> mark) {
                 *static_cast<std::uint32_t*>(mark.contents) = 0U;

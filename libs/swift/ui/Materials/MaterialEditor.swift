@@ -16,36 +16,23 @@ public struct MaterialEditor: View {
 
     private struct Measured: Equatable {
         let design: ObjectIdentifier
-        let meters: Double?
+        let meters: Float?
     }
 
-    private enum Look: Hashable {
-        case face
-        case grazing
-        case close
-        case corner
-        case all
-
-        var views: [material_view] {
-            switch self {
-            case .face: [.face]
-            case .grazing: [.grazing]
-            case .close: [.close]
-            case .corner: [.corner]
-            case .all: [.face, .grazing, .close, .corner]
-            }
-        }
-    }
+    private static let angles: [(name: LocalizedStringResource, view: material_view)] = [
+        (LocalizedStringResource("Face", bundle: .module), .face), (LocalizedStringResource("Grazing", bundle: .module), .grazing), (LocalizedStringResource("Close-up", bundle: .module), .close),
+        (LocalizedStringResource("Corner", bundle: .module), .corner)
+    ]
 
     @Environment(\.theme) private var theme
     @Binding private var history: History<MaterialDesign>
     @State private var pane = Pane.controls
     @State private var variant: String?
     @State private var typed: (text: String, design: MaterialDesign, refusal: RenderingError?)?
-    @State private var meters: Double?
+    @State private var meters: Float?
     @State private var form: MaterialPreview.Form? = .tile
-    @State private var look = Look.face
-    @State private var widths: [Double] = []
+    @State private var angle: Int? = MaterialEditor.angles.indices.first
+    @State private var widths: [Float] = []
     @State private var isFinding = false
     @State private var isExporting = false
     private let search: MaterialSearch?
@@ -64,7 +51,7 @@ public struct MaterialEditor: View {
                     }.pickerStyle(.segmented).labelsHidden()
                     Button(LocalizedStringResource("Open a material", bundle: .module), systemImage: "magnifyingglass") { isFinding = true }
                     Button(LocalizedStringResource("Export material", bundle: .module), systemImage: "square.and.arrow.up") { isExporting = true }.popover(isPresented: $isExporting) {
-                        MaterialExporter(design: shown, meters: meters.map { meters in Float(meters) })
+                        MaterialExporter(design: shown, meters: meters)
                     }
                 }.labelStyle(.iconOnly)
                 switch pane {
@@ -80,12 +67,9 @@ public struct MaterialEditor: View {
                         Text("Cube", bundle: .module).tag(MaterialPreview.Form?.some(.cube))
                         Text("Layer", bundle: .module).tag(MaterialPreview.Form?.none)
                     }
-                    Picker(LocalizedStringResource("View", bundle: .module), selection: $look) {
-                        Text("Face", bundle: .module).tag(Look.face)
-                        Text("Grazing", bundle: .module).tag(Look.grazing)
-                        Text("Close-up", bundle: .module).tag(Look.close)
-                        Text("Corner", bundle: .module).tag(Look.corner)
-                        Text("Contact sheet", bundle: .module).tag(Look.all)
+                    Picker(LocalizedStringResource("View", bundle: .module), selection: $angle) {
+                        ForEach(Self.angles.enumerated(), id: \.offset) { index, angle in Text(angle.name).tag(Int?.some(index)) }
+                        Text("Contact sheet", bundle: .module).tag(Int?.none)
                     }.disabled(form == nil)
                     Button(LocalizedStringResource("Reload images", bundle: .module), systemImage: "arrow.clockwise") { restate(history.current.text, isContinuing: true) }.labelStyle(.iconOnly)
                 }
@@ -102,8 +86,8 @@ public struct MaterialEditor: View {
                     }.labelStyle(.iconOnly).fixedSize().disabled(widths.isEmpty)
                 }
                 switch form {
-                case let form?: MaterialPreview(shown, as: form, spanning: meters.map { meters in Float(meters) }, seen: look.views, by: studio)
-                case nil: MaterialLayer(design: shown, meters: meters.map { meters in Float(meters) })
+                case let form?: MaterialPreview(shown, as: form, spanning: meters, seen: angle.map { index in [Self.angles[index].view] } ?? Self.angles.map(\.view), by: studio)
+                case nil: MaterialLayer(design: shown, meters: meters)
                 }
             }.padding(theme.spacing.sm).frame(maxWidth: .infinity, maxHeight: .infinity)
         }.task(id: Measured(design: ObjectIdentifier(shown), meters: meters)) { widths = await Self.widths(closing: shown, near: meters) }.sheet(isPresented: $isFinding) {
@@ -114,13 +98,13 @@ public struct MaterialEditor: View {
         }
     }
 
-    private static func widths(closing design: MaterialDesign, near meters: Double?) async -> [Double] {
+    private static func widths(closing design: MaterialDesign, near meters: Float?) async -> [Float] {
         do throws(RenderingError) {
             let program = try await design.program
             let patterns = try await program.spacings().map(\.steps)
-            let sizes = design.library.widths(closing: patterns, near: material_tile(width: meters.map { meters in Float(meters) } ?? program.width, height: 0, stretch: 0))
+            let sizes = design.library.widths(closing: patterns, near: material_tile(width: meters ?? program.width, height: 0, stretch: 0))
             let known: Set<Float> = Set([sizes.shorter, sizes.longer].filter { width in width > 0 })
-            return patterns.isEmpty ? [] : known.sorted().map { width in Double("\(width)") ?? Double(width) }
+            return patterns.isEmpty ? [] : known.sorted()
         } catch { return [] }
     }
 

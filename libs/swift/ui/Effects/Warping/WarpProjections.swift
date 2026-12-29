@@ -171,6 +171,7 @@ extension Warp {
         public var p1: CGFloat = 0
         public var p2: CGFloat = 0
         public var k3: CGFloat = 0
+        public var k4: CGFloat = 0
         public var zoom: CGFloat = 1
         public var fit: CGFloat = 1
         public var direction: Direction = .distort
@@ -178,8 +179,8 @@ extension Warp {
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
             let extent = frame.bounds.size.extent
-            let lens = shading_camera_folding(shading_camera_distortion(k1: Float(k1), k2: Float(k2), p1: Float(p1), p2: Float(p2), k3: Float(k3), k4: 0, fold: 0))
-            let window = window(of: lens, extent: extent)
+            let lens = shading_camera_folding(shading_camera_distortion(k1: Float(k1), k2: Float(k2), p1: Float(p1), p2: Float(p2), k3: Float(k3), k4: Float(k4), fold: 0))
+            let window = window(of: lens, extent: extent, pixels: frame.pixels)
             let radius = simd_length(extent) / 2
             func projection(center: SIMD2<Float>, scale: SIMD2<Float>, isBent: Bool) -> shading_camera_lens {
                 shading_camera_lens(
@@ -191,22 +192,23 @@ extension Warp {
             return [WarpMap(imaging_warp_lens(map: .init(), output: shown, input: held, turn: SIMD4(0, 0, 0, 1)))]
         }
 
-        private func window(of lens: shading_camera_distortion, extent: SIMD2<Float>) -> (center: SIMD2<Float>, scale: SIMD2<Float>) {
+        private func window(of lens: shading_camera_distortion, extent: SIMD2<Float>, pixels: SIMD2<Int>) -> (center: SIMD2<Float>, scale: SIMD2<Float>) {
             let zoom = Float(max(0.01, zoom))
             let fit = Float(min(max(0, fit), 1))
             let base: (center: SIMD2<Float>, scale: SIMD2<Float>) = (.zero, SIMD2(repeating: 1 / zoom))
             func fitted() -> (center: SIMD2<Float>, scale: SIMD2<Float>) {
                 let aspect = extent / simd_length(extent)
-                let steps = 32
-                let offsets = (0...steps).map { 2 * Float($0) / Float(steps) - 1 }
-                func map(_ point: SIMD2<Float>) -> SIMD2<Float>? {
-                    let place = direction == .distort ? shading_camera_undistorted(lens, point) : shading_camera_distorted(lens, point)
-                    return place.x.isFinite && place.y.isFinite ? place : nil
-                }
                 func edge(_ normal: SIMD2<Float>) -> Float? {
                     let tangent = SIMD2(normal.y, normal.x)
-                    let samples = offsets.compactMap { offset in map((normal + offset * tangent) * aspect).map { simd_dot($0, normal) } }
-                    return samples.count == offsets.count ? samples.min() : nil
+                    let steps = max(1, normal.x == 0 ? pixels.x : pixels.y)
+                    return (0...steps).reduce(Float?.some(.infinity)) { least, step in
+                        least.flatMap { least in
+                            let offset = 2 * Float(step) / Float(steps) - 1
+                            let point = (normal + offset * tangent) * aspect
+                            let place = direction == .distort ? shading_camera_undistorted(lens, point) : shading_camera_distorted(lens, point)
+                            return place.x.isFinite && place.y.isFinite ? min(least, simd_dot(place, normal)) : nil
+                        }
+                    }
                 }
                 switch (edge(SIMD2(-1, 0)), edge(SIMD2(1, 0)), edge(SIMD2(0, -1)), edge(SIMD2(0, 1))) {
                 case (let left?, let right?, let top?, let bottom?) where left + right > 0 && top + bottom > 0:
@@ -218,7 +220,7 @@ extension Warp {
                 default: return base
                 }
             }
-            return fit > 0 && extent.x.isFinite && extent.y.isFinite && extent.x > 0 && extent.y > 0 ? fitted() : base
+            return fit > 0 && shading_camera_bends(lens) && extent.x.isFinite && extent.y.isFinite && extent.x > 0 && extent.y > 0 ? fitted() : base
         }
     }
 }

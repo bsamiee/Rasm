@@ -91,11 +91,9 @@ public final class ForegroundWindows: Sendable {
             let area = MTLRegionMake2D(Int(origin.x), Int(origin.y), picture.width, picture.height)
             try graph.encode(.copy(from: coverage[current], region: area, to: covered))
         }
-        let read: [imaging_foreground_role: Pass.Plan.Resource?] = [
-            .picture: .texture(picture), .matte: .texture(matte), .scene: scene.map { .texture($0) }, .front: .texture(front), .back: .texture(back), .coverage: covered.map { .texture($0) }
-        ]
+        let read: [imaging_foreground_role: (any MTLTexture)?] = [.picture: picture, .matte: matte, .scene: scene, .front: front, .back: back, .coverage: covered]
         let role: imaging_foreground_role = scene == nil ? .cutout : .composed
-        try graph.encode(settings.plan(size: SIMD2(picture.width, picture.height), reading: read, writing: [role: .texture(output)]))
+        try graph.encode(settings.plan(size: SIMD2(picture.width, picture.height), reading: read.resources, writing: [role: .texture(output)]))
     }
 }
 
@@ -119,14 +117,11 @@ extension imaging_foreground {
         let reading: [imaging_foreground_role: (any MTLTexture)?] = [.picture: picture, .matte: matte, .scene: scene, .cutout: parts?.cutout, .backdrop: parts?.backdrop, .motion: motion?.picture]
         var record = self
         (record.motion, record.interval) = (motion?.field ?? shading_motion_field(), interval)
-        return record.plan(size: SIMD2(picture.width, picture.height), reading: reading.mapValues { texture in texture.map { .texture($0) } },
-            writing: results.mapValues { texture in .texture(texture) }, on: stream, step: step)
+        return record.plan(size: SIMD2(picture.width, picture.height), reading: reading.resources, writing: results.mapValues { texture in .texture(texture) }, on: stream, step: step)
     }
 
     public func plan(
-        size: SIMD2<Int>, reading: [imaging_foreground_role: Pass.Plan.Resource?], writing: [imaging_foreground_role: Pass.Plan.Resource] = [:],
-        making: Set<imaging_foreground_role> = [], on stream: Pass.Plan.Stream? = nil, step: Int? = nil
-    ) -> Pass.Plan {
-        Pass.Plan(unsafe imaging_foreground_plan, self, size: size, reading: reading, writing: writing, making: making, stream: stream, step: step, library: .imaging)
-    }
+        size: SIMD2<Int>, reading: [imaging_foreground_role: Pass.Plan.Resource?], writing: [imaging_foreground_role: Pass.Plan.Resource] = [:], making: Set<imaging_foreground_role> = [],
+        on stream: Pass.Plan.Stream? = nil, step: Int? = nil
+    ) -> Pass.Plan { Pass.Plan(unsafe imaging_foreground_plan, self, size: size, reading: reading, writing: writing, making: making, stream: stream, step: step, library: .imaging) }
 }

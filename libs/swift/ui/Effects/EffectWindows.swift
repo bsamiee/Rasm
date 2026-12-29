@@ -1,5 +1,6 @@
 internal import AsyncAlgorithms
 internal import Concurrency
+internal import Containers
 internal import CoreGraphics
 internal import Imaging
 @unsafe @preconcurrency internal import Metal
@@ -9,13 +10,11 @@ internal import ShadingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct EffectSurvey: Equatable, Sendable {
-    private static let longestSide = 1 << 11
-
     let size: SIMD2<Int>
     let halvings: Int
     var isTaken = false
 
-    init(of size: SIMD2<Int>) { (self.size, halvings) = (size, max(1, Int.bitWidth - ((size.max() - 1) / Self.longestSide).leadingZeroBitCount)) }
+    init(of size: SIMD2<Int>) { (self.size, halvings) = (size, PictureWindows.halvings(of: size)) }
 
     var small: SIMD2<Int> { pointwiseMax(size &>> SIMD2(repeating: halvings), .one) }
 }
@@ -49,9 +48,8 @@ extension EffectFrame {
 // --- [STANDING]
 
 extension EffectTextures {
-    func standing<Owner, Role: Hashable & Sendable>(
-        _: Owner.Type, _ formats: [Role: MTLPixelFormat], size: SIMD2<Int>, in graph: borrowing PassGraph
-    ) throws(RenderingError) -> [Role: any MTLTexture] {
+    func standing<Owner, Role: Hashable & Sendable>(_: Owner.Type, _ formats: [Role: MTLPixelFormat], size: SIMD2<Int>, in graph: borrowing PassGraph) throws(RenderingError) -> [Role: any MTLTexture]
+    {
         try session.resources(of: Standing<Owner>.self, for: .init(size.x, size.y), in: graph) { allocator throws(RenderingError) in
             try formats.mapKeyedValues { _, format throws(RenderingError) in try allocator.texture(width: size.x, height: size.y, pixelFormat: format, label: "Effects.Standing") }
         }
@@ -65,7 +63,7 @@ extension ComputeEffectSession {
         let (ring, output, size) = (frame.queue.ring, frame.texture, SIMD2(frame.texture.width, frame.texture.height))
         let survey = EffectSurvey(of: size)
         let held = whole.with { frame in frame.survey = survey }
-        let windows = try PictureWindows(dividing: size, reading: size.x * size.y > PictureWindows.atOnce ? effect.reach(in: held) : .whole)
+        let windows = try PictureWindows(dividing: size) { () throws(RenderingError) in try effect.reach(in: held) }
 
         func drawing(_ label: String, _ encode: (inout PassGraph) throws(RenderingError) -> Void) async throws(RenderingError) -> GPUSubmission {
             try await ring.submit(label: label, pace: frame.pace, encode: encode)
@@ -82,7 +80,7 @@ extension ComputeEffectSession {
             }.completion()
         }
         func sweep(_ sweep: EffectSweep) async throws(RenderingError) {
-            try await PictureWindows(dividing: size, reading: sweep.reach).windows().async.forEach { window async throws(RenderingError) in
+            try await PictureWindows(dividing: size) { sweep.reach }.windows().async.forEach { window async throws(RenderingError) in
                 _ = try await drawing("Effects.Sweep") { graph throws(RenderingError) in
                     let light = try picture.map { picture throws(RenderingError) in try graph.cut(picture.texture, to: window.drawn) }
                     try sweep.encode(EffectTextures(source: light, destination: light ?? output, session: self), held.part(window), window, &graph)

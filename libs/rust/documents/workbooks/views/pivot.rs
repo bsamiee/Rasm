@@ -4,8 +4,7 @@ use formualizer_common::LiteralValue;
 use indexmap::map::Entry;
 use indexmap::{IndexMap, IndexSet};
 use itertools::Itertools as _;
-use serde::ser::SerializeStruct as _;
-use serde::{Serialize, Serializer};
+use serde::Serialize;
 use uuid::Uuid;
 
 use super::{GroupBy, Selection};
@@ -55,21 +54,7 @@ pub struct Pivot<'workspace> {
     column_parents: Vec<Option<usize>>,
 }
 
-impl Serialize for Pivot<'_> {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where S: Serializer {
-        let mut pivot = serializer.serialize_struct("Pivot", 8)?;
-        pivot.serialize_field("revision", &self.revision)?;
-        pivot.serialize_field("sheet", &self.sheet)?;
-        pivot.serialize_field("row_dimensions", &self.row_dimensions)?;
-        pivot.serialize_field("column_dimensions", &self.column_dimensions)?;
-        pivot.serialize_field("row_keys", &self.row_keys)?;
-        pivot.serialize_field("column_keys", &self.column_keys)?;
-        pivot.serialize_field("measures", &self.measures)?;
-        pivot.serialize_field("cells", self.cells.as_slice())?;
-        pivot.end()
-    }
-}
+serialize!(Pivot { revision, sheet, row_dimensions, column_dimensions, row_keys, column_keys, measures } cells);
 
 impl Pivot<'_> {
     pub fn entries(&self) -> impl ExactSizeIterator<Item = Context<'_>> {

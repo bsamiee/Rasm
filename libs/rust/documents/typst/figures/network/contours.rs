@@ -1,4 +1,4 @@
-use kurbo::{Affine, PathEl, Point, Rect, RoundedRect, Shape as _};
+use kurbo::{Affine, DEFAULT_ACCURACY, PathEl, Point, Rect, RoundedRect, Shape as _};
 use merman_layout_shoal::{Direction, GroupGeometry, GroupSpec, NodeSpec, RoutePoint, ShapeContourHint, Side};
 use typst::layout::Size;
 use typst::visualize::{Curve, Geometry};
@@ -81,7 +81,7 @@ pub(super) fn contour(hint: ShapeContourHint, size: Size) -> Geometry {
         match (rx > 0.0, ry > 0.0) {
             (true, true) => {
                 let rect = Rect::new(0.0, 0.0, width / rx, height / ry);
-                let path = Affine::scale_non_uniform(rx, ry) * RoundedRect::from_rect(rect, 1.0).to_path(0.001);
+                let path = Affine::scale_non_uniform(rx, ry) * RoundedRect::from_rect(rect, 1.0).to_path(DEFAULT_ACCURACY);
                 Geometry::Curve(curve(path))
             }
             _ => Geometry::Rect(size),

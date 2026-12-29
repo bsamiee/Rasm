@@ -2,8 +2,7 @@ public import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@attached(extension, conformances: DomainError, names: named(errors), named(errorDomain), named(reason), named(errorDescription), named(recoverySuggestion), named(errorUserInfo))
-public macro DomainError() = #externalMacro(module: "EncodingMacros", type: "DomainErrorMacro")
+@attached(extension, conformances: DomainError, names: named(errors), named(errorDomain), named(reason)) public macro DomainError() = #externalMacro(module: "EncodingMacros", type: "DomainErrorMacro")
 
 public protocol DomainError: CustomNSError, Encodable, LocalizedError, Sendable {
     var reason: ErrorReason { get }
@@ -11,9 +10,10 @@ public protocol DomainError: CustomNSError, Encodable, LocalizedError, Sendable 
 }
 
 extension DomainError {
+    public var errorDescription: String? { reason.description }
+    public var recoverySuggestion: String? { underlyingRecoverySuggestion }
     public var underlyingErrors: [any Error] { reason.underlyingErrors }
-
-    public var foundationUserInfo: [String: Any] {
+    public var errorUserInfo: [String: Any] {
         switch underlyingErrors {
         case let errors where errors.count > 1: [NSMultipleUnderlyingErrorsKey: errors]
         case let errors: errors.first.map { [NSUnderlyingErrorKey: $0] } ?? [:]

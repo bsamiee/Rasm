@@ -2,12 +2,12 @@ use core::ops::RangeInclusive;
 use std::sync::Arc;
 
 use calamine::{CellType, DataType, DeError, Range};
-use formualizer_common::{DateSystem, date_to_serial_for, try_serial_to_date_for, validate_excel_serial};
+use formualizer_common::{DateSystem, validate_excel_serial};
 use formualizer_workbook::{IoError, Workbook, XlsxCellContent, XlsxCellEdit, XlsxRecalculateOptions, XlsxRecalculateResult, recalculate_xlsx_bytes, with_cell_context};
 use xlsx_intact::{CellValue, WorksheetMut};
 
 use crate::WorkbooksError;
-use crate::cells::{DAY, Value, excel_date, excel_error, excel_integer};
+use crate::cells::{DAY, Value, coordinates, excel_date, excel_error, excel_integer};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -84,7 +84,7 @@ where
 pub fn replace_ranges<'source, D>(book: &mut Workbook, ranges: impl IntoIterator<Item = (&'source str, (u32, u32), &'source Range<D>)>) -> Result<(), WorkbooksError>
 where D: 'source + CellType + DataType {
     let system = book.engine().config.date_system;
-    let epoch = date_to_serial_for(DateSystem::Excel1900, &try_serial_to_date_for(system, 0.0).map_err(IoError::from)?);
+    let epoch = super::epoch_offset(system);
     let edits = ranges.into_iter().flat_map(|(sheet, origin, source)| replacements((system, epoch), sheet, origin, source)).collect::<Result<Vec<_>, _>>()?;
     book.apply_preserving_edits(&edits).map_err(WorkbooksError::from)
 }
@@ -95,7 +95,7 @@ where D: CellType + DataType {
     data.cells().map(move |(down, across, data)| {
         let [down, across] = [down, across].map(usize::saturating_cast::<u32>);
         let target = (u64::from(top) + u64::from(down) + 1, u64::from(left) + u64::from(across) + 1);
-        let (row, col) = u32::try_from(target.0).and_then(|row| u32::try_from(target.1).map(|col| (row, col))).map_err(|source| WorkbooksError::Coordinate { cell: target, source })?;
+        let (row, col) = coordinates(target)?;
         let write = |error| with_cell_context(error, sheet, row, col);
         let value = Value::from_cell((source_row + down, source_column + across), data)?.excel().map_err(write)?;
         let serial_date = |serial: f64| {

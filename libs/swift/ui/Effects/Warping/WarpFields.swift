@@ -53,16 +53,15 @@ extension Warp {
     }
 
     @DefaultedCodable @MemberwiseInit(.public) public struct Brush: WarpStep {
-        private static let mostTraced = 20
-
         public var strokes: [imaging_warp_stroke] = []
+        public var mostTraced: Int = 20
         public var share: Varying = 1
 
         public func maps(in _: EffectFrame) -> [WarpMap] { strokes.isEmpty ? [] : [WarpMap(strokes)] }
 
         public func laid(after _: Warp, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> any WarpStep {
             switch strokes.count {
-            case ...Self.mostTraced: return self
+            case ...max(0, min(mostTraced, Int(imaging_warp_most_rows))): return self
             default:
                 let picture = frame.pixels
                 let shape = SIMD2<Float>(picture)
@@ -185,14 +184,15 @@ extension Warp {
         public var share: Varying = 1
 
         public static func resting(columns: Int, rows: Int) -> Self {
-            let last = SIMD2(Float(max(2, columns) - 1), Float(max(2, rows) - 1))
-            return Self(points: (0..<max(2, rows)).flatMap { row in (0..<max(2, columns)).map { column in SIMD2(Float(column), Float(row)) / last } }, columns: max(2, columns))
+            let (columns, rows) = (max(2, columns), max(2, rows))
+            let last = SIMD2(Float(columns - 1), Float(rows - 1))
+            return Self(points: (0..<rows).flatMap { row in (0..<columns).map { column in SIMD2(Float(column), Float(row)) / last } }, columns: columns)
         }
 
         public static func sheet(through curves: [Path], drawnIn size: CGSize, columns: Int = 48) -> Self {
             let last = max(2, columns) - 1
             let points = curves.flatMap { curve in
-                let start = VectorSegment.contours(of: curve.cgPath).first?.first?.quadratics(within: 1).first?.p0
+                let start = VectorSegment.contours(of: curve.cgPath).first?.first.flatMap { segment in segment.isFinite ? segment.endpoints.start : nil }
                 return (0...last).compactMap { column -> SIMD2<Float>? in
                     let end = column == 0 ? nil : curve.trimmedPath(from: 0, to: Double(column) / Double(last)).currentPoint
                     return (end.map { place in SIMD2(Float(place.x), Float(place.y)) } ?? start).map { place in place / size.extent }
@@ -268,24 +268,17 @@ extension Warp {
             case picture(_ picture: FieldPicture)
             case grid(_ texels: [SIMD4<Float>], columns: Int)
 
-            var isWhole: Bool {
+            var plane: WarpMap.Plane {
                 switch self {
-                case .picture: true
-                case .grid(let texels, let columns): columns > 0 && !texels.isEmpty && texels.count.isMultiple(of: columns)
-                }
-            }
-
-            var drivers: EffectDriver {
-                switch self {
-                case .picture(let picture): picture.drivers
-                case .grid: []
+                case .picture(let picture): .picture(picture)
+                case .grid(let texels, let columns): .grid(texels, columns: columns)
                 }
             }
 
             func rows(in frame: EffectFrame) throws(RenderingError) -> (texels: [SIMD4<Float>], columns: Int)? {
                 switch self {
                 case .picture(let picture): try picture.holding(.data).rows(in: frame)
-                case .grid(let texels, let columns): isWhole ? (texels: texels, columns: columns) : nil
+                case .grid(let texels, let columns): plane.isWhole ? (texels: texels, columns: columns) : nil
                 }
             }
         }
@@ -297,7 +290,7 @@ extension Warp {
         public var border: Border = .open
         public var share: Varying = 1
 
-        public var drivers: EffectDriver { vectors.drivers }
+        public var drivers: EffectDriver { vectors.plane.drivers }
 
         private func carried(_ texels: [SIMD4<Float>], columns: Int, in frame: EffectFrame) -> WarpMap {
             let extent = frame.bounds.size.extent
@@ -307,14 +300,14 @@ extension Warp {
         }
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
+            let moves = seconds != 0 && seconds.isFinite && field.span != 0
             let bound = farthest.map { length in SIMD2(repeating: Float(frame.points(length)) / frame.bounds.size.extent.min()) } ?? .zero
             func held(_ picture: FieldPicture) -> WarpMap { WarpMap(imaging_warp_motion(map: .init(), seconds: Float(seconds), plane: .init(handle: 0), field: field, farthest: bound), in: picture) }
-            return switch (vectors, Result { () throws(RenderingError) in try vectors.rows(in: frame) }) {
-            case _ where seconds == 0 || !seconds.isFinite || field.span == 0: []
-            case (_, .success(let rows?)): [carried(rows.texels, columns: rows.columns, in: frame)]
-            case (.picture(let picture), .success(nil)): [held(picture)]
-            case (.picture(let picture), .failure(let error)): [held(picture).refused(by: error)]
-            case (.grid, _): []
+            return switch (vectors, moves ? Result { () throws(RenderingError) in try vectors.rows(in: frame) } : nil) {
+            case (_, .success(let rows?)?): [carried(rows.texels, columns: rows.columns, in: frame)]
+            case (.picture(let picture), .success(nil)?): [held(picture)]
+            case (.picture(let picture), .failure(let error)?): [held(picture).refused(by: error)]
+            case (.grid, _), (_, nil): []
             }
         }
     }

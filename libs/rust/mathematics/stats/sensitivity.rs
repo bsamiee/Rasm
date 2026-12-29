@@ -1,5 +1,6 @@
-use core::iter;
+use core::hint::select_unpredictable;
 use core::num::NonZero;
+use core::{cmp, iter};
 
 use average::{Covariance, Estimate as _, Variance};
 use itertools::Itertools as _;
@@ -11,7 +12,7 @@ use rand_core::Rng;
 use rayon::iter::{IndexedParallelIterator as _, IntoParallelIterator as _, IntoParallelRefMutIterator as _, ParallelIterator as _};
 
 use crate::errors::{Moment, Sample};
-use crate::sampling::{Window, place, sobol_point};
+use crate::sampling::{Window, sobol_point};
 use crate::{Bounds, StatsError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -42,7 +43,7 @@ impl<'space, K> Saltelli<'space, K> {
     pub fn new(space: &'space NEBTreeMap<K, Bounds>, window: Window, seed: u32) -> Self {
         let dimensions = space.len().get();
         let width = dimensions + 2;
-        let mut points = DMatrix::zeros(dimensions, window.points() * width);
+        let mut points = DMatrix::zeros(dimensions, window.iter().count() * width);
         iter::zip(window.iter(), points.as_mut_slice().chunks_exact_mut(dimensions * width)).for_each(|(index, group)| {
             let (primary, rest) = group.split_at_mut(dimensions);
             let (hybrids, secondary) = rest.split_at_mut(dimensions * dimensions);
@@ -114,9 +115,8 @@ impl<'space, K> Morris<'space, K> {
             ranks.iter_mut().set_from(0..dimensions);
             ranks.shuffle(rng);
             candidates.extend(ranks.iter().map(|&rank| {
-                let level = f64::from(rng.random_range(0..half)) / span;
-                let falling = usize::from(!rng.random_bool(0.5));
-                (rank, [level, level + jump][falling], [jump, -jump][falling])
+                let level = rng.random_range(0..grid);
+                (rank, f64::from(level) / span, select_unpredictable(level < half, jump, -jump))
             }));
         });
 
@@ -129,7 +129,7 @@ impl<'space, K> Morris<'space, K> {
                 }
             })
         };
-        let (unit, steps) = match surplus {
+        let (mut points, steps) = match surplus {
             Some(_) => {
                 let pool = points(&candidates);
                 let chosen = select_trajectories(&pool, width, trajectories);
@@ -141,7 +141,8 @@ impl<'space, K> Morris<'space, K> {
             }
             None => (points(&candidates), candidates.into_iter().map(|(rank, _, delta)| (rank, delta)).collect()),
         };
-        Self { space, points: place(space, unit), steps }
+        iter::zip(space.values(), points.row_iter_mut()).for_each(|(bounds, mut row)| row.apply(|coordinate| *coordinate = bounds.at(*coordinate)));
+        Self { space, points, steps }
     }
 
     pub fn effects(&self, outputs: DMatrixView<'_, f64>) -> Result<Vec<Result<Sensitivity<'space, K, Effects>, StatsError>>, StatsError>
@@ -175,9 +176,9 @@ impl<'space, K> Morris<'space, K> {
 fn select_trajectories(pool: &DMatrix<f64>, width: usize, trajectories: NonZero<u16>) -> Vec<usize> {
     let count = pool.ncols() / width;
     let squared = |left: usize, right: usize| match left.cmp(&right) {
-        core::cmp::Ordering::Equal => 0.0,
+        cmp::Ordering::Equal => 0.0,
         _ => {
-            let [left, right] = [left.min(right), left.max(right)].map(|group| pool.columns(group * width, width));
+            let [left, right] = cmp::minmax(left, right).map(|group| pool.columns(group * width, width));
             left.column_iter().cartesian_product(right.column_iter()).map(|(point, other)| point.metric_distance(&other)).sum::<f64>().powi(2)
         }
     };

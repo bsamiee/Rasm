@@ -2,7 +2,7 @@ use core::convert::FloatToInt;
 use core::fmt::Display;
 use core::iter::{self, FusedIterator};
 use core::str::FromStr;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io::{Cursor, Read, Seek};
 
 use bytemuck::TransparentWrapper;
@@ -17,6 +17,7 @@ use serde_path_to_error::Segment;
 
 use crate::WorkbooksError;
 use crate::cells::Value;
+use crate::schema::exact_number;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -86,37 +87,29 @@ impl Scalar<'_> {
     }
 }
 
+macro_rules! deserialize {
+    (native: $($method:ident),+; integer: $($number:ident),+) => {
+        $(
+            fn ${concat(deserialize_, $method)}<V>(self, visitor: V) -> Result<V::Value, DeError>
+            where V: Visitor<'de> {
+                self.native(|native| native.${concat(deserialize_, $method)}(visitor))
+            }
+        )+
+        $(
+            fn ${concat(deserialize_, $number)}<V>(self, visitor: V) -> Result<V::Value, DeError>
+            where V: Visitor<'de> {
+                self.integer(visitor, V::${concat(visit_, $number)})
+            }
+        )+
+    };
+}
+
 impl<'de> Deserializer<'de> for Scalar<'_> {
     type Error = DeError;
 
-    fn deserialize_any<V>(self, visitor: V) -> Result<V::Value, DeError>
-    where V: Visitor<'de> {
-        self.native(|native| native.deserialize_any(visitor))
-    }
-
-    fn deserialize_bool<V>(self, visitor: V) -> Result<V::Value, DeError>
-    where V: Visitor<'de> {
-        self.native(|native| native.deserialize_bool(visitor))
-    }
-
-    fn deserialize_bytes<V>(self, visitor: V) -> Result<V::Value, DeError>
-    where V: Visitor<'de> {
-        self.native(|native| native.deserialize_bytes(visitor))
-    }
-
-    fn deserialize_byte_buf<V>(self, visitor: V) -> Result<V::Value, DeError>
-    where V: Visitor<'de> {
-        self.native(|native| native.deserialize_byte_buf(visitor))
-    }
-
-    fn deserialize_str<V>(self, visitor: V) -> Result<V::Value, DeError>
-    where V: Visitor<'de> {
-        self.native(|native| native.deserialize_str(visitor))
-    }
-
-    fn deserialize_string<V>(self, visitor: V) -> Result<V::Value, DeError>
-    where V: Visitor<'de> {
-        self.native(|native| native.deserialize_string(visitor))
+    deserialize! {
+        native: any, bool, bytes, byte_buf, str, string;
+        integer: i8, i16, i32, i64, i128, u8, u16, u32, u64, u128
     }
 
     fn deserialize_enum<V>(self, name: &'static str, variants: &'static [&'static str], visitor: V) -> Result<V::Value, DeError>
@@ -164,62 +157,11 @@ impl<'de> Deserializer<'de> for Scalar<'_> {
     where V: Visitor<'de> {
         match self.value {
             Data::Int(number) => {
-                let converted = *number as f64;
-                let exact = (converted.to_int_checked() == Some(*number)).then_some(converted).ok_or_else(|| DeError::invalid_value(Unexpected::Signed(*number), &visitor))?;
-                visitor.visit_f64(exact)
+                let value = exact_number(*number).ok_or_else(|| DeError::invalid_value(Unexpected::Signed(*number), &visitor))?;
+                visitor.visit_f64(value)
             }
             _ => self.native(|native| native.deserialize_f64(visitor)),
         }
-    }
-
-    fn deserialize_i8<V>(self, visitor: V) -> Result<V::Value, DeError>
-    where V: Visitor<'de> {
-        self.integer(visitor, V::visit_i8)
-    }
-
-    fn deserialize_i16<V>(self, visitor: V) -> Result<V::Value, DeError>
-    where V: Visitor<'de> {
-        self.integer(visitor, V::visit_i16)
-    }
-
-    fn deserialize_i32<V>(self, visitor: V) -> Result<V::Value, DeError>
-    where V: Visitor<'de> {
-        self.integer(visitor, V::visit_i32)
-    }
-
-    fn deserialize_i64<V>(self, visitor: V) -> Result<V::Value, DeError>
-    where V: Visitor<'de> {
-        self.integer(visitor, V::visit_i64)
-    }
-
-    fn deserialize_i128<V>(self, visitor: V) -> Result<V::Value, DeError>
-    where V: Visitor<'de> {
-        self.integer(visitor, V::visit_i128)
-    }
-
-    fn deserialize_u8<V>(self, visitor: V) -> Result<V::Value, DeError>
-    where V: Visitor<'de> {
-        self.integer(visitor, V::visit_u8)
-    }
-
-    fn deserialize_u16<V>(self, visitor: V) -> Result<V::Value, DeError>
-    where V: Visitor<'de> {
-        self.integer(visitor, V::visit_u16)
-    }
-
-    fn deserialize_u32<V>(self, visitor: V) -> Result<V::Value, DeError>
-    where V: Visitor<'de> {
-        self.integer(visitor, V::visit_u32)
-    }
-
-    fn deserialize_u64<V>(self, visitor: V) -> Result<V::Value, DeError>
-    where V: Visitor<'de> {
-        self.integer(visitor, V::visit_u64)
-    }
-
-    fn deserialize_u128<V>(self, visitor: V) -> Result<V::Value, DeError>
-    where V: Visitor<'de> {
-        self.integer(visitor, V::visit_u128)
     }
 
     forward_to_deserialize_any! { char unit unit_struct seq tuple tuple_struct map struct identifier }
@@ -352,30 +294,17 @@ fn headings(cells: &[Data], (row, left): (u32, u32), selection: Option<&[&str]>)
 }
 
 fn select(names: &[Option<String>], selection: Option<&[&str]>) -> Result<Vec<usize>, HeaderError> {
-    let duplicate = |name: &str, column| HeaderError::Duplicate { name: name.to_owned(), column };
     let mut positions = HashMap::with_capacity(names.len());
-    names.iter().enumerate().filter_map(|(offset, name)| name.as_deref().map(|name| (offset, name))).for_each(|(offset, name)| {
-        positions.entry(name).and_modify(|(_, repeated)| *repeated = Some(offset)).or_insert((offset, None));
+    names.iter().enumerate().filter_map(|(column, name)| name.as_deref().map(|name| (column, name))).for_each(|(column, name)| {
+        positions.entry(name).and_modify(|slot| *slot = (column, false)).or_insert((column, true));
     });
-    let position = |name: &str| match positions.get(name) {
-        Some(&(offset, None)) => Ok(offset),
-        Some(&(_, Some(offset))) => Err(duplicate(name, offset)),
-        None => Err(HeaderError::Missing(name.to_owned())),
+    let take = |name: &str| {
+        let (column, available) = positions.get_mut(name).ok_or_else(|| HeaderError::Missing(name.to_owned()))?;
+        core::mem::take(available).then_some(*column).ok_or_else(|| HeaderError::Duplicate { name: name.to_owned(), column: *column })
     };
     match selection {
-        None => names.iter().filter_map(Option::as_deref).map(position).collect::<Result<Vec<_>, _>>(),
-        Some(selection) => {
-            let mut selected = HashSet::with_capacity(selection.len());
-            selection
-                .iter()
-                .copied()
-                .map(str::trim)
-                .map(|name| {
-                    let offset = position(name)?;
-                    selected.insert(offset).then_some(offset).ok_or_else(|| duplicate(name, offset))
-                })
-                .collect()
-        }
+        None => names.iter().filter_map(Option::as_deref).map(take).collect(),
+        Some(selection) => selection.iter().copied().map(str::trim).map(take).collect(),
     }
 }
 

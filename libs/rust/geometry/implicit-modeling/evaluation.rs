@@ -16,17 +16,12 @@ pub struct Evaluation<'caller> {
     pub batch: NonZero<usize>,
     #[derive_where(skip)]
     pub threads: Option<&'caller ThreadPool> = Some(&ThreadPool::Global),
-    pub vars: Option<&'caller ShapeVars<f32>> = None,
+    pub vars: &'caller ShapeVars<f32> = &ShapeVars::new(),
     #[derive_where(skip)]
     pub cancel: Option<CancelToken> = None,
 }
 
 impl Evaluation<'_> {
-    pub(super) fn variables(&self) -> &ShapeVars<f32> {
-        static EMPTY: ShapeVars<f32> = ShapeVars::new();
-        self.vars.unwrap_or(&EMPTY)
-    }
-
     pub(super) fn poll(&self) -> Result<(), ImplicitError> { self.cancel.as_ref().is_none_or(|token| !token.is_cancelled()).ok_or(ImplicitError::Cancelled) }
 
     pub(super) fn batches<P, S, W>(

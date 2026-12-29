@@ -25,30 +25,30 @@ harness = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-bounded-integer        = { workspace = true }
-cavalier_contours      = { workspace = true }
-fidget                 = { workspace = true }
-gungraun               = { workspace = true }
-itertools              = { workspace = true }
-manifold-rust          = { workspace = true }
-meshopt                = { workspace = true }
-nalgebra               = { workspace = true }
-nlopt                  = { workspace = true }
-nonempty-collections   = { workspace = true }
-parry3d-f64            = { workspace = true }
-rand                   = { workspace = true }
-rasm-bench             = { workspace = true }
-rasm-form-finding      = { workspace = true }
-rasm-implicit-modeling = { workspace = true }
-rasm-mesh              = { workspace = true }
-rasm-optimization      = { workspace = true, features = ["nonlinear"] }
-rasm-planar-geometry   = { workspace = true }
-rasm-proximity         = { workspace = true }
-rasm-stats             = { workspace = true }
-rayon                  = { workspace = true }
-spade                  = { workspace = true }
-strum                  = { workspace = true }
-typed_floats           = { workspace = true }
+bounded-integer.workspace        = true
+cavalier_contours.workspace      = true
+fidget.workspace                 = true
+gungraun.workspace               = true
+itertools.workspace              = true
+manifold-rust.workspace          = true
+meshopt.workspace                = true
+nalgebra.workspace               = true
+nlopt.workspace                  = true
+nonempty-collections.workspace   = true
+parry3d-f64.workspace            = true
+rand.workspace                   = true
+rasm-bench.workspace             = true
+rasm-form-finding.workspace      = true
+rasm-implicit-modeling.workspace = true
+rasm-mesh.workspace              = true
+rasm-optimization                = { workspace = true, features = ["nonlinear"] }
+rasm-planar-geometry.workspace   = true
+rasm-proximity.workspace         = true
+rasm-stats.workspace             = true
+rayon.workspace                  = true
+spade.workspace                  = true
+strum.workspace                  = true
+typed_floats.workspace           = true
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

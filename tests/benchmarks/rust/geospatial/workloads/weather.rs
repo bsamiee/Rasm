@@ -311,7 +311,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 .collect();
             (must(Hours::try_new(place(), records)), planted)
         },
-        |(hours, _)| hours.typical(2023),
+        |(hours, _)| hours.typical(2023, const { NonZero::new(3).unwrap() }),
         |(_, planted), found| {
             let (typical, _) = found.as_ref().or_refuse("typical year")?;
             let records: &[Hour] = typical.as_ref();
@@ -341,7 +341,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 .collect_vec();
             (places, affine_forecast())
         },
-        |(places, bytes)| gridded::read(places, [Cursor::new(bytes.as_slice())]),
+        |(places, bytes)| gridded::Sampler::new(places, Length::new::<meter>(2.0), Length::new::<meter>(10.0)).read([Cursor::new(bytes.as_slice())]),
         |(places, _), found| {
             let found = found.as_ref().or_refuse("GRIB sampling")?;
             Refused::equal(found.len(), places.len(), "one sample per site")?;

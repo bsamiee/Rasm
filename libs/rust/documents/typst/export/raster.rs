@@ -39,8 +39,7 @@ impl Raster {
         let Axes { x: width, y: height } = projection.pixels;
         let bounds = match viewport {
             None => Some(IntRect::from_xywh(0, 0, width, height).ok_or_else(|| TypstError::Raster { path: path.clone(), page: number, width, height })?),
-            Some(view) =>
-                IntRect::from_ltrb(view.left().max(0), view.top().max(0), view.right().min(i32::try_from(width).unwrap_or(i32::MAX)), view.bottom().min(i32::try_from(height).unwrap_or(i32::MAX))),
+            Some(view) => IntRect::from_ltrb(0, 0, width.saturating_cast(), height.saturating_cast()).and_then(|bounds| view.intersect(&bounds)),
         };
         bounds
             .map(|bounds| {

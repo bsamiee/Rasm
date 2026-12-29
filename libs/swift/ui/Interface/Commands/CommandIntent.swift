@@ -26,30 +26,22 @@ public struct CommandEntityQuery: EntityStringQuery, EnumerableEntityQuery {
 
     public init() {}
 
-    public func entities(for identifiers: [String]) async -> [CommandEntity] { await allEntities().filter { [wanted = Set(identifiers)] command in wanted.contains(command.id) } }
+    public func entities(for identifiers: [String]) async -> [CommandEntity] {
+        let wanted = Set(identifiers)
+        return await CommandCenter.front.filter { wanted.contains($0.id.rawValue) }.map(CommandEntity.init)
+    }
 
     public func entities(matching text: String) async -> [CommandEntity] {
         let offered = await CommandCenter.front
-        return SearchMatcher(text).ranked(offered) { command in command.candidate(in: .current) }.map { command in CommandEntity(command) }
+        return SearchMatcher(text).ranked(offered) { command in command.candidate(in: .current) }.map(CommandEntity.init)
     }
 
-    public func allEntities() async -> [CommandEntity] { await CommandCenter.front.map { command in CommandEntity(command) } }
+    public func allEntities() async -> [CommandEntity] { await CommandCenter.front.map(CommandEntity.init) }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct InterfaceIntentsPackage: AppIntentsPackage, Sendable {}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension CommandCenter {
-    fileprivate static func performInFront(_ id: Command.ID) async throws(any Error) {
-        switch try await front.first(where: { offered in offered.id == id })?.perform() {
-        case true?: ()
-        case false?, nil: throw InterfaceError.unavailableCommand(id)
-        }
-    }
-}
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -67,7 +59,11 @@ public struct RunCommandIntent: AppIntent {
     public init(_ command: CommandEntity) { self.command = command }
 
     @MainActor public func perform() async throws(any Error) -> some IntentResult {
-        try await CommandCenter.performInFront(Command.ID(rawValue: command.id))
+        let id = Command.ID(rawValue: command.id)
+        switch try await CommandCenter.front.first(where: { $0.id == id })?.perform() {
+        case true?: break
+        case false?, nil: throw InterfaceError.unavailableCommand(id)
+        }
         return .result()
     }
 }

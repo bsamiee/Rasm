@@ -22,20 +22,20 @@ bench   = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-rayon        = { workspace = true }
-thiserror    = { workspace = true }
-itertools    = { workspace = true }
-nutype       = { workspace = true }
-average      = { workspace = true }
-ndarray      = { workspace = true, public = true }
-num-complex  = { workspace = true, public = true }
-uom          = { workspace = true, public = true }
-apodize      = { workspace = true }
-biquad       = { workspace = true, public = true }
-ndarray-conv = { workspace = true, public = true }
-realfft      = { workspace = true, public = true }
-rustdct      = { workspace = true }
-rustfft      = { workspace = true, public = true }
+apodize.workspace   = true
+average.workspace   = true
+biquad              = { workspace = true, public = true }
+itertools.workspace = true
+ndarray             = { workspace = true, public = true }
+ndarray-conv        = { workspace = true, public = true }
+num-complex         = { workspace = true, public = true }
+nutype.workspace    = true
+rayon.workspace     = true
+realfft             = { workspace = true, public = true }
+rustdct.workspace   = true
+rustfft             = { workspace = true, public = true }
+thiserror.workspace = true
+uom                 = { workspace = true, public = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

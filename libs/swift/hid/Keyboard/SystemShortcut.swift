@@ -93,7 +93,7 @@ internal import MemberwiseInit
 
     var ignoringCapsLock: Self { Self(keyCode: keyCode, mask: flags.subtracting(.maskAlphaShift).rawValue) }
 
-    public func matches(_ event: Self) -> Bool { [event, event.ignoringCapsLock].contains(self) }
+    public func matches(_ event: Self) -> Bool { self == event || self == event.ignoringCapsLock }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
         var fields = encoder.container(keyedBy: CodingKeys.self)

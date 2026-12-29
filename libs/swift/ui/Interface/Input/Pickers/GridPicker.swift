@@ -95,7 +95,7 @@ extension RovingFocus {
         case .home: offered.first
         case .end: offered.last
         case .up, .down, .left, .right, .pageUp, .pageDown:
-            sequence(first: current) { origin in step2D(in: rows, current: origin, delta: delta).flatMap { next in next == origin ? nil : next } }.dropFirst().prefix(rows.joined().count).first { id in
+            sequence(first: current) { origin in step2D(in: rows, current: origin, delta: delta).flatMap { next in next == origin ? nil : next } }.dropFirst().prefix(locked.count + 1).first { id in
                 !locked.contains(id)
             }
         }

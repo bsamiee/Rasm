@@ -40,8 +40,6 @@ public struct Avatar<Artwork: View>: View {
     private let diameter: CGFloat?
     private let artwork: Artwork?
 
-    @Environment(\.theme) private var theme
-    @Environment(\.theme.avatar) private var metrics
     @Environment(\.locale) private var locale
     @Environment(\.pixelLength) private var pixelLength
     @Environment(\.hairlineWidth) private var hairline
@@ -68,12 +66,14 @@ public struct Avatar<Artwork: View>: View {
     private var monogram: String { initials ?? (try? PersonNameComponents(name))?.formatted(.name(style: .abbreviated).locale(locale)) ?? name.prefix(2).uppercased(with: locale) }
 
     private var derivedTint: AdaptiveColor {
-        let colors = theme.colors.chartSeries
+        let colors = sizing.theme.colors.chartSeries
         let hash = (seed ?? name).lowercased().utf8.reduce(14_695_981_039_346_656_037 as UInt64) { state, byte in (state ^ UInt64(byte)) &* 1_099_511_628_211 }
-        return colors.isEmpty ? theme.colors.accent : colors[Int(hash % UInt64(colors.count))]
+        return colors.isEmpty ? sizing.theme.colors.accent : colors[Int(hash % UInt64(colors.count))]
     }
 
     public var body: some View {
+        let theme = sizing.theme
+        let metrics = theme.avatar
         let size = sizing.diameter(diameter)
         let tint = tint ?? derivedTint
         let ink = theme.colors.foreground(theme.colors.primary, on: tint)
@@ -112,8 +112,6 @@ public struct AvatarStack<Person: Identifiable, Content: View>: View {
     private let overlap: CGFloat?
     private let content: (Person) -> Content
 
-    @Environment(\.theme) private var theme
-    @Environment(\.theme.avatar) private var metrics
     @Environment(\.pixelLength) private var pixelLength
     private var sizing = AvatarSizing()
 
@@ -126,6 +124,8 @@ public struct AvatarStack<Person: Identifiable, Content: View>: View {
     }
 
     public var body: some View {
+        let theme = sizing.theme
+        let metrics = theme.avatar
         let count = people.count
         let limit = min(count, max(0, maximumVisible ?? count))
         let slots = limit + (limit < count ? 1 : 0)
@@ -160,7 +160,7 @@ public struct AvatarStack<Person: Identifiable, Content: View>: View {
 }
 
 private struct AvatarSizing: DynamicProperty {
-    @Environment(\.theme) private var theme
+    @Environment(\.theme) var theme
     @Environment(\.avatarDiameter) private var inherited
     @Environment(\.controlSize) private var controlSize
     @Environment(\.fontResolutionContext) private var fontContext

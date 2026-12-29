@@ -111,9 +111,11 @@ extension ProgressManager {
 
     public var latestStatusMessage: String? { summary(of: \.statusMessage).reversed().firstNonNil(\.self) }
 
-    public func advance(over estimate: Duration, through fraction: Double = 0.85, clock: some Clock<Duration> = SuspendingClock()) async {
-        setCounts { completed, total in (completed, total) = (0, 100) }
-        await AsyncTimerSequence(interval: estimate / 100, clock: clock).prefix(Int((min(1, max(0, fraction)) * 100).rounded())).forEach { _ in complete(count: 1) }
+    public func advance(over estimate: Duration, through fraction: Double = 0.85, steps: Int = 100, clock: some Clock<Duration> = SuspendingClock()) async {
+        let units = max(1, steps)
+        let stop = Int(exactly: (min(1, max(0, fraction)) * Double(units)).rounded()) ?? units
+        setCounts { completed, total in (completed, total) = (0, units) }
+        await AsyncTimerSequence(interval: estimate / units, clock: clock).prefix(stop).forEach { _ in complete(count: 1) }
     }
 }
 

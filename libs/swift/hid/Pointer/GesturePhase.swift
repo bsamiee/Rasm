@@ -9,10 +9,12 @@ public enum GesturePhase: Hashable, Sendable {
     case cancelled
 
     public init?(_ phase: NSEvent.Phase) {
-        let phases: [(phases: NSEvent.Phase, phase: Self)] = [(.cancelled, .cancelled), (.ended, .ended), (.began, .began), ([.changed, .stationary], .changed)]
-        switch phases.first(where: { candidate in !phase.isDisjoint(with: candidate.phases) }) {
-        case let match?: self = match.phase
-        case nil: return nil
+        switch phase {
+        case _ where phase.contains(.cancelled): self = .cancelled
+        case _ where phase.contains(.ended): self = .ended
+        case _ where phase.contains(.began): self = .began
+        case _ where !phase.isDisjoint(with: [.changed, .stationary]): self = .changed
+        default: return nil
         }
     }
 }

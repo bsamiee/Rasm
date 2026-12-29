@@ -20,7 +20,7 @@ use typed_floats::tf64::StrictlyPositiveFinite;
 use uom::si::f64::Angle;
 
 use crate::errors::Failure;
-use crate::fixtures::{cuboid, volume};
+use crate::fixtures::{UNIT_DENSITY, cuboid, volume};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -45,7 +45,7 @@ fn gauss_bonnet_integrates_discrete_curvature_over_closed_surfaces(
     });
     let solid = Solid::revolve([profile], BoundedU16::const_new::<48>(), Angle::FULL_TURN, None)?.ok_or(Location::caller())?;
 
-    assert_eq!(measure(&solid).genus, genus);
+    assert_eq!(measure(&solid, UNIT_DENSITY).genus, genus);
     let (mesh, values) = curvature(&solid)?;
     assert_eq!(mesh.vertices().len(), values.len());
     assert!(values.iter().all(|value| value.gaussian.is_finite() && value.mean.is_finite()), "non-finite curvature");
@@ -108,7 +108,7 @@ fn tolerance_refinement_of_smooth_cube_converges_geometrically() -> Result<(), F
     let [coarse, fine] =
         [0.3, 0.03].try_map(|tolerance| refine(&cube, Refinement::Tolerance(StrictlyPositiveFinite::try_from(tolerance)?, smoothing), None)?.ok_or(Failure::Missing(Location::caller())))?;
     assert!(fine.triangles().len() > coarse.triangles().len(), "tighter tolerance must produce more triangles");
-    let properties = measure(&fine);
+    let properties = measure(&fine, UNIT_DENSITY);
     assert_eq!(properties.genus, 0);
     assert!(properties.mass_properties.mass() > 8.0, "fully smoothed convex cube should bulge beyond its original planes");
     Ok(())

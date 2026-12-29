@@ -43,12 +43,9 @@ internal import System
         case .messages(let peer, let write): return try await wire.exchange(peer(wire), write: write, body)
         case .standardStreams:
             return try await JSONRPCError.catching {
-                func duplicate(_ descriptor: Int32) throws(Errno) -> OwnedFileDescriptor {
-                    OwnedFileDescriptor(.init(rawValue: try fileCall(retryingInterrupts: true) { fcntl(descriptor, F_DUPFD_CLOEXEC, STDERR_FILENO + 1) }))
-                }
-                let input = try ChunkReader(pipe: duplicate(STDIN_FILENO))
+                let input = try ChunkReader(pipe: FileDescriptor.standardInput.duplicate(minimum: STDERR_FILENO + 1))
                 defer { await withTaskCancellationShield { await input.close() } }
-                let output = try StreamOutput(duplicate(STDOUT_FILENO), framing: wire.dialect.framing)
+                let output = try StreamOutput(FileDescriptor.standardOutput.duplicate(minimum: STDERR_FILENO + 1), framing: wire.dialect.framing)
                 defer { await output.close() }
                 let peer = Peer(messages: wire.messages(in: input.chunks.map(ByteBuffer.init(data:))))
                 return try await wire.exchange(peer, write: output.write, body)

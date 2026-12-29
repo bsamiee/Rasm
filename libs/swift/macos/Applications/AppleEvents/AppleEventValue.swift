@@ -184,13 +184,13 @@ extension AppleEventValue {
 
     // --- [DECODING]
 
-    private static let maximumDepth = 128
-
-    init(_ descriptor: NSAppleEventDescriptor, in dictionary: ScriptingDictionary, depth: Int = 0) {
+    init(_ descriptor: NSAppleEventDescriptor, in dictionary: ScriptingDictionary, remainingDepth: Int? = nil) {
+        let depth = remainingDepth ?? 128
+        let child = { (value: NSAppleEventDescriptor) in Self(value, in: dictionary, remainingDepth: depth - 1) }
         let decoded: Self? =
             switch descriptor.descriptorType {
-            case _ where depth > Self.maximumDepth: nil
-            case DescType(typeObjectSpecifier): Self.specifierValue(of: descriptor, in: dictionary, depth: depth)
+            case _ where depth < 0: nil
+            case DescType(typeObjectSpecifier): Self.specifierValue(of: descriptor, in: dictionary, decoding: child)
             case DescType(typeNull): .null
             case DescType(typeType) where descriptor.typeCodeValue == FourCharCode(cMissingValue): .null
             case DescType(typeTrue): .bool(true)
@@ -205,13 +205,13 @@ extension AppleEventValue {
             case DescType(typeChar), DescType(typeCString), DescType(typePString), DescType(typeUnicodeText), DescType(typeUTF8Text), DescType(typeUTF16ExternalRepresentation),
                 DescType(typeStyledText), DescType(typeIntlText):
                 descriptor.stringValue.map(Self.text)
-            case DescType(typeAEList): Self.listValue(of: descriptor, in: dictionary, depth: depth)
+            case DescType(typeAEList): Self.listValue(of: descriptor, decoding: child)
             case DescType(typeType), DescType(typeKeyword): .type(ScriptingDictionary.name(of: descriptor.typeCodeValue, in: [dictionary.types, dictionary.properties]))
             case DescType(typeEnumerated): .enumerator(ScriptingDictionary.name(of: descriptor.enumCodeValue, in: [dictionary.enumerators]))
             case DescType(typeAbsoluteOrdinal): Self.ordinal(descriptor)
             case DescType(typeFileURL), DescType(typeBookmarkData), DescType(typeAlias), DescType(typeFSRef): descriptor.fileURLValue.map(Self.file)
             case DescType(typeLongDateTime), DescType(typeISO8601DateTime), DescType(typeCFAbsoluteTime): descriptor.dateValue.map(Self.date)
-            case _ where descriptor.isRecordDescriptor: Self.recordValue(of: descriptor, in: dictionary, depth: depth)
+            case _ where descriptor.isRecordDescriptor: Self.recordValue(of: descriptor, in: dictionary, decoding: child)
             default: nil
             }
         self =
@@ -225,7 +225,7 @@ extension AppleEventValue {
         Ordinal.allCases.first { ordinal in ordinal.traits.type == descriptor.descriptorType && ordinal.traits.code == descriptor.enumCodeValue }.map { ordinal in .text(ordinal.rawValue) }
     }
 
-    private static func specifierValue(of descriptor: NSAppleEventDescriptor, in dictionary: ScriptingDictionary, depth: Int) -> Self? {
+    private static func specifierValue(of descriptor: NSAppleEventDescriptor, in dictionary: ScriptingDictionary, decoding child: (NSAppleEventDescriptor) -> Self) -> Self? {
         let desired = descriptor.forKeyword(AEKeyword(keyAEDesiredClass)).map { desired in ScriptingDictionary.name(of: desired.typeCodeValue, in: [dictionary.types, dictionary.properties]) }
         let form = descriptor.forKeyword(AEKeyword(keyAEKeyForm)).flatMap { code in KeyForm.allCases.first { form in form.code == code.enumCodeValue } }
         return switch (desired, form, descriptor.forKeyword(AEKeyword(keyAEKeyData)), descriptor.forKeyword(AEKeyword(keyAEContainer))) {
@@ -233,10 +233,9 @@ extension AppleEventValue {
             .specifier(
                 class: desired, form: .property,
                 key: .type(ScriptingDictionary.name(of: key.typeCodeValue, in: dictionary.scope(container.forKeyword(AEKeyword(keyAEDesiredClass))?.typeCodeValue ?? FourCharCode(cApplication)))),
-                container: Self(container, in: dictionary, depth: depth + 1))
-        case (let desired?, let form?, let key?, let container?):
-            .specifier(class: desired, form: form, key: ordinal(key) ?? Self(key, in: dictionary, depth: depth + 1), container: Self(container, in: dictionary, depth: depth + 1))
-        case (nil, _, _, _), (_, nil, _, _), (_, _, nil, _), (_, _, _, nil): recordValue(of: descriptor, in: dictionary, depth: depth)
+                container: child(container))
+        case (let desired?, let form?, let key?, let container?): .specifier(class: desired, form: form, key: ordinal(key) ?? child(key), container: child(container))
+        case (nil, _, _, _), (_, nil, _, _), (_, _, nil, _), (_, _, _, nil): recordValue(of: descriptor, in: dictionary, decoding: child)
         }
     }
 
@@ -245,24 +244,24 @@ extension AppleEventValue {
         return data.bytes.loadUnaligned(fromByteOffset: data.count == MemoryLayout<Value>.size ? 0 : nil, as: Value.self).flatMap { integer in Double(exactly: integer) }.map(Self.number)
     }
 
-    private static func listValue(of descriptor: NSAppleEventDescriptor, in dictionary: ScriptingDictionary, depth: Int) -> Self? {
+    private static func listValue(of descriptor: NSAppleEventDescriptor, decoding child: (NSAppleEventDescriptor) -> Self) -> Self? {
         let count = descriptor.numberOfItems
         let items = (1..<count + 1).compactMap(descriptor.atIndex)
-        return items.count == count ? .list(items.map { item in Self(item, in: dictionary, depth: depth + 1) }) : nil
+        return items.count == count ? .list(items.map(child)) : nil
     }
 
-    private static func recordValue(of descriptor: NSAppleEventDescriptor, in dictionary: ScriptingDictionary, depth: Int) -> Self? {
+    private static func recordValue(of descriptor: NSAppleEventDescriptor, in dictionary: ScriptingDictionary, decoding child: (NSAppleEventDescriptor) -> Self) -> Self? {
         let scope = dictionary.scope(descriptor.forKeyword(AEKeyword(pClass))?.typeCodeValue ?? descriptor.descriptorType)
         let user = descriptor.forKeyword(AEKeyword(keyASUserRecordFields))
         let labels = user?.numberOfItems ?? 0
         let labelled: [(String, Self)] = stride(from: 1, to: labels, by: 2).compactMap { index in
-            (user?.atIndex(index)?.stringValue).flatMap { label in user?.atIndex(index + 1).map { value in (label, Self(value, in: dictionary, depth: depth + 1)) } }
+            (user?.atIndex(index)?.stringValue).flatMap { label in user?.atIndex(index + 1).map { value in (label, child(value)) } }
         }
         let names = Set(labelled.map(\.0))
         let keywords = (1..<descriptor.numberOfItems + 1).map { index in (index, descriptor.keywordForDescriptor(at: index)) }.filter { $0.1 != AEKeyword(keyASUserRecordFields) }
         let keyed: [(String, Self)] = keywords.compactMap { index, keyword in
             let name = ScriptingDictionary.name(of: keyword, in: scope)
-            return descriptor.atIndex(index).map { value in (names.contains(name) ? keyword.codeString : name, Self(value, in: dictionary, depth: depth + 1)) }
+            return descriptor.atIndex(index).map { value in (names.contains(name) ? keyword.codeString : name, child(value)) }
         }
         let fields = keyed + labelled
         let complete = labelled.count * 2 == labels && keyed.count == keywords.count && Set(fields.map(\.0)).count == fields.count

@@ -21,7 +21,7 @@ lint!(|tcx, _| Pass {
     collects: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["futures::stream::StreamExt::collect", "tokio_stream::StreamExt::collect"]),
 
     join_all: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["futures::future::join_all", "tokio::task::JoinSet::join_all"]),
-    single_inputs: FxHashSet<DefId> = paths(tcx, PathNS::Type, &["core::iter::Once", "core::iter::OnceWith", "core::iter::Empty", "core::option::IntoIter", "core::result::IntoIter"]),
+    single_inputs: FxHashSet<DefId> = paths(tcx, PathNS::Type, &["core::iter::OnceWith", "core::option::IntoIter", "core::result::IntoIter"]),
 
     try_collects: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["core::iter::Iterator::try_collect", "itertools::Itertools::try_collect"]),
     process_results: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["itertools::process_results", "itertools::Itertools::process_results"]),
@@ -61,7 +61,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             && let Some(producer) = fn_def_id(cx, completed)
             && !matches!(completed.kind, ExprKind::Call(_, [inputs]) if {
                 let held = cx.typeck_results().expr_ty(inputs).peel_refs();
-                held.opt_diag_name(cx).is_some_and(|name| name == sym::Option || name == sym::Result)
+                matches!(held.opt_diag_name(cx), Some(sym::Option | sym::Result | sym::IterOnce | sym::IterEmpty))
                     || held.opt_def_id().is_some_and(|id| self.single_inputs.contains(&id))
                     || matches!(held.kind(), ty::Array(_, count) if count.try_to_target_usize(cx.tcx).is_some_and(|size| size <= 1))
             })

@@ -10,7 +10,7 @@ use jiff::tz::{Offset, TimeZone};
 use jiff::{SignedDuration, ToSpan as _};
 use nalgebra::UnitQuaternion;
 use nonempty_collections::nev;
-use rasm_site::solar::events::{events, path, sampled, windows};
+use rasm_site::solar::events::{events, path, samples, windows};
 use rasm_site::solar::{Input, Operation, Refraction, Sun};
 use rasm_site::{Elevation, Place, Position, SiteError};
 use rstest::rstest;
@@ -90,20 +90,19 @@ fn polar_extremes_produce_zero_crossings_and_exact_daylight_share(
 // --- [DAYLIGHT_SAMPLING]
 
 #[test]
-fn sampled_and_path_integrate_exact_daylight_duration() -> Result<(), Failure> {
+fn samples_and_path_integrate_exact_daylight_duration() -> Result<(), Failure> {
     let sun = nrel_sun(Some(Refraction::Standard), None)?;
     let start = nrel_time(Time::midnight())?;
     let day = Range { start, end: start.checked_add(24.hours())? };
     let daylight: f64 = windows(&sun, day, Angle::default())?.iter().map(|window| window.end.duration_since(window.start).as_secs_f64()).sum();
     let rule = GaussLegendre::new(const { NonZero::new(4).unwrap() });
-    assert!(sampled(&sun, [], &rule)?.is_empty(), "empty cells produce no samples");
+    assert!(samples(&sun, [], &rule)?.next().is_none(), "empty cells produce no samples");
     let night = Range { start, end: start.checked_add(3.hours())? };
-    assert!(sampled(&sun, [night], &rule)?.is_empty(), "pre-dawn cell has no daylight samples");
+    assert!(samples(&sun, [night], &rule)?.next().is_none(), "pre-dawn cell has no daylight samples");
     let hourly = start.series(1.hour()).take_while(|&at| at <= day.end).array_windows::<2>().map(|[start, end]| Range { start, end });
-    let samples = sampled(&sun, hourly, &rule)?;
-    let sampled_total: f64 = samples.iter().map(|(_, _, _, duration)| duration.get::<second>()).sum();
+    let sampled_total = samples(&sun, hourly, &rule)?.map_ok(|(_, _, _, duration)| duration.get::<second>()).sum::<Result<f64, _>>()?;
     assert_abs_diff_eq!(sampled_total, daylight, epsilon = 1.0e-6);
-    let steps = path(&sun, UnitQuaternion::identity(), day, SignedDuration::from_hours(1))?;
+    let steps = path(&sun, UnitQuaternion::identity(), day, SignedDuration::from_hours(1), &GaussLegendre::new(NonZero::<usize>::MIN))?;
     let path_total: f64 = steps.iter().map(|(_, duration)| duration.get::<second>()).sum();
     assert_abs_diff_eq!(path_total, daylight, epsilon = 1.0e-6);
     assert!(steps.iter().all(|(direction, _)| direction.z >= -1.0e-3), "every daylight path sample stands above horizon");
@@ -111,25 +110,25 @@ fn sampled_and_path_integrate_exact_daylight_duration() -> Result<(), Failure> {
 }
 
 #[test]
-fn sampled_omits_zero_duration_cells_without_renumbering_later_cells() -> Result<(), Failure> {
+fn samples_omit_zero_duration_cells_without_renumbering_later_cells() -> Result<(), Failure> {
     let sun = nrel_sun(Some(Refraction::Standard), None)?;
     let start = nrel_time(time(12, 0, 0, 0))?;
     let midpoint = start.checked_add(30.minutes())?;
     let end = start.checked_add(1.hour())?;
     let rule = GaussLegendre::new(NonZero::<usize>::MIN);
-    let result = sampled(&sun, [Range { start: midpoint, end: midpoint }, Range { start, end }], &rule)?;
+    let result = samples(&sun, [Range { start: midpoint, end: midpoint }, Range { start, end }], &rule)?.collect::<Result<Vec<_>, _>>()?;
     assert_matches!(result.as_slice(), [(1, _, _, duration)] if (duration.get::<second>() - 3600.0).abs() < 1.0e-9);
     Ok(())
 }
 
 #[test]
-fn sampled_refuses_each_reversed_interval_in_a_daylight_batch() -> Result<(), Failure> {
+fn samples_refuse_each_reversed_interval_in_a_daylight_batch() -> Result<(), Failure> {
     let sun = nrel_sun(Some(Refraction::Standard), None)?;
     let start = nrel_time(time(12, 0, 0, 0))?;
     let interval = Range { start, end: start.checked_add(1.hour())? };
     let reversed = Range { start: start.checked_add(45.minutes())?, end: start.checked_add(15.minutes())? };
     let rule = GaussLegendre::new(NonZero::<usize>::MIN);
-    assert_matches!(sampled(&sun, [interval, reversed, reversed], &rule), Err(SiteError::SolarInputs { inputs }) if inputs == nev![Input::Duration(1), Input::Duration(2)]);
+    assert_matches!(samples(&sun, [interval, reversed, reversed], &rule).err(), Some(SiteError::SolarInputs { inputs }) if inputs == nev![Input::Duration(1), Input::Duration(2)]);
     Ok(())
 }
 
@@ -140,7 +139,7 @@ fn path_refuses_non_positive_step(#[case] step: SignedDuration) -> Result<(), Fa
     let sun = nrel_sun(Some(Refraction::Standard), None)?;
     let start = nrel_time(Time::midnight())?;
     let day = Range { start, end: start.checked_add(1.hour())? };
-    let outcome = path(&sun, UnitQuaternion::identity(), day, step);
+    let outcome = path(&sun, UnitQuaternion::identity(), day, step, &GaussLegendre::new(NonZero::<usize>::MIN));
     assert_matches!(outcome, Err(SiteError::SolarInputs { inputs }) if inputs == nev![Input::Step(step)], "step {step}");
     Ok(())
 }

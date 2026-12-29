@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import CasePathsCore
+internal import Containers
 internal import CoreGraphics
 internal import Desktop
 internal import Foundation
@@ -41,7 +42,7 @@ extension DesktopState {
             }
             return zoned
                 ?? relocation.flatMap { display in
-                    WindowPlacement(PlacementPreset.center.action, in: display.usableBounds, current: window.frame, minimumSize: policy.minimumWindowSize).map { centered in
+                    WindowPlacement(PlacementPreset.anchor(anchor: .center).action, in: display.usableBounds, current: window.frame, minimumSize: policy.minimumWindowSize).map { centered in
                         place(window.id, at: centered, on: display)
                     }
                 }

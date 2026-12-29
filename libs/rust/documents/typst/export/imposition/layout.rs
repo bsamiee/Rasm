@@ -25,12 +25,11 @@ impl Layout {
                 let run = dimensions.get(reading.axis()).get();
                 let coordinates = move |cell: usize| {
                     let (step, line) = (cell % run, cell / run);
-                    match reading {
-                        Dir::LTR => Axes::new(step, line),
-                        Dir::RTL => Axes::new(run - 1 - step, line),
-                        Dir::TTB => Axes::new(line, step),
-                        Dir::BTT => Axes::new(line, run - 1 - step),
-                    }
+                    let across = match reading {
+                        Dir::LTR | Dir::TTB => step,
+                        Dir::RTL | Dir::BTT => run - 1 - step,
+                    };
+                    Axes::splat(line).with(reading.axis(), across)
                 };
                 let stack_height = cut_and_stack.then_some(count);
                 let index = move |sheet: usize, side: usize, cell: usize| match stack_height {

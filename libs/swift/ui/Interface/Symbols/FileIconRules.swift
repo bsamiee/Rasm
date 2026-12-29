@@ -66,33 +66,21 @@ public enum SymbolSource: Equatable, Sendable {
     private static func namedType(of url: URL) -> UTType { url.hasDirectoryPath ? .folder : UTType(filenameExtension: url.pathExtension) ?? .item }
 
     var placeholder: Artwork {
-        func standard(isFolder: Bool, isExpanded: Bool) -> Artwork {
-            let name =
-                switch (isFolder, isExpanded) {
-                case (false, _): "doc"
-                case (true, false): "folder"
-                case (true, true): "folder.fill"
-                }
-            return .symbol(SystemSymbol(name))
+        let expanded: Bool?
+        switch self {
+        case .artwork(let artwork): return artwork
+        case .file(let url, _, let isExpanded): expanded = url.hasDirectoryPath ? isExpanded : nil
+        case .contentType(let type, let isExpanded): expanded = type.conforms(to: .directory) ? isExpanded : nil
         }
-        return switch self {
-        case .artwork(let artwork): artwork
-        case .file(let url, _, let isExpanded): standard(isFolder: url.hasDirectoryPath, isExpanded: isExpanded)
-        case .contentType(let type, let isExpanded): standard(isFolder: type.conforms(to: .directory), isExpanded: isExpanded)
-        }
+        return .symbol(SystemSymbol(expanded.map { $0 ? "folder.fill" : "folder" } ?? "doc"))
     }
 
     @concurrent func artwork(by rules: FileIconRules, size: CGFloat, scale: CGFloat) async -> Artwork {
         func thumbnail(of url: URL, _ types: QLThumbnailGenerator.Request.RepresentationTypes) async -> Artwork {
-            let thumbnail = await Result { () async throws(any Error) in
-                let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: size, height: size), scale: scale, representationTypes: types)
-                request.iconMode = types == .icon
-                return try await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).nsImage
-            }
-            return switch thumbnail {
-            case .success(let image): .image(Image(nsImage: image))
-            case .failure: .image(Image(nsImage: NSWorkspace.shared.icon(for: Self.namedType(of: url))))
-            }
+            let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: size, height: size), scale: scale, representationTypes: types)
+            request.iconMode = types == .icon
+            let image = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).nsImage
+            return .image(Image(nsImage: image ?? NSWorkspace.shared.icon(for: Self.namedType(of: url))))
         }
         switch self {
         case .artwork(let artwork): return artwork

@@ -1,37 +1,26 @@
-use core::{iter, ptr};
+use core::ptr;
 use std::borrow::Cow;
 
 use hayro_syntax::object::dict::keys::{CONTENTS, DECODE_PARMS, FILTER};
-use itertools::Either;
+use itertools::{Either, Itertools as _};
 use lopdf::{Object, ObjectId, Stream};
 
-use super::resolved;
+use super::{graph, resolved};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [PAGE_CONTENTS]
 
 pub(crate) fn joined(structure: &lopdf::Document, index: ObjectId) -> Result<Option<Cow<'_, [u8]>>, lopdf::Error> {
-    let mut streams = page(structure, index)?;
-    streams
-        .next()
-        .transpose()?
-        .map(|(_, first)| {
-            let first = content(structure, first)?;
-            match streams.next() {
-                None => Ok(first),
-                Some(next) => {
-                    let mut bytes = first.into_owned();
-                    iter::once(next).chain(streams).try_for_each(|stream| {
-                        bytes.push(b'\n');
-                        bytes.extend_from_slice(&content(structure, stream?.1)?);
-                        Ok::<_, lopdf::Error>(())
-                    })?;
-                    Ok(Cow::Owned(bytes))
-                }
-            }
+    let streams = page(structure, index)?.map(|stream| content(structure, stream?.1));
+    streams.process_results(|streams| {
+        streams.reduce(|joined, bytes| {
+            let mut target = joined.into_owned();
+            target.push(b'\n');
+            target.extend_from_slice(&bytes);
+            Cow::Owned(target)
         })
-        .transpose()
+    })
 }
 
 pub(crate) fn page(structure: &lopdf::Document, page: ObjectId) -> Result<impl Iterator<Item = Result<(Option<ObjectId>, &Stream), lopdf::Error>>, lopdf::Error> {
@@ -79,32 +68,10 @@ fn decoded(structure: &lopdf::Document, stream: &Stream, filter: Option<Object>)
 
 fn direct(structure: &lopdf::Document, raw: &Object, depth: usize) -> Result<Option<Object>, lopdf::Error> {
     let object = resolved(structure, raw)?;
+    let expand = |item: &Object| direct(structure, item, depth - 1);
     let revised = match (object, depth) {
-        (Object::Array(items), 1..) => {
-            let edits = items
-                .iter()
-                .enumerate()
-                .map(|(index, item)| Ok(direct(structure, item, depth - 1)?.map(|item| (index, item))))
-                .filter_map(Result::transpose)
-                .collect::<Result<Vec<_>, lopdf::Error>>()?;
-            (!edits.is_empty()).then(|| {
-                let mut items = items.clone();
-                edits.into_iter().for_each(|(index, value)| items[index] = value);
-                Object::Array(items)
-            })
-        }
-        (Object::Dictionary(fields), 1..) => {
-            let edits = fields
-                .iter()
-                .map(|(key, value)| Ok(direct(structure, value, depth - 1)?.map(|replacement| (key.clone(), replacement))))
-                .filter_map(Result::transpose)
-                .collect::<Result<Vec<_>, lopdf::Error>>()?;
-            (!edits.is_empty()).then(|| {
-                let mut fields = fields.clone();
-                fields.as_hashmap_mut().extend(edits);
-                Object::Dictionary(fields)
-            })
-        }
+        (Object::Array(items), 1..) => graph::changed_array(items, expand)?,
+        (Object::Dictionary(fields), 1..) => graph::changed_fields(fields, expand)?.map(Object::Dictionary),
         _ => None,
     };
     Ok(revised.or_else(|| (!ptr::eq(raw, object)).then(|| object.clone())))

@@ -125,12 +125,12 @@ internal import simd
         return ramp + [nebulaColor.displayP3(in: context)]
     }
 
-    private func record(in frame: EffectFrame, colors: Int) -> effect_star_field {
+    private func record(_ placed: Scatter, in frame: EffectFrame, colors: Int) -> effect_star_field {
         let time = frame.context.time
         let exposure = max(0, shutter)
         func drifted(_ seconds: Double) -> SIMD2<Float> { SIMD2(Float(Double(drift.x) * seconds), Float(Double(drift.y) * seconds)) }
         var field = effect_star_field()
-        field.stars = placement(in: frame.bounds.size).record(at: time, travel: drifted(time), zoom: flight == 0 ? nil : flight * time, stream: Self.stream)
+        field.stars = placed.record(at: time, travel: drifted(time), zoom: flight == 0 ? nil : flight * time, stream: Self.stream)
         field.stars.variation = pointwiseMax(field.stars.variation, SIMD2(Float(radiusVariationStops), Float(brightnessVariationStops)))
         field.stars.separation = positionJitter.map { jitter in (1 - Float(min(max(jitter, 0), 1))) * field.stars.spacing } ?? field.stars.separation
         field.clusters = clusters?.record(in: frame.bounds.size, at: time) ?? field.clusters
@@ -148,7 +148,7 @@ internal import simd
         return field
     }
 
-    private func members(of field: effect_star_field, in frame: EffectFrame) -> [FieldMember<effect_star_field>] {
+    private func members(of field: effect_star_field, stars: Scatter, in frame: EffectFrame) -> [FieldMember<effect_star_field>] {
         let side = Float(min(frame.bounds.width, frame.bounds.height))
         func clouds(_ use: UInt32) -> Field {
             let wavelength = Float(max(cloudSize, 0.001)) * side
@@ -164,14 +164,16 @@ internal import simd
             let weight = Varying(1, follows: stars.density.follows, least: 1 - min(max(alignment, 0), 1)).field
             return Following(level.combined(.product, with: weight.combined(.power, with: .value(Float(max(power, .ulpOfOne))))))
         }
-        let (gas, dark) = (clouds(3), clouds(4))
         let cover = Float(min(max(cloudCover, 0), 1))
-        let shining: [FieldMember<effect_star_field>] = [
-            .varying(\.gas, following: gathered(gas, over: (1 - cover)...1, following: nebulaAlignment, power: nebulaPower).scaled(from: 0, to: Double(field.gas))),
-            .varying(\.gas_color, following: Following(gas, lane: .y))
-        ]
-        let dimmed: [FieldMember<effect_star_field>] = [.varying(\.dust, following: gathered(dark, over: dustRange, following: dustAlignment).scaled(from: 0, to: Double(field.dust)))]
-        let placed: [FieldMember<effect_star_field>] = placement(in: frame.bounds.size).members(at: \.stars)
+        var shining: [FieldMember<effect_star_field>] {
+            let gas = clouds(3)
+            return [
+                .varying(\.gas, following: gathered(gas, over: (1 - cover)...1, following: nebulaAlignment, power: nebulaPower).scaled(from: 0, to: Double(field.gas))),
+                .varying(\.gas_color, following: Following(gas, lane: .y))
+            ]
+        }
+        var dimmed: [FieldMember<effect_star_field>] { [.varying(\.dust, following: gathered(clouds(4), over: dustRange, following: dustAlignment).scaled(from: 0, to: Double(field.dust)))] }
+        let placed: [FieldMember<effect_star_field>] = stars.members(at: \.stars)
         let clustered: [FieldMember<effect_star_field>] = clusters?.scatter.members(at: \.clusters) ?? []
         let parts: [[FieldMember<effect_star_field>]] = [placed, clustered, field.gas > 0 && cover > 0 ? shining : [], field.dust > 0 ? dimmed : []]
         return Array(parts.joined())
@@ -186,14 +188,15 @@ internal import simd
 
     private func draw(in frame: EffectFrame, through spread: [any MTLTexture]) -> EffectDraw {
         let colors = colors(in: frame.context)
-        let field = Pass.attach(record(in: frame, colors: colors.count), [(\.spread.instrument, spread.first), (\.spread.reach, spread.last)])
+        let placed = placement(in: frame.bounds.size)
+        let field = Pass.attach(record(placed, in: frame, colors: colors.count), [(\.spread.instrument, spread.first), (\.spread.reach, spread.last)])
         var asked = field
         asked.crowding = stars.density.follows == nil ? field.crowding : 0
         asked.spread.instrument.handle = instrument == nil ? 0 : 1
         let refusal = frame.refusal(of: asked, by: unsafe effect_star_field_fits)
         return EffectDraw(
-            field, members: members(of: field, in: frame), colors: colors, reach: .zero, reads: spread, dithers: true, refusal: refusal ?? (instrument != nil && spread.isEmpty ? .textureInputs : nil),
-            refusals: instrument?.look.refusals ?? [])
+            field, members: members(of: field, stars: placed, in: frame), colors: colors, reach: .zero, reads: spread, dithers: true,
+            refusal: refusal ?? (instrument != nil && spread.isEmpty ? .textureInputs : nil), refusals: instrument?.look.refusals ?? [])
     }
 
     private func placement(in size: CGSize) -> Scatter {
@@ -202,7 +205,7 @@ internal import simd
             let strata = (4 - exp2(2 - 2 * Double(stars.effectiveLevels))) / 3
             let layers = Int(shading_scatter_settings.held(Double(max(stars.layers, 1)), at: \.layers))
             let recession = max(1, stars.recession)
-            let depth = (0..<layers).reduce(0.0) { total, layer in total + pow(recession, Double(2 * layer)) }
+            let depth = (0..<layers).reduce(0.0) { total, _ in 1 + total * recession * recession }
             let held = shading_scatter_settings.held(stars.density.value, at: \.density) * strata * depth * aspect / (stars.effectiveSpacing * stars.effectiveSpacing)
             let share = Double(max(0, count)) / held
             var fitted = stars

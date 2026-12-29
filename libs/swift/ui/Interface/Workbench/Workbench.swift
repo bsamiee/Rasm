@@ -218,6 +218,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
         let undoing: (@MainActor () -> Void)? = history.canUndo ? { @MainActor in restore { $0.undo() } } : nil
         let redoing: (@MainActor () -> Void)? = history.canRedo ? { @MainActor in restore { $0.redo() } } : nil
         let (undo, redo) = steps ?? (undoing, redoing)
+        let hasNeighbors = tree.visiblePanes.count > 1
         let layoutCommands: [Command] =
             [
                 Command("interface.workbench.close", LocalizedStringResource.closePanel, systemImage: "xmark", isEnabled: canClose) {
@@ -232,12 +233,10 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
                     animated { commit(layout.tree.equalized()) }
                 }, Command("interface.workbench.undo-layout", LocalizedStringResource.undoLayoutChange, systemImage: "arrow.uturn.backward", isEnabled: undo != nil) { undo?() },
                 Command("interface.workbench.redo-layout", LocalizedStringResource.redoLayoutChange, systemImage: "arrow.uturn.forward", isEnabled: redo != nil) { redo?() },
-                Command("interface.workbench.previous", LocalizedStringResource.previousPanel, isEnabled: tree.visiblePanes.count > 1) {
-                    activate(layout.tree.orderedNeighbor(of: activePane, direction: .back))
-                }.targeting(activePane),
-                Command("interface.workbench.next", LocalizedStringResource.nextPanel, isEnabled: tree.visiblePanes.count > 1) {
-                    activate(layout.tree.orderedNeighbor(of: activePane, direction: .forward))
-                }.targeting(activePane)
+                Command("interface.workbench.previous", LocalizedStringResource.previousPanel, isEnabled: hasNeighbors) { activate(layout.tree.orderedNeighbor(of: activePane, direction: .back)) }
+                    .targeting(activePane),
+                Command("interface.workbench.next", LocalizedStringResource.nextPanel, isEnabled: hasNeighbors) { activate(layout.tree.orderedNeighbor(of: activePane, direction: .forward)) }
+                    .targeting(activePane)
             ] + extendCommands
         switch standard {
         case (let standard, let visibilityID)?:
@@ -270,7 +269,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
     private func paneView(_ pane: Pane, entries: OrderedDictionary<Pane, Subview>, tree: SplitTree<Pane>, isActive: Bool, isDragging: Bool) -> some View {
         let content = entries[pane]
         return WorkbenchPaneView(
-            descriptor: content?.containerValues.workbenchPanel, content: content, isActive: isActive,
+            content: content, isActive: isActive,
             onActivate: {
                 window.requestFocus?(pane)
                 activate(pane)
@@ -348,7 +347,6 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
 }
 
 private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
-    let descriptor: PanelDescriptor?
     let content: Subview?
     let isActive: Bool
     let onActivate: @MainActor () -> Void
@@ -369,7 +367,7 @@ private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            descriptor.map(header)
+            (content?.containerValues.workbenchPanel).map(header)
             Group {
                 switch content {
                 case let content?: content
@@ -381,7 +379,7 @@ private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
     }
 
     private func header(_ panel: PanelDescriptor) -> some View {
-        let closeTitle = PanelDescriptor.closeTitle(panel.title)
+        let closeTitle = panel.closeTitle
         let isHeaderActive = isActive && appearsActive
         let edges: [Edge?] = Edge.sides.map(Optional.some) + [nil]
         return HStack(spacing: metrics.headerItemSpacing ?? theme.spacing.sm) {

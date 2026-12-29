@@ -5,7 +5,7 @@ use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 use indexmap::IndexMap;
-use itertools::{Either, Itertools as _};
+use itertools::Itertools as _;
 use nonempty_collections::{NESet, NEVec};
 use petgraph::graphmap::DiGraphMap;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -15,7 +15,7 @@ use uom::si::f64::{Angle, Length};
 use url::Url;
 use validated::Validated;
 
-use crate::schemas::{Attribute as _, Target, decode, id, record};
+use crate::schemas::{Attribute as _, Target, decode, id};
 use crate::{Composed, IfcError, Model, Path};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -66,12 +66,10 @@ pub enum Relation<'model> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::IntoStaticStr, strum::VariantArray)]
+#[strum(prefix = "bsi::ifc::system::", serialize_all = "lowercase")]
 pub enum Link {
-    #[strum(serialize = "bsi::ifc::system::connectsto")]
     ConnectsTo,
-    #[strum(serialize = "bsi::ifc::system::partofsystem")]
     PartOfSystem,
-    #[strum(serialize = "bsi::ifc::system::servicesfacility")]
     ServicesFacility,
 }
 
@@ -176,34 +174,25 @@ pub fn relations<'model>(model: &'model Model) -> Result<DiGraphMap<&'model Path
 }
 
 pub fn network<'model>(model: &'model Model) -> Result<DiGraphMap<&'model Path, ()>, NEVec<IfcError>> {
-    let owners = |port: &'model Composed| {
-        let mut parents = model.parents(&port.path).map(|owner| &owner.path).peekable();
-        match parents.peek() {
-            Some(_) => Either::Left(parents),
-            None => Either::Right(iter::once(&port.path)),
-        }
-    };
+    let owners = |port: &'model Composed| model.parents(&port.path).map(|owner| &owner.path).pad_using(1, move |_| &port.path);
     let mut directions = HashMap::new();
     let mut direction = |node: &'model Composed| match directions.entry(ptr::from_ref(node)) {
         Entry::Occupied(held) => Ok(*held.get()),
-        Entry::Vacant(vacant) => FlowDirection::read(node).map(|direction| *vacant.insert(direction)),
+        Entry::Vacant(vacant) => FlowDirection::read(node).map(|direction| *vacant.insert(direction.unwrap_or(FlowDirection::NotDefined))),
     };
-    let mut oriented = |from: &'model Composed, Target { reference }: Target| -> Result<[Option<(&'model Composed, &'model Composed)>; 2], IfcError> {
-        use FlowDirection::{NotDefined, Sink, Source, SourceAndSink};
+    let mut oriented = |from: &'model Composed, Target { reference }: Target| {
         let to = model.get(&reference)?;
-        Ok(match (direction(from)?, direction(to)?) {
-            (Some(Source), Some(Source | Sink | SourceAndSink | NotDefined) | None) | (Some(Sink | SourceAndSink | NotDefined) | None, Some(Sink)) => [Some((from, to)), None],
-            (Some(Sink), Some(Source | SourceAndSink | NotDefined) | None) | (Some(SourceAndSink | NotDefined) | None, Some(Source)) => [Some((to, from)), None],
-            (Some(SourceAndSink | NotDefined) | None, Some(SourceAndSink | NotDefined) | None) => [Some((from, to)), Some((to, from))],
-        })
+        let (start, end) = (direction(from)?, direction(to)?);
+        let forward = start == FlowDirection::Source || end == FlowDirection::Sink;
+        let reverse = start == FlowDirection::Sink || end == FlowDirection::Source;
+        Ok::<_, IfcError>([(forward || !reverse).then_some((from, to)), (!forward).then_some((to, from))])
     };
 
+    let connections = <&str>::from(Link::ConnectsTo);
     model
-        .holding(Link::ConnectsTo.into())
-        .flat_map(|port| match record::<Vec<Target>>(port, Link::ConnectsTo.into()) {
-            Ok(targets) => Either::Left(targets.into_iter().flatten().map(move |target| (port, target)).map(Ok)),
-            Err(error) => Either::Right(iter::once(Err(error))),
-        })
+        .holding(connections)
+        .map(|port| decode::<Vec<Target>>(port, connections, &port.attributes[connections]).map(|targets| targets.into_iter().map(move |target| (port, target))))
+        .flatten_ok()
         .map(|target| target.and_then(|(port, target)| oriented(port, target)))
         .collect::<Validated<Vec<_>, _>>()
         .map(|ports| ports.into_iter().flatten().flatten().flat_map(|(from, to)| owners(from).cartesian_product(owners(to))).collect())

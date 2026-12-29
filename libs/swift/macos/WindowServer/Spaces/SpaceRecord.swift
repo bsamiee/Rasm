@@ -260,12 +260,7 @@ extension ServerTransport {
     static func spaceRecords(_ iterator: SLSSpaceIterator?) -> [SpaceRecord]? {
         switch (SLSSpaceIteratorAdvance, SLSSpaceIteratorGetSpaceID, iterator) {
         case (let advance?, let identify?, let iterator?):
-            sequence(state: iterator) { space in
-                switch advance(space) {
-                case true: space
-                case false: nil
-                }
-            }.compactMap { space in SpaceRecord.identifier(identify(space)).map { SpaceRecord(space, id: $0) } }
+            sequence(state: iterator) { advance($0) ? $0 : nil }.compactMap { space in SpaceRecord.identifier(identify(space)).map { SpaceRecord(space, id: $0) } }
         default: nil
         }
     }

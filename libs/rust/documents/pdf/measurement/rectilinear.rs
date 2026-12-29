@@ -23,8 +23,8 @@ use validated::Validated;
 
 use crate::document::frame;
 use crate::editing::annotations::Annotation;
-use crate::measurement::append_viewports;
-use crate::objects::{entry, page_id, resolved, version};
+use crate::measurement::{append_viewports, inverse_point};
+use crate::objects::{listed, page_id, rectangle, resolved, version};
 use crate::{Document, PdfError, Refusal, Subject};
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -60,8 +60,7 @@ impl Measure {
     #[must_use]
     pub fn display_point(&self, coordinates: [Length; 2]) -> Point {
         let [x, y] = coordinates.map(|axis| (axis / self.unit).get::<ratio>());
-        let transform = self.model.with_translation(Vec2::ZERO).inverse();
-        transform * Point::new(x - self.model.translation().x, y - self.model.translation().y)
+        inverse_point(self.model, Point::new(x, y))
     }
 
     #[must_use]
@@ -81,8 +80,7 @@ impl Measure {
                 let path = shape.as_path_slice().map_or_else(
                     || {
                         let stretch = linear.as_coeffs().into_iter().fold(0.0_f64, f64::hypot);
-                        let bounds = shape.bounding_box().size();
-                        let tolerance = (accuracy / stretch).max(bounds.width.max(bounds.height) * f64::EPSILON).max(f64::MIN_POSITIVE);
+                        let tolerance = (accuracy / stretch).max(shape.bounding_box().size().max_side() * f64::EPSILON).max(f64::MIN_POSITIVE);
                         Cow::Owned(shape.to_path(tolerance).into_elements())
                     },
                     Cow::Borrowed,
@@ -169,7 +167,7 @@ pub fn annotation(document: &Document, annotation: &Annotation) -> Result<Option
                         (AnnotationSubtype::Line, Some(SubtypeEntries::Line { points: Some([x, y, end_x, end_y]), .. })) => Ok(Line::new((*x, *y), (*end_x, *end_y)).into_path(0.0)),
                         (AnnotationSubtype::Line, _) => {
                             let structure = document.structure()?;
-                            let operands = entry(structure, structure.get_dictionary(id)?, keys::L)?.map(Object::as_array).transpose()?.map_or(0, Vec::len);
+                            let operands = listed(structure, structure.get_dictionary(id)?, keys::L)?.unwrap_or_default().len();
                             Err(PdfError::MeasurePath { annotation: id, operands })
                         }
                         _ => polygon(document.structure()?, id, kind == AnnotationSubtype::Polygon),
@@ -191,9 +189,9 @@ fn polygon(structure: &lopdf::Document, annotation: ObjectId, closed: bool) -> R
         [x1, y1, x2, y2, x, y] => Ok(PathEl::CurveTo(point(x1, y1)?, point(x2, y2)?, point(x, y)?)),
         operands => Err(invalid(operands.len())),
     };
-    let mut geometry = match entry(structure, shape, keys::PATH)? {
+    let mut geometry = match listed(structure, shape, keys::PATH)? {
         Some(path) => {
-            let (first, rest) = path.as_array()?.split_first().ok_or_else(|| invalid(0))?;
+            let (first, rest) = path.split_first().ok_or_else(|| invalid(0))?;
             let start = resolved(structure, first)?.as_array()?;
             let [x, y] = start.as_array::<2>().ok_or_else(|| invalid(start.len()))?;
             iter::once(Ok(PathEl::MoveTo(point(x, y)?))).chain(rest.iter().map(command)).collect::<Result<BezPath, _>>()?
@@ -206,9 +204,9 @@ fn polygon(structure: &lopdf::Document, annotation: ObjectId, closed: bool) -> R
                 .iter()
                 .enumerate()
                 .map(|(index, [x, y])| {
-                    Ok::<_, lopdf::Error>(match index {
-                        0 => PathEl::MoveTo(point(x, y)?),
-                        _ => PathEl::LineTo(point(x, y)?),
+                    point(x, y).map(match index {
+                        0 => PathEl::MoveTo,
+                        _ => PathEl::LineTo,
                     })
                 })
                 .collect::<Result<BezPath, _>>()?
@@ -354,11 +352,11 @@ fn scale_ratio(unit: Length, factors: [f64; 2], raw_to_display: Affine, nominal:
     }
 }
 
-fn viewport(Rect { x0, y0, x1, y1 }: Rect, origin: Point, [horizontal, vertical]: [f64; 2], unit: &str, label: &str) -> Dictionary {
+fn viewport(bounds: Rect, origin: Point, [horizontal, vertical]: [f64; 2], unit: &str, label: &str) -> Dictionary {
     let formats = |name: &str, factor: f64| Object::Array(vec![dictionary! { keys::U => text_string(name), keys::C => factor }.into()]);
     let distinct = horizontal.total_cmp(&vertical).is_ne().then(|| [(keys::Y, formats(unit, vertical)), (keys::CYX, Object::from(1.0))]);
     dictionary! {
-        keys::BBOX => [x0, y0, x1, y1].map(Object::from).to_vec(),
+        keys::BBOX => rectangle(bounds),
         keys::MEASURE => iter::chain(
             [
                 (keys::SUBTYPE, Object::Name(b"RL".to_vec())),

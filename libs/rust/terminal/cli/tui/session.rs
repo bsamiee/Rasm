@@ -27,7 +27,7 @@ use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rasm_processes::signals::Signal;
 use rasm_telemetry::process::Filter;
 use ratatui::backend::CrosstermBackend;
-use ratatui::layout::{Constraint, Layout};
+use ratatui::layout::Constraint;
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Cell, Row, Table};
 use ratatui::{DefaultTerminal, Terminal};
@@ -71,11 +71,21 @@ impl Held {
     where
         P: Program,
     {
-        const BATCH: usize = 256;
         let mut ticks = time::interval(P::REFRESH);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let stop = signals.into_future().map(|(signal, _)| signal).boxed().shared();
-        let (mut screen, entering) = self.open(filter, level);
+        let (owner, held) = (thread::current_id(), Arc::downgrade(self));
+        panic::update_hook(move |hook, info| {
+            let screen = (cfg!(panic = "abort") || thread::current_id() == owner).then(|| held.upgrade()).flatten();
+            reported(screen.iter().flat_map(|screen| screen.release().err().into_iter().flatten().map(failed(Operation::Leave))));
+            hook(info);
+        });
+        let leave = || {
+            reloaded(filter, level);
+            self.release()
+        };
+        let screen = mem::DropGuard::new(leave, |leave| reported(leave().err().into_iter().flatten().map(failed(Operation::Leave))));
+        let entering = self.enter().and_then(|()| Terminal::new(CrosstermBackend::new(io::stdout())));
         let outcome = entering.map_err(|source| NEVec::new(P::Error::from(failed(Operation::Enter)(source)))).and_then(|terminal| {
             let (effects, requested) = mpsc::unbounded();
             let delivered = |item: Result<P::Item, P::Error>| item.map(Input::Item).map_err(Either::Right);
@@ -88,7 +98,7 @@ impl Held {
                     ),
                 )
                 .take_until(stop.clone())
-                .ready_chunks(BATCH)
+                .ready_chunks(P::BATCH.get())
             );
             Session {
                 terminal,
@@ -107,20 +117,8 @@ impl Held {
             .map(|()| super::ended(stop.peek().copied().flatten()))
         });
 
-        let released = screen.close().map_err(|sources| sources.into_nonempty_iter().map(P::Error::from).collect());
+        let released = mem::DropGuard::dismiss(screen)().map_err(|sources| sources.into_nonempty_iter().map(failed(Operation::Leave)).map(P::Error::from).collect());
         outcome.map_or_else(Validated::Fail, Validated::Good).map2(released.map_or_else(Validated::Fail, Validated::Good), |status, ()| status).ok()
-    }
-
-    fn open<'held>(self: &'held Arc<Self>, filter: &'held Filter, level: LevelFilter) -> (Screen<'held>, io::Result<DefaultTerminal>) {
-        let (owner, held) = (thread::current_id(), Arc::downgrade(self));
-        panic::update_hook(move |hook, info| {
-            let screen = (cfg!(panic = "abort") || thread::current_id() == owner).then(|| held.upgrade()).flatten();
-            reported(screen.iter().flat_map(|screen| screen.release().err().into_iter().flatten().map(failed(Operation::Leave))));
-            hook(info);
-        });
-        let screen = Screen { held: Some(self.as_ref()), filter, level };
-        let terminal = self.enter().and_then(|()| Terminal::new(CrosstermBackend::new(io::stdout())));
-        (screen, terminal)
     }
 
     fn enter(&self) -> io::Result<()> {
@@ -174,25 +172,6 @@ impl Write for &Held {
     }
 
     fn flush(&mut self) -> io::Result<()> { Ok(()) }
-}
-
-struct Screen<'held> {
-    held: Option<&'held Held>,
-    filter: &'held Filter,
-    level: LevelFilter,
-}
-
-impl Screen<'_> {
-    fn close(&mut self) -> Result<(), NEVec<ScreenError>> {
-        self.held.take().map_or(Ok(()), |held| {
-            reloaded(self.filter, self.level);
-            held.release().map_err(|sources| sources.into_nonempty_iter().map(failed(Operation::Leave)).collect())
-        })
-    }
-}
-
-impl Drop for Screen<'_> {
-    fn drop(&mut self) { reported(self.close().err().into_iter().flatten()); }
 }
 
 struct Session<'screen, P>
@@ -262,12 +241,7 @@ impl<P: Program> Session<'_, P> {
                     })
                     .map(|(_, line)| line)
                     .collect::<Text<'_>>();
-                let [body, lower, bottom] = Layout::vertical([
-                    Constraint::Fill(2),
-                    self.pane.map_or(Constraint::Length(0), |_shown| Constraint::Fill(1)),
-                    Constraint::Length(footer.height().saturating_cast::<u16>().min(frame.area().height / 2)),
-                ])
-                .areas(frame.area());
+                let [body, lower, bottom] = self.program.layout(frame.area(), self.pane, footer.height().saturating_cast());
 
                 self.program.view(frame, body, styles);
                 match self.pane {
@@ -287,7 +261,7 @@ impl<P: Program> Session<'_, P> {
                             rows.iter().map(|(key, action, active)| {
                                 Row::new([Cell::from(key.as_str()).style(toned(*active, styles.get_literal())), Cell::from(action.as_str()).style(toned(*active, styles.get_context()))])
                             }),
-                            [Constraint::Fill(1), Constraint::Fill(3)],
+                            [Constraint::Length(rows.iter().map(|(key, ..)| Span::raw(key).width()).max().unwrap_or_default().saturating_cast()), Constraint::Fill(1)],
                         )
                         .block(bordered(shown)),
                         lower,

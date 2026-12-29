@@ -45,25 +45,14 @@ extension ApplicationSession {
         var headers: Set<Node.ID> { Set(elements.keys).subtracting(expanded.keys) }
 
         mutating func next(isStopped: Bool) -> [Visit] {
-            let deepest = IdentifiedArray(
-                frontier,
-                uniquingIDsWith: { held, visit in
-                    switch (held.reach, held.depth) >= (visit.reach, visit.depth) {
-                    case true: held
-                    case false: visit
-                    }
-                })
+            let deepest = IdentifiedArray(frontier, uniquingIDsWith: { held, visit in (held.reach, held.depth) >= (visit.reach, visit.depth) ? held : visit })
             let open = deepest.filter { visit in
                 switch expanded[visit.id] {
                 case let prior?: (prior.reach, prior.depth) < (visit.reach, visit.depth)
                 case nil: visit.reach != .application || elements[visit.id] == nil
                 }
             }
-            let width =
-                switch (isStopped, unanswered) {
-                case (false, ..<patience): room
-                default: 0
-                }
+            let width = !isStopped && unanswered < patience ? room : 0
             truncated += open.dropFirst(width).map { visit in visit.parent ?? visit.id }
             frontier = Array(open.prefix(width))
             return frontier

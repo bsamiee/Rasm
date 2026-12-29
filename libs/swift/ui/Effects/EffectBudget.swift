@@ -1,7 +1,9 @@
 internal import Algorithms
+internal import EffectsLayout
 public import Foundation
 public import Interface
 internal import MemberwiseInit
+internal import Rendering
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -37,30 +39,34 @@ public struct EffectBudget: Hashable, Sendable {
         public var respectsRendererCapabilities: Bool = true
     }
 
-    public static let readsPerPixel = 8...256
+    public static let readsPerPixel = Int(effect_placement.parameter(\.reads)?.usual.lowerBound ?? 1)...Int(effect_most_reads)
 
     public static let full = Self()
     public static let export = Self(readsPerFrame: .max)
-    public static let balanced = Self(activity: .throttled(hz: 60), readsPerFrame: 31_000_000, sampleScale: 0.75, transitionDuration: 0.22)
-    public static let paused = Self(activity: .paused, readsPerFrame: 62_000_000, sampleScale: 0.75, transitionDuration: Motion().reducedDuration)
+    public static let balanced = Self(activity: .throttled(hz: 60), readsPerFrame: full.readsPerFrame / 2, sampleScale: 0.75, transitionDuration: 0.22)
+    public static let paused = Self(activity: .paused, sampleScale: balanced.sampleScale, transitionDuration: Motion().reducedDuration)
     public static let reduced = Self(activity: .paused, readsPerFrame: 20_000_000, sampleScale: 0.5, transitionDuration: Motion().reducedDuration, prefersTransitionCrossfade: true)
-    public static let still = Self(activity: .paused, readsPerFrame: 62_000_000, sampleScale: 0.75, transitionDuration: 0, prefersTransitionCrossfade: true)
+    public static let still = Self(activity: .paused, sampleScale: paused.sampleScale, transitionDuration: 0, prefersTransitionCrossfade: true)
     public static let minimal = Self(activity: .paused, permitsShaders: false, readsPerFrame: 0, sampleScale: 0, transitionDuration: 0)
 
     public private(set) var activity: RenderActivity
     public let permitsShaders: Bool
     public let readsPerFrame: Int
+    public let readsPerPixel: ClosedRange<Int>
+    public let silhouetteSamples: Int
     public let sampleScale: Double
     public let transitionDuration: TimeInterval
     public let prefersTransitionCrossfade: Bool
 
     public init(
-        activity: RenderActivity = .active, permitsShaders: Bool = true, readsPerFrame: Int = 62_000_000, sampleScale: Double = 1, transitionDuration: TimeInterval = 0.28,
-        prefersTransitionCrossfade: Bool = false
+        activity: RenderActivity = .active, permitsShaders: Bool = true, readsPerFrame: Int = 62_000_000, readsPerPixel: ClosedRange<Int> = EffectBudget.readsPerPixel, silhouetteSamples: Int = 4_096,
+        sampleScale: Double = 1, transitionDuration: TimeInterval = 0.28, prefersTransitionCrossfade: Bool = false
     ) {
         self.activity = activity
         self.permitsShaders = permitsShaders
         self.readsPerFrame = max(0, readsPerFrame)
+        self.readsPerPixel = readsPerPixel.clamped(to: 1...Int(effect_most_reads))
+        self.silhouetteSamples = max(1, silhouetteSamples)
         self.sampleScale = sampleScale.isFinite ? min(max(0, sampleScale), 1) : 0
         self.transitionDuration = transitionDuration.isFinite ? max(0, transitionDuration) : 0
         self.prefersTransitionCrossfade = !permitsShaders || prefersTransitionCrossfade
@@ -68,10 +74,9 @@ public struct EffectBudget: Hashable, Sendable {
 
     public var isPaused: Bool { activity.isPaused }
 
-    public func with(activity: RenderActivity) -> Self {
-        var copy = self
-        copy.activity = activity
-        return copy
+    public consuming func with(activity: RenderActivity) -> Self {
+        self.activity = activity
+        return self
     }
 
     public static func resolve(activity: RenderActivity = .active, motionPolicy: Motion.Policy = .system, load: PowerMonitor.Load = .nominal, configuration: Configuration = .standard) -> Self {
@@ -118,7 +123,7 @@ struct EffectPolicy: DynamicProperty {
 
     @MainActor private var load: PowerMonitor.Load { (powerMonitor ?? PowerMonitor.shared).load(prefersReducedUsage: prefersReducedUsage) }
 
-    @MainActor var windowVisibility: WindowVisibility? { windowObserver?.visibility }
+    @MainActor private var windowVisibility: WindowVisibility? { windowObserver?.visibility }
 
     @MainActor var isWindowVisible: Bool { windowVisibility?.isEffectivelyVisible ?? true }
 

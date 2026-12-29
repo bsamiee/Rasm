@@ -55,32 +55,32 @@ impl Fields {
         match field.name() {
             "message" => self.body = Some(value),
             name if self.forwarded && name.starts_with("log.") => {}
-            name => drop(self.attributes.insert(Key::from_static_str(name), value)),
+            name => drop(self.attributes.insert(name.into(), value)),
         }
     }
 }
 
 macro_rules! held {
-    ($($method:ident($value:ty) => $convert:expr),+ $(,)?) => {$(
-        fn $method(&mut self, field: &Field, value: $value) { self.record(field, ($convert)(value)); }
+    ($($method:ident($value:ty) => $variant:ident),+ $(,)?) => {$(
+        fn $method(&mut self, field: &Field, value: $value) { self.record(field, FieldValue::$variant(value.into())); }
     )+};
 }
 
 impl Visit for Fields {
     held!(
-        record_i64(i64) => |value| FieldValue::Signed(i128::from(value)),
-        record_i128(i128) => FieldValue::Signed,
-        record_u64(u64) => |value| FieldValue::Unsigned(u128::from(value)),
-        record_u128(u128) => FieldValue::Unsigned,
-        record_f64(f64) => FieldValue::Float,
-        record_bool(bool) => FieldValue::Bool,
-        record_str(&str) => |value: &str| FieldValue::Text(value.to_owned()),
-        record_bytes(&[u8]) => |value: &[u8]| FieldValue::Bytes(value.to_vec()),
+        record_i64(i64) => Signed,
+        record_i128(i128) => Signed,
+        record_u64(u64) => Unsigned,
+        record_u128(u128) => Unsigned,
+        record_f64(f64) => Float,
+        record_bool(bool) => Bool,
+        record_str(&str) => Text,
+        record_bytes(&[u8]) => Bytes,
     );
 
     fn record_error(&mut self, field: &Field, value: &(dyn Error + 'static)) {
         (value.source().is_some() || error::request_ref::<Backtrace>(value).is_some()).then(|| {
-            self.attributes.entry(Key::from_static_str(EXCEPTION_STACKTRACE)).or_insert_with(|| FieldValue::Text(Report::new(value).pretty(true).show_backtrace(true).to_string()));
+            self.attributes.entry(EXCEPTION_STACKTRACE.into()).or_insert_with(|| FieldValue::Text(Report::new(value).pretty(true).show_backtrace(true).to_string()));
         });
         self.record_debug(field, &field::display(value));
     }
@@ -172,10 +172,10 @@ where
         };
         (severity != Severity::Fatal && *metadata.level() <= Level::WARN).then(|| {
             metadata.file().into_iter().for_each(|file| {
-                fields.attributes.entry(Key::from_static_str(CODE_FILE_PATH)).or_insert_with(|| FieldValue::Text(file.to_owned()));
+                fields.attributes.entry(CODE_FILE_PATH.into()).or_insert_with(|| FieldValue::Text(file.to_owned()));
             });
             metadata.line().into_iter().for_each(|line| {
-                fields.attributes.entry(Key::from_static_str(CODE_LINE_NUMBER)).or_insert_with(|| FieldValue::Unsigned(u128::from(line)));
+                fields.attributes.entry(CODE_LINE_NUMBER.into()).or_insert_with(|| FieldValue::Unsigned(u128::from(line)));
             });
         });
 

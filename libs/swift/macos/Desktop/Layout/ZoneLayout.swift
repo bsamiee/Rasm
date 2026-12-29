@@ -314,15 +314,21 @@ public struct ZoneLayout: Hashable, Codable, Sendable {
         Self.hits(at: point, among: resolvedZoneRects(in: bounds), reach: radius ?? sensitivityRadius)
     }
 
-    public func selectZone(at point: CGPoint, in bounds: CGRect, cursorCycle: Int = 0) -> Int? {
+    public func selectZone(at point: CGPoint, in bounds: CGRect, cursorCycle: Int = 0, tieTolerance: CGFloat = 0.5) -> Int? {
         let rects = resolvedZoneRects(in: bounds)
         let matching = Self.hits(at: point, among: rects, reach: sensitivityRadius)
-        let nearest = { (score: (Int) -> CGFloat) -> Int? in matching.min { lhs, rhs in abs(score(lhs) - score(rhs)) > 0.5 ? score(lhs) < score(rhs) : lhs < rhs } }
+        func nearest(_ score: @escaping (CGRect) -> CGFloat) -> Int? {
+            let candidates = matching.lazy.map { (index: Int) -> (index: Int, score: CGFloat) in (index, score(rects[index])) }
+            return candidates.min { lhs, rhs in
+                let difference = abs(lhs.score - rhs.score)
+                return difference > tieTolerance ? lhs.score < rhs.score : lhs.index < rhs.index
+            }?.index
+        }
         return switch overlappingAlgorithm {
-        case .smallest: nearest { rects[$0].width * rects[$0].height }
-        case .largest: nearest { -rects[$0].width * rects[$0].height }
+        case .smallest: nearest { $0.width * $0.height }
+        case .largest: nearest { -$0.width * $0.height }
         case .positional: matching.isEmpty ? nil : matching[Int(cursorCycle.magnitude % UInt(matching.count))]
-        case .closestCenter: nearest { hypot(rects[$0].midX - point.x, rects[$0].midY - point.y) }
+        case .closestCenter: nearest { hypot($0.midX - point.x, $0.midY - point.y) }
         }
     }
 
@@ -330,12 +336,12 @@ public struct ZoneLayout: Hashable, Codable, Sendable {
         rects.indices.filter { !rects[$0].isEmpty && rects[$0].insetBy(dx: -reach, dy: -reach).contains(point) }
     }
 
-    public func combinedZoneRange(from start: Int, to end: Int, in bounds: CGRect) -> [Int] {
+    public func combinedZoneRange(from start: Int, to end: Int, in bounds: CGRect, minimumOverlap: CGFloat = 1) -> [Int] {
         let rects = resolvedZoneRects(in: bounds)
         let span = rects.element(at: start).flatMap { first in rects.element(at: end).map(first.union) } ?? .null
         return rects.indices.filter { index in
             let overlap = rects[index].intersection(span)
-            return overlap.width > 1 && overlap.height > 1
+            return min(overlap.width, overlap.height) > max(0, minimumOverlap)
         }
     }
 
@@ -370,19 +376,25 @@ public struct ZoneStore: Hashable, Codable, Sendable {
 
     public init() {}
 
-    public func registering(_ layout: ZoneLayout) -> Self {
-        with { next in
-            next.layouts[layout.id] = layout
-            next.quickHotkeys = next.quickHotkeys.filter { binding in binding.value != layout.id }.merging(layout.quickHotkey.map { [$0: layout.id] } ?? [:]) { $1 }
+    public consuming func registering(_ layout: ZoneLayout) -> Self {
+        switch layouts.updateValue(layout, forKey: layout.id)?.quickHotkey {
+        case let previous? where quickHotkeys[previous] == layout.id: quickHotkeys[previous] = nil
+        default: ()
         }
+        switch layout.quickHotkey {
+        case let key?: quickHotkeys[key] = layout.id
+        case nil: ()
+        }
+        return self
     }
 
-    public func assigning(_ layoutID: UUID, to surface: ZoneSurfaceKey) -> Self { with { next in next.activeLayouts[surface] = layoutID } }
+    public consuming func assigning(_ layoutID: UUID, to surface: ZoneSurfaceKey) -> Self {
+        activeLayouts[surface] = layoutID
+        return self
+    }
 
-    public func remembering(_ zones: [Int], for app: AppZoneKey) -> Self { with { next in next.appMemory[app] = Array(zones.filter { $0 >= 0 }.uniqued()) } }
-
-    private consuming func with(_ edit: (inout Self) -> Void) -> Self {
-        edit(&self)
+    public consuming func remembering(_ zones: [Int], for app: AppZoneKey) -> Self {
+        appMemory[app] = Array(zones.lazy.filter { $0 >= 0 }.uniqued())
         return self
     }
 

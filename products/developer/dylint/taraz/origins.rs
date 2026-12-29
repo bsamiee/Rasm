@@ -3,16 +3,12 @@ use std::sync::LazyLock;
 
 use cargo_metadata::{Metadata, MetadataCommand};
 use clippy_utils::macros::macro_backtrace;
-use clippy_utils::paths::PathNS;
 use clippy_utils::{is_entrypoint_fn, is_in_cfg_test, is_in_test_function, sym};
-use rustc_data_structures::fx::FxHashSet;
 use rustc_hir::HirId;
 use rustc_hir::def_id::{CRATE_DEF_ID, DefId, LocalDefId};
 use rustc_lint::LateContext;
 use rustc_middle::ty::TyCtxt;
 use rustc_span::{ExpnKind, FileName, MacroKind, RemapPathScopeComponents, Span};
-
-use crate::definitions::paths;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -37,12 +33,20 @@ pub(crate) fn workspace_def(cx: &LateContext<'_>, item: DefId) -> bool {
 
 // --- [MACRO_EXPANSIONS]
 
-pub(crate) fn assertions(tcx: TyCtxt<'_>) -> FxHashSet<DefId> {
-    [sym::assert_macro, sym::assert_eq_macro, sym::assert_ne_macro, sym::debug_assert_macro, sym::debug_assert_eq_macro, sym::debug_assert_ne_macro]
-        .into_iter()
-        .filter_map(|name| tcx.get_diagnostic_item(name))
-        .chain(paths(tcx, PathNS::Macro, &["core::assert_matches", "core::debug_assert_matches"]))
-        .collect()
+pub(crate) fn assertion(tcx: TyCtxt<'_>, item: DefId) -> bool {
+    matches!(
+        tcx.get_diagnostic_name(item),
+        Some(
+            sym::assert_macro
+                | sym::assert_eq_macro
+                | sym::assert_ne_macro
+                | sym::assert_matches_macro
+                | sym::debug_assert_macro
+                | sym::debug_assert_eq_macro
+                | sym::debug_assert_ne_macro
+                | sym::debug_assert_matches_macro
+        )
+    )
 }
 
 pub(crate) fn derived_impl(tcx: TyCtxt<'_>, implementation: DefId) -> bool { tcx.is_automatically_derived(implementation) && derived(tcx, implementation) }

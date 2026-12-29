@@ -287,12 +287,10 @@ impl Visibility {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, strum::IntoStaticStr, strum::VariantArray)]
+#[strum(suffix = "Visible")]
 pub enum ViewSetupHint {
-    #[strum(serialize = "SpacesVisible")]
     Spaces,
-    #[strum(serialize = "SpaceBoundariesVisible")]
     SpaceBoundaries,
-    #[strum(serialize = "OpeningsVisible")]
     Openings,
 }
 

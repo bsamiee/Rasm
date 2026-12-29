@@ -16,9 +16,9 @@ public import SimulationLayout
     public var clearing: Float = 0
     public var seed: UInt32 = 0
 
-    public func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) { try pair.stage.changes ? loosen(pair, into: &graph) : sheet.encode(pair, into: &graph) }
-
     public func refusals(in stage: TransitionStage) -> [RenderingError.Refusal] { sheet.refusals(in: stage) }
+
+    public func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) { try pair.stage.changes ? loosen(pair, into: &graph) : sheet.encode(pair, into: &graph) }
 
     private func loosen(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) {
         let (stage, output) = (pair.stage, pair.output)
@@ -33,7 +33,7 @@ public import SimulationLayout
         let grains = SimulationRow<simulation_particle_origin>.grains(
             width, of: .laid(before, over: bounds, from: -bounds / 2), leaving: Following(moment), lasting: Following(ending.combined(.difference, with: moment)), seed: seed)
         let system = ParticleSystem(sources: [grains], forces: forces, looks: [look], seed: seed)
-        let picture = try system.drawn(after: Double(whole) * stage.progress, across: side, over: left, in: stage.frame.context, into: &graph)
+        let picture = try system.drawn(after: Double(whole) * stage.progress, across: bounds, over: left, in: stage.frame.context, into: &graph)
         try graph.encode(ImagePresentation.copy(picture, into: output, color: .init(from: shading_color_pixel(), to: pair.pixels.output)))
     }
 

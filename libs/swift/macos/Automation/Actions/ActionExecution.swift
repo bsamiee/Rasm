@@ -5,6 +5,7 @@ internal import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
+internal import Containers
 @unsafe @preconcurrency internal import CoreFoundation
 internal import Encoding
 internal import Foundation

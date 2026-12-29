@@ -102,28 +102,33 @@ public struct SearchMatcher: Sendable {
     func admits(_ letters: LetterSet) -> Bool { letters.isSuperset(of: required) }
 
     private func hit(in candidate: SearchableCandidate, title: String, subtitle: String? = nil, breaker: WordBreaker) -> Hit? {
-        nearestPhrase(in: title, starts: breaker.starts) ?? hit(beyondPhrase: folding.folded(candidate, title: title, subtitle: subtitle), starts: breaker.starts)
+        switch nearestPhrase(in: title, starts: breaker.starts) {
+        case let match?: return match
+        case nil:
+            let folded = folding.folded(candidate, title: title, subtitle: subtitle)
+            return admits(folded.letters) ? hit(beyondPhrase: folded, starts: breaker.starts) : nil
+        }
     }
 
     func hit(in candidate: FoldedCandidate, starts: (String) -> [String.Index]) -> Hit? { nearestPhrase(in: candidate.title, starts: starts) ?? hit(beyondPhrase: candidate, starts: starts) }
 
-    private func hit(beyondPhrase candidate: FoldedCandidate, starts: (String) -> [String.Index]) -> Hit? {
-        switch (admits(candidate.letters), words.isEmpty) {
-        case (false, _): nil
-        case (true, true): phrase(beside: candidate)
-        case (true, false): spread(over: candidate, starts: starts)
-        }
-    }
+    private func hit(beyondPhrase candidate: FoldedCandidate, starts: (String) -> [String.Index]) -> Hit? { words.isEmpty ? phrase(beside: candidate) : spread(over: candidate, starts: starts) }
 
     private func nearestPhrase(in title: String, starts: (String) -> [String.Index]) -> Hit? {
         switch isEmpty {
         case true: Hit(.title)
         case false:
-            title.firstRange(of: phrase).flatMap { first in
+            title.firstRange(of: phrase).map { first in
                 let occurrences = sequence(first: first) { range in title[range.lowerBound...].dropFirst().firstRange(of: phrase) }
-                return occurrences.map { range in (range: range, tier: tier(of: range, in: title, starts: starts)) }.min { left, right in left.tier.rawValue < right.tier.rawValue }.map { nearest in
-                    Hit(nearest.tier, title: RangeSet(nearest.range))
-                }
+                let opening = (range: first, tier: tier(of: first, in: title, starts: starts))
+                let nearest =
+                    first.lowerBound == title.startIndex
+                    ? opening
+                    : occurrences.dropFirst().reduce(opening) { best, range in
+                        let current = tier(of: range, in: title, starts: starts)
+                        return current.rawValue < best.tier.rawValue ? (range, current) : best
+                    }
+                return Hit(nearest.tier, title: RangeSet(nearest.range))
             }
         }
     }

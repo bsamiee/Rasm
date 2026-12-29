@@ -4,10 +4,10 @@ use std::collections::BTreeMap;
 use std::error::Report;
 #[cfg(unix)]
 use std::process;
-use std::slice;
 use std::sync::Arc;
 use std::sync::nonpoison::Mutex;
 
+use either::Either;
 #[cfg(target_os = "macos")]
 use libproc::proc_pid::pidinfo;
 #[cfg(target_os = "macos")]
@@ -17,7 +17,7 @@ use nix::sys::resource::{UsageWho, getrusage};
 #[cfg(unix)]
 use nix::sys::time::TimeValLike as _;
 use opentelemetry::KeyValue;
-use opentelemetry::metrics::{AsyncInstrument, Meter, MeterProvider};
+use opentelemetry::metrics::{AsyncInstrument, MeterProvider};
 use opentelemetry_semantic_conventions::attribute::{CPU_MODE, DISK_IO_DIRECTION, EXCEPTION_MESSAGE, PROCESS_PID};
 #[cfg(unix)]
 use opentelemetry_semantic_conventions::attribute::{PROCESS_CONTEXT_SWITCH_TYPE, SYSTEM_PAGING_FAULT_TYPE};
@@ -49,62 +49,10 @@ struct Detailed {
     descriptors: Option<i64>,
 }
 
-impl Detailed {
-    fn register<F>(meter: &Meter, sample: &Arc<F>)
-    where F: Fn() -> Arc<Vec<Usage>> + Send + Sync + 'static {
-        const BYTES: &str = "By";
-        const SECONDS: &str = "s";
-
-        let levels: [(&str, &str, fn(&Self) -> Option<i64>); _] = [
-            (PROCESS_MEMORY_VIRTUAL, BYTES, |detailed| Some(detailed.virtual_memory.saturating_cast())),
-            (PROCESS_THREAD_COUNT, "{thread}", |detailed| detailed.threads),
-            #[cfg(unix)]
-            (PROCESS_UNIX_FILE_DESCRIPTOR_COUNT, "{file_descriptor}", |detailed| detailed.descriptors),
-        ];
-        levels.into_iter().for_each(|(name, unit, measure)| {
-            let sample = sample.clone();
-            meter
-                .i64_observable_up_down_counter(name)
-                .with_unit(unit)
-                .with_callback(move |observer| {
-                    sample().iter().filter_map(|usage| Some((usage, measure(usage.detailed.as_ref()?)?))).for_each(|(usage, count)| observer.observe(count, &[usage.attribute()]));
-                })
-                .build();
-        });
-
-        let kinds: [(&str, &str, &str, [&str; 2], fn(&Self) -> Option<[u64; 2]>); _] = [
-            #[cfg(unix)]
-            (PROCESS_CONTEXT_SWITCHES, "{context_switch}", PROCESS_CONTEXT_SWITCH_TYPE, ["voluntary", "involuntary"], |detailed| detailed.switches),
-            #[cfg(unix)]
-            (PROCESS_PAGING_FAULTS, "{fault}", SYSTEM_PAGING_FAULT_TYPE, ["major", "minor"], |detailed| detailed.faults),
-            (PROCESS_DISK_IO, BYTES, DISK_IO_DIRECTION, ["read", "write"], |detailed| Some(detailed.disk_io)),
-        ];
-        kinds.into_iter().for_each(|(name, unit, key, labels, measure)| {
-            let (sample, labels) = (sample.clone(), labels.map(|kind| KeyValue::new(key, kind)));
-            meter
-                .u64_observable_counter(name)
-                .with_unit(unit)
-                .with_callback(move |observer| {
-                    sample().iter().filter_map(|usage| Some((usage, measure(usage.detailed.as_ref()?)?))).for_each(|(usage, counts)| usage.observe(observer, counts, &labels));
-                })
-                .build();
-        });
-
-        let uptime = sample.clone();
-        meter
-            .f64_observable_gauge(PROCESS_UPTIME)
-            .with_unit(SECONDS)
-            .with_callback(move |observer| {
-                uptime().iter().filter_map(|usage| Some((usage, usage.detailed.as_ref()?))).for_each(|(usage, detailed)| observer.observe(detailed.uptime.as_secs_f64(), &[usage.attribute()]));
-            })
-            .build();
-    }
-}
-
 struct Usage {
     pid: u32,
     memory: u64,
-    cpu: Result<[Duration; 2], Duration>,
+    cpu: Either<[Duration; 2], Duration>,
     detailed: Option<Detailed>,
 }
 
@@ -117,19 +65,21 @@ impl Usage {
             .and_then(|usage| usage.inspect_err(|source| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(source), "resource usage unreadable")).ok());
         #[cfg(unix)]
         let modes = own.and_then(|usage| [usage.user_time(), usage.system_time()].try_map(|spent| u64::try_from(spent.num_microseconds()).ok().map(Duration::from_micros)));
+        #[cfg(not(unix))]
+        let modes = None;
         #[cfg(target_os = "macos")]
         let task = (detail == ProcessDetail::Detailed || modes.is_none())
             .then(|| i32::try_from(pid).ok())
             .flatten()
             .and_then(|pid| pidinfo::<TaskInfo>(pid, 0).inspect_err(|source| tracing::debug!({ EXCEPTION_MESSAGE } = source.as_str(), { PROCESS_PID } = pid, "task information unreadable")).ok());
         #[cfg(target_os = "macos")]
-        let split = || {
+        let modes = modes.or_else(|| {
             let task = task?;
             let user = u128::from(task.pti_total_user);
             let ticks = user + u128::from(task.pti_total_system);
             let user = Duration::from_nanos_u128(total.as_nanos().checked_mul(user)?.checked_div(ticks)?);
             Some([user, total.checked_sub(user)?])
-        };
+        });
         let detailed = (detail == ProcessDetail::Detailed).then(|| {
             let disk = value.disk_usage();
             let threads = value.tasks().map(|tasks| tasks.len().saturating_add(1).saturating_cast());
@@ -149,16 +99,7 @@ impl Usage {
                 descriptors: value.open_files().map(usize::saturating_cast),
             }
         });
-        Self {
-            pid,
-            memory: value.memory(),
-            cpu: cfg_select! {
-                target_os = "macos" => modes.or_else(split).ok_or(total),
-                unix => modes.ok_or(total),
-                _ => Err(total),
-            },
-            detailed,
-        }
+        Self { pid, memory: value.memory(), cpu: modes.map_or(Either::Right(total), Either::Left), detailed }
     }
 
     fn attribute(&self) -> KeyValue { KeyValue::new(PROCESS_PID, i64::from(self.pid)) }
@@ -182,9 +123,10 @@ where
     const BYTES: &str = "By";
     const SECONDS: &str = "s";
 
+    let basic = ProcessRefreshKind::nothing().with_memory().with_cpu();
     let refresh = match detail {
-        ProcessDetail::Basic => ProcessRefreshKind::nothing().with_memory().with_cpu(),
-        ProcessDetail::Detailed => ProcessRefreshKind::nothing().with_memory().with_cpu().with_disk_usage().with_tasks(),
+        ProcessDetail::Basic => basic,
+        ProcessDetail::Detailed => basic.with_disk_usage().with_tasks(),
     };
     let system = Mutex::new((System::new()?, Vec::new(), Arc::new(Vec::new()), None));
     let sample = Arc::new(move || {
@@ -219,15 +161,28 @@ where
     });
 
     let meter = provider.meter_with_scope(crate::spans::scope(env!("CARGO_PKG_NAME")));
-    let memory = sample.clone();
-    meter
-        .i64_observable_up_down_counter(PROCESS_MEMORY_USAGE)
-        .with_unit(BYTES)
-        .with_callback(move |observer| {
-            memory().iter().for_each(|usage| observer.observe(usage.memory.saturating_cast(), &[usage.attribute()]));
-        })
-        .build();
+    let level = |name, unit, measure: fn(&Usage) -> Option<i64>| {
+        let sample = sample.clone();
+        meter
+            .i64_observable_up_down_counter(name)
+            .with_unit(unit)
+            .with_callback(move |observer| {
+                sample().iter().filter_map(|usage| Some((usage, measure(usage)?))).for_each(|(usage, count)| observer.observe(count, &[usage.attribute()]));
+            })
+            .build();
+    };
+    let counter = |name, unit, key, labels: [&'static str; 2], measure: fn(&Detailed) -> Option<[u64; 2]>| {
+        let (sample, labels) = (sample.clone(), labels.map(|kind| KeyValue::new(key, kind)));
+        meter
+            .u64_observable_counter(name)
+            .with_unit(unit)
+            .with_callback(move |observer| {
+                sample().iter().filter_map(|usage| Some((usage, measure(usage.detailed.as_ref()?)?))).for_each(|(usage, counts)| usage.observe(observer, counts, &labels));
+            })
+            .build();
+    };
 
+    level(PROCESS_MEMORY_USAGE, BYTES, |usage| Some(usage.memory.saturating_cast()));
     let cpu = sample.clone();
     let modes = ["user", "system"].map(|mode| KeyValue::new(CPU_MODE, mode));
     meter
@@ -235,13 +190,32 @@ where
         .with_unit(SECONDS)
         .with_callback(move |observer| {
             cpu().iter().for_each(|usage| match usage.cpu {
-                Ok(times) => usage.observe(observer, times.each_ref().map(Duration::as_secs_f64), &modes),
-                Err(total) => observer.observe(total.as_secs_f64(), slice::from_ref(&usage.attribute())),
+                Either::Left(times) => usage.observe(observer, times.each_ref().map(Duration::as_secs_f64), &modes),
+                Either::Right(total) => observer.observe(total.as_secs_f64(), &[usage.attribute()]),
             });
         })
         .build();
 
-    (detail == ProcessDetail::Detailed).then(|| Detailed::register(&meter, &sample));
+    (detail == ProcessDetail::Detailed).then(|| {
+        level(PROCESS_MEMORY_VIRTUAL, BYTES, |usage| Some(usage.detailed.as_ref()?.virtual_memory.saturating_cast()));
+        level(PROCESS_THREAD_COUNT, "{thread}", |usage| usage.detailed.as_ref()?.threads);
+        #[cfg(unix)]
+        level(PROCESS_UNIX_FILE_DESCRIPTOR_COUNT, "{file_descriptor}", |usage| usage.detailed.as_ref()?.descriptors);
+        #[cfg(unix)]
+        counter(PROCESS_CONTEXT_SWITCHES, "{context_switch}", PROCESS_CONTEXT_SWITCH_TYPE, ["voluntary", "involuntary"], |detailed| detailed.switches);
+        #[cfg(unix)]
+        counter(PROCESS_PAGING_FAULTS, "{fault}", SYSTEM_PAGING_FAULT_TYPE, ["major", "minor"], |detailed| detailed.faults);
+        counter(PROCESS_DISK_IO, BYTES, DISK_IO_DIRECTION, ["read", "write"], |detailed| Some(detailed.disk_io));
+
+        let uptime = sample.clone();
+        meter
+            .f64_observable_gauge(PROCESS_UPTIME)
+            .with_unit(SECONDS)
+            .with_callback(move |observer| {
+                uptime().iter().filter_map(|usage| Some((usage, usage.detailed.as_ref()?))).for_each(|(usage, detailed)| observer.observe(detailed.uptime.as_secs_f64(), &[usage.attribute()]));
+            })
+            .build();
+    });
 
     Ok(move || sample().iter().map(|usage| (usage.pid, usage.memory)).collect())
 }

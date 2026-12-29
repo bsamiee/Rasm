@@ -72,9 +72,7 @@ public struct VectorPath: Hashable, Sendable {
         let paths = unsafe Self.lent([self], by: arena)
         let readings = unsafe arena.list(stations)
         let count = unsafe vector_marks(paths, pattern, readings, stations.count, nil)
-        return unsafe Array(unsafeUninitializedCapacity: count) { buffer, filled in
-            filled = unsafe vector_marks(paths, pattern, readings, stations.count, buffer.baseAddress)
-        }
+        return unsafe Array(unsafeUninitializedCapacity: count) { buffer, filled in filled = unsafe vector_marks(paths, pattern, readings, stations.count, buffer.baseAddress) }
     }
 
     public func marked(with figures: [Self], by pattern: vector_pattern, stations: [vector_pattern_station] = []) throws(RenderingError) -> [Self] {
@@ -86,9 +84,7 @@ public struct VectorPath: Hashable, Sendable {
         return try VectorPenLine.made { storage, size, refusal in
             withUnsafePointer(to: path) { path in
                 withUnsafePointer(to: artwork) { artwork in
-                    withUnsafePointer(to: pattern) { pattern in
-                        unsafe vector_paths_pattern(path, artwork, pattern, readings, stations.count, storage, size, refusal)
-                    }
+                    withUnsafePointer(to: pattern) { pattern in unsafe vector_paths_pattern(path, artwork, pattern, readings, stations.count, storage, size, refusal) }
                 }
             }
         }.map(\.path)
@@ -134,8 +130,8 @@ public struct VectorPath: Hashable, Sendable {
             let knots = response.knots.sorted { a, b in a.at < b.at }.map { knot in field_knot(at: knot.at, value: knot.value) }
             let rows = unsafe field_knot_rows(first: arena.list(knots).map { first in unsafe UnsafePointer(first) }, count: UInt32(knots.count), offset: 0)
             return unsafe field_control(
-                response: field_response(knots: rows, blend: response.blend, measure: response.measure), field: driver.rawValue, lane: lane, reach: .strand,
-                offset: target.rawValue, lanes: target == .left && bothSides ? 2 : 1, scalar: parameter_scalar_float32, rows: 0, row: draw, least: 0, most: 0)
+                response: field_response(knots: rows, blend: response.blend, measure: response.measure), field: driver.rawValue, lane: lane, reach: .strand, offset: target.rawValue,
+                lanes: target == .left && bothSides ? 2 : 1, scalar: parameter_scalar_float32, rows: 0, row: draw, least: 0, most: 0)
         }
     }
 
@@ -165,9 +161,7 @@ public struct VectorPath: Hashable, Sendable {
         let (line, drivers) = unsafe (arena.list(samples), arena.list(rows))
         let count = unsafe vector_controls(tip, line, samples.count, drivers, rows.count, nil)
         var style = self
-        style.stations = unsafe Array(unsafeUninitializedCapacity: count) { buffer, filled in
-            filled = unsafe vector_controls(tip, line, samples.count, drivers, rows.count, buffer.baseAddress)
-        }
+        style.stations = unsafe Array(unsafeUninitializedCapacity: count) { buffer, filled in filled = unsafe vector_controls(tip, line, samples.count, drivers, rows.count, buffer.baseAddress) }
         return style
     }
 
@@ -207,7 +201,7 @@ extension VectorSegment {
         }
     }
 
-    var endpoints: (start: SIMD2<Float>, end: SIMD2<Float>) {
+    package var endpoints: (start: SIMD2<Float>, end: SIMD2<Float>) {
         switch self {
         case .line(let start, let end), .quadratic(let start, _, let end), .cubic(let start, _, _, let end): (start, end)
         }
@@ -224,6 +218,21 @@ extension VectorSegment {
     }
 
     // --- [CURVES]
+
+    package static func area(of contours: [[Self]]) -> Double {
+        func cross(_ lhs: SIMD2<Float>, _ rhs: SIMD2<Float>) -> Double { Double(lhs.x) * Double(rhs.y) - Double(lhs.y) * Double(rhs.x) }
+        let signed = contours.joined().lazy.filter(\.isFinite).reduce(0.0) { sum, segment in
+            switch segment {
+            case .line(let a, let b): return sum + cross(a, b) / 2
+            case .quadratic(let a, let b, let c): return sum + (2 * (cross(a, b) + cross(b, c)) + cross(a, c)) / 6
+            case .cubic(let a, let b, let c, let d):
+                let sides = cross(a, b) + cross(c, d)
+                let middle = cross(a, c) + cross(b, c) + cross(b, d)
+                return sum + (6 * sides + 3 * middle + cross(a, d)) / 20
+            }
+        }
+        return abs(signed)
+    }
 
     package func quadratics(within tolerance: Float, depth: Int = 12) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
         switch self {

@@ -4,7 +4,7 @@ use std::io::{Read, Seek, Write};
 use enum_map::EnumMap;
 use indexmap::{IndexMap, IndexSet};
 use itertools::Itertools as _;
-use newtype_uuid::{TypedUuid, TypedUuidKind, TypedUuidTag};
+use newtype_uuid::TypedUuid;
 use nonempty_collections::NEVec;
 use strum::VariantArray as _;
 use typed_path::{Utf8UnixComponent, Utf8UnixPath};
@@ -219,10 +219,6 @@ pub struct Document {
     pub filename: Text,
     pub description: Option<Text>,
     pub content: Box<[u8]>,
-}
-
-impl TypedUuidKind for Document {
-    fn tag() -> TypedUuidTag { const { TypedUuidTag::new("document") } }
 }
 
 impl Keyed for Document {

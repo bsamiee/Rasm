@@ -35,7 +35,7 @@ lint!(|tcx, shared| Pass<'tcx> {
     generator: Gate = Gate::language(tcx, shared.msrv, sym::gen_blocks),
 
     implemented: Vec<(LocalDefId, LocalDefId)> = Vec::new(),
-    mentions: FxIndexMap<LocalDefId, Option<HirId>> = FxIndexMap::default(),
+    mentions: FxIndexMap<LocalDefId, Option<HirId>>,
 };
     MANUAL_FMT_FROM_FN: "structs built at one site with only `Display` or `Debug` impls",
     MANUAL_GEN_BLOCK: "structs consumed at one construction site implementing only `Iterator` or `FusedIterator`, with `next` their only method",

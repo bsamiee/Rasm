@@ -141,7 +141,6 @@ private struct MaterialPart: View {
 }
 
 private struct MaterialDrawingRows: View {
-    private static let most = 1024
     @State private var chosen: Int?
     let drawing: MaterialDesign.Drawing
     let editing: MaterialEditing
@@ -154,17 +153,19 @@ private struct MaterialDrawingRows: View {
             ForEach(drawing.letters.enumerated(), id: \.offset) { index, name in Text(verbatim: name ?? "\(index + 1)").tag(index + 1) }
         }
         Group {
-            Stepper(value: count(drawing.columns) { columns in drawing.sized(columns: columns, rows: drawing.rows) }, in: 1...Self.most) {
-                Text(verbatim: "\(drawing.across.title) \(drawing.columns)")
-            }.help(Text(verbatim: drawing.across.meaning))
-            Stepper(value: count(drawing.rows) { rows in drawing.sized(columns: drawing.columns, rows: rows) }, in: 1...Self.most) { Text("Rows \(drawing.rows)", bundle: .module) }
+            Stepper(
+                value: count(drawing.columns) { columns in drawing.sized(columns: columns, rows: drawing.rows) }, in: 1...min(Int(drawing.across.limits.upperBound), Int(UInt32.max) / drawing.rows)
+            ) { Text(verbatim: "\(drawing.across.title) \(drawing.columns)") }.help(Text(verbatim: drawing.across.meaning))
+            Stepper(value: count(drawing.rows) { rows in drawing.sized(columns: drawing.columns, rows: rows) }, in: 1...(Int(UInt32.max) / drawing.columns)) {
+                Text("Rows \(drawing.rows)", bundle: .module)
+            }
             CellEditor(Text(verbatim: drawing.parameter.title), columns: drawing.columns, marks: drawing.squares.map(mark), onEditingChanged: settle) { cells in
                 editing.change(drawing.painted(letter, at: cells), drawing.place)
             }.help(Text(verbatim: drawing.parameter.meaning))
         }.contextMenu { drawing.isStated ? restoring(drawing.restored) : nil }
         ForEach(drawing.lines) { line in
             Group {
-                Stepper(value: count(line.numbers.count) { count in drawing.counted(line, count) }, in: 0...Self.most) { Text(verbatim: "\(line.parameter.title) \(line.numbers.count)") }.help(
+                Stepper(value: count(line.numbers.count) { count in drawing.counted(line, count) }, in: 0...Int(UInt32.max)) { Text(verbatim: "\(line.parameter.title) \(line.numbers.count)") }.help(
                     Text(verbatim: line.parameter.meaning))
                 line.numbers.isEmpty ? nil : lane(line)
             }.contextMenu { line.isStated ? restoring(drawing.restored(line)) : nil }

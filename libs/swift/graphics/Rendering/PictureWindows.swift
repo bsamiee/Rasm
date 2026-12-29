@@ -1,10 +1,12 @@
+internal import Algorithms
 @unsafe @preconcurrency public import Metal
 public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct PictureWindows: Equatable, Sendable {
-    public static let atOnce = 1 << 26
+    public static let side = 4_096
+    public static let atOnce = 4 * side * side
 
     public struct Reach: Equatable, Sendable {
         public static let zero = Self(margin: .zero)
@@ -16,8 +18,7 @@ public struct PictureWindows: Equatable, Sendable {
         public init(margin: SIMD2<Int>?, step: Int = 1) { (self.margin, self.step) = (margin, max(step, 1)) }
 
         public static func + (first: Self, second: Self) -> Self {
-            func divisor(_ greater: Int, _ less: Int) -> Int { less == 0 ? greater : divisor(less, greater % less) }
-            return Self(margin: first.margin.flatMap { margin in second.margin.map { more in margin &+ more } }, step: first.step / divisor(first.step, second.step) * second.step)
+            Self(margin: first.margin.flatMap { margin in second.margin.map { more in margin &+ more } }, step: first.step / first.step.greatestCommonDivisor(with: second.step) * second.step)
         }
     }
 
@@ -51,7 +52,7 @@ public struct PictureWindows: Equatable, Sendable {
         cell = (SIMD2(repeating: side) &- 2 &* (margin &+ step &- 1)) / self.step &* self.step
     }
 
-    public init(over size: SIMD2<Int>, reading reach: Reach, side: Int = 4096) throws(RenderingError) {
+    public init(over size: SIMD2<Int>, reading reach: Reach, side: Int = Self.side) throws(RenderingError) {
         switch reach.margin {
         case nil: throw .refused(.init(.unsupported, stating: "A pass reads the whole picture, so no part of it can be drawn alone"))
         case let margin?:
@@ -61,24 +62,28 @@ public struct PictureWindows: Equatable, Sendable {
         }
     }
 
-    public init(dividing size: SIMD2<Int>, reading reach: Reach, above pixels: Int = Self.atOnce) {
+    public init<Failure: Error>(dividing size: SIMD2<Int>, above pixels: Int = Self.atOnce, side: Int = Self.side, reading read: () throws(Failure) -> Reach) throws(Failure) {
+        let reach = try size.x * size.y > pixels ? read() : .whole
         let beside = reach.margin.map { margin in 2 * (margin.max() + reach.step - 1) } ?? 0
-        let side = max(4096, beside + beside / 2 + reach.step)
+        let side = max(side, beside + beside / 2 + reach.step)
         switch reach.margin {
-        case let margin? where size.x * size.y > pixels && size.max() > side: self.init(over: size, beside: margin, step: reach.step, side: side)
-        case .some, nil: self.init(over: size, beside: .zero, step: 1, side: size.max())
+        case let margin? where size.max() > side: self.init(over: size, beside: margin, step: reach.step, side: side)
+        case .some, nil: self.init(over: size, beside: .zero, step: 1, side: max(size.max(), 1))
         }
     }
 
     public var isWhole: Bool { all(cell .>= size) }
+
+    package static func halvings(of size: SIMD2<Int>, fitting side: Int = Self.side / 2) -> Int { max(1, Int.bitWidth - ((max(1, size.max()) - 1) / max(side, 1)).leadingZeroBitCount) }
 
     // --- [PLACES]
 
     public func windows(covering area: MTLRegion? = nil) -> [Window] {
         let start = pointwiseMin(pointwiseMax(area.map { area in SIMD2(area.origin.x, area.origin.y) } ?? .zero, .zero), size)
         let end = pointwiseMin(area.map { area in SIMD2(area.origin.x + area.size.width, area.origin.y + area.size.height) } ?? size, size)
-        let (first, last) = (start / cell, pointwiseMax(end &+ cell &- 1, .zero) / cell)
-        let places = (first.y..<max(first.y, last.y)).flatMap { row in (first.x..<max(first.x, last.x)).map { column in window(at: SIMD2(column, row)) } }
+        let first = start / cell
+        let last = all(end .> start) ? (end &+ cell &- 1) / cell : first
+        let places = product(first.y..<last.y, first.x..<last.x).map { row, column in window(at: SIMD2(column, row)) }
         func distance(_ window: Window) -> Int {
             let away = window.shownStart &+ window.shownEnd &- start &- end
             return away.x * away.x + away.y * away.y
@@ -94,6 +99,8 @@ public struct PictureWindows: Equatable, Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Int { func greatestCommonDivisor(with other: Self) -> Self { other == 0 ? self : other.greatestCommonDivisor(with: self % other) } }
 
 extension MTLRegion { fileprivate init(_ start: SIMD2<Int>, _ end: SIMD2<Int>) { self = MTLRegionMake2D(start.x, start.y, end.x - start.x, end.y - start.y) } }
 

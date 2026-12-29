@@ -110,13 +110,13 @@ struct MenuBarTests {
         let domain = "MenuBarTests.\(name)"
         let defaults = try #require(UserDefaults(suiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
-        let (visible, position) = (StatusItemPreferenceKeys.visibleKey(autosaveName: name), StatusItemPreferenceKeys.preferredPositionKey(autosaveName: name))
+        let (visible, position) = ("NSStatusItem Visible \(name)", "NSStatusItem Preferred Position \(name)")
         defaults.set(false, forKey: visible)
         defaults.set(184.5, forKey: position)
-        let preserved = StatusItemPreferenceKeys.preservedValues(for: name, in: defaults)
-        defaults.set(true, forKey: visible)
-        defaults.removeObject(forKey: position)
-        StatusItemPreferenceKeys.restore(preserved, into: defaults)
+        defaults.withPreservedStatusItem(named: name) {
+            defaults.set(true, forKey: visible)
+            defaults.removeObject(forKey: position)
+        }
         expectNoDifference(defaults.object(forKey: visible) as? Bool, false)
         expectNoDifference(defaults.object(forKey: position) as? Double, 184.5)
     }

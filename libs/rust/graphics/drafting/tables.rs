@@ -15,9 +15,8 @@ use typed_floats::InvalidNumber;
 use typed_floats::tf64::PositiveFinite;
 use validated::Validated;
 
-use crate::annotations::drawn;
 use crate::errors::{Geometry, Subject, validated, within};
-use crate::graphics::{joined, stroked, transformed};
+use crate::graphics::{joined, stroked};
 use crate::legends::{self, Swatch};
 use crate::paths::edges;
 use crate::text::{Typesetter, fraction};
@@ -114,10 +113,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
     let open = |index: usize| columns[index].width.is_none();
     let mut set = |cell: &Cell, lead: Column, max_advance: Option<PositiveFinite>| {
         let anchor = cell.anchor.unwrap_or(lead.anchor);
-        let graphics = match &cell.content {
-            Content::Label(label) => label.draw(typesetter, style, Point::ORIGIN, Vec2::new(1.0, 0.0), anchor, Baseline::Top, iter::chain(max_advance, label.max_advance).min(), label.frame),
-            content @ (Content::Symbol(_) | Content::Control(_)) => drawn(typesetter, style, placement, content, Point::ORIGIN, anchor, Baseline::Top),
-        }?;
+        let graphics = cell.content.draw(typesetter, style, placement, Point::ORIGIN, anchor, Baseline::Top, max_advance)?;
         let bounds = graphics.bounds(Affine::IDENTITY);
         Ok((graphics, match cell.content {
             Content::Label(_) => bounds,
@@ -196,7 +192,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                 let rect = basis.transform_rect_bbox(Rect::new(left, top, right, bottom));
                 validated(joined(
                     [],
-                    cell.fill.iter().map(|sample| legends::swatched(typesetter, style, placement, sample, rect)).chain(iter::once(transformed(graphics, basis * Affine::translate(shift)))),
+                    cell.fill.iter().map(|sample| legends::swatched(typesetter, style, placement, sample, rect)).chain(iter::once(graphics.transformed(basis * Affine::translate(shift)))),
                 ))
             })
             .collect::<Validated<Graphics, _>>();

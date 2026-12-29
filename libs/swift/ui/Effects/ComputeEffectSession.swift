@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import ConcurrencyExtras
 public import Imaging
+public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import Synchronization
@@ -202,9 +203,7 @@ public final class ComputeEffectSession: Sendable {
 
     // --- [RESOURCES]
 
-    public func resources<Value: Sendable>(
-        of owner: Any.Type, for key: Identity, in graph: borrowing PassGraph, make: (Allocator) throws(RenderingError) -> Value
-    ) throws(RenderingError) -> Value {
+    public func resources<Value: Sendable>(of owner: Any.Type, for key: Identity, in graph: borrowing PassGraph, make: (Allocator) throws(RenderingError) -> Value) throws(RenderingError) -> Value {
         let slot = Slot(scope: scope, owner: ObjectIdentifier(owner))
         let (queue, revision) = (graph.commandQueue, graph.historyRevision)
         let (entry, isStale) = try storage.held.withLock { state throws(RenderingError) -> (Entry?, Bool) in
@@ -231,8 +230,7 @@ public final class ComputeEffectSession: Sendable {
     }
 
     func prepared<Held: Sendable>(
-        of owner: Any.Type, for key: Identity, into graph: inout PassGraph, make: (Allocator) throws(RenderingError) -> Held,
-        filling passes: (Held, inout PassGraph) throws(RenderingError) -> [Pass]
+        of owner: Any.Type, for key: Identity, into graph: inout PassGraph, make: (Allocator) throws(RenderingError) -> Held, filling passes: (Held, inout PassGraph) throws(RenderingError) -> [Pass]
     ) throws(RenderingError) -> Held {
         let made = try resources(of: owner, for: key, in: graph) { allocator throws(RenderingError) in Prepared(try make(allocator)) }
         switch made.isFilled.load(ordering: .acquiring) {
@@ -252,10 +250,10 @@ public final class ComputeEffectSession: Sendable {
     }
 
     public func pyramid(
-        of picture: any MTLTexture, levels: Int = .max, reduction: PyramidReduction = .average, pixelFormat: MTLPixelFormat = .rgba16Float, into graph: inout PassGraph
+        of picture: any MTLTexture, levels: Int = .max, reduction: imaging_pyramid_reduction = .mean, pixelFormat: MTLPixelFormat = .rgba16Float, into graph: inout PassGraph
     ) throws(RenderingError) -> any MTLTexture {
-        let pyramid = try pyramid(of: ImagePyramid.self, width: picture.width, height: picture.height, pixelFormat: pixelFormat, levels: levels, in: graph)
-        try EffectLibrary.encode(try ImagePyramid.passes(of: picture, into: pyramid.levels, reduction: reduction), into: &graph)
+        let pyramid = try pyramid(of: MipPyramid.self, width: picture.width, height: picture.height, pixelFormat: pixelFormat, levels: levels, in: graph)
+        try EffectLibrary.encode(try MipPyramid.passes(of: picture, into: pyramid.levels, reduction: reduction), into: &graph)
         return pyramid.texture
     }
 }

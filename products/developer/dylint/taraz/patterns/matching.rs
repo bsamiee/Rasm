@@ -2,7 +2,6 @@ use core::iter;
 use core::ops::ControlFlow;
 
 use clippy_utils::macros::{FormatArgsStorage, PanicCall, find_assert_args, matching_root_macro_call, root_macro_call_first_node};
-use clippy_utils::paths::PathNS;
 use clippy_utils::res::MaybeDef as _;
 use clippy_utils::source::{snippet, snippet_opt, snippet_with_context, walk_span_to_context};
 use clippy_utils::ty::{has_debug_impl, is_copy};
@@ -14,14 +13,13 @@ use rustc_data_structures::fx::FxHashMap;
 use rustc_errors::Applicability;
 use rustc_hir::def::Res;
 use rustc_hir::def_id::DefId;
-use rustc_hir::{Arm, BinOp, BinOpKind, ByRef, Expr, ExprKind, Item, ItemKind, Node, Pat, PatKind, Path, QPath, StmtKind, UnOp, UseKind, UseTree};
+use rustc_hir::{Arm, BinOp, BinOpKind, ByRef, Expr, ExprKind, Item, ItemKind, Node, Pat, PatKind, Path, QPath, Stmt, StmtKind, UnOp, UseKind, UseTree};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty;
 use rustc_middle::ty::adjustment::{Adjust, DerefAdjustKind};
 use rustc_span::Symbol;
 
 use crate::bodies::receiver_and_arguments;
-use crate::definitions::path;
 use crate::gate::Gate;
 use crate::origins::{expanded_externally, in_test};
 use crate::places::has_temporary_drop;
@@ -31,11 +29,11 @@ use crate::report::{emit, suggest};
 
 lint!(|tcx, shared| Pass {
     format_args: FormatArgsStorage = shared.format_args.clone(),
-    assertions: FxHashMap<DefId, (DefId, Gate)> = [(sym::assert_macro, "core::assert_matches"), (sym::debug_assert_macro, "core::debug_assert_matches")]
+    assertions: FxHashMap<DefId, (DefId, Gate)> = [(sym::assert_macro, sym::assert_matches_macro), (sym::debug_assert_macro, sym::debug_assert_matches_macro)]
         .into_iter()
         .filter_map(|(original, replacement)| {
             let original = tcx.get_diagnostic_item(original)?;
-            let replacement = path(tcx, PathNS::Macro, replacement)?;
+            let replacement = tcx.get_diagnostic_item(replacement)?;
             let gate = Gate::item(tcx, shared.msrv, Some(replacement));
             gate.open().then_some((original, (replacement, gate)))
         })
@@ -62,26 +60,13 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 }
             }
 
-            cx.tcx
-                .hir_parent_iter(expr.hir_id)
-                .flat_map(|(_, scope)| match scope {
-                    Node::Block(block) => block.stmts,
-                    _ => &[],
-                })
-                .filter_map(|statement| match statement.kind {
-                    StmtKind::Item(id) => Some(id),
-                    _ => None,
-                })
-                .chain(
-                    cx.tcx
-                        .hir_parent_iter(expr.hir_id)
-                        .flat_map(|(_, scope)| match scope {
-                            Node::Item(&Item { kind: ItemKind::Mod(_, module), .. }) | Node::Crate(module) => module.item_ids,
-                            _ => &[],
-                        })
-                        .copied(),
-                )
-                .any(|id| declares(cx.tcx.hir_item(id).kind, variant))
+            let named = |id| declares(cx.tcx.hir_item(id).kind, variant);
+            let local = |statement: &Stmt<'_>| matches!(statement.kind, StmtKind::Item(id) if named(id));
+            cx.tcx.hir_parent_iter(expr.hir_id).any(|(_, scope)| match scope {
+                Node::Block(block) => block.stmts.iter().any(local),
+                Node::Item(&Item { kind: ItemKind::Mod(_, module), .. }) | Node::Crate(module) => module.item_ids.iter().copied().any(named),
+                _ => false,
+            })
         };
         let assertion = || {
             let call = root_macro_call_first_node(cx, expr)?;

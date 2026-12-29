@@ -23,12 +23,15 @@ pub struct Value<'xml> {
 
 impl<'xml> Value<'xml> {
     #[must_use]
-    pub fn literal(self) -> Option<&'xml str> {
+    pub fn literal(self) -> Option<&'xml str> { self.literal_node().map(|(_, text)| text) }
+
+    pub(super) fn literal_node(self) -> Option<(Node, &'xml str)> {
         let base = self.base();
-        match base.tree.attribute_node(base.node) {
+        let text = match base.tree.attribute_node(base.node) {
             Some(attribute) => Some(attribute.value()),
             None => base.tree.text_content_str(base.node).filter(|_| base.attribute("resource").is_none() && base.structure().is_none() && base.attribute("parseType").is_none()),
-        }
+        }?;
+        Some((base.node, text))
     }
 
     #[must_use]

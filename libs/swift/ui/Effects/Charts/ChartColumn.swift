@@ -25,14 +25,14 @@ public struct ChartColumn: Sendable {
 
     public static let rows = Self(.row)
 
-    public let count: Int?
+    public var count: Int? { memory == nil ? nil : Int(record.count) }
     public private(set) var firstRow = 0
     private let record: chart_column
     private let memory: Memory?
     private var shift = 0.0
 
     private init(_ scalar: chart_scalar, shift: Double = 0) {
-        (count, memory, self.shift) = (nil, nil, shift)
+        (memory, self.shift) = (nil, shift)
         record = chart_column(values: 0, present: 0, origin: .init(), number: 0, stride: 0, first: 0, capacity: 0, scalar: scalar, count: 0)
     }
 
@@ -50,7 +50,7 @@ public struct ChartColumn: Sendable {
         let isHeld = (0...buffer.length).contains(offset) && (rows == 0 || size <= buffer.length - offset && rows - 1 <= (buffer.length - offset - size) / stride)
         let isMarked = present.map { bits in bits.offset >= 0 && (rows + 7) / 8 <= bits.buffer.length - bits.offset } ?? true
         try RenderingError.require(isPlaced && isHeld && isMarked, .parameters)
-        (self.count, self.firstRow) = (count, firstRow)
+        self.firstRow = firstRow
         memory = Memory(numbers: buffer, offset: offset, size: size, present: present) { numbers, place in unsafe numbers.contents().loadUnaligned(fromByteOffset: place, as: Number.self).number }
         let bits: UInt64 = present.map { bits in bits.buffer.gpuAddress + UInt64(bits.offset) } ?? 0
         record = chart_column(
@@ -109,12 +109,12 @@ extension ChartColumn: Equatable {
 public final class ChartSignal<Number: ChartNumber>: Sendable {
     private let storage: any MTLBuffer
     private let kept: Int
-    private let capacity: Int
+    private var capacity: Int { 2 * kept }
     private let written = Mutex(0)
 
     public init(keeping count: Int, on device: any MTLDevice) throws(RenderingError) {
         try RenderingError.require(count > 0 && count <= Int(UInt32.max) / 2, .capacity(count, limit: Int(UInt32.max) / 2))
-        (kept, capacity) = (count, 2 * count)
+        kept = count
         storage = try device.buffer(of: Number.self, count: 2 * count, options: .storageModeShared, label: "Chart.Signal")
     }
 

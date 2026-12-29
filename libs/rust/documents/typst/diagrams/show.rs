@@ -17,9 +17,10 @@ use typst::syntax::{RootedPath, Span, Spanned};
 use typst::text::{RawContent, RawElem};
 use typst::visualize::{ImageElem, ImageFormat, VectorFormat};
 
-use super::source::{Origin, without_bom};
+use super::source::Origin;
 use super::{Compiler, Diagram};
 use crate::Project;
+use crate::files::without_bom;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

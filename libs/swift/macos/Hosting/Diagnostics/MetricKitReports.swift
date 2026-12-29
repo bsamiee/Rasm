@@ -137,7 +137,7 @@ extension MetricReport {
             default: nil
             }
         }
-        let late = (hitches.map(\.totalHitchTime) + signposts.compactMap(\.totalHitchTime)).contains { time in time.value > 0 }
+        let late = hitches.contains { $0.totalHitchTime.value > 0 } || signposts.contains { ($0.totalHitchTime?.value ?? 0) > 0 }
         let intervals: [Logging.Logger.MetadataValue] = signposts.map { metric in
             let fields: [String: Logging.Logger.MetadataValue?] = ["category": .shown(metric.signpostCategory), "name": .shown(metric.signpostName), "count": .stringConvertible(metric.totalCount)]
             return .dictionary(fields.merging(Self.hitch(metric.totalHitchTime, metric.totalAnimationTime, metric.hitchTimeRatio)) { stated, _ in stated }.compactMapValues(\.self))

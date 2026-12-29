@@ -11,6 +11,8 @@ public enum NotchSlot: Hashable, CaseIterable, Sendable {
     case before
     case after
     case below
+
+    static let companions = [Self.before, .after, .below]
 }
 
 public enum NotchStage: Hashable, Sendable {
@@ -42,7 +44,7 @@ struct NotchScene: Equatable, Sendable {
     var openSize: CGSize?
     var bleed: CGFloat = 0
     var style = SurfaceStyle.Notch()
-    var spacing: CGFloat = 8
+    var spacing = SpacingScale.regular.sm
     var isRightToLeft = false
 
     var barHeight: CGFloat { max(geometry.notchHeight, geometry.menuBarHeight).rounded(.up) }
@@ -92,7 +94,7 @@ struct NotchScene: Equatable, Sendable {
     // --- [FRAMES]
 
     func frame(in stage: NotchStage) -> CGRect {
-        let closed = (isFolded ? nil : strip).map { geometry.hanging(from: $0.minX, to: $0.maxX, height: barHeight) } ?? geometry.collapsedFrame()
+        lazy var closed = (isFolded ? nil : strip).map { geometry.hanging(from: $0.minX, to: $0.maxX, height: barHeight) } ?? geometry.collapsedFrame()
         switch stage {
         case .closed: return closed
         case .peeking:
@@ -105,9 +107,8 @@ struct NotchScene: Equatable, Sendable {
         }
     }
 
-    func frame(of slot: NotchSlot, in stage: NotchStage) -> CGRect? {
+    func frame(of slot: NotchSlot, in stage: NotchStage, around region: CGRect) -> CGRect? {
         sizes[slot].flatMap { $0.isPositiveFinite ? $0 : nil }.map { natural in
-            let region = frame(in: stage)
             let scale = stage == .open ? 1 : min(1, barHeight / natural.height)
             let size = slot == .below ? natural : CGSize(width: natural.width * scale, height: natural.height * scale)
             let y = stage == .open ? region.maxY - size.height : region.maxY - (barHeight + size.height) * 0.5
@@ -119,23 +120,29 @@ struct NotchScene: Equatable, Sendable {
         }
     }
 
-    func companions(in stage: NotchStage) -> [CGRect] { [NotchSlot.before, .after, .below].compactMap { frame(of: $0, in: stage) } }
+    func companions(in stage: NotchStage, around region: CGRect? = nil) -> [CGRect] {
+        let region = region ?? frame(in: stage)
+        return NotchSlot.companions.compactMap { frame(of: $0, in: stage, around: region) }
+    }
 
     var envelope: CGRect {
         let stages: [NotchStage] = peek == nil ? [.closed, .open] : [.closed, .peeking, .open]
         let reach = style.exteriorShadow.radius * 3 + abs(style.exteriorShadow.yOffset)
-        let whole = stages.flatMap { [frame(in: $0)] + companions(in: $0) }.reduce(CGRect.null) { joined, next in joined.union(next) }
+        let whole = stages.reduce(CGRect.null) { bounds, stage in
+            let region = frame(in: stage)
+            return companions(in: stage, around: region).reduce(bounds.union(region)) { envelope, companion in envelope.union(companion) }
+        }
         return whole.insetBy(dx: -reach, dy: -reach).intersection(geometry.screenFrame).pixelAligned(scale: geometry.backingScaleFactor)
     }
 
     func shape(in stage: NotchStage) -> NotchIslandShape {
-        switch (geometry.hasHardwareNotch, stage) {
-        case (true, .peeking): NotchIslandShape(topCornerRadius: style.concaveTopCornerRadius, bottomCornerRadius: style.peekCornerRadius)
-        case (true, .closed), (true, .open): NotchIslandShape(topCornerRadius: style.concaveTopCornerRadius, bottomCornerRadius: style.bottomCornerRadius)
-        case (false, .closed): NotchIslandShape(topCornerRadius: barHeight * 0.5, bottomCornerRadius: barHeight * 0.5)
-        case (false, .peeking): NotchIslandShape(topCornerRadius: style.peekCornerRadius, bottomCornerRadius: style.peekCornerRadius)
-        case (false, .open): NotchIslandShape(topCornerRadius: style.bottomCornerRadius, bottomCornerRadius: style.bottomCornerRadius)
-        }
+        let bottom =
+            switch stage {
+            case .closed where !geometry.hasHardwareNotch: barHeight * 0.5
+            case .peeking: style.peekCornerRadius
+            case .closed, .open: style.bottomCornerRadius
+            }
+        return NotchIslandShape(topCornerRadius: geometry.hasHardwareNotch ? style.concaveTopCornerRadius : bottom, bottomCornerRadius: bottom)
     }
 
     // --- [WINDOW]
@@ -144,7 +151,8 @@ struct NotchScene: Equatable, Sendable {
 
     func contains(_ point: CGPoint, in stage: NotchStage, of window: CGRect) -> Bool {
         let corner = CGPoint(x: window.minX, y: window.maxY)
-        return shape(in: stage).path(in: frame(in: stage).below(corner)).contains(point) || companions(in: stage).contains { $0.below(corner).contains(point) }
+        let region = frame(in: stage)
+        return shape(in: stage).path(in: region.below(corner)).contains(point) || companions(in: stage, around: region).contains { $0.below(corner).contains(point) }
     }
 }
 

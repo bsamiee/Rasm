@@ -74,7 +74,7 @@ fn exact_count<T, const N: usize>(mut elements: impl Iterator<Item = T>) -> Resu
 
 fn layout_for_block(doc: &mut CadDocument, block: Handle) -> Option<&mut Layout> {
     doc.objects.values_mut().find_map(|object| match object {
-        ObjectType::Layout(layout) if layout.block_record == block => Some(layout),
+        ObjectType::Layout(layout) if layout.block_record == block => Some(layout.as_mut()),
         _ => None,
     })
 }

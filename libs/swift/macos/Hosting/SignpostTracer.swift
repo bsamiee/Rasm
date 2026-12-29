@@ -41,9 +41,12 @@ final class SignpostTracer: Tracer {
 
     private let signposter: OSSignposter
     private let tracer: any Tracer
-    private let reported = Mutex(BoundedCache<String, OSSignposter>(capacity: 128))
+    private let reported: Mutex<BoundedCache<String, OSSignposter>>
 
-    init(signposter: OSSignposter, tracer: any Tracer) { (self.signposter, self.tracer) = (signposter, tracer) }
+    init(signposter: OSSignposter, tracer: any Tracer, capacity: Int) {
+        (self.signposter, self.tracer) = (signposter, tracer)
+        reported = Mutex(BoundedCache(capacity: capacity))
+    }
 
     func startSpan<Instant: TracerInstant>(
         _ operationName: String, context: @autoclosure () -> InstrumentationContext, ofKind kind: SpanKind, at instant: @autoclosure () -> Instant, function: String, file fileID: String, line: UInt

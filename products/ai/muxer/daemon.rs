@@ -157,7 +157,7 @@ impl Daemon {
                     }
                 };
                 drop(admission);
-                let response = proxy.respond(request).await;
+                let response = rasm_mcp::http::handle(&proxy.http, request).await;
                 (fresh && response.status().is_client_error() && proxy.retire_unstarted()).then(|| {
                     let mut proxies = daemon.proxies.lock();
                     drop(proxies.get(&command).is_some_and(|held| Arc::ptr_eq(held, &proxy)).then(|| proxies.remove(&command)));

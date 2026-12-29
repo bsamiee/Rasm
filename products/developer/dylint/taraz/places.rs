@@ -1,6 +1,6 @@
-use core::iter;
+use core::ops::ControlFlow;
 
-use clippy_utils::get_expr_use_site;
+use clippy_utils::expr_use_sites;
 use clippy_utils::res::{MaybeDef as _, MaybeQPath as _};
 use clippy_utils::ty::is_copy;
 use itertools::Either;
@@ -53,15 +53,6 @@ pub(crate) enum Access<'tcx> {
     Assigned(&'tcx Expr<'tcx>),
 }
 
-impl Access<'_> {
-    pub(crate) const fn writes(self) -> bool {
-        match self {
-            Self::Mutated | Self::Assigned(_) => true,
-            Self::Copied | Self::Borrowed | Self::Moved => false,
-        }
-    }
-}
-
 struct TemporaryDrops<'cx, 'tcx> {
     cx: &'cx LateContext<'tcx>,
     found: bool,
@@ -94,45 +85,36 @@ impl<'tcx> Delegate<'tcx> for TemporaryDrops<'_, 'tcx> {
 
 pub(crate) fn access<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) -> Access<'tcx> {
     let typeck = cx.typeck_results();
-    let analyze = |current: &'tcx Expr<'tcx>| {
-        let site = get_expr_use_site(cx.tcx, typeck, current.span.ctxt(), current);
-        let used = if let Node::Expr(used) = site.node { Some(used) } else { None };
+    expr_use_sites(cx.tcx, typeck, expr.span.ctxt(), expr)
+        .try_fold(expr, |current, site| {
+            let used = if let Node::Expr(used) = site.node { Some(used) } else { None };
 
-        let borrowed = site
-            .adjustments
-            .iter()
-            .find_map(|adjustment| match adjustment.kind {
-                Adjust::Borrow(AutoBorrow::Ref(borrow)) => Some(Mutability::from(borrow)),
-                Adjust::Borrow(AutoBorrow::RawPtr(mutability) | AutoBorrow::Pin(mutability)) | Adjust::GenericReborrow(mutability) => Some(mutability),
-                Adjust::Deref(DerefAdjustKind::Overloaded(deref)) => Some(deref.mutbl),
-                Adjust::Deref(DerefAdjustKind::Builtin | DerefAdjustKind::Pin) | Adjust::NeverToAny | Adjust::Pointer(_) => None,
-            })
-            .or_else(|| if let ExprKind::AddrOf(_, mutability, _) = used?.kind { Some(mutability) } else { None });
+            let borrowed = site
+                .adjustments
+                .iter()
+                .find_map(|adjustment| match adjustment.kind {
+                    Adjust::Borrow(AutoBorrow::Ref(borrow)) => Some(Mutability::from(borrow)),
+                    Adjust::Borrow(AutoBorrow::RawPtr(mutability) | AutoBorrow::Pin(mutability)) | Adjust::GenericReborrow(mutability) => Some(mutability),
+                    Adjust::Deref(DerefAdjustKind::Overloaded(deref)) => Some(deref.mutbl),
+                    Adjust::Deref(DerefAdjustKind::Builtin | DerefAdjustKind::Pin) | Adjust::NeverToAny | Adjust::Pointer(_) => None,
+                })
+                .or_else(|| if let ExprKind::AddrOf(_, mutability, _) = used?.kind { Some(mutability) } else { None });
 
-        match (borrowed, used.map(|used| (used, used.kind))) {
-            (Some(Mutability::Mut), _) => Either::Right(Access::Mutated),
-            (Some(Mutability::Not), _) => Either::Right(Access::Borrowed),
-            (None, Some((_, ExprKind::Assign(target, value, _)))) if target.hir_id == site.child_id => Either::Right(Access::Assigned(value)),
-            (None, Some((_, ExprKind::AssignOp(_, target, _)))) if target.hir_id == site.child_id => Either::Right(Access::Mutated),
-            (None, Some((projection, ExprKind::Field(base, _) | ExprKind::Unary(UnOp::Deref, base) | ExprKind::Index(base, ..)))) if base.hir_id == site.child_id => Either::Left(projection),
-            (None, _) if is_copy(cx, typeck.expr_ty(current)) => Either::Right(Access::Copied),
-            (None, _) => Either::Right(Access::Moved),
-        }
-    };
-    match analyze(expr) {
-        Either::Right(result) => result,
-        Either::Left(projection) => iter::successors(Some(analyze(projection)), |state| match state {
-            Either::Left(next) => Some(analyze(next)),
-            Either::Right(_) => None,
+            let direct = current.hir_id == expr.hir_id;
+            match (borrowed, used) {
+                (Some(Mutability::Mut), _) => ControlFlow::Break(Access::Mutated),
+                (Some(Mutability::Not), _) => ControlFlow::Break(Access::Borrowed),
+                (None, Some(Expr { kind: ExprKind::Assign(target, value, _), .. })) if target.hir_id == site.child_id =>
+                    ControlFlow::Break(if direct { Access::Assigned(value) } else { Access::Mutated }),
+                (None, Some(Expr { kind: ExprKind::AssignOp(_, target, _), .. })) if target.hir_id == site.child_id => ControlFlow::Break(Access::Mutated),
+                (None, Some(projection @ Expr { kind: ExprKind::Field(base, _) | ExprKind::Unary(UnOp::Deref, base) | ExprKind::Index(base, ..), .. })) if base.hir_id == site.child_id =>
+                    ControlFlow::Continue(projection),
+                (None, _) if is_copy(cx, typeck.expr_ty(current)) => ControlFlow::Break(if direct { Access::Copied } else { Access::Borrowed }),
+                (None, _) => ControlFlow::Break(Access::Moved),
+            }
         })
-        .find_map(|state| match state {
-            Either::Left(_) => None,
-            Either::Right(Access::Assigned(_) | Access::Mutated) => Some(Access::Mutated),
-            Either::Right(Access::Copied | Access::Borrowed) => Some(Access::Borrowed),
-            Either::Right(Access::Moved) => Some(Access::Moved),
-        })
-        .unwrap_or(Access::Moved),
-    }
+        .break_value()
+        .unwrap_or(Access::Moved)
 }
 
 pub(crate) fn accessed_field(typeck: &TypeckResults<'_>, access: &Expr<'_>) -> Option<DefId> {

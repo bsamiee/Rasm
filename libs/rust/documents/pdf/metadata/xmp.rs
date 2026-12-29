@@ -88,7 +88,7 @@ impl Xmp {
                 .children(self.rdf)
                 .filter(move |&node| description.is_some_and(|name| self.tree.node_name(node) == Some(name)) && blank.into_iter().flatten().all(|name| self.tree.get_attribute(node, name).is_none()))
         };
-        let primary = descriptions().map(subject).dedup().exactly_one().ok().flatten();
+        let primary = descriptions().map(subject).all_equal_value().ok().flatten();
         descriptions().filter(move |&node| primary == subject(node))
     }
 
@@ -99,19 +99,19 @@ impl Xmp {
             .values(name)
             .at_most_one()
             .map_err(|matches| Refusal::MetadataProperty.named(format!("{} XMP properties with name {name:?}", matches.count())))?
-            .map(|value| value.literal().map(|_| value.base().node).ok_or_else(|| Refusal::MetadataProperty.named("expected a literal property")))
+            .map(|value| value.literal_node().ok_or_else(|| Refusal::MetadataProperty.named("expected a literal property")))
             .transpose()?;
         match target {
-            Some(node) => set_literal(Arc::make_mut(&mut self.tree), node, text.to_owned()),
+            Some((node, _)) => set_literal(Arc::make_mut(&mut self.tree), node, text.to_owned()),
             None => self.edit_property(name, |tree, node| set_literal(tree, node, text.to_owned())),
         }
     }
 
     pub fn set_localized(&mut self, name: (&str, &str), (language, text): (&str, &str)) -> Result<(), PdfError> {
         (!language.is_empty() && language.chars().all(|character| character.is_xml_char())).ok_or_else(|| Refusal::MetadataProperty.named("alt-text language"))?;
-        let item = self.values(name).exactly_one().ok().and_then(|value| value.at(&[Step::Language(language)])).and_then(|value| value.literal().map(|_| value.base().node));
+        let item = self.values(name).exactly_one().ok().and_then(|value| value.at(&[Step::Language(language)])).and_then(Value::literal_node);
         match item {
-            Some(target) => set_literal(Arc::make_mut(&mut self.tree), target, text.to_owned()),
+            Some((target, _)) => set_literal(Arc::make_mut(&mut self.tree), target, text.to_owned()),
             None => self.edit_property(name, |tree, property| localize(tree, property, language, text.to_owned(), None)),
         }
     }
@@ -119,9 +119,7 @@ impl Xmp {
     pub fn write<'schema>(&mut self, name: (&str, &str), path: &[Step<'_>], write: impl FnOnce(Element<'_, 'schema>)) -> Result<(), PdfError> {
         self.edit_property(name, |tree, node| {
             let target = path_value(Value { tree, node }, path)?.base().node;
-            let mut writer = XmpWriter::new();
-            write(writer.element("value", Namespace::Rdf));
-            let (document, source) = donor(tree, writer)?;
+            let (document, source) = donor(tree, write)?;
             replace_value(tree, target, source)?;
             Ok(tree.remove(document)?)
         })
@@ -134,9 +132,7 @@ impl Xmp {
             let items = value.items(array).map(|item| item.node).collect::<Vec<_>>();
             let removed = items.get(range.clone()).ok_or_else(|| Refusal::MetadataProperty.named(format!("array range {range:?} exceeds {} items", items.len())))?;
             let anchor = items.get(range.end).copied();
-            let mut writer = XmpWriter::new();
-            write(&mut writer.element("value", Namespace::Rdf).array(kind));
-            let (document, source) = donor(tree, writer)?;
+            let (document, source) = donor(tree, |element| write(&mut element.array(kind)))?;
             let source = Value { tree, node: source };
             let (_, inserted) = source.array().ok_or_else(|| Refusal::MetadataProperty.named("expected an RDF array"))?;
             let additions = inserted.map(|item| item.node).collect::<Vec<_>>();
@@ -161,8 +157,7 @@ impl Xmp {
 
     pub fn merge(&mut self, writer: XmpWriter<'_>) -> Result<(), PdfError> {
         let mut updated = self.clone();
-        let document = Arc::make_mut(&mut updated.tree).parse(&writer.finish(None)).map_err(xot::Error::from)?;
-        let description = writer_description(&updated.tree, document)?;
+        let (document, description) = writer_description(Arc::make_mut(&mut updated.tree), writer)?;
         let properties = updated.tree.children(description).filter_map(|node| updated.tree.element(node).map(|element| (element.name(), node))).collect::<Vec<_>>();
         properties.iter().try_for_each(|&(name, value)| {
             let node = updated.property_element(name)?;
@@ -252,15 +247,18 @@ fn path_value<'xml>(value: Value<'xml>, path: &[Step<'_>]) -> Result<Value<'xml>
     value.at(path).ok_or_else(|| Refusal::MetadataProperty.named(format!("XMP path {path:?} has no unique match")))
 }
 
-fn writer_description(tree: &Xot, document: Node) -> Result<Node, PdfError> {
-    tree.children(rdf_node(tree, document)?).find(|&node| tree.is_element(node)).ok_or_else(|| Refusal::Metadata.named("rdf:Description"))
+fn writer_description(tree: &mut Xot, writer: XmpWriter<'_>) -> Result<(Node, Node), PdfError> {
+    let document = tree.parse(&writer.finish(None)).map_err(xot::Error::from)?;
+    let description = tree.children(rdf_node(tree, document)?).find(|&node| tree.is_element(node)).ok_or_else(|| Refusal::Metadata.named("rdf:Description"))?;
+    Ok((document, description))
 }
 
 // --- [PROPERTY_VALUES]
 
-fn donor(tree: &mut Xot, writer: XmpWriter<'_>) -> Result<(Node, Node), PdfError> {
-    let document = tree.parse(&writer.finish(None)).map_err(xot::Error::from)?;
-    let description = writer_description(tree, document)?;
+fn donor<'schema>(tree: &mut Xot, write: impl FnOnce(Element<'_, 'schema>)) -> Result<(Node, Node), PdfError> {
+    let mut writer = XmpWriter::new();
+    write(writer.element("value", Namespace::Rdf));
+    let (document, description) = writer_description(tree, writer)?;
     let value = tree.children(description).filter(|&node| tree.is_element(node)).exactly_one().map_err(|matches| Refusal::Metadata.named(format!("{} RDF writer values", matches.count())))?;
     Ok((document, value))
 }
@@ -372,8 +370,8 @@ fn localize(tree: &mut Xot, property: Node, language: &str, text: String, qualif
         Value { tree, node: target }.translations(language).at_most_one().map_err(|matches| Refusal::MetadataProperty.named(format!("{} alt-text values for {language}", matches.count())))?;
     let destination = match selected {
         Some(value) => {
-            value.literal().ok_or_else(|| Refusal::MetadataProperty.named("expected a literal alt-text item"))?;
-            let (container, literal) = (value.node, value.base().node);
+            let (literal, _) = value.literal_node().ok_or_else(|| Refusal::MetadataProperty.named("expected a literal alt-text item"))?;
+            let container = value.node;
             set_literal(tree, literal, text)?;
             container
         }

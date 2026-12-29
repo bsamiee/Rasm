@@ -15,15 +15,13 @@ use uom::si::time::second;
 use crate::convolution::{Boundary, Product, convolve};
 use crate::{Lagged, Rate, Samples, Series, SpectraError};
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const HEADROOM: f64 = 10.0;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Lundeby {
-    pub interval: Time = seconds(0.030),
+    pub interval: Time = Time { dimension: PhantomData, units: PhantomData, value: 0.030 },
+    pub noise_fraction: f64 = 0.1,
+    pub headroom: f64 = 10.0,
     pub range: f64 = 20.0,
     pub drop: f64 = 2.0,
     pub iterations: NonZero<u8> = NonZero::new(5).unwrap(),
@@ -35,6 +33,7 @@ pub struct Decay {
     pub mut(self) noise: Option<Ratio>,
 
     onset: usize,
+    headroom: f64,
     energy: Array1<f64>,
     total: f64,
     remainder: f64,
@@ -52,11 +51,14 @@ impl Decay {
         let onset = powers.clone().take_while(|&power| power < ONSET).count();
         let squared = powers.skip(onset).collect::<Array1<f64>>();
 
+        let headroom = truncation.unwrap_or(Lundeby { .. }).headroom;
         let crossing = |noise: f64, [intercept, slope]: [f64; 2]| (level(noise) - intercept) / slope;
         let truncated = |lundeby: Lundeby| -> Result<(f64, [f64; 2]), SpectraError> {
-            [lundeby.interval.get::<second>(), lundeby.range, lundeby.drop].into_iter().all(|value| value.is_finite() && value > 0.0).ok_or(SpectraError::Lundeby { lundeby })?;
-            let last_tenth = (squared.len() as f64 * 0.9).floor();
-            let floor = |from: f64| squared.slice_axis(Axis(0), Slice::from(from.min(last_tenth).to_int_saturating::<usize>()..)).mean().filter(|&noise| noise > 0.0);
+            (lundeby.noise_fraction <= 1.0
+                && [lundeby.interval.get::<second>(), lundeby.noise_fraction, headroom, lundeby.range, lundeby.drop].into_iter().all(|value| value.is_finite() && value > 0.0))
+            .ok_or(SpectraError::Lundeby { lundeby })?;
+            let noise_start = ((1.0 - lundeby.noise_fraction) * squared.len() as f64).min((squared.len() - 1) as f64);
+            let floor = |from: f64| squared.slice_axis(Axis(0), Slice::from(from.min(noise_start).to_int_saturating::<usize>()..)).mean().filter(|&noise| noise > 0.0);
             let mut levels = Vec::new();
             let mut estimate = |iteration: u8, noise: Option<f64>, width: f64, span: f64| {
                 let refused = || SpectraError::Truncation { iteration: usize::from(iteration) };
@@ -65,17 +67,17 @@ impl Decay {
                 levels.clear();
                 levels.extend(squared.exact_chunks(size).into_iter().filter_map(|window| window.mean()).map(level));
                 let (loudest, _) = levels.iter().enumerate().max_by(|(_, left), (_, right)| left.total_cmp(right)).ok_or_else(refused)?;
-                let bottom = level(noise) + HEADROOM;
+                let bottom = level(noise) + headroom;
                 let (first, [intercept, slope], _) = regression(levels[loudest..].iter().copied(), RangeInclusive { start: bottom + span, last: bottom }).ok_or_else(refused)?;
                 let spacing = size as f64;
                 let origin = (loudest as f64 + first as f64).mul_add(spacing, (spacing - 1.0) / 2.0);
                 Ok((noise, [slope.mul_add(-origin / spacing, intercept), slope / spacing]))
             };
-            let preliminary = estimate(0, floor(last_tenth), (lundeby.interval * *response.rate).get::<ratio>(), f64::INFINITY)?;
+            let preliminary = estimate(0, floor(noise_start), (lundeby.interval * *response.rate).get::<ratio>(), f64::INFINITY)?;
             (1..lundeby.iterations.get())
                 .try_fold(preliminary, |(noise, decay @ [_, slope]), iteration| {
                     let width = lundeby.drop / -slope;
-                    match estimate(iteration, floor(crossing(noise, decay) - HEADROOM / slope), width, lundeby.range) {
+                    match estimate(iteration, floor(crossing(noise, decay) - headroom / slope), width, lundeby.range) {
                         Ok(state @ (next, late)) if (crossing(next, late) - crossing(noise, decay)).abs() < width => ControlFlow::Break(Ok(state)),
                         Ok(state) => ControlFlow::Continue(state),
                         Err(error) => ControlFlow::Break(Err(error)),
@@ -104,6 +106,7 @@ impl Decay {
             curve: Lagged { lag: onset as f64 / *response.rate, series: Series { rate: response.rate, samples: Samples::try_new(integral.mapv_into(|sum| (sum + remainder) / total))? } },
             noise: fitted.map(|(noise, _)| Ratio::new::<ratio>(noise)),
             onset,
+            headroom,
             energy,
             total,
             remainder,
@@ -120,7 +123,7 @@ impl Decay {
 
     #[must_use]
     pub fn reverberation(&self, range: RangeInclusive<f64>) -> Option<Reverberation> {
-        let floor = range.last - HEADROOM;
+        let floor = range.last - self.headroom;
         let samples = &self.curve.series.samples;
         (self.noise.is_none_or(|noise| level(noise.get::<ratio>()) <= floor) && samples.last().is_some_and(|&end| level(end) <= floor))
             .then(|| regression(samples.iter().copied().map(level), range))
@@ -250,8 +253,6 @@ fn sample_offset(decay: &Decay, time: Time) -> Result<f64, SpectraError> {
     (time.is_finite() && time >= Time::default()).ok_or(SpectraError::Split { early: time })?;
     Ok((time * *decay.curve.series.rate).get::<ratio>().round())
 }
-
-const fn seconds(value: f64) -> Time { Time { dimension: PhantomData, units: PhantomData, value } }
 
 // --- [LEVELS]
 

@@ -44,7 +44,8 @@ impl Display for Size {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::Display)]
+#[display("{operation}/{regime}/{size}")]
 pub struct Id {
     pub operation: &'static str,
     pub regime: &'static str,
@@ -54,10 +55,6 @@ pub struct Id {
 impl Id {
     #[must_use]
     pub const fn new(operation: &'static str, regime: &'static str, size: Size) -> Self { Self { operation, regime, size } }
-}
-
-impl Display for Id {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { write!(f, "{}/{}/{}", self.operation, self.regime, self.size) }
 }
 
 impl Label for Id {

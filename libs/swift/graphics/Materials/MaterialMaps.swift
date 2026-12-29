@@ -1,6 +1,7 @@
 public import MaterialsLayout
 @unsafe @preconcurrency public import Metal
 internal import Rendering
+internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,5 +29,12 @@ public struct MaterialMaps: Equatable, Sendable {
 
     public static func == (one: Self, other: Self) -> Bool { identical(one.uniform, other.uniform) && one.rows === other.rows && one.rowMask == other.rowMask && one.extent == other.extent }
 
-    fileprivate static func prefixMask(_ count: Int) -> UInt64 { UInt64.max >> max(0, UInt64.bitWidth - count) }
+    static func surface(including properties: [material_property]) -> UInt64 {
+        let surface = prefixMask(shading_surface_tile_slope / SIMD4<Float>.scalarCount)
+        return properties.reduce(surface) { mask, property in mask | (1 << (Int(property.rawValue) / SIMD4<Float>.scalarCount)) }
+    }
+
+    static func rows(in mask: UInt64) -> [Int] { (0..<Int(material_texel_rows)).filter { row in mask & (1 << row) != 0 } }
+
+    private static func prefixMask(_ count: Int) -> UInt64 { UInt64.max >> max(0, UInt64.bitWidth - count) }
 }

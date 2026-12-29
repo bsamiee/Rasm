@@ -37,11 +37,11 @@ struct Envelope: Decodable {
         )
         let invalid = DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid JSON-RPC message envelope"))
         kind =
-            switch (id, method, [Key.params, .result, .error].filter(fields.contains), chunk) {
+            switch (id, method, fields.contains(.result), fields.contains(.error)) {
             case (.bool, _, _, _), (.array, _, _, _), (.object, _, _, _): throw invalid
-            case (_, let method?, [], nil), (_, let method?, [.params], nil): .call(id: id, method: method)
-            case (let id?, nil, [.result], _): .result(id: id, isChunk: chunk == true)
-            case (let id?, nil, [.error], nil), (let id?, nil, [.error], false): .failure(id: id)
+            case (_, let method?, false, false) where chunk == nil: .call(id: id, method: method)
+            case (let id?, nil, true, false) where !fields.contains(.params): .result(id: id, isChunk: chunk == true)
+            case (let id?, nil, false, true) where !fields.contains(.params) && chunk != true: .failure(id: id)
             default: throw invalid
             }
         (self.version, self.fields, userInfo) = (version, fields, decoder.userInfo)

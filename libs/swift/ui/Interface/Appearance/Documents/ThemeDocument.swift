@@ -95,33 +95,14 @@ internal import UniformTypeIdentifiers
         case typography
     }
 
-    private enum Ancestor {
-        case document(ThemeDocument)
-        case resolved(Result<Resolved, InterfaceError>)
-    }
-
     public struct Resolved: Sendable {
         public let source: ThemeDocument
         public let document: ThemeDocument
         public let solvedPalette: Palette?
 
         public func applying(to inherited: Theme) -> Theme {
-            var palette = solvedPalette ?? inherited.colors
-            palette.chartOverride = inherited.colors.chartOverride
-            palette.systemColors = inherited.colors.systemColors
-            palette.scopedAccent = inherited.colors.scopedAccent
-            palette.overrides = inherited.colors.overrides.merging(palette.overrides) { _, solved in solved }
-            let roleOverrides = Dictionary(
-                uniqueKeysWithValues: Set(document.colors.values.flatMap(\.keys)).map { role in
-                    let layers = document.colors.compactMapValues { colors in colors[role] }
-                    return (role, AdaptiveColor(overrides: layers, fallback: palette.unresolved(role)))
-                })
-            palette.overrides.merge(roleOverrides) { _, child in child }
-            let tokenOverrides = Dictionary(
-                uniqueKeysWithValues: Set(document.tokens.values.flatMap(\.keys)).map { name in (name, document.tokens.compactMapValues { colors in colors[name].map(AdaptiveColor.init(uniform:)) }) })
-            palette.tokenOverrides = inherited.colors.tokenOverrides.merging(tokenOverrides) { held, own in held.merging(own) { _, child in child } }
             var theme = inherited
-            theme.colors = palette
+            theme.colors = inherited.colors.applying(self)
             theme.typography = document.typography?.merging(over: inherited.typography) ?? inherited.typography
             switch document.metrics {
             case let metrics?: theme.apply(metrics)
@@ -253,41 +234,36 @@ internal import UniformTypeIdentifiers
     }
 
     package func resolve(lookingUp lookup: (UUID) -> Self?, memo: inout [UUID: Result<Resolved, InterfaceError>]) -> Result<Resolved, InterfaceError> {
-        memo[id]
-            ?? {
-                let ancestors = withoutActuallyEscaping(lookup) { lookup in
-                    let known = memo
-                    let initial = (next: Optional(Ancestor.document(self)), visited: Set([id]))
-                    return Array(
-                        sequence(state: initial) { state -> Ancestor? in
-                            let current = state.next
-                            switch current {
-                            case .document(let child):
-                                state.next = child.parent.map { parent in
-                                    state.visited.insert(parent).inserted
-                                        ? known[parent].map(Ancestor.resolved) ?? lookup(parent).flatMap { candidate in candidate.id == parent ? .document(candidate) : nil }
-                                            ?? .resolved(.failure(.missingParent(document: child.id, parent: parent))) : .resolved(.failure(.inheritanceCycle(document: child.id, ancestor: parent)))
-                                }
-                            case .resolved, nil: state.next = nil
-                            }
-                            return current
-                        })
-                }
-                let inherited: Result<Resolved?, InterfaceError> = ancestors.dropFirst().reversed().reduce(.success(nil)) { resolved, ancestor in
-                    switch ancestor {
-                    case .resolved(let result): result.map(Optional.some)
-                    case .document(let document):
-                        resolved.flatMap { parent in
-                            let result = document.resolving(over: parent)
-                            memo[document.id] = result
-                            return result.map(Optional.some)
-                        }
-                    }
-                }
-                let result = inherited.flatMap { resolving(over: $0) }
-                memo[id] = result
-                return result
-            }()
+        switch memo[id] {
+        case let resolved?: return resolved
+        case nil: break
+        }
+        let ancestors = withoutActuallyEscaping(lookup) { lookup in
+            let known = memo
+            return Array(
+                sequence(state: (next: parent, visited: Set([id]))) { state -> Self? in
+                    let document = state.next.flatMap { id in known[id] == nil && state.visited.insert(id).inserted ? lookup(id).flatMap { $0.id == id ? $0 : nil } : nil }
+                    state.next = document?.parent
+                    return document
+                })
+        }
+        let root = ancestors.last ?? self
+        let base: Result<Resolved?, InterfaceError> =
+            switch root.parent {
+            case nil: .success(nil)
+            case let parent? where parent == id || ancestors.contains(where: { $0.id == parent }): .failure(.inheritanceCycle(document: root.id, ancestor: parent))
+            case let parent?: memo[parent]?.map(Optional.some) ?? .failure(.missingParent(document: root.id, parent: parent))
+            }
+        let inherited = ancestors.reversed().reduce(base) { resolved, document in
+            resolved.flatMap { parent in
+                let result = document.resolving(over: parent)
+                memo[document.id] = result
+                return result.map(Optional.some)
+            }
+        }
+        let result = inherited.flatMap { resolving(over: $0) }
+        memo[id] = result
+        return result
     }
 
     private func resolving(over inherited: Resolved?) -> Result<Resolved, InterfaceError> {

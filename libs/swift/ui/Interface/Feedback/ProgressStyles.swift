@@ -101,7 +101,7 @@ public struct MeterStyle: GaugeStyle {
 
     public func makeBody(configuration: Configuration) -> some View {
         VStack(alignment: .leading, spacing: theme.spacing.xxs) {
-            Meter(options: options, fraction: min(1, configuration.value.nonnegative), restarts: false, label: configuration.label, value: configuration.currentValueLabel)
+            Meter(options: options, fraction: min(1, configuration.value.nonnegativeFinite ?? 0), restarts: false, label: configuration.label, value: configuration.currentValueLabel)
             switch (configuration.minimumValueLabel, configuration.maximumValueLabel) {
             case (nil, nil): EmptyView()
             case (let minimum, let maximum):
@@ -129,7 +129,7 @@ struct MeterReading: Equatable, Sendable {
     let total: Double
 
     init(values: [Double], capacity: Double? = nil) {
-        self.values = values.map(\.nonnegative)
+        self.values = values.map { $0.nonnegativeFinite ?? 0 }
         self.capacity = capacity.flatMap(\.nonnegativeFinite)
         total = self.values.reduce(0, +)
     }
@@ -146,7 +146,7 @@ struct MeterReading: Equatable, Sendable {
     }
 
     func pixelBoundaries(totalPixels: CGFloat) -> [CGFloat] {
-        let filled = (totalPixels.nonnegative.rounded(.down) * fill).rounded()
+        let filled = ((totalPixels.nonnegativeFinite ?? 0).rounded(.down) * fill).rounded()
         let scale = total.isFinite ? 1 : values.max() ?? 1
         let cumulative = values.reductions(0.0) { running, value in running + value / scale }
         let weight = max(cumulative.last ?? 0, .leastNonzeroMagnitude)
@@ -160,7 +160,6 @@ public struct SegmentedProgressViewStyle<ID: Hashable & Sendable>: ProgressViewS
     let showsLegend: Bool
 
     @Environment(\.theme) private var theme
-    @Environment(\.theme.progress) private var metrics
     @Environment(\.controlSize) private var controlSize
     @Environment(\.pixelLength) private var pixelLength
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
@@ -170,7 +169,7 @@ public struct SegmentedProgressViewStyle<ID: Hashable & Sendable>: ProgressViewS
         let reading = MeterReading(values: segments.map(\.value), capacity: capacity)
         let includesVisibleLegend = showsLegend || differentiateWithoutColor
         let role = MeterStyle.labelRole(for: controlSize)
-        let size = max(pixelLength, theme.typography.opticalCapHeight(for: .caption, in: fontContext) * metrics.legendSwatchCapHeightScale)
+        let size = max(pixelLength, theme.typography.opticalCapHeight(for: .caption, in: fontContext) * theme.progress.legendSwatchCapHeightScale)
         return VStack(alignment: .leading, spacing: theme.spacing.sm) {
             ReadingLabels(label: configuration.label, value: configuration.currentValueLabel, axis: .horizontal, role: role, valueTone: reading.isOverCapacity ? .warning : .secondary)
             reading.capacity.flatMap { limit in
@@ -214,7 +213,6 @@ public struct RingProgressViewStyle: ProgressViewStyle {
     let tint: AnyShapeStyle
 
     @Environment(\.theme) private var theme
-    @Environment(\.theme.progress) private var metrics
     @Environment(\.controlSize) private var controlSize
     @Environment(\.fontResolutionContext) private var fontContext
 
@@ -222,7 +220,7 @@ public struct RingProgressViewStyle: ProgressViewStyle {
         let role = MeterStyle.labelRole(for: controlSize)
         let size = diameter ?? (theme.typography.font(for: role).resolve(in: fontContext).pointSize + theme.spacing.sm)
         HStack(spacing: theme.spacing.sm) {
-            ProgressRing(fraction: configuration.fraction, diameter: size, lineWidth: lineWidth ?? metrics.ringLineWidth ?? theme.spacing.xxs, tint: tint)
+            ProgressRing(fraction: configuration.fraction, diameter: size, lineWidth: lineWidth ?? theme.progress.ringLineWidth ?? theme.spacing.xxs, tint: tint)
             ReadingLabels(label: configuration.label, value: configuration.currentValueLabel, axis: .vertical, role: role)
         }.spoken(as: configuration.fraction, label: configuration.label, value: configuration.currentValueLabel)
     }
@@ -232,12 +230,11 @@ public struct InlineTaskProgressViewStyle: ProgressViewStyle {
     let onCancel: (@MainActor () -> Void)?
 
     @Environment(\.theme) private var theme
-    @Environment(\.theme.progress) private var metrics
     @Environment(\.fontResolutionContext) private var fontResolutionContext
 
     public func makeBody(configuration: Configuration) -> some View {
         let firstRole: Typography.Role = configuration.label == nil && configuration.currentValueLabel != nil ? .caption : .callout
-        let strokeWidth = metrics.ringLineWidth ?? theme.spacing.xxs
+        let strokeWidth = theme.progress.ringLineWidth ?? theme.spacing.xxs
         HStack(alignment: .firstTextMidline, spacing: theme.spacing.sm) {
             HStack(alignment: .firstTextMidline, spacing: theme.spacing.sm) {
                 ProgressRing(
@@ -263,12 +260,12 @@ private struct Meter<Label: View, Value: View>: View {
     let value: Value?
 
     @Environment(\.theme) private var theme
-    @Environment(\.theme.progress) private var metrics
     @Environment(\.controlSize) private var controlSize
     @Environment(\.prefersStackedText) private var prefersStackedText
     @Environment(\.labelsVisibility) private var labelsVisibility
 
     var body: some View {
+        let metrics = theme.progress
         let reached = fraction.flatMap(options.threshold(reachedBy:))
         let tint = reached.map { AnyShapeStyle(.theme($0)) } ?? options.tint
         let track = VStack(spacing: theme.spacing.xxs * metrics.insetThicknessScale) {
@@ -330,7 +327,7 @@ private struct MeterFill: View {
 
     var body: some View {
         let (length, thickness) = edge.oriented(size.width, size.height)
-        let filled = fraction >= 1 ? length : min(length, max(fraction > 0 ? thickness : 0, (length * fraction.nonnegative).rounded(toPixel: pixelLength)))
+        let filled = fraction >= 1 ? length : min(length, max(fraction > 0 ? thickness : 0, (length * (fraction.nonnegativeFinite ?? 0)).rounded(toPixel: pixelLength)))
         let (width, height) = edge.oriented(filled, thickness)
         let dash = currency == .previous ? metrics.previousDash : []
         CenterLine(isHorizontal: edge.isHorizontal).stroke(tint, style: StrokeStyle(lineWidth: thickness, lineCap: form == .track && dash.isEmpty ? .round : .butt, dash: dash)).clipShape(form.outline)
@@ -417,7 +414,6 @@ private struct MeterTrack<Fill: View>: View {
     @ContentBuilder let fill: (CGSize) -> Fill
 
     @Environment(\.theme) private var theme
-    @Environment(\.theme.progress) private var metrics
     @Environment(\.meterTrackStyle) private var trackStyle
     @Environment(\.controlSize) private var controlSize
     @Environment(\.fontResolutionContext) private var fontContext
@@ -426,20 +422,22 @@ private struct MeterTrack<Fill: View>: View {
 
     private var natural: CGFloat {
         switch form {
-        case .track: theme.typography.opticalCapHeight(for: MeterStyle.labelRole(for: controlSize), in: fontContext) * metrics.trackCapHeightScale
+        case .track: theme.typography.opticalCapHeight(for: MeterStyle.labelRole(for: controlSize), in: fontContext) * theme.progress.trackCapHeightScale
         case .rule: theme.spacing.xxs
         }
     }
 
     var body: some View {
+        let metrics = theme.progress
         let depth = max(pixelLength, ((thickness ?? metrics.trackThickness ?? natural) * scale).rounded(toPixel: pixelLength))
         let ideal = metrics.idealTrackWidth ?? theme.spacing.xxl * 4
         let (width, height) = edge.oriented(CGFloat?.none, depth)
         let (idealWidth, idealHeight) = edge.oriented(ideal, CGFloat?.none)
         let (ruleWidth, ruleHeight) = edge.oriented(CGFloat?.none, form == .track ? nil : hairline)
-        GeometryReader { geometry in fill(geometry.size).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge.alignment) }.background(alignment: edge.isHorizontal ? .bottom : .leading) {
-            Rectangle().fill(trackStyle).frame(width: ruleWidth, height: ruleHeight)
-        }.clipShape(form.outline).frame(idealWidth: idealWidth, idealHeight: idealHeight).frame(width: width, height: height)
+        GeometryReader { geometry in fill(geometry.size).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge.unitPoint.alignment) }.background(
+            alignment: edge.isHorizontal ? .bottom : .leading
+        ) { Rectangle().fill(trackStyle).frame(width: ruleWidth, height: ruleHeight) }.clipShape(form.outline).frame(idealWidth: idealWidth, idealHeight: idealHeight).frame(
+            width: width, height: height)
     }
 }
 
@@ -504,22 +502,9 @@ struct AmbientCycle<Content: View, Still: View>: View {
 
 extension EnvironmentValues { @Entry public var meterTrackStyle: AnyShapeStyle = .init(.fill.tertiary) }
 
-extension BinaryFloatingPoint { fileprivate var nonnegative: Self { isFinite ? max(0, self) : 0 } }
-
 extension ProgressViewStyleConfiguration { fileprivate var fraction: Double? { fractionCompleted.flatMap { fraction in fraction.isFinite ? min(1, max(0, fraction)) : nil } } }
 
-extension Edge {
-    fileprivate var alignment: Alignment {
-        switch self {
-        case .leading: .leading
-        case .trailing: .trailing
-        case .top: .top
-        case .bottom: .bottom
-        }
-    }
-
-    fileprivate func oriented<Length>(_ length: Length, _ thickness: Length) -> (Length, Length) { isHorizontal ? (length, thickness) : (thickness, length) }
-}
+extension Edge { fileprivate func oriented<Length>(_ length: Length, _ thickness: Length) -> (Length, Length) { isHorizontal ? (length, thickness) : (thickness, length) } }
 
 extension View {
     fileprivate func spoken(as fraction: Double?, label: (some View)?, value: (some View)?, status: SolvedColorScheme.Role? = nil) -> some View {

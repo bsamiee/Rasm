@@ -1,9 +1,9 @@
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 use hayro_syntax::object::dict::keys::{ALL_OFF, ALL_ON, ANY_OFF, ANY_ON, OCGS, OCMD, P, TYPE, VE};
 use itertools::Itertools as _;
 use lopdf::{Dictionary, Object, ObjectId};
-use pdf_oxide::optional_content::OcmdPolicy;
 use rasm_drawing::Visibility;
 
 use crate::PdfError;
@@ -15,7 +15,7 @@ pub(super) struct Membership<'document, F> {
     document: &'document lopdf::Document,
     visibility: F,
     anchor: Option<ObjectId>,
-    expressions: HashMap<ObjectId, bool>,
+    expressions: HashMap<ObjectId, Option<bool>>,
 }
 
 impl<'document, F: Fn(ObjectId) -> Option<Visibility>> Membership<'document, F> {
@@ -30,7 +30,7 @@ impl<'document, F: Fn(ObjectId) -> Option<Visibility>> Membership<'document, F> 
 
     fn scope(&mut self, dictionary: &Dictionary) -> Result<Option<Dictionary>, PdfError> {
         let visible = match dictionary.as_hashmap().get(VE) {
-            Some(expression) => Some(self.expression(expression, 0)?),
+            Some(expression) => Some(self.expression(expression)?),
             None => self.policy(dictionary)?,
         };
         visible
@@ -61,63 +61,57 @@ impl<'document, F: Fn(ObjectId) -> Option<Visibility>> Membership<'document, F> 
     // --- [VISIBILITY]
 
     fn policy(&self, dictionary: &Dictionary) -> Result<Option<bool>, PdfError> {
-        let declared = dictionary.as_hashmap().get(OCGS);
-        let ids = declared
-            .map(|object| match resolved(self.document, object)? {
-                Object::Array(groups) => groups.iter().map(Object::as_reference).collect::<Result<Vec<_>, _>>(),
-                Object::Dictionary(_) => object.as_reference().map(|id| vec![id]),
-                Object::Null => Ok(Vec::new()),
-                _ => Err(lopdf::Error::ObjectIdMismatch),
+        let raw = dictionary.as_hashmap().get(OCGS).unwrap_or(&Object::Null);
+        let groups = match resolved(self.document, raw)? {
+            Object::Array(groups) => Ok(groups.as_slice()),
+            Object::Dictionary(_) => Ok(core::slice::from_ref(raw)),
+            Object::Null => Ok(&[][..]),
+            _ => Err(lopdf::Error::ObjectIdMismatch),
+        }?;
+        let (on, off) = groups.iter().try_fold((0_usize, 0_usize), |(on, off), group| {
+            Ok::<_, lopdf::Error>(match (self.visibility)(group.as_reference()?) {
+                Some(Visibility::Visible) => (on + 1, off),
+                Some(Visibility::Hidden) => (on, off + 1),
+                None => (on, off),
             })
-            .transpose()?
-            .unwrap_or_default();
-        let active = ids.iter().filter_map(|&id| (self.visibility)(id)).collect::<Vec<_>>();
-        let shown = |visibility| active.contains(&visibility);
-        let policy = match entry(self.document, dictionary, P)?.map(Object::as_name).transpose()? {
-            Some(ALL_OFF) => Ok(OcmdPolicy::AllOff),
-            Some(ALL_ON) => Ok(OcmdPolicy::AllOn),
-            Some(ANY_OFF) => Ok(OcmdPolicy::AnyOff),
-            Some(ANY_ON) | None => Ok(OcmdPolicy::AnyOn),
+        })?;
+        let shown = match entry(self.document, dictionary, P)?.map(Object::as_name).transpose()? {
+            Some(ALL_OFF) => Ok(on == 0),
+            Some(ALL_ON) => Ok(off == 0),
+            Some(ANY_OFF) => Ok(off > 0),
+            Some(ANY_ON) | None => Ok(on > 0),
             Some(_) => Err(pdf_oxide::Error::InvalidOperation("unknown optional content membership policy".into())),
         }?;
-        Ok((active.len() < ids.len() || !dictionary.has_type(OCMD)).then(|| {
-            active.is_empty()
-                || match policy {
-                    OcmdPolicy::AllOff => !shown(Visibility::Visible),
-                    OcmdPolicy::AllOn => !shown(Visibility::Hidden),
-                    OcmdPolicy::AnyOff => shown(Visibility::Hidden),
-                    OcmdPolicy::AnyOn => shown(Visibility::Visible),
-                }
-        }))
+        Ok((on + off < groups.len() || !dictionary.has_type(OCMD)).then_some(on + off == 0 || shown))
     }
 
-    fn expression(&mut self, expression: &Object, depth: usize) -> Result<bool, PdfError> {
-        (depth < 32).ok_or(lopdf::Error::RecursionLimit)?;
+    #[stacksafe::stacksafe]
+    fn expression(&mut self, expression: &Object) -> Result<bool, PdfError> {
         match expression {
-            Object::Reference(id) => match self.expressions.get(id) {
-                Some(&visible) => Ok(visible),
-                None => {
-                    let resolved = self.document.get_object(*id)?;
-                    let state = match resolved {
+            Object::Reference(id) => match self.expressions.entry(*id) {
+                Entry::Occupied(state) => state.get().ok_or_else(|| lopdf::Error::ReferenceCycle(*id).into()),
+                Entry::Vacant(pending) => {
+                    pending.insert(None);
+                    let state = match self.document.get_object(*id)? {
                         Object::Dictionary(_) => (self.visibility)(*id) != Some(Visibility::Hidden),
-                        nested => self.expression(nested, depth + 1)?,
+                        nested => self.expression(nested)?,
                     };
-                    self.expressions.insert(*id, state);
+                    self.expressions.insert(*id, Some(state));
                     Ok(state)
                 }
             },
-            Object::Array(items) => self.evaluate(items, depth),
+            Object::Array(items) => self.evaluate(items),
             _ => Err(pdf_oxide::Error::InvalidOperation("invalid optional content visibility expression".to_owned()).into()),
         }
     }
 
-    fn evaluate(&mut self, items: &[Object], depth: usize) -> Result<bool, PdfError> {
+    fn evaluate(&mut self, items: &[Object]) -> Result<bool, PdfError> {
         let (operator, operands) = items.split_first().ok_or(lopdf::Error::ObjectIdMismatch)?;
         match (operator.as_name()?, operands) {
-            (b"Not", [operand]) => self.expression(operand, depth + 1).map(|visible| !visible),
+            (b"Not", [operand]) => self.expression(operand).map(|visible| !visible),
             (operator @ (b"And" | b"Or"), operands @ [_, _, ..]) => {
                 let all = operator == b"And";
-                operands.iter().map(|item| self.expression(item, depth + 1)).process_results(|mut values| values.all(|value| value == all)).map(|matched| matched == all)
+                operands.iter().map(|item| self.expression(item)).process_results(|mut values| values.all(|value| value == all)).map(|matched| matched == all)
             }
             _ => Err(pdf_oxide::Error::InvalidOperation("invalid optional content visibility expression operator or arity".to_owned()).into()),
         }

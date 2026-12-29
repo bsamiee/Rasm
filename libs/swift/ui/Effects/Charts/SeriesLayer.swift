@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import ChartsLayout
 internal import Concurrency
+internal import Containers
 internal import CoreGraphics
 public import Interface
 internal import MemberwiseInit

@@ -36,7 +36,7 @@ pub(super) enum Cause {
     #[error("handshake refused: {}", Report::new(reason))]
     Handshake {
         #[serde(serialize_with = "reported")]
-        reason: Box<Either<time::error::Elapsed, ClientInitializeError>>,
+        reason: Either<time::error::Elapsed, Box<ClientInitializeError>>,
     },
     #[error("unresponsive")]
     Unresponsive,

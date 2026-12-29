@@ -1,10 +1,10 @@
 use core::cell::RefCell;
 use core::iter;
 
+use glamx::DPose3;
 use nalgebra::{Isometry3, Point3};
 use nonempty_collections::NEVec;
 use parry3d_f64::bounding_volume::Aabb;
-use parry3d_f64::math::Pose;
 use parry3d_f64::partitioning::{Bvh, BvhBuildStrategy, BvhNode, BvhWorkspace};
 use parry3d_f64::shape::SharedShape;
 use rayon::iter::{IndexedParallelIterator as _, IntoParallelRefIterator as _, IntoParallelRefMutIterator as _, ParallelIterator};
@@ -18,7 +18,7 @@ use crate::errors::{invalid, representable};
 #[derive_where::derive_where(Debug, Clone)]
 #[derive(derive_more::AsRef)]
 pub struct Assembly {
-    elements: Vec<Option<(Pose, SharedShape)>>,
+    elements: Vec<Option<(DPose3, SharedShape)>>,
     #[as_ref]
     bvh: Bvh,
     #[derive_where(skip(Debug, Clone))]
@@ -30,22 +30,23 @@ impl Assembly {
 
     pub fn new<I>(strategy: BvhBuildStrategy, elements: I) -> Result<Self, NEVec<ProximityError>>
     where I: IntoIterator<Item = (Isometry3<f64>, SharedShape)> {
-        let elements = elements.into_iter().map(|(pose, shape)| (Pose::from(pose), shape)).collect::<Vec<_>>();
+        let elements = elements.into_iter().map(|(pose, shape)| (DPose3::from(pose), shape)).collect::<Vec<_>>();
         let bounds = elements.par_iter().map(|(pose, shape)| shape.compute_aabb(pose)).collect::<Vec<_>>();
         Self::capacity(elements.len(), invalid(iter::zip(&elements, &bounds).enumerate().filter_map(|(index, ((pose, _), aabb))| (!bounded(pose, aabb)).then_some(index))))?;
         Ok(Self { elements: elements.into_iter().map(Some).collect(), bvh: Bvh::from_leaves(strategy, &bounds), workspace: None })
     }
 
-    pub(super) fn element(&self, leaf: u32) -> Option<(usize, &Pose, &SharedShape)> {
+    pub(super) fn element(&self, leaf: u32) -> Option<(usize, &DPose3, &SharedShape)> {
         let index = leaf.strict_cast::<usize>();
         self.elements[index].as_ref().map(|(pose, shape)| (index, pose, shape))
     }
 
-    pub(super) fn leaf(&self, leaf: u32) -> Option<(usize, &Pose, &SharedShape, Aabb)> {
-        self.element(leaf).zip(self.bvh.leaf_node(leaf).map(BvhNode::aabb)).map(|((index, pose, shape), bounds)| (index, pose, shape, bounds))
+    pub(super) fn leaf(&self, leaf: u32) -> Option<(usize, &DPose3, &SharedShape, Aabb)> {
+        let (index, pose, shape) = self.element(leaf)?;
+        Some((index, pose, shape, self.bvh.leaf_node(leaf)?.aabb()))
     }
 
-    pub(super) fn leaves(&self) -> impl ParallelIterator<Item = (usize, &Pose, &SharedShape, Aabb)> {
+    pub(super) fn leaves(&self) -> impl ParallelIterator<Item = (usize, &DPose3, &SharedShape, Aabb)> {
         self.elements.par_iter().enumerate().filter_map(|(index, _)| self.leaf(index.strict_cast::<u32>()))
     }
 
@@ -65,14 +66,16 @@ impl Assembly {
 
     pub fn place<I>(&mut self, changes: I) -> Result<(), NEVec<ProximityError>>
     where I: IntoIterator<Item = (usize, Option<(Isometry3<f64>, SharedShape)>)> {
-        let mut changes = changes.into_iter().map(|(index, element)| (index, element.map(|(pose, shape)| (Pose::from(pose), shape, Aabb::new_invalid())))).collect::<Vec<_>>();
+        let mut changes = changes.into_iter().map(|(index, element)| (index, element.map(|(pose, shape)| (DPose3::from(pose), shape, Aabb::new_invalid())))).collect::<Vec<_>>();
         changes.par_iter_mut().filter_map(|(_, element)| element.as_mut()).for_each(|(pose, shape, aabb)| *aabb = shape.compute_aabb(pose));
-        let slots = changes.iter().map(|(index, _)| index.saturating_add(1)).max().unwrap_or_default();
+        let (slots, required) = changes.iter().fold((0_usize, 0_usize), |(slots, required), (index, element)| {
+            let end = index.saturating_add(1);
+            (slots.max(end), element.as_ref().map_or(required, |_| required.max(end)))
+        });
         Self::capacity(slots, invalid(changes.iter().enumerate().filter_map(|(index, (_, element))| element.as_ref().filter(|(pose, _, aabb)| !bounded(pose, aabb)).map(|_| index))))?;
 
-        let required = changes.iter().filter_map(|(index, element)| element.as_ref().map(|_| index + 1)).max();
-        let refit = required.is_some() || changes.iter().any(|(index, _)| self.elements.get(*index).is_some_and(Option::is_some));
-        self.elements.resize_with(self.elements.len().max(required.unwrap_or_default()), || None);
+        let refit = required > 0 || changes.iter().any(|(index, _)| self.elements.get(*index).is_some_and(Option::is_some));
+        self.elements.resize_with(self.elements.len().max(required), || None);
         changes.into_iter().for_each(|(index, element)| {
             let leaf = index.strict_cast::<u32>();
             match element {
@@ -104,6 +107,6 @@ impl Assembly {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn bounded(pose: &Pose, aabb: &Aabb) -> bool {
+fn bounded(pose: &DPose3, aabb: &Aabb) -> bool {
     pose.rotation.is_finite() && aabb.mins.cmple(aabb.maxs).all() && [pose.translation, aabb.mins, aabb.maxs].into_iter().all(|point| representable(&Point3::from(point)))
 }

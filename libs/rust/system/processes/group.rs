@@ -167,11 +167,7 @@ impl Group {
         });
 
         let (status, read) = tokio::select! {
-            status = &mut ended => (status, tokio::select! {
-                biased;
-                value = &mut reading => Some(value),
-                () = tokio::time::sleep(grace) => None,
-            }),
+            status = &mut ended => (status, timeout(grace, reading).await.ok()),
             read = &mut reading => (ended.await, Some(read)),
         };
         Ok((status?, read))

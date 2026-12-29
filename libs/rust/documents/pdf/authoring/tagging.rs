@@ -1,7 +1,6 @@
 use core::ops::Range;
 use core::{fmt, mem};
 use std::collections::BTreeMap;
-use std::collections::btree_map::Entry;
 
 use krilla::surface::Surface;
 use krilla::tagging::{Artifact, ContentTag, Identifier, Node, TagGroup, TagKind, TagTree};
@@ -49,12 +48,12 @@ impl<'structure> Marks<'structure> {
     fn add(&mut self, region: &'structure Structure, link: bool) -> Result<(), TagError> {
         match region {
             Structure::Group { tag, children } => children.iter().try_for_each(|child| self.add(child, matches!(tag, TagKind::Link(_)))),
-            &Structure::Element { page, layer, index } => insert(self.elements.entry([page, layer, index]), None, TagError::Content { page, layer: Some(layer), index, duplicate: true }),
+            &Structure::Element { page, layer, index } => self.elements.insert([page, layer, index], None).is_none().ok_or(TagError::Content { page, layer: Some(layer), index, duplicate: true }),
             Structure::Link { page, index, description } => {
                 let (page, index) = (*page, *index);
                 link.ok_or(TagError::Link { page, index, missing_description: false })?;
                 (!description.trim().is_empty()).ok_or(TagError::Link { page, index, missing_description: true })?;
-                insert(self.links.entry([page, index]), (description, None), TagError::Content { page, layer: None, index, duplicate: true })
+                self.links.insert([page, index], (description, None)).is_none().ok_or(TagError::Content { page, layer: None, index, duplicate: true })
             }
         }
     }
@@ -105,14 +104,4 @@ pub(super) fn marked(
     let drawn = paint(surface);
     enabled.then(|| surface.end_tagged());
     drawn.map(|painted| slot.zip(id.filter(|_| painted)).into_iter().for_each(|(slot, id)| *slot = Some(id)))
-}
-
-fn insert<T, const N: usize>(entry: Entry<'_, [usize; N], T>, value: T, error: TagError) -> Result<(), TagError> {
-    match entry {
-        Entry::Vacant(slot) => {
-            slot.insert(value);
-            Ok(())
-        }
-        Entry::Occupied(_) => Err(error),
-    }
 }

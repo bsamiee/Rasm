@@ -35,30 +35,8 @@ public struct MaterialPreview: View {
         }
     }
 
-    private enum Subject: Equatable, Sendable {
-        case program(MaterialProgram)
-        case design(MaterialDesign)
-
-        static func == (one: Self, other: Self) -> Bool {
-            switch (one, other) {
-            case (.program(let one), .program(let other)): one === other
-            case (.design(let one), .design(let other)): one === other
-            case (.program, _), (.design, _): false
-            }
-        }
-
-        var program: MaterialProgram {
-            get async throws(RenderingError) {
-                switch self {
-                case .program(let program): program
-                case .design(let design): try await design.program
-                }
-            }
-        }
-    }
-
     private struct Request: Equatable, Sendable {
-        let subject: Subject
+        let subject: ObjectIdentifier
         let studio: ObjectIdentifier?
         let lighting: UInt64?
         let form: Form
@@ -78,7 +56,8 @@ public struct MaterialPreview: View {
     @State private var failure: (request: Request, error: RenderingError)?
     @GestureState private var turn = SIMD2<Double>.zero
     @GestureState private var magnification: CGFloat = 1
-    private let subject: Subject
+    private let subject: ObjectIdentifier
+    private let program: @Sendable () async throws(RenderingError) -> MaterialProgram
     private let form: Form
     private let views: [material_view]
     private let meters: Float?
@@ -89,14 +68,18 @@ public struct MaterialPreview: View {
     public init(
         _ program: MaterialProgram, as form: Form = .tile, spanning meters: Float? = nil, seen views: [material_view] = [.face], through focus: imaging_lens_focus = imaging_lens_focus(),
         by studio: Studio? = nil, quality: MaterialViewport.Quality = MaterialViewport.Quality()
-    ) { self.init(.program(program), as: form, spanning: meters, seen: views, through: focus, by: studio, quality: quality) }
+    ) { self.init(ObjectIdentifier(program), as: form, spanning: meters, seen: views, through: focus, by: studio, quality: quality) { program } }
 
     public init(
         _ design: MaterialDesign, as form: Form = .tile, spanning meters: Float? = nil, seen views: [material_view] = [.face], through focus: imaging_lens_focus = imaging_lens_focus(),
         by studio: Studio? = nil, quality: MaterialViewport.Quality = MaterialViewport.Quality()
-    ) { self.init(.design(design), as: form, spanning: meters, seen: views, through: focus, by: studio, quality: quality) }
+    ) { self.init(ObjectIdentifier(design), as: form, spanning: meters, seen: views, through: focus, by: studio, quality: quality) { () async throws(RenderingError) in try await design.program } }
 
-    private init(_ subject: Subject, as form: Form, spanning meters: Float?, seen views: [material_view], through focus: imaging_lens_focus, by studio: Studio?, quality: MaterialViewport.Quality) {
+    private init(
+        _ subject: ObjectIdentifier, as form: Form, spanning meters: Float?, seen views: [material_view], through focus: imaging_lens_focus, by studio: Studio?, quality: MaterialViewport.Quality,
+        program: @escaping @Sendable () async throws(RenderingError) -> MaterialProgram
+    ) {
+        self.program = program
         (self.subject, self.form, self.views, self.meters, self.focus, self.studio, self.quality) = (subject, form, views, meters, focus, studio, quality)
     }
 
@@ -169,10 +152,10 @@ public struct MaterialPreview: View {
     }
 
     private func shape(for request: Request) async throws(RenderingError) -> MaterialScene.Shape {
-        let program = try await request.subject.program
-        let meters = request.meters ?? program.width
+        let loaded = try await program()
+        let meters = request.meters ?? loaded.width
         width = meters
-        return request.form.shape(of: .program(program, extent: SIMD2(repeating: meters)), spanning: meters)
+        return request.form.shape(of: .program(loaded, extent: SIMD2(repeating: meters)), spanning: meters)
     }
 
     private func surface(_ picture: MaterialViewport.Picture) -> some View {

@@ -134,7 +134,7 @@ impl Acquisition<'_, '_> {
                         _ if created => "created",
                         how => (&how).into(),
                     };
-                    Ok(Break(Taken { member, target, acquired, warm, waited, connected: connecting.elapsed() + unreached, renewal }))
+                    Ok(Break(Taken { member, target, acquired, warm, waited, renewal }))
                 }
                 Err(error) => self.recover(&member, id, error).map(|()| Continue(unreached + connecting.elapsed())),
             }
@@ -277,7 +277,7 @@ impl Acquisition<'_, '_> {
         let usable = state.members.iter().filter(|member| member.is_usable(now)).sorted_by_key(|member| Reverse(member.last_used_at));
         let targets = usable.filter_map(|member| member.id.as_deref()).filter(|&other| other != id).map(|other| transport::sandbox(self.pool.paths, other));
         let configured = targets
-            .filter_map(|target| fs_err::exists(target.config()).map(|exists| exists.then_some(target)).transpose())
+            .filter_map(|target| fs_err::exists(&target.config).map(|exists| exists.then_some(target)).transpose())
             .take(OUTAGE_PROBES)
             .collect::<Result<Vec<_>, _>>()
             .map_err(TransferError::io("reading SSH configuration"))?;

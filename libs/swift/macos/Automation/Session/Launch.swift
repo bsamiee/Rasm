@@ -159,9 +159,9 @@ extension ApplicationSession {
             case false: ()
             }
             let changes = states()
-            await Task.race { [instance, dictionaries] in
+            await Task.race { [instance, policy] in
                 do throws(ApplicationError) {
-                    let reply = try await request.send(to: instance, by: deadline, dictionaries: dictionaries) { documents in await self.addOpenCommandDocuments(documents) }
+                    let reply = try await request.send(to: instance, by: deadline, dictionaries: policy.dictionaries) { documents in await self.addOpenCommandDocuments(documents) }
                     emit(.opened(reply: reply))
                 } catch { emit(.failed(failure: AutomationError(error))) }
             } against: {

@@ -176,7 +176,7 @@ public struct JSONLogHandler: LogHandler {
             let console = file == nil || consoleLevel.map({ $0 <= event.level }) == true ? writeStandardError : nil
             console?(redacted)
         } catch {
-            redacted["log.file.error"] = .array(error.loggedCauses().map { cause in .string("\(cause.identity.domain).\(cause.identity.name)") })
+            redacted["log.file.error"] = .array(error.loggedCauses(maximumDepth: configuration.errorMaximumCauseDepth).map { cause in .string(cause.identity.description) })
             writeStandardError(redacted)
         }
     }
@@ -185,12 +185,25 @@ public struct JSONLogHandler: LogHandler {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Error {
-    func loggedCauses(maximumDepth: Int = 2) -> [ErrorCause] {
+    func loggedCauses(maximumDepth: Int) -> [ErrorCause] {
         causes(maximumDepth: maximumDepth) { error in (error as? SubprocessError).map { failure in [failure.underlyingError].compactMap(\.self) } ?? error.underlyingErrors }
     }
 }
 
-extension ErrorCause { var identity: (domain: String, name: String) { ((error as NSError).domain, (error as? any DomainError)?.reason.name ?? String((error as NSError).code)) } }
+extension ErrorCause {
+    struct Identity: CustomStringConvertible, Hashable, Sendable {
+        let parent: Int?
+        let domain: String
+        let name: String
+
+        var description: String { "\(domain).\(name)" }
+    }
+
+    var identity: Identity {
+        let value = error as NSError
+        return Identity(parent: parent, domain: value.domain, name: (error as? any DomainError)?.reason.name ?? String(value.code))
+    }
+}
 
 extension Logging.Logger.Level {
     var severity: (text: String, number: Int) {
@@ -226,11 +239,10 @@ extension LogEvent {
             ] : [:]
         return error.map { error in
             let logged = error.loggedCauses(maximumDepth: configuration.errorMaximumCauseDepth)
-            let identity = logged[0].identity
-            let causes = logged.dropFirst().map { cause in "Caused by \(cause.identity.domain) \(cause.identity.name)" }
+            let causes = logged.dropFirst().lazy.map(\.identity).map { cause in "Caused by \(cause.domain) \(cause.name)" }
             let stack = level >= configuration.backtraceMinimumLevel ? backtraceDescriptions() : []
             let exception: [String: Logging.Logger.MetadataValue?] = [
-                OTelAttribute.error.type: .attributed("\(identity.domain).\(identity.name)", attributes: [LogPrivacy.public]),
+                OTelAttribute.error.type: .attributed(logged[0].identity.description, attributes: [LogPrivacy.public]),
                 OTelAttribute.exception.type: .attributed(String(reflecting: type(of: error)), attributes: [LogPrivacy.public]),
                 OTelAttribute.exception.message: .string(logged.map(\.message).joined(separator: "\n")),
                 OTelAttribute.exception.stacktrace: causes.isEmpty ? nil : .attributed(causes.joined(separator: "\n"), attributes: [LogPrivacy.public]),

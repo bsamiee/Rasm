@@ -13,15 +13,15 @@ path = "implicit_modeling.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-approx                 = { workspace = true }
-fidget                 = { workspace = true }
-itertools              = { workspace = true }
-nalgebra               = { workspace = true }
-parry3d-f64            = { workspace = true }
-proptest               = { workspace = true }
-rasm-implicit-modeling = { workspace = true }
-rstest                 = { workspace = true }
-derive_more            = { workspace = true }
+approx.workspace                 = true
+derive_more.workspace            = true
+fidget.workspace                 = true
+itertools.workspace              = true
+nalgebra.workspace               = true
+parry3d-f64.workspace            = true
+proptest.workspace               = true
+rasm-implicit-modeling.workspace = true
+rstest.workspace                 = true
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

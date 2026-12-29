@@ -23,6 +23,7 @@ extension ScriptingDictionary {
 
         public var cacheDirectory: URL? = Self.applicationCaches
         public var replyDeadline: Duration? = nil
+        public var replyDepthLimit: Int? = nil
         public var fallbackDefinition: @Sendable (Installation) -> [URL] = { _ in [] }
     }
 }
@@ -147,7 +148,7 @@ public final class ScriptingDictionaries: Sendable {
 
     public static let shared = ScriptingDictionaries()
 
-    private let discovery: ScriptingDictionary.Discovery
+    fileprivate let discovery: ScriptingDictionary.Discovery
     private let kept: Mutex<BoundedCache<Key, ScriptingDictionary>>
     private let readings = SharedTasks<Request, ScriptingDictionary, ApplicationError>()
 
@@ -325,7 +326,7 @@ extension RunningApplication {
                             case let dictionary?: (dictionary, try dictionary.command(request.query, taking: keys))
                             case nil: try await dictionaries.command(request.query, taking: keys, of: application, by: deadline)
                             }
-                        let reply = try await dictionary.send(command, request.arguments, to: application, by: deadline)
+                        let reply = try await dictionary.send(command, request.arguments, to: application, by: deadline, replyDepthLimit: dictionaries.discovery.replyDepthLimit)
                         await delivered(request.documents)
                         return reply
                     })
@@ -351,6 +352,6 @@ extension RunningApplication {
     ) async throws(ApplicationError) -> AppleEventValue {
         let deadline = limit.map { limit in ContinuousClock.now.advanced(by: limit) }
         let (dictionary, command) = try await dictionaries.command(query, taking: Set(arguments.keys), of: self, by: deadline)
-        return try await dictionary.send(command, arguments, to: self, by: deadline, activation: activation)
+        return try await dictionary.send(command, arguments, to: self, by: deadline, activation: activation, replyDepthLimit: dictionaries.discovery.replyDepthLimit)
     }
 }

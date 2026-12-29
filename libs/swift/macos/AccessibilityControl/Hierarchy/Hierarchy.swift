@@ -128,8 +128,8 @@ private struct HierarchyReader: Sendable {
         recovery = AttributeRecovery(retryingOmissions: request.retryingOmissions, protecting: protecting, limit: request.omissionRetryLimit)
         deadline = request.timeout.map { ContinuousClock.now.advanced(by: max(.zero, $0)) }
         (depth, arrayLimit) = (max(0, request.maxDepth), max(0, request.maxArrayCount))
-        protectionAttributes = OrderedSet(contentProtectionAttributes.filter { _ in protecting })
-        let probes = protectionAttributes.union([NSAccessibility.Attribute.role].filter { _ in !request.excludingRoles.isEmpty })
+        protectionAttributes = protecting ? contentProtectionAttributes : []
+        let probes = request.excludingRoles.isEmpty ? protectionAttributes : protectionAttributes.union([.role])
         required = OrderedSet(request.requiredAttributes).subtracting(request.excludingAttributes).union(probes)
         relationships = OrderedSet(request.relationships).subtracting(request.excludingAttributes).subtracting(probes)
         traversed =
@@ -206,11 +206,6 @@ private struct HierarchyReader: Sendable {
         let references = OrderedSet(handles.joined())
         let bindings = root.bindings(for: references)
         let accepted = bindings.compactMapValues { $0[case: \.success] }.filter { allowing?($0.value) != false }
-        let failures = Dictionary(
-            uniqueKeysWithValues: handles.enumerated().compactMap { index, members -> (Int, [AccessibilityError])? in
-                let errors = members.compactMap { bindings[$0]?[case: \.failure] }
-                return errors.first.map { _ in (index, errors) }
-            })
         let fields = visible.map { field in field.projecting(field.observation.resolving { accepted[$0] }) }
         let edges = fields.filter { relationships.contains($0.name) }.map { field -> Hierarchy<Element>.Edge in
             let elements: [Element?] =
@@ -229,7 +224,7 @@ private struct HierarchyReader: Sendable {
         let limits: OrderedDictionary<TraversalLimit, Bool> = [.attributes: read.hasOmittedAttributes, .array: truncated || read.hasOmittedDetails, .deadline: deadline.map { $0 <= .now } == true]
         let node = Hierarchy<Element>.Node(
             id: root, depth: visit.depth, source: read.source, fields: fields, edges: edges, metadata: read.metadata, error: error, limits: limits.elements.filter(\.value).map(\.key),
-            stringTruncationRequested: read.stringTruncationRequested.intersection(fields.map(\.name)), referenceFailures: failures)
+            stringTruncationRequested: read.stringTruncationRequested.intersection(fields.map(\.name)), referenceFailures: handles.failures(in: bindings))
         let successors = edges.flatMap(\.elements).filter { $0 != root }
         let expand = expanding?(node) != false
         let complete =
@@ -237,7 +232,7 @@ private struct HierarchyReader: Sendable {
             && fields.allSatisfy { field in field.isComplete(arrayLimit: arrayLimit, childLimit: childLimit, relationships: relationships) }
         let omitted = childLimit < arrayLimit && read.fields.contains { relationships.contains($0.name) && $0.exceeds(childLimit) }
         let cut = expand && (omitted || visit.depth == depth && !successors.isEmpty)
-        return .init(children: successors.filter { _ in expand && visit.depth < depth }, isTruncated: cut, match: node, isComplete: complete)
+        return .init(children: expand && visit.depth < depth ? successors : [], isTruncated: cut, match: node, isComplete: complete)
     }
 
     private func access<Value: Sendable>(_ root: Element, _ operation: @escaping @Sendable (AXUIElement) throws(AccessibilityError) -> Value) async throws(AccessibilityError) -> Value {

@@ -3,7 +3,7 @@ use core::str::FromStr;
 use std::borrow::Cow;
 
 use data_encoding::{DecodeError, Encoding};
-use newtype_uuid::TypedUuid;
+use newtype_uuid::{TypedUuid, TypedUuidKind, TypedUuidTag};
 use uuid::Uuid;
 
 use crate::issues::Document;
@@ -19,19 +19,25 @@ const IFC_GUID: Encoding = data_encoding_macro::new_encoding! {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::From, derive_more::Display)]
-pub enum Guid {
-    #[display("topic {_0}")]
-    Topic(TypedUuid<Topic>),
-    #[display("comment {_0}")]
-    Comment(TypedUuid<Comment>),
-    #[display("viewpoint {_0}")]
-    Viewpoint(TypedUuid<Viewpoint>),
-    #[display("document {_0}")]
-    Document(TypedUuid<Document>),
-    #[display("document reference {_0}")]
-    DocumentReference(TypedUuid<DocumentReference>),
+macro_rules! guids {
+    ($($kind:ident($tag:literal $(, $suffix:literal)?)),+ $(,)?) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::From, derive_more::Display)]
+        pub enum Guid {
+            $(
+                #[display("{} {_0}", concat!($tag $(, " ", $suffix)?))]
+                $kind(TypedUuid<$kind>),
+            )+
+        }
+
+        $(
+            impl TypedUuidKind for $kind {
+                fn tag() -> TypedUuidTag { const { TypedUuidTag::new(concat!($tag $(, "_", $suffix)?)) } }
+            }
+        )+
+    };
 }
+
+guids! { Topic("topic"), Comment("comment"), Viewpoint("viewpoint"), Document("document"), DocumentReference("document", "reference") }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::From, derive_more::Into)]
 pub struct IfcGuid(Uuid);
@@ -50,7 +56,7 @@ impl FromStr for IfcGuid {
             Some(text) => {
                 let mut encoded = [b'0'; Self::LENGTH + Self::PREFIX];
                 encoded[Self::PREFIX..].copy_from_slice(text);
-                let mut bytes = [0; 18];
+                let mut bytes = [0; size_of::<uuid::Bytes>() + Self::PREFIX];
                 IFC_GUID.decode_mut(&encoded, &mut bytes).map_err(|source| BcfError::Encoded {
                     alphabet: Alphabet::IfcGuid,
                     text: s.into(),
@@ -67,7 +73,7 @@ impl FromStr for IfcGuid {
 
 impl fmt::Display for IfcGuid {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut bytes = [0; 18];
+        let mut bytes = [0; size_of::<uuid::Bytes>() + Self::PREFIX];
         bytes[Self::PREFIX..].copy_from_slice(self.0.as_bytes());
         let mut encoded = [0; Self::LENGTH + Self::PREFIX];
         f.write_str(IFC_GUID.encode_mut_str(&bytes, &mut encoded).split_at(Self::PREFIX).1)

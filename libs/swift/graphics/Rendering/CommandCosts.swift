@@ -61,7 +61,7 @@ final class CommandPacer: Sendable {
 
     func next(of passes: some Collection<PreparedPass>, within seconds: TimeInterval) -> (command: [PreparedPass], rest: [PreparedPass]) {
         costs.withLock { costs in
-            let parts = passes.first?.split { work in costs.permits(work, within: seconds) } ?? passes.prefix(1).map(\.self)
+            let parts = passes.first?.split { work in costs.permits(work, within: seconds) } ?? []
             let passes = parts + passes.dropFirst()
             let end = costs.count(of: passes.map(\.work), within: seconds)
             return (Array(passes[..<end]), Array(passes[end...]))

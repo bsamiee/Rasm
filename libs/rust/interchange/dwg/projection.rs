@@ -1,6 +1,5 @@
 use core::cell::RefCell;
 use core::cmp::Ordering;
-use core::ops::ControlFlow;
 use core::{iter, mem};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -65,7 +64,7 @@ impl Projection {
             drafting: None,
             view_height: document.vports.get("*Active").map_or(document.header.model_space_extents_max.y - document.header.model_space_extents_min.y, |active| active.view_height),
         };
-        projected(document, model, &context, self).map(|layers| (unit, layers))
+        projected(document, model, &context, self).map(|layers| (unit, layers)).ok()
     }
 
     pub(crate) fn insertion_unit(&self, document: &CadDocument) -> Result<PositiveLength, NEVec<CadError>> {
@@ -119,7 +118,9 @@ impl DrawOrder {
     fn handles(&self, owner: Handle) -> &[Handle] { self.0.get(&owner).map_or(&[], Vec::as_slice) }
 }
 
-enum Expansion<'entity> {
+enum Projected<'entity> {
+    Empty,
+    Layer(pages::Layer),
     Parts(Vec<EntityType>),
     Reference(Either<&'entity Insert, &'entity str>),
 }
@@ -149,7 +150,7 @@ enum LinetypeSource<'entity> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn projected(drawing: &mut CadDocument, space: Handle, context: &Context<'_>, projection: &Projection) -> Result<Vec<pages::Layer>, NEVec<CadError>> {
+pub(crate) fn projected(drawing: &mut CadDocument, space: Handle, context: &Context<'_>, projection: &Projection) -> Validated<Vec<pages::Layer>, CadError> {
     fn dashes(segments: impl IntoIterator<Item = f64>, scale: f64) -> Result<Option<(Dashes, f64)>, DashesError> {
         let runs = segments.into_iter().chunk_by(|&length| length >= 0.0);
         let mut runs = runs.into_iter().map(|(on, lengths)| (on, lengths.map(|length| length.abs() * scale).sum::<f64>())).collect::<Vec<_>>();
@@ -171,22 +172,15 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: Handle, context: &Cont
         offset
             .map(|(start, phase)| {
                 runs.rotate_left(start);
-                let count = runs.len() - usize::from(runs.len() % 2 != 0);
-                NEVec::try_from_vec(runs.into_iter().take(count).map(|(_, length)| length).collect()).ok_or(DashesError::PredicateViolated).and_then(Dashes::try_new).map(|dashes| (dashes, phase))
+                let (pairs, _) = runs.as_chunks::<2>();
+                NEVec::try_from_vec(pairs.iter().flatten().map(|&(_, length)| length).collect()).ok_or(DashesError::PredicateViolated).and_then(Dashes::try_new).map(|dashes| (dashes, phase))
             })
             .transpose()
     }
 
     #[stacksafe::stacksafe]
     fn walked(
-        drew: &impl for<'shape> Fn(
-            &mut CadDocument,
-            &'shape EntityType,
-            &mut [pages::Layer],
-            &Subject,
-            &Transform,
-            Appearance<'_>,
-        ) -> Result<ControlFlow<Expansion<'shape>, Option<pages::Layer>>, NEVec<CadError>>,
+        drew: &impl for<'shape> Fn(&mut CadDocument, &'shape EntityType, &mut [pages::Layer], &Subject, &Transform, Appearance<'_>) -> Result<Projected<'shape>, NEVec<CadError>>,
         walk: &mut Traversal<'_>,
         inherited: Option<&Subject>,
         parent: Option<Appearance<'_>>,
@@ -222,18 +216,18 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: Handle, context: &Cont
                             definition.is_constant().then(|| Cow::Owned(EntityType::AttributeEntity(AttributeEntity::from_definition(definition, Some(definition.default_value.clone()))))),
                         _ => Some(Cow::Borrowed(entity)),
                     };
-                    let outcome = shown.as_deref().map_or(Ok(ControlFlow::Continue(None)), |shape| drew(walk.document, shape, &mut walk.layers, subject, frame, appearance));
+                    let outcome = shown.as_deref().map_or(Ok(Projected::Empty), |shape| drew(walk.document, shape, &mut walk.layers, subject, frame, appearance));
                     match outcome {
-                        Ok(ControlFlow::Continue(Some(added))) => {
+                        Ok(Projected::Layer(added)) => {
                             match walk.layers.last_mut() {
                                 Some(last) if (&last.name, last.print, last.view) == (&added.name, added.print, added.view) => last.elements.extend(added.elements),
                                 _ => walk.layers.push(added),
                             }
                             Validated::Good(())
                         }
-                        Ok(ControlFlow::Continue(None)) => Validated::Good(()),
-                        Ok(ControlFlow::Break(Expansion::Parts(parts))) => walked(drew, walk, Some(subject), parent, frame, parts.into_iter().map(Either::Right)),
-                        Ok(ControlFlow::Break(Expansion::Reference(reference))) => {
+                        Ok(Projected::Empty) => Validated::Good(()),
+                        Ok(Projected::Parts(parts)) => walked(drew, walk, Some(subject), parent, frame, parts.into_iter().map(Either::Right)),
+                        Ok(Projected::Reference(reference)) => {
                             let dimension;
                             let insert = match reference {
                                 Either::Left(insert) => insert,
@@ -445,7 +439,7 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: Handle, context: &Cont
                 LayerFlags { off: true, .. } => Visibility::Hidden,
                 _ => Visibility::Visible,
             };
-            let piece = |elements| ControlFlow::Continue(Some(pages::Layer { name: Arc::from(layer.name.as_str()), print, view, elements }));
+            let piece = |elements| Projected::Layer(pages::Layer { name: Arc::from(layer.name.as_str()), print, view, elements });
             let refusing = |reason| CadError::Refused { subject: subject.clone(), reason };
             let misshapen = |source| CadError::Geometry { subject: subject.clone(), source };
 
@@ -471,10 +465,10 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: Handle, context: &Cont
                     .collect(),
                 ))
             };
-            let outlined = || curves::path(entity, frame, tolerance).map_err(|reason| refusing(reason).into()).and_then(|outline| outline.map_or(Ok(ControlFlow::Continue(None)), stroked));
+            let outlined = || curves::path(entity, frame, tolerance).map_err(|reason| refusing(reason).into()).and_then(|outline| outline.map_or(Ok(Projected::Empty), stroked));
             let expanded = |entities: Vec<EntityType>| match entities {
                 [] => Err(refusing(Refusal::Unsupported).into()),
-                entities => Ok(ControlFlow::Break(Expansion::Parts(entities))),
+                entities => Ok(Projected::Parts(entities)),
             };
             let polygon = |corners: &[Vector3], projected: &dyn Fn(Vector3) -> Point| {
                 let mut points = corners.iter().copied().map(projected);
@@ -491,12 +485,12 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: Handle, context: &Cont
 
             let hidden = layer.flags.frozen || common.invisible || context.viewport.is_some_and(|viewport| viewport.frozen_layers.contains(&layer.handle));
             match entity {
-                _ if hidden => Ok(ControlFlow::Continue(None)),
+                _ if hidden => Ok(Projected::Empty),
                 EntityType::LwPolyline(_) | EntityType::Polyline2D(_) =>
                     curves::polyline(entity, frame, tolerance).map_err(misshapen)?.map_or_else(|| Err(refusing(Refusal::Unsupported).into()), |shape| shape.either(stroked, filled)),
                 EntityType::Text(text) => lettered(Either::Left(text)),
                 EntityType::MText(mtext) => lettered(Either::Right(&**mtext)),
-                EntityType::AttributeEntity(attribute) if !attribute.is_visible() => Ok(ControlFlow::Continue(None)),
+                EntityType::AttributeEntity(attribute) if !attribute.is_visible() => Ok(Projected::Empty),
                 EntityType::AttributeEntity(attribute) => attribute.embedded_mtext.as_deref().map_or_else(|| lettered(Either::Left(&attributed(attribute))), |mtext| lettered(Either::Right(mtext))),
                 EntityType::AttributeDefinition(definition) => lettered(Either::Left(&attributed(&AttributeEntity::from_definition(definition, Some(definition.tag.clone()))))),
                 EntityType::Hatch(hatch) if hatch.gradient_color.is_enabled() => Err(refusing(Refusal::Gradient).into()),
@@ -511,8 +505,7 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: Handle, context: &Cont
                             |region, pen, placement, families| (region, pen, placement, families),
                         )
                         .ok()?;
-                    Ok(NEVec::try_from_vec(families)
-                        .map_or_else(|| ControlFlow::Continue(None), |families| piece(vec![Element::Hatch { region, pattern: Pattern { families, target: Target::Model }, placement, pen }])))
+                    Ok(NEVec::try_from_vec(families).map_or(Projected::Empty, |families| piece(vec![Element::Hatch { region, pattern: Pattern { families, target: Target::Model }, placement, pen }])))
                 }
                 EntityType::Solid(solid) => {
                     let plane = curves::ocs(frame, solid.normal, solid.first_corner.z);
@@ -547,7 +540,7 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: Handle, context: &Cont
                         .map(|element| plane * element)
                         .collect::<BezPath>();
                     match elements.elements() {
-                        [] => Ok(ControlFlow::Continue(None)),
+                        [] => Ok(Projected::Empty),
                         [_, ..] => stroked(elements),
                     }
                 }
@@ -560,13 +553,12 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: Handle, context: &Cont
                         let elements = mem::take(&mut shown.elements).into();
                         shown.elements.push(Element::Clip { region: region.clone(), keep: Side::Outside, elements });
                     });
-                    Ok(ControlFlow::Continue(None))
+                    Ok(Projected::Empty)
                 }
-                EntityType::Insert(insert) => Ok(ControlFlow::Break(Expansion::Reference(Either::Left(insert)))),
-                EntityType::Dimension(dimension) if document.block_records.contains(&dimension.base().block_name) =>
-                    Ok(ControlFlow::Break(Expansion::Reference(Either::Right(&dimension.base().block_name)))),
+                EntityType::Insert(insert) => Ok(Projected::Reference(Either::Left(insert))),
+                EntityType::Dimension(dimension) if document.block_records.contains(&dimension.base().block_name) => Ok(Projected::Reference(Either::Right(&dimension.base().block_name))),
                 EntityType::Dimension(_) | EntityType::MLine(_) | EntityType::MultiLeader(_) => expanded(document.explode_entity(entity)),
-                EntityType::Light(_) | EntityType::Viewport(_) | EntityType::Block(_) | EntityType::BlockEnd(_) | EntityType::Seqend(_) => Ok(ControlFlow::Continue(None)),
+                EntityType::Light(_) | EntityType::Viewport(_) | EntityType::Block(_) | EntityType::BlockEnd(_) | EntityType::Seqend(_) => Ok(Projected::Empty),
                 EntityType::Helix(_) | EntityType::Polyline(_) | EntityType::Polyline3D(_) => outlined(),
                 _ => match entity.explode() {
                     [] => outlined(),
@@ -580,6 +572,5 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: Handle, context: &Cont
         &curves::transform(context.frame),
         context.order.handles(space).iter().copied().map(Either::Left),
     )
-    .ok()
     .map(|()| walk.layers)
 }

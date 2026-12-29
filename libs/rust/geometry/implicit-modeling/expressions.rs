@@ -135,29 +135,34 @@ fn quantiles(levels: &mut [f64], knots: &mut [f32], first: u16, stride: usize, c
 
 #[must_use]
 pub fn truss(kind: Truss, cell: UnitCell, radius: impl Into<Tree>, fillet: f64) -> Tree {
-    fn joined(starts: &[Vector3<i32>], ends: &[Vector3<i32>], length: i32) -> impl Iterator<Item = ([i32; 3], [i32; 3])> {
+    let half_cell = 2;
+    let sides = [0, 2 * half_cell];
+    let period = 2 * sides[1];
+    let joined = |starts: &[Vector3<i32>], ends: &[Vector3<i32>]| {
         iproduct!(starts, ends)
-            .filter(move |&(start, end)| (end - start).dot(&(end - start)) == length)
-            .map(|(start, end)| ((start + end).map(|twice| twice.rem_euclid(8)).into(), cmp::max((end - start).into(), (start - end).into())))
-    }
-    let sides = [0, 4];
-    let center = Vector3::repeat(2);
+            .filter(|(start, end)| start != end)
+            .map(|(start, end)| (start + end, end - start))
+            .min_set_by_key(|(_, delta)| delta.dot(delta))
+            .into_iter()
+            .map(move |(twice, delta)| (twice.map(|value| value.rem_euclid(period)).into(), cmp::max(delta.into(), (-delta).into())))
+    };
+    let center = Vector3::repeat(half_cell);
     let corners = iproduct!(sides, sides, sides).map(|(x, y, z)| Vector3::new(x, y, z)).collect::<Vec<Vector3<i32>>>();
-    let faces = iproduct!(0..3, [-2, 2]).map(|(axis, offset)| center + Vector3::ith(axis, offset)).collect::<Vec<_>>();
+    let faces = iproduct!(0..center.len(), [-half_cell, half_cell]).map(|(axis, offset)| center + Vector3::ith(axis, offset)).collect::<Vec<_>>();
     let struts = match kind {
-        Truss::BodyCenteredCubic => joined(&corners, &[center], 12).collect::<BTreeSet<_>>(),
-        Truss::FaceCenteredCubic => joined(&corners, &faces, 8).collect(),
-        Truss::Octet => joined(&corners, &faces, 8).chain(joined(&faces, &faces, 8)).collect(),
+        Truss::BodyCenteredCubic => joined(&corners, &[center]).collect::<BTreeSet<_>>(),
+        Truss::FaceCenteredCubic => joined(&corners, &faces).collect(),
+        Truss::Octet => joined(&corners, &faces).chain(joined(&faces, &faces)).collect(),
         Truss::Kelvin => {
-            let nodes = iproduct!(0..3, 0..3, [-2, 2], [-1, 1])
+            let nodes = iproduct!(0..center.len(), 0..center.len(), [-half_cell, half_cell], [-1, 1])
                 .filter(|&(long, short, ..)| long != short)
                 .map(|(long, short, across, along)| center + Vector3::ith(long, across) + Vector3::ith(short, along))
                 .collect::<Vec<_>>();
-            joined(&nodes, &nodes, 2).collect()
+            joined(&nodes, &nodes).collect()
         }
     };
 
-    let scale = (TAU / 8.0).cast::<f32>();
+    let scale = (TAU / f64::from(period)).cast::<f32>();
     let (turn, half_turn) = (TAU.cast::<f32>(), (TAU / 2.0).cast::<f32>());
     let (x, y, z) = Tree::axes();
     let segment = |(twice, direction): ([i32; 3], [i32; 3])| {

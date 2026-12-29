@@ -82,10 +82,8 @@ where G: Network {
         .into_grouping_map()
         .sum()
         .into_iter()
-        .collect::<BTreeMap<_, _>>();
-    links.into_iter().for_each(|([left, right], capacity)| {
-        network.add_edge(left, right, capacity);
-    });
+        .sorted_unstable_by_key(|&(ends, _)| ends);
+    network.extend(links.map(|([left, right], capacity)| (left, right, capacity)));
     let cut = stoer_wagner_min_cut(&network, |edge| Ok::<_, !>(*edge.weight())).into_ok();
     cut.map(|(OrderedFloat(value), side)| {
         let side = side.into_iter().collect::<BTreeSet<_>>();

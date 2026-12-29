@@ -9,34 +9,6 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum ParticleOrigin {
-    case shape(simulation_particle_shape_source)
-    case grid(simulation_particle_grid_source)
-    case child(simulation_particle_child_source)
-
-    var birth: simulation_particle_birth {
-        switch self {
-        case .shape(let given): given.birth
-        case .grid(let given): given.birth
-        case .child(let given): given.birth
-        }
-    }
-
-    var emission: simulation_particle_emission? {
-        switch self {
-        case .shape(let given): given.emission
-        case .grid, .child: nil
-        }
-    }
-
-    var isGrid: Bool {
-        switch self {
-        case .grid: true
-        case .shape, .child: false
-        }
-    }
-}
-
 public struct ParticleLook: Codable, Equatable, Sendable {
     private enum CodingKeys: CodingKey { case colors, covers, fadeStart, record }
 
@@ -104,24 +76,12 @@ public struct ParticleLook: Codable, Equatable, Sendable {
 // --- [ROWS]
 
 extension SimulationRow where Row == simulation_particle_origin {
-    var origin: ParticleOrigin {
-        switch simulation_particle_origin(rawValue: type) {
-        case .grid: .grid(record.stated())
-        case .child: .child(record.stated())
-        case .shape, .some(.none), nil: .shape(record.stated())
-        }
-    }
+    var emission: simulation_particle_emission? { type == simulation_particle_shape_source.number ? record.stated(as: simulation_particle_shape_source.self).emission : nil }
 
     func laid(over bounds: SIMD2<Float>) -> Self { laid(over: SIMD3(bounds, 2e-3), from: SIMD3(-bounds / 2, -1e-3)) }
 
-    func cells(over bounds: SIMD2<Float>) -> Double {
-        let grid = laid(over: bounds).record.stated(as: simulation_particle_grid_source.self)
-        func cells(across half: Float) -> Double { max(1, Double(2 * half / grid.width).rounded()) }
-        return cells(across: grid.shape.extent.x) * cells(across: grid.shape.extent.y)
-    }
-
     func begun(after lead: Double, in context: EffectContext) -> Self {
-        origin.emission.map { emission in setting { record in record.setting(\simulation_particle_shape_source.emission, to: emission.begun(after: lead, in: context)) } } ?? self
+        emission.map { emission in setting { record in record.setting(\simulation_particle_shape_source.emission, to: emission.begun(after: lead, in: context)) } } ?? self
     }
 }
 

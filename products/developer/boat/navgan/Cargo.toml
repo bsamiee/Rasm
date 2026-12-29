@@ -23,55 +23,56 @@ bench = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-backon                             = { workspace = true }
-bstr                               = { workspace = true, features = ["std"] }
-bytes                              = { workspace = true }
-bytesize                           = { workspace = true }
-camino                             = { workspace = true }
-clap                               = { workspace = true }
-clap_lex                           = { workspace = true }
-data-encoding                      = { workspace = true }
-derive_more                        = { workspace = true }
-enum-map                           = { workspace = true }
-etcetera                           = { workspace = true }
-fs-err                             = { workspace = true }
-futures                            = { workspace = true }
-gix-hash                           = { workspace = true }
-gix-ref                            = { workspace = true }
-gix-url                            = { workspace = true }
-itertools                          = { workspace = true }
-jiff                               = { workspace = true }
-memchr                             = { workspace = true }
-nonempty-collections               = { workspace = true }
-nutype                             = { workspace = true }
-opentelemetry                      = { workspace = true }
-opentelemetry-semantic-conventions = { workspace = true }
-opentelemetry_sdk                  = { workspace = true }
-rasm-boat                          = { workspace = true }
-rasm-files                         = { workspace = true }
-rasm-processes                     = { workspace = true, features = ["capture", "identity", "signals", "stdio", "streams", "supervision"] }
-rasm-settings                      = { workspace = true }
-rasm-ssh                           = { workspace = true }
-rasm-telemetry                     = { workspace = true, features = ["export", "rotation"] }
-rasm-worktrees                     = { workspace = true }
-reqwest                            = { workspace = true }
-rustix                             = { workspace = true, features = ["system"] }
-serde                              = { workspace = true }
-serde_json                         = { workspace = true }
-serde_path_to_error                = { workspace = true }
-serde_with                         = { workspace = true }
-shlex                              = { workspace = true }
-strum                              = { workspace = true }
-tempfile                           = { workspace = true }
-thiserror                          = { workspace = true }
-tokio                              = { workspace = true, features = ["fs", "io-std", "io-util", "macros", "process", "rt-multi-thread", "signal", "sync", "time"] }
-tokio-stream                       = { workspace = true, features = ["io-util"] }
-tokio-util                         = { workspace = true, features = ["codec", "io", "rt"] }
-tracing                            = { workspace = true }
-uuid                               = { workspace = true }
-walkdir                            = { workspace = true }
-which                              = { workspace = true }
-xxhash-rust                        = { workspace = true }
+backon.workspace                             = true
+bstr                                         = { workspace = true, features = ["std"] }
+bytes.workspace                              = true
+bytesize.workspace                           = true
+camino.workspace                             = true
+clap.workspace                               = true
+clap_lex.workspace                           = true
+data-encoding.workspace                      = true
+derive_more.workspace                        = true
+enum-map.workspace                           = true
+etcetera.workspace                           = true
+fs-err.workspace                             = true
+futures.workspace                            = true
+gix-hash.workspace                           = true
+gix-ref.workspace                            = true
+gix-url.workspace                            = true
+itertools.workspace                          = true
+jiff.workspace                               = true
+memchr.workspace                             = true
+nonempty-collections.workspace               = true
+nutype.workspace                             = true
+opentelemetry.workspace                      = true
+opentelemetry-semantic-conventions.workspace = true
+opentelemetry_sdk.workspace                  = true
+rasm-boat.workspace                          = true
+rasm-files.workspace                         = true
+rasm-processes                               = { workspace = true, features = ["capture", "identity", "signals", "stdio", "streams", "supervision"] }
+rasm-settings.workspace                      = true
+rasm-ssh.workspace                           = true
+rasm-telemetry                               = { workspace = true, features = ["export", "rotation"] }
+rasm-worktrees.workspace                     = true
+reqwest                                      = { workspace = true, features = ["blocking"] }
+rustix                                       = { workspace = true, features = ["system"] }
+serde.workspace                              = true
+serde_json.workspace                         = true
+serde_path_to_error.workspace                = true
+serde_with.workspace                         = true
+shlex.workspace                              = true
+strum.workspace                              = true
+tempfile.workspace                           = true
+thiserror.workspace                          = true
+tokio                                        = { workspace = true, features = ["fs", "io-std", "io-util", "macros", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-stream                                 = { workspace = true, features = ["io-util"] }
+tokio-util                                   = { workspace = true, features = ["codec", "io", "rt"] }
+tracing.workspace                            = true
+typed_floats.workspace                       = true
+uuid.workspace                               = true
+walkdir.workspace                            = true
+which.workspace                              = true
+xxhash-rust.workspace                        = true
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

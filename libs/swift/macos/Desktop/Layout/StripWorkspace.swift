@@ -50,6 +50,8 @@ public struct SpanConstraint: Hashable, Sendable {
     public var columnGap: Double? = nil
     public var minimumColumnWidth: Double = 100
     public var minimumMemberHeight: Double = 60
+    public var columnWidthRatios: ClosedRange<Double> = 0.1...1
+    public var memberHeightRatios: ClosedRange<Double> = 0.05...2
 }
 
 public struct StripColumn<WindowID: Hashable & Sendable>: Hashable, Identifiable, Sendable {
@@ -166,7 +168,7 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
         extent.size == .zero
             ? []
             : columns.map { column in
-                let width = column.width.resolved(in: max(0, extent.length - extent.columnGap), ratios: 0.1...1) ?? extent.length
+                let width = column.width.resolved(in: max(0, extent.length - extent.columnGap), ratios: extent.policy.columnWidthRatios) ?? extent.length
                 return width.isFinite ? max(extent.policy.minimumColumnWidth, width) : extent.policy.minimumColumnWidth
             }.stacked(gap: extent.columnGap)
     }
@@ -183,7 +185,7 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
                     case .tabbed: column.members.map { _ in (start: 0, length: max(1, breadth)) }
                     case .normal:
                         column.heights.values.map { height in
-                            SpanConstraint(preferred: height.resolved(in: breadth, ratios: 0.05...2).map { max(1, $0) }, min: extent.policy.minimumMemberHeight, max: breadth)
+                            SpanConstraint(preferred: height.resolved(in: breadth, ratios: extent.policy.memberHeightRatios).map { max(1, $0) }, min: extent.policy.minimumMemberHeight, max: breadth)
                         }.spans(in: breadth, gap: extent.gap).stacked(gap: extent.gap)
                     }
                 return zip(column.members, rows).map { member, row in (member, CGRect(x: track.start, y: row.start, width: track.length, height: row.length).facing(far)) }

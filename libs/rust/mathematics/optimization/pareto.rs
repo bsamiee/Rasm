@@ -36,43 +36,27 @@ pub fn rank(objectives: DMatrixView<'_, f64>, constraints: Option<DMatrixView<'_
     });
     let (feasible, infeasible) = population.split_at(population.partition_point(|&(_, violation)| violation.classify() == FpCategory::Zero));
 
-    let mut fronts = Vec::<Vec<usize>>::new();
+    let mut fronts = Vec::<Vec<&(usize, f128)>>::new();
     let dominates = |left, right| iter::zip(minimize(left).skip(1), minimize(right).skip(1)).all(|(value, against)| value <= against);
-    let precedes = |front: &[usize], point| match objectives.nrows() {
-        2 => front.last().is_some_and(|&slot| OrderedFloat(objectives[(1, feasible[slot].0)]) <= OrderedFloat(objectives[(1, point)])),
-        _ => front.iter().rev().any(|&slot| dominates(feasible[slot].0, point)),
+    let precedes = |front: &[&(usize, f128)], point| match objectives.nrows() {
+        2 => front.last().is_some_and(|&&(last, _)| OrderedFloat(objectives[(1, last)]) <= OrderedFloat(objectives[(1, point)])),
+        _ => front.iter().rev().any(|&&(other, _)| dominates(other, point)),
     };
-    feasible
-        .chunk_by(|&(left, _), &(right, _)| minimize(left).eq(minimize(right)))
-        .scan(0, |offset, members| {
-            let slots = *offset..*offset + members.len();
-            *offset = slots.end;
-            Some((members[0].0, slots))
-        })
-        .for_each(|(representative, slots)| {
-            let index = match objectives.nrows() {
-                0 | 1 => fronts.len(),
-                _ => fronts.partition_point(|front| precedes(front, representative)),
-            };
-            match fronts.get_mut(index) {
-                Some(front) => front.extend(slots),
-                None => fronts.push(slots.collect()),
-            }
-        });
-    let feasible_fronts = fronts.len();
+    feasible.chunk_by(|&(left, _), &(right, _)| minimize(left).eq(minimize(right))).for_each(|members| {
+        let index = match objectives.nrows() {
+            0 | 1 => fronts.len(),
+            _ => fronts.partition_point(|front| precedes(front, members[0].0)),
+        };
+        match fronts.get_mut(index) {
+            Some(front) => front.extend(members),
+            None => fronts.push(members.iter().collect()),
+        }
+    });
+    let violations = infeasible.chunk_by(|&(_, left), &(_, right)| left.total_cmp(&right).is_eq());
+    let violated = iter::zip(fronts.len().., violations).flat_map(|(front, members)| iter::repeat(front).zip(members));
+    let ordered = fronts.into_iter().enumerate().flat_map(|(front, members)| iter::repeat(front).zip(members));
     let mut ranks = Vec::with_capacity(points);
-    ranks.extend(fronts.into_iter().enumerate().flat_map(|(front, members)| {
-        members.into_iter().map(move |slot| {
-            let (point, violation) = feasible[slot];
-            Rank { point, front, violation: violation.cast(), crowding: 0.0 }
-        })
-    }));
-    ranks.extend(
-        infeasible
-            .chunk_by(|&(_, left), &(_, right)| left.total_cmp(&right).is_eq())
-            .enumerate()
-            .flat_map(|(index, members)| members.iter().map(move |&(point, violation)| Rank { point, front: feasible_fronts + index, violation: violation.cast(), crowding: 0.0 })),
-    );
+    ranks.extend(ordered.chain(violated).map(|(front, &(point, violation))| Rank { point, front, violation: violation.cast(), crowding: 0.0 }));
 
     ranks.par_chunk_by_mut(|left, right| left.front == right.front).for_each_init(Vec::new, |sorted, front| crowding(objectives, front, sorted));
     Ok(ranks)

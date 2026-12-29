@@ -22,19 +22,19 @@ bench   = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-rayon           = { workspace = true }
-thiserror       = { workspace = true }
-derive_more     = { workspace = true }
-itertools       = { workspace = true }
-bounded-integer = { workspace = true, public = true }
-nutype          = { workspace = true }
-typed_floats    = { workspace = true, public = true }
-nalgebra        = { workspace = true, public = true }
-manifold-rust   = { workspace = true, public = true }
-meshopt         = { workspace = true, public = true }
-parry3d-f64     = { workspace = true, public = true }
-strict-num      = { workspace = true, public = true }
-uom             = { workspace = true, public = true }
+bounded-integer       = { workspace = true, public = true }
+derive_more.workspace = true
+itertools.workspace   = true
+manifold-rust         = { workspace = true, public = true }
+meshopt               = { workspace = true, public = true }
+nalgebra              = { workspace = true, public = true }
+nutype.workspace      = true
+parry3d-f64           = { workspace = true, public = true }
+rayon.workspace       = true
+strict-num            = { workspace = true, public = true }
+thiserror.workspace   = true
+typed_floats          = { workspace = true, public = true }
+uom                   = { workspace = true, public = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

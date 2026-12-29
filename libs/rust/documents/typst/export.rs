@@ -44,10 +44,9 @@ pub mod raster;
 // --- [FILES]
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
+#[display(rename_all = "lowercase")]
 pub enum Operation {
-    #[display("write")]
     Write,
-    #[display("remove")]
     Remove,
 }
 

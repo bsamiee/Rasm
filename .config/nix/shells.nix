@@ -594,7 +594,7 @@
             {
               src = pkgs.fetchurl {
                 url = "https://static.rust-lang.org/dist/${date}/rustc-nightly-src.tar.xz";
-                hash = "sha256-TSjsDysM35eCnMcddOQunzxeZDrGzdF+tYB1ZOmIdRE=";
+                hash = "sha256-V9U5nJSgfQs0IXQDnzWcV2lbd9YqomkEDeXYRIGN1uQ=";
               };
             }
             ''
