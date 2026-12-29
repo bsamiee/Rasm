@@ -133,7 +133,7 @@ extension URL {
         let key = fingerprint([identity, compile, link, settings, library].map { Data($0.joined(separator: "\0").utf8) }).hexEncodedString()
         var path = [CChar](repeating: 0, count: Int(PATH_MAX))
         let count = unsafe confstr(_CS_DARWIN_USER_CACHE_DIR, &path, Int(PATH_MAX))
-        let userCache = count > 0 && count <= path.count ? String(validatingCString: path) : nil
+        let userCache = count > 0 && count <= path.count ? String(validating: path.prefix(count - 1), as: UTF8.self) : nil
         let roots = [environment["METAL_AIR_CACHE_DIR"], userCache, environment["CCHROOT"], environment["XDG_CACHE_HOME"]]
         let baseDirectory = roots.compactMap(\.self).first { !$0.isEmpty }.map { URL(filePath: $0, directoryHint: .isDirectory) } ?? URL.cachesDirectory
         let store = baseDirectory.appending(component: "metal-air", directoryHint: .isDirectory).resolvedURL
@@ -156,8 +156,8 @@ extension URL {
         let headerKeys = Set(headers.lazy.map(portablePath))
         let inventory = headerKeys.union(shaderKeys)
         let tracked = Set(sourceKeys.lazy.flatMap { previous?.objects[$0]?.headers ?? [] })
-        let present = try tracked.subtracting(declared).compactMap { path throws(CompilerError) in try existingDigest(URL(filePath: resolvedPath(path))).map { (path, $0) } }
-        let inputs = try fingerprints(declared).merging(present) { first, _ in first }
+        let present = try tracked.subtracting(declared).map { path throws(CompilerError) in (path, try existingDigest(URL(filePath: resolvedPath(path)))) }
+        let inputs = try fingerprints(declared).merging(Dictionary(uniqueKeysWithValues: present).compactMapValues(\.self)) { first, _ in first }
         let recorded = previous?.inputs ?? [:]
         let changed = Set(inputs.keys).union(recorded.keys).filter { inputs[$0] != recorded[$0] }
         let reusable = changed.isDisjoint(with: settings) ? previous?.objects ?? [:] : [:]
