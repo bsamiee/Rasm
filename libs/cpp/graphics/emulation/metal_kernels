@@ -250,7 +250,7 @@ struct Registered_kernel {
 // --- [CONSTANTS]
 
 template <typename T>
-auto is_function_constant_defined(const T& named) -> bool {
+static auto is_function_constant_defined(const T& named) -> bool {
     bool stated = true;
     metal::emulation::each_variable([&](const metal::emulation::Registered_variable& variable) {
         const bool own = variable.kind == metal::emulation::Unit_kind::function_constant && variable.address() == static_cast<const void*>(&named);
@@ -260,5 +260,7 @@ auto is_function_constant_defined(const T& named) -> bool {
 }
 
 namespace metal {
+
 using ::is_function_constant_defined;
+
 }

@@ -27,6 +27,7 @@ s/, function_constant\([^][]*\)\]\];$/]];/
 }
 /^[A-Za-z_].*\[\[(function_constant|buffer)\([^][]*\)\]\];$/s/\bconstant_space //g
 s/^([A-Za-z_][^][(){}=;]*[^][ (){}=;]) ([A-Za-z_][A-Za-z0-9_]*) \[\[(function_constant|buffer|thread_position_in_grid)(\(([^][]*)\))?\]\];$/static thread_local \1 \2{}; static const metal::emulation::Registered_variable registered_\2{metal::emulation::Unit_kind::\3, uint(\5), sizeof(\2), []() -> void* { return \&\2; }};/
+/metal::emulation::Unit_kind::function_constant,/s/^static thread_local /inline thread_local /
 s/\b(template) \[\[(kernel, )?host_name\(("[^"]*"( "[^"]*")*)\)(, kernel)?\]\]( \[\[[^]]*\]\])*/\1 __attribute__((annotate("host_name=" \3)))/g
 s/\b(template) \[\[[^]]*\]\] \[\[host_name\(("[^"]*"( "[^"]*")*)\)\]\]/\1 __attribute__((annotate("host_name=" \2)))/g
 s/\b(0x[0-9a-fA-F.]+p[+-]?[0-9]+|([0-9]+\.[0-9]*|\.[0-9]+)(e[+-]?[0-9]+)?|[0-9]+e[+-]?[0-9]+)[hH]\b/\1_H/g

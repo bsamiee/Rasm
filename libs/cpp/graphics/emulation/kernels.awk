@@ -58,7 +58,7 @@ function print_constant(text, name, value, at) {
         sub(/^.* /, "", name)
         if (value && name !~ /\[/ && follows_pass(substr(text, value + 3))) {
             stated[name] = 1
-            sub(/constant_space /, "static thread_local ", text)
+            sub(/constant_space /, "inline thread_local ", text)
             held[1] = substr(text, 1, index(text, " = ") - 1) "{}; static metal::emulation::Registered_value registered_" name "{[] { " substr(text, index(text, name " = ")) " }};"
             for (at = 2; at <= lines; ++at) {
                 held[at] = ""
