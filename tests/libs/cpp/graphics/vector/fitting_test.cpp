@@ -41,7 +41,8 @@ TEST_CASE("A circle drawn by hand takes the time people take for it", "[vector]"
     std::vector<std::max_align_t> storage(size / sizeof(std::max_align_t) + 1U);
     REQUIRE(vector_paths_draw_by_hand(&circle, &hand, storage.data(), size, nullptr) == size);
     const auto& drawn = *static_cast<const vector_paths*>(__builtin_assume_aligned(storage.data(), alignof(vector_paths)));
-    CHECK_THAT(std::span{drawn.samples, drawn.sample_count}.back().time, Catch::Matchers::WithinRel(seconds, 0.2));
+    const std::span samples{drawn.samples, drawn.sample_count};
+    CHECK_THAT(samples.back().time, Catch::Matchers::WithinRel(seconds, 0.2));
 }
 
 TEST_CASE("The first stem stops where it enters the cutout in the panel", "[vector]") {
@@ -60,6 +61,6 @@ TEST_CASE("The first stem stops where it enters the cutout in the panel", "[vect
     const auto& drawn = *static_cast<const vector_paths*>(__builtin_assume_aligned(storage.data(), alignof(vector_paths)));
     const auto samples = std::span{drawn.samples, drawn.sample_count};
     REQUIRE(samples.size() == 2UZ);
-    CHECK_THAT(samples.front().place.x, Catch::Matchers::WithinAbs(0.0F, 1e-5F));
-    CHECK_THAT(samples.back().place.x, Catch::Matchers::WithinAbs(26.0F, 1e-5F));
+    CHECK_THAT(samples.front().place.x, Catch::Matchers::WithinAbs(0, double{1e-5F}));
+    CHECK_THAT(samples.back().place.x, Catch::Matchers::WithinAbs(26, double{1e-5F}));
 }

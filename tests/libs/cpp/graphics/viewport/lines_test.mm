@@ -159,7 +159,7 @@ TEST_CASE("A cut draws both sides of a plate thinner than a pixel, whether or no
             .cut = {.planes = {toward_eye}, .count = 1U},
             .levels = {first},
             .surfaces = {shown}});
-    CHECK_THAT(length, Catch::Matchers::WithinAbs(4, 4 * pixel));
+    CHECK_THAT(length, Catch::Matchers::WithinAbs(4, 4 * double{pixel}));
 }
 
 }

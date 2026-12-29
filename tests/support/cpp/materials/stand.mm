@@ -426,8 +426,7 @@ auto read_rows(const Stand& stand, const Shown_design& design, NSDictionary* poi
         return each(std::views::indices(static_cast<std::uint32_t>(material_texel_rows)) | std::views::stride(rows_at_once), read).and_then([&] {
             NSMutableArray* const absent = [NSMutableArray new];
             std::ranges::for_each(names(design.row[@"reads"]) | std::views::filter(std::not_fn(is_stored)), [&](const std::string& name) { [absent addObject:ns_string(name)]; });
-            NSMutableArray* const stated = [NSMutableArray new];
-            std::ranges::for_each(std::views::indices(places.count), [&](NSUInteger index) { [stated addObject:places[index][@"place"]]; });
+            NSArray<NSArray<NSNumber*>*>* const stated = [places valueForKey:@"place"];
             return written(
                 @{
                     @"design" : ns_string(design.name),
@@ -450,15 +449,19 @@ auto state_captures(const Stand& stand, const Shown_design& design, std::span<co
     std::ranges::for_each(drawn, [&](const Drawing& drawing) {
         NSDictionary* const shot = static_cast<NSDictionary*>(stand.scene[@"shots"])[ns_string(drawing.shot)];
         NSDictionary* const light = static_cast<NSDictionary*>(stand.scene[@"lights"])[ns_string(drawing.light)];
+        NSString* const view = shot[@"view"];
+        NSString* const form = shot[@"form"];
+        NSString* const rig = light[@"rig"];
+        NSNumber* const elevation = shot[@"elevation"];
         [captures addObject:@{
             @"file" : ns_string(std::format("{}-{}.png", drawing.shot, drawing.light)),
-            @"view" : shot[@"view"],
-            @"form" : shot[@"form"],
+            @"view" : view,
+            @"form" : form,
             @"light" : ns_string(drawing.light),
-            @"rig" : light[@"rig"],
+            @"rig" : rig,
             @"setting" : ns_string(drawing.shot),
             @"width" : @(number(shot, @"across") * design.side),
-            @"elevation" : shot[@"elevation"],
+            @"elevation" : elevation,
             @"distance" : @(number(shot, @"distance") * design.side)
         }];
     });
@@ -517,7 +520,8 @@ auto show_all(std::span<const std::string> words) -> std::expected<void, Compute
         const auto rows = chosen.empty() ? names([index.allKeys sortedArrayUsingSelector:@selector(compare:)]) : chosen | std::ranges::to<std::vector>();
         return each(rows, [&](const std::string& name) -> std::expected<void, Compute_error> {
             NSDictionary* const row = index[ns_string(name)];
-            const bool stands = [row[@"scene"] isEqual:@"block"];
+            NSString* const scene = row[@"scene"];
+            const bool stands = [scene isEqualToString:@"block"];
             return row == nil                   ? test::metal::failure(Compute_failure::command, std::format("{} is in no index", name))
                    : !stands && !chosen.empty() ? test::metal::failure(Compute_failure::command, std::format("{} stands in another scene than the block", name))
                    : !stands                    ? std::expected<void, Compute_error>{}

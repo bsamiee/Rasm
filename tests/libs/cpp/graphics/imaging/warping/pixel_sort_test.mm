@@ -53,9 +53,9 @@ TEST_CASE("Hue intervals close at both ends and reverse their seam order when so
         const bool after_seam = start > finish && (descending != 0U ? sector >= start : sector < start);
         CAPTURE(sector);
         CHECK_THAT(key[0], Catch::Matchers::WithinAbs(included ? static_cast<double>(hue(descending != 0U ? -sector : sector)) : 0.0, 1e-6));
-        CHECK(key[1] == static_cast<float>(included));
-        CHECK(key[2] == static_cast<float>(included && after_seam));
-        CHECK(key[3] == static_cast<float>(sector));
+        CHECK_THAT(key[1], Catch::Matchers::WithinAbs(included ? 1 : 0, 0));
+        CHECK_THAT(key[2], Catch::Matchers::WithinAbs(included && after_seam ? 1 : 0, 0));
+        CHECK_THAT(key[3], Catch::Matchers::WithinAbs(static_cast<double>(sector), 0));
     });
 }
 

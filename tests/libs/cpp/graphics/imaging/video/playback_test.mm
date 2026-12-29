@@ -27,7 +27,7 @@ using test::metal::Operation_stage;
 // --- [SIGNALS]
 
 auto through(const imaging_video_standard& standard, imaging_video_wiring wiring) -> imaging_video_path {
-    imaging_video_path path{.standard = standard, .receiver = video_receiver_pal, .seed = 1U};
+    imaging_video_path path{.standard = standard, .receiver = imaging_video_receiver_pal, .seed = 1U};
     path.links[0] = {.channel = {.wiring = wiring}, .copies = 1U};
     path.receiver.gamma = standard.gamma;
     return path;
@@ -80,13 +80,13 @@ auto close_view(float headroom) -> imaging_display_viewing {
 // --- [SIGNALS]
 
 TEST_CASE("Every color system and wiring returns a flat color it was sent", "[native][gpu][media]") {
-    const auto standard = GENERATE(video_standard_ntsc, video_standard_nes, video_standard_pal, video_standard_secam);
+    const auto standard = GENERATE(imaging_video_standard_ntsc, imaging_video_standard_nes, imaging_video_standard_pal, imaging_video_standard_secam);
     const auto wiring = GENERATE(imaging_video_wiring_composite, imaging_video_wiring_separate, imaging_video_wiring_component);
     const auto color = GENERATE(std::array{0.5F, 0.5F, 0.5F, 1.0F}, std::array{0.5F, 0.2F, 0.1F, 1.0F}, std::array{0.1F, 0.25F, 0.5F, 1.0F});
     CAPTURE(standard.carrier.system, standard.raster.lines, wiring, color);
     @autoreleasepool {
         const auto read = received({64U, 48U}, through(standard, wiring), [&](std::uint32_t, std::uint32_t) { return color; });
-        CHECK_THAT(std::span{read[(24U * 64U) + 32U]}.first<3>(), Catch::Matchers::RangeEquals(std::span{color}.first<3>(), test::Tolerance{0.02}));
+        CHECK_THAT(std::span{read[(24U * 64U) + 32U]}.template first<3>(), Catch::Matchers::RangeEquals(std::span{color}.template first<3>(), test::Tolerance{0.02}));
     }
 }
 

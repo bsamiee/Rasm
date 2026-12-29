@@ -1,5 +1,6 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <array>
 #include <cmath>
@@ -49,8 +50,9 @@ TEST_CASE("Through a fisheye, ground lies where the angle of each pixel meets it
         const float angle = std::hypot(across, up);
         const float reach = std::tan(angle) / angle;
         CAPTURE(x, y, angle);
-        CHECK(texel[3] == (angle < widest ? 1.0F : 0.0F));
-        CHECK(lit[(y * scene.side) + x][0] == (angle < widest ? 1.0F : 0.0F));
+        const auto visible = Catch::Matchers::WithinAbs(angle < widest ? 1 : 0, 0);
+        CHECK_THAT(texel[3], visible);
+        CHECK_THAT(lit[(y * scene.side) + x][0], visible);
         CHECK((angle >= widest || (std::abs(texel[0] - (reach * across)) < 1e-3F && std::abs(texel[1] - (reach * up)) < 1e-3F)));
     });
 }

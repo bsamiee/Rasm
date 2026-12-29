@@ -155,7 +155,7 @@ TEST_CASE("A view rendered at a third of its size is cleaned, enlarged and inter
 
 TEST_CASE("A refused frame names the field at fault", "[gpu][reconstruction]") {
     @autoreleasepool {
-        constexpr NSUInteger side = 64U;
+        static constexpr NSUInteger side = 64U;
         const auto [depth_side, output_side, field, status] = GENERATE(table<std::optional<NSUInteger>, NSUInteger, const char*, scheduling_status>(
             {{std::nullopt, 128U, "depth", scheduling_status_missing}, {128U, 128U, "depth", scheduling_status_invalid}, {side, 16U * side, "output", scheduling_status_invalid}}));
         const Stage stage{};
@@ -169,7 +169,8 @@ TEST_CASE("A refused frame names the field at fault", "[gpu][reconstruction]") {
         void* refused = nullptr;
         CHECK(reconstruction_scaler_encode(stage.scaler.get(), &frame, [stage.classic commandBuffer], nullptr, &refused) == status);
         NSError* const error = (__bridge_transfer NSError*)refused;
-        CHECK([error.userInfo[@SCHEDULING_ERROR_CONTROL_KEY] isEqual:@(field)]);
+        NSString* const control = error.userInfo[@SCHEDULING_ERROR_CONTROL_KEY];
+        CHECK([control isEqualToString:@(field)]);
     }
 }
 

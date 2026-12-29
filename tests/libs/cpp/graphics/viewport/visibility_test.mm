@@ -109,7 +109,7 @@ TEST_CASE("Sun shadows cover the floor behind a raised block at maximum steps an
             const bool shaded = distance > 0 && distance < 1;
             const bool penumbra = std::abs(distance - 0.8F) <= 0.2F;
             CAPTURE(x, y, distance);
-            CHECK(texel[3] == color[3]);
+            CHECK_THAT(texel[3], Catch::Matchers::WithinAbs(double{color[3]}, 0));
             std::ranges::for_each(std::views::indices(3UZ), [&](std::size_t channel) {
                 const auto whole = double{color[channel]};
                 CAPTURE(channel);
@@ -157,15 +157,15 @@ TEST_CASE("A slanted mirror shows the block its rays meet, and its surroundings 
     const auto place = scene.placed([](float x, float) static { return x < -0.8F ? -9.0F : x < 0 ? -20.0F : x - 10; });
     const auto normals = scene.plane(viewport_surface_role_normals, [](float x, float) static { return x < 0 ? std::array{0.0F, 0.0F, 1.0F, 0.0F} : std::array{-diagonal, 0.0F, diagonal, 0.0F}; });
     const auto lit = scene.even(viewport_reflection_role_scene, {1, 0.5F, 0, 1});
-    const double share = reflectance + ((1 - reflectance) * std::pow(1 - double{diagonal}, 5));
+    const double share = double{reflectance} + ((1 - double{reflectance}) * std::pow(1 - double{diagonal}, 5));
     scene.each_pixel(
         scene.stage.picture(viewport_reflection_plan, settings, viewport_reflection_role_picture, {place, normals, lit}), [&](std::uint32_t x, std::uint32_t y, const std::array<float, 4>& texel) {
             const float at = scene.x(x);
             const bool met = at > 0.1F && at < 0.9F;
             const bool passed = at > 1.1F;
             CAPTURE(x, y, at);
-            CHECK((!met || (std::abs(double{texel[0]} - share) < 1e-3 && texel[2] == 0.0F)));
-            CHECK((!passed || (std::abs(double{texel[2]} - share) < 1e-3 && texel[0] == 0.0F)));
+            CHECK((!met || (std::abs(double{texel[0]} - share) < 1e-3 && test::Tolerance{}(texel[2], 0.0F))));
+            CHECK((!passed || (std::abs(double{texel[2]} - share) < 1e-3 && test::Tolerance{}(texel[0], 0.0F))));
         });
 }
 

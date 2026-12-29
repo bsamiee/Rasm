@@ -217,7 +217,7 @@ inline auto answered(std::invocable<void**> auto call) -> Answer {
 
 inline auto done(std::invocable<void**> auto call) -> void {
     const auto [status, error] = answered(call);
-    INFO([NSString stringWithFormat:@"%@", error].UTF8String);
+    INFO(([NSString stringWithFormat:@"%@", error].UTF8String));
     REQUIRE(status == scheduling_status_done);
 }
 

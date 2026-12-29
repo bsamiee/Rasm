@@ -52,7 +52,7 @@ auto weight(const Filter& filter, double apart) -> double {
     case shading_texture_filter_cubic:
         return far < 1 ? (1.25 * far - 2.25) * far * far + 1 : far < 2 ? -0.75 * (((far - 5) * far + 8) * far - 4) : 0;
     case shading_texture_filter_lanczos:
-        return far == 0 ? 1 : far < filter.reach ? filter.reach * std::sin(turn) * std::sin(turn / filter.reach) / (turn * turn) : 0;
+        return far <= 0 ? 1 : far < filter.reach ? filter.reach * std::sin(turn) * std::sin(turn / filter.reach) / (turn * turn) : 0;
     }
 }
 

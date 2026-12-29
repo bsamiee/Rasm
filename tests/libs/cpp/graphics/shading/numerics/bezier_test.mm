@@ -56,7 +56,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Quadratic winding agrees with the c
         const auto& [posed, got] = pair;
         const auto winding = std::ranges::fold_left(posed.from_point() | std::views::adjacent_transform<2>(crossed), 0, std::plus{});
         CAPTURE(posed.curve);
-        CHECK(got[0] == static_cast<float>(winding));
+        CHECK_THAT(got[0], Catch::Matchers::WithinAbs(winding, 0));
     });
 }
 

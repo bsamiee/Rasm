@@ -375,9 +375,9 @@ TEST_CASE("A request the filter cannot take, or one already stopped, is refused 
             id<MTLTexture> alternative{};
 
             auto keep(id<MTLTexture> _Nullable supplied) -> id<MTLTexture> _Nonnull {
-                REQUIRE(supplied != nil);
                 alternative = supplied;
-                return supplied;
+                REQUIRE(alternative != nil);
+                return alternative;
             }
         };
 

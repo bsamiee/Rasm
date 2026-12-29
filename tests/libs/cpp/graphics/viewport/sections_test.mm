@@ -69,7 +69,7 @@ TEST_CASE("The cut of an open mesh fills where its curve closes, whichever faces
         const auto [object, material, cut] = viewport_identity_unpacked(simd_uint2{name[at][0], name[at][1]});
         CAPTURE(column, row);
         CHECK(std::array{object, material, cut} == std::array{wall.identity.object, wall.identity.material, wall.identity.cut});
-        CHECK_THAT(-place[2], Catch::Matchers::WithinAbs(wall.depth, 1e-5));
+        CHECK_THAT(-place[2], Catch::Matchers::WithinAbs(double{wall.depth}, 1e-5));
         CHECK_THAT(facing[at][2], Catch::Matchers::WithinAbs(1, 1e-5));
     });
 }

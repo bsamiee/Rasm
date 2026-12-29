@@ -402,7 +402,10 @@ TEST_CASE_METHOD(
         CAPTURE(item);
         const auto row = std::span{drawn}.subspan(item * repeats, repeats);
         const double mean = std::ranges::fold_left(row, 0.0, std::plus{}) / repeats;
-        const double variance = std::ranges::fold_left(row, 0.0, [mean](double held, float next) { return held + ((next - mean) * (next - mean)); }) / repeats;
+        const double variance = std::ranges::fold_left(row, 0.0, [mean](double held, float next) {
+            const double delta = double{next} - mean;
+            return held + (delta * delta);
+        }) / repeats;
         CHECK_THAT(mean, WithinAbs(1, 0.02));
         CHECK_THAT(variance, WithinRel(((1 - double{shares[item]}) / fine) + (double{shares[item]} / coarse), 0.05));
     });

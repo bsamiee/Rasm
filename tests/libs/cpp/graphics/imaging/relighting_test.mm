@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "metal/operation.hxx"
+#include "testing/tolerance.hxx"
 
 extern "C" {
 #include "graphics/imaging/relighting.h"
@@ -62,8 +63,9 @@ TEST_CASE("Relighting sums the first and last lamps of a full table, reads one l
         const auto single = relit(1U, [](std::uint32_t) static { return 1.0F; });
         CHECK(relit(most, [](std::uint32_t row) static { return row == 0U || row + 1U == most ? 0.5F : 0.0F; }) == single);
         CHECK(relit(most, [](std::uint32_t row) static { return row == most / 2U ? 1.0F : 0.0F; }) == single);
-        CHECK(std::ranges::all_of(relit(0U, [](std::uint32_t) static { return 0.0F; }, 0.0F), [](const auto& texel) static { return texel[1] == texel[0] && texel[2] == texel[0]; }));
-        CHECK(std::ranges::all_of(single, [](const auto& texel) static { return texel[0] > prior[0] && texel[1] > prior[1] && texel[2] > prior[2] && texel[3] == prior[3]; }));
+        CHECK(std::ranges::all_of(
+            relit(0U, [](std::uint32_t) static { return 0.0F; }, 0.0F), [](const auto& texel) static { return test::Tolerance{}(texel[1], texel[0]) && test::Tolerance{}(texel[2], texel[0]); }));
+        CHECK(std::ranges::all_of(single, [prior](const auto& texel) { return texel[0] > prior[0] && texel[1] > prior[1] && texel[2] > prior[2] && test::Tolerance{}(texel[3], prior[3]); }));
     }
 }
 

@@ -162,7 +162,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "At full stack depth every translate
 }
 
 TEST_CASE_METHOD(graphics::shading::Probes, "The way along an outline measures its length through a continuous corner", "[gpu][shading][fields]") {
-    constexpr std::array rectangle{60.0F, 40.0F, 16.0F, 1.0F};
+    static constexpr std::array rectangle{60.0F, 40.0F, 16.0F, 1.0F};
     constexpr double extent = 16.0 * 1.52866495;
     constexpr double exponent = 3.2588473;
     constexpr int steps = 4096;
@@ -172,13 +172,12 @@ TEST_CASE_METHOD(graphics::shading::Probes, "The way along an outline measures i
         const double across = std::abs(std::sin(turn));
         const double up = std::abs(std::cos(turn));
         const double reach = extent * std::pow(std::pow(across, exponent) + std::pow(up, exponent), -1.0 / exponent);
-        return std::array{rectangle[0] - extent + (reach * across), rectangle[1] - extent + (reach * up)};
+        return std::array{double{rectangle[0]} - extent + (reach * across), double{rectangle[1]} - extent + (reach * up)};
     }) | std::ranges::to<std::vector>();
-    const auto pieces = std::views::indices(steps)
-                        | std::views::transform([&](int step) { return std::hypot(outline[step + 1][0] - outline[step][0], outline[step + 1][1] - outline[step][1]); })
-                        | std::ranges::to<std::vector>();
+    const auto pieces =
+        outline | std::views::adjacent_transform<2>([](const auto& from, const auto& to) static { return std::hypot(to[0] - from[0], to[1] - from[1]); }) | std::ranges::to<std::vector>();
     std::vector<double> passed(pieces.size());
-    std::exclusive_scan(pieces.begin(), pieces.end(), passed.begin(), rectangle[0] - extent);
+    std::exclusive_scan(pieces.begin(), pieces.end(), passed.begin(), double{rectangle[0]} - extent);
     const auto points = outline | std::views::take(steps) | std::views::stride(stride) | std::views::transform([](const auto& point) static {
         return std::array{float(point[0]), -float(point[1])};
     }) | std::ranges::to<std::vector>();
@@ -237,8 +236,8 @@ TEST_CASE_METHOD(graphics::shading::Probes, "A cut thinner than a pixel takes aw
     const std::array program{field_program{.count = static_cast<std::uint32_t>(records.size()), .depth = 2}};
     constexpr std::array<std::array<float, 2>, 3> points{{{0, 0}, {0.25F, 0}, {3, 0}}};
     const auto actual = probe<std::array<float, 3>>("field_vm_probe", points.size(), records, program, points);
-    CHECK_THAT(double(actual[0][2]), WithinAbs(1.0 - (2.0 * half_width), 1e-4));
-    CHECK_THAT(double(actual[1][2]), WithinAbs(1.0 - (2.0 * half_width), 1e-4));
+    CHECK_THAT(double(actual[0][2]), WithinAbs(1.0 - (2.0 * double{half_width}), 1e-4));
+    CHECK_THAT(double(actual[1][2]), WithinAbs(1.0 - (2.0 * double{half_width}), 1e-4));
     CHECK_THAT(double(actual[2][2]), WithinAbs(1.0, 1e-4));
 }
 

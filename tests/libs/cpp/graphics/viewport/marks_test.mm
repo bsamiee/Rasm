@@ -152,7 +152,7 @@ TEST_CASE("A site kilometers out keeps every stray, stroke and width wherever it
     const auto before = drawn(simd_double3{10235.3, -7011.7, 50.4});
     scene.each_pixel(drawn(simd_double3{10231.9, -7006.6, 49.1}), [&](std::uint32_t x, std::uint32_t y, const std::array<float, 4>& texel) {
         CAPTURE(x, y);
-        CHECK_THAT(texel[3], Catch::Matchers::WithinAbs(before[(y * scene.side) + x][3], 4e-3));
+        CHECK_THAT(texel[3], Catch::Matchers::WithinAbs(double{before[(y * scene.side) + x][3]}, 4e-3));
     });
 }
 
