@@ -154,12 +154,9 @@ def _design(catalog: Catalog, document: Mapping[str, object], place: Place, /) -
 
 
 def _material(catalog: Catalog, document: Path | Mapping[str, object], place: Place, /) -> Outcome[Subject]:
-    variants: Mapping[str, Mapping[str, object]]
-    match document:
-        case Mapping() if isinstance(edits := document.get("variants"), Mapping):
-            variants = {str(name): {**document, "variants": {str(name): change}} for name, change in edits.items()}
-        case _:
-            variants = {}
+    row: Mapping[str, object] = {} if isinstance(document, Path) else document
+    edits = row.get("variants")
+    variants = {str(name): {**row, "variants": {str(name): change}} for name, change in edits.items()} if isinstance(edits, Mapping) else {}
 
     def load_variant(library: MaterialLibrary, name: str, /) -> Outcome[tuple[str, Design]]:
         own = variants.get(name, document)

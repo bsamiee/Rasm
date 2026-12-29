@@ -23,10 +23,7 @@ const stagePublish = Effect.fnUntraced(function* (publishRoot: string, archives:
     const fs = yield* FileSystem.FileSystem;
     const stage = yield* fs.makeTempDirectoryScoped();
     yield* cloneFile(publishRoot, stage, { recursive: true, dereference: true, filter: (path) => extname(path).toLowerCase() !== '.yak' }).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `Failed to stage Yak package from ${publishRoot}`)));
-    for (const [library, archive] of archives) {
-        const locations = yield* fs.glob(PathFilter.select(`**/${library}`), { root: stage });
-        yield* Effect.forEach(locations, (file) => cloneFile(archive, join(stage, dirname(file), basename(archive))), { discard: true });
-    }
+    yield* Effect.forEach(archives, ([library, archive]) => fs.glob(PathFilter.select(`**/${library}`), { root: stage }).pipe(Effect.flatMap(Effect.forEach((file) => cloneFile(archive, join(stage, dirname(file), basename(archive))), { discard: true }))), { discard: true });
     return stage;
 });
 
