@@ -384,13 +384,13 @@ Clang tooling:
 Tasks configure what they need, with no step before them:
 - Tasks configure their one preset, then read its File API reply for the targets, fixes and benchmarks of their project
 - Members a preset leaves out by any other condition end as `skipped`, naming the preset, and enter no cache
-- Each configure of a `Ninja` tree ends with `ninja -t cleandead` to remove outputs missing from the new build rules
+- A new or changed `Ninja` manifest triggers `ninja -t cleandead` to remove outputs missing from the new build rules
 - `Ninja Multi-Config` trees skip it, as it deletes the objects of other configurations
 - Configures drop the trees of deleted presets
 - Nx groups compatible tasks by tree, preset and arguments. Each group locks its binary directory through configure, build and follow-up steps
 - Builds without follow-up steps report each project once its last Ninja step ends, and Nx caches it then
 - Failed steps belong to the project holding their output. Projects such a step stops end as `skipped` beside it, and fail with its output alone
-- Groups of more than one project keep building past a failure
+- A Ninja batch skips per-project dry runs when the whole batch is current. After a failure it keeps building and traces dependencies only for projects still waiting
 - Steps without a build or follow-up command always run CMake
 - Configure steps run `cmake --fresh` after a failed run or a change to the resolved preset, its environment, or toolchain files
 - On an unchanged Ninja tree, Ninja updates `build.ninja` before the executor selects targets. The tree keeps earlier `-D` arguments
@@ -452,8 +452,8 @@ Suites compile every `.cpp`, `.mm` and header of their folder and its subfolders
 - `client.*` stays out, as the outside program of a package
 - Include a header of the suite as `<category>/<package>/<path>`, and shared support as `<folder>/<file>.hxx`
 - CTest names a case `<target>::<case name>` and labels it with its tags
-- Run one case with `nx test <project> -- -R '<case name>'` and the cases of a tag with `-L '<tag>'`
-- Each case runs in a process of its own, in the suite's source folder, for up to 60 seconds
+- Select cases with `nx test <project> -- -R '<case expression>'` or a tag with `-L '<tag>'`. Use one expression for related failures so the suite and its dependencies build once
+- Each case runs in its own process in the suite's source folder. The default timeout is 60 seconds. A suite can override it through `discover_cases`
 - Cases that assert nothing fail, as does a skipped case
 - Rhino suites run their cases in one process. Cases on `test::Headless_document` take its `tags`, which give each a process of its own
 - Tag any other Rhino case `[isolated]` where it can crash the host
