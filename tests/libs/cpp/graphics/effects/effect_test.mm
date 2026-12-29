@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "client.h"
+#include "data/parameters/parameter.h"
 #include "graphics/effects/effect.h"
 #include "graphics/effects/layers/backgrounds.h"
 #include "graphics/shading/color/blending.h"
@@ -95,7 +96,7 @@ TEST_CASE("A steep color field paints the color of the nearest point however far
 
     struct Colored {
         effect_background_points record;
-        std::array<effect_background_point, count> points;
+        alignas(sizeof(parameter_step)) std::array<effect_background_point, count> points;
     };
 
     Colored field{.record = {.mixing = shading_color_mixing_oklab, .falloff = 1.0e4F, .points = count}, .points = {}};

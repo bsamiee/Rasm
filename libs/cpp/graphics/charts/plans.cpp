@@ -198,7 +198,7 @@ auto planned(const chart_series_drawing& drawing, const scheduling_request& requ
         const auto buckets = plan.run({.function = "chart_series_buckets", .grid = {count, drawing.count, 1U}, .unit = scheduling_unit_simdgroups},
             sized(chart_series_role_buckets),
             {.resources = {series}, .records = {Record{drawing.buckets}, Record{drawing.frame}}});
-        const auto anchors = scheduling::buffer(chart_series_size(drawing.buckets, drawing.count, chart_series_role_anchors), true);
+        const auto anchors = as_role(chart_series_role_anchors, scheduling::buffer(chart_series_size(drawing.buckets, drawing.count, chart_series_role_anchors), true));
         const auto held = plan.kept(chart_series_role_anchors, anchors);
         const auto lined = [&](chart_series_role role) { return plan.result(role, sized(role)); };
         plan.update({.function = "chart_series_lines", .grid = {drawing.count, 1U, 1U}, .unit = scheduling_unit_simdgroups},

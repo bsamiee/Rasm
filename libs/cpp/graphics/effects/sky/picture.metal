@@ -155,7 +155,7 @@ static inline auto returned_light(const effect_sky_source body, const metal::tex
             const float sine = metal::precise::length(metal::cross(sample, toward));
             const float rim = metal::fast::sqrt(metal::saturate(1.0F - (sine * sine) / (radius * radius)));
             const float pixels = M_PI_F * radius * radius / area;
-            const float resolved = pixels / (pixels + limb_pixels);
+            const float resolved = metal::smoothstep(0.0F, limb_pixels, pixels);
             const auto shining = [&] { return float4(metal::mix(1.0F, metal::mix(2.0F / 3.0F, rim, resolved), body.limb)); };
             const auto returning = [&] { return metal::mix(float4(1.0F), returned_light(body, face, sample, radius), resolved); };
             const float4 profile = metal::any(float3(body.lit) != 0.0F) ? returning() : shining();
