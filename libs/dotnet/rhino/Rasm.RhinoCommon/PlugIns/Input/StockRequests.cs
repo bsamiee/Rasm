@@ -59,34 +59,50 @@ public abstract record RadialRequest<TShape> : Request<(TShape Shape, Option<(in
     public Option<bool> UseActiveLayerLinetype { get; init; }
     public Option<string> RadiusPrompt { get; init; }
 
+    private protected readonly record struct Answer(Result Status, TShape Shape, bool Deformable, int Degree, int PointCount);
+
+    private protected interface IGetter : IDisposable {
+        bool AllowDeformable { get; set; }
+        bool Deformable { get; set; }
+        int DeformableDegree { get; set; }
+        int DeformablePointCount { get; set; }
+        bool UseActiveLayerLinetypeForCurves { get; set; }
+        Result Get(out TShape shape);
+    }
+
     private protected abstract RadialRequest<TShape> Basic { get; }
-
-    private protected abstract (Result Status, TShape Shape, bool Deformable, int Degree, int Count) Managed();
-
-    private protected abstract rhino_shape_request Lowered(ShapeArguments held, rhino_radial_request radial);
-
+    private protected abstract Answer Managed();
+    private protected abstract rhino_shape_getter_kind Kind { get; }
+    private protected abstract rhino_shape_request._data_e__Union Data(ShapeArguments held);
     private protected abstract TShape Shape(rhino_shape_answer answer);
 
-    private protected (bool Allow, bool Deformable, int Degree, int Count, bool Linetype) Deforming(bool allow, bool deformable, int degree, int count, bool linetype)
-        => (AllowDeformable.IfNone(allow), Deformable.IfNone(deformable), Degree.IfNone(degree), PointCount.IfNone(count), UseActiveLayerLinetype.IfNone(linetype));
-
     public sealed override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<(TShape Shape, Option<(int Degree, int PointCount)> Deformation), IO<T>> answered)
-        => prompt.Run(doc, text => IO.lift(() => Asked(doc, text).Map(static answer => (answer.Status, (answer.Shape, Conversions.Present(answer.Deformable, (answer.Degree, answer.Count)))))), answered);
+        => prompt.Run(doc, text => IO.lift(() => Asked(doc, text).Map(static answer => (answer.Status, (answer.Shape, Conversions.Present(answer.Deformable, (answer.Degree, answer.PointCount)))))), answered);
 
-    private Fin<(Result Status, TShape Shape, bool Deformable, int Degree, int Count)> Asked(RhinoDoc doc, string prompt)
+    private Fin<Answer> Asked(RhinoDoc doc, string prompt)
         => Native.Available
-            ? ShapeArguments.Asked(doc, prompt, held => Lowered(held, Radial(held)))
-                .Map(answer => (Status: (Result)answer.result, Shape: Shape(answer), Deformable: answer.deformable, Degree: answer.degree, Count: answer.point_count))
-            : this == (Basic with {
-                DefaultSize = DefaultSize,
-                Degree = Degree,
-                PointCount = PointCount,
-                AllowDeformable = AllowDeformable,
-                Deformable = Deformable,
-                UseActiveLayerLinetype = UseActiveLayerLinetype,
-            }) ? Managed() : Native.Unavailable;
+            ? ShapeArguments.Asked(doc, prompt, Kind, Data).Map(answer => new Answer((Result)answer.result, Shape(answer), answer.deformable, answer.degree, answer.point_count))
+            : (this with {
+                DefaultSize = default,
+                Degree = default,
+                PointCount = default,
+                AllowDeformable = default,
+                Deformable = default,
+                UseActiveLayerLinetype = default,
+            }) == Basic ? Managed() : Native.Unavailable;
 
-    private unsafe rhino_radial_request Radial(ShapeArguments held)
+    private protected Answer Managed<TGetter>(Action<TGetter> configure) where TGetter : class, IGetter, new() {
+        using TGetter getter = new();
+        configure(getter);
+        AllowDeformable.Iter(value => getter.AllowDeformable = value);
+        Deformable.Iter(value => getter.Deformable = value);
+        Degree.Iter(value => getter.DeformableDegree = value);
+        PointCount.Iter(value => getter.DeformablePointCount = value);
+        UseActiveLayerLinetype.Iter(value => getter.UseActiveLayerLinetypeForCurves = value);
+        return new(getter.Get(out TShape shape), shape, getter.Deformable, getter.DeformableDegree, getter.DeformablePointCount);
+    }
+
+    private protected unsafe rhino_radial_request Radial(ShapeArguments held)
         => new() {
             first = held.Of(First), second = held.Of(Second), third = held.Of(Third), default_size = held.Of(DefaultSize),
             degree = held.Of(Degree), point_count = held.Of(PointCount), allow_deformable = held.Of(AllowDeformable), deformable = held.Of(Deformable),
@@ -105,27 +121,22 @@ public sealed record ArcRequest : RadialRequest<Arc> {
     public Option<string> PointOnArcPrompt { get; init; }
     public Option<string> DirectionPrompt { get; init; }
 
+    private sealed class ArcGetter : GetArc, IGetter;
+
     private protected override RadialRequest<Arc> Basic => new ArcRequest();
 
-    private protected override (Result Status, Arc Shape, bool Deformable, int Degree, int Count) Managed() {
-        using GetArc getter = new();
-        DefaultSize.Iter(size => getter.DefaultRadius = size);
-        (getter.AllowDeformable, getter.Deformable, getter.DeformableDegree, getter.DeformablePointCount, getter.UseActiveLayerLinetypeForCurves) = Deforming(
-            getter.AllowDeformable, getter.Deformable, getter.DeformableDegree, getter.DeformablePointCount, getter.UseActiveLayerLinetypeForCurves);
-        return (getter.Get(out Arc arc), arc, getter.Deformable, getter.DeformableDegree, getter.DeformablePointCount);
-    }
+    private protected override Answer Managed()
+        => Managed<ArcGetter>(getter => DefaultSize.Iter(size => getter.DefaultRadius = size));
 
+    private protected override rhino_shape_getter_kind Kind => rhino_shape_getter_kind.arc;
     private protected override Arc Shape(rhino_shape_answer answer) => answer.data.arc;
 
-    private protected override unsafe rhino_shape_request Lowered(ShapeArguments held, rhino_radial_request radial)
+    private protected override unsafe rhino_shape_request._data_e__Union Data(ShapeArguments held)
         => new() {
-            kind = rhino_shape_getter_kind.arc,
-            data = new() {
-                arc = new() {
-                    radial = radial, center_prompt = held.Of(CenterPrompt), end_prompt = held.Of(EndPrompt), end_angle_prompt = held.Of(EndAnglePrompt),
-                    point_on_arc_prompt = held.Of(PointOnArcPrompt), direction_prompt = held.Of(DirectionPrompt),
-                    normal = held.Of(Normal), angle = held.Of(Angle), accept_number = held.Of(AcceptNumber), mode = (rhino_arc_mode)Mode,
-                },
+            arc = new() {
+                radial = Radial(held), center_prompt = held.Of(CenterPrompt), end_prompt = held.Of(EndPrompt), end_angle_prompt = held.Of(EndAnglePrompt),
+                point_on_arc_prompt = held.Of(PointOnArcPrompt), direction_prompt = held.Of(DirectionPrompt),
+                normal = held.Of(Normal), angle = held.Of(Angle), accept_number = held.Of(AcceptNumber), mode = (rhino_arc_mode)Mode,
             },
         };
 }
@@ -141,28 +152,25 @@ public sealed record CircleRequest : RadialRequest<Circle> {
     public Option<string> ThirdPrompt { get; init; }
     public Option<string> DiameterPrompt { get; init; }
 
+    private sealed class CircleGetter : GetCircle, IGetter;
+
     private protected override RadialRequest<Circle> Basic => new CircleRequest { UseDiameter = UseDiameter };
 
-    private protected override (Result Status, Circle Shape, bool Deformable, int Degree, int Count) Managed() {
-        using GetCircle getter = new();
-        UseDiameter.Iter(diameter => getter.InDiameterMode = diameter);
-        DefaultSize.Iter(size => getter.DefaultSize = size);
-        (getter.AllowDeformable, getter.Deformable, getter.DeformableDegree, getter.DeformablePointCount, getter.UseActiveLayerLinetypeForCurves) = Deforming(
-            getter.AllowDeformable, getter.Deformable, getter.DeformableDegree, getter.DeformablePointCount, getter.UseActiveLayerLinetypeForCurves);
-        return (getter.Get(out Circle circle), circle, getter.Deformable, getter.DeformableDegree, getter.DeformablePointCount);
-    }
+    private protected override Answer Managed()
+        => Managed<CircleGetter>(getter => {
+            UseDiameter.Iter(diameter => getter.InDiameterMode = diameter);
+            DefaultSize.Iter(size => getter.DefaultSize = size);
+        });
 
+    private protected override rhino_shape_getter_kind Kind => rhino_shape_getter_kind.circle;
     private protected override Circle Shape(rhino_shape_answer answer) => answer.data.circle;
 
-    private protected override unsafe rhino_shape_request Lowered(ShapeArguments held, rhino_radial_request radial)
+    private protected override unsafe rhino_shape_request._data_e__Union Data(ShapeArguments held)
         => new() {
-            kind = rhino_shape_getter_kind.circle,
-            data = new() {
-                circle = new() {
-                    radial = radial, second_prompt = held.Of(SecondPrompt), third_prompt = held.Of(ThirdPrompt), diameter_prompt = held.Of(DiameterPrompt),
-                    plane = held.Of(Plane), use_diameter = held.Of(UseDiameter), use_default_size = held.Of(UseDefaultSize),
-                    vertical_circle = held.Of(VerticalCircle), enable_vertical_circle = held.Of(EnableVerticalCircle), mode = (rhino_circle_mode)Mode,
-                },
+            circle = new() {
+                radial = Radial(held), second_prompt = held.Of(SecondPrompt), third_prompt = held.Of(ThirdPrompt), diameter_prompt = held.Of(DiameterPrompt),
+                plane = held.Of(Plane), use_diameter = held.Of(UseDiameter), use_default_size = held.Of(UseDefaultSize),
+                vertical_circle = held.Of(VerticalCircle), enable_vertical_circle = held.Of(EnableVerticalCircle), mode = (rhino_circle_mode)Mode,
             },
         };
 }
@@ -182,13 +190,10 @@ internal sealed record FrameRequest(ObjectRequest Objects, Option<string> Object
 
     private static unsafe IO<(Result Result, Plane Shape)> Acquired<T>(RhinoDoc doc, string text, Prompt<T> prompt, ObjRef reference)
         => from geometry in Scopes.Acquired(Calls.Of(() => (GeometryBase?)reference.Face() ?? reference.Geometry()))
-           from answer in IO.lift(() => ShapeArguments.Asked(doc, text, _ => new() {
-               kind = rhino_shape_getter_kind.frame,
-               data = new() {
-                   frame = new() {
-                       geometry = (ON_Geometry*)Interop.NativeGeometryConstPointer(geometry),
-                       accept_nothing = prompt.Accepts(GetResult.Nothing), transparent_commands = prompt.TransparentCommands,
-                   },
+           from answer in IO.lift(() => ShapeArguments.Asked(doc, text, rhino_shape_getter_kind.frame, _ => new() {
+               frame = new() {
+                   geometry = (ON_Geometry*)Interop.NativeGeometryConstPointer(geometry),
+                   accept_nothing = prompt.Accepts(GetResult.Nothing), transparent_commands = prompt.TransparentCommands,
                },
            }, reference, geometry))
            select ((Result)answer.result, answer.data.frame);
@@ -196,13 +201,10 @@ internal sealed record FrameRequest(ObjectRequest Objects, Option<string> Object
 
 internal sealed record DirectionRequest(Option<Point3d> Base, Option<Vector3d> Default, Option<string> SecondPrompt) : Request<Vector3d> {
     public override unsafe IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<Vector3d, IO<T>> answered)
-        => prompt.Run(doc, text => IO.lift(() => ShapeArguments.Asked(doc, text, held => new() {
-            kind = rhino_shape_getter_kind.direction,
-            data = new() {
-                direction = new() {
-                    @base = held.Of(Base), initial = held.Of(Default), second_prompt = held.Of(SecondPrompt),
-                    accept_nothing = prompt.Accepts(GetResult.Nothing), transparent_commands = prompt.TransparentCommands,
-                },
+        => prompt.Run(doc, text => IO.lift(() => ShapeArguments.Asked(doc, text, rhino_shape_getter_kind.direction, held => new() {
+            direction = new() {
+                @base = held.Of(Base), initial = held.Of(Default), second_prompt = held.Of(SecondPrompt),
+                accept_nothing = prompt.Accepts(GetResult.Nothing), transparent_commands = prompt.TransparentCommands,
             },
         })).Map(static answer => ((Result)answer.result, answer.data.direction)), answered);
 }
@@ -212,13 +214,11 @@ internal sealed unsafe class ShapeArguments {
 
     private ShapeArguments() { }
 
-    internal static Fin<rhino_shape_answer> Asked(RhinoDoc doc, string prompt, Func<ShapeArguments, rhino_shape_request> stated, params ReadOnlySpan<object?> owners) {
+    internal static Fin<rhino_shape_answer> Asked(
+        RhinoDoc doc, string prompt, rhino_shape_getter_kind kind, Func<ShapeArguments, rhino_shape_request._data_e__Union> data, params ReadOnlySpan<object?> owners) {
         ShapeArguments held = new();
-        rhino_shape_request request = stated(held);
-        request.prompt = held.Text(prompt);
-        request.document = doc.RuntimeSerialNumber;
-        return Native.Value<rhino_shape_answer>(request.kind, answer => {
-            rhino_shape_request sent = request;
+        return Native.Value<rhino_shape_answer>(kind, answer => {
+            rhino_shape_request sent = new() { kind = kind, data = data(held), prompt = held.Text(prompt), document = doc.RuntimeSerialNumber };
             return NativeMethods.rhino_shape_get(&sent, answer);
         }, [held, .. owners]);
     }
