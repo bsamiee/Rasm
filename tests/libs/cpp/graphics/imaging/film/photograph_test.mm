@@ -27,10 +27,15 @@ using test::metal::Operation_stage;
 
 auto slide_on(const imaging_film_gauge& gauge) -> imaging_film_photograph {
     imaging_film_photograph photograph{
-        .process = {.camera = film_stage_metered, .print = film_stage_metered, .printing = film_printing_timed, .projection = film_projection_xenon, .working = shading_color_gamut_rec709},
+        .process =
+            {.camera = imaging_film_stage_metered,
+                .print = imaging_film_stage_metered,
+                .printing = imaging_film_printing_timed,
+                .projection = imaging_film_projection_xenon,
+                .working = shading_color_gamut_rec709},
         .gauge = gauge
     };
-    photograph.process.camera.stock = film_stock_ektachrome_100d;
+    photograph.process.camera.stock = imaging_film_stock_ektachrome_100d;
     return photograph;
 }
 
@@ -54,7 +59,7 @@ TEST_CASE("Grain is as strong wherever the gate holds the film, and a negative g
         const Operation_stage stage{256U, 256U};
         const auto scene = gray(stage);
         const auto negative = stage.plane(stage.size);
-        auto photograph = slide_on(film_gauge_super16);
+        auto photograph = slide_on(imaging_film_gauge_super16);
         photograph.whole = {.x = across, .y = 1080U};
         photograph.camera.grain = {1.0F, 1.0F, 1.0F};
         imaging_film_gate gate{.opening = {2.0F, 2.0F}};

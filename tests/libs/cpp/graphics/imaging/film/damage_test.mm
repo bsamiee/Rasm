@@ -44,7 +44,7 @@ TEST_CASE("Marks of the strip move by one pitch a frame, up or sideways, before 
                                         .pixel = pixel},
                                 .amount = 1.0F,
                                 .marks = 1U},
-                        .depths = imaging_film_dye_depths(film_stock_vision_2383),
+                        .depths = imaging_film_dye_depths(imaging_film_stock_vision_2383),
                         .pictured = 1U},
                 .marks = {.shape = imaging_film_mark_particle, .density = 60.0F, .size = 250.0F, .opacity = 2.0F}
             };

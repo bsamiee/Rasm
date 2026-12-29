@@ -86,9 +86,16 @@ auto ramp() -> std::vector<std::array<float, 4>> {
 struct Pairs {
     std::vector<std::array<float, 4>> under;
     std::vector<std::array<float, 4>> over;
-    Operation_stage stage{static_cast<std::uint32_t>(over.size()), static_cast<std::uint32_t>(under.size())};
-    id<MTLTexture> _Nonnull ground{stage.plane([this](std::uint32_t, std::uint32_t y) { return under[y]; })};
-    id<MTLTexture> _Nonnull source{stage.plane([this](std::uint32_t x, std::uint32_t) { return over[x]; })};
+    Operation_stage stage;
+    id<MTLTexture> _Nonnull ground;
+    id<MTLTexture> _Nonnull source;
+
+    Pairs(std::vector<std::array<float, 4>> backdrop, std::vector<std::array<float, 4>> foreground)
+        : under(std::move(backdrop)),
+          over(std::move(foreground)),
+          stage{static_cast<std::uint32_t>(over.size()), static_cast<std::uint32_t>(under.size())},
+          ground(stage.plane([this](std::uint32_t, std::uint32_t y) { return under[y]; })),
+          source(stage.plane([this](std::uint32_t x, std::uint32_t) { return over[x]; })) {}
 
     auto joined(const Layering& by) const -> std::vector<std::array<float, 4>> {
         return stacked(stage, std::array{laid(by)}, {{imaging_layers_role_ground, ground}, {imaging_layers_role_laid, source}});

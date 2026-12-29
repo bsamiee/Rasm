@@ -40,7 +40,7 @@ auto outline(std::span<const simd_double2> corners) -> std::vector<Edge> {
     }) | std::ranges::to<std::vector>();
 }
 
-auto tree_of(std::span<const std::vector<Edge>> outlines, double seam) -> std::vector<std::uint32_t> {
+auto tree_of(std::span<const std::vector<Edge>> outlines, double seam) -> std::vector<std::byte> {
     const auto packed = [](simd_double2 at) { return packed_float3{static_cast<float>(at.x), static_cast<float>(at.y), 0}; };
     const auto leaves = std::views::indices(static_cast<std::uint32_t>(outlines.size()))
                         | std::views::transform([&](std::uint32_t shape) {
@@ -68,8 +68,8 @@ auto tree_of(std::span<const std::vector<Edge>> outlines, double seam) -> std::v
                         | std::views::join
                         | std::ranges::to<std::vector>();
     const auto count = static_cast<std::uint32_t>(leaves.size());
-    std::vector<std::uint32_t> held(field_outline_tree_size(count) / sizeof(std::uint32_t));
-    field_outline_tree_write(leaves.data(), count, static_cast<float>(seam), reinterpret_cast<field_tree*>(held.data()));
+    std::vector<std::byte> held(field_outline_tree_size(count));
+    field_outline_tree_write(leaves.data(), count, static_cast<float>(seam), static_cast<field_tree*>(__builtin_assume_aligned(held.data(), alignof(field_tree))));
     return held;
 }
 

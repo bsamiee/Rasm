@@ -33,8 +33,13 @@ constexpr std::uint32_t side = 512U;
 
 auto photographed(const imaging_film_stock& stock) -> imaging_film_photograph {
     imaging_film_photograph photograph{
-        .process = {.camera = film_stage_metered, .print = film_stage_metered, .printing = film_printing_timed, .projection = film_projection_xenon, .working = shading_color_gamut_rec709},
-        .gauge = film_gauge_still35
+        .process =
+            {.camera = imaging_film_stage_metered,
+                .print = imaging_film_stage_metered,
+                .printing = imaging_film_printing_timed,
+                .projection = imaging_film_projection_xenon,
+                .working = shading_color_gamut_rec709},
+        .gauge = imaging_film_gauge_still35
     };
     photograph.process.camera.stock = stock;
     return photograph;
@@ -66,7 +71,7 @@ auto covariance(std::span<const double> first, std::span<const double> second) -
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("A metered gray card on a slide lets through about a tenth of the light", "[gpu][film]") {
-    const auto stock = GENERATE(std::cref(film_stock_ektachrome_100d), std::cref(film_stock_kodachrome_64));
+    const auto stock = GENERATE(std::cref(imaging_film_stock_ektachrome_100d), std::cref(imaging_film_stock_kodachrome_64));
     @autoreleasepool {
         const Operation_stage stage{8U, 8U};
         const auto light = stage.picture(imaging_film_plan, photographed(stock), imaging_film_role_transmitted, {{.role = imaging_film_role_scene, .object = even(stage, 0.18F)}}).front();
@@ -83,7 +88,7 @@ TEST_CASE("Even Tri-X at a density of 1 has the rms granularity of 17 its data s
         const Operation_stage stage{side, side};
         const auto light = even(stage, exposure);
         const auto scanned = [&](std::uint32_t pixel) {
-            auto photograph = photographed(film_stock_tri_x_400);
+            auto photograph = photographed(imaging_film_stock_tri_x_400);
             photograph.whole = {.x = 36'000U / pixel, .y = 24'000U / pixel};
             photograph.camera.grain = {1.0F, 1.0F, 1.0F};
             return stage.picture(imaging_film_plan, photograph, imaging_film_role_negative, {{.role = imaging_film_role_light, .object = light}});

@@ -55,7 +55,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "A film turns back and passes the tw
     std::ranges::for_each(std::views::zip(films, result), [](const auto& entry) static {
         const auto& [film, actual] = entry;
         CAPTURE(film);
-        const Two_flux want{.absorption = film[0], .scattering = film[1], .ground = film[2]};
+        const Two_flux want{.absorption = double{film[0]}, .scattering = double{film[1]}, .ground = double{film[2]}};
         CHECK_THAT(double(actual[0]), WithinRel(want.reflected(), 1e-4));
         CHECK_THAT(double(actual[1]), WithinRel(want.passed(), 1e-4));
     });

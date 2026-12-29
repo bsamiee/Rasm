@@ -19,6 +19,7 @@
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/value_scale.h"
 #include "metal/operation.hxx"
+#include "testing/tolerance.hxx"
 
 namespace graphics::charts {
 
@@ -45,7 +46,7 @@ TEST_CASE("A share leads back to its value on every kind of scale, and the middl
     CAPTURE(transfer, lowest, middle, highest, share);
     const shading_value_scale scale{.lowest = lowest, .highest = highest, .middle = middle, .strength = 0.5F, .transfer = transfer};
     CHECK_THAT(shading_value_scale_share(scale, middle), Catch::Matchers::WithinAbs(0.5, 1e-5));
-    CHECK_THAT(shading_value_scale_share(scale, shading_value_scale_value(scale, share)), Catch::Matchers::WithinAbs(share, 1e-4));
+    CHECK_THAT(shading_value_scale_share(scale, shading_value_scale_value(scale, share)), Catch::Matchers::WithinAbs(double{share}, 1e-4));
 }
 
 TEST_CASE("A cell holds the sum of its numbers, and a row without a number or a place in the frame counts nowhere", "[gpu][charts]") {
@@ -83,11 +84,11 @@ TEST_CASE("Each bucket holds the ends and extremes of its own samples", "[gpu][c
         const auto own = samples | std::views::drop(static_cast<std::ptrdiff_t>(start)) | std::views::take(static_cast<std::ptrdiff_t>(plan.size));
         CAPTURE(at, start, plan.size);
         REQUIRE(bucket.rows == static_cast<std::uint32_t>(plan.size));
-        CHECK(bucket.least.up == std::ranges::min(own));
-        CHECK(bucket.most.up == std::ranges::max(own));
-        CHECK(samples[bucket.least.row] == bucket.least.up);
-        CHECK(bucket.first.across == start);
-        CHECK(bucket.last.across == start + plan.size - 1);
+        CHECK(test::Tolerance{}(bucket.least.up, std::ranges::min(own)));
+        CHECK(test::Tolerance{}(bucket.most.up, std::ranges::max(own)));
+        CHECK(test::Tolerance{}(samples[bucket.least.row], bucket.least.up));
+        CHECK(test::Tolerance{}(bucket.first.across, start));
+        CHECK(test::Tolerance{}(bucket.last.across, start + plan.size - 1));
     });
 }
 

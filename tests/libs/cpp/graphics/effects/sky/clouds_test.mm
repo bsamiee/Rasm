@@ -35,7 +35,7 @@ TEST_CASE("A deck stands where Bolton's formula saturates rising air, as high as
     const auto storm = formed(stormy);
     CHECK_THAT(double{storm.base_height}, WithinRel((303.15 - saturated) * 1004.0 / 9.80665, 0.05));
     CHECK_THAT(storm.base_height + storm.depth, WithinAbs(12000, 1500));
-    CHECK(storm.lean.x == stated.lean.x);
+    CHECK_THAT(storm.lean.x, WithinAbs(double{stated.lean.x}, 0));
     const auto fair = formed(capped);
     CHECK(fair.base_height + fair.depth <= 2400);
 }

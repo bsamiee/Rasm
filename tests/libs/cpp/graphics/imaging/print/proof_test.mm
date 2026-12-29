@@ -50,7 +50,7 @@ auto proof_of(std::span<const imaging_print_plate> plates) -> imaging_print_proo
 
 TEST_CASE("A plate image holds the first dot of a row in the highest bit", "[gpu][print]") {
     @autoreleasepool {
-        const std::array plates{imaging_print_plate{.ink = imaging_ink_carbon_black, .press = {.film = 2.0e-5F}}};
+        const std::array plates{imaging_print_plate{.ink = imaging_print_proof_dry_brush.plates.first->ink, .press = {.film = 2.0e-5F}}};
         const imaging_plate_setter setter{.resolution = 25.4F};
         auto proof = proof_of(plates);
         proof.setter = &setter;
