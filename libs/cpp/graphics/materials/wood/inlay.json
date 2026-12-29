@@ -590,7 +590,7 @@
                                 { "stage": "material_matrix", "body": { "color": [0.7, 0.61, 0.45], "free_path": [0.00044, 0.0004, 0.00036], "roughness": 0.4, "ior": 1.55, "hardness": 0.3 }, "porosity": 0.03 },
                                 {
                                     "stage": "material_adjustment",
-                                    "name": "piece_by_piece",
+                                    "name": "flower_by_flower",
                                     "property": "base",
                                     "operation": "product",
                                     "value": [0.8, 0.71, 0.55, 1.0],
