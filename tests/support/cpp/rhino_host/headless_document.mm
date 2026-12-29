@@ -28,6 +28,7 @@ auto start() -> bool {
             @autoreleasepool {
                 MacRhinoApp().OnClose();
                 MacRhinoApp().ExitApp();
+                ON_SetWorkerThreadTestCancel(nullptr);
             }
         };
         return RhinoApp().IsHeadless() && std::atexit(finish) == 0;

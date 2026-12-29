@@ -168,8 +168,8 @@ TEST_CASE_METHOD(Display, "Scalar program operands name an existing component, p
         {{placed(0U, 2U), rhino_status_done},
             {placed(0U, 3U), rhino_status_invalid},
             {component(3U), rhino_status_out_of_range},
-            {rhino_operation{.component = 1U, .kind = rhino_operation_kind_state}, rhino_status_out_of_range}}));
-    CAPTURE(operation.kind, operation.component, operation.axis);
+            {rhino_operation{.component = 1U, .kind = rhino_operation_kind_state, .second = 1U + std::to_underlying(rhino_style_state_hover)}, rhino_status_out_of_range}}));
+    CAPTURE(operation.kind, operation.component, operation.axis, operation.second);
     stated.operations = {operation};
     stated.scalars.back() = program(0U);
     expect(want);

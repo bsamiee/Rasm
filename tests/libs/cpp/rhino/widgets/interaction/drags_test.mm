@@ -71,7 +71,8 @@ TEST_CASE("Components solved from a drag place their part where the drag took it
     SECTION("Scaling a plane about a distinct pivot moves its origin and preserves its unit axes") {
         motion.origin.x.constant = 1.0;
         const auto result = placed(rhino_motion_kind_scale, 7U, pose(ON_3dPoint{3.0, 4.0, 5.0}), {.transform = ON_Xform::DiagonalTransformation(1.86)}, 0.25);
-        CHECK((result * ON_3dPoint{1.0, 0.0, 0.0} - ON_3dPoint{4.5, 7.0, 8.75}).IsTiny());
+        CHECK((result * ON_3dPoint::Origin - ON_3dPoint{4.5, 7.0, 8.75}).IsTiny());
+        CHECK((result * ON_3dVector::XAxis - ON_3dVector::XAxis).IsTiny());
         CHECK((result * ON_3dVector::YAxis - ON_3dVector::YAxis).IsTiny());
     }
 }
