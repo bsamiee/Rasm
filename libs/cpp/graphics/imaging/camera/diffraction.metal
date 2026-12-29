@@ -146,8 +146,8 @@ template <typename Power>
     const float2 outline = iris_outline(iris)(offset);
     const float light = opening_light(picture, record.glass, iris.circumradius, offset * width, outline.x * width, width).a;
     const float open = iris_weights(iris, 0.0F)(outline, 1.0F / width, 1.0F).a;
-    const float wave = open * metal::sqrt(metal::max(light, 0.0F));
-    output.write(float4(wave, 0.0F, wave * wave, 0.0F), position);
+    const float intensity = metal::max(light, 0.0F);
+    output.write(float4(open * metal::sqrt(intensity), 0.0F, open * intensity, 0.0F), position);
 }
 
 [[kernel]] void imaging_diffraction_transform(metal::texture2d<float, metal::access::write> output [[texture(0)]],
