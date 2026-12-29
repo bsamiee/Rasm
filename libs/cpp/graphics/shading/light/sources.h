@@ -554,7 +554,8 @@ struct Light {
             const float share = 1.0F / float(points.count);
             const auto to_cosine = lobe.to_cosine();
             const float middle = metal::length(face.at(part.mean));
-            const float breadth = metal::sqrt(share * part.area() * metal::length(face.normal())) / lobe.index;
+            const float variance = round() ? 0.25F : 1.0F / 3.0F;
+            const float breadth = metal::sqrt(variance * share * part.area() * metal::length(face.normal())) / lobe.index;
             const Gathered sum = fold(points, Gathered{float3(0.0F), float3(0.0F), 0.0F}, [&](const uint index, const Gathered before) {
                 const float2 at = part.spot(index, points.count);
                 const float3 offset = face.at(at);

@@ -574,12 +574,7 @@ struct Placed_stroke {
     const float2 before = arriving.direction(1.0F);
     const float2 after = leaving.direction(0.0F);
     const float turn = wedge(before, after);
-    const auto straight = [&] {
-        const float inset_length = reach * turn / (1.0F + metal::dot(before, after));
-        const float2 lengths(metal::length(arriving.end - arriving.start), metal::length(leaving.end - leaving.start));
-        return metal::all(inset_length <= lengths) ? untrimmed + float2(-inset_length, inset_length) / lengths : untrimmed;
-    };
-    return metal::sign(reach) * turn > smooth ? (arriving.straight() && leaving.straight() ? straight() : solved()) : untrimmed;
+    return metal::sign(reach) * turn > smooth ? solved() : untrimmed;
 }
 
 // --- [TRACING]
@@ -798,16 +793,42 @@ struct Outline_tracer {
             return float2(met(band.left), met(band.right));
         };
         const auto ordered = [](const float start, const float end) { return start <= end ? float2(start, end) : float2(0.5F * (start + end)); };
-        const bool lopsided = pen.tip.offset != 0.0F || pen.station_count != 0U;
-        const float2 start_trims = lopsided && !place.opens() ? trims(place.previous, false) : float2(0.0F);
-        const float2 end_trims = lopsided && !place.closes() ? trims(place.next, true) : float2(1.0F);
         const auto seen = [&](const uint at) { return at != vector_none && region.meets(held.paced(at), vector_stroke_reach(pen), held.frame.plain); };
         const bool continuous = pen.dash_count == 0U && !held.stations.varying() && pen.tip.offset == 0.0F;
         const bool2 joined = continuous ? bool2(seen(place.previous), seen(place.next)) : bool2(false);
         const uint own = branch(seed, place.contour - held.source.spans[0U].contour);
         const float2 back = place.opens() ? -end_beyond(pen.start, branch(own, 0U)) * held.path.direction(0.0F) : float2(0.0F);
         const float2 ahead = place.closes() ? end_beyond(pen.end, branch(own, 1U)) * held.path.direction(1.0F) : float2(0.0F);
+        const auto straight = [&] {
+            const Band band = held.band(0.0F);
+            const float2 chord = held.curve.end - held.curve.start;
+            const float2 along = metal::normalize(chord);
+            const auto corner = [&](const Cubic_curve next, const float sign) {
+                const float2 other = metal::normalize(next.end - next.start);
+                const float turn = sign * wedge(along, other);
+                const float2 widths(band.left, band.right);
+                const float2 inset = safe_div(metal::max(widths * turn, 0.0F), float2(1.0F + metal::dot(along, other)));
+                return metal::select(float2(0.0F), inset, inset <= metal::min(metal::length(chord), metal::length(next.end - next.start)));
+            };
+            const float2 start = corner(held.moved(place.previous), -1.0F);
+            const float2 end = corner(held.moved(place.next), 1.0F);
+            const auto edge = [&](const float offset, const uint axis) {
+                const float2 range = ordered(start[axis], metal::length(chord) - end[axis]);
+                const float2 origin = Boundary::beside(held.curve.start, along, offset);
+                const float2 from = origin + range.x * along;
+                const float2 to = origin + range.y * along;
+                const Outline_tracer trace = facing(axis == 1U);
+                trace.side(held.curve.start, from);
+                trace.side(from, to);
+                trace.side(to, held.curve.end);
+            };
+            edge(band.left, 0U);
+            edge(band.right, 1U);
+        };
         const auto drawn_along = [&] {
+            const bool lopsided = pen.tip.offset != 0.0F || pen.station_count != 0U;
+            const float2 start_trims = lopsided && !place.opens() ? trims(place.previous, false) : float2(0.0F);
+            const float2 end_trims = lopsided && !place.closes() ? trims(place.next, true) : float2(1.0F);
             const Stroke_run part{
                 held.range(),
                 ordered(start_trims.x, end_trims.x),
@@ -833,7 +854,9 @@ struct Outline_tracer {
             const Projection placed{projection.matrix * nib.shown().matrix};
             Outline_tracer{placed, tolerance, emit}.join(pen, Corner{here.end, here.direction(1.0F), following.start, following.direction(0.0F)}, band, continuous);
         };
-        piece.dash == vector_none ? pointed() : drawn_along();
+        const bool polygon = pen.tip.offset != 0.0F && pen.station_count == 0U && pen.dash_count == 0U && !place.opens() && !place.closes() && held.curve.straight()
+                             && held.moved(place.previous).straight() && held.moved(place.next).straight();
+        piece.dash == vector_none ? pointed() : polygon ? straight() : drawn_along();
         (!place.closes() && piece.dash != vector_none && held.run.through && (!continuous || joined.y)) ? joining() : void();
     }
 
