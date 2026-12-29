@@ -825,33 +825,28 @@ inline auto material_seam::laid(const Stratigraphy_sample& layers, const uint fi
     return thickness > 0.0F && draw.x < occupancy ? covered() : Seam_sample{};
 }
 
-template <typename Reader, int N>
-[[gnu::always_inline]] static inline auto stepped(const Reader at, const Dual<N> place, const float riser) -> Dual<N> {
-    const float run = 1.0F - riser;
-    return at.averaged(wave_form(run, 0.0F, riser), place) * -run;
-}
-
 [[gnu::always_inline]] inline auto material_terraces::cut(const Layer layer, const Strata_point at, const Dual<2> loss) const -> Terrace_sample {
     return by_reference([&]() __attribute__((always_inline)) -> Terrace_sample {
         const auto projected = [&](const Dual<3> axis) { return along(axis, at.pixel[0], at.pixel[1]); };
-        const auto span = [](const Dual<2> axis) { return length(gradient(axis.without_unresolved_variance())); };
         const Dual<2> place = projected(layer.place);
         const Dual<2> thickness = projected(layer.span);
-        const Dual<2> stride = M_SQRT1_2_F * length(span(projected(at.along)), span(projected(at.strike)));
-        const Dual<2> grade = stride.value > 0.0F ? span(loss) / stride : Dual<2>();
-        const float riser = steepness > 0.0F ? metal::clamp(grade.value / steepness, FLT_EPSILON, 1.0F) : 1.0F;
+        const float stride = metal::sqrt(0.5F * (metal::length_squared(projected(at.along).slope) + metal::length_squared(projected(at.strike).slope)));
+        const float crossed = metal::sqrt(metal::max(metal::length_squared(place.slope), 12.0F * place.variance));
+        const float pitch = safe_div(stride, crossed);
+        const float riser = metal::saturate(safe_div(thickness.value * crossed, stride * steepness, 1.0F));
+        const Blur blur = Blur::of(place.slope, place.variance);
+        const auto section = [&](const auto wave) { return wave.averaged(place.value, blur).applied(place); };
+        const Dual<2> step = section(wave_form(1.0F - riser, 0.0F, riser));
         const Dual<2> through = place - metal::floor(place.value);
-        const bool lifted = curl * grade.value * curl_reach > 0.0F;
-        const auto curled = [&]() __attribute__((always_inline)) {
-            return through * min((1.0F - through) / riser, 1.0F) * exp((through - 1.0F) * thickness / (grade * curl_reach)) * frequency_clamp(span(place)) * curl;
-        };
+        const bool lifted = curl * pitch * curl_reach > 0.0F;
+        const auto curled = [&]() __attribute__((always_inline)) { return step * max(through, 1.0F - riser) * exp((through - 1.0F) * (pitch / curl_reach)) * (frequency_clamp(crossed) * curl); };
         const auto shadowed = [&] {
-            const float beyond = through.value * thickness.value / grade.value;
+            const float beyond = through.value * pitch;
             return 0.5F * (1.0F - beyond * metal::rsqrt(beyond * beyond + curl * curl)) * layer.resolved.value;
         };
         return {
-            .depth = loss + stepped(placed(0.0F, 1.0F), place, riser) * thickness,
-            .broken = 1.0F - wave_form(0.0F, 1.0F - riser, 0.0F)(place),
+            .depth = loss - step * (1.0F - riser) * thickness,
+            .broken = 1.0F - section(wave_form(0.0F, 1.0F - riser, 0.0F)),
             .lift = lifted ? curled() : Dual<2>(),
             .through = through,
             .light = lifted ? 1.0F - shadowed() : 1.0F
@@ -894,7 +889,7 @@ template <typename Read>
         const auto standing = [&](const uint key, const float laid) { return laid * triangular_draw(unit_draws(key, field).x); };
         const float beside = standing(layer.beside, layer.drawn.y);
         const Dual<3> ends = (beside + layer.inside * (standing(layer.key, layer.drawn.x) - beside)) * layer.resolved * (raggedness * metal::sqrt(metal::max(1.0F - facing * facing, 0.0F)));
-        const Dual<3> relief = rough + stepped(met.point.place(), passed, riser) * step + ends;
+        const Dual<3> relief = rough - met.point.place().averaged(wave_form(1.0F - riser, 0.0F, riser), passed) * (1.0F - riser) * step + ends;
         return {sawn.raised(relief - step * skin, outward), relief};
     });
 }

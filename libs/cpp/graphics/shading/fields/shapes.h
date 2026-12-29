@@ -600,8 +600,8 @@ inline auto Shape_sample<Number>::outlined(const float line) const -> Shape_samp
 
 template <typename Number>
 static inline auto reshaped(const Shape_sample<Dual<2>>& local, const float scale, const Number x, const Number y) -> Shape_sample<Number> {
-    const Dual<2> rate = length(gradient(local.distance));
-    return {chained(rate.value > 0.0F ? local.distance / rate : local.distance * scale, x, y), local.width * scale, local.gap * scale};
+    const float rate = metal::length(local.distance.slope);
+    return {chained(local.distance * safe_div(1.0F, rate, scale), x, y), local.width * scale, local.gap * scale};
 }
 
 static inline auto superellipse(const float2 extent, const float exponent, const float hole = 0.0F, const float2 profile = 0.0F) {
@@ -1066,9 +1066,9 @@ static inline auto shape_coverage(const float distance, const float band) -> flo
 
 template <int N, typename Blend = float>
 [[gnu::always_inline]] static inline auto shape_coverage(const Dual<N>& distance, const Blend blend = 0.0F) -> Dual<N> {
-    const auto width = length(length(gradient(distance.without_unresolved_variance())), Dual<N>(blend));
-    const auto edge = [&]() __attribute__((always_inline)) { return smoothstep(-0.5F, 0.5F, -distance / max(width, 0x1p-60F)); };
-    return metal::abs(distance.value) > 0.5F * width.value ? Dual<N>(float(distance.value < 0.0F)) : edge();
+    const float width = metal::sqrt(metal::length_squared(distance.slope) + primal(blend) * primal(blend));
+    const auto edge = [&]() __attribute__((always_inline)) { return smoothstep(-0.5F, 0.5F, -distance / metal::max(width, 0x1p-60F)); };
+    return metal::abs(distance.value) > 0.5F * width ? Dual<N>(float(distance.value < 0.0F)) : edge();
 }
 
 static inline auto shape_coverage(const Shape_sample<float> shape, const float growth, const float band) -> float {
@@ -1109,25 +1109,22 @@ static inline auto outline_coverage(const float distance, const float width, con
 template <int N, typename Width, typename Blend = float>
 [[gnu::always_inline]] static inline auto outline_coverage(const Dual<N>& center, const Width width, const Blend blend = 0.0F) -> Dual<N> {
     const Dual<N> radius = 0.5F * Dual<N>(width);
-    const auto projected = [](const Dual<N>& field) { return length(gradient(field.without_unresolved_variance())); };
-    const auto footprint = length(Dual_vector<3, N>{{{projected(center), projected(radius), Dual<N>(blend)}}});
+    const float footprint = metal::sqrt(metal::length_squared(center.slope) + metal::length_squared(radius.slope) + primal(blend) * primal(blend));
     const float distance = metal::abs(center.value);
     const float edge = distance - radius.value;
     const auto partial = [&]() __attribute__((always_inline)) {
-        const Dual<N> span = max(footprint, 0x1p-60F);
+        const float span = metal::max(footprint, 0x1p-60F);
         const auto narrow = [&]() __attribute__((always_inline)) {
-            const auto coordinates = Dual_vector<3, N>{{{center, radius, span}}} * (1.0F / span.value);
-            const float2 at = coordinates.value().xy;
+            const auto coordinates = Dual_vector<2, N>{{{center, radius}}} * (1.0F / span);
+            const float2 at = coordinates.value();
             const float area = metal::saturate(at.y * (3.0F - 12.0F * at.x * at.x - 4.0F * at.y * at.y));
             const float2 rate(-24.0F * at.x * at.y, 3.0F - 12.0F * metal::length_squared(at));
             const auto bend = -24.0F * metal::float2x2(at.yx, at);
-            const float2 varying = -rate - bend * at;
-            const metal::float3x3 curvature(float3(bend[0], varying.x), float3(bend[1], varying.y), float3(varying, metal::dot(at, rate - varying)));
-            return composed<3>(Dual<3>(area, float3(rate, -metal::dot(at, rate)), curvature), coordinates);
+            return composed<2>(Dual<2>(area, rate, bend), coordinates);
         };
-        return distance + radius.value < 0.5F * footprint.value ? narrow() : smoothstep(-0.5F, 0.5F, (radius - abs(center)) / span);
+        return distance + radius.value < 0.5F * footprint ? narrow() : smoothstep(-0.5F, 0.5F, (radius - abs(center)) / span);
     };
-    return radius.value <= 0.0F || edge > 0.5F * footprint.value ? Dual<N>() : edge < -0.5F * footprint.value ? Dual<N>(1.0F) : partial();
+    return radius.value <= 0.0F || edge > 0.5F * footprint ? Dual<N>() : edge < -0.5F * footprint ? Dual<N>(1.0F) : partial();
 }
 
 static inline auto blurred_coverage(const float distance, const float feather) -> float { return normal_survival(distance / metal::max(feather, 0.5F)); }

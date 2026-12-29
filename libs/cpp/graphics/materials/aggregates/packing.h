@@ -704,17 +704,17 @@ struct material_packing::Cover {
     Value climb;
     Value groove;
 
-    static auto offset(const Value& edge, const Value& width) -> Value {
+    static auto offset(const Value& edge, const float width) -> Value {
         const float distance = primal(edge);
-        return metal::abs(distance) < 0.5F * primal(width) ? edge / width : Value(0.5F * metal::sign(distance));
+        return metal::abs(distance) < 0.5F * width ? edge / width : Value(0.5F * metal::sign(distance));
     }
 
-    static auto centroid(const Value& edge, const Value& width) -> Value {
+    static auto centroid(const Value& edge, const float width) -> Value {
         const Value outside = 0.5F + offset(edge, width);
         return 1.5F * width * outside * outside / (1.0F + 2.0F * outside);
     }
 
-    [[gnu::always_inline]] static auto over(const Value& edge, const Value& width, const Value& retained, const Value& loose, const Value& crack, const float fillet, const Value& depth) -> Cover {
+    [[gnu::always_inline]] static auto over(const Value& edge, const float width, const Value& retained, const Value& loose, const Value& crack, const float fillet, const Value& depth) -> Cover {
         using metal::max, metal::min, metal::saturate, metal::smoothstep;
         const Value area = smoothstep(-0.5F, 0.5F, -offset(edge, width)) * retained;
         const Value rise = saturate(1.0F - max(edge, 0.0F) * safe_div(1.0F, fillet));
@@ -1267,9 +1267,8 @@ template <bool Clear, typename Rich, typename... Around>
         const auto resting = [&](const Contact& section, const Dual<2>& plane, const float below) {
             return below == 0.0F ? Dual<2>() : below == base ? -washed : crossing(section.tangent, plane, below, 0.0F);
         };
-        const auto width_of = [](const Dual<2>& edge) { return length(gradient(edge.without_unresolved_variance())); };
-        const auto projected = [&](const Contact& section, const Dual<2>& rise) { return width_of(on_face(section.skin, rise)) / on_face(section.magnitude, rise); };
-        const auto centroid_shift = [&](const Contact& section, const Dual<2>& rise, const Dual<2>& width) {
+        const auto projected = [&](const Contact& section, const Dual<2>& rise) { return metal::length(on_face(section.skin, rise).slope) / section.magnitude.value; };
+        const auto centroid_shift = [&](const Contact& section, const Dual<2>& rise, const float width) {
             return Cover<Dual<2>>::centroid(on_face(section.edge, rise), width) * on_face(section.magnitude, rise);
         };
         const auto crest = [&](const Hit& hit, const Shape& form, const Particle& body) __attribute__((noinline)) {
@@ -1417,7 +1416,7 @@ template <bool Clear, typename Rich, typename... Around>
             const Dual<2> rest = resting(nearest, place.plane, seat);
             const Dual<2> contact_level = place.plane + rest;
             const Dual<2> outline = on_face(nearest.edge, contact_level);
-            const Dual<2> span_at_face = flat || lost ? Dual<2>() : projected(nearest, contact_level);
+            const float span_at_face = flat || lost ? 0.0F : projected(nearest, contact_level);
             const Dual<2> face = touch == seat ? rest : touch == 0.0F ? Dual<2>() : crest(seen.first, form, body);
             const Dual<2> own = touch == seat ? outline : touch > 0.0F ? Dual<2>() : edge_at(body, touch, place.plane + face);
             const auto parted = [&](const Hit& other, const float part) {
@@ -1443,18 +1442,18 @@ template <bool Clear, typename Rich, typename... Around>
             const Dual<2> wall = max(grains.film - wash.clearance, bounds - rounding);
             const Dual<2> meeting = max(1.0F - abs(bounds - wall) * (1.0F / rounding), 0.0F);
             const Dual<2> edge = max(bounds, wall) + squared(meeting) * (0.25F * rounding) + crack;
-            const Dual<2> width = flat || lost ? width_of(edge) : span_at_face;
+            const float width = flat || lost ? metal::length(edge.slope) : span_at_face;
             const Dual<2> visible = resolved(grains);
             const float blend = shape.fading * site.breadth;
             const auto covered = [&](const Dual<2>& reached) __attribute__((always_inline)) {
-                return Cover<Dual<2>>::over(reached + 0.5F * blend, blend > 0.0F ? length(width, Dual<2>(blend)) : width, visible, bond.loose, crack, climb, opened);
+                return Cover<Dual<2>>::over(reached + 0.5F * blend, metal::length(float2(width, blend)), visible, bond.loose, crack, climb, opened);
             };
             const Dual<2> cavity = shape.wall > 0.0F ? cleaved(worn + shape.wall * site.breadth) : Dual<2>(FLT_MAX);
             const auto filled = covered(edge);
             const auto cover = shape.wall > 0.0F ? with<&Cover<Dual<2>>::share>(filled, max(filled.share - covered(cavity).share, 0.0F)) : filled;
             const Dual<2> vacancy = lost ? cover.share : Dual<2>();
             const auto bottom = [&] {
-                const Dual<2> shift = centroid_shift(nearest, place.plane - washed, width_of(outline));
+                const Dual<2> shift = centroid_shift(nearest, place.plane - washed, metal::length(outline.slope));
                 const float limit = metal::max(base, form.reach(normal) - metal::dot(site.center, normal));
                 const float below = body.crossing(normal, limit, base, shift.value);
                 const auto dome = [&] { return below == limit ? place.center - form.reach(normal) : crossing(body.gauge<true>(normal, below).skin, place.plane, below, shift); };
@@ -1534,8 +1533,8 @@ template <bool Clear, typename Rich, typename... Around>
 
 // --- [MINERAL_COMPOSITION]
 
-[[gnu::always_inline]] inline auto material_aggregate::surface(
-    const Aggregate_sample& found, const material_particle_kind& stone, const shading_surface_properties& bed, const float3 host) const -> Particle_mineral {
+[[gnu::always_inline]] inline auto material_aggregate::surface(const Aggregate_sample& found, const material_particle_kind& stone, const shading_surface_properties& bed, const float3 host) const
+    -> Particle_mineral {
     return by_reference<true>([&]() __attribute__((always_inline)) -> Particle_mineral {
         const uint4 words = pcg(uint4(found.element, 5U, 6U, 7U));
         const float4 draw = unit_draws(words);
