@@ -1,1 +1,6 @@
-{ "mcpServers": { "voicebox": { "url": "http://127.0.0.1:17493/mcp/", "headers": { "X-Voicebox-Client-Id": "antigravity" } } } }
+{
+    "mcpServers": {
+        "higgsfield": { "command": "mcp-remote", "args": ["https://mcp.higgsfield.ai/mcp", "--header-command", "higgsfield auth token | jq -Rc '{Authorization: (\"Bearer \" + .)}'", "--no-oauth", "--transport", "http-only"], "timeoutSeconds": 600 },
+        "voicebox": { "url": "http://127.0.0.1:17493/mcp/", "headers": { "X-Voicebox-Client-Id": "antigravity" } }
+    }
+}

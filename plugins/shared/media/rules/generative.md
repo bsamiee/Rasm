@@ -13,7 +13,8 @@ description: "Apply for AI image, video, music, voice, or SVG generation, edits,
 - Submit with `gemini-api video --async`. Save the payer and interaction ID together
 - Resume with `gemini-api video --resume <id>` under the same payer. Keep uploads and downloads there too
 - Read the exact model and operation in the Gemini price list before choosing Batch or Flex
-- Use `higgsfield workspace status` and `model get`. Quote with `generate cost` and keep the generation ID. A quote can upload local files
+- Higgsfield MCP reads the active `higgsfield` login. Select the workspace with `list_workspaces` and `select_workspace`, then read `balance` and `models_explore`. Use the offer and estimate returned for that client and keep the generation ID
+- For CLI work use `higgsfield workspace status` and `model get`. Quote with `generate cost`. A quote can upload local files
 - Close stdin for promptless Higgsfield calls. Read `generate get` or job history before repeating a submission with an unknown result
 - Match the camera and compare openings and silhouettes across frames
 - Keep measured geometry in the render and generated work on separate layers
