@@ -6,7 +6,7 @@ internal import Foundation
 internal import Interface
 internal import MemberwiseInit
 internal import ParametersLayout
-package import Rendering
+internal import Rendering
 public import ShadingLayout
 public import SwiftUI
 internal import simd
