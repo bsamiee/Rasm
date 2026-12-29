@@ -526,7 +526,10 @@ private:
             const id<MTLTexture> from = placed.copied;
             return laid(placed.source, extent).transform([&](id<MTLTexture> into) { return Copy{.from = from, .into = into}; });
         };
-        const auto leaving = [&] { return laid(pictures.back()->cleaned, extent).and_then([&](id<MTLTexture> from) { return copy(std::array{Copy{.from = from, .into = request.output}}); }); };
+        const auto leaving = [&] {
+            const id<MTLTexture> into = request.output;
+            return laid(pictures.back()->cleaned, extent).and_then([&](id<MTLTexture> from) { return copy(std::array{Copy{.from = from, .into = into}}); });
+        };
         const auto prepare = [&](const auto& entry) {
             const auto& [index, pass] = entry;
             return committed(request, pass, layout).and_then([&](oidn::FilterRef filter) { return perform(std::move(filter), index); });
