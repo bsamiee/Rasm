@@ -250,14 +250,22 @@ TEST_CASE("two threads of one library bake what one thread bakes alone", "[nativ
 }
 
 TEST_CASE("a bake holds the same texels at any split and origin", "[native][gpu][materials]") {
-    constexpr Region whole{.texel = 0x1p-10F, .width = 160U, .height = 24U};
     constexpr std::uint32_t across = 120U;
     constexpr std::uint32_t down = 7U;
-    constexpr Region part{.origin = {across * whole.texel, down * whole.texel}, .texel = whole.texel, .width = whole.width - across, .height = whole.height - down};
-    constexpr Region window{.texel = whole.texel, .width = part.width, .height = part.height, .first = {.x = across, .y = down}, .source_width = whole.width, .source_height = whole.height};
+    constexpr float texel = 0x1p-10F;
+    constexpr Region whole{.origin = {across * texel, down * texel}, .texel = texel, .width = 160U, .height = 24U};
+    constexpr Region part{
+        .origin = whole.origin,
+        .texel = whole.texel,
+        .width = whole.width - across,
+        .height = whole.height - down,
+        .first = {.x = across, .y = down},
+        .source_width = whole.width,
+        .source_height = whole.height
+    };
     each_case([&](const Case& tried, material_program& program) {
         const auto first = baked(program, whole);
-        const auto second = baked(program, tried.chain.back().stage == "material_weathering" ? window : part);
+        const auto second = baked(program, part);
         const auto moved = std::ranges::count_if(std::views::indices(second.values.size()), [&](std::size_t at) {
             const std::size_t property = at % Baked::lanes;
             const std::size_t x = at / Baked::lanes % part.width;
