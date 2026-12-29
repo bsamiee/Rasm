@@ -132,6 +132,7 @@ TEST_CASE("Pixels carry the light of the stored elements at any resolution", "[n
             effect_population_layer layer{.population = population, .sprite = {}};
             layer.sprite.additivity = 1;
             layer.sprite.colors = 1;
+            const auto backdrop = image.solid({0, 0, 0, 1}, side, side);
             return image.pass(
                 {.entry = "effect_population_layer",
                     .buffers =
@@ -139,7 +140,7 @@ TEST_CASE("Pixels carry the light of the stored elements at any resolution", "[n
                             {.index = 1, .buffer = image.uniform(layer)},
                             {.index = 2, .buffer = image.uniform(std::array{white, white})},
                             {.index = 3, .buffer = image.uniform(MTLResourceID{})}},
-                    .textures = {{.index = 1, .texture = image.solid({0, 0, 0, 1}, side, side)}}});
+                    .textures = {{.index = 1, .texture = backdrop}, {.index = 2, .texture = backdrop}}});
         });
         const auto total = std::ranges::fold_left(seen | std::views::transform([](const auto& texel) static { return static_cast<double>(texel[0]); }), 0.0, std::plus{}) * pixel * pixel;
         CAPTURE(side);
