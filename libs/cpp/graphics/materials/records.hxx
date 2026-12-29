@@ -28,6 +28,7 @@
 #include "design.h"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/shading/fields/pictures.h"
+#include "graphics/vector/scrolls.h"
 #include "library.h"
 
 #pragma clang assume_nonnull begin
@@ -55,6 +56,13 @@ struct Refusal : scheduling::Failure {
 struct Step;
 
 struct Value;
+
+struct Scroll_drawing {
+    vector_scroll scroll{};
+    std::string region{};
+    std::string leaf{};
+    float unit{1.0F};
+};
 
 struct Record {
     const Definition* _Nullable definition{};
@@ -223,7 +231,7 @@ struct Importer {
 
     auto step(const material_node& node, const std::string& place) const -> std::expected<Step, Refusal>;
 
-    auto source(std::uint32_t number, const std::string& place) const -> std::expected<Source, Refusal>;
+    auto source(std::uint32_t number, const std::string& at) const -> std::expected<Source, Refusal>;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -234,7 +242,7 @@ auto index_of(std::string_view token) -> std::optional<std::size_t>;
 
 // --- [REFUSING]
 
-auto refused(material_refusal kind, const std::string& place, std::string_view reason, std::array<double, 2U> fits = {}, double value = 0.0, std::uint32_t row = 0U) -> std::unexpected<Refusal>;
+auto refused(material_refusal kind, const std::string& place, std::string_view reason, std::array<double, 2U> limits = {}, double value = 0.0, std::uint32_t row = 0U) -> std::unexpected<Refusal>;
 
 auto unfit(const glz::generic& value, const std::string& place, std::string_view reason) -> std::unexpected<Refusal>;
 
@@ -253,6 +261,8 @@ auto word_number(std::string_view word) -> std::uint32_t;
 auto write_count(std::uint32_t& held, const glz::generic& value, const std::string& place, std::uint32_t least, std::uint32_t most) -> std::expected<void, Refusal>;
 
 auto write_text(std::string& held, const glz::generic& value, const std::string& place) -> std::expected<void, Refusal>;
+
+auto parsed(std::string_view text) -> std::expected<glz::generic, Refusal>;
 
 auto read_object(const glz::generic::object_t& stated, const std::string& place, std::string_view whole, const std::vector<Object_member>& known) -> std::expected<void, Refusal>;
 

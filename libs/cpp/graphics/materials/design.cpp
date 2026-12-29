@@ -1,7 +1,6 @@
 #include "design.hxx"
 
 #include <glaze/json/generic_fwd.hpp>
-#include <glaze/json/read.hpp>
 #include <magic_enum/magic_enum.hpp>
 
 #include <algorithm>
@@ -24,7 +23,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -36,6 +34,7 @@
 #include "design.h"
 #include "following.hxx"
 #include "graphics/scheduling/errors.hxx"
+#include "graphics/scheduling/queue.h"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/pictures.h"
@@ -231,12 +230,6 @@ auto decoded(const Catalog& catalog, Document& held, const glz::generic& value, 
                                        {.name = "source", .read = std::bind_front(write_text, std::ref(held.source))}});
 }
 
-auto parsed(std::string_view text) -> std::expected<glz::generic, Refusal> {
-    glz::generic made{};
-    const auto fault = glz::read<glz::opts{.null_terminated = false}>(made, text);
-    return fault ? refused(material_refusal_malformed, {}, std::format("is no JSON: {}", glz::format_error(fault, text))) : std::expected<glz::generic, Refusal>{std::move(made)};
-}
-
 // --- [ENCODING]
 
 auto step_json(const Step& held) -> glz::generic { return json_of(held); }
@@ -400,7 +393,7 @@ struct Builder {
     auto numbering(Laying& laying) -> Numbering {
         return {
             .field = [this, &laying](const Source& held, const std::string& place) { return source(held, laying, place); },
-            .surface = [this, &laying](const std::string& name, const std::string& place) -> std::expected<std::uint32_t, Refusal> { return surface(name, laying, place); },
+            .surface = [&laying](const std::string& name, const std::string& place) -> std::expected<std::uint32_t, Refusal> { return surface(name, laying, place); },
             .fields = [this] { return std::span<const Node>{made.fields}; },
             .seed = document.get().seed,
         };
@@ -443,7 +436,9 @@ struct Builder {
                 return static_cast<std::uint32_t>(made.fields.size());
             });
         };
-        return step.record.definition->role == material_role_field ? add() : refused(material_refusal_unfit, place, std::format("is {}, no field", step.record.definition->name));
+        return step.record.definition == nullptr                     ? refused(material_refusal_absent, place, "has no field definition")
+               : step.record.definition->role == material_role_field ? add()
+                                                                     : refused(material_refusal_unfit, place, std::format("is {}, no field", step.record.definition->name));
     }
 
     auto node(Record record, Laying& laying, const std::string& place) -> std::expected<Node, Refusal> {
@@ -499,7 +494,7 @@ struct Builder {
 
     // --- [STAGES]
 
-    auto surface(const std::string& name, const Laying& laying, const std::string& place) -> std::expected<std::uint32_t, Refusal> {
+    static auto surface(const std::string& name, const Laying& laying, const std::string& place) -> std::expected<std::uint32_t, Refusal> {
         const auto known = laying.surfaces.find(name);
         return known != laying.surfaces.end() ? std::expected<std::uint32_t, Refusal>{known->second}
                                               : refused(material_refusal_unknown, place, std::format("is \"{}\", no surface an earlier stage made. {}", name, offered(name, keys_of(laying.surfaces))));
@@ -711,7 +706,7 @@ auto renamed_place(const Document& held, const Document& next, const std::string
     const auto words = tokens(stated);
     const auto number = [](const Document& document, const glz::generic& root, std::span<const std::string> steps) static {
         const auto place = tokens(whole_place(document, place_of(steps)));
-        return found(root, place).transform([&](const glz::generic&) { return by_number(root, place); });
+        return found(root, place) ? std::optional{by_number(root, place)} : std::nullopt;
     };
     return place_of(std::ranges::fold_left(words, std::vector<std::string>{}, [&](std::vector<std::string> made, const std::string& word) {
         const auto stood = word == before ? number(held, mine, std::span{words}.first(made.size() + 1U)) : std::nullopt;
@@ -1168,10 +1163,8 @@ auto built(const Catalog& catalog, const Document& document) -> std::expected<Bu
 
 auto textured(Built made, const material_instance& instance) -> Built {
     const auto textures = data::outcomes::borrowed(instance.textures, instance.texture_count);
-    auto slots = std::views::concat(made.nodes, made.fields)
-                 | std::views::transform([](Node& node) static { return node.made.pictures | std::views::transform([&node](const Picture_slot& slot) { return node.made.at(slot.at); }); })
-                 | std::views::join;
-    std::ranges::for_each(std::views::zip(slots, textures), [](const auto& pair) static -> void {
+    const auto pictures = [](Node& node) static { return node.made.pictures | std::views::transform([&node](const Picture_slot& slot) { return node.made.at(slot.at); }); };
+    std::ranges::for_each(std::views::zip(std::views::concat(made.nodes, made.fields) | std::views::transform(pictures) | std::views::join, textures), [](const auto& pair) static -> void {
         const auto& [record, given] = pair;
         auto slot = got<field_picture_slot>(record);
         slot.texture = given != nullptr ? given : slot.texture;
@@ -1344,11 +1337,13 @@ extern "C" auto material_design_weave_read(const material_design* design, const 
 }
 
 extern "C" auto material_design_changes_read(const material_design* design, const material_design* other, const char* _Nullable* _Nullable places, size_t capacity) noexcept -> size_t {
-    std::vector<std::string> made{};
-    differences(document_json(design->document), document_json(other->document), {}, made);
-    std::ranges::for_each(
-        std::views::zip(made, borrowed(places, std::min(capacity, made.size()))), [&](const auto& row) -> void { std::get<1>(row) = design->catalog->kept(std::get<0>(row)).c_str(); });
-    return made.size();
+    return contain([&] -> std::expected<std::size_t, scheduling::Failure> {
+        std::vector<std::string> made{};
+        differences(document_json(design->document), document_json(other->document), {}, made);
+        std::ranges::for_each(
+            std::views::zip(made, borrowed(places, std::min(capacity, made.size()))), [&](const auto& row) -> void { std::get<1>(row) = design->catalog->kept(std::get<0>(row)).c_str(); });
+        return made.size();
+    }).value_or(0UZ);
 }
 
 extern "C" auto material_design_destroy(material_design* _Nullable design) noexcept -> void { std::default_delete<material_design>{}(design); }
