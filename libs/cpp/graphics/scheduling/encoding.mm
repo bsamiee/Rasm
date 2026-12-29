@@ -459,10 +459,10 @@ auto copying(const Command_slot& frame, Earlier& model) -> std::expected<id<MTLB
 auto leave(Command_slot& frame, Latest& model, std::span<const Storage> accesses, id<MTLFence> _Nullable fence, std::invocable auto operation) -> std::expected<void, Failure> {
     const auto fences = filled(fence);
     frame.order(accesses);
-    std::ranges::for_each(fences, [&](id<MTLFence> held) { [model.encoder updateFence:held afterEncoderStages:MTLStageAll]; });
+    std::ranges::for_each(fences, [&](id<MTLFence> held) { [model.encoder updateFence:held afterEncoderStages:work_stages]; });
     close(model, true);
     return std::invoke(std::move(operation)).and_then([&] { return open(model); }).transform([&] {
-        std::ranges::for_each(fences, [&](id<MTLFence> held) { [model.encoder waitForFence:held beforeEncoderStages:MTLStageAll]; });
+        std::ranges::for_each(fences, [&](id<MTLFence> held) { [model.encoder waitForFence:held beforeEncoderStages:work_stages]; });
     });
 }
 
@@ -902,7 +902,7 @@ auto Command_slot::begin(Commands given) -> std::expected<void, Failure> {
     return into.visit<std::expected<void, Failure>>(data::outcomes::Overloaded{
         [&](Latest& model) {
             const auto opened = model.pass != nil ? std::expected<void, Failure>{} : scheduling::open(model);
-            [model.encoder barrierAfterEncoderStages:MTLStageAll beforeEncoderStages:MTLStageAll visibilityOptions:every_write];
+            [model.encoder barrierAfterEncoderStages:work_stages beforeEncoderStages:work_stages visibilityOptions:every_write];
             stamp(*this, model, 0U);
             return opened;
         },
@@ -917,7 +917,7 @@ auto Command_slot::end(bool holds) -> void {
     into.visit(data::outcomes::Overloaded{
         [&](Latest& model) {
             const id<MTL4CommandBuffer> buffer = model.commands != nil ? model.commands : model.pass != nil ? model.pass.commandBuffer : model.encoder.commandBuffer;
-            [model.encoder barrierAfterEncoderStages:MTLStageAll beforeEncoderStages:MTLStageAll visibilityOptions:every_write];
+            [model.encoder barrierAfterEncoderStages:work_stages beforeEncoderStages:work_stages visibilityOptions:every_write];
             stamp(*this, model, 1U);
             close(model, holds);
             [resident commit];

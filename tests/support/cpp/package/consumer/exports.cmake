@@ -3,8 +3,12 @@ cmake_minimum_required(VERSION 4.5)
 # --- [INTERFACE] ------------------------------------------------------------------------
 
 list(TRANSFORM sysroot PREPEND "-isysroot;")
+set(language c-header)
+if(library MATCHES "[.]dylib$")
+    set(language objective-c-header)
+endif()
 execute_process(
-    COMMAND "${compiler}" -extract-api -x c-header -std=c2y ${sysroot} -I "${include}" --product-name=interface ${headers} -o -
+    COMMAND "${compiler}" -extract-api -x ${language} -std=c2y ${sysroot} -I "${include}" --product-name=interface ${headers} -o -
     OUTPUT_VARIABLE interface
     COMMAND_ERROR_IS_FATAL ANY
 )
@@ -38,5 +42,5 @@ list(REMOVE_ITEM undefined ${exported})
 if(NOT exported OR undeclared OR undefined)
     list(JOIN undeclared "\n  " undeclared)
     list(JOIN undefined "\n  " undefined)
-    message(FATAL_ERROR "${library} exports other functions than its installed C headers declare\nexported alone:\n  ${undeclared}\ndeclared alone:\n  ${undefined}")
+    message(FATAL_ERROR "${library} exports other functions than its installed headers declare\nexported alone:\n  ${undeclared}\ndeclared alone:\n  ${undefined}")
 endif()
