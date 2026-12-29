@@ -7,6 +7,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+constant bool gate_marked_stated [[function_constant(imaging_film_gate_constant_marked)]];
 constant bool gate_drawn_stated [[function_constant(imaging_film_gate_constant_drawn)]];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -90,8 +91,13 @@ template <typename Record, imaging_film_place Place>
     const Film_marked marked{record.marking, Place, Film_rows::after(&settings + 1, record.marking), {drawings, guide}, rolled(record)};
     const float2 half_box = 0.5F * float2(group);
     const float2 middle = float2(at - within) + half_box;
-    const auto marks = listed_marks(marked, Place == imaging_film_place_gate ? frame.passing(middle) : frame.point(middle), half_box * frame.pixel, {lane, group.x * group.y}, count, found);
-    output.write(drawn_film(record, graphics::shading::sample_position(at), film, marked.rows, marks), at);
+    const auto drawn = [&](const auto& marks) { return drawn_film(record, graphics::shading::sample_position(at), film, marked.rows, marks); };
+    const auto worn = [&] {
+        const float2 center = Place == imaging_film_place_gate ? frame.passing(middle) : frame.point(middle);
+        return drawn(listed_marks(marked, center, half_box * frame.pixel, {lane, group.x * group.y}, count, found));
+    };
+    const bool clean = Place == imaging_film_place_gate && is_function_constant_defined(gate_marked_stated) && !gate_marked_stated;
+    output.write(clean ? drawn([](const float2, const auto) { return float4(0.0F); }) : worn(), at);
 }
 
 INSTANTIATE("imaging_film_damage", kernel, marked_film, imaging_film_damage, imaging_film_place_strip);

@@ -317,7 +317,7 @@ auto passed_through(Plan& plan, const Fitted_gate& held, const Supplied_marks& m
             output,
             {.resources = {light, marks.drawings, marks.guide},
                 .records = {marked(held.gate, held.wear, held.gate.marking.frame)},
-                .constants = {constant(imaging_film_gate_constant_drawn, drawn)},
+                .constants = {constant(imaging_film_gate_constant_drawn, drawn), constant(imaging_film_gate_constant_marked, held.wear.mark_count > 0U)},
                 .reach = seen_through(held.gate, drawn)});
     };
     return light != Resource::none && (held.fitted || moves(held.gate)) ? moving() : light;

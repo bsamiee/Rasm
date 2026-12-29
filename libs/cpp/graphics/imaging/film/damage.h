@@ -141,7 +141,8 @@ typedef struct SUBJECT(motion) imaging_film_slip {
 } imaging_film_slip;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_film_gate_constant : uint32_t {
-    imaging_film_gate_constant_drawn MEANING("1 where the light comes from film whose grain is drawn already, which a move by part of a pixel then keeps")
+    imaging_film_gate_constant_drawn MEANING("1 where the light comes from film whose grain is drawn already, which a move by part of a pixel then keeps"),
+    imaging_film_gate_constant_marked MEANING("1 where marks on the gate can cast a shadow")
 } imaging_film_gate_constant;
 
 typedef struct SUBJECT(motion) imaging_film_gate {
