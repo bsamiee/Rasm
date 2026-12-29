@@ -330,6 +330,8 @@ auto limits::expect_controls_shown(std::string_view stage, std::initializer_list
         bool varies{};
         bool readable{};
         bool visible{};
+
+        auto shown() const -> bool { return visible || (!varies && readable); }
     };
 
     std::map<std::string, Observation> shown;
@@ -352,7 +354,7 @@ auto limits::expect_controls_shown(std::string_view stage, std::initializer_list
             auto path = control.path;
             std::erase_if(path, [](char letter) static { return letter >= '0' && letter <= '9'; });
             auto& observed = shown[path];
-            observed.varies = std::ranges::contains(varying, path);
+            observed.varies = std::ranges::binary_search(varying, path);
             const auto readable = [&](const material_design& design) {
                 const auto& graph = *material_design_graph_read(&design);
                 const auto same = [&](const material_node& node) {
@@ -380,7 +382,7 @@ auto limits::expect_controls_shown(std::string_view stage, std::initializer_list
     };
     std::ranges::for_each(looks(record), look);
     const auto shipped = listed<material_library_chains_read, material_chain>();
-    const auto needed = [&](std::string_view) { return !std::ranges::all_of(shown | std::views::values, &Observation::visible); };
+    const auto needed = [&](std::string_view) { return !visible_stage() || !std::ranges::all_of(shown | std::views::values, &Observation::shown); };
     std::ranges::for_each(chains | std::views::take_while(needed), [&](std::string_view name) {
         const auto chain = std::ranges::find(shipped, name, [](const material_chain& held) static { return std::string_view{held.name}; });
         std::ranges::for_each(laid_in(record, *chain), look);
@@ -388,7 +390,7 @@ auto limits::expect_controls_shown(std::string_view stage, std::initializer_list
     std::ranges::for_each(shown, [](const auto& control) static {
         const auto& [path, observed] = control;
         CAPTURE(path, observed.varies, observed.readable);
-        CHECK((observed.visible || (!observed.varies && observed.readable)));
+        CHECK(observed.shown());
     });
     CHECK((shown.empty() || visible_stage()));
 }
