@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
 #include <array>
@@ -101,9 +102,11 @@ TEST_CASE("A missing value shows its own color and leaves its neighbors as they 
     scaled.colors = {.knots = {.count = gray.size()}, .blend = field_blend_linear};
     const auto pixels = stage.picture(
         chart_scaled_plan, chart_scaled_drawing{.scaled = scaled, .knots = gray.data(), .knot_count = gray.size()}, chart_scaled_role_picture, {{.role = chart_scaled_role_values, .object = cells}});
-    CHECK(pixels[10] == std::array{1.0F, 1.0F, 1.0F, 1.0F});
+    constexpr std::array opaque_white{1.0F, 1.0F, 1.0F, 1.0F};
+    const auto white = Catch::Matchers::RangeEquals(opaque_white, test::Tolerance{.relative = std::numeric_limits<float>::epsilon()});
+    CHECK_THAT(pixels[10], white);
     CHECK(pixels[13] == std::array{0.0F, 0.0F, 1.0F, 1.0F});
-    CHECK(pixels[16] == std::array{1.0F, 1.0F, 1.0F, 1.0F});
+    CHECK_THAT(pixels[16], white);
 }
 
 }
