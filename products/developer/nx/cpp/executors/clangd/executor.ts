@@ -1,8 +1,8 @@
-import { relative, resolve } from 'node:path';
+import { posix, resolve } from 'node:path';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Console, Effect, Schema, Struct } from 'effect';
+import { Array, Console, Effect, FileSystem, Schema, Struct } from 'effect';
 import { Clangd } from '#/clangd';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -13,12 +13,26 @@ const clangdExecutor = executor(
     }),
     function* ({ __unparsed__: words, database }, { root, parallel }) {
         const { files, diagnose } = yield* Clangd(root, parallel, database);
+        const fs = yield* FileSystem.FileSystem;
+        const workspace = yield* Effect.cached(fs.realPath(root));
+        const inputs = new Set(files);
         const matches = yield* Effect.validate(Array.dedupe(words), (word) => {
-            const path = relative(root, resolve(root, word));
-            return Array.match(
-                files.filter((file) => NxWorkspace.isContained(path) && NxWorkspace.isContained(relative(path, file))),
-                { onEmpty: () => Effect.fail(NxError.of({ _tag: 'Refused', detail: 'no clangd inputs match this path' }, word)), onNonEmpty: Effect.succeed },
+            const absolute = resolve(root, word);
+            const path = NxWorkspace.relativize(root, absolute);
+            const refused = () => NxError.of({ _tag: 'Refused', detail: 'no clangd inputs match this path' }, word);
+            const target = NxWorkspace.isContained(path) ? fs.realPath(absolute).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.fail(refused()))) : Effect.fail(refused());
+            const linked = Effect.all([workspace, target]).pipe(
+                Effect.map(([base, real]) => NxWorkspace.relativize(base, real)),
+                Effect.filterOrFail(NxWorkspace.isContained, refused),
+                Effect.map((source) =>
+                    files.flatMap((file) => {
+                        const suffix = posix.relative(source, file);
+                        return NxWorkspace.isContained(suffix) ? [posix.join(path, suffix)] : [];
+                    }),
+                ),
+                Effect.filterOrFail(Array.isArrayNonEmpty, refused),
             );
+            return inputs.has(path) ? Effect.succeed([path]) : linked;
         });
         const chosen = Array.match(matches, { onEmpty: () => files, onNonEmpty: (groups) => Array.dedupe(groups.flat()) });
         const told = yield* Effect.forEach(chosen, diagnose, { concurrency: parallel });

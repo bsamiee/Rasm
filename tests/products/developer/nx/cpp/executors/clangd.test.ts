@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { clangdExecutor } from '@rasm/nx-cpp/executors/clangd/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
@@ -69,6 +69,15 @@ printf '%s\\n' '{"modules":[],"translation-units":[{"commands":[{"file-deps":["r
     await read({ command });
 
     expect(scans()).toBe(first.repeat(2));
+});
+
+test('uses the editor path and its compile flags through a linked directory', async ({ workspace, graphed }) => {
+    const graph = await graphed({ ...TREE, '.clangd': 'If: { PathMatch: "headers/.*" }\nCompileFlags: { Add: [-Wunused-variable] }\n', 'core/apart.cpp': 'int apart() { int unused = 1; return 2; }\n' }, LINT);
+    symlinkSync(join(workspace.root, 'core'), join(workspace.root, 'headers'), 'junction');
+    workspace.committed();
+    const selected = workspace.execute(clangdExecutor, { graph, project: 'kit', target: 'check--cpp-clangd' }, { __unparsed__: ['headers/apart.cpp'] });
+
+    await expect(selected).rejects.toSatisfy(matchError(/headers\/apart\.cpp:1:19: warning: Unused variable 'unused'/v));
 });
 
 it('refuses a file clangd shows a finding in', async ({ reading }) => {
