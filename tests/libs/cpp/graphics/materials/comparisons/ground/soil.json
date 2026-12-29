@@ -120,24 +120,21 @@
         "reference": "Cracked Clay Playa Dry Lakebed Ground_12355_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "playa_silt", "fines": { "body": { "color": [0.281, 0.213, 0.167] }, "speckle": 0.135, "relief": 0.000111, "pitch": 0.008, "mottle": 0.078 }, "swell": { "amplitude": 0.00112 } },
+            { "stage": "material_bed", "base": "playa_silt", "fines": { "body": { "color": [0.259, 0.188, 0.152] }, "speckle": 0.135, "relief": 0.00022, "pitch": 0.008, "mottle": 0.117 }, "swell": { "amplitude": 0.00112 } },
             {
                 "stage": "material_shrinkage",
                 "base": "lake_bed",
                 "depth": 0.017,
-                "loss": 0.022,
-                "cycles": 7,
-                "curl": 0.66,
+                "loss": 0.017,
+                "cycles": 10,
+                "curl": 0.19,
                 "pattern": {
-                    "network": { "walls": { "amplitude": 0.016, "wavelength": 0.85, "hurst": 0.65, "finest": 0.136 }, "maturity": 0.81, "attitude": { "strike": 0.64 }, "spread": 0.81, "aperture_spread": 1.032, "spacing": 1.25, "length": 1.33, "rounding": 0.23, "finest": 0.63, "scaling": 1.23 },
-                    "motion": { "rise": 0.00098, "tilt": 0.006 },
-                    "filling": { "body": { "color": [0.124, 0.092, 0.072] }, "open": 0.179, "margin": { "color": [0.17, 0.119, 0.083] }, "margin_width": 0.0024, "opacity": 0.39 },
-                    "chips": { "size": 0.002, "share": 0.11, "gathering": 0.002 }
+                    "network": { "walls": { "amplitude": 0.024, "wavelength": 0.85, "hurst": 0.65, "finest": 0.084 }, "maturity": 0.81, "attitude": { "strike": 0.64 }, "spread": 0.81, "aperture_spread": 0.61, "spacing": 1.25, "length": 1.33, "rounding": 0.11, "finest": 0.63, "scaling": 1.24 },
+                    "motion": { "rise": 0.00042, "tilt": 0.0046 },
+                    "filling": { "body": { "color": [0.078, 0.044, 0.027] }, "open": 0.31, "margin": { "color": [0.17, 0.119, 0.083] }, "margin_width": 0.0011, "opacity": 0.56 },
+                    "chips": { "size": 0.002, "share": 0.26, "gathering": 0.002 }
                 },
-                "spacing": 0.098,
-                "loosened": 2.5,
-                "curl_patch": 0.081,
-                "curl_spread": 0.31
+                "spacing": 0.095
             },
             { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.069, 0.07, 0.074] } } }
         ]
