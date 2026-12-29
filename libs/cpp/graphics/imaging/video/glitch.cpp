@@ -61,7 +61,7 @@ auto planned(const imaging_glitch& asked, const scheduling_request& request) -> 
                 texture(1U, plan.required(imaging_glitch_role_picture, any)),
                 texture(2U, plan.supplied(imaging_glitch_role_motion, any_size(any))),
                 texture(3U, wanted(imaging_glitch_role_moves, plan.picture(scheduling_format_rgba32_float)), scheduling_access_written)},
-            {.records = {Record{asked.glitch}, Record{chain.bytes}, Record{asked.pixels}}, .constants = {chain.form}, .handles = chain.handles(plan, imaging_glitch_role_followed, 1U)});
+            {.records = {Record{asked.glitch}, Record{chain.bytes}, Record{asked.pixels}}, .constants = {chain.form, chain.kinds}, .handles = chain.handles(plan, imaging_glitch_role_followed, 1U)});
         return plan;
     });
 }

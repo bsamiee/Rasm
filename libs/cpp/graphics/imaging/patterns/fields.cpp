@@ -86,7 +86,7 @@ auto planned(const imaging_field_picture& picture, const scheduling_request& req
                 };
                 plan.add({.function = "shading_fields_plane", .grid = {texels(request.width, level), texels(request.height, level), 1U}, .cut = scheduling_axis_flags_all},
                     {target},
-                    {.records = {Record{chain.bytes}, Record{grid_of(picture, request, level)}, Record{output}}, .handles = handles});
+                    {.records = {Record{chain.bytes}, Record{grid_of(picture, request, level)}, Record{output}}, .constants = {chain.kinds}, .handles = handles});
             });
             return plan;
         });

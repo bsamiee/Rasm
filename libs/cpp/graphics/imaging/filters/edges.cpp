@@ -250,7 +250,7 @@ auto drawn(const imaging_contours& contours, const scheduling_request& request) 
             last ? as_role(imaging_contour_role_drawing, plan.picture(scheduling_format_any)) : plan.picture(scheduling_format_rgba16_float),
             {.resources = {labels, marks, held.layer, last ? under : Resource::none},
                 .records = {Record{stroke.line}, Record{sheet}, Record{chain.bytes}},
-                .constants = {chain.form},
+                .constants = {chain.form, chain.kinds},
                 .handles = chain.handles(plan, held.picture, 2U),
                 .reach = read.value_or(std::vector<Reach>{})});
         return Drawn{.marks = marks, .layer = layer, .mark = held.mark + stroke.marks, .picture = held.picture + chain.pictures};

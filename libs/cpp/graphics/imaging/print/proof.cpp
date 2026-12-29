@@ -641,7 +641,7 @@ auto exposed(Plan& plan, const Shop& shop, const Exposing& from, const Sheet_vie
             finished ? as_role(imaging_print_role_edges, content) : content,
             {.resources = with_rows({from.tones, from.thresholds, from.bends, place}, from.rows),
                 .records = {seen(shop, view), Record{shop.fields.bytes}},
-                .constants = {named, shop.fields.form, shop.marks},
+                .constants = {named, shop.fields.form, shop.fields.kinds, shop.marks},
                 .handles = shop.fields.handles(plan, imaging_print_role_followed, 1U),
                 .reach = distant ? std::vector<Reach>{} : std::move(reads)});
     };
@@ -690,7 +690,7 @@ auto pressed(Plan& plan, const Shop& shop, const Exposing& from, const Sheet_vie
                     from.toner,
                     pooled ? form : Resource::none},
             .records = {seen(shop, view), Record{shop.fields.bytes}},
-            .constants = {shop.fields.form},
+            .constants = {shop.fields.form, shop.fields.kinds},
             .handles = shop.fields.handles(plan, imaging_print_role_followed, 1U),
             .reach = {Reach{}, near_plate(shop, view, brush / shop.proof.process.texel_size), scheduling::around(1U), Reach{}, Reach{}, Reach{}, bends(shop) ? everywhere : toner}});
     const auto refuses = [&](const imaging_print_plate& plate) { return !(finished && plan.holds(imaging_print_role_impressions)) && plate.ink.refusal > 0.0F; };
@@ -713,7 +713,7 @@ auto expose_bits(Plan& plan, const Shop& shop, imaging_plate_setter setter, cons
         as_role(imaging_print_role_bits, stacked(scheduling_format_r8_unorm, columns, rows, shop.proof.process.count)),
         {.resources = with_rows({from.tones, from.thresholds, Resource::none, from.bends, labels}, from.rows),
             .records = {plated(shop, shop.proof.process), Record{shop.fields.bytes}, Record{setter}},
-            .constants = {shop.fields.form, shop.marks},
+            .constants = {shop.fields.form, shop.fields.kinds, shop.marks},
             .handles = shop.fields.handles(plan, imaging_print_role_followed, 1U)});
 }
 
@@ -781,7 +781,7 @@ auto surfaced(Plan& plan, const Shop& shop, const Sheet_view& view, const Sheet_
                     plan.supplied(imaging_print_role_stock),
                     plan.supplied(imaging_print_role_stock_light)},
             .records = {seen(shop, view), seen(shop, films.around), listed(shop), Record{shop.fields.bytes}},
-            .constants = {shop.fields.form},
+            .constants = {shop.fields.form, shop.fields.kinds},
             .handles = shop.fields.handles(plan, imaging_print_role_followed, 3U),
             .reach = {Reach{}, bends(shop) ? everywhere : Reach{}, Reach{}, Reach{}, scattered, Reach{}, neighbor, scheduling::around(1U), Reach{}, Reach{}, Reach{}, neighbor, neighbor, neighbor}});
 }

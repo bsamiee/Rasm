@@ -52,7 +52,7 @@ auto planned(const imaging_selection& selection, const scheduling_request& reque
         const auto picture = plan.supplied(imaging_selection_role_picture);
         plan.output({.function = "imaging_selection_matte"},
             as_role(imaging_selection_role_matte, plan.picture(scheduling_format_r16_unorm)),
-            {.resources = {picture}, .records = {Record{chain.bytes}, Record{selection.canvas}}, .handles = std::move(handles)});
+            {.resources = {picture}, .records = {Record{chain.bytes}, Record{selection.canvas}}, .constants = {chain.kinds}, .handles = std::move(handles)});
         return plan;
     });
 }

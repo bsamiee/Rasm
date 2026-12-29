@@ -32,7 +32,7 @@ TEST_CASE("A spherical pit sees the sky through its opening alone, equally from 
         const auto pitch = static_cast<float>(texel);
         const imaging_relief_domain domain{.texel_size = {pitch, pitch}, .across = shading_texture_wrap_clamp, .down = shading_texture_wrap_clamp};
         const imaging_relief_sky_view settings{.radius = 64.0F * pitch, .slices = 16U, .steps = 24U};
-        image.each_pixel(image.pass("imaging_relief_sky_view", {heights}, {image.uniform(settings), image.uniform(domain)}), [&](std::size_t x, std::size_t y, const auto& observed) {
+        image.each_pixel(image.pass("imaging_relief_sky_view", {heights, nil, nil}, {image.uniform(settings), image.uniform(domain)}), [&](std::size_t x, std::size_t y, const auto& observed) {
             const double at = reach(x, y);
             const double inward = ((double{observed[0]} * ((0.5 * side) - 0.5 - static_cast<double>(x))) - (double{observed[1]} * ((0.5 * side) - 0.5 - static_cast<double>(y)))) / at;
             CAPTURE(depth, texel, x, y);

@@ -806,6 +806,7 @@ struct Field_chain {
     std::vector<std::byte> bytes;
     std::uint32_t pictures;
     scheduling_constant form;
+    scheduling_constant kinds;
 
     auto handles(Plan& plan, std::uint32_t first_role, std::size_t record, std::size_t start = 0UZ) const -> std::vector<Handle> {
         const auto table = start + bytes.size() - pictures * sizeof(std::uint64_t);
@@ -823,7 +824,19 @@ inline constexpr auto chain_of = [](const void* _Nullable fields) static {
     std::vector<std::byte> bytes(std::from_range, stated(header.bytes));
     bytes.resize(std::max(bytes.size(), sizeof(header)) + header.pictures * sizeof(std::uint64_t));
     const auto form = header.steps == 0U ? field_chain_form_none : header.form;
-    return Field_chain{.bytes = std::move(bytes), .pictures = header.pictures, .form = constant(field_form_constant, form)};
+    struct Steps {
+        std::span<const std::byte> rest;
+        std::uint32_t kinds{};
+    };
+    const auto advance = [](Steps held, std::uint32_t) static {
+        field_step step{};
+        std::ranges::copy(held.rest.first(std::min(held.rest.size(), sizeof(step))), std::as_writable_bytes(std::span{&step, 1UZ}).begin());
+        const auto kind = step.type > 0U && step.type <= std::numeric_limits<std::uint32_t>::digits ? field_kind_bit(step.type) : 0U;
+        return Steps{held.rest.subspan(std::min<std::size_t>(held.rest.size(), step.stride)), held.kinds | kind};
+    };
+    const auto records = std::span{bytes}.subspan(sizeof(header));
+    const auto kinds = std::ranges::fold_left(std::views::indices(std::min(header.steps, std::uint32_t{field_steps_limit})), Steps{records}, advance).kinds;
+    return Field_chain{.bytes = std::move(bytes), .pictures = header.pictures, .form = constant(field_form_constant, form), .kinds = constant(field_kinds_constant, kinds)};
 };
 
 inline auto answered(const std::expected<void, scheduling_refusal>& found, std::optional<scheduling_refusal&> refusal) noexcept -> bool {

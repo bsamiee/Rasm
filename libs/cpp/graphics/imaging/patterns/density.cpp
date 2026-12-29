@@ -47,7 +47,7 @@ auto planned(const imaging_density& density, const scheduling_request& request) 
                 as_role(imaging_density_role_shown, plan.picture(scheduling_format_any)),
                 {.resources = {colors, glow},
                     .records = {Record{density.picture}, Record{density.canvas}, Record{chain.bytes}},
-                    .constants = {chain.form},
+                    .constants = {chain.form, chain.kinds},
                     .handles = std::move(handles),
                     .reach = {Reach{}, Reach{}}});
             return plan;

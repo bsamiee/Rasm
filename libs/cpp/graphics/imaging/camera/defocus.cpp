@@ -230,7 +230,7 @@ auto measured_radius(Plan& plan, const imaging_defocus_shot& shot, const imaging
             radius == Resource::none ? as_role(imaging_defocus_role_radius, made) : made,
             {.resources = {depth, radius, share},
                 .records = {Record{shot.defocus}, Record{chain.bytes}, Record{finest}},
-                .constants = {chain.form},
+                .constants = {chain.form, chain.kinds},
                 .handles = chain.handles(plan, imaging_defocus_role_followed, 1U),
                 .reach = {Reach{}, Reach{}, Reach{}}});
     };

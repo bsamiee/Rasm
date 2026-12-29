@@ -81,7 +81,7 @@ auto converted(Plan& plan, Resource picture, const shading_color_pixel& from, co
 
 auto followed(Plan& plan, const imaging_codec& clip) -> Reads {
     const auto chain = chain_of(clip.fields);
-    return {.records = {Record{clip.stream}, Record{chain.bytes}, Record{clip.pixels}}, .handles = chain.handles(plan, imaging_codec_role_followed, 1U)};
+    return {.records = {Record{clip.stream}, Record{chain.bytes}, Record{clip.pixels}}, .constants = {chain.kinds}, .handles = chain.handles(plan, imaging_codec_role_followed, 1U)};
 }
 
 // --- [REFUSALS]

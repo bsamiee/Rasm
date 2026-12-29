@@ -15,6 +15,7 @@
 #include "graphics/imaging/masks/selection.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+#include "graphics/shading/fields/field.h"
 
 #pragma clang assume_nonnull begin
 
@@ -119,9 +120,10 @@ auto planned(const imaging_layers& stack, const scheduling_request& request) -> 
         std::vector<Record> read{Record{records}.read_by(scheduling_stage_vertex, scheduling_stage_main), Record{extent}.read_by(scheduling_stage_vertex, scheduling_stage_main)};
         read.append_range(std::views::repeat(Record{stack.canvas}, chains.bytes.empty() ? 0 : 1));
         read.append_range(std::views::repeat(Record{chains.bytes}, chains.bytes.empty() ? 0 : 1));
+        const auto kinds = std::ranges::fold_left(chains.chains, 0U, [](std::uint32_t held, const Field_chain& chain) static { return held | chain.kinds.value; });
         plan.add({.function = "imaging_layer", .draw = &draw, .grid = {4U, static_cast<std::uint32_t>(records.size()), 1U}},
             {},
-            {.records = std::move(read), .constants = {constant(imaging_layer_constant_follow, !chains.bytes.empty())}, .handles = std::move(handles)});
+            {.records = std::move(read), .constants = {constant(imaging_layer_constant_follow, !chains.bytes.empty()), constant(field_kinds_constant, kinds)}, .handles = std::move(handles)});
         return plan;
     });
 }
