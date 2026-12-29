@@ -246,11 +246,16 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
                                 steps: [buildStep(step)],
                                 outputs: Array.match(presets.outputs(configure).filter(NxWorkspace.isContained), {
                                     onEmpty: () => [posix.join(escapeGlob(directory(folder)), '**/*'), ...[...BUILDSYSTEM_FILES, ...nested, ...stagedSubdirs, ...(libraries.length > 0 ? ['*.mtl4archive'] : [])].map((pattern) => `!${posix.join(escapeGlob(directory(folder)), pattern)}`)],
-                                    onNonEmpty: (outputs) =>
-                                        outputs.flatMap((output) => {
+                                    onNonEmpty: (outputs) => [
+                                        ...outputs.flatMap((output) => {
                                             const path = posix.join(escapeGlob(output), name);
                                             return libraries.length === 0 ? [path] : [posix.join(path, '**/*'), `!${posix.join(path, '*.mtl4archive')}`];
                                         }),
+                                        ...when(
+                                            ownCalls.filter(({ name: command }) => command === 'target_presets' || command === 'target_listing'),
+                                            () => posix.join(escapeGlob(directory(folder)), '*-listing/**/*.h'),
+                                        ),
+                                    ],
                                 }),
                             })),
                             inputs: scopedInputs(workflows),
