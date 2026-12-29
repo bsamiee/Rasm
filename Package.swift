@@ -453,8 +453,8 @@ let internalTargets: [Target] = [
         name: "EncodingMacros", dependencies: ["SwiftCompilerPlugin", "SwiftDiagnostics", "SwiftIfConfig", "SwiftParser", "SwiftSyntax", "SwiftSyntaxBuilder", "SwiftSyntaxMacros"].map(dependency),
         path: "libs/swift/serialization/EncodingMacros", swiftSettings: swiftSettings, linkerSettings: linkerSettings),
     .executableTarget(
-        name: "MetalCompiler", dependencies: ["Concurrency", "Encoding", "Files", "Subprocess"].map(dependency), path: "libs/swift/graphics/MetalCompiler", swiftSettings: swiftSettings,
-        linkerSettings: linkerSettings),
+        name: "MetalCompiler", dependencies: ["Concurrency", "Encoding", "Files", "AsyncAlgorithms", "Subprocess"].map(dependency), path: "libs/swift/graphics/MetalCompiler",
+        swiftSettings: swiftSettings, linkerSettings: linkerSettings),
 
     // --- [NATIVE]
 

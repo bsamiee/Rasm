@@ -1,3 +1,4 @@
+internal import AsyncAlgorithms
 internal import Concurrency
 internal import CryptoKit
 internal import Darwin
@@ -236,27 +237,23 @@ extension URL {
         }
         let hits = Dictionary(uniqueKeysWithValues: zip(pendingSources, restored).compactMap { source, object in object.map { (source, $0) } })
         let missing = pendingSources.filter { hits[$0] == nil }
-        let rebuilt: [Library.Object]
-        switch missing {
-        case []: rebuilt = []
-        default:
-            let moduleFlags: [String] =
-                switch scannedModule {
-                case _ where missing == [stamp]: []
-                case let flags?: flags
-                case nil: try await textureModule(in: store, metal: metal, identity: identity, options: base, inputs: snapshot)
-                }
-            let arguments = compile + prefixMap
-            rebuilt = try await missing.concurrentMap { source async throws(CompilerError) in
-                let id = UUID()
-                let file = pending.appending(component: id.uuidString).appendingPathExtension("air")
-                let flags = source == stamp ? arguments : arguments + moduleFlags
-                let report = try await metal.run(flags + ["-c", source, "-o", file.filePath.string, "-MD", "-MF", "-"] + dependencyOptions)
-                return Library.Object(id: id, headers: dependencies(report[...], excluding: excluded))
+        let moduleFlags: [String] =
+            switch scannedModule {
+            case _ where missing.allSatisfy({ $0 == stamp }): []
+            case let flags?: flags
+            case nil: try await textureModule(in: store, metal: metal, identity: identity, options: base, inputs: snapshot)
             }
+        let arguments = compile + prefixMap
+        var rebuilt: [String: Library.Object] = [:]
+        try await missing.async.forEach { source async throws(CompilerError) in
+            let id = UUID()
+            let file = pending.appending(component: id.uuidString).appendingPathExtension("air")
+            let flags = source == stamp ? arguments : arguments + moduleFlags
+            let report = try await metal.run(flags + ["-c", source, "-o", file.filePath.string, "-MD", "-MF", "-"] + dependencyOptions)
+            rebuilt[source] = Library.Object(id: id, headers: dependencies(report[...], excluding: excluded))
         }
         let cached = reusable.filter { unchanged.contains($0.key) }
-        let members = cached.merging(hits) { _, new in new }.merging(zip(missing, rebuilt)) { _, new in new }
+        let members = cached.merging(hits) { _, new in new }.merging(rebuilt) { _, new in new }
         let compiled = sourceKeys.compactMap { members[$0] }
         let dependenciesToHash = Set(compiled.lazy.flatMap(\.headers)).union(declared)
         let captured = previous?.objects == members ? inputs.filter { dependenciesToHash.contains($0.key) } : try fingerprints(dependenciesToHash)
@@ -282,7 +279,7 @@ extension URL {
             }
         }
 
-        let shareable = zip(missing, rebuilt).compactMap { source, object -> (URL, URL, [String: Data])? in
+        let shareable = rebuilt.compactMap { source, object -> (URL, URL, [String: Data])? in
             locations[source].flatMap { folder in
                 let paths = object.headers.union([source])
                 let files = Dictionary(uniqueKeysWithValues: paths.lazy.filter { FilePath($0).isRelative }.compactMap { path in snapshot[path].map { (path, $0) } })

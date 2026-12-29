@@ -209,7 +209,7 @@ Metal compilation:
 - State the digest of a library loaded elsewhere in `PipelineLibrary(device:library:digest:)`, or none for one without a `layout_` function
 - SwiftPM tracks the whole build command. Metal reads the public and interface header search paths of CMake dependencies. Private host headers must not change every shader's compiler arguments
 - Compiler dependency files narrow recompilation to affected AIR objects
-- SwiftPM can run one compiler command per library concurrently. Compare the source inputs of those commands for overlap. A header can reach several libraries without producing another AIR object
+- Xcode and SwiftPM schedule libraries in parallel. Each library compiles its missing AIR objects in order so the build scheduler accounts for each active Metal compiler. Cache reads and writes can overlap
 - `MetalCompiler` shares `textures.pcm` and AIR files across checkouts in the `metal-air` cache. Its key includes the SDK path and build version. Project headers contribute their content digests
 - It tries `METAL_AIR_CACHE_DIR`, `CCHROOT`, `XDG_CACHE_HOME`, the user cache and the temporary directory in order
 - `MetalCompiler` applies `MTL_*` overrides after `metal.cfg`. Debug source recording reaches both AIR compilation and metallib linking

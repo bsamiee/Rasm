@@ -63,11 +63,10 @@ extension Target {
             func literals(after keyword: String, exported: Bool = false) -> [String] {
                 tokens.indices.filter { index in
                     !tokens[index].quoted && tokens[index].word == keyword && (!exported || tokens[..<index].last { !$0.quoted && scopes.contains($0.word) }?.word != "PRIVATE")
-                }.flatMap { index in
-                    tokens[(index + 1)...].prefix { $0.quoted || !keywords.contains($0.word) }.compactMap { $0.word.contains("$") ? nil : $0.word }
-                }
+                }.flatMap { index in tokens[(index + 1)...].prefix { $0.quoted || !keywords.contains($0.word) }.compactMap { $0.word.contains("$") ? nil : $0.word } }
             }
-            let search = literals(after: "BASE_DIRS", exported: true).uniqued(on: \.self).map { URL(filePath: $0, directoryHint: .isDirectory, relativeTo: base).absoluteURL.canonical }.filter(\.isDirectory)
+            let search = literals(after: "BASE_DIRS", exported: true).uniqued(on: \.self).map { URL(filePath: $0, directoryHint: .isDirectory, relativeTo: base).absoluteURL.canonical }.filter(
+                \.isDirectory)
             let nested = manifests.filter { $0 != file }.map { $0.deletingLastPathComponent().pathComponents }
             switch nested {
             case []: return (files, search)
