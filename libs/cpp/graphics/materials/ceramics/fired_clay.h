@@ -350,7 +350,7 @@ template <typename Entry, typename Rows>
                                 __attribute__((noinline)) { return Band_spectrum::reflecting(tinted(own, answer.knots.count > 0U ? over * answer(kelvin.value, lost).rgb : over)); };
         const Band_spectrum clean = shaded(tint, metal::any(float3(band) > 0.0F) ? metal::mix(float3(1.0F), float3(band), heat.band) : float3(1.0F));
         const Dual<2> left = pores.knots.count > 0U ? pores(kelvin) : Dual<2>(1.0F);
-        const Fired_body aired{clean, porosity * left, hardness * hardened(left), melted(left)};
+        const Fired_body aired{clean, saturate(porosity * left), hardness * hardened(left), melted(left)};
         const bool airless = starved.knots.count > 0U && heat.reduction.value > 0.0F;
         return airless ? aired.joined(with<&Fired_body::color>(aired, shaded(starved, float3(1.0F))), saturate(heat.reduction * (1.0F - heat.band)), true) : aired;
     });

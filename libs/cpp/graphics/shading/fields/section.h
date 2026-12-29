@@ -20,7 +20,7 @@
 typedef struct field_section_corner {
     float place PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Place across the section of the point where its two flats would meet, over the size the section is formed at") USUAL(-1.0F, 1.0F)
         SUBJECT(form);
-    float height PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Height of that point, over the same size or over the depth of a figure that states one") USUAL(-1.0F, 2.0F) SUBJECT(form);
+    float height PARAMETER(parameter_unit_one, -0x1p24F, 0x1p24F, "Height of that point, over the same size or over the depth of a figure that states one") USUAL(-1.0F, 2.0F) SUBJECT(form);
     float radius PARAMETER(
         parameter_unit_one, 0.0F, INFINITY, "Radius it is bent to, over the size places count in, 0 for a sharp one. A radius the flats beside it leave no room for is as large as they allow")
         USUAL(0.0F, 1.0F) SUBJECT(form);
@@ -58,7 +58,7 @@ typedef struct field_pressing {
         SUBJECT(pattern) PER_PIECE;
     packed_float2 origin PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Place where two seams cross") SUBJECT(pattern);
     float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction across the ribs") USUAL(-3.1415927F, 3.1415927F) SUBJECT(pattern) PER_PIECE;
-    float depth PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Rise of a height of 1 above the seams, below 0 for flutes that meet in ridges") SUBJECT(relief);
+    float depth PARAMETER(parameter_unit_drawing, -0x1p24F, 0x1p24F, "Rise of a height of 1 above the seams, below 0 for flutes that meet in ridges") SUBJECT(relief);
     float fillet PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Radius added to that of every corner, as by the tip of the tool that cut them") SUBJECT(relief);
     float crossing PARAMETER(parameter_unit_one,
         0.0F,

@@ -102,7 +102,7 @@ inline auto material_shell_growth::grown(const Surface_location& at) const -> Su
         const float3 flash = straight * (weight * facing * facing);
         const auto pearly = with<&shading_surface_properties::edge, &shading_surface_properties::film_weight, &shading_surface_properties::film_thickness, &shading_surface_properties::film_ior>(
             flashing(held.surface, flash, metal::max(held.surface.roughness, mosaic), across.xy * metal::sign(facing)),
-            metal::max(1.0F + (tilted - 1.0F) * ((1.0F - conductor_edge_cosine * conductor_edge_cosine) / (1.0F - oblique * oblique)), 0.0F),
+            metal::clamp(1.0F + (tilted - 1.0F) * ((1.0F - conductor_edge_cosine * conductor_edge_cosine) / (1.0F - oblique * oblique)), 0.0F, 1.1F),
             1.0F,
             (slanted(ior) * thickness.value + slanted(organic_ior) * organic) / slanted(held.surface.ior),
             held.surface.ior);

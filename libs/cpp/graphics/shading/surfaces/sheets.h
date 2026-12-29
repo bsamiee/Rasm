@@ -22,7 +22,7 @@ struct Stacked_light {
         return {layer.over(reflected), transmitted * passed / (Band_spectrum(1.0F) - layer.over(0.0F) * reflected)};
     }
 
-    auto sheet() const -> Sheet { return {reflected.color(), transmitted.color()}; }
+    auto sheet() const -> Sheet { return {metal::saturate(reflected.color()), metal::saturate(transmitted.color())}; }
 };
 
 struct Soaked_face {

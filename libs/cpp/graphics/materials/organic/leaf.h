@@ -652,7 +652,7 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
     const auto rind = graphics::shading::lit_through(
         dielectric_surface(float3(1.0F), leaf.upper.roughness), graphics::shading::Stacked_light{}.under(leaf.wood.pigment(leaf.mass) * metal::max(twig.rise.value / leaf.thickness, 1.0F)));
     const auto bark = with<&shading_surface_properties::opacity, &shading_surface_properties::thickness>(rind, twig.cover.value, twig.rise.value);
-    const Surface_state bare = held.with<&Surface_state::surface, &Surface_state::edge>(bark, shoot.edge()).raised(0.5F * twig.rise);
+    const Surface_state bare = held.with<&Surface_state::surface, &Surface_state::edge>(bark, min(shoot.edge(), FLT_MAX)).raised(0.5F * twig.rise);
 
     const uint nodes = Steps<material_shoot_nodes>(length / internode).count;
     const float2 end = leaf.form.stalk_end();

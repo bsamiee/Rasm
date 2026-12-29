@@ -268,7 +268,7 @@ inline auto material_marbling_comb::undone(const Floating_paint& above, const fl
         const float coats = strength * paint.coats / paint.painted;
         const float left = coats * (1.0F - held.surroundings.bared(thickness * coats));
         const auto absorbed = [&](const float4 band_color) __attribute__((always_inline)) {
-            const float4 shown = metal::max(band_color, 0x1p-10F);
+            const float4 shown = metal::clamp(band_color, 0x1p-10F, 1.0F);
             return metal::mix(-0.5F * metal::log(shown), kubelka_munk_ratio(shown) * covering, mean.a);
         };
         const Pigment coat = Pigment{Band_spectrum::reflecting(mean.rgb).mapped(absorbed), covering * mean.a} * left;

@@ -111,7 +111,7 @@ inline constexpr constant bool separate_formation<material_drywall> = false;
 
     // --- [FACE]
 
-    const Dual<2> level = hung.bed + joint.rise;
+    const Dual<2> level = (metal::isfinite(hung.bed.value) ? hung.bed : hung.height) + joint.rise;
     const Dual<2> heaped = spotted.value > 0.0F ? spotted * (dish + sunk) * saturate(1.0F - fixing.distance() * (1.0F / spot)) : Dual<2>();
     const Dual<2> laid = max(joint.cover, spotted);
     const Dual<2> depth = laid * max(max(level - hung.height, heaped), 0.0F);

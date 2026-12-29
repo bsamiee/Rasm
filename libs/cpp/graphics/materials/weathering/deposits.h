@@ -206,9 +206,10 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
             const auto hiding = with<&shading_surface_properties::metamerism, &shading_surface_properties::opacity, &shading_surface_properties::thickness, &shading_surface_properties::thin_wall>(
                 matter.face({color, tone.roughness}), seen.metamerism(), host.opacity, host.thickness, host.thin_wall);
             const auto cover = graphics::shading::lying_on(host, hiding, graphics::shading::grain_light(float3(tone.color), graphics::shading::grains_behind(layer.hiding(matter))));
-            const auto filmed = host.film_weight > 0.0F ? host
-                                                        : with<&shading_surface_properties::film_weight, &shading_surface_properties::film_thickness, &shading_surface_properties::film_ior>(
-                                                              host, 1.0F - matter.porosity, micrometers * depth, matter.ior);
+            const auto filmed = host.film_weight > 0.0F || matter.ior <= 1.0F
+                                    ? host
+                                    : with<&shading_surface_properties::film_weight, &shading_surface_properties::film_thickness, &shading_surface_properties::film_ior>(
+                                          host, 1.0F - matter.porosity, micrometers * depth, matter.ior);
             const auto veiled = with<&shading_surface_properties::base, &shading_surface_properties::metamerism, &shading_surface_properties::conductor>(
                 graphics::shading::stained_through(filmed, passed.rgb), hiding.base, hiding.metamerism, host.conductor * passed);
             return phase_mixed(veiled, cover, metal::saturate(1.0F - shown));

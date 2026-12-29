@@ -74,7 +74,8 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_metal_leaf {
         const Surface_state bright = held.with<&Surface_state::surface, &Surface_state::stock>(smooth, stock) >> material_alloy{.metal = metal} >> tarnish;
 
         const auto absorbed = [&](const Wavelengths at) { return metal::exp(-round_trip * thickness * layers.value * metal.extinction(at) / at.length); };
-        const float3 passed = metal::mix(observed(shading_spectrum_samples_visible, shading_spectrum_daylight_d65, absorbed).reflectance(), float3(1.0F), metal::powr(pinholes, layers.value));
+        const float3 passed =
+            metal::mix(metal::saturate(observed(shading_spectrum_samples_visible, shading_spectrum_daylight_d65, absorbed).reflectance()), float3(1.0F), metal::powr(pinholes, layers.value));
         const float clear = metal::max3(passed.r, passed.g, passed.b);
         const float4 tint(safe_div(passed, float3(clear)), 1.0F);
         const auto shown = with<&shading_surface_properties::base, &shading_surface_properties::conductor, &shading_surface_properties::specular>(

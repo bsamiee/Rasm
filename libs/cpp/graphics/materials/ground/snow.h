@@ -231,7 +231,7 @@ struct Uneven_depth {
         const Dual<2> surface = added(ground.coat, thickness, -1.0F) + face.height;
         const Surface_state skin =
             pored.with<&Surface_state::surface, &Surface_state::surroundings, &Surface_state::bed, &Surface_state::ice, &Surface_state::overburden, &Surface_state::height, &Surface_state::coat>(seen,
-                with<&Surface_surroundings::loose, &Surface_surroundings::matter>(around, (snowed ? around.loose : Dual<2>()) + thickness, float3(snow.body.solved().color)),
+                with<&Surface_surroundings::loose, &Surface_surroundings::matter>(around, (snowed ? around.loose : Dual<2>()) + thickness, metal::saturate(float3(snow.body.solved().color))),
                 firm,
                 fallen,
                 host.overburden,

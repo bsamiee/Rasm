@@ -165,9 +165,9 @@ inline auto material_strip::met(const Surface_location& own, const material_inte
 
 // --- [SHEETING]
 
-static inline auto stacked_index(const float ior, const float sheets) -> float {
+static inline auto stacked_index(const float ior, const float sheets, const float incident = 1.0F) -> float {
     const float face = shading_surface_index_reflect(ior);
-    return shading_surface_reflectance_index(sheets * face / (1.0F + (sheets - 1.0F) * face));
+    return metal::min(incident * shading_surface_reflectance_index(sheets * face / (1.0F + (sheets - 1.0F) * face)), 5.0F);
 }
 
 [[gnu::always_inline]] inline auto material_sheeting::operator()(const Surface_state held) const -> Surface_state {
@@ -212,7 +212,7 @@ static inline auto stacked_index(const float ior, const float sheets) -> float {
         };
         const auto adhered = [&]() __attribute__((always_inline)) {
             const auto ground = dusted(held.surface, rest.speck);
-            const auto fronted = [&](const float faces) { return faces > 0.0F ? film.index() * stacked_index(film.index(), faces) : ground.ior; };
+            const auto fronted = [&](const float faces) { return faces > 0.0F ? stacked_index(film.index(), faces, film.index()) : ground.ior; };
             const auto lying = with<&shading_surface_properties::ior>(ground, fronted(2.0F * gaps));
             const auto parted = with<&shading_surface_properties::ior>(ground, fronted(2.0F * gaps + 2.0F));
             return film.over(phase_mixed(lying, parted, rest.parted.value), mass, metal::mix(roughness, 1.0F, matting * held.pores.value));
