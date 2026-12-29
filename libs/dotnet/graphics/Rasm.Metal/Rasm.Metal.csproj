@@ -128,8 +128,8 @@
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="PackMetalFlags"> <!-- A shader needs the language and arithmetic it was written for, and its author keeps their own warnings -->
-        <WriteLinesToFile File="$(IntermediateOutputPath)metal.cfg" Lines="$([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('$(MetalConfigFile)')), '(?s)\s+# --- \[WARNINGS\].*', ''))" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <Target Name="PackMetalFlags">
+        <WriteLinesToFile File="$(IntermediateOutputPath)metal.cfg" Lines="$([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('$(MetalConfigFile)')), '(?ms)^# --- \[(?:WARNINGS|ANALYZER)\].*?(?=^# --- \[|\z)', ''))" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <ItemGroup>
             <TfmSpecificPackageFile Include="$(IntermediateOutputPath)metal.cfg" PackagePath="buildTransitive/" />
             <FileWrites Include="$(IntermediateOutputPath)metal.cfg" />

@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
-using System.IO;
 using System.Numerics;
+using System.Reflection;
 using CoreFoundation;
 using Metal;
 using Rasm.Imaging;
@@ -12,6 +12,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Pictures;
+using Rasm.Metal.Pipelines;
 using Rasm.Testing;
 using TinyEXR;
 using UnitsNet;
@@ -28,13 +29,18 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
 
     [Fact]
     public void EveryKernelTheRendererNamesIsInItsCompiledLibrary() {
-        using Stream stream = Assert.IsType<Stream>(typeof(MetalRenderer).Assembly.GetManifestResourceStream("Rasm.Metal.metallib"), exactMatch: false);
-        using MemoryStream compiled = new();
-        stream.CopyTo(compiled);
-        using DispatchData data = DispatchData.FromReadOnlySpan(compiled.ToArray());
+        Assembly shaders = KernelRecord.Shaders;
+        using UnmanagedMemoryStream stream = Assert.IsType<UnmanagedMemoryStream>(shaders.GetManifestResourceStream($"{shaders.GetName().Name}.metallib"), exactMatch: false);
+        using DispatchData data = DispatchData.FromReadOnlySpan(new ReadOnlySpan<byte>(stream.PositionPointer, checked((int)stream.Length)));
         using IMTLLibrary library = Assert.IsType<IMTLLibrary>(host.Device.CreateLibrary(data, out _), exactMatch: false);
 
-        Assert.Empty(KernelRecord.Names.Except(library.FunctionNames, StringComparer.Ordinal));
+        Assert.All(Enum.GetValues<ShaderFunction>(), shader => {
+            PixelKernel kernel = KernelRecord.Kernel(shader);
+            Assert.Same(shaders, kernel.Library);
+            using IMTLFunction function = Assert.IsType<IMTLFunction>(library.CreateFunction(kernel.Entry), exactMatch: false);
+            Assert.Equal(shader is ShaderFunction.ImagingPresentFragment or ShaderFunction.ImagingPresentSectionedFragment
+                ? MTLFunctionType.Fragment : MTLFunctionType.Vertex, function.FunctionType);
+        });
     }
 
     public static TheoryData<ColorTransform, Vector4> StitchedColors { get; } = new() {
