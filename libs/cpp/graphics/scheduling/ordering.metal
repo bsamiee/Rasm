@@ -171,9 +171,9 @@ static inline auto sort_digit(const scheduling_sort_round round, const uint key)
     const uint lanes [[threads_per_simdgroup]],
     const uint wave [[simdgroup_index_in_threadgroup]],
     const uint waves [[simdgroups_per_threadgroup]]) {
-    threadgroup uint starts[group_threads_most_waves][scheduling_sort_digits];
+    threadgroup ushort starts[group_threads_most_waves][scheduling_sort_digits];
     threadgroup uint bases[scheduling_sort_digits];
-    threadgroup ushort ranks[scheduling_sort_block];
+    ushort ranks[sort_turns];
     const uint group = group_at(local_group);
     const scheduling_sort_round round = stated;
     const uint blocks = blocks_of(count, scheduling_sort_block);
@@ -195,21 +195,23 @@ static inline auto sort_digit(const scheduling_sort_round round, const uint key)
         const auto alike = matching_lanes(value, present, lanes);
         const uint rank = uint(metal::popcount(metal::extract_bits(alike, 0U, lane)));
         const uint before = starts[wave][value];
-        ranks[at] = ushort(before + rank);
+        ranks[turn] = ushort(before + rank);
         metal::simdgroup_barrier(metal::mem_flags::mem_threadgroup);
-        static_cast<void>(present && rank == 0U ? (starts[wave][value] = before + uint(metal::popcount(alike))) : 0U);
+        static_cast<void>(present && rank == 0U ? (starts[wave][value] = ushort(before + uint(metal::popcount(alike)))) : 0U);
         metal::simdgroup_barrier(metal::mem_flags::mem_threadgroup);
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    static_cast<void>(fold(Steps<group_threads_most_waves>(waves), bases[index] + offsets[index * blocks + group], [&](const uint each_wave, const uint start) {
+    bases[index] += offsets[index * blocks + group];
+    static_cast<void>(fold(Steps<group_threads_most_waves>(waves), 0U, [&](const uint each_wave, const uint start) {
         const uint within = starts[each_wave][index];
-        starts[each_wave][index] = start;
+        starts[each_wave][index] = ushort(start);
         return start + within;
     }));
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     each(Steps<sort_turns>(), [&](const uint turn) {
         const uint at = slot(turn);
-        return held(at) ? (sorted[starts[wave][digit(at)] + ranks[at]] = pairs[group * scheduling_sort_block + at]).x : 0U;
+        const uint value = held(at) ? digit(at) : 0U;
+        return held(at) ? (sorted[bases[value] + starts[wave][value] + ranks[turn]] = pairs[group * scheduling_sort_block + at]).x : 0U;
     });
 }
 
