@@ -24,6 +24,11 @@ static_assert(region_side * region_side == region_numbered);
 
 // --- [RESOURCES]
 
+constant bool meshed_stated [[function_constant(imaging_region_constant_meshed)]];
+constant bool repeats_stated [[function_constant(imaging_region_constant_repeats)]];
+constant bool measured_stated [[function_constant(imaging_region_constant_measured)]];
+constant bool sites_stated [[function_constant(imaging_region_constant_sites)]];
+
 constant imaging_relief_domain* constant domain [[buffer(1)]];
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -379,9 +384,9 @@ inline auto gram_determinant(const long3 moments) -> float {
     metal::texture2d<uint, metal::access::read> charts [[texture(4)]],
     metal::texture2d<float, metal::access::read> positions [[texture(5)]],
     device Region_piece* pieces [[buffer(3)]],
-    const device Region_link* links [[buffer(4)]],
+    const device Region_link* links [[buffer(4), function_constant(repeats_stated)]],
     device imaging_region* regions [[buffer(5)]],
-    device Moments<imaging_region_middle_sums>* middles [[buffer(6)]]) {
+    device Moments<imaging_region_middle_sums>* middles [[buffer(6), function_constant(meshed_stated)]]) {
     const Region_seat seat{positions, charts, texture_extent(labels)};
     const float pitch = seat.pitch().x;
     const auto word = [](device uint& held) { return reinterpret_cast<device metal::atomic_uint*>(&held); };
@@ -390,7 +395,7 @@ inline auto gram_determinant(const long3 moments) -> float {
             Steps<region_numbered>(),
             Region_link{number, 0, 0},
             [&](const uint, const Region_link held) { return crossed(links, pieces[held.piece].seam, held); },
-            [&](const Region_link held) { return pieces[held.piece].seam != 0U; });
+            [&](const Region_link held) { return repeats_stated && pieces[held.piece].seam != 0U; });
         const auto placed = [&] {
             pieces[number].region = region;
             metal::atomic_fetch_or_explicit(word(pieces[region.piece].endless), metal::atomic_load_explicit(word(pieces[number].endless), metal::memory_order_relaxed), metal::memory_order_relaxed);
@@ -406,7 +411,7 @@ inline auto gram_determinant(const long3 moments) -> float {
             return metal::array<long, imaging_region_middle_sums>{{weight, moment.x, moment.y, moment.z, normal.x, normal.y, normal.z, leaning.x + leaning.y + leaning.z}};
         };
         (region.piece != number && regions[number].key == as_type<uint>(ushort2(first))) ? placed() : void();
-        seat.meshed() ? add_moments(middles[region.piece].sums, first, length, summed) : void();
+        meshed_stated ? add_moments(middles[region.piece].sums, first, length, summed) : void();
     });
 }
 
@@ -416,13 +421,13 @@ inline auto gram_determinant(const long3 moments) -> float {
     metal::texture2d<uint, metal::access::read> charts [[texture(4)]],
     metal::texture2d<float, metal::access::read> positions [[texture(5)]],
     const device Region_piece* pieces [[buffer(3)]],
-    const device Moments<imaging_region_middle_sums>* middles [[buffer(6)]],
+    const device Moments<imaging_region_middle_sums>* middles [[buffer(6), function_constant(meshed_stated)]],
     device Moments<imaging_region_spread_sums>* spreads [[buffer(7)]]) {
     const Region_seat seat{positions, charts, texture_extent(labels)};
     const float2 pitch = seat.pitch();
     each_piece(labels, grid_position().x, [&](const uint number, const uint2 first, const uint length) {
         const Region_link region = region_place(pieces, number);
-        const imaging_region about = seat.meshed() ? rolled_about(middles[region.piece], pitch.x) : imaging_region{};
+        const imaging_region about = meshed_stated ? rolled_about(middles[region.piece], pitch.x) : imaging_region{};
         add_moments(spreads[region.piece].sums, first, length, [&](const uint2 texel) {
             const Surface_location own = seat.place(texel, int2(region.across, region.down));
             const long weight = seat.weight(own);
@@ -438,7 +443,7 @@ inline auto gram_determinant(const long3 moments) -> float {
     const device uint& found [[buffer(2)]],
     const device Region_piece* pieces [[buffer(3)]],
     device imaging_region* regions [[buffer(5)]],
-    const device Moments<imaging_region_middle_sums>* middles [[buffer(6)]],
+    const device Moments<imaging_region_middle_sums>* middles [[buffer(6), function_constant(meshed_stated)]],
     const device Moments<imaging_region_spread_sums>* spreads [[buffer(7)]]) {
     const uint number = grid_position().x;
     const Region_seat seat{positions, {}, texture_extent(labels)};
@@ -461,7 +466,7 @@ inline auto gram_determinant(const long3 moments) -> float {
         const float longest = 0.5F * (covariance.x + covariance.z) + metal::length(difference);
         const float shortest = metal::max(determinant * metal::powr(pitch.x * pitch.y, 2.0F) / longest, metal::powr(metal::min(texel.x, texel.y), 2.0F) / 12.0F);
         const float2 along = bearing(metal::any(difference != 0.0F) ? 0.5F * metal::precise::atan2(difference.y, difference.x) : 0.0F);
-        const imaging_region about = seat.meshed() ? rolled_about(middles[number], pitch.x) : imaging_region{.axis = packed_float3(1.0F, 0.0F, 0.0F), .across = packed_float3(0.0F, 1.0F, 0.0F)};
+        const imaging_region about = meshed_stated ? rolled_about(middles[number], pitch.x) : imaging_region{.axis = packed_float3(1.0F, 0.0F, 0.0F), .across = packed_float3(0.0F, 1.0F, 0.0F)};
         const auto lifted = [&](const float2 way) { return float3(about.axis) * way.x + float3(about.across) * way.y; };
         regions[number] = imaging_region{
             packed_float3(float3(about.centroid) + lifted((float2(middle) + share + 0.5F) * pitch)),
@@ -479,13 +484,13 @@ inline auto gram_determinant(const long3 moments) -> float {
 [[kernel]] void imaging_region_texels(metal::texture2d<uint, metal::access::write> output [[texture(0)]],
     metal::texture2d<uint, metal::access::read> labels [[texture(2)]],
     const device Region_piece* pieces [[buffer(3)]],
-    const device imaging_region* regions [[buffer(5)]],
-    const device packed_ushort2* sites [[buffer(6)]]) {
+    const device imaging_region* regions [[buffer(5), function_constant(measured_stated)]],
+    const device packed_ushort2* sites [[buffer(6), function_constant(sites_stated)]]) {
     const uint2 pixel = grid_position();
-    const uint number = piece_number(labels, labels.read(Covered_sites{sites, texture_extent(labels)}.nearest(pixel)).x);
+    const uint number = piece_number(labels, labels.read(Covered_sites{sites_stated ? sites : nullptr, texture_extent(labels)}.nearest(pixel)).x);
     const auto placed = [&] {
         const Region_link region = region_place(pieces, number);
-        return uint4(region.piece, as_type<uint2>(int2(region.across, region.down)), regions != nullptr ? regions[region.piece].key + 1U : 0U);
+        return uint4(region.piece, as_type<uint2>(int2(region.across, region.down)), measured_stated ? regions[region.piece].key + 1U : 0U);
     };
     output.write(number != 0U ? placed() : uint4(0U), pixel);
 }
@@ -497,12 +502,12 @@ inline auto gram_determinant(const long3 moments) -> float {
     metal::texture2d<uint, metal::access::read> numbers [[texture(4)]],
     metal::texture2d<uint, metal::access::read> charts [[texture(5)]],
     metal::texture2d<float, metal::access::read> positions [[texture(6)]],
-    const device imaging_region* regions [[buffer(0)]],
+    const device imaging_region* regions [[buffer(0), function_constant(measured_stated)]],
     constant imaging_region_stock& stock [[buffer(2)]]) {
     const uint2 pixel = grid_position();
     const uint4 entry = numbers.read(pixel);
     const Region_seat seat{positions, charts, texture_extent(numbers)};
-    const bool held = regions != nullptr && entry.x != 0U && read_or(positions, pixel, float4(1.0F)).a != 0.0F;
+    const bool held = measured_stated && entry.x != 0U && read_or(positions, pixel, float4(1.0F)).a != 0.0F;
     const imaging_region region = held ? regions[entry.x] : imaging_region{};
     const Surface_location at = held ? region.laid(seat.place(pixel, as_type<int2>(entry.yz))) : Surface_location{};
     const float2 local = at.point.xy;

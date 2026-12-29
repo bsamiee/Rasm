@@ -1,6 +1,8 @@
 #pragma once
 
+#import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -146,7 +148,11 @@ struct Operation_stage {
             .reached_count = reached.size(),
             .stream = stream.get()
         };
-        REQUIRE(graphics_session_run(session.get(), &operation, 1U, nullptr, nullptr) == scheduling_status_done);
+        void* error = nullptr;
+        const auto status = graphics_session_run(session.get(), &operation, 1U, nullptr, &error);
+        NSError* const refusal = (__bridge_transfer NSError*)error;
+        INFO(([NSString stringWithFormat:@"%@", refusal].UTF8String));
+        REQUIRE(status == scheduling_status_done);
     }
 
     template <typename Record>

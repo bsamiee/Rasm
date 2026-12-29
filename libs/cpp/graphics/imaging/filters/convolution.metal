@@ -175,6 +175,7 @@ inline auto tapered(const float2 offset, const float reach) -> float {
     const uint2 local [[thread_position_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]]) {
     struct Answers {
+        float4 partial;
         float4 sum;
         float3 held;
     };
@@ -186,11 +187,17 @@ inline auto tapered(const float2 offset, const float reach) -> float {
     const bool summed = correlation_joining == uint(imaging_correlation_joining_sum);
     const bool strongest = correlation_joining == uint(imaging_correlation_joining_strongest);
     const auto answered = [&](const auto read) {
-        const Answers all = fold(Steps<uint(imaging_convolution_tap_limit)>(window.count * taps), Answers{float4(0.0F), float3(0.0F)}, [&](const uint index, const Answers state) {
+        constexpr uint block = 128U;
+        static_assert(block * block == uint(imaging_convolution_tap_limit));
+        const uint count = window.count * taps;
+        const Answers all = fold(Steps<uint(imaging_convolution_tap_limit)>(count), Answers{}, [&](const uint index, const Answers state) {
             const uint tap = index % taps;
-            const float4 sum = metal::fma(read(uint2(tap % width, tap / width)), float4(weights[index]), state.sum);
-            const auto joined = [&] { return Answers{float4(0.0F), strongest ? metal::max(state.held, metal::abs(sum.rgb)) : metal::fma(sum.rgb, sum.rgb, state.held)}; };
-            return summed || tap + 1U < taps ? Answers{sum, state.held} : joined();
+            const float4 partial = metal::fma(read(uint2(tap % width, tap / width)), float4(weights[index]), state.partial);
+            const bool join = !summed && tap + 1U == taps;
+            const float4 sum = state.sum + partial;
+            const auto joined = [&] { return Answers{float4(0.0F), float4(0.0F), strongest ? metal::max(state.held, metal::abs(sum.rgb)) : metal::fma(sum.rgb, sum.rgb, state.held)}; };
+            const bool flush = (index + 1U) % block == 0U || index + 1U == count;
+            return join ? joined() : flush ? Answers{float4(0.0F), sum, state.held} : Answers{partial, state.sum, state.held};
         });
         return summed ? window.gain * all.sum : float4(window.gain * (strongest ? all.held : metal::fast::sqrt(all.held)), 1.0F);
     };

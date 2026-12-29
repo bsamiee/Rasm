@@ -27,6 +27,7 @@ using graphics::imaging::charted;
 using graphics::imaging::Nearest_sites;
 using graphics::scheduling::as_role;
 using graphics::scheduling::buffer;
+using graphics::scheduling::constant;
 using graphics::scheduling::every;
 using graphics::scheduling::includes;
 using graphics::scheduling::least_normal;
@@ -126,6 +127,7 @@ auto searched(const imaging_region_search& asked, const scheduling_request& requ
 
     // --- [SEAMS]
 
+    const auto on_mesh = constant(imaging_region_constant_meshed, meshed);
     const auto joined = repeats ? scheduling_access_updated : scheduling_access_read;
     each_when(repeats, [&] {
         ruled(over({.function = "region_seams"}, sides, lines), scheduling_access_read, {positions, storage(3U, pieces, scheduling_access_updated), storage(4U, links, scheduling_access_written)});
@@ -133,14 +135,15 @@ auto searched(const imaging_region_search& asked, const scheduling_request& requ
     each_when(repeats || meshed, [&] {
         plan.add(over({.function = "region_places"}, height, 1U, width),
             {texture(2U, labels), charts, positions, storage(3U, pieces, joined), storage(4U, links), storage(5U, regions, joined), storage(6U, middles, scheduling_access_updated)},
-            search);
+            {.records = search.records, .constants = {on_mesh, constant(imaging_region_constant_repeats, repeats)}});
     });
 
     // --- [MEASURES]
 
+    const Reads measure{.records = search.records, .constants = {on_mesh}};
     plan.add(over({.function = "region_measures"}, height, 1U, width),
         {texture(2U, labels), charts, positions, storage(3U, pieces), storage(6U, middles), storage(7U, spreads, scheduling_access_updated)},
-        search);
+        measure);
     plan.add(over({.function = "region_shapes"}, rule.capacity),
         {texture(2U, labels),
             positions,
@@ -149,7 +152,7 @@ auto searched(const imaging_region_search& asked, const scheduling_request& requ
             storage(5U, regions, scheduling_access_updated),
             storage(6U, middles),
             storage(7U, spreads)},
-        search);
+        measure);
 
     // --- [TEXELS]
 
@@ -157,7 +160,8 @@ auto searched(const imaging_region_search& asked, const scheduling_request& requ
     const auto numbered = plan.result(imaging_region_role_numbers, plan.picture(scheduling_format_rgba32_uint));
     const auto name = [&](Resource target, Resource shapes) {
         plan.add(over({.function = "imaging_region_texels"}, width, height),
-            {texture(0U, target, scheduling_access_written), texture(2U, labels), storage(3U, pieces), storage(5U, shapes), storage(6U, lies.sites)});
+            {texture(0U, target, scheduling_access_written), texture(2U, labels), storage(3U, pieces), storage(5U, shapes), storage(6U, lies.sites)},
+            {.constants = {constant(imaging_region_constant_measured, shapes != Resource::none), constant(imaging_region_constant_sites, lies.sites != Resource::none)}});
     };
     name(numbered, measured);
     name(plan.result(imaging_region_role_entries, plan.picture(scheduling_format_r32_uint)), Resource::none);
@@ -174,7 +178,7 @@ auto searched(const imaging_region_search& asked, const scheduling_request& requ
             texture(5U, lies.numbers),
             texture(6U, lies.positions),
             storage(0U, measures ? measured : Resource::none)},
-        {.records = {Record{asked.domain}, Record{asked.stock}}});
+        {.records = {Record{asked.domain}, Record{asked.stock}}, .constants = {constant(imaging_region_constant_measured, measures)}});
 
     // --- [DISTANCES]
 
