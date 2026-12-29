@@ -71,7 +71,7 @@ TEST_CASE("a grain sends as much light through a pixel, a disc or a streak as it
             constexpr auto samples = 4U;
             const auto offset = [](unsigned at) static { return (static_cast<float>(at) + 0.5F) / samples - 0.5F; };
             return std::ranges::fold_left(std::views::indices(samples * samples), 0.0, [&](double sum, unsigned at) {
-                return sum + lit(stage, {offset(at % samples), offset(at / samples)}, radius, moved, distance);
+                return sum + lit(stage, packed_float2{offset(at % samples), offset(at / samples)}, radius, moved, distance);
             }) / (samples * samples);
         };
         const auto small = average(0.01F, 0.0F);
