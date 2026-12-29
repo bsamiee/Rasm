@@ -16,34 +16,34 @@ Index: { StandardLibrary: false }
 # --- [COMPILATION_DATABASES] ------------------------------------------------------------
 
 ---
-If: { PathMatch: ['(tests/)?libs/cpp/.*', 'tests/(support|benchmarks)/cpp/.*', 'tests/libs/dotnet/.*\.h', 'products/cli/.*/rendering/.*\.cpp'] }
+If: { PathMatch: ['(tests/)?libs/cpp/.*', 'libs/swift/.*/NativeHeaders/include/.*', 'tests/(support|benchmarks)/cpp/.*', 'tests/libs/dotnet/.*\.h', 'products/cli/.*/rendering/.*\.cpp'] }
 CompileFlags: { CompilationDatabase: .cache/.build/cmake/lint }
 
 # --- [SWIFT_MODULES] --------------------------------------------------------------------
 
 ---
-If: { PathMatch: 'libs/swift/.*' }
+If: { PathMatch: 'libs/swift/.*', PathExclude: '.*/NativeHeaders/include/.*' }
 CompileFlags:
     CompilationDatabase: None
     Compiler: /usr/bin/clang
     BuiltinHeaders: QueryDriver
     Add: [-nobuiltininc, -Iinclude, -I../../../cpp, -fobjc-arc, -Wall, -Werror, -ferror-limit=0]
 ---
-If: { PathMatch: 'libs/swift/.*\.[chm]' }
+If: { PathMatch: 'libs/swift/.*\.[chm]', PathExclude: '.*/NativeHeaders/include/.*' }
 CompileFlags: { Add: -std=c2y }
 ---
 # Swift's Clang importer reads each header as Objective-C
-If: { PathMatch: 'libs/swift/.*\.h' }
+If: { PathMatch: 'libs/swift/.*\.h', PathExclude: '.*/NativeHeaders/include/.*' }
 CompileFlags: { Remove: -x, Add: -xobjective-c-header }
 ---
-If: { PathMatch: 'libs/swift/.*\.mm' }
+If: { PathMatch: 'libs/swift/.*\.mm', PathExclude: '.*/NativeHeaders/include/.*' }
 CompileFlags: { Add: -std=c++2d }
 
 # --- [EXCLUSIONS] -----------------------------------------------------------------------
 
 ---
 If:
-    PathMatch: [.*\.metal, '.*/([Mm]etal|metal-textures)/.*\.h', 'libs/cpp/graphics/scheduling/processor/host/.+/.+\.h', 'libs/cpp/graphics/emulation/(dispatch\.hxx|metal_[a-z_]+|.+/.*\.h)', 'products/cli/mahak/rendering/print\.cpp', 'tests/libs/cpp/graphics/materials/limits/functions\.cpp']
+    PathMatch: [.*\.metal, '.*/([Mm]etal|metal-textures)/.*\.h', 'libs/(cpp|swift/.*/NativeHeaders/include)/graphics/(scheduling/processor/host/.+/.+\.h|emulation/(dispatch\.hxx|metal_[a-z_]+|.+/.*\.h))', 'products/cli/mahak/rendering/print\.cpp', 'tests/libs/cpp/graphics/materials/limits/functions\.cpp']
 Diagnostics: { Suppress: '*' }
 ---
 If: { PathMatch: '.*\.(h|hxx)' }

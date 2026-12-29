@@ -347,9 +347,9 @@ Clang tooling:
 - `nx check--cpp-clangd rasm -- <path>` reports the first diagnostics publication per selected C-family file, including notices, hints and related locations. Omit the path for workspace scope
 - That target is part of `nx check rasm` and runs where the tree builds every member, as Linux lacks the SDK of Apple files
 - Setup step `clangd` configures `xcode-lint` for editors on a Mac. Headless `run-on` checkouts skip this editor step. Nx configures the tree for targets that need it
-- `.clangd` reads `.cache/.build/cmake/lint` for C++ libraries and tests, .NET fixture headers and CLI rendering units
+- `.clangd` reads `.cache/.build/cmake/lint` for C++ libraries and tests, .NET fixture headers and CLI rendering units. The links under `libs/swift/graphics/NativeHeaders/include` use the same commands as their targets in `libs/cpp`
 - `database_headers` writes a compile command for each `.h` and `.hxx` in the lint tree. The command carries the owner’s include paths, definitions, dialect and header language. Objective-C and Objective-C++ commands include ARC
-- `.clangd` reads `libs/swift` with `/usr/bin/clang` and each header there as Objective-C, as Swift's importer does. `QueryDriver` and `-nobuiltininc` select its built-in headers once
+- `.clangd` reads files owned by Swift targets with `/usr/bin/clang` and their headers as Objective-C, as Swift's importer does. `QueryDriver` and `-nobuiltininc` select its built-in headers once
 - `nx upgrade @rasm/darwin`, `hk check` on macOS and `clangd` compile `sdk.cpp` with `libs/typescript/macos/darwin/compile_flags.txt`
 - VS Code uses clangd’s default worker count and lowers the priority of background indexing. Nx reuses up to `parallel` single-worker clangd processes with background indexing off. Both keep preambles in memory
 - Standalone sources take their language and dialect from the `compile_flags.txt` beside them. `.clangd` supplies it for SwiftPM headers

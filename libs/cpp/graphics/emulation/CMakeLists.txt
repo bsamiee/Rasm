@@ -14,7 +14,7 @@ add_library(
     formats.cpp
     groups.cpp
     kernel.cpp
-    memory/${system}.cpp
+    memory/available_${system}.cpp
     memory/bytes.cpp
     raster.cpp
 )
