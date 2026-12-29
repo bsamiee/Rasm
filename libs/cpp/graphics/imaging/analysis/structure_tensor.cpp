@@ -11,7 +11,6 @@ namespace graphics::imaging {
 
 namespace {
 
-using scheduling::as_role;
 using scheduling::Plan;
 using scheduling::within_limits;
 
@@ -20,12 +19,10 @@ using scheduling::within_limits;
 auto planned(const imaging_structure& structure, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return within_limits(structure, structure.deviation, structure.faint).transform([&] {
         Plan plan{request, imaging_structure_role_form};
-        static_cast<void>(guided(plan,
-            imaging_structure_role_strokes,
-            plan.supplied(imaging_structure_role_picture),
-            as_role(imaging_structure_role_form, plan.picture(scheduling_format_rgba16_float)),
-            structure,
-            plan.supplied(imaging_structure_role_outlines)));
+        const auto guides = plan.holds(imaging_structure_role_strokes) || plan.holds(imaging_structure_role_positions) || plan.holds(imaging_structure_role_normals);
+        const auto picture = guides ? plan.supplied(imaging_structure_role_picture) : plan.required(imaging_structure_role_picture, plan.picture(scheduling_format_any));
+        plan.deliver(imaging_structure_role_form,
+            guided(plan, imaging_structure_role_strokes, picture, plan.picture(scheduling_format_rgba16_float), structure, plan.supplied(imaging_structure_role_outlines)));
         return plan;
     });
 }

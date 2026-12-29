@@ -25,13 +25,12 @@ using scheduling::within_limits;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto planned(const imaging_pyramid& pyramid, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    constexpr auto longest = imaging_pixel_maximum_texture_side;
     const auto region = region_of(pyramid.region, request.width, request.height);
     const auto [width, height] = region_extent(region);
-    return every(within("region.left", region.left, 0, longest),
-        within("region.top", region.top, 0, longest),
-        within("region.right", width, 1, longest),
-        within("region.bottom", height, 1, longest),
+    return every(within("region.left", region.left, 0, imaging_pixel_maximum_texture_side),
+        within("region.top", region.top, 0, imaging_pixel_maximum_texture_side),
+        within("region.right", width, 1, imaging_pixel_maximum_texture_side),
+        within("region.bottom", height, 1, imaging_pixel_maximum_texture_side),
         within_limits(pyramid))
         .transform([&] {
             Plan plan{request, imaging_pyramid_role_level};

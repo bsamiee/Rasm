@@ -200,7 +200,7 @@ auto planned(const imaging_flare_scene& scene, const scheduling_request& request
         };
         const auto barred = [&](Resource before, std::uint32_t lamp, const scheduling_resource& output) {
             auto shafts = scene.shafts;
-            shafts.lamp = lamp < lamps.size() ? lamps[lamp] : shafts.lamp;
+            shafts.lamp = lamp < lamps.size() ? lamps[lamp] : scene.shafts.lamp;
             return shaded(plan, shafts, seen, before, output);
         };
         const auto mirrored = [&](Resource before, const scheduling_resource& output) {

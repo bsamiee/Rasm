@@ -10,12 +10,14 @@
 #include <iterator>
 #include <limits>
 #include <numbers>
+#include <numeric>
 #include <ranges>
 #include <span>
 #include <vector>
 
 #include "aperture.h"
 #include "data/outcomes/borrowed.hxx"
+#include "data/parameters/vectors.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/kernel.h"
@@ -77,7 +79,7 @@ auto sampled(const imaging_diffraction& diffraction, const scheduling_request& r
 
 auto axis(const Sampling& sampling, std::uint32_t pixels, float squeeze) -> imaging_diffraction_axis {
     const auto finer = static_cast<float>(sampling.finer);
-    return {.spacing = 1.0F / finer, .middle = finer * (static_cast<float>(pixels / 2U) + 0.5F) - 0.5F, .squeeze = squeeze};
+    return {.spacing = 1.0F / finer, .middle = finer * (static_cast<float>(std::midpoint(0U, pixels)) + 0.5F) - 0.5F, .squeeze = squeeze};
 }
 
 // --- [WAVES]
@@ -114,7 +116,6 @@ auto edges_of(const imaging_iris_boundary& boundary, std::uint32_t count) -> std
 }
 
 auto rays_of(const imaging_iris_boundary& boundary) -> std::vector<Ray> {
-    constexpr auto half_turn = std::numbers::pi_v<float>;
     const bool round = boundary.sector == 0.0F;
     const auto count = round ? std::uint32_t{imaging_diffraction_ray_limit} : static_cast<std::uint32_t>(imaging_iris_blades(boundary.iris));
     const auto ways = round || (boundary.nearby == 0 && count % 2U == 0U) ? count : 2U * count;
@@ -123,9 +124,9 @@ auto rays_of(const imaging_iris_boundary& boundary) -> std::vector<Ray> {
     auto rays = std::views::indices(most) | std::views::transform([&](std::uint32_t index) {
         const auto way = index * ways / most;
         const auto edge = way % count;
-        const auto facing = round ? 2.0F * half_turn * (static_cast<float>(edge) + 0.5F) / static_cast<float>(count) : imaging_iris_facing(boundary, static_cast<std::int32_t>(edge));
+        const auto facing = round ? 2.0F * std::numbers::pi_v<float> * (static_cast<float>(edge) + 0.5F) / static_cast<float>(count) : imaging_iris_facing(boundary, static_cast<std::int32_t>(edge));
         const auto& side = edges[edge].segment;
-        return Ray{.angle = facing + (way < count ? 0.0F : half_turn), .share = std::hypot(side.x, side.y), .edge = boundary.nearby > 0 ? edge : 0U};
+        return Ray{.angle = facing + (way < count ? 0.0F : std::numbers::pi_v<float>), .share = std::hypot(side.x, side.y), .edge = boundary.nearby > 0 ? edge : 0U};
     }) | std::ranges::to<std::vector>();
     const auto whole = std::ranges::fold_left(rays, 0.0F, [](float held, const Ray& ray) static { return held + ray.share; });
     std::ranges::for_each(rays, [whole](Ray& ray) { ray.share /= whole; });
@@ -157,7 +158,7 @@ auto power_along(const std::vector<Edge>& edges, const packed_float2& way, float
 }
 
 auto profile_along(const imaging_diffraction& diffraction, const std::vector<Edge>& edges, float angle, float step, std::uint32_t taps) -> std::vector<packed_float4> {
-    constexpr packed_float3 daylight{0.65628F, 0.54607F, 0.48613F};
+    constexpr packed_float3 daylight{.x = 0.65628F, .y = 0.54607F, .z = 0.48613F};
     const auto& bands = diffraction.bands.x > 0.0F ? diffraction.bands : daylight;
     const packed_float2 way{std::cos(angle), std::sin(angle)};
     const auto landed = [&](float length) {

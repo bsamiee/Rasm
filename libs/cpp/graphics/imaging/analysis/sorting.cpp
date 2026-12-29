@@ -8,7 +8,6 @@
 #include <expected>
 #include <utility>
 
-#include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
@@ -18,7 +17,6 @@ namespace graphics::imaging {
 
 namespace {
 
-using scheduling::as_role;
 using scheduling::everywhere;
 using scheduling::memory;
 using scheduling::Plan;
@@ -78,7 +76,7 @@ auto planned(const imaging_row_sort& sort, const scheduling_request& request) ->
         const auto content = plan.picture(scheduling_format_any);
         const auto table = plan.supplied(imaging_row_sort_role_table, content);
         const auto keys = plan.supplied(imaging_row_sort_role_keys, content);
-        sorted_rows(plan, table, keys == Resource::none ? table : keys, sort, as_role(imaging_row_sort_role_sorted, content));
+        plan.deliver(imaging_row_sort_role_sorted, sorted_rows(plan, table, keys == Resource::none ? table : keys, sort, content));
         return plan;
     });
 }
