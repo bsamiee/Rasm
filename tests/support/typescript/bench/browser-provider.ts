@@ -15,7 +15,11 @@ const decodeSeconds = Schema.decodeUnknownSync(Schema.Struct(Record.map(DURATION
 const provider: BenchmarkProvider = {
     run: async (group) => {
         const session: CDPSession = cdp();
+        await using cleanup = new AsyncDisposableStack();
         await session.send('Performance.enable');
+        cleanup.defer(async () => {
+            await session.send('Performance.disable');
+        });
         const { results } = await sample(group, {
             batchMs: 10,
             batches: {},
@@ -26,7 +30,6 @@ const provider: BenchmarkProvider = {
                 return { result, metrics: Record.map(DURATIONS, (_, name) => ({ samples: Array.map(costs, (reading) => reading[name] * 1e9), unit: 'ns' })) };
             },
         });
-        await session.send('Performance.disable');
         return results;
     },
 };

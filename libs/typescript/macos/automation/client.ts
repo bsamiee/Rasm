@@ -45,14 +45,11 @@ const connectClient = Effect.fnUntraced(function* <R>(name: string, connect: (on
             Result.match(read, { onSuccess, onFailure: (failure) => Effect.logWarning(`${subject} read failed`, Cause.fail(failure)) });
     const handleEvent = AutomationRpcs.Event.match({
         installations: ({ installations, unreadable }) => publish(installed, Result.succeed({ installations, unreadable })),
-        instances: ({ read }) =>
-            Effect.andThen(
-                Result.match(read, { onSuccess: () => Effect.void, onFailure: (failure) => Effect.logWarning('instances read failed', Cause.fail(failure)) }),
-                publish(
-                    instances,
-                    Result.map(read, (entries) => new Instances({ entries })),
-                ),
-            ),
+        instances: ({ read }) => {
+            const listed = Result.map(read, (entries) => new Instances({ entries }));
+            const report = Result.match(read, { onFailure: (failure) => Effect.logWarning('instances read failed', Cause.fail(failure)), onSuccess: () => Effect.void });
+            return Effect.andThen(report, publish(instances, listed));
+        },
         changed: handleRead('event', (event) => PubSub.publish(events, event)),
         observed: (observation) => PubSub.publish(observations, observation),
         session: handleRead('session', (state) => SubscriptionRef.set(session, Option.some(state))),
@@ -106,8 +103,7 @@ const connectClient = Effect.fnUntraced(function* <R>(name: string, connect: (on
         intern: ({ instance, locators }: Parameters<typeof client.intern>[0]) => (Array.isReadonlyArrayEmpty(locators) ? Effect.succeed([]) : client.intern({ instance, locators })).pipe(Effect.map((refs) => HashMap.fromIterable(Array.zip(locators, refs)))),
         launch: Effect.fnUntraced(function* <R2 = never>(payload: Parameters<typeof client.launch>[0], onLaunched: (launched: Launched) => Effect.Effect<void, never, R2> = () => Effect.void) {
             const { launched, failed, ...launchFacts } = yield* client.launch(payload).pipe(
-                Stream.tap(AutomationRpcs.LaunchEvent.matchOrElse({ launched: onLaunched }, () => Effect.void)),
-                Stream.runFold(
+                Stream.runFoldEffect(
                     () => ({
                         launched: Option.none<Launched>(),
                         state: Option.none<Instance['state']>(),
@@ -117,11 +113,11 @@ const connectClient = Effect.fnUntraced(function* <R>(name: string, connect: (on
                     }),
                     (outcome, event) =>
                         AutomationRpcs.LaunchEvent.match(event, {
-                            launched: (launchedEvent) => ({ ...outcome, launched: Option.some(launchedEvent) }),
-                            state: ({ state }) => ({ ...outcome, state: Option.some(state) }),
-                            activated: ({ activation }) => ({ ...outcome, activation: Option.some(activation) }),
-                            opened: ({ reply }) => ({ ...outcome, opened: Option.some(reply) }),
-                            failed: ({ failure }) => ({ ...outcome, failed: Chunk.append(outcome.failed, failure) }),
+                            launched: (launchedEvent) => Effect.as(onLaunched(launchedEvent), { ...outcome, launched: Option.some(launchedEvent) }),
+                            state: ({ state }) => Effect.succeed({ ...outcome, state: Option.some(state) }),
+                            activated: ({ activation }) => Effect.succeed({ ...outcome, activation: Option.some(activation) }),
+                            opened: ({ reply }) => Effect.succeed({ ...outcome, opened: Option.some(reply) }),
+                            failed: ({ failure }) => Effect.succeed({ ...outcome, failed: Chunk.append(outcome.failed, failure) }),
                         }),
                 ),
             );

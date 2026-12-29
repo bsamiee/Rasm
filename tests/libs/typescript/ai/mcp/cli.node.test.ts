@@ -6,7 +6,7 @@ import { assertInstanceOf } from '@effect/vitest/utils';
 import { Cli } from '@rasm/mcp/cli.node';
 import { runProcess } from '@rasm/process/run';
 import { Array, Cause, ConfigProvider, Effect, FileSystem, Formatter, Layer, Option, Path, Queue, Schema, Sink, Stdio, Stream, Struct } from 'effect';
-import { McpClient, McpProtocol } from 'effect/ai';
+import { McpClient, McpProtocol, McpSchema } from 'effect/ai';
 import { CliError } from 'effect/cli';
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http';
 import { Host } from 'effect/net';
@@ -17,7 +17,7 @@ import { SampleServer } from '#/sample-server';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const PROGRAM = fileURLToPath(import.meta.resolve('#/sample-program'));
-const META = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {}, 'io.modelcontextprotocol/clientInfo': { name: 'sample-client', version: '1.0.0' } } as const;
+const META = { 'io.modelcontextprotocol/protocolVersion': McpProtocol.v2026_07_28.protocolVersion, 'io.modelcontextprotocol/clientCapabilities': {}, 'io.modelcontextprotocol/clientInfo': { name: 'sample-client', version: '1.0.0' } } as const;
 const LISTEN = { jsonrpc: '2.0', id: 1, method: 'subscriptions/listen', params: { notifications: { toolsListChanged: true }, _meta: META } } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -34,9 +34,8 @@ const listening = Sink.reduceWhile(Option.none<string>, Option.isNone, (_, line:
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const Progress = Schema.fromJsonString(Schema.Struct({ method: Schema.Literal('notifications/progress') }));
+const Progress = Schema.fromJsonString(Schema.Struct({ method: Schema.Literal(McpSchema.ProgressNotification._tag) }));
 const Answer = Schema.fromJsonString(Schema.Struct({ result: Schema.Struct({ content: Schema.Tuple([Schema.Struct({ text: Schema.String }), Schema.Struct({ text: Schema.String })]) }) }));
-const Interrupted = Schema.fromJsonString(Schema.Struct({ notices: Schema.Tuple([Schema.Struct({ finished: Schema.Struct({ call: Schema.Int, tool: Schema.String, interrupted: Schema.Literal(true) }) })]) }));
 
 const folders = Effect.gen(function* () {
     const [path, root] = yield* Effect.all([Path.Path, FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped())]);
@@ -49,6 +48,12 @@ const running = Effect.fnUntraced(function* (directories: Effect.Success<typeof 
     const [address, logs] = yield* SampleServer.withDeadline(child.stderr.pipe(Stream.decodeText, Stream.splitLines, Stream.peel(listening)), 'the program states no address');
     yield* logs.pipe(Stream.runDrain, Effect.tapError(Effect.logError), Effect.forkScoped);
     return { child, host: yield* Effect.fromOption(address, () => new Cause.NoSuchElementError('MCP server closed stderr before reporting its address')) };
+});
+
+const resume = Effect.fnUntraced(function* (directories: Effect.Success<typeof folders>, handle: string) {
+    const { host } = yield* running(directories);
+    const [notice, count] = yield* printed(['call', 'get_count', '--handle', handle, '--listen', host]);
+    return [yield* Schema.decodeUnknownEffect(SampleServer.Finished)(notice), count] as const;
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -82,7 +87,7 @@ it.layer(layer, { excludeTestServices: true })('call command', (methods) => {
             const folder = yield* fs.makeTempDirectoryScoped();
             const [opening, text, saved = '', ...rest] = yield* printed(['call', 'test_multiple_content_types', '--listen', host, '--output-dir', folder]);
             const results = path.join(folder, 'sample', 'results');
-            assert.isTrue(Option.isSome(SampleServer.readHandle(opening)));
+            assert.isString(yield* SampleServer.readHandle(opening));
             assert.deepStrictEqual([text, path.resolveWithin(results, path.relative(results, saved)), path.extname(saved), rest], ['Multiple content types test:', Option.some(saved), '.png', ['{"test":"data","value":123}']]);
             assert.deepStrictEqual(yield* fs.readFile(saved), Uint8Array.fromBase64(SampleServer.PNG));
         }),
@@ -93,7 +98,7 @@ it.layer(layer, { excludeTestServices: true })('call command', (methods) => {
         Effect.fnUntraced(function* () {
             const { host } = yield* SampleServer.listen;
             const [opening] = yield* printed(['call', 'test_simple_text', '--listen', host]);
-            const handle = yield* Effect.fromOption(SampleServer.readHandle(opening));
+            const handle = yield* SampleServer.readHandle(opening);
             assert.deepStrictEqual(yield* printed(['call', 'test_value', String.raw`{"value":"kept \u03bb"}`, '--handle', handle, '--listen', host]), ['kept λ']);
         }),
     );
@@ -119,15 +124,13 @@ describe('program in a process of its own', () => {
                     Effect.gen(function* () {
                         const { child, host } = yield* running(directories);
                         const [opening, count] = yield* printed(['call', 'set_count', '{"count":17}', '--listen', host]);
-                        const issued = yield* Effect.fromOption(SampleServer.readHandle(opening));
+                        const issued = yield* SampleServer.readHandle(opening);
                         assert.deepStrictEqual([count, yield* printed(['call', 'work', '--handle', issued, '--listen', host])], ['17', ['{"early":{"call":2,"tool":"work","reason":"started"}}']]);
                         assert.strictEqual(yield* SampleServer.withDeadline(Effect.andThen(child.kill(), child.exitCode), 'the interrupted call keeps the program running'), 0);
                         return issued;
                     }),
                 );
-                const { host } = yield* running(directories);
-                const [notice, count] = yield* printed(['call', 'get_count', '--handle', handle, '--listen', host]);
-                assert.deepStrictEqual([yield* Schema.decodeUnknownEffect(Interrupted)(notice), count], [{ notices: [{ finished: { call: 2, tool: 'work', interrupted: true } }] }, '17']);
+                assert.deepStrictEqual(yield* resume(directories, handle), [{ notices: [{ finished: { call: 2, tool: 'work', interrupted: true } }] }, '17']);
             }),
         );
 
@@ -170,10 +173,11 @@ describe('program in a process of its own', () => {
         methods.effect(
             'serves over stdio where no address is set',
             Effect.fnUntraced(function* () {
-                const client = yield* McpClient.make({ name: 'sample-client', version: '1.0.0' }).pipe(Effect.provideServiceEffect(McpClient.Transport, McpClient.stdio({ command: program(yield* folders), protocol: McpProtocol.v2026_07_28 })));
+                const client = yield* McpClient.make(META['io.modelcontextprotocol/clientInfo']).pipe(Effect.provideServiceEffect(McpClient.Transport, McpClient.stdio({ command: program(yield* folders), protocol: McpProtocol.v2026_07_28 })));
                 const tool = yield* client.listTools().pipe(Effect.flatMap((tools) => Effect.fromOption(Array.findFirst(tools, ({ name }) => name === 'set_count'))));
                 const [opening, count] = SampleServer.lines(yield* client.callTool({ tool, arguments: { count: 5 } }));
-                assert.deepStrictEqual([Option.isSome(SampleServer.readHandle(opening)), count], [true, '5']);
+                assert.isString(yield* SampleServer.readHandle(opening));
+                assert.strictEqual(count, '5');
             }),
         );
 
@@ -181,19 +185,17 @@ describe('program in a process of its own', () => {
             'exits once its client closes stdin, and reports the call that end interrupted',
             Effect.fnUntraced(function* () {
                 const [directories, input] = yield* Effect.all([folders, Queue.unbounded<string, Cause.Done>()]);
-                const call = (id: number, name: string, args: Schema.JsonObject) => Queue.offer(input, `${Formatter.formatJson({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args, _meta: { ...META, progressToken: id } } })}\n`);
+                const call = (id: number, name: string, args: Schema.JsonObject) => Queue.offer(input, `${Formatter.formatJson({ jsonrpc: '2.0', id, method: McpSchema.CallTool._tag, params: { name, arguments: args, _meta: { ...META, progressToken: id } } })}\n`);
                 const child = yield* program(directories, { stdin: Stream.encodeText(Stream.fromQueue(input)) });
                 const answers = yield* child.stdout.pipe(Stream.drainFork(child.stderr), Stream.decodeText, Stream.splitLines, Stream.toQueue({ capacity: 'unbounded' }));
                 yield* call(1, 'set_count', { count: 17 });
                 const { result } = yield* Queue.take(answers).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Answer)));
-                const handle = yield* Effect.fromOption(SampleServer.readHandle(result.content[0].text));
+                const handle = yield* SampleServer.readHandle(result.content[0].text);
                 yield* call(2, 'hold', { handle });
                 yield* Queue.take(answers).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Progress)));
                 yield* Queue.end(input);
                 assert.strictEqual(yield* SampleServer.withDeadline(child.exitCode, 'the held call keeps the program running'), 0);
-                const { host } = yield* running(directories);
-                const [notice, count] = yield* printed(['call', 'get_count', '--handle', handle, '--listen', host]);
-                assert.deepStrictEqual([yield* Schema.decodeUnknownEffect(Interrupted)(notice), count], [{ notices: [{ finished: { call: 2, tool: 'hold', interrupted: true } }] }, '17']);
+                assert.deepStrictEqual(yield* resume(directories, handle), [{ notices: [{ finished: { call: 2, tool: 'hold', interrupted: true } }] }, '17']);
             }),
         );
 

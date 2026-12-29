@@ -1,6 +1,4 @@
-import { posix } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
-import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import UnrealVersionActions from '@rasm/nx-unreal/version-actions';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect, it } from 'vitest';
@@ -9,13 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 const PROJECT = { name: 'Marker', type: 'lib', data: { root: 'Plugins/Marker' } } satisfies ProjectGraph['nodes'][string];
 
-const opened = async (text: string) => {
-    const tree = createTreeWithEmptyWorkspace();
-    const { name, data } = PROJECT;
-    const file = posix.join(data.root, `${name}.uplugin`);
-    tree.write(file, text);
-    return { tree, file, actions: await Workspace.versionActions(UnrealVersionActions, { tree, graph: { nodes: { [name]: PROJECT }, dependencies: {} }, project: name }) };
-};
+const opened = Workspace.manifest(UnrealVersionActions, PROJECT, `${PROJECT.name}.uplugin`);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -28,11 +20,9 @@ describe('VersionName and Version in the .uplugin', () => {
             expectedText: '{\r\n\t"FileVersion": 3,\r\n\t"Version": 5,\r\n\t"VersionName": "1.1.0",\r\n\t"FriendlyName": "Marker"\r\n}\r\n',
         },
     ])('sets VersionName, counts Version up by one, and keeps every other byte of $case', async ({ text, expectedText }) => {
-        const { tree, file, actions } = await opened(text);
+        const { file, update } = await opened(text);
 
-        await actions.updateProjectVersion(tree, '1.1.0');
-
-        expect([tree.read(file, 'utf-8'), await actions.readCurrentVersionFromSourceManifest(tree)]).toStrictEqual([expectedText, { currentVersion: '1.1.0', manifestPath: file }]);
+        await expect(update('1.1.0')).resolves.toStrictEqual([expectedText, { currentVersion: '1.1.0', manifestPath: file }]);
     });
 
     it.for([

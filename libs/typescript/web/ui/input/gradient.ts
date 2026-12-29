@@ -2,7 +2,7 @@ import { Color } from '@rasm/color/color';
 import { GradientStops } from '@rasm/color/gradient-stops';
 import { translate } from '@rasm/intl/translate';
 import { NumericScale } from '@rasm/web-interaction/scrubbing/numeric-scale';
-import { type Array, Option, Schema } from 'effect';
+import { type Array, Function, Match, Option, Schema } from 'effect';
 import { UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { InputColor } from '#/input/color';
@@ -32,9 +32,7 @@ const texts = translate(
 
 const Props = Schema.Struct({ value: Schema.NullOr(GradientStops), opacity: Schema.Boolean, gamuts: Schema.NonEmptyArray(Color.Gamut), disabled: Schema.Boolean });
 
-const Positions = Schema.Array(Schema.Finite);
-
-const Message = UiSchema.TaggedEnum({ StopsMoved: { positions: Positions }, StopsCommitted: { positions: Positions }, StopFocused: { index: Schema.Int }, StopInserted: { position: Schema.Finite }, StopAdded: {}, StopRemoved: {}, StopsDistributed: {}, ColorChanged: { color: Color, isCommitted: Schema.Boolean } });
+const Message = UiSchema.TaggedEnum({ StopAdded: {}, StopRemoved: {}, StopsDistributed: {}, ColorChanged: { color: Color, isCommitted: Schema.Boolean } });
 
 const Events = UiSchema.TaggedEnum({ Updated: { value: GradientStops }, Committed: { value: GradientStops } });
 
@@ -52,7 +50,7 @@ const sortedIndex = ({ stops }: GradientStops, index: number) => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Editor = Html.component({ name: 'InputGradient', props: Props, model: Schema.Struct({ selectedIndex: Schema.Int, draftStops: Schema.Option(GradientStops) }), message: Message, events: Events, reads: Localized.reads, restore: false }).make({
+const Editor = Html.component({ name: 'InputGradient', props: Props, model: Schema.Struct({ selectedIndex: Schema.Int, draftStops: Schema.Option(GradientStops) }), message: Schema.Union([Message, Handles.events]), events: Events, reads: Localized.reads, restore: false }).make({
     init: () => ({ selectedIndex: 0, draftStops: Option.none() }),
     update: ($, message) => {
         const value = $.props.value?.toSorted() ?? defaultStops;
@@ -71,19 +69,23 @@ const Editor = Html.component({ name: 'InputGradient', props: Props, model: Sche
                 ),
             );
         };
-        return Message.match(message, {
-            StopsMoved: ({ positions }) => {
-                const next = withPositions(positions);
-                return $.evolve({ draftStops: Option.some(next) }).emit(Events.Updated({ value: next.toSorted() }));
-            },
-            StopsCommitted: ({ positions }) => {
-                const next = withPositions(positions);
+        const remove = () => (value.stops.length > 2 ? commit(value.remove(selectedIndex), Math.min(selectedIndex, value.stops.length - 2)) : $.model);
+        const move = ({ values }: Extract<typeof message, { readonly _tag: 'Updated' | 'Reverted' }>) => {
+            const next = withPositions(values.inline);
+            return $.evolve({ draftStops: Option.some(next) }).emit(Events.Updated({ value: next.toSorted() }));
+        };
+        return Match.valueTags(message, {
+            Updated: move,
+            Reverted: move,
+            Committed: ({ values }) => {
+                const next = withPositions(values.inline);
                 return $.evolve({ selectedIndex: sortedIndex(next, selectedIndex), draftStops: Option.none() }).emit(Events.Committed({ value: next.toSorted() }));
             },
-            StopFocused: ({ index }) => $.evolve({ selectedIndex: index }),
-            StopInserted: ({ position }) => insert(position),
+            Focused: ({ index }) => $.evolve({ selectedIndex: index }),
+            Inserted: ({ fraction }) => insert(fraction),
+            RemoveRequested: remove,
             StopAdded: () => insert(value.widestGapCenter()),
-            StopRemoved: () => (value.stops.length > 2 ? commit(value.remove(selectedIndex), Math.min(selectedIndex, value.stops.length - 2)) : $.model),
+            StopRemoved: remove,
             StopsDistributed: () => commit(value.distribute(), selectedIndex),
             ColorChanged: ({ color, isCommitted }) => {
                 const next = value.withStops(value.stops.map((stop, index) => (index === selectedIndex ? { ...stop, color } : stop)));
@@ -103,14 +105,7 @@ const Editor = Html.component({ name: 'InputGradient', props: Props, model: Sche
             Handles(h, {
                 key: 'stops',
                 props: { tracks: { inline: { scale: positionScale, values: value.stops.map(({ position }) => position) } }, disabled, trackPress: 'insert', activeIndex: selectedIndex },
-                onEmit: {
-                    Updated: ({ values }) => Message.StopsMoved({ positions: values.inline }),
-                    Committed: ({ values }) => Message.StopsCommitted({ positions: values.inline }),
-                    Reverted: ({ values }) => Message.StopsMoved({ positions: values.inline }),
-                    Focused: ({ index }) => Message.StopFocused({ index }),
-                    Inserted: ({ fraction }) => Message.StopInserted({ position: fraction }),
-                    RemoveRequested: () => Message.StopRemoved(),
-                },
+                onEmit: Function.identity,
                 view: ({ root, handle, input, values }) =>
                     root(h.div.attrs({ class: 'part-InputGradient-track', dir: 'ltr' }))
                         .style({ '--gradient': value.toCss() })

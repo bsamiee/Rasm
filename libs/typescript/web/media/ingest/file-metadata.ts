@@ -12,11 +12,12 @@ const stamp = Schema.optionalKey(Schema.String).pipe(
         SchemaTransformation.transformOptional({ decode: Option.flatMap((value) => Option.map(DateTime.makeZonedFromString(value.replace(/^(?<year>\d{4}):(?<month>\d{2}):(?<day>\d{2}) /v, '$<year>-$<month>-$<day>T').replace(/Z$/v, '+00:00')), DateTime.formatIsoZoned)), encode: Function.identity }),
     ),
 );
-const Tags = Schema.Struct({ Title: tag, Description: tag, Album: tag, Creator: tag, Copyright: tag, DateTimeOriginal: stamp, CreateDate: stamp, Make: tag, Model: tag, LensModel: tag, ProfileDescription: tag });
+const textFields = { Title: 'title', Description: 'description', Album: 'album', Creator: 'creator', Copyright: 'copyright', ProfileDescription: 'colorProfile' } as const satisfies Record<string, keyof WebMediaMetadata>;
+const Tags = Schema.Struct({ ...Struct.Record(Struct.keys(textFields), tag), DateTimeOriginal: stamp, CreateDate: stamp, Make: tag, Model: tag, LensModel: tag });
 const MetadataFromTags = Tags.pipe(
     Schema.decodeTo(WebMediaMetadata, {
         decode: SchemaGetter.transform(({ DateTimeOriginal, CreateDate, Make, Model, LensModel, ...textTags }) => ({
-            ...Struct.renameKeys(textTags, { Title: 'title', Description: 'description', Album: 'album', Creator: 'creator', Copyright: 'copyright', ProfileDescription: 'colorProfile' }),
+            ...Struct.renameKeys(textTags, textFields),
             ...UndefinedOr.map(DateTimeOriginal ?? CreateDate, (capturedAt) => ({ capturedAt })),
             ...(Make !== undefined && Model !== undefined && { camera: { make: Make, model: Model, ...UndefinedOr.map(LensModel, (lens) => ({ lens })) } }),
         })),

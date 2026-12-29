@@ -17,17 +17,12 @@ const SAMPLES = {
 
 const CANVAS = { srgb: spaces.sRGB, 'display-p3': spaces.P3 };
 
-const PRIMARIES = [
-    [1, 0, 0],
-    [0, 1, 0],
-    [0, 0, 1],
-] as const satisfies readonly PlainColorObject['coords'][];
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Permutation<U extends string, K extends U = U> = [U] extends [never] ? readonly [] : K extends K ? readonly [K, ...Permutation<Exclude<U, K>>] : never;
 
 type Coords = PlainColorObject['coords'];
+type Layout = { readonly channels?: Bitmap['channels'] | undefined; readonly samples?: keyof typeof SAMPLES | undefined };
 
 const Rgb = Schema.Literals(['r', 'g', 'b']);
 const Rgba = Schema.Literals([...Rgb.literals, 'a']);
@@ -62,43 +57,56 @@ class Bitmap extends Schema.Class<Bitmap, { readonly brand: unique symbol }>('Bi
 
     static readonly maxSample = (data: Bitmap['data']): number => SAMPLES[data[Symbol.toStringTag]].scale;
 
+    static readonly transform = (change: (coords: Color['coords'], space: ColorSpace) => Coords, output?: ColorSpace) => {
+        function apply<A extends Color | Bitmap>(input: A): A extends Color ? Color : Bitmap;
+        function apply(input: Color | Bitmap): Color | Bitmap {
+            const space = output ?? input.space;
+            return Bitmap.is(input) ? input.map(space, ({ coords, alpha }) => ({ space, coords: change(coords, input.space), alpha })) : Color.fromPlain({ space, coords: change(input.coords, input.space), alpha: input.alpha });
+        }
+        return apply;
+    };
+
     toPlain(pixels?: readonly number[]): readonly PlainColorObject[] {
         const read = pixelReader(this);
         return pixels === undefined ? Array.makeBy(this.width * this.height, read) : pixels.map(read);
     }
 
-    toImageData(colorSpace: keyof typeof CANVAS = PRIMARIES.every(([red, green, blue]) => CANVAS.srgb.inGamut(this.space.to(CANVAS.srgb, [red, green, blue]))) ? 'srgb' : 'display-p3') {
+    toImageData(colorSpace: keyof typeof CANVAS = Color.rgbBasis.every(([red, green, blue]) => CANVAS.srgb.inGamut(this.space.to(CANVAS.srgb, [red, green, blue]))) ? 'srgb' : 'display-p3') {
         const { width, height } = this;
         const space = CANVAS[colorSpace];
         const isExtended = Bitmap.maxSample(this.data) === 1;
-        const convert = converter(this.space, space);
-        const converted = isExtended ? this.map(space, ({ coords, alpha }) => ({ space, coords: convert(coords), alpha })) : this.to(space);
-        const { data } = converted.arrange({ channels: STRAIGHT, samples: isExtended ? 'Float16Array' : 'Uint8ClampedArray' });
+        const convert = isExtended ? converter(this.space, space) : undefined;
+        const { data } = convert === undefined ? this.to(space, { channels: STRAIGHT, samples: 'Uint8ClampedArray' }) : this.map(space, ({ coords, alpha }) => ({ space, coords: convert(coords), alpha }), { channels: STRAIGHT, samples: 'Float16Array' });
         return { width, height, data: isExtended ? new Float16Array(data) : new Uint8ClampedArray(data), colorSpace };
     }
 
-    map(space: ColorSpace, change: (plain: PlainColorObject) => PlainColorObject): Bitmap {
-        const { width, height, channels } = this;
-        const { TypedArray, scale } = SAMPLES[this.data[Symbol.toStringTag]];
-        const slots = channels.order.map((channel) => Rgba.literals.indexOf(channel));
-        const data = new TypedArray(this.data.length);
+    map(space: ColorSpace, change: (plain: PlainColorObject) => PlainColorObject, layout: Layout = {}): Bitmap {
         const read = pixelReader(this);
+        return this.#write(space, layout, (pixel) => change(read(pixel)));
+    }
+
+    #write(space: ColorSpace, { channels = this.channels, samples = this.data[Symbol.toStringTag] }: Layout, read?: (pixel: number) => PlainColorObject): Bitmap {
+        const { width, height } = this;
+        const { TypedArray, scale } = SAMPLES[samples];
+        const slots = channels.order.map((channel) => Rgba.literals.indexOf(channel));
+        const data = new TypedArray(width * height * slots.length);
+        const sample = read ?? pixelReader(this, channels);
         const store = storeAt(scale);
-        const alphaFactor = alphaFactorBetween(STRAIGHT, channels);
+        const alphaFactor = alphaFactorBetween(read === undefined ? channels : STRAIGHT, channels);
         data.keys()
             .take(width * height)
             .forEach((pixel) => {
-                const { coords, alpha } = change(read(pixel));
+                const { coords, alpha } = sample(pixel);
                 const opacity = alpha ?? 0;
                 const factor = alphaFactor(opacity);
                 slots.forEach((slot, offset) => {
                     data[pixel * slots.length + offset] = store(slot === Rgb.literals.length ? opacity : (coords[slot] ?? 0) * factor);
                 });
             });
-        return Bitmap.make({ ...this, space, data });
+        return Bitmap.make({ width, height, space, channels, data });
     }
 
-    to(space: RGBColorSpace, mapping: Parameters<typeof Color.gamutMapping>[0] = {}): Bitmap {
+    to(space: RGBColorSpace, { channels, samples, ...mapping }: Parameters<typeof Color.gamutMapping>[0] & Layout = {}): Bitmap {
         const { scale, step } = SAMPLES[this.data[Symbol.toStringTag]];
         const target = mapping.gamut === undefined ? (mapping.space ?? space) : Color.gamuts[mapping.gamut].space;
         const toTarget = converter(this.space, target);
@@ -106,34 +114,19 @@ class Bitmap extends Schema.Class<Bitmap, { readonly brand: unique symbol }>('Bi
         const tolerance = { epsilon: step / 2 };
         const mapGamut = Color.gamutMapping(mapping, target);
         return this.space === space && target === space && scale > 1
-            ? this
-            : this.map(space, (plain) => {
-                  const coords = toTarget(plain.coords);
-                  return { space, coords: toOutput(target.inGamut(coords, tolerance) ? coords : mapGamut(plain).coords), alpha: plain.alpha };
-              });
+            ? this.arrange({ channels, samples })
+            : this.map(
+                  space,
+                  (plain) => {
+                      const coords = toTarget(plain.coords);
+                      return { space, coords: toOutput(target.inGamut(coords, tolerance) ? coords : mapGamut(plain).coords), alpha: plain.alpha };
+                  },
+                  { channels, samples },
+              );
     }
 
-    arrange({ channels = this.channels, samples = this.data[Symbol.toStringTag] }: { readonly channels?: Bitmap['channels'] | undefined; readonly samples?: keyof typeof SAMPLES | undefined }): Bitmap {
-        const { TypedArray, scale } = SAMPLES[samples];
-        const { data } = this;
-        const sourceScale = SAMPLES[data[Symbol.toStringTag]].scale;
-        const sourceOrder: readonly string[] = this.channels.order;
-        const sourceSlots = channels.order.map((channel) => sourceOrder.indexOf(channel));
-        const alpha = sourceOrder.indexOf('a');
-        const alphaFactor = alphaFactorBetween(this.channels, channels);
-        const store = storeAt(scale);
-        const readSample = (pixel: number, slot: number) => (slot === -1 ? 1 : (data[pixel * sourceOrder.length + slot] ?? 0) / sourceScale);
-        return Equal.equals(channels, this.channels) && samples === data[Symbol.toStringTag]
-            ? this
-            : Bitmap.make({
-                  ...this,
-                  channels,
-                  data: new TypedArray(this.width * this.height * sourceSlots.length).map((_, index) => {
-                      const pixel = Math.floor(index / sourceSlots.length);
-                      const slot = sourceSlots[index % sourceSlots.length] ?? -1;
-                      return store(readSample(pixel, slot) * (slot === alpha ? 1 : alphaFactor(readSample(pixel, alpha))));
-                  }),
-              });
+    arrange({ channels = this.channels, samples = this.data[Symbol.toStringTag] }: Layout): Bitmap {
+        return Equal.equals(channels, this.channels) && samples === this.data[Symbol.toStringTag] ? this : this.#write(this.space, { channels, samples });
     }
 }
 
@@ -149,11 +142,11 @@ const alphaFactorBetween = (from: Bitmap['channels'], into: Bitmap['channels']) 
     return power === 0 ? Function.constant(1) : (alpha: number) => (alpha === 0 ? 0 : alpha ** power);
 };
 
-const pixelReader = ({ channels, data, space }: Bitmap) => {
+const pixelReader = ({ channels, data, space }: Bitmap, output: Bitmap['channels'] = STRAIGHT) => {
     const { scale } = SAMPLES[data[Symbol.toStringTag]];
     const order: readonly string[] = channels.order;
     const [red = 0, green = 0, blue = 0, alpha = 0] = Rgba.literals.map((channel) => order.indexOf(channel));
-    const alphaFactor = alphaFactorBetween(channels, STRAIGHT);
+    const alphaFactor = alphaFactorBetween(channels, output);
     return (pixel: number): PlainColorObject => {
         const base = pixel * order.length;
         const opacity = alpha === -1 ? 1 : (data[base + alpha] ?? 0) / scale;
@@ -180,7 +173,7 @@ const converter = (from: ColorSpace, into: ColorSpace) =>
             (coords: Coords): Coords =>
                 from.to(into, coords),
         onSome: ({ source, target }) => {
-            const matrix = transpose(PRIMARIES.map((primary) => Color.convert(primary, source.linear, target.linear)));
+            const matrix = transpose(Color.rgbBasis.map((primary) => Color.convert(primary, source.linear, target.linear)));
             return ([first, second, third]: Coords): Coords => {
                 const [red, green, blue] = source.decode([first ?? 0, second ?? 0, third ?? 0]);
                 const [r = 0, g = 0, b = 0] = transform([red ?? 0, green ?? 0, blue ?? 0], matrix);

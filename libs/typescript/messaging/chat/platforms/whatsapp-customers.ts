@@ -1,5 +1,5 @@
 import { WhatsAppChat, WhatsAppUpdate } from '@effect/chat-whatsapp';
-import { Array, Cause, Context, DateTime, Duration, Effect, Equal, Exit, flow, HashSet, Layer, Match, Option, Order, Schema, Semaphore, Struct } from 'effect';
+import { Array, Cause, Combiner, Context, DateTime, Duration, Effect, Equal, Exit, flow, HashSet, Layer, Match, Option, Order, Schema, Semaphore, Struct } from 'effect';
 import { Chat, type ChatAdapter, ChatError, ChatHandler, ChatThread } from 'effect/chat';
 import { Persistable, Persistence } from 'effect/persistence';
 
@@ -58,18 +58,8 @@ class WhatsAppCustomers extends Context.Service<WhatsAppCustomers>()('@rasm/chat
             const isRepeated = holders.every(([, holder]) => Option.exists(holder, (owner) => Equal.equals(identityOf(owner), identity)));
             const move = Effect.gen(function* () {
                 const threads = customer.addresses.map(({ thread }) => thread);
-                const knownWindows = Array.getSomes(Array.zipWith(threads, yield* windows.getMany(threads), (thread, window) => Option.filter(window, (latest) => hasUsedAddress(customer, thread, latest.at))));
-                yield* Array.isArrayNonEmpty(knownWindows)
-                    ? windows.keep([
-                          [
-                              customer.thread,
-                              Array.max(
-                                  Array.reverse(knownWindows),
-                                  Order.mapInput(DateTime.Order, ({ at }: typeof Window.Type) => at),
-                              ),
-                          ],
-                      ])
-                    : Effect.void;
+                const knownWindows = Array.zipWith(threads, yield* windows.getMany(threads), (thread, window) => Option.filter(window, (latest) => hasUsedAddress(customer, thread, latest.at)));
+                yield* Option.match(latestWindow.combineAll(knownWindows), { onNone: () => Effect.void, onSome: (window) => windows.keep([[customer.thread, window]]) });
                 yield* customers.keep(customer.addresses.map((claim) => [claim.thread, { ...customer, at: claim.at }] as const));
             });
             yield* isRepeated ? Effect.void : move;
@@ -122,6 +112,7 @@ class WhatsAppCustomers extends Context.Service<WhatsAppCustomers>()('@rasm/chat
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const windowDuration = Duration.hours(24);
+const latestWindow = Option.makeReducer(Combiner.max(Order.mapInput(DateTime.Order, (window: typeof Window.Type) => window.at)));
 const identityOf = ({ thread, phone, userId, addresses }: Omit<typeof Customer.Type, 'at' | 'reportedAt'>) => ({ thread, phone, userId, addresses: HashSet.fromIterable(addresses.map((claim) => claim.thread)) });
 const latestClaims = (claims: readonly (typeof Claim.Type)[]) =>
     Array.dedupeWith(

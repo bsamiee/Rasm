@@ -3,7 +3,7 @@ import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
 import { SearchMatcher } from '@rasm/search/matcher';
 import type indesign from 'adobe:indesign';
-import { Array, Effect, Equal, flow, Match, Number, Option, Predicate, Record, Result, Schema, SchemaTransformation, Struct } from 'effect';
+import { Array, Effect, Equal, Match, Number, Option, Predicate, Record, Result, Schema, SchemaTransformation, Struct } from 'effect';
 import { InDesign } from '#/application';
 import { Fields } from '#/fields';
 import { findChange } from '#/find-change';
@@ -190,10 +190,7 @@ const Inspected = Schema.TaggedUnion({
     Items: { specifier: Schema.String, total: Schema.Int, items: Schema.Array(Specifier.Reference.mapFields(Struct.assign({ fields: FieldResults }))) },
 });
 
-interface Slice {
-    readonly offset?: number | undefined;
-    readonly limit?: number | undefined;
-}
+type Slice = readonly [start: number, end: number];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -212,30 +209,26 @@ const readOversetStories = (document: indesign.Document) =>
         return Array.filterMap(Array.zip(overflows, id), ([overflowing, story]) => (overflowing ? Result.succeed(document.stories.itemByID(story).toSpecifier()) : Result.failVoid));
     });
 const readCurrentDocument = (app: indesign.Application) =>
-    Effect.option(InDesign.currentDocument).pipe(
-        Effect.flatMap(
-            flow(
-                Option.map(
-                    Effect.fnUntraced(function* (document: indesign.Document) {
-                        const [selection, oversetStories] = yield* Effect.all([InDesign.selection, readOversetStories(document)]);
-                        const window = Option.liftThrowable(() => app.activeWindow.toSpecifier())();
-                        return yield* attempt(document, 'undo', () => ({ document: document.toSpecifier(), window, selection, oversetStories, undo: { mode: app.activeScriptUndoMode, name: document.undoName, history: document.undoHistory } }));
-                    }),
-                ),
-                Effect.transposeOption,
-            ),
-        ),
-    );
+    Effect.matchEffect(InDesign.currentDocument, {
+        onFailure: () => Effect.succeedNone,
+        onSuccess: Effect.fnUntraced(function* (document: indesign.Document) {
+            const [selection, oversetStories] = yield* Effect.all([InDesign.selection, readOversetStories(document)]);
+            const window = Option.liftThrowable(() => app.activeWindow.toSpecifier())();
+            return yield* Effect.asSome(attempt(document, 'undo', () => ({ document: document.toSpecifier(), window, selection, oversetStories, undo: { mode: app.activeScriptUndoMode, name: document.undoName, history: document.undoHistory } })));
+        }),
+    });
 const readOverrides = Effect.fnUntraced(function* (object: indesign.InDesignDOMObject<unknown>, base: Record.ReadonlyRecord<string, unknown>, viewFields: Schema.Struct.Fields) {
     const [{ fields }, properties] = yield* Effect.all([InDesign.declaration(object.constructorName), new InDesignObject({ object }).properties()]);
     return Record.filter(properties, (value, name) => Option.exists(Record.get(fields, name), ({ setter }) => Option.isSome(setter)) && !Record.has(viewFields, name) && !Equal.equals(Fields.encode(value), Fields.encode(base[name])));
 });
 const readBase = Effect.fnUntraced(function* (style: Predicate.Refinement.Out<typeof InDesign.is.Style>) {
-    const { app } = yield* InDesign;
     const { basedOn } = style;
-    const [address, container] = yield* Effect.all([Specifier.parse(style.toSpecifier()), Specifier.parse(Option.getOrElse(new InDesignObject({ object: style }).document, () => app).toSpecifier())]);
-    const siblingNamed = (value: string) => Specifier.make({ steps: [...container.steps, ...Array.map(Array.takeRight(address.steps, 1), ({ kind }) => ({ separator: '/' as const, kind, selector: Specifier.Selector.cases.Key.make({ key: 'name', value }) }))] });
-    const base: unknown = Predicate.isString(basedOn) ? yield* InDesign.resolve(siblingNamed(basedOn)) : basedOn;
+    const base: unknown = Predicate.isString(basedOn)
+        ? yield* InDesign.use(({ app }) => {
+              const container = Option.getOrElse(new InDesignObject({ object: style }).document, () => app);
+              return Effect.flatMap(Effect.all([Specifier.parse(style.toSpecifier()), Specifier.parse(container.toSpecifier())]), ([address, owner]) => InDesign.resolve(Option.match(address.last, { onNone: () => owner, onSome: ({ kind }) => owner.child(kind, { name: basedOn }) })));
+          })
+        : basedOn;
     return InDesign.is.Object(base) ? yield* new InDesignObject({ object: base }).properties() : {};
 });
 const readUses = Effect.fnUntraced(function* (face: indesign.Font) {
@@ -252,7 +245,7 @@ const readUses = Effect.fnUntraced(function* (face: indesign.Font) {
     );
     return [...searches.flatMap(({ matches }) => Array.map(matches, Struct.get('specifier'))), ...styles];
 });
-const compute = ({ offset = 0, limit = globalThis.Number.POSITIVE_INFINITY }: Slice) => {
+const compute = (slice: Slice) => {
     const settings = (object: indesign.InDesignDOMObject<unknown>) => Effect.suspend(() => InDesignText.of(object)).pipe(Effect.flatMap((text) => text.settings()));
     return Match.type<indesign.InDesignDOMObject<unknown>>().pipe(
         Match.withReturnType<ReturnType<NonNullable<Parameters<InDesignObject['read']>[1]>>>(),
@@ -293,7 +286,7 @@ const compute = ({ offset = 0, limit = globalThis.Number.POSITIVE_INFINITY }: Sl
                 text.textStyleRanges
                     .everyItem()
                     .getElements()
-                    .slice(offset, offset + limit),
+                    .slice(...slice),
             ),
             designAxes: Effect.sync(() => Result.try(() => text.designAxes)),
             overrides: Effect.flatMap(
@@ -326,48 +319,36 @@ const viewOf = Match.type<indesign.InDesignDOMObject<unknown>>().pipe(
 // --- [INSPECTION]
 
 const readFields = Effect.fnUntraced(function* (object: indesign.InDesignDOMObject<unknown>, names: readonly string[] | undefined) {
-    const { fields } = yield* InDesign.declaration(object.constructorName);
     const view = new InDesignObject({ object });
-    const specifier = object.toSpecifier();
     const missing = (names ?? []).filter((name) => !Predicate.hasProperty(object, name));
-    yield* missing.length === 0 ? Effect.void : SearchError.from({ _tag: 'Missing' }, `field of ${specifier}`, { query: missing.join(', '), candidates: Record.keys(fields) })();
-    const values =
-        names === undefined
-            ? Record.map(yield* view.properties(), (value) => Result.succeed(value))
-            : Record.fromIterableWith(names, (name) => {
-                  const refusal = ObjectModelError.refused(`${specifier} ${name}`);
-                  return [name, Option.match(view.crashReason(name, 'read'), { onSome: (reason) => Result.fail(refusal(reason)), onNone: () => Result.try({ try: (): unknown => Reflect.get(object, name), catch: refusal }) })];
-              });
-    return yield* Effect.forEach(Record.toEntries<string, Result.Result<unknown, ObjectModelError>>(values), ([name, value]) =>
-        Effect.fromResult(value).pipe(
+    yield* missing.length === 0 ? Effect.void : Effect.flatMap(InDesign.declaration(object.constructorName), ({ fields }) => SearchError.from({ _tag: 'Missing' }, `field of ${object.toSpecifier()}`, { query: missing.join(', '), candidates: Record.keys(fields) })());
+    const stored = names === undefined ? yield* view.properties() : undefined;
+    return yield* Effect.forEach(stored === undefined ? Array.dedupe(names ?? []) : Record.keys(stored), (name) => {
+        const property = stored === undefined ? view.property(name) : Effect.succeed(stored[name]);
+        return property.pipe(
             Effect.flatMap((each) => (Predicate.isPromise(each) ? Effect.map(view.filePath(name), Option.getOrNull) : Effect.succeed(each ?? null))),
             Effect.result,
-            Effect.map((each) => ({ name, value: each })),
-        ),
-    );
+            Effect.map((value) => ({ name, value })),
+        );
+    });
 });
 const inspectObject = Effect.fnUntraced(function* (inspectedObject: indesign.InDesignDOMObject<unknown>, fields: readonly string[] | undefined, slice: Slice) {
     const content = InDesign.is.TextFrame(inspectedObject) ? inspectedObject.texts.item(0) : inspectedObject;
     const object = new InDesignObject({ object: content });
-    const [reference, { fields: declaredFields }, view] = yield* Effect.all([
-        new InDesignObject({ object: inspectedObject }).reference,
-        InDesign.declaration(inspectedObject.constructorName),
-        viewOf(content).pipe(
-            Option.map((schema) => object.read(schema, compute(slice))),
-            Effect.transposeOption,
-        ),
-    ]);
-    const collectionNames = Option.as(view, Record.keys(Record.filter(declaredFields, ({ collection }, name) => Option.isSome(collection) && Predicate.hasProperty(inspectedObject, name))));
-    const [collections, scalars] = Array.partition(yield* readFields(inspectedObject, fields ?? Option.getOrUndefined(collectionNames)), ({ name, value }) =>
-        Result.isSuccess(value) && InDesign.is.Collection(value.success) ? Result.succeed({ name, ...Fields.collectionReference(value.success) }) : Result.fail({ name, value }),
-    );
+    const reference = yield* new InDesignObject({ object: inspectedObject }).reference;
+    const view = yield* Effect.transposeOption(Option.map(viewOf(content), (schema) => object.read(schema, compute(slice))));
+    const names = fields === undefined && Option.isSome(view) ? Record.keys(Record.filter((yield* InDesign.declaration(inspectedObject.constructorName)).fields, ({ collection }, name) => Option.isSome(collection) && Predicate.hasProperty(inspectedObject, name))) : fields;
+    const [collections, scalars] = Array.partition(yield* readFields(inspectedObject, names), ({ name, value }) => (Result.isSuccess(value) && InDesign.is.Collection(value.success) ? Result.succeed({ name, ...Fields.collectionReference(value.success) }) : Result.fail({ name, value })));
     return Inspected.cases.Object.make({ ...reference, view, fields: yield* Fields.read(Inspected.cases.Object.fields.fields, reference.specifier, () => scalars), collections });
 });
-const read = Effect.fn('InDesignInspection.read')(function* (target: Specifier, { fields, offset = 0, limit = globalThis.Number.POSITIVE_INFINITY }: Slice & { readonly fields?: readonly string[] | undefined } = {}) {
+const read = Effect.fn('InDesignInspection.read')(function* (target: Specifier, { fields, offset = 0, limit = globalThis.Number.POSITIVE_INFINITY }: { readonly offset?: number | undefined; readonly limit?: number | undefined; readonly fields?: readonly string[] | undefined } = {}) {
     const members = yield* InDesign.resolveAll(target);
-    const [first, ...others] = members;
-    const items = Effect.forEach(members.slice(offset, offset + limit), (item) => Effect.zipWith(new InDesignObject({ object: item }).reference, readFields(item, fields ?? []).pipe(Effect.bindTo('fields')), Struct.assign));
-    return yield* first !== undefined && others.length === 0 && !target.isCollection ? inspectObject(first, fields, { offset, limit }) : Effect.flatMap(items, (references) => Fields.read(Inspected.cases.Items, target.path, () => ({ _tag: 'Items', specifier: target.path, total: members.length, items: references })));
+    const slice = [offset, offset + limit] as const;
+    return yield* !target.isCollection && Predicate.isTupleOf(members, 1)
+        ? inspectObject(members[0], fields, slice)
+        : Effect.forEach(members.slice(...slice), (item) => Effect.zipWith(new InDesignObject({ object: item }).reference, readFields(item, fields ?? []).pipe(Effect.bindTo('fields')), Struct.assign)).pipe(
+              Effect.flatMap((items) => Fields.read(Inspected.cases.Items, target.path, () => ({ _tag: 'Items', specifier: target.path, total: members.length, items }))),
+          );
 });
 
 const InDesignInspection = Object.assign(Inspected, { read });

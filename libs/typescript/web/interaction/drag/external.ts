@@ -14,7 +14,7 @@ const untyped: ReadonlySet<string> = new Set(['', 'application/x-moz-file']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Operation = Schema.Literals(['copy', 'move', 'link']);
+const Operation = Schema.Literals(allowed.all);
 
 const Received = Schema.Struct({ items: ClipboardItems.Items, files: Schema.Array(Schema.Struct({ file: Schema.instanceOf(File), path: Schema.String })), ...Struct.Record(['rejected', 'surplus', 'unreadable'], Schema.Array(Schema.String)) });
 
@@ -23,8 +23,6 @@ const Args = Schema.Struct({ accept: ClipboardItems.Accept, directories: Schema.
 const Event = UiSchema.TaggedEnum({ Targeted: { count: Schema.Option(Schema.Natural) }, Exited: {}, Received: Received.fields });
 
 type Entry = Data.TaggedEnum<{ readonly Read: (typeof Received.Type)['files'][number]; readonly Rejected: { readonly path: string }; readonly Unreadable: { readonly path: string } }>;
-
-type Report<Over, Dropped> = Data.TaggedEnum<{ readonly Over: { readonly over: Over }; readonly Exited: Record<never, never>; readonly Dropped: { readonly dropped: Dropped } }>;
 
 interface Hover<Over> {
     readonly entered: readonly EventTarget[];
@@ -109,16 +107,19 @@ const enterTarget = (entered: readonly EventTarget[], { target }: globalThis.Eve
 
 const leaveTarget = (entered: readonly EventTarget[], { target }: globalThis.Event): readonly EventTarget[] => keepConnected(entered).filter((other) => other !== target);
 
-const follow = <Context, Over, Dropped>(
+const follow = <Context, Out>(
     node: HTMLElement,
-    { over, drop }: { readonly over: (event: DragEvent, transfer: DataTransfer, args: Context) => Option.Option<{ readonly over: Over; readonly operation: typeof Operation.Type }>; readonly drop: (event: DragEvent, transfer: DataTransfer, args: Context) => Option.Option<Dropped> },
+    {
+        over,
+        drop,
+        exit,
+    }: { readonly over: (event: DragEvent, transfer: DataTransfer, args: Context) => Option.Option<{ readonly over: Out; readonly operation: typeof Operation.Type }>; readonly drop: (event: DragEvent, transfer: DataTransfer, args: Context) => Option.Option<Effect.Effect<Out>>; readonly exit: () => Out },
     args: Context,
     changes?: Stream.Stream<Context>,
-): Stream.Stream<Report<Over, Dropped>> => {
-    const Reported = Data.taggedEnum<Report<Over, Dropped>>();
-    const outside: Hover<Over> = { entered: [], offer: Option.none() };
-    const listExits = ({ offer }: Hover<Over>) => (Option.isSome(offer) ? [Reported.Exited()] : []);
-    const hover = ({ entered, offer }: Hover<Over>, event: DragEvent, now: Context) => {
+): Stream.Stream<Out> => {
+    const outside: Hover<Out> = { entered: [], offer: Option.none() };
+    const listExits = ({ offer }: Hover<Out>) => (Option.isSome(offer) ? [Effect.sync(exit)] : []);
+    const hover = ({ entered, offer }: Hover<Out>, event: DragEvent, now: Context) => {
         const next = Option.flatMap(Option.fromNullishOr(event.dataTransfer), (transfer) =>
             Option.map(over(event, transfer, now), (target) => {
                 const operations = allowed[transfer.effectAllowed];
@@ -126,10 +127,9 @@ const follow = <Context, Over, Dropped>(
                 return target.over;
             }),
         );
-        const report = Option.match(next, { onNone: () => Reported.Exited(), onSome: (current) => Reported.Over({ over: current }) });
-        return { state: { entered, offer: next }, emit: Equal.equals(next, offer) ? [] : [report], consume: Option.isSome(next) };
+        return { state: { entered, offer: next }, emit: Equal.equals(next, offer) ? [] : [Option.match(next, { onNone: () => Effect.sync(exit), onSome: Effect.succeed })], consume: Option.isSome(next) };
     };
-    return track<Context, Hover<Over>, Report<Over, Dropped>>(
+    return track<Context, Hover<Out>, Effect.Effect<Out>>(
         {
             initial: outside,
             listeners: [
@@ -144,13 +144,13 @@ const follow = <Context, Over, Dropped>(
                         },
                         drop: (state, event, now) => {
                             const dropped = Option.flatMap(state.entered.length === 0 ? Option.none() : Option.fromNullishOr(event.dataTransfer), (transfer) => drop(event, transfer, now));
-                            return { state: outside, emit: [...listExits(state), ...Option.toArray(Option.map(dropped, (content) => Reported.Dropped({ dropped: content })))], consume: Option.isSome(dropped) };
+                            return { state: outside, emit: [...listExits(state), ...Option.toArray(dropped)], consume: Option.isSome(dropped) };
                         },
                     },
                 ],
                 [
                     node.ownerDocument.defaultView ?? globalThis.window,
-                    Struct.Record(['dragenter', 'dragover', 'drop'], (state: Hover<Over>, event: DragEvent) => {
+                    Struct.Record(['dragenter', 'dragover', 'drop'], (state: Hover<Out>, event: DragEvent) => {
                         const isStray = !event.defaultPrevented && event.dataTransfer?.types.includes('Files') === true;
                         Object.assign((isStray ? event.dataTransfer : null) ?? {}, { dropEffect: 'none' });
                         return isStray ? { state, consume: true } : undefined;
@@ -160,16 +160,20 @@ const follow = <Context, Over, Dropped>(
         },
         args,
         changes,
-    );
+    ).pipe(Stream.flattenEffect());
 };
 
 const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stream<typeof Args.Type>): Stream.Stream<typeof Event.Type> =>
-    follow<typeof Args.Type, Option.Option<number>, Effect.Effect<typeof Received.Type>>(
+    follow<typeof Args.Type, typeof Event.Type>(
         node,
-        { over: (_, transfer, now) => (now.disabled === true ? Option.none() : Option.map(offers(transfer, now), (count) => ({ over: count, operation: now.operation ?? 'copy' }))), drop: (_, transfer, now) => (now.disabled === true ? Option.none() : Option.some(take(transfer, now))) },
+        {
+            over: (_, transfer, now) => (now.disabled === true ? Option.none() : Option.map(offers(transfer, now), (count) => ({ over: Event.Targeted({ count }), operation: now.operation ?? 'copy' }))),
+            drop: (_, transfer, now) => (now.disabled === true ? Option.none() : Option.some(Effect.map(take(transfer, now), Event.Received))),
+            exit: () => Event.Exited(),
+        },
         args,
         changes,
-    ).pipe(Stream.mapEffect(Data.taggedEnum<Report<Option.Option<number>, Effect.Effect<typeof Received.Type>>>().$match({ Over: ({ over }) => Effect.succeed(Event.Targeted({ count: over })), Exited: () => Effect.succeed(Event.Exited()), Dropped: ({ dropped }) => Effect.map(dropped, Event.Received) })));
+    );
 
 const ExternalDrop = Object.assign(Mount.makeStream('ExternalDrop', { args: Args }, stream), { Args, Event, Operation, Received, stream, follow, enterTarget, leaveTarget, offers, take, matches });
 

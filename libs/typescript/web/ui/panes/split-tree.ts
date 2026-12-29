@@ -1,5 +1,6 @@
 import { Panes } from '@rasm/web-interaction/panes';
 import { Array, Data, Equal, Number, Option, Order, Record, Schema, Struct } from 'effect';
+import { ListNavigation } from 'effect/ui/kit';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -86,12 +87,7 @@ const clampRatio = (ratio: number): number => Number.clamp(ratio, { minimum: glo
 
 const fold = <B>(node: Node, onPane: (pane: string) => B, onSplit: (split: Split, first: B, second: B) => B): B => (node._tag === 'Pane' ? onPane(node.pane) : onSplit(node, fold(node.first, onPane, onSplit), fold(node.second, onPane, onSplit)));
 
-const listPanes = (node: Node): readonly string[] =>
-    fold<readonly string[]>(
-        node,
-        (pane) => [pane],
-        (_, first, second) => [...first, ...second],
-    );
+const listPanes = (node: Node): readonly string[] => fold<readonly string[]>(node, Array.of, (_, first, second) => [...first, ...second]);
 
 const firstPane = (node: Node): string => (node._tag === 'Pane' ? node.pane : firstPane(node.first));
 
@@ -158,71 +154,58 @@ const planSplit =
         return { panes: [...first.panes, ...second.panes], limits, crossLimits: limits, priority: 0, collapsible: false, place };
     };
 
+const rowPanes = (members: Row['members']) => Panes.make({ sizes: members.map(Struct.get('size')), panes: members.map(Struct.get('limits')) });
+
 class Arrangement extends Data.Class<{ readonly frames: ReadonlyMap<string, Frame>; readonly rows: readonly Row[]; readonly thickness: number }> {
     get dividers() {
         const dividers = this.rows.flatMap(({ axis, members, splits }) => {
-            const total = Number.max(1, Number.sumAll(members.map(Struct.get('size'))));
-            const toPercent = (size: number) => (size / total) * 100;
-            const row = Panes.make({ sizes: members.map(({ size }) => toPercent(size)), panes: members.map(({ limits: { minimum, maximum, ...collapsing } }) => ({ minimum: toPercent(minimum), maximum: toPercent(maximum), ...collapsing })) });
+            const row = rowPanes(members);
+            const total = Number.max(1, Number.sumAll(row.sizes));
+            const percentage = (size: number) => `${Math.round((size / total) * 100)}`;
             return splits.map(({ divider, frame, collapsed }, index) => {
                 const { minimum, maximum } = row.limits(index);
-                return { divider, axis, frame, collapsed, panes: { first: members[index]?.panes ?? [], second: members[index + 1]?.panes ?? [] }, aria: { 'aria-valuenow': `${Math.round(row.sizes[index] ?? 0)}`, 'aria-valuemin': `${Math.round(minimum)}`, 'aria-valuemax': `${Math.round(maximum)}` } };
+                return { divider, axis, frame, collapsed, panes: { first: members[index]?.panes ?? [], second: members[index + 1]?.panes ?? [] }, aria: { 'aria-valuenow': percentage(row.sizes[index] ?? 0), 'aria-valuemin': percentage(minimum), 'aria-valuemax': percentage(maximum) } };
             });
         });
         return dividers.toSorted(Order.combine(byPosition('y'), byPosition('x')));
     }
 
-    #find(divider: string) {
-        return Array.findFirst(this.rows, (row) =>
-            Option.map(
-                Array.findFirstIndex(row.splits, (split) => split.divider === divider),
-                (index) => ({ ...row, index }),
-            ),
-        );
-    }
-
     // --- [RESIZING]
 
-    drag(divider: string, delta: number): readonly (typeof Change.Type)[] {
-        return Option.match(this.#find(divider), {
+    resize({ divider, ...change }: Pick<typeof Change.Type, 'divider'> & ({ readonly delta: number } | { readonly fraction: number } | { readonly toggle: true })): readonly (typeof Change.Type)[] {
+        const found = Array.findFirst(this.rows, ({ members, splits }) =>
+            Option.map(
+                Array.findFirst(splits, (split) => split.divider === divider),
+                (split) => ({ members, splits, split }),
+            ),
+        );
+        return Option.match(found, {
             onNone: () => [],
-            onSome: ({ members, splits, index: position }) => {
-                const sizes = members.map(Struct.get('size'));
-                const resizedPanes = Panes.make({ sizes, panes: members.map(Struct.get('limits')) }).resize(position, delta).sizes;
-                const getLength = (first: number, last: number) => Number.sumAll(resizedPanes.slice(first, last + 1)) + (last - first) * this.thickness;
-                const isCollapsed = (first: number, last: number) => first === last && members[first]?.limits.collapsedSize === resizedPanes[first];
-                return splits
-                    .filter(({ first, last }) => resizedPanes.slice(first, last + 1).some((size, offset) => size !== sizes[first + offset]))
-                    .map(({ divider: name, first, index, last }) => {
-                        const firstLength = getLength(first, index);
-                        const extent = firstLength + getLength(index + 1, last);
-                        const branches = [...(isCollapsed(first, index) ? (['first'] as const) : []), ...(isCollapsed(index + 1, last) ? (['second'] as const) : [])];
-                        return Array.match(branches, { onEmpty: () => ({ divider: name, ratio: firstLength / extent, extent }), onNonEmpty: ([collapsed]) => ({ divider: name, collapsed }) });
+            onSome: ({ members, splits, split }) => {
+                const branch = ({ first, index, last }: typeof split, sizes?: readonly number[]) =>
+                    Branch.literals.find((side) => {
+                        const edge = side === 'first' ? first : last;
+                        const collapsedSize = members[edge]?.limits.collapsedSize;
+                        return edge === (side === 'first' ? index : index + 1) && collapsedSize !== undefined && (sizes === undefined || sizes[edge] === collapsedSize);
                     });
-            },
-        });
-    }
-
-    toggle(divider: string): readonly (typeof Change.Type)[] {
-        return Option.match(this.#find(divider), {
-            onNone: () => [],
-            onSome: ({ members, splits, index: position }) => {
-                const canCollapse = (first: number, last: number) => first === last && members[first]?.limits.collapsedSize !== undefined;
-                return splits.slice(position, position + 1).flatMap(({ first, index, last, collapsed }): readonly (typeof Change.Type)[] => {
-                    const branches = [...(canCollapse(first, index) ? (['first'] as const) : []), ...(canCollapse(index + 1, last) ? (['second'] as const) : [])];
-                    return collapsed === undefined ? branches.slice(0, 1).map((branch) => ({ divider, collapsed: branch })) : [{ divider }];
-                });
-            },
-        });
-    }
-
-    step(divider: string, fraction: number): readonly (typeof Change.Type)[] {
-        return Option.match(this.#find(divider), {
-            onNone: () => [],
-            onSome: ({ members, splits, index }) => {
-                const extent = Number.sumAll(members.map(Struct.get('size')));
-                const isExpanding = splits[index]?.collapsed === (fraction > 0 ? 'first' : 'second');
-                return isExpanding ? this.toggle(divider) : this.drag(divider, Math.sign(fraction) * Number.max(1, Math.abs(fraction) * extent));
+                const toggle = () => (split.collapsed === undefined ? Array.fromNullishOr(branch(split)).map((collapsed) => ({ divider, collapsed })) : [{ divider }]);
+                const resize = (movement: Exclude<typeof change, { readonly toggle: true }>) => {
+                    const row = rowPanes(members);
+                    const delta = 'delta' in movement ? movement.delta : Math.sign(movement.fraction) * Number.max(1, Math.abs(movement.fraction) * Number.sumAll(row.sizes));
+                    const { sizes } = row.resize(split.index, delta);
+                    const length = (start: number, end: number) => Number.sumAll(sizes.slice(start, end + 1)) + (end - start) * this.thickness;
+                    return splits
+                        .filter(({ first, last }) => sizes.slice(first, last + 1).some((size, offset) => size !== row.sizes[first + offset]))
+                        .map((entry) => {
+                            const { first, index, last } = entry;
+                            const collapsed = branch(entry, sizes);
+                            const firstLength = length(first, index);
+                            const extent = firstLength + length(index + 1, last);
+                            return collapsed === undefined ? { divider: entry.divider, ratio: firstLength / extent, extent } : { divider: entry.divider, collapsed };
+                        });
+                };
+                const expands = 'fraction' in change && split.collapsed === (change.fraction > 0 ? 'first' : 'second');
+                return 'toggle' in change || expands ? toggle() : resize(change);
             },
         });
     }
@@ -230,7 +213,7 @@ class Arrangement extends Data.Class<{ readonly frames: ReadonlyMap<string, Fram
     resizeToward(pane: string, side: typeof Side.Type, delta: number): readonly (typeof Change.Type)[] {
         const { axis, isBefore } = sides[side];
         const split = Array.findFirst(this.rows, (row) => (row.axis === axis ? Option.fromUndefinedOr(row.splits[row.members.findIndex(({ panes }) => panes.includes(pane)) - (isBefore ? 1 : 0)]) : Option.none()));
-        return Option.match(split, { onNone: () => [], onSome: ({ divider }) => this.drag(divider, isBefore ? -delta : delta) });
+        return Option.match(split, { onNone: () => [], onSome: ({ divider }) => this.resize({ divider, delta: isBefore ? -delta : delta }) });
     }
 
     // --- [GEOMETRY]
@@ -257,7 +240,12 @@ class Arrangement extends Data.Class<{ readonly frames: ReadonlyMap<string, Fram
 }
 
 class SplitTree extends Schema.Class<SplitTree, { readonly SplitTree: unique symbol }>('SplitTree')(
-    Schema.Struct({ root: Schema.NullOr(Node), zoomedPane: Schema.NullOr(Schema.String) }).check(Schema.makeFilter(({ root }) => root === null || new Set(listPanes(root)).size === listPanes(root).length || 'each pane once')),
+    Schema.Struct({ root: Schema.NullOr(Node), zoomedPane: Schema.NullOr(Schema.String) }).check(
+        Schema.makeFilter(({ root }) => {
+            const panes = root === null ? [] : listPanes(root);
+            return new Set(panes).size === panes.length || 'each pane once';
+        }),
+    ),
 ) {
     static readonly Axis = Axis;
     static readonly Side = Side;
@@ -383,7 +371,7 @@ class SplitTree extends Schema.Class<SplitTree, { readonly SplitTree: unique sym
     adjacent(pane: string | null, offset: 1 | -1): string | undefined {
         const { visible } = this;
         const index = pane === null ? -1 : visible.indexOf(pane);
-        return index === -1 ? visible.at(offset === 1 ? 0 : -1) : visible[(index + offset + visible.length) % visible.length];
+        return visible[ListNavigation.step(index, visible.length - 1, offset)];
     }
 }
 

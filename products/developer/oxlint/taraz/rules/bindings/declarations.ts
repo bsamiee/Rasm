@@ -126,7 +126,8 @@ const declarations = defineRules(import.meta.url, {
         type: 'suggestion',
         description: 'Report a declared name off the casing its kind takes: PascalCase types, camelCase or PascalCase values, and UPPER_SNAKE_CASE module constants',
         messages: { cased: { fix: '`{{name}}` names a {{kind}}, write it in {{casing}}' } },
-        check: { Program: (_, program) => program.source.scopeManager.scopes.flatMap(({ variables }) => variables.map((variable) => checkCase(program, variable))), AccessorProperty: checkPrivateCase, MethodDefinition: checkPrivateCase, PropertyDefinition: checkPrivateCase },
+        program: (program) => program.source.scopeManager.scopes.flatMap(({ variables }) => variables.map((variable) => checkCase(program, variable))),
+        check: { AccessorProperty: checkPrivateCase, MethodDefinition: checkPrivateCase, PropertyDefinition: checkPrivateCase },
     },
     'no-aliased-binding': {
         type: 'suggestion',

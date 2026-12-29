@@ -14,6 +14,12 @@ class Memory<const Name extends string> {
         this.#memory = decodeExports(exports).memory;
     }
 
+    static adopt(scope: DisposableStack, pointer: number, destroy: typeof Call.Type) {
+        return scope.adopt(pointer, (address) => {
+            destroy(address);
+        });
+    }
+
     static readonly tag = (text: string): number => {
         const [characters = ''] = text.slice(0, 4).split('\0', 1);
         return characters === '' ? 0 : new DataView(Uint8Array.from(characters.padEnd(4), (character) => character.charCodeAt(0)).buffer).getUint32(0);
@@ -29,41 +35,46 @@ class Memory<const Name extends string> {
         return pointer;
     }
 
-    words<A>(count: number, use: (pointer: number, view: () => DataView) => A): A {
+    words<A>(count: number, use: (pointer: number, view: () => DataView, scope: DisposableStack) => A): A {
         const bytes = count * Uint32Array.BYTES_PER_ELEMENT;
         using scope = new DisposableStack();
-        const pointer = scope.adopt(this.calls.malloc(bytes), (address) => {
-            this.calls.free(address);
-        });
-        return use(pointer, () => new DataView(this.buffer, pointer, bytes));
+        const pointer = Memory.adopt(scope, this.calls.malloc(bytes), this.calls.free);
+        return use(pointer, () => new DataView(this.buffer, pointer, bytes), scope);
     }
 
-    outputs<A>(call: typeof Call.Type, args: readonly number[], count: number, read: (buffer: ArrayBuffer) => A): A | undefined {
-        return this.words(count, (pointer) => (call(...args, ...Array.makeBy(count, (index) => pointer + index * Uint32Array.BYTES_PER_ELEMENT)) === 0 ? undefined : read(this.buffer.slice(pointer, pointer + count * Uint32Array.BYTES_PER_ELEMENT))));
+    outputs<A>(call: typeof Call.Type, args: readonly number[], count: number, read: (values: Uint32Array | Float32Array) => A, TypedArray: Uint32ArrayConstructor | Float32ArrayConstructor = Uint32Array): A | undefined {
+        return this.words(count, (pointer) => (call(...args, ...Array.makeBy(count, (index) => pointer + index * TypedArray.BYTES_PER_ELEMENT)) === 0 ? undefined : read(new TypedArray(this.buffer, pointer, count))));
     }
 
-    rows(call: typeof Call.Type, args: readonly number[], { width = 1, rest = [] }: { readonly width?: number; readonly rest?: readonly number[] } = {}): number[][] {
+    collect(call: typeof Call.Type, args: readonly number[]): Uint32Array;
+    collect(call: typeof Call.Type, args: readonly number[], record: { readonly width: number; readonly rest?: readonly number[] }): number[][];
+    collect(call: typeof Call.Type, args: readonly number[], record?: { readonly width: number; readonly rest?: readonly number[] }): Uint32Array | number[][] {
+        const { width = 1, rest = [] } = record ?? {};
         return this.words(1, (count, view) => {
             view().setUint32(0, 0, true);
             const total = call(...args, 0, count, 0, ...rest);
             return this.words(total * width, (pointer) => {
                 view().setUint32(0, total, true);
                 call(...args, 0, count, pointer, ...rest);
-                return Array.chunksOf(new Int32Array(this.buffer, pointer, view().getUint32(0, true) * width), width);
+                const length = view().getUint32(0, true) * width;
+                return record === undefined ? new Uint32Array(this.buffer, pointer, length).slice() : Array.chunksOf(new Int32Array(this.buffer, pointer, length), width);
             });
         });
     }
 
     blob(blob: number): Uint8Array | undefined {
-        const length = this.calls.hb_blob_get_length(blob);
-        const bytes = length === 0 ? undefined : new Uint8Array(this.buffer, this.calls.hb_blob_get_data(blob, 0), length).slice();
-        this.calls.hb_blob_destroy(blob);
-        return bytes;
+        using scope = new DisposableStack();
+        const length = this.calls.hb_blob_get_length(Memory.adopt(scope, blob, this.calls.hb_blob_destroy));
+        const data = this.calls.hb_blob_get_data(blob, 0);
+        return length === 0 ? undefined : new Uint8Array(this.buffer, data, length).slice();
     }
 
     set(set: number): Uint32Array {
         const population = this.calls.hb_set_get_population(set);
-        return this.words(population, (pointer) => new Uint32Array(this.buffer, pointer, this.calls.hb_set_next_many(set, -1, pointer, population)).slice());
+        return this.words(population, (pointer) => {
+            const written = this.calls.hb_set_next_many(set, -1, pointer, population);
+            return new Uint32Array(this.buffer, pointer, written).slice();
+        });
     }
 }
 

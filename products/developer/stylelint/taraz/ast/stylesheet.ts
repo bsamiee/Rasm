@@ -33,6 +33,10 @@ class Stylesheet extends Data.Class<{ readonly root: Root; readonly nodes: reado
 
     // --- [INDEX]
 
+    static groups<A>(items: readonly A[], ...[key, ...inner]: readonly ((item: A) => unknown)[]): readonly Array.NonEmptyReadonlyArray<A>[] {
+        return key === undefined ? [items].filter(Array.isReadonlyArrayNonEmpty) : [...Map.groupBy(items, key).values()].flatMap((group) => Stylesheet.groups(group, ...inner));
+    }
+
     static readonly #calls = Function.memoize(({ nodes }: Stylesheet) => {
         const values = nodes.flatMap((node) => ((Nodes.isDeclaration(node) && node.value.includes('(')) || (Nodes.isAtRule(node) && node.params.includes('(')) ? [Value.of(node)] : []));
         return Map.groupBy(
@@ -73,7 +77,7 @@ class Stylesheet extends Data.Class<{ readonly root: Root; readonly nodes: reado
     // --- [ELEMENTS]
 
     related(rule: Rule): { readonly element: readonly Rule[]; readonly enclosing: readonly Rule[] } {
-        const [refining, [own, ...outside]] = Array.span([rule, ...Nodes.rules(rule)], (entry) => Selector.of(entry).refines);
+        const [refining, [own, ...outside]] = Array.span([rule, ...Nodes.ancestors(rule).filter(Nodes.isRule)], (entry) => Selector.of(entry).refines);
         const peers = (rules: readonly Rule[]): ReadonlySet<Rule> => new Set(rules.flatMap((entry) => this.selecting(Selector.of(entry).canonical)));
         const element = peers([...refining, ...Array.fromNullishOr(own)]);
         return { element: [...element], enclosing: [...peers(outside).difference(element)] };

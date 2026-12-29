@@ -4,7 +4,7 @@ import { Database } from '@rasm/database/database';
 import { DatabaseError } from '@rasm/database/errors';
 import { Table } from '@rasm/database/schema/table';
 import type { SqlDialect } from '@rasm/database/sql-dialect';
-import { Array, BigDecimal, Cause, DateTime, Deferred, Effect, Equal, Fiber, Number, Option, Order, Predicate, Queue, Record, Ref, Result, Schema, SchemaTransformation, Stream, Struct } from 'effect';
+import { Array, BigDecimal, Cause, DateTime, Deferred, Effect, Equal, Fiber, Filter, Number, Option, Order, Predicate, Queue, Record, Ref, Result, Schema, SchemaTransformation, Stream, Struct } from 'effect';
 import { SqlClient, SqlResolver, Statement } from 'effect/sql';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -66,7 +66,9 @@ const Where = Schema.Struct({
     team: Schema.optionalKey(Schema.Struct({ listed: Schema.NonEmptyArray(Member.fields.team).check(Schema.isMaxLength(2)), negated: Schema.Boolean })),
     level: Schema.optionalKey(Schema.Struct({ listed: Schema.NonEmptyArray(Member.fields.level).check(Schema.isMaxLength(2)), negated: Schema.Boolean, least: Member.fields.level })),
 });
-const Ordered = Schema.Array(Schema.Union([Schema.Literals(['id', 'level']), Schema.Struct({ descending: Schema.Literals(['id', 'level']) })])).check(Schema.isMaxLength(2));
+const orders = { id: Order.mapInput(Order.String, ({ id }: typeof Member.Type) => id), level: Order.mapInput(Order.Number, ({ level }: typeof Member.Type) => level) };
+const SortKey = Schema.Literals(Struct.keys(orders));
+const Ordered = Schema.Array(Schema.Union([SortKey, Schema.Struct({ descending: SortKey })])).check(Schema.isMaxLength(2));
 const Position = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 4 }));
 const Step = Schema.TaggedUnion({
     Upsert: { offered: Offered, keep: Schema.Array(Schema.Literals(['team', 'level'])).check(Schema.isMaxLength(2)) },
@@ -79,7 +81,6 @@ const Step = Schema.TaggedUnion({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const orders = { id: Order.mapInput(Order.String, ({ id }: typeof Member.Type) => id), level: Order.mapInput(Order.Number, ({ level }: typeof Member.Type) => level) };
 const byId = Array.sort(orders.id);
 const inOrder = (order: typeof Ordered.Type) => Array.sort(Order.combineAll([...order.map((entry) => (Predicate.isString(entry) ? orders[entry] : Order.flip(orders[entry.descending]))), orders.id]));
 const selection = ({ team, level }: typeof Where.Type) => ({ ...(team && { team: team.negated ? { not: team.listed } : team.listed }), ...(level && { level: level.negated ? { not: level.listed, gte: level.least } : level.listed }) });
@@ -107,7 +108,10 @@ const applyStep = (step: typeof Step.Type, contents: readonly (typeof Member.Typ
             const changed = contents.filter(matching(where)).map((row) => ({ ...row, ...patch }));
             return settle(changed, changed);
         },
-        Delete: ({ where }) => ({ answer: contents.filter(matching(where)), contents: contents.filter((row) => !matching(where)(row)) }),
+        Delete: ({ where }) => {
+            const [answer, remaining] = Array.partition(contents, Filter.fromPredicate(matching(where)));
+            return { answer, contents: remaining };
+        },
         Select: ({ where, order, limit, offset, per }) => {
             const ordered = inOrder(order)(contents.filter(matching(where)));
             const groups = per ? Record.values(Array.groupBy(ordered, ({ level }) => `${level}`)) : [ordered];
@@ -121,7 +125,7 @@ const run = Step.match({
     Ensure: ({ offered }) => members.ensure(offered),
     Update: ({ where, patch }) => Effect.map(members.update(selection(where), patch), byId),
     Delete: ({ where }) => Effect.map(members.delete(selection(where)), byId),
-    Select: ({ where, order, limit, offset, per }) => members.select(selection(where), per ? { order, limit, offset, per: 'level' } : { order, limit, offset }),
+    Select: ({ where, order, limit, offset, per }) => members.select(selection(where), { order, limit, offset, ...(per && { per: 'level' as const }) }),
     Rest: ({ where, order, offset }) => Stream.runCollect(members.stream(selection(where), { order, offset })),
 });
 
@@ -137,6 +141,12 @@ const pending = (database: Database) => Effect.map(database.plan(), Struct.pick(
 
 const everyFeature = Array.make(parents, children, accounts, events, notes, fragments, values);
 const documents = Array.make({ id: 1, title: 'Concrete shell', body: 'Thin vaults' }, { id: 2, title: 'Timber frame', body: 'Glulam beams' }, { id: 3, title: 'Café crème', body: 'Voûte mince' });
+const family = { parents: Array.of({ id: 'p', label: 'Parent' }), children: Array.of({ id: 'a', parentId: 'p', rank: 1 }) };
+const createFamily = Database.make({ tables: [parents, children] }).reconcile();
+const insertFamily = Effect.andThen(createFamily, Effect.andThen(parents.insert(family.parents), children.insert(family.children)));
+const createEvents = Database.make({ tables: [events] }).reconcile();
+const createSearchTables = Database.make({ tables: [notes, fragments] }).reconcile();
+const insertDocuments = Effect.andThen(createSearchTables, Effect.andThen(notes.insert(documents), fragments.insert(documents)));
 const searches = [
     { table: notes, text: 'vaults', titles: ['Concrete shell'] },
     { table: notes, text: '"vaults', titles: ['Concrete shell'] },
@@ -173,7 +183,7 @@ const relationalCases = {
                         deleted: countStatements(events.delete({ id })),
                     });
                 };
-                yield* Database.make({ tables: [events] }).reconcile();
+                yield* createEvents;
                 const one = yield* cost([batch[0]]);
                 const { inserted, selected, ...rest } = yield* cost(batch);
                 assert.deepStrictEqual(Record.map({ inserted, selected, ...rest }, Struct.get('statements')), { ...Record.map(one, Struct.get('statements')), inserted: 1, selected: 1, found: 1, deleted: 1 });
@@ -188,12 +198,14 @@ const relationalCases = {
                 const counted = Schema.String.pipe(Schema.decodeTo(Schema.String, SchemaTransformation.transformEffect({ decode: (text) => Effect.as(Ref.update(decoded, Number.increment), text), encode: Effect.succeed })));
                 const countPlanStatements = (database: Database) => Effect.map(countStatements(database.plan()), Struct.get('statements'));
                 const sheets = Array.makeBy(12, (index) => Table.make(`sheets_${index}`, { id: Schema.Int, code: counted }));
-                yield* Database.make({ tables: sheets }).reconcile();
-                assert.strictEqual(yield* countPlanStatements(Database.make({ tables: sheets })), yield* countPlanStatements(Database.make({ tables: [Array.headNonEmpty(sheets)] })));
+                const first = Array.headNonEmpty(sheets);
+                const database = Database.make({ tables: sheets });
+                yield* database.reconcile();
+                assert.strictEqual(yield* countPlanStatements(database), yield* countPlanStatements(Database.make({ tables: [first] })));
                 const rows = Array.makeBy(40, (id) => ({ id, code: `C-${id}` }));
-                yield* Array.headNonEmpty(sheets).insert(rows);
+                yield* first.insert(rows);
                 yield* Ref.set(decoded, 0);
-                assert.lengthOf(yield* Array.headNonEmpty(sheets).select({}), rows.length);
+                assert.lengthOf(yield* first.select({}), rows.length);
                 assert.strictEqual(yield* Ref.get(decoded), rows.length);
             }),
         );
@@ -203,24 +215,22 @@ const relationalCases = {
         ] as const)(
             'keeps rows and reaches a consistent schema when concurrent declarations $label',
             Effect.fnUntraced(function* ({ extended, retyped, findings, outcomes }) {
-                yield* Database.make({ tables: [parents, children] }).reconcile();
-                yield* parents.insert([{ id: 'p', label: 'Parent' }]);
-                yield* children.insert([{ id: 'a', parentId: 'p', rank: 1 }]);
+                yield* insertFamily;
                 const extend = Database.make({ tables: extended })
                     .reconcile()
                     .pipe(Effect.catchTag('DatabaseError', (error) => Effect.sync(() => assert.deepStrictEqual<unknown>(error.reason.findings.map(Struct.omit(['detail'])), findings))));
                 yield* Effect.all([extend, Database.make({ tables: retyped }).reconcile()], { concurrency: 'unbounded' });
                 const plans = yield* Effect.forEach(outcomes, (tables) => Database.make({ tables }).pipe(pending, Effect.result));
                 assert.deepInclude(plans, Result.succeed({ statements: [], concurrent: [] }));
-                assert.deepStrictEqual({ parents: yield* parents.select(), children: yield* children.select() }, { parents: [{ id: 'p', label: 'Parent' }], children: [{ id: 'a', parentId: 'p', rank: 1 }] });
+                assert.deepStrictEqual({ parents: yield* parents.select(), children: yield* children.select() }, family);
             }),
         );
         it.effect(
             'maps camelCase fields to snake_case columns in every statement form',
             Effect.fnUntraced(function* () {
                 const sql = yield* SqlClient.SqlClient;
-                yield* Database.make({ tables: [parents, children] }).reconcile();
-                yield* Database.atomic([sql`INSERT INTO parents ${sql.insert({ id: 'p', label: 'Parent' })}`, sql`INSERT INTO children ${sql.insert({ id: 'a', parentId: 'p', rank: 1 })}`]);
+                yield* createFamily;
+                yield* Database.atomic([sql`INSERT INTO parents ${sql.insert(family.parents[0])}`, sql`INSERT INTO children ${sql.insert(family.children[0])}`]);
                 yield* sql`UPDATE children SET ${sql.update({ parentId: 'p', rank: 2 })} WHERE ${sql('parentId')} = ${'p'}`;
                 assert.deepStrictEqual({ decoded: yield* children.select({ parentId: ['p'] }), raw: yield* sql.withoutTransforms()`SELECT parent_id FROM children` }, { decoded: [{ id: 'a', parentId: 'p', rank: 2 }], raw: [{ parent_id: 'p' }] });
             }),
@@ -229,9 +239,7 @@ const relationalCases = {
             'refuses a row whose reference has no target and deletes rows with the target they cascade from',
             Effect.fnUntraced(function* () {
                 const sql = yield* SqlClient.SqlClient;
-                yield* Database.make({ tables: [parents, children] }).reconcile();
-                yield* parents.insert([{ id: 'p', label: 'Parent' }]);
-                yield* children.insert([{ id: 'a', parentId: 'p', rank: 1 }]);
+                yield* insertFamily;
                 const orphan = yield* Effect.flip(sql`INSERT INTO children ${sql.insert({ id: 'b', parentId: 'missing', rank: 2 })}`);
                 yield* parents.delete({ id: ['p'] });
                 assert.deepStrictEqual({ fault: dialect.fault(orphan), children: yield* children.select() }, { fault: dialect.reference, children: [] });
@@ -298,7 +306,7 @@ const relationalCases = {
                 const seeded = Record.collect(start, (id, row) => ({ ...row, id }));
                 yield* Database.make({ tables: [members] }).reconcile();
                 yield* members.delete({});
-                yield* Effect.forEach(Array.chunksOf(seeded, seeded.length), (rows) => members.insert(rows), { discard: true });
+                yield* Array.isReadonlyArrayNonEmpty(seeded) ? members.insert(seeded) : Effect.void;
                 yield* Effect.reduce(
                     steps.map((step) => ('offered' in step ? { ...step, offered: Array.dedupeWith(step.offered, (left, right) => left.id === right.id) } : step)),
                     (): readonly (typeof Member.Type)[] => byId(seeded),
@@ -330,7 +338,7 @@ const relationalCases = {
                 const changes = event('b', 0, 2);
                 const arrives = event('c', 1, 3);
                 const changed = { ...changes, kind: 'buy' as const, at: DateTime.add(epoch, { days: 1 }) };
-                yield* Database.make({ tables: [events] }).reconcile();
+                yield* createEvents;
                 const first = yield* events.upsert([stays, changes]);
                 const second = yield* events.upsert([stays, changed, arrives], { keep: ['at'] });
                 const repeated = yield* Effect.flip(events.upsert([stays, stays]));
@@ -357,7 +365,7 @@ const relationalCases = {
                 const existing = event('a', 0, 1);
                 const added = event('b', 0, 2);
                 const repeated = event('c', 1, 3);
-                yield* Database.make({ tables: [events] }).reconcile();
+                yield* createEvents;
                 yield* events.insert([existing]);
                 assert.deepStrictEqual(yield* events.ensure([{ ...existing, kind: 'buy' }, added, repeated, repeated]), [existing, added, repeated]);
                 assert.deepStrictEqual(yield* events.select(), [existing, added, repeated]);
@@ -387,7 +395,7 @@ const relationalCases = {
         it.effect(
             'selects by one, listed, excluded, and null values, ordered, limited, and rowsPerTenant per group',
             Effect.fnUntraced(function* () {
-                yield* Database.make({ tables: [events] }).reconcile();
+                yield* createEvents;
                 yield* events.insert([event('a', 0, 1), event('b', 0, 2), event('c', 0, 3), event('d', 1, 4), { ...event('e', 1, 5), kind: 'buy', note: 'kept' }, event('f', 2, 6), { ...event('g', 2, 7), kind: 'buy', note: 'other' }]);
                 assert.deepStrictEqual(
                     yield* Effect.all({
@@ -425,7 +433,7 @@ const relationalCases = {
             'gets, updates, counts, checks existence, and refuses an empty update patch',
             Effect.fnUntraced(function* () {
                 const batch = Array.make(event('a', 0, 1), event('b', 0, 2), event('c', 1, 3), event('d', 1, 4), event('e', 2, 5));
-                yield* Database.make({ tables: [events] }).reconcile();
+                yield* createEvents;
                 yield* events.insert(batch);
                 const updated = yield* events.update({ tenant: [1] }, { kind: 'buy', note: 'promoted' });
                 const emptyPatch = yield* Effect.flip(events.update({ id: ['a'] }, {}));
@@ -460,7 +468,7 @@ const relationalCases = {
             'filters ranges, refuses an empty range, paginates with offset, and streams rows',
             Effect.fnUntraced(function* () {
                 const batch = Array.make(event('a', 0, 1), event('b', 0, 2), event('c', 1, 3), event('d', 1, 4), event('e', 2, 5));
-                yield* Database.make({ tables: [events] }).reconcile();
+                yield* createEvents;
                 yield* events.insert(batch);
                 const emptyRange = yield* Effect.flip(events.select({ at: {} }));
                 assert.deepStrictEqual(
@@ -495,9 +503,9 @@ const relationalCases = {
         it.effect(
             'states what an operation runs, and writes two tables as one or not at all',
             Effect.fnUntraced(function* () {
-                yield* Database.make({ tables: [parents, children] }).reconcile();
-                yield* parents.insert([{ id: 'p', label: 'Parent' }]);
-                const child = { id: 'a', parentId: 'p', rank: 1 };
+                yield* createFamily;
+                yield* parents.insert(family.parents);
+                const [child] = family.children;
                 const updates = yield* Queue.unbounded<readonly (typeof child)[]>();
                 yield* children.watch().pipe(
                     Stream.runForEach((rows) => Queue.offer(updates, rows)),
@@ -531,7 +539,7 @@ const relationalCases = {
         it.effect(
             'refuses retiring a table an undeclared table still references',
             Effect.fnUntraced(function* () {
-                yield* Database.make({ tables: [parents, children] }).reconcile();
+                yield* createFamily;
                 const failure = yield* Effect.flip(Database.make({ tables: [events], retired: ['parents'] }).reconcile());
                 assertInstanceOf(failure, DatabaseError);
                 assert.deepStrictEqual(failure.reason.findings.map(Struct.omit(['detail'])), [{ table: 'children', columns: ['parent_id'], option: 'references', target: 'parents' }]);
@@ -568,7 +576,7 @@ const relationalCases = {
             'removes matching rows and returns them',
             Effect.fnUntraced(function* () {
                 const batch = Array.make(event('a', 0, 1), event('b', 1, 2), event('c', 0, 3));
-                yield* Database.make({ tables: [events] }).reconcile();
+                yield* createEvents;
                 yield* events.insert(batch);
                 const removed = yield* events.delete({ tenant: [0] });
                 assert.deepStrictEqual({ removed: Array.sortWith(removed, Struct.get('id'), Order.String), stored: yield* events.select({ tenant: [0, 1] }) }, { removed: [batch[0], batch[2]], stored: [batch[1]] });
@@ -595,7 +603,7 @@ const relationalCases = {
         it.effect.each(searches)(
             'finds $titles for $text',
             Effect.fnUntraced(function* ({ table, text, titles }) {
-                yield* Database.make({ tables: [notes, fragments] }).reconcile();
+                yield* createSearchTables;
                 yield* table.insert(documents);
                 assert.deepStrictEqual(yield* table.search({ text, limit: documents.length }).pipe(Effect.map(Array.map(({ row }) => row.title))), titles);
             }),
@@ -603,9 +611,7 @@ const relationalCases = {
         it.effect(
             'searches among the rows a condition leaves',
             Effect.fnUntraced(function* () {
-                yield* Database.make({ tables: [notes, fragments] }).reconcile();
-                yield* notes.insert(documents);
-                yield* fragments.insert(documents);
+                yield* insertDocuments;
                 const mapIds = Effect.map(Array.map(({ row }: { readonly row: { readonly id: number } }) => row.id));
                 assert.deepStrictEqual(
                     yield* Effect.all({
@@ -622,9 +628,7 @@ const relationalCases = {
             'marks each matched word and fragment in its own column and follows updates',
             Effect.fnUntraced(function* () {
                 const sql = yield* SqlClient.SqlClient;
-                yield* Database.make({ tables: [notes, fragments] }).reconcile();
-                yield* notes.insert(documents);
-                yield* fragments.insert(documents);
+                yield* insertDocuments;
                 const highlights = yield* Effect.all({ words: Effect.map(notes.search({ text: 'cafe CREME', limit: documents.length, marks }), Array.map(Struct.get('highlight'))), fragments: Effect.map(fragments.search({ text: 'lulam', limit: documents.length, marks }), Array.map(Struct.get('highlight'))) });
                 yield* sql`UPDATE notes SET body = 'Steel cables' WHERE id = 1`;
                 const followed = yield* Effect.forEach(['vaults', 'steel'], (text) => notes.search({ text, limit: documents.length }).pipe(Effect.map(Array.map(({ row }) => row.title))));
@@ -634,9 +638,7 @@ const relationalCases = {
         it.effect(
             'highlights short trigram queries and returns no matches for empty or whitespace queries',
             Effect.fnUntraced(function* () {
-                yield* Database.make({ tables: [notes, fragments] }).reconcile();
-                yield* notes.insert(documents);
-                yield* fragments.insert(documents);
+                yield* insertDocuments;
                 const results = yield* Effect.all({
                     shortMarked: Effect.map(fragments.search({ text: 'am', limit: documents.length, marks }), Array.map(Struct.get('highlight'))),
                     emptyWords: notes.search({ text: '', limit: documents.length, marks }),

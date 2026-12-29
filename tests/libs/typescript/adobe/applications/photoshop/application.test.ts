@@ -328,7 +328,7 @@ FakePhotoshop.suite('Photoshop', (it) => {
     );
 });
 
-layer(Layer.merge(FakePhotoshop.host, fakeUxpHost), { buildPerTest: true })('Photoshop notifications', (it) => {
+layer(fakeUxpHost.application(FakePhotoshop, Layer.empty), { buildPerTest: true })('Photoshop notifications', (it) => {
     it.effect(
         'forwards open, save and close with their document, drops select and unknown events, and stops listening when its scope closes',
         Effect.fnUntraced(function* () {

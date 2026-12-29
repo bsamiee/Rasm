@@ -79,7 +79,8 @@ class Invocation extends Data.Class<{
     // --- [FLAGS]
 
     hasFlag(...spellings: readonly string[]): boolean {
-        return this.arguments.flags.some(Arguments.spells(...spellings));
+        const supplied = Arguments.supplied(this.arguments.flags);
+        return spellings.some((name) => supplied.has(name));
     }
 
     hasOnlyFlags(...spellings: readonly string[]): boolean {

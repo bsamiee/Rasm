@@ -14,26 +14,32 @@ const HOST_OPTIONS = ['severity', 'message', 'url', 'reportDisables', 'disableFi
 type Site = Pick<Problem, 'node'> & ProblemLocation & { readonly fix?: Problem['fix'] };
 type Finding = Site & Pick<Problem, 'message' | 'messageArgs'>;
 
+type Fields = Record.ReadonlyRecord<string, Schema.Decoder<unknown>>;
+type Rule<M extends RuleMessages, P extends Schema.Decoder<unknown>, F extends Fields = Record<never, never>> = {
+    readonly fixable?: true;
+    readonly messages: M;
+    readonly primary?: P;
+    readonly options: F;
+    readonly check: (scope: {
+        readonly report: <K extends keyof M>(message: K, site: Node | Site, ...args: M[K] extends (...args: infer A extends NonNullable<Problem['messageArgs']>) => string ? A : []) => Finding;
+        readonly result: PostcssResult;
+        readonly sheet: Stylesheet;
+        readonly sheets: readonly Stylesheet[];
+        readonly lexer: Lexer;
+        readonly options: Schema.Struct.Type<F>;
+        readonly primary: P['Type'] | true;
+    }) => Iterable<Finding>;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const defineRule = <const M extends RuleMessages, F extends Record.ReadonlyRecord<string, Schema.Decoder<unknown>>, P extends Schema.Decoder<unknown> = Schema.Never>(
-    name: string,
-    spec: {
-        readonly fixable?: true;
-        readonly messages: M;
-        readonly primary?: P;
-        readonly options: F;
-        readonly check: (scope: {
-            readonly report: <K extends keyof M>(message: K, site: Node | Site, ...args: M[K] extends (...args: infer A extends NonNullable<Problem['messageArgs']>) => string ? A : []) => Finding;
-            readonly result: PostcssResult;
-            readonly sheet: Stylesheet;
-            readonly sheets: readonly Stylesheet[];
-            readonly lexer: Lexer;
-            readonly options: Schema.Struct.Type<F>;
-            readonly primary: P['Type'] | true;
-        }) => Iterable<Finding>;
-    },
-): Extract<Plugin, { ruleName: string }> => {
+function defineRule<const M extends RuleMessages, F extends Fields, P extends Schema.Decoder<unknown> = Schema.Never>(name: string, spec: Rule<M, P, F>): Extract<Plugin, { ruleName: string }>;
+function defineRule<const M extends RuleMessages, P extends Schema.Decoder<unknown> = Schema.Never>(name: string, spec: Omit<Rule<M, P>, 'options'>): Extract<Plugin, { ruleName: string }>;
+function defineRule<M extends RuleMessages, F extends Fields, P extends Schema.Decoder<unknown>>(name: string, spec: Rule<M, P, F> | Omit<Rule<M, P>, 'options'>) {
+    return 'options' in spec ? register(name, spec) : register(name, { ...spec, options: {} });
+}
+
+const register = <M extends RuleMessages, F extends Fields, P extends Schema.Decoder<unknown>>(name: string, spec: Rule<M, P, F>): Extract<Plugin, { ruleName: string }> => {
     const ruleName = `${manifest.namespace}/${name}` as const;
     const messages = stylelint.utils.ruleMessages(ruleName, spec.messages);
     const enabled = Schema.Literal(true);

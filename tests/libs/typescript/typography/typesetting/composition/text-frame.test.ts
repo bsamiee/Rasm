@@ -1,9 +1,7 @@
-import { readFileSync } from 'node:fs';
-import { assert, it } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
 import { TextFrame } from '@rasm/typesetting/composition/text-frame';
 import { Drawing } from '@rasm/typesetting/drawing';
-import { FontLoader } from '@rasm/typesetting/font/loader';
 import { Paragraph } from '@rasm/typesetting/paragraph';
 import { ParagraphStyle } from '@rasm/typesetting/style/paragraph';
 import { Path } from '@rasm/vector/path';
@@ -11,18 +9,17 @@ import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Region } from '@rasm/vector/region';
 import { Array, Effect, Option, Predicate, Result, Schema } from 'effect';
+import { fonts } from '#/fonts';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const LATIN_FACE = FontLoader.use((loader) =>
-    loader.open(
-        sampleFont({
-            glyphs: [
-                { name: 'space', unicode: 0x20, advance: 250, right: 0, top: 0 },
-                { name: 'A', unicode: 0x41, advance: 500, right: 500, top: 700 },
-            ],
-        }),
-    ),
+const LATIN_FACE = fonts.open(
+    sampleFont({
+        glyphs: [
+            { name: 'space', unicode: 0x20, advance: 250, right: 0, top: 0 },
+            { name: 'A', unicode: 0x41, advance: 500, right: 500, top: 700 },
+        ],
+    }),
 );
 const KEEP = ParagraphStyle.Keep.make({ lines: { _tag: 'None' } });
 const FREE = ParagraphStyle.make({ keep: KEEP });
@@ -38,7 +35,7 @@ const column = (x: number, baselines: readonly number[], { paragraph = 0, index 
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(FontLoader.layer, { excludeTestServices: true })('TextFrame', (methods) => {
+fonts.suite('TextFrame', (methods) => {
     const twoColumns = setting({ width: 70, columns: 2, gap: 10 });
     const grid = setting({ height: 40, grid: { increment: 12, start: 10 } });
     const starts = [twoColumns, setting({ y: 100, width: 70, columns: 2, gap: 10 })] as const;
@@ -184,7 +181,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('TextFrame', (methods)
     methods.effect(
         'starts a frame at the x-height of the weight, width, and optical size it is set in, not at that of the face as opened',
         Effect.fnUntraced(function* () {
-            const face = yield* FontLoader.use((loader) => loader.open(readFileSync(new URL(import.meta.resolve('@fontsource-variable/google-sans-flex/files/google-sans-flex-latin-full-normal.woff2')))));
+            const face = yield* fonts.open(fonts.googleSansFlex);
             const character = { size: 144, weight: 1000, width: 151 };
             const paragraph = yield* Paragraph.of('nave', { families: [[face]], character });
             const [frame] = TextFrame.of([paragraph], [setting({ width: 2000, height: 400, firstBaseline: 'x-height' })]);
@@ -197,7 +194,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('TextFrame', (methods)
     methods.effect(
         'draws the same page from its JSON on the side that receives it',
         Effect.fnUntraced(function* () {
-            const face = yield* FontLoader.use((loader) => loader.open(readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')))));
+            const face = yield* fonts.open(fonts.inter);
             const paragraph = yield* Paragraph.of(
                 ['Set at ', { _tag: 'Text', text: 'weight 700', character: { weight: 700 } }, ' beside ', { _tag: 'Inline', text: 'a square', width: 8, ascent: 8, descent: 0, drawing: new Drawing({ items: [Drawing.Item.Shape({ path: Path.fromShape({ _tag: 'Rect', x: 0, y: 0, width: 8, height: 8 }) })] }) }],
                 { families: [[face]], character: { size: 12 } },

@@ -3,22 +3,15 @@ import { assert, it } from '@effect/vitest';
 import { Telemetry } from '@rasm/telemetry/telemetry';
 import { Array, ConfigProvider, Effect, Layer, Logger, type LogLevel, Metric, Order, Queue, Struct } from 'effect';
 import { OtlpExporter } from 'effect/observability';
-import { collector } from '#/collector';
+import { collector, withEnvironment, withOwnMetrics } from '#/collector';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const withEnvironment = (env: Readonly<Record<string, string>>) => Layer.provide([layerNodeHttp, ConfigProvider.layer(ConfigProvider.fromEnv({ env }))]);
 
 const sender = { loggers: [], resource: { serviceName: 'sender' } } as const;
 
 const work = Effect.logWarning('disk full').pipe(Effect.andThen(Metric.update(Metric.counter('jobs.completed'), 1)), Effect.withSpan('job'));
 
 const flush = OtlpExporter.Flusher.use((flusher) => flusher.flush);
-
-const withOwnMetrics = Effect.provideServiceEffect(
-    Metric.MetricRegistry,
-    Effect.sync(() => new Map()),
-);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -30,8 +23,8 @@ it.effect.each([
 ])(
     'sends 100 records of $signals in one request each as $type when $when',
     Effect.fnUntraced(function* ({ env, signals, type }) {
-        const { address, requests } = yield* collector;
-        yield* Effect.replicateEffect(work, 100).pipe(Effect.provide(Telemetry.layer(sender).pipe(withEnvironment({ OTEL_EXPORTER_OTLP_ENDPOINT: address, ...env }))));
+        const { endpoint, requests } = yield* collector;
+        yield* Effect.replicateEffect(work, 100).pipe(Effect.provide(Telemetry.layer(sender).pipe(withEnvironment({ ...endpoint, ...env }))));
         const sentRequests = (yield* Queue.clear(requests)).map(({ path, headers }) => ({ path, type: headers['content-type'] }));
         assert.deepStrictEqual(
             Array.sortWith(sentRequests, Struct.get('path'), Order.String),
@@ -58,11 +51,8 @@ it.effect.each([
 it.effect(
     'sends counts that add up over the instances of one service',
     Effect.fnUntraced(function* () {
-        const { address, received } = yield* collector;
-        const instance = Effect.forEach([2, 3], (jobs) => Effect.andThen(Metric.update(Metric.counter('jobs.completed'), jobs), flush)).pipe(
-            Effect.provide(Telemetry.layer(sender).pipe(withEnvironment({ OTEL_EXPORTER_OTLP_ENDPOINT: address, OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json' })), { local: true }),
-            withOwnMetrics,
-        );
+        const { endpoint, received } = yield* collector;
+        const instance = Effect.forEach([2, 3], (jobs) => Effect.andThen(Metric.update(Metric.counter('jobs.completed'), jobs), flush)).pipe(Effect.provide(Telemetry.layer(sender).pipe(withEnvironment({ ...endpoint, OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json' })), { local: true }), withOwnMetrics);
         yield* Effect.all([instance, instance], { concurrency: 'unbounded' });
         const { metrics } = yield* received;
         const dataPoints = metrics.filter(({ name }) => name === 'jobs.completed').flatMap(({ sum }) => sum?.dataPoints ?? []);
@@ -73,14 +63,12 @@ it.effect(
 it.effect(
     'counts the logs and spans a full queue refuses, and tells the program of each',
     Effect.fnUntraced(function* () {
-        const { address } = yield* collector;
+        const { endpoint } = yield* collector;
         const dropCounts = yield* Queue.unbounded<number>();
         const onDrop = (count: number) => {
             Queue.offerUnsafe(dropCounts, count);
         };
-        yield* Effect.all([Effect.replicateEffect(Effect.logWarning('disk full'), 5), Effect.replicateEffect(Effect.withSpan(Effect.void, 'job'), 7)]).pipe(
-            Effect.provide(Telemetry.layer({ ...sender, onDrop }).pipe(withEnvironment({ OTEL_EXPORTER_OTLP_ENDPOINT: address, OTEL_BLRP_MAX_QUEUE_SIZE: '2', OTEL_BSP_MAX_QUEUE_SIZE: '3' }))),
-        );
+        yield* Effect.all([Effect.replicateEffect(Effect.logWarning('disk full'), 5), Effect.replicateEffect(Effect.withSpan(Effect.void, 'job'), 7)]).pipe(Effect.provide(Telemetry.layer({ ...sender, onDrop }).pipe(withEnvironment({ ...endpoint, OTEL_BLRP_MAX_QUEUE_SIZE: '2', OTEL_BSP_MAX_QUEUE_SIZE: '3' }))));
         assert.deepStrictEqual(
             (yield* Metric.snapshot).filter(({ attributes }) => attributes?.['error.type'] === 'queue_full').map(({ id, state }) => [id, state]),
             [

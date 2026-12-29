@@ -1,18 +1,14 @@
-import '@rasm/web-motion/styles/motion.css';
 import { assert, expect, it } from '@effect/vitest';
-import { attachElement } from '@rasm/testing/web/attach-element';
-import { MotionScheme } from '@rasm/web-motion/scheme';
 import { Effect } from 'effect';
-import { BrowserCase } from 'effect/ui/html/testing';
 import { vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { EntranceCases } from '#/entrance.cases';
+import { motion } from '#/mount.browser';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const open = Effect.fnUntraced(function* (state: (typeof EntranceCases)[keyof typeof EntranceCases]) {
-    yield* attachElement('style', { textContent: MotionScheme.default.toCss() });
-    yield* BrowserCase.mount(state, yield* attachElement('main'));
+    yield* motion.standard(state);
     const frame = page.getByRole('region', { name: 'Frame' }).element();
     const waiting = () => ['First', 'Second', 'Third'].filter((name) => page.getByRole('img', { name }).element().matches('[data-starting-style]'));
     return {

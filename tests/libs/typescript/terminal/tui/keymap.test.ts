@@ -113,13 +113,14 @@ describe('TuiKeymap', () => {
         'runs the strongest binding of a key, the next once that goes, and those of an open dialog alone',
         Effect.fnUntraced(function* () {
             const layers = PRIORITIES.map((priority) => bind('x', priority, { priority }));
-            const { root, press, provide } = yield* TestApp.headless(OpenTuiPlay.make(Bound, { shortcuts: layers }));
+            const { root, press, provide, fork } = yield* TestApp.headless(OpenTuiPlay.make(Bound, { shortcuts: layers }));
+            const { open } = yield* provide(TuiOverlay);
             yield* press('x');
             root.root.setProps({ shortcuts: layers.slice(1) });
             yield* press('x');
             root.root.setProps({ shortcuts: [...layers.slice(2), bind('y', 'beneath')] });
             yield* press('x');
-            const answer = yield* provide(TuiOverlay.use(({ open }) => open({ content: Bound, props: { shortcuts: [bind('x', 'dialog', { priority: 'fallback' })] }, resolve: Option.some })).pipe(Effect.forkChild({ startImmediately: true })));
+            const answer = yield* fork(open({ content: Bound, props: { shortcuts: [bind('x', 'dialog', { priority: 'fallback' })] }, resolve: Option.some }));
             yield* press('y x');
             assert.strictEqual(yield* Fiber.join(answer), 'dialog');
             yield* press('y');

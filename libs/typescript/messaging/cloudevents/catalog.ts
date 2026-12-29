@@ -8,13 +8,13 @@ import type { Extension } from '#/extension';
 
 interface Definition {
     readonly data?: Schema.ConstraintCodec<unknown, unknown, never, never>;
-    readonly extensions?: Extension;
+    readonly extensions?: Pick<Extension, 'schema'>;
     readonly source?: string;
     readonly datacontenttype?: string;
     readonly dataschema?: string;
 }
 type Payload<D extends Definition> = D extends { readonly data: infer S extends Schema.Top } ? S['Type'] : unknown;
-type Decoded<D extends Definition> = D extends Definition ? { readonly event: CloudEvent<Payload<D>>; readonly data: Payload<D>; readonly extensions: D extends { readonly extensions: Extension<infer S> } ? S['Type'] : CloudEvent['extensions'] } : never;
+type Decoded<D extends Definition> = D extends Definition ? { readonly event: CloudEvent<Payload<D>>; readonly data: Payload<D>; readonly extensions: D extends Required<Pick<Definition, 'extensions'>> ? D['extensions']['schema']['Type'] : CloudEvent['extensions'] } : never;
 type Input = Omit<Parameters<typeof CloudEvent.create>[0], 'source' | 'data' | 'extensions'> & { readonly source?: string | undefined; readonly data?: unknown; readonly extensions?: unknown };
 type CatalogInput<D extends Record.ReadonlyRecord<string, Definition>> = Omit<Input, 'type' | 'data' | 'extensions'> &
     {

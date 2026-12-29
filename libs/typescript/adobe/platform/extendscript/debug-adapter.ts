@@ -8,13 +8,20 @@ import type { DebugProtocol } from '@vscode/debugprotocol';
 import type { Pattern } from 'acorn';
 import { parse } from 'acorn-loose';
 import { base, simple } from 'acorn-walk';
-import { Array, Cause, Context, Deferred, Effect, Exit, FileSystem, Formatter, Function, Layer, Logger, ManagedRuntime, Number, Option, Order, Path, Predicate, Queue, Record, Ref, Schema, Semaphore, Stream, Struct } from 'effect';
+import { Array, Cause, Context, Deferred, Effect, Exit, FileSystem, flow, Formatter, Function, Layer, Logger, ManagedRuntime, Number, Option, Order, Path, Predicate, Queue, Record, Ref, Schema, Semaphore, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { lowerScript } from '#/lower-script';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const CAUGHT = { filter: 'caught', label: 'Caught exceptions', default: false } satisfies DebugProtocol.ExceptionBreakpointsFilter;
+const CAPABILITIES = {
+    ...Struct.Record(['supportsConditionalBreakpoints', 'supportsHitConditionalBreakpoints', 'supportsLogPoints', 'supportsBreakpointLocationsRequest', 'supportsExceptionInfoRequest'] satisfies readonly (keyof DebugProtocol.Capabilities)[], true),
+    ...Struct.Record(['supportsCompletionsRequest', 'supportsSetVariable', 'supportsSetExpression', 'supportsEvaluateForHovers', 'supportsClipboardContext'] satisfies readonly (keyof DebugProtocol.Capabilities)[], true),
+    supportsConfigurationDoneRequest: true,
+    supportTerminateDebuggee: true,
+    exceptionBreakpointFilters: [CAUGHT],
+} satisfies DebugProtocol.Capabilities;
 const DECLARATIONS: ReadonlySet<string> = new Set(['BlockStatement', 'EmptyStatement', 'FunctionDeclaration']);
 const LEAF_TYPES: ReadonlySet<string> = new Set(['undefined', 'null', 'boolean', 'number', 'string', 'error', 'Function']);
 const INVALID_XML = /[^\t\n\r -\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/gv;
@@ -28,7 +35,7 @@ interface Session {
     readonly breakpoints: Record.ReadonlyRecord<string, readonly (typeof SourceBreakpoint.Type & { readonly id: number })[]>;
     readonly nextBreakpoint: number;
     readonly caught: boolean;
-    readonly lines: Record.ReadonlyRecord<string, readonly { readonly host: number; readonly source: number; readonly stops: boolean }[]>;
+    readonly lines: Record.ReadonlyRecord<string, ReturnType<typeof tabulate>>;
     readonly reason: 'entry' | 'breakpoint' | 'step' | 'pause';
     readonly stop: Option.Option<Xml.Element>;
     readonly frame: number;
@@ -53,21 +60,32 @@ const Core = Schema.Struct({
 const Target = Schema.Struct({ specifier: Schema.String, engine: Schema.OptionFromOptionalKey(Schema.String) });
 const SourceBreakpoint = Schema.Struct({ line: Schema.Int, condition: Schema.optionalKey(Schema.String), hitCondition: Schema.optionalKey(Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0))), logMessage: Schema.optionalKey(Schema.String) });
 const DefaultFalse = Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)));
-const Arguments = {
-    initialize: Schema.Struct({ linesStartAt1: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))), supportsInvalidatedEvent: DefaultFalse }),
-    launch: Schema.Struct({ ...Target.fields, program: Schema.String, stopOnEntry: DefaultFalse }),
-    setBreakpoints: Schema.Struct({ source: Schema.Struct({ path: Schema.String }), breakpoints: Schema.Array(SourceBreakpoint).pipe(Schema.withDecodingDefaultKey(Effect.sync(Array.empty))) }),
-    breakpointLocations: Schema.Struct({ source: Schema.Struct({ path: Schema.String }), line: Schema.Int, endLine: Schema.optionalKey(Schema.Int) }),
-    setExceptionBreakpoints: Schema.Struct({ filters: Schema.Array(Schema.String) }),
-    stackTrace: Schema.Struct(Struct.Record(['startFrame', 'levels'], Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))))),
-    source: Schema.Struct({ sourceReference: Schema.Int }),
-    scopes: Schema.Struct({ frameId: Schema.Int }),
-    variables: Schema.Struct({ variablesReference: Schema.Int }),
-    setVariable: Schema.Struct({ variablesReference: Schema.Int, name: Schema.String, value: Schema.String }),
-    setExpression: Schema.Struct({ expression: Schema.String, value: Schema.String, frameId: Schema.OptionFromOptionalKey(Schema.Int) }),
-    completions: Schema.Struct({ text: Schema.String, column: Schema.Int, frameId: Schema.OptionFromOptionalKey(Schema.Int) }),
-    evaluate: Schema.Struct({ expression: Schema.String, frameId: Schema.OptionFromOptionalKey(Schema.Int) }),
-    disconnect: Schema.Struct({ terminateDebuggee: DefaultFalse }),
+const FileSource = Schema.Struct({ path: Schema.String });
+const Frame = Schema.OptionFromOptionalKey(Schema.Int);
+const Expression = Schema.Struct({ expression: Schema.String, frameId: Frame });
+const Variables = Schema.Struct({ variablesReference: Schema.Int });
+
+const decodeArguments = <S extends Schema.Constraint & { readonly DecodingServices: never }>(schema: S) => {
+    const decode = Schema.decodeUnknownEffect(schema);
+    const handle = (answer: (args: S['Type']) => Effect.Effect<unknown, Error>) => flow(decode, Effect.flatMap(answer));
+    return Object.assign(handle, { gen: (answer: (args: S['Type']) => Effect.fn.Return<unknown, Error>) => handle(Effect.fnUntraced(answer)) });
+};
+const Handlers = {
+    stackTrace: decodeArguments(Schema.Struct(Struct.Record(['startFrame', 'levels'], Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)))))),
+    scopes: decodeArguments(Schema.Struct({ frameId: Schema.Int })),
+    variables: decodeArguments(Variables),
+    setVariable: decodeArguments(Variables.pipe(Schema.fieldsAssign({ name: Schema.String, value: Schema.String }))),
+    setExpression: decodeArguments(Expression.pipe(Schema.fieldsAssign({ value: Schema.String }))),
+    completions: decodeArguments(Schema.Struct({ text: Schema.String, column: Schema.Int, frameId: Frame })),
+    evaluate: decodeArguments(Expression),
+    initialize: decodeArguments(Schema.Struct({ linesStartAt1: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))), supportsInvalidatedEvent: DefaultFalse })),
+    attach: decodeArguments(Target),
+    launch: decodeArguments(Target.pipe(Schema.fieldsAssign({ program: Schema.String, stopOnEntry: DefaultFalse }))),
+    setBreakpoints: decodeArguments(Schema.Struct({ source: FileSource, breakpoints: Schema.Array(SourceBreakpoint).pipe(Schema.withDecodingDefaultKey(Effect.sync(Array.empty))) })),
+    breakpointLocations: decodeArguments(Schema.Struct({ source: FileSource, line: Schema.Int, endLine: Schema.optionalKey(Schema.Int) })),
+    setExceptionBreakpoints: decodeArguments(Schema.Struct({ filters: Schema.Array(Schema.String) })),
+    source: decodeArguments(Schema.Struct({ sourceReference: Schema.Int })),
+    disconnect: decodeArguments(Schema.Struct({ terminateDebuggee: DefaultFalse })),
 };
 
 class RequestDispatcher extends Context.Service<RequestDispatcher>()('@rasm/extendscript/debug-adapter/RequestDispatcher', {
@@ -189,12 +207,9 @@ class RequestDispatcher extends Context.Service<RequestDispatcher>()('@rasm/exte
         const notices: Record.ReadonlyRecord<string, (notice: Xml.Element) => Effect.Effect<unknown, Error>> = { break: report, print: (output) => emit(new OutputEvent(Xml.text(output), 'console')), 'engine-name': rename };
         const receive = Effect.fnUntraced(function* (sender: string, body: string) {
             const { host: connection } = yield* session;
-            yield* Effect.forEach(
-                Option.toArray(Option.filter(connection, ({ specifier }) => specifier === sender.split('#', 1)[0])),
-                Effect.fnUntraced(function* ({ engine }) {
-                    const notice = yield* readElement(body);
-                    yield* (notice.attributes['engine'] ?? engine) === engine ? (notices[notice.name]?.(notice) ?? Effect.void) : Effect.void;
-                }),
+            return yield* Option.match(
+                Option.filter(connection, ({ specifier }) => specifier === sender.split('#', 1)[0]),
+                { onNone: () => Effect.void, onSome: ({ engine }) => Effect.flatMap(readElement(body), (notice) => ((notice.attributes['engine'] ?? engine) === engine ? (notices[notice.name]?.(notice) ?? Effect.void) : Effect.void)) },
             );
         });
         const handler: Handler = { handleDebugProtocolMessage: (_, { sender, body }) => Queue.offerUnsafe(reports, receive(sender, body)) };
@@ -223,72 +238,57 @@ class RequestDispatcher extends Context.Service<RequestDispatcher>()('@rasm/exte
             yield* emit(new InitializedEvent());
             yield* Deferred.await(configured);
         });
-        const stopRequests: Record.ReadonlyRecord<string, (args: unknown) => Effect.Effect<unknown, Error>> = {
-            stackTrace: decodeArguments(
-                Arguments.stackTrace,
-                Effect.fnUntraced(function* ({ startFrame, levels }) {
-                    const current = yield* session;
-                    const totalFrames = framesOf(current.stop);
-                    const stackFrames = yield* Effect.forEach(
-                        globalThis.Array.from({ length: Math.min(totalFrames - startFrame, levels || totalFrames) }, (_, index) => startFrame + index),
-                        Effect.fnUntraced(function* (index) {
-                            const frame = yield* frameAt(index);
-                            const { file, onDisk } = yield* fileOf(frame);
-                            const { name, type } = frame.attributes;
-                            const line = Option.getOrUndefined(Option.map(lineOf(frame), (stopLine) => clientLine(current, file, stopLine)));
-                            return type === 'script' ? new StackFrame(index, name ?? '[anonymous]', onDisk ? new Source(path.basename(file), file) : new Source(file || `frame-${index}.jsx`, undefined, sources.create(sourceOf(frame))), line) : new StackFrame(index, name ?? `[${type}]`);
-                        }),
-                        { concurrency: 'unbounded' },
-                    );
-                    return { stackFrames, totalFrames };
-                }),
-            ),
-            scopes: decodeArguments(
-                Arguments.scopes,
-                Effect.fnUntraced(function* ({ frameId }) {
-                    const top = yield* frameAt(frameId);
-                    const frame = Option.some(frameId);
-                    const [label, names] = Record.has(top.attributes, 'name') ? (['Local', Option.none()] as const) : (['Script', Option.some(declaredNames(sourceOf(top)))] as const);
-                    return { scopes: [new Scope(label, variables.create({ frame, object: '', names })), new Scope('Global', variables.create({ frame, object: '$.global', names: Option.none() }), true)] };
-                }),
-            ),
-            variables: decodeArguments(
-                Arguments.variables,
-                Effect.fnUntraced(function* ({ variablesReference }) {
-                    const { frame, object, names } = yield* variableAt(variablesReference);
-                    yield* select(frame);
-                    const properties = yield* queryHost('get-properties', { object, all: true, max: 2 ** 31 - 1 });
-                    const receiver = object === '' && Option.contains(frame, 0) ? Xml.children(properties, 'value') : [];
-                    return {
-                        variables: [...receiver, ...Xml.children(properties, 'property')].flatMap((property) => {
-                            const { name = '', readonly } = property.attributes;
-                            const evaluateName = memberOf(object, name);
-                            return Option.exists(names, (scopeNames) => !scopeNames.has(name)) ? [] : [{ name, evaluateName, ...describe({ frame, object: evaluateName, ...valueOf(property) }), ...(readonly === 'true' && { presentationHint: { attributes: ['readOnly'] } }) }];
-                        }),
-                    } satisfies DebugProtocol.VariablesResponse['body'];
-                }),
-            ),
-            setVariable: decodeArguments(
-                Arguments.setVariable,
-                Effect.fnUntraced(function* ({ variablesReference, name, value }) {
-                    const { frame, object } = yield* variableAt(variablesReference);
-                    const member = memberOf(object, name);
-                    return yield* assign(frame, member, value, member);
-                }),
-            ),
-            setExpression: decodeArguments(Arguments.setExpression, ({ expression, value, frameId }) => assign(frameId, expression, value, `(${expression})`)),
-            completions: decodeArguments(
-                Arguments.completions,
-                Effect.fnUntraced(function* ({ text, column, frameId }) {
-                    const typed = text.slice(0, column - 1);
-                    const { object, prefix = '' } = /(?:(?<![\w"$'.\[\]])(?<object>[\w"$'.\[\]]+)\.)?(?<![\w$])(?<prefix>[\w$]*)$/v.exec(typed)?.groups ?? {};
-                    yield* select(frameId);
-                    const properties = yield* Effect.forEach(object === undefined ? ['', '$.global'] : [object], (owner) => queryHost('get-properties', { object: owner, all: true, max: -1 }));
-                    const names = Array.dedupe(properties.flatMap(Xml.children('property')).flatMap(({ attributes: { name = '' } }) => (name.startsWith(prefix) && /^[\w$]+$/v.test(name) ? [name] : [])));
-                    return { targets: names.map((label) => ({ label, start: typed.length - prefix.length, length: prefix.length })) } satisfies DebugProtocol.CompletionsResponse['body'];
-                }),
-            ),
-            evaluate: decodeArguments(Arguments.evaluate, ({ expression, frameId }) => Effect.map(evaluate(frameId, expression, `(${expression})`), ({ value, type, variablesReference }) => ({ result: value, type, variablesReference }))),
+        const stopRequests = {
+            stackTrace: Handlers.stackTrace.gen(function* ({ startFrame, levels }) {
+                const current = yield* session;
+                const totalFrames = framesOf(current.stop);
+                const stackFrames = yield* Effect.forEach(
+                    globalThis.Array.from({ length: Math.min(totalFrames - startFrame, levels || totalFrames) }, (_, index) => startFrame + index),
+                    Effect.fnUntraced(function* (index) {
+                        const frame = yield* frameAt(index);
+                        const { file, onDisk } = yield* fileOf(frame);
+                        const { name, type } = frame.attributes;
+                        const line = Option.getOrUndefined(Option.map(lineOf(frame), (stopLine) => clientLine(current, file, stopLine)));
+                        return type === 'script' ? new StackFrame(index, name ?? '[anonymous]', onDisk ? new Source(path.basename(file), file) : new Source(file || `frame-${index}.jsx`, undefined, sources.create(sourceOf(frame))), line) : new StackFrame(index, name ?? `[${type}]`);
+                    }),
+                    { concurrency: 'unbounded' },
+                );
+                return { stackFrames, totalFrames };
+            }),
+            scopes: Handlers.scopes.gen(function* ({ frameId }) {
+                const top = yield* frameAt(frameId);
+                const frame = Option.some(frameId);
+                const [label, names] = Record.has(top.attributes, 'name') ? (['Local', Option.none()] as const) : (['Script', Option.some(declaredNames(sourceOf(top)))] as const);
+                return { scopes: [new Scope(label, variables.create({ frame, object: '', names })), new Scope('Global', variables.create({ frame, object: '$.global', names: Option.none() }), true)] };
+            }),
+            variables: Handlers.variables.gen(function* ({ variablesReference }) {
+                const { frame, object, names } = yield* variableAt(variablesReference);
+                yield* select(frame);
+                const properties = yield* queryHost('get-properties', { object, all: true, max: 2 ** 31 - 1 });
+                const receiver = object === '' && Option.contains(frame, 0) ? Xml.children(properties, 'value') : [];
+                return {
+                    variables: [...receiver, ...Xml.children(properties, 'property')].flatMap((property) => {
+                        const { name = '', readonly } = property.attributes;
+                        const evaluateName = memberOf(object, name);
+                        return Option.exists(names, (scopeNames) => !scopeNames.has(name)) ? [] : [{ name, evaluateName, ...describe({ frame, object: evaluateName, ...valueOf(property) }), ...(readonly === 'true' && { presentationHint: { attributes: ['readOnly'] } }) }];
+                    }),
+                } satisfies DebugProtocol.VariablesResponse['body'];
+            }),
+            setVariable: Handlers.setVariable.gen(function* ({ variablesReference, name, value }) {
+                const { frame, object } = yield* variableAt(variablesReference);
+                const member = memberOf(object, name);
+                return yield* assign(frame, member, value, member);
+            }),
+            setExpression: Handlers.setExpression(({ expression, value, frameId }) => assign(frameId, expression, value, `(${expression})`)),
+            completions: Handlers.completions.gen(function* ({ text, column, frameId }) {
+                const typed = text.slice(0, column - 1);
+                const { object, prefix = '' } = /(?:(?<![\w"$'.\[\]])(?<object>[\w"$'.\[\]]+)\.)?(?<![\w$])(?<prefix>[\w$]*)$/v.exec(typed)?.groups ?? {};
+                yield* select(frameId);
+                const properties = yield* Effect.forEach(object === undefined ? ['', '$.global'] : [object], (owner) => queryHost('get-properties', { object: owner, all: true, max: -1 }));
+                const names = Array.dedupe(properties.flatMap(Xml.children('property')).flatMap(({ attributes: { name = '' } }) => (name.startsWith(prefix) && /^[\w$]+$/v.test(name) ? [name] : [])));
+                return { targets: names.map((label) => ({ label, start: typed.length - prefix.length, length: prefix.length })) } satisfies DebugProtocol.CompletionsResponse['body'];
+            }),
+            evaluate: Handlers.evaluate(({ expression, frameId }) => Effect.map(evaluate(frameId, expression, `(${expression})`), ({ value, type, variablesReference }) => ({ result: value, type, variablesReference }))),
             ...Record.map({ continue: ['continue', 'breakpoint'], next: ['stepover', 'step'], stepIn: ['stepinto', 'step'], stepOut: ['stepout', 'step'], pause: ['break', 'pause'] } as const, ([command, reason]) =>
                 Effect.fnUntraced(function* () {
                     yield* sendCommand(command, { flags: flagsOf(yield* session) });
@@ -298,106 +298,73 @@ class RequestDispatcher extends Context.Service<RequestDispatcher>()('@rasm/exte
         };
         const requests: Record.ReadonlyRecord<string, (args: unknown) => Effect.Effect<unknown, Error>> = {
             ...Record.map(stopRequests, (answer) => (args: unknown) => stopLock.withPermits(1)(answer(args))),
-            initialize: decodeArguments(Arguments.initialize, ({ linesStartAt1, supportsInvalidatedEvent }) =>
-                Effect.as(patch({ client: { firstLine: linesStartAt1 ? 1 : 0, refreshes: supportsInvalidatedEvent } }), {
-                    supportsConfigurationDoneRequest: true,
-                    supportsConditionalBreakpoints: true,
-                    supportsHitConditionalBreakpoints: true,
-                    supportsLogPoints: true,
-                    supportsBreakpointLocationsRequest: true,
-                    supportsCompletionsRequest: true,
-                    supportsSetVariable: true,
-                    supportsSetExpression: true,
-                    supportsEvaluateForHovers: true,
-                    supportsClipboardContext: true,
-                    supportsExceptionInfoRequest: true,
-                    supportTerminateDebuggee: true,
-                    exceptionBreakpointFilters: [CAUGHT],
-                } satisfies DebugProtocol.Capabilities),
-            ),
+            initialize: Handlers.initialize(({ linesStartAt1, supportsInvalidatedEvent }) => Effect.as(patch({ client: { firstLine: linesStartAt1 ? 1 : 0, refreshes: supportsInvalidatedEvent } }), CAPABILITIES)),
             configurationDone: () => Effect.asVoid(Deferred.succeed(configured, undefined)),
-            attach: decodeArguments(
-                Target,
-                Effect.fnUntraced(function* (target) {
-                    yield* connect(target, Option.none());
-                    const engineStop = yield* Effect.option(queryHost('get-break'));
-                    yield* Queue.offerAll(reports, Option.toArray(Option.filter(engineStop, (stop) => framesOf(Option.some(stop)) > 0)).map(report));
-                }),
-            ),
-            launch: decodeArguments(
-                Arguments.launch,
-                Effect.fnUntraced(function* ({ program, stopOnEntry, ...target }) {
-                    const source = yield* files.readFileString(program);
-                    const { code, origin } = path.extname(program).toLowerCase().startsWith('.jsx') ? { code: source, origin: Option.some<number> } : yield* lowerScript(source, { filename: program });
-                    const { lines } = yield* patch({ lines: { [program]: tabulate(code, origin) }, reason: stopOnEntry ? 'entry' : 'breakpoint' });
-                    yield* Option.match(decodeSyntaxError(core.CheckSyntax(code, program)), { onNone: () => Effect.void, onSome: ({ errorText, line }) => ObjectModelError.thrown(`${program}: ${errorText}`, Option.some(sourceLine(lines[program], line)))() });
-                    yield* connect(target, Option.some(program));
-                    const current = yield* session;
-                    const flags = flagsOf(current);
-                    yield* sendCommand('eval', { file: uriOf(program), debug: stopOnEntry ? 2 : 1, flags }, `${writeElement('source', {}, writeText(code))}${writeElement('breakpoints', { flags }, writeBreakpoints(current))}`).pipe(
-                        Effect.catch(({ message }) => Effect.succeedSome<Xml.Element>({ name: 'evalresult', attributes: {}, children: [{ name: 'error', attributes: {}, children: [message] }] })),
-                        Effect.flatMap((reply) => Queue.offer(reports, conclude(program, reply))),
-                        Effect.forkIn(scope),
-                    );
-                }),
-            ),
-            setBreakpoints: decodeArguments(
-                Arguments.setBreakpoints,
-                Effect.fnUntraced(function* ({ source: { path: file }, breakpoints }) {
-                    const table = yield* tableOf(file);
-                    const current = yield* Ref.updateAndGet(state, (before) => ({
-                        ...before,
-                        lines: { ...before.lines, ...Record.getSomes({ [file]: table }) },
-                        nextBreakpoint: before.nextBreakpoint + breakpoints.length,
-                        breakpoints: Record.set(
-                            before.breakpoints,
-                            file,
-                            Array.map(breakpoints, (breakpoint, index) => ({ ...breakpoint, id: before.nextBreakpoint + index })),
-                        ),
-                    }));
-                    yield* sendBreakpoints(current);
-                    const engineBreakpoints = yield* Effect.filter(Xml.children(yield* queryHost('get-breakpoints'), 'breakpoint'), (breakpoint) => Effect.map(fileOf(breakpoint), (location) => location.file === file));
-                    const active = new Set(engineBreakpoints.flatMap((breakpoint) => Option.toArray(lineOf(breakpoint))));
-                    return {
-                        breakpoints: (current.breakpoints[file] ?? []).map(({ id, line }) =>
-                            Option.match(hostLine(current, file, line), {
-                                onNone: () => ({ id, verified: false, line, message: 'No statement starts at or after this line' }),
-                                onSome: (target) => ({ id, verified: active.has(target), line: clientLine(current, file, target), ...(!active.has(target) && { message: 'The engine holds no breakpoint at this line' }) }),
-                            }),
-                        ),
-                    } satisfies DebugProtocol.SetBreakpointsResponse['body'];
-                }),
-            ),
-            breakpointLocations: decodeArguments(
-                Arguments.breakpointLocations,
-                Effect.fnUntraced(function* ({ source: { path: file }, line, endLine = line }) {
-                    const [{ client }, table] = yield* Effect.all([session, tableOf(file)]);
-                    const starts = Array.flatten(Option.toArray(table)).flatMap(({ source, stops }) => (stops ? [source - 1 + client.firstLine] : []));
-                    return { breakpoints: Array.dedupe(starts.filter(Number.between({ minimum: line, maximum: endLine }))).map((start) => ({ line: start })) } satisfies DebugProtocol.BreakpointLocationsResponse['body'];
-                }),
-            ),
-            setExceptionBreakpoints: decodeArguments(Arguments.setExceptionBreakpoints, ({ filters }) => Effect.flatMap(patch({ caught: filters.includes(CAUGHT.filter) }), sendBreakpoints)),
+            attach: Handlers.attach.gen(function* (target) {
+                yield* connect(target, Option.none());
+                const engineStop = yield* Effect.option(queryHost('get-break'));
+                yield* Queue.offerAll(reports, Option.toArray(Option.filter(engineStop, (stop) => framesOf(Option.some(stop)) > 0)).map(report));
+            }),
+            launch: Handlers.launch.gen(function* ({ program, stopOnEntry, ...target }) {
+                const source = yield* files.readFileString(program);
+                const { code, origin } = path.extname(program).toLowerCase().startsWith('.jsx') ? { code: source, origin: Option.some<number> } : yield* lowerScript(source, { filename: program });
+                const { lines } = yield* patch({ lines: { [program]: tabulate(code, origin) }, reason: stopOnEntry ? 'entry' : 'breakpoint' });
+                yield* Option.match(decodeSyntaxError(core.CheckSyntax(code, program)), { onNone: () => Effect.void, onSome: ({ errorText, line }) => ObjectModelError.thrown(`${program}: ${errorText}`, Option.some(sourceLine(lines[program], line)))() });
+                yield* connect(target, Option.some(program));
+                const current = yield* session;
+                const flags = flagsOf(current);
+                yield* sendCommand('eval', { file: uriOf(program), debug: stopOnEntry ? 2 : 1, flags }, `${writeElement('source', {}, writeText(code))}${writeElement('breakpoints', { flags }, writeBreakpoints(current))}`).pipe(
+                    Effect.catch(({ message }) => Effect.succeedSome<Xml.Element>({ name: 'evalresult', attributes: {}, children: [{ name: 'error', attributes: {}, children: [message] }] })),
+                    Effect.flatMap((reply) => Queue.offer(reports, conclude(program, reply))),
+                    Effect.forkIn(scope),
+                );
+            }),
+            setBreakpoints: Handlers.setBreakpoints.gen(function* ({ source: { path: file }, breakpoints }) {
+                const table = yield* tableOf(file);
+                const current = yield* Ref.updateAndGet(state, (before) => ({
+                    ...before,
+                    lines: { ...before.lines, ...Record.getSomes({ [file]: table }) },
+                    nextBreakpoint: before.nextBreakpoint + breakpoints.length,
+                    breakpoints: Record.set(
+                        before.breakpoints,
+                        file,
+                        Array.map(breakpoints, (breakpoint, index) => ({ ...breakpoint, id: before.nextBreakpoint + index })),
+                    ),
+                }));
+                yield* sendBreakpoints(current);
+                const engineBreakpoints = yield* Effect.filter(Xml.children(yield* queryHost('get-breakpoints'), 'breakpoint'), (breakpoint) => Effect.map(fileOf(breakpoint), (location) => location.file === file));
+                const active = new Set(engineBreakpoints.flatMap((breakpoint) => Option.toArray(lineOf(breakpoint))));
+                return {
+                    breakpoints: (current.breakpoints[file] ?? []).map(({ id, line }) =>
+                        Option.match(hostLine(current, file, line), {
+                            onNone: () => ({ id, verified: false, line, message: 'No statement starts at or after this line' }),
+                            onSome: (target) => ({ id, verified: active.has(target), line: clientLine(current, file, target), ...(!active.has(target) && { message: 'The engine holds no breakpoint at this line' }) }),
+                        }),
+                    ),
+                } satisfies DebugProtocol.SetBreakpointsResponse['body'];
+            }),
+            breakpointLocations: Handlers.breakpointLocations.gen(function* ({ source: { path: file }, line, endLine = line }) {
+                const [{ client }, table] = yield* Effect.all([session, tableOf(file)]);
+                const starts = Option.toArray(table).flatMap(({ stops }) => stops.map(({ source }) => source - 1 + client.firstLine));
+                return { breakpoints: Array.dedupe(starts.filter(Number.between({ minimum: line, maximum: endLine }))).map((start) => ({ line: start })) } satisfies DebugProtocol.BreakpointLocationsResponse['body'];
+            }),
+            setExceptionBreakpoints: Handlers.setExceptionBreakpoints(({ filters }) => Effect.flatMap(patch({ caught: filters.includes(CAUGHT.filter) }), sendBreakpoints)),
             threads: () => Effect.map(host, ({ engine }) => ({ threads: [new Thread(THREAD, engine)] })),
             exceptionInfo: () =>
                 session.pipe(
                     Effect.flatMap(({ stop }) => Effect.fromOption(Option.flatMap(stop, Xml.child('error')), ObjectModelError.unavailable('exception at stop'))),
                     Effect.map((error) => ({ exceptionId: error.attributes['id'] ?? '', description: Xml.text(error), breakMode: 'always' }) satisfies DebugProtocol.ExceptionInfoResponse['body']),
                 ),
-            source: decodeArguments(Arguments.source, ({ sourceReference }) => Effect.succeed({ content: sources.get(sourceReference, '') })),
-            disconnect: decodeArguments(
-                Arguments.disconnect,
-                Effect.fnUntraced(function* ({ terminateDebuggee }) {
-                    const current = yield* patch({ breakpoints: Record.empty(), caught: false });
-                    const ending = sendCommand(terminateDebuggee ? 'halt' : 'continue', { flags: flagsOf(current), shutdown: true });
-                    yield* Option.isSome(current.host) ? Effect.andThen(sendBreakpoints(current), terminateDebuggee || Option.isSome(current.stop) ? ending : Effect.void) : Effect.void;
-                }),
-            ),
-        };
-        return {
-            dispatch: Effect.fnUntraced(function* ({ command, arguments: args = {} }: DebugProtocol.Request) {
-                const [, answer] = yield* lookup(Record.toEntries(requests), { subject: 'debug request', name: command, names: ([name]) => [name] });
-                return yield* answer(args);
+            source: Handlers.source(({ sourceReference }) => Effect.succeed({ content: sources.get(sourceReference, '') })),
+            disconnect: Handlers.disconnect.gen(function* ({ terminateDebuggee }) {
+                const current = yield* patch({ breakpoints: Record.empty(), caught: false });
+                const ending = sendCommand(terminateDebuggee ? 'halt' : 'continue', { flags: flagsOf(current), shutdown: true });
+                yield* Option.isSome(current.host) ? Effect.andThen(sendBreakpoints(current), terminateDebuggee || Option.isSome(current.stop) ? ending : Effect.void) : Effect.void;
             }),
+        };
+        const alternatives = Record.toEntries(requests);
+        return {
+            dispatch: ({ command, arguments: args = {} }: DebugProtocol.Request) => Option.match(Record.get(requests, command), { onSome: (answer) => answer(args), onNone: () => Effect.flatMap(lookup(alternatives, { subject: 'debug request', name: command, names: ([name]) => [name] }), ([, answer]) => answer(args)) }),
         };
     }),
 }) {}
@@ -444,10 +411,6 @@ class ExtendScriptDebugAdapter extends DebugSession {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeArguments = <S extends Schema.Constraint & { readonly DecodingServices: never }>(input: S, answer: (input: S['Type']) => Effect.Effect<unknown, Error>) => {
-    const decode = Schema.decodeUnknownEffect(input);
-    return (args: unknown): Effect.Effect<unknown, Error> => Effect.flatMap(decode(args), answer);
-};
 const explain = (error: unknown) => Array.unfold(error, (current) => Option.map(Option.liftPredicate(current, Predicate.isError), ({ message, cause }) => [message, cause] as const)).join(': ');
 
 // --- [XML]
@@ -469,14 +432,14 @@ const hostLine = ({ lines, client }: Session, file: string, line: number) => {
     const sourceStart = line - client.firstLine + 1;
     return Option.match(Record.get(lines, file), {
         onNone: () => Option.some(sourceStart),
-        onSome: (table) =>
+        onSome: ({ stops }) =>
             Option.map(
-                Array.findFirst(table, ({ source, stops }) => stops && source >= sourceStart),
+                Array.findFirst(stops, ({ source }) => source >= sourceStart),
                 Struct.get('host'),
             ),
     });
 };
-const sourceLine = (table: Session['lines'][string] | undefined, line: number) => table?.find(({ host }) => host === line)?.source ?? line;
+const sourceLine = (table: Session['lines'][string] | undefined, line: number) => table?.sources.get(line) ?? line;
 const clientLine = ({ lines, client }: Session, file: string, line: number) => sourceLine(lines[file], line) - 1 + client.firstLine;
 const memberOf = (object: string, name: string) => (object === '' ? name : `${object}[${Formatter.formatJson(name)}]`);
 const tabulate = (code: string, origin: (line: number) => Option.Option<number>) => {
@@ -488,7 +451,17 @@ const tabulate = (code: string, origin: (line: number) => Option.Option<number>)
             }
         },
     });
-    return Array.sortWith(Array.getSomes(Array.makeBy(code.split('\n').length, (index) => Option.map(origin(index + 1), (source) => ({ host: index + 1, source, stops: starts.has(index + 1) })))), Struct.get('source'), Order.Number);
+    const sources = new Map(Array.getSomes(Array.makeBy(code.split('\n').length, (index) => Option.map(origin(index + 1), (source) => [index + 1, source] as const))));
+    const stops = Array.sortWith(
+        sources
+            .entries()
+            .filter(([host]) => starts.has(host))
+            .map(([host, source]) => ({ host, source }))
+            .toArray(),
+        Struct.get('source'),
+        Order.Number,
+    );
+    return { sources, stops };
 };
 const declaredNames = (source: string): ReadonlySet<string> => {
     const names = new Set<string>();

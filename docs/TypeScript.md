@@ -151,7 +151,7 @@ Each check compiles the files one project owns under each runtime listing them:
 
 ```ts
 export default vitestConfig(import.meta.dirname, {
-    projects: { browser: { plugins: [uiVite(Theme.of({}))] }, workers: { plugins: [cloudflareTest({ config: true })] } },
+    projects: { browser: { plugins: [uiVite()] }, workers: { plugins: [cloudflareTest({ config: true })] } },
 });
 ```
 
@@ -211,7 +211,7 @@ it.effect.prop(
 - Browser suites run in Chromium, Firefox and WebKit, and a file naming engines (`<module>.chromium.webkit.browser.test.ts`) runs in those alone
 - WebKit on Linux names itself a Mac in its user agent, so pages expect Meta there while `ControlOrMeta` presses Control
 - Named states of a component sit in `<module>.cases.ts` beside its suites, as `Case.make` of `effect/ui/testing`
-- Packages with named states run `NamedStates.faults(state)` over all of them in one suite, as `web/motion/named-states.chromium.browser.test.ts` does
+- Register all named states in one suite with `await NamedStates.suite(import.meta.glob('./**/*.cases.ts'))`
 - It presses each button and answers what blocks a person, lays out each frame, travels under reduced motion or leaves a listener behind
 - `openCase(state)` mounts a named state and drives it by pointer, keys, focus and its outputs
 - `DeviceInput` sends touch, dropped files, input methods and keys of other layouts to Chromium alone, so its cases sit in a file naming it

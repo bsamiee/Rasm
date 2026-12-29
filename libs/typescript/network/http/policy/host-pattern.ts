@@ -1,4 +1,4 @@
-import { Data, Function, Match, type Record, Result, Schema, String } from 'effect';
+import { Array, Data, Function, type Record, Result, Schema, String } from 'effect';
 import { Host, NetAddress } from 'effect/net';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -9,32 +9,36 @@ const bracketedAddress = /^\[(?<address>.+)\]$/v;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class HostPattern extends Data.Class<{ readonly host: string; readonly port?: number | undefined; readonly subdomains: boolean }> {
-    static readonly Text = Schema.String.check(Schema.makeFilter((text) => Result.isSuccess(HostPattern.parse(text)), { expected: 'host, or a domain after a dot for its subdomains, followed by a port to match that port alone' }));
+    static readonly Hosts = Schema.String.check(Schema.makeFilter((text) => Result.isSuccess(HostPattern.#parse(text)), { expected: 'host, or a domain after a dot for its subdomains, followed by a port to match that port alone' })).pipe(Schema.Array, Schema.optionalKey);
 
-    static readonly parse = (text: string): Result.Result<HostPattern, unknown> => {
+    static readonly #parse = (text: string): Result.Result<HostPattern, unknown> => {
         const subdomains = text.startsWith('.');
         const authority = subdomains ? text.slice(1) : text;
         return Host.hostPortFromString(authority).pipe(
             Result.orElse(() => Result.map(Host.hostFromString(authority.replace(bracketedAddress, '$<address>')), (host) => ({ host, port: undefined }))),
             Result.filterOrFail(({ host }) => host !== '.' && (Host.isDomainName(host) || !subdomains), Function.constVoid),
-            Result.map(({ host, port }) => new HostPattern({ host: HostPattern.canonical(host), port, subdomains })),
+            Result.map(({ host, port }) => new HostPattern({ host: HostPattern.#canonical(host), port, subdomains })),
         );
     };
 
-    static readonly locate = (url: URL): Result.Result<Host.HostPort, NetAddress.NetAddressError> => Host.hostPortFromString(`${url.hostname}:${String.isNonEmpty(url.port) ? url.port : DEFAULT_PORTS[url.protocol]}`);
-
-    static readonly canonical = (host: Host.Host): string =>
-        Host.formatHost(
-            Match.value(host).pipe(
-                Match.when(Host.isDomainName, Host.toRelative),
-                Match.when(NetAddress.isIpAddress, (address) => NetAddress.toCanonical(address)),
-                Match.orElse(Function.identity<Host.Host>),
-            ),
+    static readonly locate = (url: URL) =>
+        Host.hostPortFromString(`${url.hostname}:${String.isNonEmpty(url.port) ? url.port : DEFAULT_PORTS[url.protocol]}`).pipe(
+            Result.filterOrFail(({ host }) => host !== '.', Function.constVoid),
+            Result.map(({ host, port }) => ({ host, port, name: HostPattern.#canonical(host) })),
         );
 
-    matches({ host, port }: Host.HostPort): boolean {
-        const name = HostPattern.canonical(host);
-        return (this.subdomains ? name.endsWith(`.${this.host}`) : name === this.host) && port === (this.port ?? port);
+    static readonly #canonical = (host: Host.Host): string => {
+        const relative = Host.isDomainName(host) ? Host.toRelative(host) : host;
+        return Host.formatHost(NetAddress.isIpAddress(relative) ? NetAddress.toCanonical(relative) : relative);
+    };
+
+    static readonly compile = (hosts: readonly string[]) => {
+        const patterns = Array.filterMap(hosts, HostPattern.#parse);
+        return ({ name, port }: Result.Result.Success<ReturnType<typeof HostPattern.locate>>) => patterns.some((pattern) => pattern.#matches(name, port));
+    };
+
+    #matches(name: string, port: number): boolean {
+        return port === (this.port ?? port) && (this.subdomains ? name.endsWith(`.${this.host}`) : name === this.host);
     }
 }
 

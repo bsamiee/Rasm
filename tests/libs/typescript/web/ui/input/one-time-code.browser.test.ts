@@ -3,6 +3,7 @@ import '@rasm/web-ui/styles/ui.css';
 import { assert, expect, it } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { Clipboard } from '@rasm/testing/web/clipboard';
+import { nextFrame } from '@rasm/testing/web/next-frame';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Array, Effect, Schema, Struct } from 'effect';
@@ -28,10 +29,6 @@ const clickButton = (name: string) =>
             .element()
             .dispatchEvent(new MouseEvent('click', { bubbles: true })),
     );
-
-const nextFrame = Effect.callback<void>((resume) => {
-    requestAnimationFrame(() => resume(Effect.void));
-});
 
 const startCheck = Effect.andThen(clickButton('Check'), nextFrame);
 

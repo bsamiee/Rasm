@@ -1,5 +1,6 @@
+import { layerNodeHttp } from '@effect/platform-node/NodeHttpClient';
 import { layerTest } from '@effect/platform-node/NodeHttpServer';
-import { Context, Effect, Layer, Queue, Schema, Struct } from 'effect';
+import { ConfigProvider, Context, Effect, Layer, Metric, Queue, Schema, Struct } from 'effect';
 import { type Headers, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -36,6 +37,13 @@ const read = (requests: readonly { readonly body: string }[]) =>
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const withEnvironment = (env: Readonly<Record<string, string>>) => Layer.provide([layerNodeHttp, ConfigProvider.layer(ConfigProvider.fromEnv({ env }))]);
+
+const withOwnMetrics = Effect.provideServiceEffect(
+    Metric.MetricRegistry,
+    Effect.sync(() => new Map()),
+);
+
 const collector = Effect.gen(function* () {
     const server = Context.get(yield* Layer.build(layerTest), HttpServer.HttpServer);
     const requests = yield* Queue.unbounded<{ readonly path: string; readonly headers: Headers.Headers; readonly body: string }>();
@@ -46,9 +54,10 @@ const collector = Effect.gen(function* () {
             return HttpServerResponse.empty({ status: 200 });
         }),
     ).pipe(Effect.provideService(HttpServer.HttpServer, server));
-    return { address: HttpServer.formatAddress(server.address), requests, received: Effect.flatMap(Queue.clear(requests), read) };
+    const address = HttpServer.formatAddress(server.address);
+    return { address, requests, received: Effect.flatMap(Queue.clear(requests), read), endpoint: { OTEL_EXPORTER_OTLP_ENDPOINT: address } };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { collector };
+export { collector, withEnvironment, withOwnMetrics };

@@ -1,6 +1,5 @@
 import { spaces } from 'colorjs.io/fn';
 import { zdiv } from 'colorjs.io/src/util.js';
-import { bisector } from 'd3-array';
 import { Array, Function, Number, Order, Predicate, Schema, Struct } from 'effect';
 import { Color } from '#/color';
 import { Gradient } from '#/gradient';
@@ -9,8 +8,6 @@ import { Gradient } from '#/gradient';
 
 const Stop = Schema.Struct({ color: Color, position: Color.UnitInterval });
 
-const positions = bisector(({ position }: typeof Stop.Type) => position);
-
 class GradientStops extends Schema.Class<GradientStops, { readonly brand: unique symbol }>('GradientStops')({ stops: Schema.NonEmptyArray(Stop), interpolation: Schema.optionalKey(Color.Interpolation) }) {
     static readonly Stop = Stop;
 
@@ -18,17 +15,11 @@ class GradientStops extends Schema.Class<GradientStops, { readonly brand: unique
 
     static readonly #gradient = Function.memoize((gradient: GradientStops) => {
         const stops = GradientStops.#sorted(gradient);
-        const parts = Array.window(stops, 2).map(([from, into]) => {
-            const interpolate = Color.interpolate(from.color, into.color, gradient.interpolation);
-            return (position: number) => interpolate((position - from.position) / (into.position - from.position));
-        });
-        return new Gradient({
-            pieces: Number.max(parts.length, 1),
-            colorAt: (position) => {
-                const index = positions.right(stops, position);
-                return parts[index - 1]?.(position) ?? (index === 0 ? stops[0] : Array.lastNonEmpty(stops)).color;
-            },
-        });
+        return Gradient.piecewise(
+            Array.map(stops, Struct.get('color')),
+            (from, into) => Color.interpolate(from, into, gradient.interpolation),
+            (_, index) => Array.getUnsafe(stops, index).position,
+        );
     });
 
     colorAt(position: number): Color {

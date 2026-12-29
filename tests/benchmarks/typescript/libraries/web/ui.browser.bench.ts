@@ -1,4 +1,5 @@
 import { Workload } from '@rasm/bench/workload';
+import { attachElement } from '@rasm/testing/web/attach-element';
 import { Collection } from '@rasm/web-ui/collection';
 import { Localized } from '@rasm/web-ui/localized';
 import { Array, Effect, Schema } from 'effect';
@@ -23,15 +24,7 @@ const SheetList = Html.component({ name: 'SheetList', props: Schema.Struct({ ite
 
 const makeSheets = (count: number) => Array.makeBy(count, (index) => Sheet.make({ id: `sheet-${index}`, title: `Sheet A-${100 + index}`, level: (index % 40) + 1 }));
 
-const container = Effect.acquireRelease(
-    Effect.sync(() => {
-        const node = document.createElement('div');
-        node.style.inlineSize = '480px';
-        document.body.append(node);
-        return node;
-    }),
-    (node) => Effect.sync(() => node.remove()),
-);
+const container = attachElement('div').pipe(Effect.tap((node) => Effect.sync(() => node.style.setProperty('inline-size', '480px'))));
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
@@ -49,37 +42,35 @@ describe('@rasm/web-ui', () => {
                     return [count, { forward, reversed: { items: Array.reverse(forward.items) }, node, root }] as const;
                 }),
             );
-            yield* Effect.promise(() =>
-                Workload.measure(bench, inputs, (workload) => [
-                    workload('collection.mount rows', {
-                        work: ({ forward }) =>
-                            Effect.gen(function* () {
-                                const node = yield* container;
-                                yield* BrowserHost.mountEffect(SheetList, forward, node, { head: false });
-                                return yield* readRows(node);
-                            }).pipe(Effect.scoped, run),
-                        verify: ({ rows, first, height }, { forward }) => {
-                            assert.strictEqual(rows, forward.items.length);
-                            assert.include(first, forward.items[0].title);
-                            assert.isAbove(height, 0);
-                        },
-                    }),
-                    workload('collection.setProps rows', {
-                        work: ({ root, node, forward, reversed }) =>
-                            Effect.gen(function* () {
-                                root.setProps(reversed);
-                                const flipped = yield* readRows(node);
-                                root.setProps(forward);
-                                return { flipped, restored: yield* readRows(node) };
-                            }).pipe(run),
-                        verify: ({ flipped, restored }, { forward, reversed }) => {
-                            assert.deepStrictEqual([flipped.rows, restored.rows], [reversed.items.length, forward.items.length]);
-                            assert.include(flipped.first, reversed.items[0].title);
-                            assert.include(restored.first, forward.items[0].title);
-                            assert.strictEqual(flipped.height, restored.height);
-                        },
-                    }),
-                ]),
-            );
+            yield* Workload.effect(bench, inputs, (workload) => [
+                workload('collection.mount rows', {
+                    work: ({ forward }) =>
+                        Effect.gen(function* () {
+                            const node = yield* container;
+                            yield* BrowserHost.mountEffect(SheetList, forward, node, { head: false });
+                            return yield* readRows(node);
+                        }).pipe(Effect.scoped, run),
+                    verify: ({ rows, first, height }, { forward }) => {
+                        assert.strictEqual(rows, forward.items.length);
+                        assert.include(first, forward.items[0].title);
+                        assert.isAbove(height, 0);
+                    },
+                }),
+                workload('collection.setProps rows', {
+                    work: ({ root, node, forward, reversed }) =>
+                        Effect.gen(function* () {
+                            root.setProps(reversed);
+                            const flipped = yield* readRows(node);
+                            root.setProps(forward);
+                            return { flipped, restored: yield* readRows(node) };
+                        }).pipe(run),
+                    verify: ({ flipped, restored }, { forward, reversed }) => {
+                        assert.deepStrictEqual([flipped.rows, restored.rows], [reversed.items.length, forward.items.length]);
+                        assert.include(flipped.first, reversed.items[0].title);
+                        assert.include(restored.first, forward.items[0].title);
+                        assert.strictEqual(flipped.height, restored.height);
+                    },
+                }),
+            ]);
         }).pipe(Effect.scoped, Effect.runPromise));
 });

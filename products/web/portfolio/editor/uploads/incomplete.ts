@@ -1,6 +1,7 @@
-import { Array, Struct } from 'effect';
+import { Array } from 'effect';
 import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
+import { EditorMessage } from '#/editor/message';
 import { RequestNotice } from '#/editor/request-notice';
 import { EditorState } from '#/editor/state';
 import type { Api } from '#/model/api';
@@ -16,26 +17,18 @@ const discardTexts = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const IncompleteUploads = <Msg>(
-    h: Html.H<Msg>,
-    options: {
-        readonly incompleteUploads: typeof EditorState.RecoveryLoad.Type;
-        readonly discarding: boolean;
-        readonly discardError: typeof EditorState.DiscardUploadOutcome.cases.Failed.Type | null;
-        readonly uploadItems: readonly (typeof EditorState.UploadItem.Type)[];
-        readonly onRefresh: Msg;
-        readonly onDiscard: (prompt: ReturnType<typeof Labels.confirm>, upload: typeof Api.IncompleteUpload.Type) => Msg;
-    },
+const IncompleteUploads = (
+    h: Html.H<typeof EditorMessage.Type>,
+    options: { readonly incompleteUploads: typeof EditorState.RecoveryLoad.Type; readonly discarding: boolean; readonly discardError: typeof EditorState.DiscardUploadOutcome.cases.Failed.Type | null; readonly queuedAssetIds: ReadonlySet<typeof EditorState.UploadItem.fields.id.Type> },
 ) => {
-    const { incompleteUploads, discarding, discardError, uploadItems, onRefresh, onDiscard } = options;
-    const queuedAssetIds = new Set(uploadItems.filter(EditorState.isPendingUpload).map(Struct.get('id')));
+    const { incompleteUploads, discarding, discardError, queuedAssetIds } = options;
     return h.section
         .class('incomplete-uploads')
         .attr('data-stack', 'xs')
         .children(
             h.header.attr('data-row', 'between').children(
                 h.h3('Incomplete uploads'),
-                Button(h, { props: { disabled: EditorState.RecoveryLoad.guards.Loading(incompleteUploads) || discarding }, onPress: onRefresh })
+                Button(h, { props: { disabled: EditorState.RecoveryLoad.guards.Loading(incompleteUploads) || discarding }, onPress: EditorMessage.RefreshedIncompleteUploads() })
                     .class('button', 'button-ghost')
                     .children('Refresh'),
             ),
@@ -59,7 +52,7 @@ const IncompleteUploads = <Msg>(
                                           .attr('data-row', 'between')
                                           .children(
                                               h.span.class('caption').children(upload.name),
-                                              Button(h, { props: { disabled: discarding || isQueued }, onPress: onDiscard(confirmation, upload) })
+                                              Button(h, { props: { disabled: discarding || isQueued }, onPress: EditorMessage.RequestedConfirmation({ prompt: confirmation, action: EditorMessage.ConfirmedDiscardUpload({ upload }) }) })
                                                   .class('button', 'button-ghost')
                                                   .children(confirmation.title),
                                               isQueued ? h.p.class('hint').children('Retry or remove file in upload queue first') : undefined,

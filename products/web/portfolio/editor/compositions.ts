@@ -5,6 +5,7 @@ import type { Localized } from '@rasm/web-ui/localized';
 import { Array, Option, Schema } from 'effect';
 import type { Renderer } from 'effect/ui';
 import { Button } from 'effect/ui/kit';
+import { EditorMessage } from '#/editor/message';
 import { PlacementFields } from '#/editor/placement-fields';
 import { CompositionGrid } from '#/media/composition-grid';
 import type { Asset } from '#/model/asset';
@@ -20,35 +21,25 @@ const removeConfirmation = Labels.confirm('Remove composition');
 
 const CompositionList = Collection.of(Schema.Struct({ id: Schema.String, title: Schema.String }), { key: 'id', title: 'title', toRecord: (composition: (typeof Portfolio.Composition)['Type']) => ({ id: composition.id, title: Portfolio.Composition.label(composition) }) });
 
-const Compositions = <Msg>(
-    h: Localized<Msg>,
-    options: {
-        readonly assets: typeof Asset.Library.Service;
-        readonly entry: (typeof Portfolio.Entry)['Type'];
-        readonly selectedId: (typeof Portfolio.Composition)['Type']['id'] | null;
-        readonly sequenceOpen: boolean;
-        readonly editorRef: Renderer.Ref<HTMLDivElement>;
-        readonly onToggleSequence: Msg;
-        readonly onSelect: (id: (typeof Portfolio.Composition)['Type']['id']) => Msg;
-        readonly onUpload: Msg;
-        readonly onAddFromLibrary: Msg;
-        readonly onUnpair: (id: (typeof Portfolio.Composition)['Type']['id']) => Msg;
-        readonly onUpdateCompositions: (next: readonly (typeof Portfolio.Composition)['Type'][]) => Msg;
-        readonly onRemove: (prompt: ReturnType<typeof Labels.confirm>, next: readonly (typeof Portfolio.Composition)['Type'][]) => Msg;
-        readonly onUseHero: (placement: typeof Placement.Type) => Msg;
-        readonly onUseCover: (placement: typeof Placement.Type) => Msg;
-    },
+const Compositions = (
+    h: Localized<typeof EditorMessage.Type>,
+    options: { readonly assets: typeof Asset.Library.Service; readonly entry: (typeof Portfolio.Entry)['Type']; readonly selectedId: (typeof Portfolio.Composition)['Type']['id'] | null; readonly sequenceOpen: boolean; readonly editorRef: Renderer.Ref<HTMLDivElement> },
 ) => {
-    const { assets, entry, selectedId, sequenceOpen, editorRef, onToggleSequence, onSelect, onUpload, onAddFromLibrary, onUnpair, onUpdateCompositions, onRemove, onUseHero, onUseCover } = options;
+    const { assets, entry, selectedId, sequenceOpen, editorRef } = options;
     const item = Array.findFirst(entry.compositions, (candidate) => candidate.id === selectedId).pipe(Option.orElse(() => Array.head(entry.compositions)));
-    const replaceItem = (value: typeof Portfolio.Composition.Type) => onUpdateCompositions(entry.compositions.map((candidate) => (candidate.id === value.id ? value : candidate)));
-    const remaining = (removed: ReadonlySet<string>) => entry.compositions.filter((candidate) => !removed.has(candidate.id));
+    const entryId = entry.id;
+    const replaceItem = (composition: typeof Portfolio.Composition.Type) => EditorMessage.UpdatedComposition({ entryId, composition });
+    const remove = (prompt: ReturnType<typeof Labels.confirm>, keys: ReadonlySet<string>) => EditorMessage.RequestedConfirmation({ prompt, action: EditorMessage.RemovedCompositions({ entryId, keys }) });
     return [
         h.div.attr('data-row', '').children(
             h.h3.class('sequence-heading', 'heading').children('Sequence ', h.span.class('hint').children(Labels.format.count(entry.compositions.length, { one: 'composition', other: 'compositions' }))),
-            Button(h, { onPress: onUpload }).class('button', 'button-outline').children('Add files'),
-            Button(h, { onPress: onAddFromLibrary }).class('button', 'button-ghost').children('Add from library'),
-            Button(h, { onPress: onToggleSequence })
+            Button(h, { onPress: EditorMessage.SetUploadDestination({ destination: { _tag: 'Entry', id: entryId } }) })
+                .class('button', 'button-outline')
+                .children('Add files'),
+            Button(h, { onPress: EditorMessage.OpenedPicker({ entryId, assetId: null }) })
+                .class('button', 'button-ghost')
+                .children('Add from library'),
+            Button(h, { onPress: EditorMessage.ToggledSequence() })
                 .class('button', 'button-outline', 'sequence-toggle')
                 .attrs({ 'aria-expanded': `${sequenceOpen}`, 'aria-label': 'Choose composition' })
                 .children(sequenceOpen ? 'Close' : 'Choose'),
@@ -62,15 +53,15 @@ const Compositions = <Msg>(
                         key: `compositions-${entry.id}`,
                         label: `${Portfolio.Entry.label(entry)} compositions`,
                         items: entry.compositions,
-                        onMove: ({ items }) => onUpdateCompositions(items),
+                        onMove: ({ items }) => EditorMessage.ReorderedCompositions({ entryId, compositions: items }),
                         actions: (_, { ids }) => {
                             const removal = Labels.confirm(`Remove ${Labels.format.count(ids.size, { one: 'selected composition', other: 'selected compositions' })}`);
-                            return Button(h, { onPress: onRemove(removal, remaining(ids)) })
+                            return Button(h, { onPress: remove(removal, ids) })
                                 .class('button', 'button-ghost')
                                 .children(removal.title);
                         },
                         item: (candidate) =>
-                            Button(h, { onPress: onSelect(candidate.id) })
+                            Button(h, { onPress: EditorMessage.SelectedComposition({ entryId, compositionId: candidate.id }) })
                                 .class('sequence-item', 'caption')
                                 .attr('aria-pressed', `${Option.exists(item, ({ id }) => id === candidate.id)}`)
                                 .children(candidate.items.every((placement) => placement.kind === 'image') ? h.div.attr('inert', '').children(CompositionGrid(h, { active: false, composition: candidate, presentation: 'thumbnail' })) : undefined, Portfolio.Composition.label(candidate)),
@@ -88,10 +79,10 @@ const Compositions = <Msg>(
                             value: placement,
                             onChange: (next) => replaceItem({ ...current, items: nextItems(next) }),
                             children: h.div.attr('data-row', '').children(
-                                Button(h, { onPress: onUseHero(placement) })
+                                Button(h, { onPress: EditorMessage.SetHero({ placement }) })
                                     .class('button', 'button-outline')
                                     .children('Use as hero'),
-                                Button(h, { onPress: onUseCover(placement) })
+                                Button(h, { onPress: EditorMessage.SetEntryCover({ entryId, placement }) })
                                     .class('button', 'button-outline')
                                     .children('Use as cover'),
                             ),
@@ -121,22 +112,18 @@ const Compositions = <Msg>(
                                                   key: `pair-${current.id}`,
                                                   label: 'Pair with',
                                                   trigger: h.button.class('button', 'button-outline').children('Pair with'),
-                                                  actions: pairs.map((pair) => ({
-                                                      id: pair.id,
-                                                      label: Placement.title(pair.items[0]),
-                                                      message: onUpdateCompositions(entry.compositions.flatMap((candidate) => (candidate.id === pair.id ? [] : [candidate.id === current.id ? { ...candidate, items: [first, pair.items[0]] as const } : candidate]))),
-                                                  })),
+                                                  actions: pairs.map((pair) => ({ id: pair.id, label: Placement.title(pair.items[0]), message: EditorMessage.PairedCompositions({ entryId, compositionId: current.id, second: pair.id }) })),
                                               }),
                                       })
                                     : [
                                           Button(h, { onPress: replaceItem({ ...current, items: [second, first] }) })
                                               .class('button', 'button-outline')
                                               .children('Swap order'),
-                                          Button(h, { onPress: onUnpair(current.id) })
+                                          Button(h, { onPress: EditorMessage.RequestedUnpair({ entryId, compositionId: current.id }) })
                                               .class('button', 'button-outline')
                                               .children('Unpair'),
                                       ],
-                                Button(h, { onPress: onRemove(removeConfirmation, remaining(new Set([current.id]))) })
+                                Button(h, { onPress: remove(removeConfirmation, new Set([current.id])) })
                                     .class('button', 'button-ghost')
                                     .children(removeConfirmation.title),
                             ),

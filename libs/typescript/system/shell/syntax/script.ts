@@ -14,15 +14,23 @@ import { Tree } from '#/syntax/tree';
 
 type Reading = Partial<Pick<Parameters<typeof Expansion.of>[1], 'scope' | 'programs'>>;
 
-abstract class Script extends Data.Class<{ readonly source: string; readonly redacted: readonly { readonly start: number; readonly end: number; readonly secret: Redacted.Redacted<unknown> }[]; readonly scope: Scope; readonly tree: Tree }> {
-    abstract readonly invocations: Effect.Effect<readonly Invocation[], ShellError>;
-    abstract readonly after: Effect.Effect<Option.Option<Scope>, ShellError>;
-    abstract readonly edit: (edits: Parameters<typeof Editor.apply>[1]) => Effect.Effect<Script, ShellError>;
-    abstract readonly format: (options?: ShPrinterOptions) => Effect.Effect<Script, ShellError>;
+type Parsed = {
+    readonly source: string;
+    readonly redacted: readonly { readonly start: number; readonly end: number; readonly secret: Redacted.Redacted<unknown> }[];
+    readonly scope: Scope;
+    readonly tree: Tree;
+    readonly invocations: Effect.Effect<readonly Invocation[], ShellError>;
+    readonly after: Effect.Effect<Option.Option<Scope>, ShellError>;
+    readonly edit: (edits: Parameters<typeof Editor.apply>[1]) => Effect.Effect<Script, ShellError>;
+    readonly format: (options?: ShPrinterOptions) => Effect.Effect<Script, ShellError>;
+};
+
+class Script extends Data.Class<Parsed> {
     readonly #reading;
 
-    protected constructor({ source, redacted }: Pick<Script, 'source' | 'redacted'>, tree: Tree, scope: Scope, split: Parameters<typeof Expansion.of>[1]['split']) {
-        super({ source, redacted, tree, scope });
+    constructor(parsed: Parsed, split: Parameters<typeof Expansion.of>[1]['split']) {
+        super(parsed);
+        const { scope, redacted, tree } = parsed;
         this.#reading = { scope, split: Function.memoize(split), secret: this.isRedacted ? (part: WordPart) => redacted.some(({ start, end }) => tree.start(part) < end && tree.end(part) > start) : Function.constFalse };
     }
 

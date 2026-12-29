@@ -1,16 +1,22 @@
-import { Effect } from 'effect';
+import { Deferred, Effect, Result } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const actWhenDrawn = Effect.fnUntraced(function* <Answer>(selector: string, act: (element: HTMLElement) => Answer) {
-    const { promise, resolve } = Promise.withResolvers<Answer>();
+const actWhenDrawn = Effect.fnUntraced(function* <Answer>(target: string | (() => Element | null | undefined), act: (element: HTMLElement) => Answer) {
+    const answer = yield* Deferred.make<Answer>();
+    const find = typeof target === 'string' ? () => document.querySelector(target) : target;
     yield* Effect.acquireRelease(
         Effect.sync(() => {
             const observer = new MutationObserver(() => {
-                const element = document.querySelector<HTMLElement>(selector);
-                if (element !== null) {
-                    observer.disconnect();
-                    resolve(act(element));
+                const element = find();
+                if (element instanceof HTMLElement) {
+                    Deferred.doneUnsafe(
+                        answer,
+                        Result.try(() => {
+                            observer.disconnect();
+                            return act(element);
+                        }).pipe(Result.match({ onFailure: Effect.die, onSuccess: Effect.succeed })),
+                    );
                 }
             });
             observer.observe(document.body, { attributes: true, childList: true, subtree: true });
@@ -18,7 +24,7 @@ const actWhenDrawn = Effect.fnUntraced(function* <Answer>(selector: string, act:
         }),
         (observer) => Effect.sync(() => observer.disconnect()),
     );
-    return { answer: Effect.promise(() => promise) };
+    return { answer: Deferred.await(answer) };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

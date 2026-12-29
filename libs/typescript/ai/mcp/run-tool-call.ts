@@ -1,8 +1,8 @@
-import { Array, Cause, Clock, Context, Deferred, Effect, Exit, Fiber, FiberSet, Formatter, Match, Number, Option, RcMap, Record, Redacted, Ref, Result, Schema, Stream, Struct, SubscriptionRef, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
+import { Array, Cause, Clock, Context, Deferred, Effect, Exit, Fiber, FiberSet, Formatter, Number, Option, RcMap, Record, Redacted, Result, Schema, Stream, Struct, SubscriptionRef, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { Jwt } from 'effect/jose';
 import { Handle } from '#/handle';
-import type { HandleState } from '#/handle-state';
+import { HandleState } from '#/handle-state';
 import type { openServerState } from '#/open-server-state';
 import { ToolCall } from '#/tool-call';
 
@@ -11,12 +11,8 @@ import { ToolCall } from '#/tool-call';
 type CallExit = Parameters<HandleState['finish']>[1];
 type Outcome = Effect.Success<CallExit>;
 type State = Effect.Success<ReturnType<typeof openServerState>>;
-type HandleRef = TxSubscriptionRef.TxSubscriptionRef<HandleState>;
 type RunningCall = HandleState['running'][number];
-interface CallEnd {
-    readonly exit: Option.Option<CallExit>;
-    readonly detached: Option.Option<RunningCall>;
-}
+type CallEnd = { readonly exit: CallExit; readonly detached?: never } | { readonly detached: RunningCall; readonly exit?: never };
 
 const Resumed = Schema.Struct({ handle: Schema.String, issued: Schema.Boolean, state: Schema.OptionFromOptionalKey(Schema.String), aud: Schema.String });
 
@@ -30,7 +26,7 @@ const decodeUuidV7 = Schema.decodeOption(Schema.String.check(Schema.isUUID(7)));
 
 const textBlock = (text: string) => McpSchema.TextContent.make({ text });
 
-const handleOf = (id: string, ref: HandleRef): Handle['Service'] => ({
+const handleOf = (id: string, ref: TxSubscriptionRef.TxSubscriptionRef<HandleState>): Handle['Service'] => ({
     id,
     get: (key) => Effect.map(TxSubscriptionRef.get(ref), ({ values }) => Context.get(values, key)),
     set: (key, value) => TxSubscriptionRef.update(ref, (state) => state.with({ values: Context.add(state.values, key, value) })),
@@ -45,23 +41,8 @@ const handleOf = (id: string, ref: HandleRef): Handle['Service'] => ({
 const openHandle = ({ handles, random }: State, requestedId: Option.Option<string>) =>
     Option.match(requestedId, {
         onNone: () => Effect.flatMap(random.uuidV7(), (id) => RcMap.get(handles, id)),
-        onSome: (id) => Effect.flatMap(RcMap.getOption(handles, id), Option.match({ onSome: Effect.succeed, onNone: () => (Option.isSome(decodeUuidV7(id)) ? RcMap.get(handles, id) : Effect.fail(McpSchema.InvalidParams.make({ message: `handle ${id}: not issued here, omit handle for a new one` }))) })),
+        onSome: (id) => (Option.isSome(decodeUuidV7(id)) ? RcMap.get(handles, id) : Effect.flatMap(RcMap.getOption(handles, id), (handle) => Effect.fromOption(handle, () => McpSchema.InvalidParams.make({ message: `handle ${id}: not issued here, omit handle for a new one` })))),
     });
-
-const endCall = Effect.fnUntraced(function* ({ limit, nextSequence }: State, { ref, callEnd }: { readonly ref: HandleRef; readonly callEnd: TxRef.TxRef<CallEnd> }, change: Partial<CallEnd>) {
-    const before = yield* TxRef.get(callEnd);
-    const after = { ...before, ...change };
-    yield* TxRef.set(callEnd, after);
-    yield* Match.value({ ...after, isFirstEnd: Option.isNone(before.exit) || Option.isNone(before.detached) }).pipe(
-        Match.when({ exit: Option.isSome, detached: Option.isSome, isFirstEnd: true }, ({ exit, detached }) =>
-            Exit.isFailure(exit.value) && Option.exists(Cause.findErrorOption(exit.value.cause), Cause.isNoSuchElementError)
-                ? TxSubscriptionRef.update(ref, (state) => state.without(detached.value.call))
-                : Effect.flatMap(nextSequence, (sequence) => TxSubscriptionRef.update(ref, (state) => state.finish(detached.value, exit.value, { sequence, limit }))),
-        ),
-        Match.when({ exit: Option.isNone, detached: Option.isSome }, ({ detached }) => TxSubscriptionRef.update(ref, (state) => (state.running.includes(detached.value) ? state : state.with({ running: [...state.running, detached.value] })))),
-        Match.orElse(() => Effect.void),
-    );
-}, Effect.tx);
 
 const mergeResult = ({ content, ...result }: McpSchema.CallToolResult, serverFields: Schema.JsonObject, blocks: readonly McpSchema.ContentBlock[]) =>
     Option.match(Option.liftPredicate(result.structuredContent, isJsonObject), {
@@ -82,7 +63,7 @@ const runToolCall = <E extends Effect.Error<CallExit>>(
     { tool, payload, invoke }: { readonly tool: string; readonly payload: Record.ReadonlyRecord<string, unknown>; readonly invoke: (args: Record.ReadonlyRecord<string, unknown>) => Effect.Effect<Outcome, E, McpSchema.McpRequestContext> },
 ): Effect.Effect<Outcome, E, McpSchema.McpRequestContext> =>
     Effect.gen(function* () {
-        const [argument, request] = yield* Effect.all([Effect.mapError(Schema.decodeEffect(server.argument)(payload), ({ issue }) => ToolCall.invalidParams(issue)), McpSchema.McpRequestContext]);
+        const [argument, request] = yield* Effect.all([Effect.mapError(server.decodeArgument(payload), ({ issue }) => ToolCall.invalidParams(issue)), McpSchema.McpRequestContext]);
         const resumed = yield* Option.fromUndefinedOr(request.requestState).pipe(
             Option.map((sealed) =>
                 Jwt.decrypt(Resumed, sealed, server.key, { audience: tool }).pipe(Effect.mapBoth({ onFailure: () => McpSchema.InvalidParams.make({ message: 'requestState: not issued for this tool here, call again without it' }), onSuccess: Struct.get('claims') }), Effect.provideContext(server.crypto)),
@@ -96,7 +77,14 @@ const runToolCall = <E extends Effect.Error<CallExit>>(
             () => Effect.flatMap(Clock.currentTimeMillis, (used) => TxSubscriptionRef.update(ref, (state) => (state.inProgress > 1 ? state : state.settle()).with({ used, inProgress: state.inProgress - 1 }))),
         );
         const issued = call === 1 || Option.exists(resumed, Struct.get('issued')) ? Option.some(id) : Option.none();
-        const [added, pace, early, callEnd] = yield* Effect.all([Ref.make(Array.empty<McpSchema.ContentBlock>()), SubscriptionRef.make({ last: -1, offset: 0 }), SubscriptionRef.make(Array.empty<Stream.Stream<Schema.Json>>()), TxRef.make<CallEnd>({ exit: Option.none(), detached: Option.none() })]);
+        const [pace, early, pending] = yield* Effect.all([SubscriptionRef.make({ last: -1, offset: 0 }), SubscriptionRef.make(Array.empty<Stream.Stream<Schema.Json>>()), TxRef.make<CallEnd | undefined>(undefined)]);
+        const endCall = Effect.fnUntraced(function* (event: CallEnd) {
+            const previous = yield* TxRef.modify(pending, (current) => [current, current?.detached === undefined ? event : current]);
+            const detached = event.detached ?? previous?.detached;
+            const exit = event.exit ?? previous?.exit;
+            const register = previous === undefined && detached !== undefined ? TxSubscriptionRef.update(ref, (state) => state.with({ running: [...state.running, detached] })) : Effect.void;
+            return yield* detached !== undefined && exit !== undefined ? Effect.flatMap(server.nextSequence, (sequence) => TxSubscriptionRef.update(ref, (state) => state.finish(detached, exit, { sequence, limit: server.limit }))) : register;
+        }, Effect.tx);
 
         // --- [RUN]
 
@@ -108,10 +96,9 @@ const runToolCall = <E extends Effect.Error<CallExit>>(
                 Effect.asVoid,
             );
         const handle = handleOf(id, ref);
-        const fiber = yield* Effect.zipWith(invoke(Record.remove(payload, 'handle')), Ref.get(added), (outcome, blocks) => (isInputRequired(outcome) ? outcome : McpSchema.CallToolResult.make({ ...outcome, content: [...outcome.content, ...blocks] }))).pipe(
-            Effect.provideService(ToolCall, {
+        const fiber = yield* invoke(Record.remove(payload, 'handle')).pipe(
+            ToolCall.withContent({
                 call,
-                addContent: (block) => Ref.update(added, Array.append(block)),
                 progress: (report) => SubscriptionRef.modify(pace, ({ offset }) => [Struct.evolve(report, { progress: Number.sum(offset), total: UndefinedOr.map(Number.sum(offset)) }), { last: report.progress + offset, offset }]).pipe(Effect.flatMap(notify)),
                 returnEarly: (ends) => SubscriptionRef.update(early, Array.append(ends)),
                 awaitRunning: Effect.flatMap(TxSubscriptionRef.get(ref), ({ running }) =>
@@ -126,12 +113,12 @@ const runToolCall = <E extends Effect.Error<CallExit>>(
             Effect.provideService(Handle.current, Option.some(handle)),
             Effect.updateService(McpSchema.McpRequestContext, (context) => ({ ...context, requestState: resumed.pipe(Option.flatMap(Struct.get('state')), Option.getOrUndefined) })),
             Effect.scoped,
-            Effect.onExit((exit) => endCall(server, { ref, callEnd }, { exit: Option.some(exit) })),
+            Effect.onExit((exit) => endCall({ exit })),
             FiberSet.run(fibers),
         );
         const ends = SubscriptionRef.changes(early).pipe(Stream.switchMap((streams) => Stream.mergeAll(streams, { concurrency: 'unbounded' })));
         const running: RunningCall = { call, tool, fiber, ends };
-        const detach = endCall(server, { ref, callEnd }, { detached: Option.some(running) });
+        const detach = endCall({ detached: running });
         yield* Effect.addFinalizer((exit) => Effect.andThen(detach, fiber.pipe(Fiber.interrupt, Effect.when(Deferred.isDone(server.draining)))).pipe(Effect.when(exit.pipe(Exit.hasInterrupts, Effect.succeed)), Effect.asVoid));
 
         // --- [ANSWER]
@@ -149,7 +136,7 @@ const runToolCall = <E extends Effect.Error<CallExit>>(
             Effect.interruptible,
         );
         yield* Option.isSome(earlyReason) ? detach : Effect.void;
-        const forget = Option.isNone(requestedId) ? RcMap.invalidate(server.handles, id) : TxSubscriptionRef.update(ref, (state) => state.with({ calls: Number.max(state.calls - 1, 0) }));
+        const forget = Option.isNone(requestedId) ? RcMap.invalidate(server.handles, id) : TxSubscriptionRef.update(ref, (state) => (state.calls === call ? state.with({ calls: call - 1 }) : state));
         const outcome = yield* Option.match(earlyReason, { onNone: () => Effect.tapError(Fiber.join(fiber), (error) => (Cause.isNoSuchElementError(error) ? forget : Effect.void)), onSome: () => Effect.succeed(McpSchema.CallToolResult.make({ content: [], structuredContent: {} })) });
         const seal = Effect.fnUntraced(function* ({ inputRequests, requestState }: McpSchema.InputRequired) {
             const sealed = yield* Jwt.encrypt(Resumed, { handle: id, issued: Option.isSome(issued), state: Option.fromUndefinedOr(requestState), aud: tool }, server.key).pipe(Effect.provideContext(server.crypto), Effect.orDie);
@@ -165,7 +152,7 @@ const runToolCall = <E extends Effect.Error<CallExit>>(
                 droppedNotices: Option.liftPredicate(delivered.dropped, Number.isGreaterThan(0)),
                 notices: Option.liftPredicate(delivered.notices.map(Struct.get('event')), Array.isReadonlyArrayNonEmpty),
                 early: Option.map(earlyReason, (reason) => ({ call, tool, ...Record.getSomes({ reason }) })),
-                running: Option.liftPredicate(delivered.running.filter((each) => each !== running).map(Struct.pick(['call', 'tool'])), Array.isReadonlyArrayNonEmpty),
+                running: Option.liftPredicate(delivered.running.filter((each) => each !== running).map(HandleState.describe), Array.isReadonlyArrayNonEmpty),
             });
             return mergeResult(result, serverFields, delivered.blocks);
         });

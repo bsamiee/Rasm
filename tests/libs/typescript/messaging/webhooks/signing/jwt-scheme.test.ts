@@ -92,8 +92,8 @@ it.effect(
     'answers 500 while the keys of a sender cannot be read, so the sender tries again',
     Effect.fnUntraced(function* () {
         const unavailable = Jwks.Jwks.of({ resolve: () => Effect.fail(new JoseError.JoseError({ reason: new JoseError.KeySetUnavailable({ description: 'no answer' }) })) });
-        const base = yield* serve(Endpoint.make({ scheme: new JwtScheme({}), payload: Schema.Json }).layerReceiver({ path: '/in', secrets: [unavailable], handle: () => Effect.die('unverified delivery reached its handler') }));
-        const request = HttpClientRequest.post(new URL('/in', base), { headers: { authorization: `Bearer ${asymmetric('RS256', google.privateKey, { iat: issuedAt })}` } });
+        const url = yield* serve(Endpoint.make({ scheme: new JwtScheme({}), payload: Schema.Json }).layerReceiver({ path: '/', secrets: [unavailable], handle: () => Effect.die('unverified delivery reached its handler') }));
+        const request = HttpClientRequest.post(url, { headers: { authorization: `Bearer ${asymmetric('RS256', google.privateKey, { iat: issuedAt })}` } });
         assert.strictEqual((yield* HttpClient.execute(HttpClientRequest.bodyText(request, body, 'application/json'))).status, 500);
     }, Effect.provide(services)),
 );

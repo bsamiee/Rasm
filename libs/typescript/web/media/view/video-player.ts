@@ -2,7 +2,7 @@ import { translate } from '@rasm/intl/translate';
 import { SynchronousStream } from '@rasm/web-interaction/synchronous-stream';
 import { MotionPolicy } from '@rasm/web-motion/policy';
 import { Localized } from '@rasm/web-ui/localized';
-import { Array, Cause, Effect, Function, Number, Option, Queue, Schema, Stream, Struct } from 'effect';
+import { Cause, Effect, Function, Option, Queue, Schema, Stream, Struct } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlMount, HtmlSubscription } from 'effect/ui/html';
 import { MediaAsset } from '#/asset';
@@ -36,16 +36,18 @@ const VideoSkinElement = Html.customElement({ tag: 'video-skin' });
 
 const SkinTextElement = Html.customElement({ tag: 'media-i18n' });
 
+const skinModules = Effect.tryPromise({ try: () => Promise.all([import('@videojs/html/video/player'), import('@videojs/html/video/skin'), import('@videojs/html/i18n')]), catch: WebMediaError.from({ _tag: 'Unavailable' }, '@videojs/html') });
+
 const VideoPlayback = Mount.makeStream('VideoPlayback', { args: { source: Source, skin: Schema.Boolean, active: Schema.Boolean, presentation: Presentation, motion: Schema.Boolean } }, (node: HTMLVideoElement, { source, skin }, changes) =>
-    Stream.unwrap(
+    SynchronousStream.unwrap(
         Effect.gen(function* () {
             const visibility = yield* Stream.share(HtmlMount.onScreen(node, {}), { capacity: 'unbounded', replay: 1 });
-            const firstReveal = visibility.pipe(Stream.filter(Function.identity), Stream.take(1));
+            const firstReveal = LoadState.firstReveal(node, visibility);
             const sourceEvents = Source.match(source, {
                 Progressive: () => Stream.empty,
                 Hls: ({ src }) =>
                     node.canPlayType('application/vnd.apple.mpegurl') === ''
-                        ? Stream.callback<{ readonly fatal: boolean }, WebMediaError>((queue) =>
+                        ? Stream.callback<boolean, WebMediaError>((queue) =>
                               Effect.gen(function* () {
                                   const { default: Hls } = yield* Effect.tryPromise({ try: () => import('hls.js'), catch: WebMediaError.from({ _tag: 'Unavailable' }, 'hls.js') });
                                   yield* Effect.filterOrFail(Effect.sync(Hls.isSupported), Function.identity, () => WebMediaError.of({ _tag: 'Unsupported' }, src));
@@ -53,29 +55,22 @@ const VideoPlayback = Mount.makeStream('VideoPlayback', { args: { source: Source
                                       Effect.sync(() => new Hls()),
                                       (hls) => Effect.sync(() => hls.destroy()),
                                   );
-                                  player.on(Hls.Events.ERROR, (_, data) => {
-                                      Queue.offerUnsafe(queue, data);
+                                  player.on(Hls.Events.ERROR, (_, { fatal }) => {
+                                      Queue.offerUnsafe(queue, fatal);
                                   });
                                   player.loadSource(src);
                                   player.attachMedia(node);
                               }),
                           ).pipe(
-                              Stream.filter(({ fatal }) => fatal),
+                              Stream.filter(Function.identity),
                               Stream.take(1),
                               Stream.as(Message.FailedLoad()),
                               Stream.tapError(Effect.logWarning),
                               Stream.orElseSucceed(() => Message.FailedLoad()),
                           )
-                        : Stream.sync(() => node.setAttribute('src', src)).pipe(Stream.drain),
+                        : Stream.fromEffectDrain(Effect.sync(() => node.setAttribute('src', src))),
             });
-            const loadSkin = Effect.all(
-                [
-                    Effect.tryPromise({ try: () => import('@videojs/html/video/player'), catch: WebMediaError.from({ _tag: 'Unavailable' }, '@videojs/html/video/player') }),
-                    Effect.tryPromise({ try: () => import('@videojs/html/video/skin'), catch: WebMediaError.from({ _tag: 'Unavailable' }, '@videojs/html/video/skin') }),
-                    Effect.tryPromise({ try: () => import('@videojs/html/i18n'), catch: WebMediaError.from({ _tag: 'Unavailable' }, '@videojs/html/i18n') }),
-                ],
-                { concurrency: 'unbounded' },
-            ).pipe(
+            const loadSkin = skinModules.pipe(
                 Effect.map(() => (node.played.length > 0 ? Message.DeclinedSkin() : Message.LoadedSkin())),
                 Effect.catch((error) => error.pipe(Cause.fail, Effect.logWarning, Effect.as(Message.DeclinedSkin()))),
             );
@@ -89,9 +84,9 @@ const VideoPlayback = Mount.makeStream('VideoPlayback', { args: { source: Source
                 firstReveal.pipe(Stream.map(() => Message.Revealed({ extent: { width: node.getBoundingClientRect().width, density: devicePixelRatio } }))),
                 firstReveal.pipe(Stream.flatMap(() => sourceEvents)),
                 skin ? firstReveal.pipe(Stream.mapEffect(() => loadSkin)) : Stream.empty,
-                Stream.zipLatest(visibility, changes).pipe(Stream.mapEffect(([visible, { active, presentation, motion }]) => Presentation.match(presentation, { Inline: () => (visible && active ? keepPlaying : pause), Background: () => (visible && active && motion ? play : pause), Still: () => pause }))),
+                Stream.zipLatest(visibility, changes).pipe(Stream.mapEffect(([visible, { active, presentation, motion }]) => (visible && active ? Presentation.match(presentation, { Inline: () => keepPlaying, Background: () => (motion ? play : pause), Still: () => pause }) : pause))),
                 Stream.map(Playback.stream(node), (event) => Message.Heard({ event })),
-                Stream.fromEventListener(node, 'error', { capture: true }).pipe(Stream.take(1), Stream.as(Message.FailedLoad())),
+                LoadState.failed(node),
             ]);
         }),
     ),
@@ -115,7 +110,7 @@ const VideoPlayer = Object.assign(
         reads: { ...Localized.reads, motion: { provider: MotionPolicy, optional: true, onChange: (policy) => Message.PreferredMotion({ reduced: policy !== 'system' }) } },
     }).make({
         init: () => ({ ...LoadState.initial, revealed: Option.none(), skin: 'loading' as const, motion: false }),
-        onPropsChange: LoadState.reload(({ source }) => source.src),
+        onPropsChange: LoadState.reload(Struct.get('source')),
         update: ($, message) =>
             Message.matchOrElse(
                 message,
@@ -135,29 +130,16 @@ const VideoPlayer = Object.assign(
             const { id, video, source, poster, presentation, active, tracks } = h.props;
             const skin = Presentation.guards.Inline(presentation) && presentation.controls === 'skin';
             const root = (playback: string) => h.div.attrs({ class: 'part-root part-VideoPlayer-root', 'data-playback': playback });
-            const framedPoster = Option.all({ extent: model.revealed, still: Option.fromUndefinedOr(poster) });
-            const posterUrl = framedPoster.pipe(
-                Option.map(({ extent: { width, density }, still: { image, src, sources } }) => {
-                    const ladder = Array.sortWith(
-                        Array.append(
-                            sources.filter(({ mime }) => mime === image.mime),
-                            { width: image.width, mime: image.mime, src },
-                        ),
-                        Struct.get('width'),
-                        Number.Order,
-                    );
-                    return (ladder.find((rung) => rung.width >= width * density) ?? Array.lastNonEmpty(ladder)).src;
-                }),
-                Option.getOrUndefined,
-            );
-            const preload = Option.isNone(model.revealed) ? 'none' : 'metadata';
+            const extent = Option.getOrUndefined(model.revealed);
+            const posterUrl = poster !== undefined && extent !== undefined ? Picture.source(poster, extent.width * extent.density) : undefined;
+            const preload = extent === undefined ? 'none' : 'metadata';
             const element = (attributes: Html.Attributes) =>
                 h.video
                     .key(`${model.attempt}`)
                     .attrs({ id, src: Source.guards.Progressive(source) ? source.src : undefined, width: `${video.width}`, height: `${video.height}`, playsinline: '', preload, ...attributes })
                     .style(MediaAsset.placeholderStyle(video))
                     .onMount(VideoPlayback({ source, skin: skin && model.skin === 'loading', active, presentation, motion: model.motion }))
-                    .children(tracks.map(({ kind, src, srclang, label }) => h.track.attrs({ kind, src, srclang, label })));
+                    .children(tracks.map((track) => h.track.attrs(track)));
             return model.status === 'error'
                 ? LoadState.failure(h, { kind: 'video', name: Presentation.guards.Inline(presentation) ? presentation.label : undefined, href: source.src, extent: video, locale: h.reads.locale })
                 : Presentation.match(presentation, {
@@ -169,20 +151,14 @@ const VideoPlayer = Object.assign(
                                         VideoPlayerElement(h).children(
                                             VideoSkinElement(h)
                                                 .style({ aspectRatio: `${video.width} / ${video.height}` })
-                                                .children(
-                                                    element({ 'aria-label': label }),
-                                                    ...framedPoster.pipe(
-                                                        Option.map(({ extent, still }) => h.div.attr('slot', 'poster').children(Picture(h, { key: 'poster', props: { ...still, sizes: `${Math.ceil(extent.width)}px`, priority: 'visible' } }))),
-                                                        Option.toArray,
-                                                    ),
-                                                ),
+                                                .children(element({ 'aria-label': label }), Picture.poster(h, poster, extent?.width)),
                                         ),
                                     ),
                                 )
                               : root('native').children(element({ 'aria-label': label, controls: '', poster: posterUrl })),
                       Background: () =>
                           root('background').children(
-                              element({ 'aria-hidden': 'true', muted: '', loop: '', preload: model.motion && Option.isSome(model.revealed) ? 'auto' : preload, poster: posterUrl }),
+                              element({ 'aria-hidden': 'true', muted: '', loop: '', preload: model.motion && extent !== undefined ? 'auto' : preload, poster: posterUrl }),
                               h.button
                                   .attrs({ type: 'button', 'aria-pressed': model.motion ? 'true' : 'false', class: 'part-motionToggle part-VideoPlayer-motionToggle' })
                                   .on('click', Message.ToggledMotion())

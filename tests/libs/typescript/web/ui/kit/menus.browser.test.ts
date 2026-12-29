@@ -4,7 +4,7 @@ import { nextFrame } from '@rasm/testing/web/next-frame';
 import { openCase } from '@rasm/testing/web/open-case';
 import { type Duration, Effect } from 'effect';
 import { TestClock } from 'effect/testing';
-import { type Locator, page, userEvent } from 'vitest/browser';
+import { type Locator, page } from 'vitest/browser';
 import { MenusCases } from '#/kit/menus.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -18,10 +18,6 @@ const filter = page.getByRole('searchbox', { name: 'Filter' });
 const item = (name: string) => page.getByRole('menuitem', { name, exact: true });
 
 const link = (name: string) => page.getByRole('link', { name });
-
-const focus = (locator: Locator) => Effect.sync(() => locator.element().focus());
-
-const press = (locator: Locator) => Effect.promise(() => userEvent.click(locator));
 
 const shows = (locator: Locator) => Effect.promise(() => expect.element(locator).toBeVisible());
 
@@ -53,21 +49,12 @@ const outsidePoint = { coords: { x: 800, y: 600 } } as const;
 
 const advanceClock = (time: Duration.Input) => Effect.all([nextFrame, TestClock.adjust(time), nextFrame], { discard: true });
 
-const readerPress = (locator: Locator) =>
-    Effect.sync(() => {
-        const init = { bubbles: true, cancelable: true, composed: true, button: 0, detail: 0 };
-        const contact = { ...init, isPrimary: true, pointerType: 'mouse', width: 1, height: 1, pressure: 0 };
-        [new PointerEvent('pointerdown', contact), new MouseEvent('mousedown', init), new PointerEvent('pointerup', contact), new MouseEvent('mouseup', init), new PointerEvent('click', contact)].forEach((event) => {
-            locator.element().dispatchEvent(event);
-        });
-    });
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.live(
     'opens under its own name for a press of a screen reader, and stays open on its first command',
     Effect.fnUntraced(function* () {
-        const { expectFocus, keyboard, expectStatus } = yield* openCase(MenusCases.commands);
+        const { expectFocus, keyboard, expectStatus, readerPress } = yield* openCase(MenusCases.commands);
         yield* readerPress(edit);
         yield* expectFocus(item('Copy'));
         yield* shows(page.getByRole('menu', { name: 'Edit commands', exact: true }));
@@ -79,7 +66,7 @@ it.live(
 it.live(
     'stays open for a press that slips off the edge of its button',
     Effect.fnUntraced(function* () {
-        const { pointer, expectStatus, coordsIn } = yield* openCase(MenusCases.commands);
+        const { pointer, expectStatus, coordsIn, press } = yield* openCase(MenusCases.commands);
         const toPoint = coordsIn(edit);
         yield* pointer({ ...toPoint(2, 12), keys: '[MouseLeft>]' });
         yield* expectStatus('Log', 'open');
@@ -93,7 +80,7 @@ it.live(
     'opens once for an Enter held down, and picks nothing with it',
     Effect.fnUntraced(function* () {
         const { keyboard, expectStatus } = yield* openCase(MenusCases.commands);
-        yield* focus(edit);
+        edit.element().focus();
         yield* keyboard('{Enter>6/}');
         yield* highlights('Copy');
         yield* keyboard('{ArrowDown}');
@@ -108,7 +95,7 @@ it.live(
     Effect.fnUntraced(function* () {
         const { expectFocus, recordEvents, keyboard, expectStatus } = yield* openCase(MenusCases.links);
         const readHashChanges = yield* recordEvents('hashchange');
-        yield* focus(edit);
+        edit.element().focus();
         yield* keyboard('{Enter}');
         yield* expectFocus(item('Manual'));
         yield* keyboard(' ');
@@ -121,7 +108,7 @@ it.live(
     'goes on at the next file once the highlighted one is deleted',
     Effect.fnUntraced(function* () {
         const { expectFocus, keyboard, expectStatus } = yield* openCase(MenusCases.files);
-        yield* focus(edit);
+        edit.element().focus();
         yield* keyboard('{Enter}');
         yield* expectFocus(item('one.txt'));
         yield* keyboard('{ArrowDown}{Enter}');
@@ -135,7 +122,7 @@ it.live(
 it.live(
     'picks the command beside an open submenu that the pointer stops on',
     Effect.fnUntraced(function* () {
-        const { pointer, expectStatus, coordsIn } = yield* openCase(MenusCases.share);
+        const { pointer, expectStatus, coordsIn, press } = yield* openCase(MenusCases.share);
         yield* press(edit);
         yield* takesPointer(item('Share'));
         const toPoint = coordsIn(item('Share'));
@@ -151,7 +138,7 @@ it.live(
 it.effect(
     'leaves a submenu open for its delay once the pointer is on another command',
     Effect.fnUntraced(function* () {
-        const { pointer, coordsIn } = yield* openCase(MenusCases.slowShare);
+        const { pointer, coordsIn, press } = yield* openCase(MenusCases.slowShare);
         yield* press(edit);
         yield* takesPointer(item('Share'));
         const toPoint = coordsIn(item('Share'));
@@ -191,7 +178,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { expectFocus, pointer, coordsIn } = yield* openCase(MenusCases.hoverFilter);
         yield* pointer(outsidePoint);
-        yield* focus(nameField);
+        nameField.element().focus();
         const toPoint = coordsIn(edit);
         yield* pointer(toPoint(20, 10), toPoint(22, 12));
         yield* advanceClock('5 seconds');
@@ -208,7 +195,7 @@ it.live(
     'walks from the last match back to the filter, and picks no command the pointer has left',
     Effect.fnUntraced(function* () {
         const { keyboard, pointer, expectStatus, coordsIn } = yield* openCase(MenusCases.filter);
-        yield* focus(edit);
+        edit.element().focus();
         yield* keyboard('{Enter}');
         yield* highlights('Copy');
         yield* keyboard('{ArrowUp}');
@@ -238,7 +225,7 @@ it.effect(
         yield* pointer(toPoint(80, 20), toPoint(113, 25), toPoint(140, 29), toPoint(179, 35), toPoint(245, 45), toPoint(377, 65));
         yield* advanceClock(0);
         yield* shows(link('Products one'));
-        yield* focus(link('Products one'));
+        link('Products one').element().focus();
         yield* keyboard('{ArrowDown}');
         yield* expectFocus(link('Products two'));
         yield* keyboard('{ArrowLeft}');

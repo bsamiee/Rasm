@@ -9,8 +9,6 @@ import '@rasm/web-ui/styles/ui.css';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const press = (name: string) => Effect.promise(() => page.getByRole('button', { name, exact: true }).click());
-
 const row = (name: string) => page.getByRole('menuitem', { name, exact: true });
 
 const shows = (name: string) => Effect.promise(() => expect.element(row(name)).toBeVisible());
@@ -22,8 +20,8 @@ const expectMenuClosed = () => Effect.promise(() => expect.element(page.getByRol
 it.live(
     'picks a row by its keys, tells checks and choices, and gives focus back to its trigger',
     Effect.fnUntraced(function* () {
-        const { container, expectFocus, keyboard, expectStatus } = yield* openCase(MenuCases.english);
-        yield* press('Drawing');
+        const { container, expectFocus, keyboard, expectStatus, pressButton } = yield* openCase(MenuCases.english);
+        yield* pressButton('Drawing');
         yield* shows('Copy');
         yield* Effect.promise(() => expect.element(row('Copy')).toHaveAttribute('aria-keyshortcuts', expect.stringMatching(/\+C$/v)));
         yield* Effect.promise(() => expect.element(row('Send')).toHaveAccessibleDescription('Only its owner sends it'));
@@ -47,8 +45,8 @@ it.live(
 it.live(
     'runs an effect in its row and stays open for its outcome, asks before a held action, and leaves an empty menu shut',
     Effect.fnUntraced(function* () {
-        const { expectStatus } = yield* openCase(MenuCases.english);
-        yield* press('Drawing');
+        const { expectStatus, pressButton } = yield* openCase(MenuCases.english);
+        yield* pressButton('Drawing');
         yield* Effect.promise(() => row('Export').click());
         yield* Effect.promise(() => expect.poll(() => document.querySelector(".part-Menu-popup [data-outcome='success']")?.textContent).toBe(' Exported'));
         yield* Effect.promise(() => row('Delete').click());
@@ -83,8 +81,8 @@ it.live.each(['english', 'persian'] as const)(
 it.live(
     'finds a row by what is typed, says when none is left, and keeps the own action of a split menu first',
     Effect.fnUntraced(function* () {
-        const { keyboard, expectStatus } = yield* openCase(MenuCases.english);
-        yield* press('Find');
+        const { keyboard, expectStatus, pressButton } = yield* openCase(MenuCases.english);
+        yield* pressButton('Find');
         yield* Effect.promise(() => expect.element(page.getByRole('searchbox', { name: 'Find an action' })).toHaveFocus());
         yield* keyboard('pri');
         yield* Effect.promise(() => expect.element(row('Open')).not.toBeInTheDocument());
@@ -92,7 +90,7 @@ it.live(
         yield* Effect.promise(() => expect.element(page.getByText('No results')).toBeVisible());
         yield* keyboard('{Backspace}{Enter}');
         yield* expectStatus('Done', 'Print');
-        yield* press('Save');
+        yield* pressButton('Save');
         yield* Effect.promise(() => page.getByRole('menuitem').first().click());
         yield* expectStatus('Done', 'Print Save');
     }),
@@ -117,8 +115,8 @@ it.live(
 it.live(
     'opens a menu whose rows are all off to say why, and names a menu that no button opens',
     Effect.fnUntraced(function* () {
-        const { keyboard } = yield* openCase(MenuCases.english);
-        yield* press('Archive');
+        const { keyboard, pressButton } = yield* openCase(MenuCases.english);
+        yield* pressButton('Archive');
         yield* Effect.promise(() => expect.element(row('Close the year')).toHaveAccessibleDescription('Two invoices are open'));
         yield* keyboard('{Escape}');
         yield* expectMenuClosed();

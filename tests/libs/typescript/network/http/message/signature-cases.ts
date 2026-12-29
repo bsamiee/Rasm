@@ -1,6 +1,7 @@
 import { assert, layer } from '@effect/vitest';
 import { HttpError } from '@rasm/http/errors';
 import { MessageSignature } from '@rasm/http/message/signature';
+import { webHandler } from '@rasm/testing/server/web-handler';
 import { Duration, Effect, flow, Layer, Number, type Record, Redacted, Ref, Schema } from 'effect';
 import { Digest, Mac, type Signature } from 'effect/crypto';
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse, HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
@@ -309,8 +310,7 @@ const signatureCases = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | Dige
                     '/foo',
                     Effect.map(MessageSignature.verified, ({ parameters: { keyid = '' } }) => HttpServerResponse.text(keyid)),
                 ).pipe(Layer.provide(MessageSignature.layerMiddleware({ ...policy, keys: [SHARED_SECRET], accept })));
-                const { handler, dispose } = HttpRouter.toWebHandler(Layer.provide(routes, crypto), { disableLogger: true });
-                yield* Effect.addFinalizer(() => Effect.promise(dispose));
+                const handler = yield* webHandler(Layer.provide(routes, crypto));
                 const { sign } = yield* policy.loadSigner([SHARED_SECRET]);
                 const send = Effect.fnUntraced(function* (headers: Record.ReadonlyRecord<string, string>) {
                     const request = new Request('https://example.com/foo', { method: 'POST', headers, body: BODY });
@@ -330,8 +330,7 @@ const signatureCases = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | Dige
             Effect.fnUntraced(function* () {
                 const policy = { algorithm: 'hmac-sha256', keys: [SHARED_SECRET] } as const;
                 const routes = Layer.provideMerge(HttpRouter.add('POST', '/foo', HttpServerResponse.empty()), MessageSignature.layerMiddleware(policy));
-                const { handler, dispose } = HttpRouter.toWebHandler(Layer.provide(routes, crypto), { disableLogger: true });
-                yield* Effect.addFinalizer(() => Effect.promise(dispose));
+                const handler = yield* webHandler(Layer.provide(routes, crypto));
                 const client = MessageSignature.layerClient(policy).pipe(Layer.provide(FetchHttpClient.layer), Layer.provide(Layer.succeed(FetchHttpClient.Fetch, (input, init) => handler(new Request(input, init)))));
                 const { status } = yield* HttpClient.execute(RFC_REQUEST).pipe(Effect.provide(client), TestClock.withLive);
                 assert.strictEqual(status, 204);

@@ -45,7 +45,10 @@ const Nodes = {
     // --- [ANCESTRY]
 
     ancestors: ({ parent }: Styled | Root): readonly (AtRule | Root | Rule)[] => (parent === undefined || parent.type === 'document' ? [] : [parent, ...Nodes.ancestors(parent)]),
-    rules: (node: Styled): readonly Rule[] => Nodes.ancestors(node).filter(Nodes.isRule),
+    owner: ({ parent }: Styled): Rule | undefined => {
+        const rule = Nodes.isRule(parent) ? parent : undefined;
+        return Nodes.isAtRule(parent) ? Nodes.owner(parent) : rule;
+    },
     guards: (node: Styled): readonly AtRule[] => Nodes.ancestors(node).filter(Nodes.isAtRule),
     isGuarded: (guards: readonly AtRule[], by: AtRule): boolean => guards.some((guard) => guard === by || (Nodes.isConditional(by) && guard.name.toLowerCase() === by.name.toLowerCase() && guard.params === by.params)),
     covers: (outer: Styled, inner: Styled): boolean => {

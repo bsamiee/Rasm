@@ -1,7 +1,7 @@
-import { assert, it } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { FontLoader } from '@rasm/typesetting/font/loader';
 import { Effect, Option, Struct } from 'effect';
+import { fonts } from '#/fonts';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -109,15 +109,13 @@ const SUBSTITUTIONS = sampleFont({
 });
 const BOUNDS_EXAMPLE = sampleFont({ tables: { opbd: [1, 0, 0, 0, 0, 16, 24, 0, -50, 5, 55, -5, -10, 15, 0, 0], lcar: [1, 0, 0, 8, 1, 1, 16, 0, 2, 250, 500] } });
 
-const opened = (data: Uint8Array) => FontLoader.use((loader) => loader.open(data));
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(FontLoader.layer, { excludeTestServices: true })('Layout', (methods) => {
+fonts.suite('Layout', (methods) => {
     methods.effect(
         'pairs registered exclusive features and stylistic sets sharing coverage as mutually exclusive',
         Effect.fnUntraced(function* () {
-            const { layout } = yield* opened(SUBSTITUTIONS);
+            const { layout } = yield* fonts.open(SUBSTITUTIONS);
             assert.deepStrictEqual(layout.features().map(Struct.pick(['tag', 'mutuallyExclusive'])), [
                 { tag: 'lnum', mutuallyExclusive: ['onum'] },
                 { tag: 'onum', mutuallyExclusive: ['lnum'] },
@@ -132,7 +130,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('Layout', (methods) =>
     methods.effect(
         'lists the GSUB default language system features of each script',
         Effect.fnUntraced(function* () {
-            const { layout } = yield* opened(SUBSTITUTIONS);
+            const { layout } = yield* fonts.open(SUBSTITUTIONS);
             assert.deepStrictEqual(layout.languageSystems, [
                 { table: 'GSUB', script: 'grek', language: Option.none(), features: ['lnum'] },
                 { table: 'GSUB', script: 'latn', language: Option.none(), features: ['lnum', 'onum', 'salt', 'ss01', 'ss02', 'ss03'] },
@@ -149,7 +147,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('Layout', (methods) =>
     ] as const)(
         'unsets the features each enabled one of $features excludes unless the caller sets them',
         Effect.fnUntraced(function* ({ features, settings }) {
-            assert.deepStrictEqual((yield* opened(SUBSTITUTIONS)).layout.unsetMutuallyExclusive(features), settings);
+            assert.deepStrictEqual((yield* fonts.open(SUBSTITUTIONS)).layout.unsetMutuallyExclusive(features), settings);
         }),
     );
 
@@ -163,7 +161,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('Layout', (methods) =>
     ] as const)(
         'offers glyph $glyph the $tag alternates $variants',
         Effect.fnUntraced(function* ({ tag, glyph, variants, covered }) {
-            const { layout } = yield* opened(SUBSTITUTIONS);
+            const { layout } = yield* fonts.open(SUBSTITUTIONS);
             assert.deepStrictEqual([layout.alternates(tag, glyph), layout.coverage(tag).has(glyph)], [variants, covered]);
         }),
     );
@@ -176,7 +174,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('Layout', (methods) =>
     ] as const)(
         'answers $supported for $tag in script $script, an absent script falling back to latn as HarfBuzz does',
         Effect.fnUntraced(function* ({ tag, script, supported }) {
-            assert.strictEqual((yield* opened(SUBSTITUTIONS)).layout.supports(tag, script), supported);
+            assert.strictEqual((yield* fonts.open(SUBSTITUTIONS)).layout.supports(tag, script), supported);
         }),
     );
 
@@ -190,7 +188,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('Layout', (methods) =>
     ] as const)(
         'reads opbd distances through an AAT lookup of format $format as em-relative outward bounds',
         Effect.fnUntraced(function* ({ lookup }) {
-            const face = yield* opened(sampleFont({ tables: { opbd: [1, 0, 0, ...lookup, -50, 5, 55, -5] } }));
+            const face = yield* fonts.open(sampleFont({ tables: { opbd: [1, 0, 0, ...lookup, -50, 5, 55, -5] } }));
             assert.deepStrictEqual([face.at().opticalBound(1, 'left'), face.at().opticalBound(1, 'right')], [Option.some(-50 / 1000), Option.some(-55 / 1000)]);
         }),
     );
@@ -204,7 +202,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('Layout', (methods) =>
     ] as const)(
         "reads the $side bound of glyph $glyph from Apple's opbd example, a zero distance holding the edge",
         Effect.fnUntraced(function* ({ glyph, side, bound }) {
-            const face = yield* opened(BOUNDS_EXAMPLE);
+            const face = yield* fonts.open(BOUNDS_EXAMPLE);
             assert.deepStrictEqual(face.at().opticalBound(glyph, side), bound);
         }),
     );
@@ -212,7 +210,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('Layout', (methods) =>
     methods.effect(
         'reports no optical bound for a face lacking opbd and lfbd or rtbd',
         Effect.fnUntraced(function* () {
-            const face = yield* opened(sampleFont());
+            const face = yield* fonts.open(sampleFont());
             assert.deepStrictEqual([face.at().opticalBound(1, 'left'), face.at().opticalBound(1, 'right')], [Option.none(), Option.none()]);
         }),
     );
@@ -223,7 +221,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('Layout', (methods) =>
     ] as const)(
         'reads the lcar ligature carets of glyph $glyph as em-relative offsets $carets',
         Effect.fnUntraced(function* ({ glyph, carets }, testContext) {
-            const face = yield* opened(BOUNDS_EXAMPLE);
+            const face = yield* fonts.open(BOUNDS_EXAMPLE);
 
             testContext.expect(face.at().ligatureCarets(glyph)).toStrictEqual(carets);
         }),
@@ -232,7 +230,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('Layout', (methods) =>
     methods.effect(
         'leaves the other features alone when a request turns on one the font lacks',
         Effect.fnUntraced(function* () {
-            const { layout } = yield* opened(SUBSTITUTIONS);
+            const { layout } = yield* fonts.open(SUBSTITUTIONS);
             assert.deepStrictEqual([layout.mutuallyExclusive('tnum'), layout.unsetMutuallyExclusive({ c2sc: 1 })], [[], { c2sc: 1 }]);
         }),
     );

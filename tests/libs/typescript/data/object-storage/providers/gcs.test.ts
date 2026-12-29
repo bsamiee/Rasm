@@ -7,10 +7,11 @@ import { Storage, type StorageOptions } from '@google-cloud/storage';
 import { PresignedUrl } from '@rasm/object-storage/presigned-url';
 import { Gcs } from '@rasm/object-storage/providers/gcs.node';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { ByteSize, Context, Duration, Effect, ErrorReporter, FileSystem, Formatter, Layer, Number, Path, Record, Ref } from 'effect';
+import { Container } from '@rasm/testing/server/container';
+import { ByteSize, Context, Duration, Effect, ErrorReporter, FileSystem, Formatter, Layer, Number, Path, Ref } from 'effect';
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { PassThroughClient } from 'google-auth-library';
-import { GenericContainer, Wait } from 'testcontainers';
+import { GenericContainer } from 'testcontainers';
 import manifest from '#/package.json' with { type: 'json' };
 import { storageCases } from '#/storage-cases';
 
@@ -32,16 +33,8 @@ const anonymous = (apiEndpoint: string): StorageOptions => ({ ...PROJECT, apiEnd
 const emulator = Layer.effect(
     Server,
     Effect.gen(function* () {
-        const container = yield* Effect.acquireDisposable(
-            Effect.promise(() =>
-                new GenericContainer(manifest.nx.metadata.docker.images.fakeGcsServer)
-                    .withCommand(['-scheme', 'http', '-port', `${PORT}`, '-backend', 'memory'])
-                    .withExposedPorts(PORT)
-                    .withWaitStrategy(Wait.forHttp('/_internal/healthcheck', PORT))
-                    .start(),
-            ),
-        );
-        const storage = new Storage(anonymous(`http://${container.getHost()}:${container.getMappedPort(PORT)}`));
+        const { origin } = yield* Container.http(PORT, '/_internal/healthcheck', () => new GenericContainer(manifest.nx.metadata.docker.images.fakeGcsServer).withCommand(['-scheme', 'http', '-port', `${PORT}`, '-backend', 'memory']));
+        const storage = new Storage(anonymous(origin));
         yield* Effect.promise(() => storage.createBucket(BUCKET));
         return storage;
     }),
@@ -60,18 +53,16 @@ const signer = Layer.unwrap(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const observe = (prefix: string) =>
-    Server.use((storage) => Effect.promise(() => storage.bucket(BUCKET).getFiles({ prefix }))).pipe(
-        Effect.flatMap(([files]) =>
-            Effect.forEach(files, (file) =>
-                Effect.map(
-                    Effect.promise(() => file.download()),
-                    ([body]) => [file.name, { body: new Uint8Array(body), etag: file.metadata.etag }] as const,
-                ),
-            ),
+const observe = Effect.fnUntraced(function* (prefix: string) {
+    const bucket = (yield* Server).bucket(BUCKET);
+    const [files] = yield* Effect.promise(() => bucket.getFiles({ prefix }));
+    return yield* Effect.forEach(files, (file) =>
+        Effect.map(
+            Effect.promise(() => file.download()),
+            ([body]) => ({ key: file.name, body, etag: file.metadata.etag }),
         ),
-        Effect.map(Record.fromEntries),
     );
+});
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

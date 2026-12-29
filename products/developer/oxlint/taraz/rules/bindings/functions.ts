@@ -105,18 +105,16 @@ const functions = defineRules(import.meta.url, {
         type: 'suggestion',
         description: 'Find sibling functions that repeat a computation under different local names',
         messages: { duplicate: 'This repeats `{{name}}` on line {{line}}. Keep the computation in one implementation' },
-        check: {
-            Program: (_, program) =>
-                findRepeats(program.source.scopeManager.scopes.flatMap(comparableFunctions), ({ scope }) => scope.upper)
-                    .flatMap((siblings) => findRepeats(siblings, (sibling) => spelling(program, sibling)))
-                    .flatMap((peers) => {
-                        const trees = peers.map(({ node, method, parts }) => ({ node, method, nodes: parts.flatMap((part) => program.all(part, () => true)) }));
-                        const portable = trees.filter(({ method, nodes }) => nodes.every((child) => child.type !== 'WithStatement' && (method !== undefined || (!Node.is('ThisExpression', 'Super')(child) && (child.type !== 'MetaProperty' || child.meta.name !== 'new')))));
-                        return findRepeats(portable, ({ nodes }) => nodes.map(({ type }) => type).join());
-                    })
-                    .flatMap(([original, ...copies]) => copies.map(({ node }) => original !== undefined && { node, messageId: 'duplicate' as const, data: { name: program.source.getText(original.node), line: original.node.loc.start.line } }))
-                    .toArray(),
-        },
+        program: (program) =>
+            findRepeats(program.source.scopeManager.scopes.flatMap(comparableFunctions), ({ scope }) => scope.upper)
+                .flatMap((siblings) => findRepeats(siblings, (sibling) => spelling(program, sibling)))
+                .flatMap((peers) => {
+                    const trees = peers.map(({ node, method, parts }) => ({ node, method, nodes: parts.flatMap((part) => program.all(part, () => true)) }));
+                    const portable = trees.filter(({ method, nodes }) => nodes.every((child) => child.type !== 'WithStatement' && (method !== undefined || (!Node.is('ThisExpression', 'Super')(child) && (child.type !== 'MetaProperty' || child.meta.name !== 'new')))));
+                    return findRepeats(portable, ({ nodes }) => nodes.map(({ type }) => type).join());
+                })
+                .flatMap(([original, ...copies]) => copies.map(({ node }) => original !== undefined && { node, messageId: 'duplicate' as const, data: { name: program.source.getText(original.node), line: original.node.loc.start.line } }))
+                .toArray(),
     },
     'no-function-scoped-constant': {
         type: 'problem',
@@ -133,22 +131,20 @@ const functions = defineRules(import.meta.url, {
             const node = isTransform ? (application ?? (position > 0 ? call : undefined)) : matcher;
             return node !== undefined && Node.enclosing(node, (outer) => program.is(Node.head(outer), COMPILED)) === undefined && steps.slice(0, Math.max(position, 0)).every((step) => program.isClosed(step)) && checkConstant(program, node, callee);
         },
-        check: {
-            Program: (_, program) =>
-                program.globals(new Set(['RegExp'])).map(({ node: callee }) => {
-                    const node = Node.invocation(callee);
-                    const [pattern, flags] = node?.arguments ?? [];
-                    const options = flags === undefined ? '' : program.value(flags)?.value;
-                    const isMatch = (read: Node): boolean => {
-                        const { name, call } = Node.access(read);
-                        return MATCH_OPERATIONS.has(name) && call !== undefined;
-                    };
-                    const isConfigured = [pattern, flags].some((argument) => argument !== undefined && Node.unwrap(argument).type === 'Identifier');
-                    const isStateless = typeof options === 'string' && !/[gy]/v.test(options) && typeof program.value(pattern)?.value === 'string';
-                    const uses = program.binding(node);
-                    return node !== undefined && isConfigured && isStateless && (uses === undefined ? [node] : program.reads(uses)).every(isMatch) && checkConstant(program, node, callee);
-                }),
-        },
+        program: (program) =>
+            program.globals(new Set(['RegExp'])).map(({ node: callee }) => {
+                const node = Node.invocation(callee);
+                const [pattern, flags] = node?.arguments ?? [];
+                const options = flags === undefined ? '' : program.value(flags)?.value;
+                const isMatch = (read: Node): boolean => {
+                    const { name, call } = Node.access(read);
+                    return MATCH_OPERATIONS.has(name) && call !== undefined;
+                };
+                const isConfigured = [pattern, flags].some((argument) => argument !== undefined && Node.unwrap(argument).type === 'Identifier');
+                const isStateless = typeof options === 'string' && !/[gy]/v.test(options) && typeof program.value(pattern)?.value === 'string';
+                const uses = program.binding(node);
+                return node !== undefined && isConfigured && isStateless && (uses === undefined ? [node] : program.reads(uses)).every(isMatch) && checkConstant(program, node, callee);
+            }),
     },
 });
 

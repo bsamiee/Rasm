@@ -46,11 +46,20 @@ class IccTransform implements Disposable {
 
     static readonly GamutCheck = GamutCheck;
 
-    static readonly #make = (build: Build, ends: Spaces, buildLut = false) =>
-        Result.flatMap(build({ dataFormat: 'device', buildLut: false, roundOutput: false }), (device) => {
+    static readonly #make = (subject: string, ends: Spaces, create: (options: Parameters<Build>[0]) => jsColorEngine.Transform, buildLut = false) => {
+        const build: Build = (options) => Result.try({ try: () => create(options), catch: ColorError.from({ _tag: 'Transform' }, subject) });
+        return Result.flatMap(build({ dataFormat: 'device', buildLut: false, roundOutput: false }), (device) => {
             const transform = new IccTransform(build, device, ends);
-            return buildLut ? Result.map(transform.#lut('int8'), () => transform) : Result.succeed(transform);
+            const ready = buildLut ? transform.#lut('int8') : Result.succeed(device);
+            return Result.mapBoth(ready, {
+                onSuccess: () => transform,
+                onFailure: (error) => {
+                    transform[Symbol.dispose]();
+                    return error;
+                },
+            });
         });
+    };
 
     static readonly of = (
         profiles: Array.NonEmptyReadonlyArray<IccProfile>,
@@ -60,23 +69,20 @@ class IccTransform implements Disposable {
             const chain = [first, ...rest.flatMap((profile, stage) => [jsColorEngine.eIntent[stage === 0 ? intent : proofingIntent], profile])];
             const gamutOptions = UndefinedOr.map(gamut, lutGamut);
             return IccTransform.#make(
-                (format) =>
-                    Result.try({
-                        try: () => {
-                            const transform = new jsColorEngine.Transform({ ...options, ...gamutOptions, ...format });
-                            transform.createMultiStage(chain);
-                            return transform;
-                        },
-                        catch: ColorError.from({ _tag: 'Transform' }, 'ICC transform'),
-                    }),
+                'ICC transform',
                 { input: Array.headNonEmpty(profiles).space, output: Array.lastNonEmpty(profiles).space },
+                (format) => {
+                    const transform = new jsColorEngine.Transform({ ...options, ...gamutOptions, ...format });
+                    transform.createMultiStage(chain);
+                    return transform;
+                },
                 buildLut,
             );
         });
 
     static readonly fromPortableLut = (json: string, options?: { readonly verify?: boolean }) =>
         Result.flatMap(Result.mapError(decodePortable(json), ColorError.from({ _tag: 'Transform' }, 'portable LUT')), ({ spaces: ends, ...lut }) =>
-            IccTransform.#make(({ dataFormat }) => Result.try({ try: () => jsColorEngine.Transform.fromJSON(lut, { ...options, dataFormat }), catch: ColorError.from({ _tag: 'Transform' }, 'portable LUT') }), { input: Option.fromUndefinedOr(ends?.input), output: Option.fromUndefinedOr(ends?.output) }),
+            IccTransform.#make('portable LUT', { input: Option.fromUndefinedOr(ends?.input), output: Option.fromUndefinedOr(ends?.output) }, ({ dataFormat }) => jsColorEngine.Transform.fromJSON(lut, { ...options, dataFormat })),
         );
 
     get inputChannels(): number {
@@ -100,7 +106,19 @@ class IccTransform implements Disposable {
     apply(input: Color): Result.Result<Color, ColorError>;
     apply(input: Bitmap, alpha?: Alpha): Result.Result<Bitmap, ColorError>;
     apply(input: Color | Bitmap, alpha?: Alpha): Result.Result<Color | Bitmap, ColorError> {
-        return Bitmap.is(input) ? this.#applyBitmap(input, alpha) : this.#applyColor(input);
+        return Result.gen(this, function* () {
+            const missing = ColorError.from({ _tag: 'Profile' }, input.space.id);
+            const space = yield* Result.fromOption(this.#spaces.output, missing);
+            return Bitmap.is(input)
+                ? yield* Result.map(this.toDevice(input, alpha), ({ channels: count, data }) => {
+                      const { width, height, channels: own } = input;
+                      const rgba = Bitmap.Channels.guards.Premultiplied(own) ? CHANNELS.Premultiplied : CHANNELS.Straight;
+                      const channels = count === this.outputChannels ? CHANNELS.Opaque : rgba;
+                      const samples = Bitmap.Channels.guards.Premultiplied(channels) ? jsColorEngine.alpha.premultiply(data, width * height) : data;
+                      return Bitmap.make({ width, height, space, channels, data: samples }).arrange({ channels: channels._tag === own._tag ? own : channels });
+                  })
+                : Color.fromPlain({ space, coords: yield* this.applyChannels(input.components(yield* Result.fromOption(this.#spaces.input, missing))), alpha: input.alpha });
+        });
     }
 
     applyChannels(channels: readonly number[]): Result.Result<readonly number[], ColorError> {
@@ -122,13 +140,10 @@ class IccTransform implements Disposable {
                 (extra) => extra === 0 || extra === 1,
                 () => ColorError.of({ _tag: 'Range', expected: this.inputChannels, received: channels }, 'channels'),
             );
-            const { samples, inputHasAlpha, outputHasAlpha } = yield* UndefinedOr.match(alpha, {
-                onUndefined: () => Result.succeed({ samples: data, inputHasAlpha: extraChannels === 1, outputHasAlpha: extraChannels === 1 }),
-                onDefined: IccTransform.Alpha.$match({
-                    Added: () => Result.succeed({ samples: data, inputHasAlpha: extraChannels === 1, outputHasAlpha: true }),
-                    Flattened: ({ background }) => Result.map(extraChannels === 1 ? flattenAlpha(data, background, Bitmap.is(input) ? Option.some(input.space) : this.#spaces.input) : Result.succeed(data), (opaque) => ({ samples: opaque, inputHasAlpha: false, outputHasAlpha: false })),
-                }),
-            });
+            const flatten = alpha !== undefined && IccTransform.Alpha.$is('Flattened')(alpha);
+            const inputHasAlpha = extraChannels === 1 && !flatten;
+            const outputHasAlpha = inputHasAlpha || (alpha !== undefined && IccTransform.Alpha.$is('Added')(alpha));
+            const samples = flatten && extraChannels === 1 ? yield* flattenAlpha(data, alpha.background, Bitmap.is(input) ? Option.some(input.space) : this.#spaces.input) : data;
             const lut = yield* this.#lut(data instanceof Uint16Array ? 'int16' : 'int8');
             return yield* Result.try({ try: () => DeviceBuffer.make({ channels: this.outputChannels + (outputHasAlpha ? 1 : 0), data: lut.array<Uint8ClampedArray | Uint16Array>(samples, inputHasAlpha, outputHasAlpha) }), catch: ColorError.from({ _tag: 'Transform' }, 'buffer') });
         });
@@ -147,23 +162,6 @@ class IccTransform implements Disposable {
 
     #lut(dataFormat: 'int8' | 'int16') {
         return this.#luts.getOrInsertComputed(dataFormat, () => this.#build({ dataFormat, buildLut: true }));
-    }
-
-    #applyColor(color: Color): Result.Result<Color, ColorError> {
-        return Result.gen(this, function* () {
-            const { input, output } = yield* Result.fromOption(Option.all(this.#spaces), ColorError.from({ _tag: 'Profile' }, color.space.id));
-            return Color.fromPlain({ space: output, coords: yield* this.applyChannels(color.components(input)), alpha: color.alpha });
-        });
-    }
-
-    #applyBitmap(bitmap: Bitmap, alpha?: Alpha): Result.Result<Bitmap, ColorError> {
-        return Result.gen(this, function* () {
-            const { width, height, channels: own } = bitmap;
-            const space = yield* Result.fromOption(this.#spaces.output, ColorError.from({ _tag: 'Profile' }, bitmap.space.id));
-            const { channels: count, data } = yield* this.toDevice(bitmap, alpha);
-            const channels = count === this.outputChannels ? CHANNELS.Opaque : Bitmap.Channels.matchOrElse(own, { Premultiplied: () => CHANNELS.Premultiplied }, () => CHANNELS.Straight);
-            return Bitmap.make({ width, height, space, channels, data: Bitmap.Channels.guards.Premultiplied(channels) ? jsColorEngine.alpha.premultiply(data, width * height) : data }).arrange({ channels: channels._tag === own._tag ? own : channels });
-        });
     }
 
     #samplesOf(bitmap: Bitmap) {

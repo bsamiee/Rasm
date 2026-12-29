@@ -93,7 +93,10 @@ class FontNames extends Data.Class<{ readonly strings: ReadonlyMap<number, Reado
             ),
         });
     static readonly #locale = Option.liftThrowable((tag: string) => new Intl.Locale(tag).maximize());
-    static readonly #localized = Function.memoize((names: ReadonlyMap<string, string>) => new Map(Array.fromIterable(names).flatMap(([tag, value]) => Option.toArray(FontNames.#locale(tag)).map((locale) => [locale, value] as const))));
+    static readonly #localized = Function.memoize((names: ReadonlyMap<string, string>) => {
+        const localized = new Map(Array.fromIterable(names).flatMap(([tag, value]) => Option.toArray(FontNames.#locale(tag)).map((locale) => [locale, value] as const)));
+        return { available: [...localized.keys()], localized };
+    });
 
     find(kind: keyof typeof FontNames.ids, language?: string) {
         return Array.findFirst(FontNames.ids[kind], (id) => this.findById(id, language));
@@ -101,10 +104,10 @@ class FontNames extends Data.Class<{ readonly strings: ReadonlyMap<number, Reado
     findById(id: number | undefined, language?: string) {
         return Option.flatMapNullishOr(Option.fromUndefinedOr(id), (key) => this.strings.get(key)).pipe(
             Option.flatMap((byLanguage) => {
-                const names = FontNames.#localized(byLanguage);
+                const { available, localized } = FontNames.#localized(byLanguage);
                 const preferred = Option.toArray(Option.flatMap(Option.fromUndefinedOr(language), FontNames.#locale));
-                return Locale.match([...preferred, ENGLISH], [...names.keys()]).pipe(
-                    Option.flatMapNullishOr((locale) => names.get(locale)),
+                return Locale.match([...preferred, ENGLISH], available).pipe(
+                    Option.flatMapNullishOr((locale) => localized.get(locale)),
                     Option.orElse(() => Option.fromIterable(byLanguage.values())),
                 );
             }),

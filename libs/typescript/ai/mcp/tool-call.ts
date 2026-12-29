@@ -1,4 +1,4 @@
-import { Array, Context, Effect, Match, Number, Order, Predicate, type Schema, SchemaIssue, Stream } from 'effect';
+import { Array, Chunk, Context, Effect, Match, Number, Order, Predicate, Ref, Schema, SchemaIssue, Stream } from 'effect';
 import { McpSchema, type McpServer } from 'effect/ai';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -14,6 +14,16 @@ class ToolCall extends Context.Reference<{
 }>('@rasm/mcp/tool-call', { defaultValue: () => ({ call: 0, addContent: () => Effect.void, progress: () => Effect.void, returnEarly: () => Effect.void, awaitRunning: Effect.void }) }) {
     static readonly invalidParams = (issue: SchemaIssue.Issue) => McpSchema.InvalidParams.make({ message: formatLines(issue, []).join('\n') });
 
+    static readonly withContent =
+        (call: Omit<(typeof ToolCall)['Service'], 'addContent'> = ToolCall.defaultValue()) =>
+        <E, R>(run: Effect.Effect<McpSchema.CallToolResult | McpSchema.InputRequired, E, R>) =>
+            Effect.gen(function* () {
+                const extra = yield* Ref.make(Chunk.empty<McpSchema.ContentBlock>());
+                const result = yield* Effect.provideService(run, ToolCall, { ...call, addContent: (block) => Ref.update(extra, Chunk.append(block)) });
+                const blocks = yield* Ref.get(extra);
+                return Chunk.isEmpty(blocks) || isInputRequired(result) ? result : McpSchema.CallToolResult.make({ ...result, content: [...result.content, ...blocks] });
+            });
+
     static readonly progress =
         <A>(report: (value: A, index: number) => Progress) =>
         <E, R>(self: Stream.Stream<A, E, R>): Stream.Stream<A, E, R> =>
@@ -23,6 +33,7 @@ class ToolCall extends Context.Reference<{
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const formatIssue = SchemaIssue.makeFormatterDefault();
+const isInputRequired = Schema.is(McpSchema.InputRequired);
 
 const countKeyErrors = (member: SchemaIssue.Issue): number =>
     Match.value(member).pipe(

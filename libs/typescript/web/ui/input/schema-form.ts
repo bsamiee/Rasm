@@ -158,46 +158,39 @@ const forget = (draft: Draft, id: Path): Draft => {
 
 const write = (draft: Draft, path: Path, value: unknown, replaced = path): Draft => ({ ...forget(draft, identify(draft, replaced)), value: toRecord(lensAt(path).replace(value, draft.value)) });
 
-const arrangeRows = (draft: Draft, path: Path, arrange: <A>(rows: readonly A[], added: A) => readonly A[], value?: unknown): Draft => {
-    const list = identify(draft, path);
-    const lens = lensAt(path);
-    const items = toItems(lens.get(draft.value));
-    const rowIds = Option.getOrElse(HashMap.get(draft.rowIds, list), () => items.map((_, index) => index));
-    const addedId = Math.max(draft.nextRowId, items.length);
-    return { ...draft, value: toRecord(lens.replace(arrange(items, value), draft.value)), rowIds: HashMap.set(draft.rowIds, list, arrange(rowIds, addedId)), nextRowId: addedId + 1, issues: dropIssues(draft.issues, [], list) };
-};
-
-const applyEdit = (draft: Draft, edit: Edit, mode: NonNullable<Options['mode']>): Draft => {
-    const id = identify(draft, edit.path);
-    const state = { isEdited: HashSet.has(draft.edited, id), isRevealed: HashSet.has(draft.revealed, id) };
-    const reveal = (next: Draft, event: 'Updated' | 'Committed' | 'Blurred'): Draft => ({ ...next, revealed: revealRules[mode][event](state) ? HashSet.add(next.revealed, id) : HashSet.remove(next.revealed, id) });
-    const commit = (next: Draft): Draft => reveal({ ...next, edited: HashSet.add(next.edited, id) }, 'Committed');
+const applyEdit = (draft: Draft, edit: Edit, mode: NonNullable<Options['mode']>) => {
+    const { path } = edit;
+    const id = identify(draft, path);
+    const reveal = (next: Draft, event: keyof (typeof revealRules)[typeof mode], focus?: Path) => {
+        const visible = revealRules[mode][event]({ isEdited: HashSet.has(draft.edited, id), isRevealed: HashSet.has(draft.revealed, id) });
+        return { draft: { ...next, edited: event === 'Blurred' ? next.edited : HashSet.add(next.edited, id), revealed: visible ? HashSet.add(next.revealed, id) : HashSet.remove(next.revealed, id) }, committed: event === 'Committed', focus };
+    };
+    const arrange = (source: Draft, reorder: <A>(rows: readonly A[], added: A) => readonly A[], focus?: number, value?: unknown) => {
+        const lens = lensAt(path);
+        const items = toItems(lens.get(source.value));
+        const rows = reorder(items, value);
+        const addedId = Math.max(source.nextRowId, items.length);
+        const ids = Option.getOrElse(HashMap.get(source.rowIds, id), () => items.map((_, index) => index));
+        const next = { ...source, value: toRecord(lens.replace(rows, source.value)), rowIds: HashMap.set(source.rowIds, id, reorder(ids, addedId)), nextRowId: addedId + 1, issues: dropIssues(source.issues, [], id) };
+        const rowPath = (index: number) => (rows.length === 0 ? path : [...path, Math.min(index, rows.length - 1)]);
+        return reveal(next, 'Committed', focus === undefined ? undefined : rowPath(focus));
+    };
     return Edit.match(edit, {
-        Updated: ({ path, value }) => reveal({ ...write(draft, path, value), edited: HashSet.add(draft.edited, id) }, 'Updated'),
-        Committed: ({ path, value, replaced }) => commit(write(draft, path, value, replaced)),
+        Updated: ({ value }) => reveal(write(draft, path, value), 'Updated'),
+        Committed: ({ value, replaced }) => reveal(write(draft, path, value, replaced), 'Committed'),
         Blurred: () => reveal(draft, 'Blurred'),
-        Inserted: ({ path, value, before = Number.MAX_SAFE_INTEGER }) => commit(arrangeRows(draft, path, (rows, added) => rows.toSpliced(before, 0, added), value)),
-        Removed: ({ path, index }) => commit(arrangeRows(forget(draft, identify(draft, [...path, index])), path, (rows) => rows.toSpliced(index, 1))),
-        Moved: ({ path, index, by }) => commit(arrangeRows(draft, path, (rows) => rows.toSpliced(index, 1).toSpliced(index + by, 0, ...rows.slice(index, index + 1)))),
+        Inserted: ({ value, before = Number.MAX_SAFE_INTEGER }) => arrange(draft, (rows, added) => rows.toSpliced(before, 0, added), before, value),
+        Removed: ({ index }) => arrange(forget(draft, identify(draft, [...path, index])), (rows) => rows.toSpliced(index, 1), index),
+        Moved: ({ index, by }) => arrange(draft, (rows) => rows.toSpliced(index, 1).toSpliced(index + by, 0, ...rows.slice(index, index + 1))),
     });
-};
-
-const rowPathAfter = (draft: Draft, edit: Edit): Option.Option<Path> => {
-    const lastIndex = (path: Path) => toItems(lensAt(path).get(draft.value)).length - 1;
-    return Match.value(edit).pipe(
-        Match.withReturnType<Option.Option<Path>>(),
-        Match.tag('Removed', ({ path, index }) => Option.some(lastIndex(path) < 0 ? path : [...path, Math.min(index, lastIndex(path))])),
-        Match.tag('Inserted', ({ path, before = Number.POSITIVE_INFINITY }) => Option.some([...path, Math.min(before, lastIndex(path))])),
-        Match.orElse(() => Option.none()),
-    );
 };
 
 const listServerChanges = (fields: RecordFields, local: unknown, base: unknown, server: unknown, parent: Path = []): readonly { readonly path: Path; readonly value: unknown }[] =>
     Record.toEntries(fields).flatMap(([name, { control }]) => {
         const path = [...parent, name];
         const [localValue, baseValue, value] = [local, base, server].map((record) => toRecord(record)[name]);
-        const changes = isSame(localValue, baseValue) && !isSame(localValue, value) ? [{ path, value }] : [];
-        return control._tag === 'Record' ? listServerChanges(control.fields, localValue, baseValue, value, path) : changes;
+        const replace = () => (isSame(localValue, baseValue) && !isSame(localValue, value) ? [{ path, value }] : []);
+        return control._tag === 'Record' ? listServerChanges(control.fields, localValue, baseValue, value, path) : replace();
     });
 
 // --- [SCHEMA]
@@ -205,11 +198,10 @@ const listServerChanges = (fields: RecordFields, local: unknown, base: unknown, 
 const normalizeIssues = (issues: readonly StandardSchema.StandardSchemaV1.Issue[]): typeof Issues.Type =>
     issues.map(({ path = [], message }) => ({ path: path.map((segment) => (Predicate.hasProperty(segment, 'key') ? segment.key : segment)).map((segment) => (Predicate.isNumber(segment) ? segment : String(segment))), message }));
 
-const formatIssue = (locale: Intl.Locale | undefined) => {
-    const { required } = text(locale);
+const formatIssue = Function.memoize(({ required }: ReturnType<typeof text>) => {
     const format = SchemaIssue.makeFormatterStandardSchemaV1({ leafHook: (issue) => (issue._tag === 'MissingKey' && issue.annotations?.messageMissingKey === undefined ? required : SchemaIssue.defaultLeafHook(issue)) });
     return (issue: SchemaIssue.Issue) => normalizeIssues(format(issue).issues);
-};
+});
 
 // --- [FIELDS]
 
@@ -308,7 +300,7 @@ const FormMessage = UiSchema.TaggedEnum({
 
 type FormMessage = typeof FormMessage.Type;
 
-const FormModel = Schema.Struct({ draft: Draft, saved: Values, sent: Schema.NullOr(Draft), pending: Schema.Array(Schema.String), step: Schema.Natural, skipped: Schema.Array(Schema.String) });
+const FormModel = Schema.Struct({ draft: Draft, saved: Values, sent: Schema.NullOr(Schema.Struct({ draft: Draft, fields: Schema.Array(Schema.String) })), step: Schema.Natural, skipped: Schema.Array(Schema.String) });
 
 type FormModel = typeof FormModel.Type;
 
@@ -321,17 +313,23 @@ const SchemaForm = {
         const names = Struct.keys(fieldDefinitions);
         const decode = Function.memoize(Schema.decodeUnknownResult(Schema.toType(schema), { errors: 'all' }));
         const normalizeValue = (value: object) => toRecord(Result.getOrElse(decode(value), () => value));
-        const getErrors = (value: object, locale?: Intl.Locale) => Result.match(decode(value), { onSuccess: () => [], onFailure: ({ issue }) => formatIssue(locale)(issue) });
+        const getErrors = (value: object, locale?: Intl.Locale) => Result.match(decode(value), { onSuccess: () => [], onFailure: ({ issue }) => formatIssue(text(locale))(issue) });
         const findChangedNames = (a: unknown, b: unknown) => names.filter((name) => !isSame(toRecord(a)[name], toRecord(b)[name]));
         const plan = steps === 'each' ? names.map((name) => ({ title: fieldDefinitions[name]?.title ?? name, fields: [name], optional: fieldDefinitions[name]?.required !== true })) : (steps ?? [{ title: '', fields: names, optional: false }]);
-        const getStatus = ({ sent, draft, saved }: FormModel) =>
-            Match.value({ waiting: sent !== null, hasFailed: Array.isReadonlyArrayNonEmpty(listIssues(draft)) || (draft.isSubmitted && Result.isFailure(decode(draft.value))), edited: findChangedNames(normalizeValue(draft.value), saved).length > 0 }).pipe(
+        const getStatus = Function.memoize((model: FormModel) =>
+            Match.value(model).pipe(
                 Match.withReturnType<typeof UnsavedChangesGuard.Status.Type>(),
-                Match.when({ waiting: true }, () => 'saving'),
-                Match.when({ hasFailed: true }, () => 'failed'),
-                Match.when({ edited: true }, () => 'edited'),
-                Match.orElse(() => 'saved'),
-            );
+                Match.when(
+                    ({ sent }) => sent !== null,
+                    () => 'saving',
+                ),
+                Match.when(
+                    ({ draft }) => (draft.isSubmitted && Result.isFailure(decode(draft.value))) || draft.issues.some(({ path }) => Option.isSome(locate(draft, path))),
+                    () => 'failed',
+                ),
+                Match.orElse(({ draft, saved }) => (findChangedNames(normalizeValue(draft.value), saved).length > 0 ? 'edited' : 'saved')),
+            ),
+        );
 
         function describeFields(context: FieldContext<FormMessage>): FormFields<Fields, FormMessage> & Record.ReadonlyRecord<string, DraftField<unknown, FormMessage>>;
         function describeFields(context: FieldContext<FormMessage>): unknown {
@@ -339,7 +337,7 @@ const SchemaForm = {
         }
 
         const FormComponent = Html.component({ name: 'SchemaForm', props: FormProps, model: FormModel, message: FormMessage, events: FormEvents, reads: Localized.reads }).make({
-            init: ({ props }) => ({ draft: props.draft ?? createDraft(props.value), saved: normalizeValue(props.value ?? {}), sent: null, pending: [], step: 0, skipped: [] }),
+            init: ({ props }) => ({ draft: props.draft ?? createDraft(props.value), saved: normalizeValue(props.value ?? {}), sent: null, step: 0, skipped: [] }),
             onPropsChange: ({ value = {}, draft }, previous) => {
                 const restored = draft === undefined || draft === previous.draft ? undefined : FormMessage.Restored({ draft });
                 return findChangedNames(value, previous.value ?? {}).length === 0 ? restored : FormMessage.Received({ value });
@@ -354,20 +352,17 @@ const SchemaForm = {
                 const submit = (draft: Draft, from: FormModel = model) =>
                     Result.match(decode(draft.value), {
                         onFailure: ({ issue }) => {
-                            const [first] = formatIssue($.reads.locale)(issue);
+                            const [first] = formatIssue(text($.reads.locale))(issue);
                             const next = setModel({ ...from, draft: { ...draft, isSubmitted: true } });
                             return first === undefined || props.commit === 'field' ? next : next.run(InputField.Focus.make({ container: FormRef, path: first.path }));
                         },
                         onSuccess: (value) => {
                             const pending = findChangedNames(value, from.saved);
                             const { save, toIssues } = props;
-                            const canSave = from.sent === null && pending.length > 0;
-                            const saveCommand = save === undefined || !canSave ? undefined : save({ value, changed: Struct.pick(toRecord(value), pending) });
-                            const settledUpdate = setModel({ ...from, draft });
-                            const submittedUpdate = save === undefined ? settledUpdate.emit(FormEvents.Submitted({ value, skipped: from.skipped })) : settledUpdate;
+                            const saveCommand = from.sent === null && pending.length > 0 ? save?.({ value, changed: Struct.pick(toRecord(value), pending) }) : undefined;
                             return saveCommand === undefined
-                                ? submittedUpdate
-                                : setModel({ ...from, draft: { ...draft, isSubmitted: true }, sent: draft, pending }).run(
+                                ? setModel({ ...from, draft }).emit(...(save === undefined ? [FormEvents.Submitted({ value, skipped: from.skipped })] : []))
+                                : setModel({ ...from, draft: { ...draft, isSubmitted: true }, sent: { draft, fields: pending } }).run(
                                       saveCommand.pipe(
                                           Command.match({ onSuccess: () => FormMessage.Accepted(), onFailure: (error) => FormMessage.Refused({ issues: Array.match(normalizeIssues(toIssues?.(error) ?? []), { onEmpty: () => [{ path: [], message: text($.reads.locale).problem }], onNonEmpty: Function.identity }) }) }),
                                       ),
@@ -376,34 +371,33 @@ const SchemaForm = {
                     });
                 return FormMessage.match(message, {
                     Edited: ({ edit }) => {
-                        const draft = applyEdit(model.draft, edit, mode);
-                        const isCommitted = edit._tag !== 'Updated' && edit._tag !== 'Blurred';
-                        const next = props.commit === 'field' && isCommitted ? submit(draft) : setModel({ ...model, draft });
-                        return Option.match(rowPathAfter(draft, edit), { onNone: () => next, onSome: (path) => next.run(InputField.Focus.make({ container: FormRef, path })) });
+                        const { draft, committed, focus } = applyEdit(model.draft, edit, mode);
+                        const next = props.commit === 'field' && committed ? submit(draft) : setModel({ ...model, draft });
+                        return focus === undefined ? next : next.run(InputField.Focus.make({ container: FormRef, path: focus }));
                     },
-                    Requested: ({ request }) => (request === 'save' ? submit({ ...model.draft, issues: dropIssues(model.draft.issues, []) }) : setModel({ ...model, draft: createDraft(model.sent?.value ?? model.saved), step: 0, skipped: [] })),
+                    Requested: ({ request }) => (request === 'save' ? submit({ ...model.draft, issues: dropIssues(model.draft.issues, []) }) : setModel({ ...model, draft: createDraft(model.sent?.draft.value ?? model.saved), step: 0, skipped: [] })),
                     Received: ({ value }) => {
-                        const draft = listServerChanges(fieldDefinitions, model.draft.value, model.sent?.value ?? model.saved, value).reduce((current, change) => write(current, change.path, change.value), model.draft);
-                        return setModel({ ...model, saved: normalizeValue(value), sent: model.sent === null ? null : createDraft(value), draft });
+                        const draft = listServerChanges(fieldDefinitions, model.draft.value, model.sent?.draft.value ?? model.saved, value).reduce((current, change) => write(current, change.path, change.value), model.draft);
+                        return setModel({ ...model, saved: normalizeValue(value), sent: model.sent === null ? null : { ...model.sent, draft: { ...model.sent.draft, value } }, draft });
                     },
                     Restored: ({ draft }) => (draft === model.draft ? model : setModel({ ...model, draft })),
                     Accepted: () => {
-                        const savedModel = { ...model, saved: normalizeValue(model.sent?.value ?? model.saved), sent: null, pending: [], draft: { ...model.draft, edited: HashSet.empty<Path>(), revealed: HashSet.empty<Path>(), issues: [], isSubmitted: false } };
+                        const savedModel = { ...model, saved: normalizeValue(model.sent?.draft.value ?? model.saved), sent: null, draft: { ...model.draft, edited: HashSet.empty<Path>(), revealed: HashSet.empty<Path>(), issues: [], isSubmitted: false } };
                         return props.commit === 'field' && findChangedNames(normalizeValue(model.draft.value), savedModel.saved).length > 0 ? submit(model.draft, savedModel) : setModel(savedModel);
                     },
                     Refused: ({ issues }) => {
-                        const sent = model.sent ?? model.draft;
-                        const refusedNames = props.commit === 'field' ? model.pending.filter((name) => isSame(model.draft.value[name], sent.value[name])) : [];
+                        const sent = model.sent?.draft ?? model.draft;
+                        const refusedNames = props.commit === 'field' ? (model.sent?.fields.filter((name) => isSame(model.draft.value[name], sent.value[name])) ?? []) : [];
                         const draft = refusedNames.reduce((current, name) => write(current, [name], model.saved[name]), model.draft);
-                        return setModel({ ...model, sent: null, pending: [], draft: { ...draft, isSubmitted: props.commit === 'submit' && draft.isSubmitted, issues: issues.map((issue) => ({ ...issue, path: identify(sent, issue.path) })) } });
+                        return setModel({ ...model, sent: null, draft: { ...draft, isSubmitted: props.commit === 'submit' && draft.isSubmitted, issues: issues.map((issue) => ({ ...issue, path: identify(sent, issue.path) })) } });
                     },
                     Stepped: ({ by, skips }) => {
                         const { fields = [] } = plan[model.step] ?? {};
-                        const stepErrors = getErrors(model.draft.value).filter(({ path: [head] }) => fields.includes(String(head)));
+                        const stepErrors = by === 1 && !skips ? getErrors(model.draft.value).filter(({ path: [head] }) => fields.includes(String(head))) : [];
                         const skipped = Array.dedupe([...model.skipped.filter((name) => !fields.includes(name)), ...(skips ? fields : [])]);
                         const draft = skips ? fields.reduce((current, name) => write(current, [name], undefined), model.draft) : model.draft;
                         const next = { ...model, draft, skipped, step: model.step + by };
-                        const [first] = by === 1 && !skips ? stepErrors : [];
+                        const [first] = stepErrors;
                         return Match.value(first).pipe(
                             Match.when(Match.undefined, () => (by === 1 && model.step === plan.length - 1 ? submit(draft, { ...model, skipped }) : setModel(next))),
                             Match.orElse(({ path }) => setModel({ ...model, draft: { ...draft, revealed: stepErrors.reduce((revealed, issue) => HashSet.add(revealed, identify(draft, issue.path)), draft.revealed) } }).run(InputField.Focus.make({ container: FormRef, path }))),
@@ -414,13 +408,13 @@ const SchemaForm = {
             },
             subscriptions: ({ props: { id, title }, model }) => [Subscription.make('unsaved-changes', [id, title ?? ''], () => Stream.map(UnsavedChangesGuard.register({ id, title, status: getStatus(model) }), (request) => FormMessage.Requested({ request })))],
             view: (h, model) => {
-                const { draft, step, pending, sent } = model;
+                const { draft, step, sent } = model;
                 const { locale } = h.reads;
                 const labels = text(locale);
                 const errors = getErrors(draft.value, locale);
                 const status = getStatus(model);
                 const issues = [...listIssues(draft), ...(draft.isSubmitted ? errors : errors.filter(({ path }) => HashSet.has(draft.revealed, identify(draft, path))))];
-                const context: FieldContext<FormMessage> = { send: (edit) => FormMessage.Edited({ edit }), draft, locale, issues, warnings: warnings?.(draft.value) ?? [], isBusy: ([head]) => sent !== null && pending.includes(String(head)) && h.props.commit === 'submit' };
+                const context: FieldContext<FormMessage> = { send: (edit) => FormMessage.Edited({ edit }), draft, locale, issues, warnings: warnings?.(draft.value) ?? [], isBusy: ([head]) => h.props.commit === 'submit' && sent?.fields.includes(String(head)) === true };
                 const fields = describeFields(context);
                 const { title = '', fields: stepFields = [], optional = false } = plan[step] ?? {};
                 const form: Form<Fields, FormMessage> = {

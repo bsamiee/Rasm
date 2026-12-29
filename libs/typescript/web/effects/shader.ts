@@ -194,66 +194,63 @@ const Draw = Mount.make('Shader', { args: Scene }, (canvas: HTMLCanvasElement, {
         const signals = getComputedStyle(canvas.parentElement ?? canvas);
         const renderLoop = Effect.gen(function* () {
             const rendering = yield* RcRef.get(shared);
-            const play = Effect.fnUntraced(function* (
-                { influence, layers, bleed, maxPixelRatio, rate }: (typeof Scene.Type)['form'],
-                { ratio: pixels, ...box }: { readonly width: number; readonly height: number; readonly ratio: number },
-                tier: { readonly rate: number; readonly scale: number; readonly slow: Effect.Effect<void> },
-            ) {
-                const ratio = Math.min(pixels, maxPixelRatio) * tier.scale;
-                const surface = yield* rendering.surface({
-                    influence: influence > 0 ? Influence.passes.map((pass) => ({ ...pass, resolution: influence })) : [],
-                    layers: layers.map(({ passes, cell, aspect }) => passes.map((pass, index) => (cell > 1 && index === passes.length - 1 && pass.resolution === 0 ? { ...pass, cells: [Math.max(1, Math.round(cell * ratio)), Math.max(1, Math.round(cell * aspect * ratio))] as const } : pass))),
-                    width: Math.max(1, Math.round(box.width * ratio)),
-                    height: Math.max(1, Math.round(box.height * ratio)),
-                });
-                const painter = yield* Effect.fromNullishOr(canvas.getContext('2d', { colorSpace: rendering.colorSpace }));
-                const shades = yield* Effect.fromNullishOr(new OffscreenCanvas(Paint.levels + 1, 1).getContext('2d', { colorSpace: rendering.colorSpace }));
-                const media = yield* watch(canvas, surface.pictureSlots, surface.picture);
-                const paint = Effect.fnUntraced(function* (time: number, gap: number) {
-                    const { pictures } = yield* Ref.get(media.pictureState);
-                    const { start, speed, influence: influenceSettings, layers: drawings } = yield* Ref.get(look);
-                    const paused = signals.getPropertyValue('--motion-ambient').trim() === 'paused';
-                    const flow = Quantity.read(speed, signals);
-                    const delta = paused ? 0 : gap;
-                    const seconds = yield* Ref.updateAndGet(elapsed, (before) => before + delta * flow);
-                    const touch = read(influenceSettings, signals);
-                    const { life = 0, duration = 0, bounce = 0, ringLife = 0 } = Record.filter(touch, Predicate.isNumber);
-                    const presses = readPresses(signals, time / 1000, ringLife);
-                    const colors = style.getPropertyValue('--shader-ramp').match(/[\w#\-]+(?:\([^\)]*\))?/gv) ?? [];
-                    const [, layerLooks] = Array.mapAccum(drawings, colors, (left: readonly string[], layer) => {
-                        const [own, others] = Array.splitAt(left, layer.places.flat().length);
-                        return [others, resolveLayer(layer, own, shades, signals, { start, seconds })];
-                    });
-                    yield* media.setPlaying(!paused);
-                    const { works, behind } = surface.draw(painter, delta, {
-                        frame: { 'frameValues.box': [box.width, box.height], 'frameValues.bleed': bleed, 'frameValues.presses': presses.length },
-                        places: pictures.map((picture) => placePicture(picture, box)),
-                        presses: presses.length === 0 ? [[0, 0, 0, 0]] : presses,
-                        influence: { params: touch, values: {}, settles: Math.log(Paint.levels) * (life + duration / (2 * Math.PI * Math.max(1 - bounce, 1 / Paint.levels))) },
-                        layers: layerLooks,
-                    });
-                    canvas.toggleAttribute('data-drawn', true);
-                    return { works: !paused && (works || presses.length > 0 || (flow !== 0 && layerLooks.some(({ goes }) => goes)) || Pacing.isAnimated(canvas)), behind };
-                });
-                const waits = Effect.succeed({ works: false, behind: false });
-                const redrawSignals = Pacing.styleChanges(canvas).pipe(Stream.merge(looks), Stream.merge(media.changes));
-                return Stream.fromEffect(Pacing.frames({ ...tier, rate: Math.min(rate, tier.rate) }, redrawSignals, (time, gap) => Effect.flatMap(Ref.get(media.pictureState), ({ complete }) => (complete ? paint(time, gap) : waits))));
-            }, Stream.unwrap);
             const forms = Stream.map(changes, ({ form }) => form).pipe(Stream.changes);
-            yield* Pacing.playWhileVisible(canvas, forms, play).pipe(Stream.runDrain, Effect.raceFirst(rendering.lost));
+            const playback = Pacing.playWhileVisible(canvas, forms, ({ influence, layers, bleed, maxPixelRatio, rate }, { ratio: pixels, ...box }, tier) =>
+                Effect.gen(function* () {
+                    const ratio = Math.min(pixels, maxPixelRatio) * tier.scale;
+                    const surface = yield* rendering.surface({
+                        influence: influence > 0 ? Influence.passes.map((pass) => ({ ...pass, resolution: influence })) : [],
+                        layers: layers.map(({ passes, cell, aspect }) => passes.map((pass, index) => (cell > 1 && index === passes.length - 1 && pass.resolution === 0 ? { ...pass, cells: [Math.max(1, Math.round(cell * ratio)), Math.max(1, Math.round(cell * aspect * ratio))] as const } : pass))),
+                        width: Math.max(1, Math.round(box.width * ratio)),
+                        height: Math.max(1, Math.round(box.height * ratio)),
+                    });
+                    const painter = yield* Effect.fromNullishOr(canvas.getContext('2d', { colorSpace: rendering.colorSpace }));
+                    const shades = yield* Effect.fromNullishOr(new OffscreenCanvas(Paint.levels + 1, 1).getContext('2d', { colorSpace: rendering.colorSpace }));
+                    const media = yield* watch(canvas, surface.pictureSlots, surface.picture);
+                    const paint = Effect.fnUntraced(function* (time: number, gap: number) {
+                        const { pictures } = yield* Ref.get(media.pictureState);
+                        const { start, speed, influence: influenceSettings, layers: drawings } = yield* Ref.get(look);
+                        const paused = signals.getPropertyValue('--motion-ambient').trim() === 'paused';
+                        const flow = Quantity.read(speed, signals);
+                        const delta = paused ? 0 : gap;
+                        const seconds = yield* Ref.updateAndGet(elapsed, (before) => before + delta * flow);
+                        const touch = read(influenceSettings, signals);
+                        const { life = 0, duration = 0, bounce = 0, ringLife = 0 } = Record.filter(touch, Predicate.isNumber);
+                        const presses = readPresses(signals, time / 1000, ringLife);
+                        const colors = Paint.rampColors(style.getPropertyValue('--shader-ramp'));
+                        const [, layerLooks] = Array.mapAccum(drawings, colors, (left: readonly string[], layer) => {
+                            const [own, others] = Array.splitAt(left, layer.places.flat().length);
+                            return [others, resolveLayer(layer, own, shades, signals, { start, seconds })];
+                        });
+                        yield* media.setPlaying(!paused);
+                        const { works, behind } = surface.draw(painter, delta, {
+                            frame: { 'frameValues.box': [box.width, box.height], 'frameValues.bleed': bleed, 'frameValues.presses': presses.length },
+                            places: pictures.map((picture) => placePicture(picture, box)),
+                            presses: presses.length === 0 ? [[0, 0, 0, 0]] : presses,
+                            influence: { params: touch, values: {}, settles: Math.log(Paint.levels) * (life + duration / (2 * Math.PI * Math.max(1 - bounce, 1 / Paint.levels))) },
+                            layers: layerLooks,
+                        });
+                        canvas.toggleAttribute('data-drawn', true);
+                        return { works: !paused && (works || presses.length > 0 || (flow !== 0 && layerLooks.some(({ goes }) => goes)) || Pacing.isAnimated(canvas)), behind };
+                    });
+                    const waits = Effect.succeed({ works: false, behind: false });
+                    const redrawSignals = Pacing.styleChanges(canvas).pipe(Stream.merge(looks), Stream.merge(media.changes));
+                    return Stream.fromEffect(Pacing.frames({ ...tier, rate: Math.min(rate, tier.rate) }, redrawSignals, (time, gap) => Effect.flatMap(Ref.get(media.pictureState), ({ complete }) => (complete ? paint(time, gap) : waits))));
+                }).pipe(Stream.unwrap),
+            );
+            yield* playback.pipe(Stream.runDrain, Effect.raceFirst(rendering.lost));
         });
         return yield* renderLoop.pipe(Effect.scoped, Effect.forever);
     }).pipe(Effect.orElseSucceed(() => Component.noop)),
 );
 
-const makeLayer = <const ShaderProgram extends typeof Program.Type>({ params = {}, records = [], ...rest }: ShaderOptions<(typeof Layer)['~type.make.in'], ShaderProgram>): typeof Layer.Type =>
-    Layer.make({ ...rest, params: omitUndefined({ ...params }), records: records.map((row) => omitUndefined({ ...row })) }, { disableChecks: true });
-
 class Shader extends Schema.Opaque<Shader>()(Schema.Struct(fields)) {
-    static readonly layer = makeLayer;
+    static layer<const ShaderProgram extends typeof Program.Type>({ params = {}, records = [], ...rest }: ShaderOptions<(typeof Layer)['~type.make.in'], ShaderProgram>): typeof Layer.Type {
+        return Layer.make({ ...rest, params: omitUndefined({ ...params }), records: records.map((row) => omitUndefined({ ...row })) }, { disableChecks: true });
+    }
 
     static view<Msg, const ShaderProgram extends typeof Program.Type, const Media extends View.Children<Msg> = []>(h: Pick<Html.Tags<Msg>, 'span' | 'canvas'>, options: ShaderOptions<(typeof Shader)['~type.make.in'], ShaderProgram>, ...media: Media) {
-        const { over, influence, fallback, ...first } = Shader.make({ ...options, ...makeLayer<ShaderProgram>(options) }, { disableChecks: true });
+        const { over, influence, fallback, ...first } = Shader.make({ ...options, ...Shader.layer<ShaderProgram>(options) }, { disableChecks: true });
         const layers = [first, ...over].map(({ ramp = [[]], ...layer }) => ({ ...layer, ramp }));
         const stirring = influence && {
             ...Influence.params,

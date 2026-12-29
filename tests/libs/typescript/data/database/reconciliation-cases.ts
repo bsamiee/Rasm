@@ -4,7 +4,7 @@ import { Database } from '@rasm/database/database';
 import { DatabaseError } from '@rasm/database/errors';
 import { Table } from '@rasm/database/schema/table';
 import { SqlDialect } from '@rasm/database/sql-dialect';
-import { Array, DateTime, Effect, Equal, Order, Record, Schema, Struct } from 'effect';
+import { Array, DateTime, Effect, Equal, Function, Order, Record, Schema, Struct } from 'effect';
 import { SqlClient, type SqlError } from 'effect/sql';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -24,8 +24,9 @@ const peopleNoteRetired = Table.make('people', person, { retired: ['note'] });
 const peopleLabelRetyped = Table.make('people', { ...person, label: Schema.Int });
 const sides = Schema.Literals(['left', 'middle', 'right']);
 const ringed = Table.make('rings', { id: Schema.String, one: Schema.String, two: sides, three: sides });
-const rotatedRings = Table.make('rings', { id: Schema.String, one: sides, two: Schema.String, three: sides }, { previousNames: { two: 'one', three: 'two', one: 'three' }, retype: ['one', 'two', 'three'] });
-const uniform = Table.make('rings', { id: Schema.String, one: sides, two: sides, three: sides }, { previousNames: { two: 'one', three: 'two', one: 'three' }, retype: ['one', 'two', 'three'] });
+const rotation = { previousNames: { two: 'one', three: 'two', one: 'three' }, retype: ['one', 'two', 'three'] } as const;
+const rotatedRings = Table.make('rings', { ...ringed.schema.fields, one: sides, two: Schema.String }, rotation);
+const uniform = Table.make('rings', { ...rotatedRings.schema.fields, two: sides }, rotation);
 const left = 'leftxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
 const right = 'rightxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
 const retiredName = 'spentxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
@@ -59,9 +60,10 @@ const Release = Schema.Struct({
     searched: Schema.Boolean,
     handmade: Schema.Boolean,
 });
+type Command = <A, E, R>(statement: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 interface Released {
     readonly table: string;
-    readonly columns: readonly { readonly key: number; readonly name: string; readonly kind: keyof typeof released; readonly index: 'none' | 'plain' | 'partial'; readonly required: boolean }[];
+    readonly columns: readonly (Omit<(typeof Release.Type)['columns'][number], 'name' | 'fate'> & { readonly key: number; readonly name: string })[];
     readonly extras: readonly ('computed' | 'owner')[];
     readonly handmade: readonly { readonly name: string; readonly key: number }[];
     readonly retired: readonly string[];
@@ -137,97 +139,42 @@ const firstDeclaration = {
 } as const;
 const nothingUndeclared = { tables: [], columns: [], indexes: [], policies: [], references: [] };
 const transitions = [
-    { label: 'creates each declared table', steps: [firstDeclaration], tables: ['people', 'pets'], stored: firstDeclaration.rows, undeclared: nothingUndeclared },
-    {
-        label: 'renames a table and a column keeping rows',
-        steps: [firstDeclaration, { declared: [persons, pets] }],
-        tables: ['persons', 'pets'],
-        stored: {
-            persons: [
-                { id: 'p', title: 'Parent', rank: 1 },
-                { id: 'q', title: 'Second', rank: 2 },
-            ],
-        },
-        undeclared: nothingUndeclared,
-    },
+    { label: 'creates each declared table', steps: [firstDeclaration], stored: firstDeclaration.rows },
+    { label: 'renames a table and a column keeping rows', steps: [firstDeclaration, { declared: [persons, pets] }], stored: { pets: firstDeclaration.rows.pets, persons: firstDeclaration.rows.people.map(({ label, ...row }) => ({ ...row, title: label })) } },
     {
         label: 'renames back keeping rows when the older declaration runs after the rename',
         steps: [firstDeclaration, { declared: [persons, pets], rows: { persons: [{ id: 'r', title: 'Third', rank: 3 }] } }, { declared: [people, pets] }],
-        tables: ['people', 'pets'],
-        stored: { people: [...firstDeclaration.rows.people, { id: 'r', label: 'Third', rank: 3 }] },
-        undeclared: nothingUndeclared,
+        stored: { ...firstDeclaration.rows, people: [...firstDeclaration.rows.people, { id: 'r', label: 'Third', rank: 3 }] },
     },
     {
         label: 'turns three columns under the names of one another once, each check with its column',
         steps: [{ declared: [ringed], rows: { rings: [{ id: 'r', one: 'middle', two: 'left', three: 'right' }] } }, { declared: [rotatedRings] }, { declared: [rotatedRings] }, { declared: [uniform] }],
-        tables: ['rings'],
         stored: { rings: [{ id: 'r', one: 'right', two: 'middle', three: 'left' }] },
-        undeclared: nothingUndeclared,
     },
     {
         label: 'trades two names of 63 bytes and gives a third to another column in one release',
         steps: [{ declared: [longNamed], rows: { lengths: [{ id: 'r', [left]: 'a', [right]: 'b', [retiredName]: 'c', [spare]: 'd' }] } }, { declared: [longTraded] }],
-        tables: ['lengths'],
         stored: { lengths: [{ id: 'r', [left]: 'b', [right]: 'a', [retiredName]: 'd' }] },
-        undeclared: nothingUndeclared,
     },
-    {
-        label: 'drops a retired column and a retired table',
-        steps: [firstDeclaration, { declared: [peopleRankRetired], retired: ['pets'] }],
-        tables: ['people'],
-        stored: {
-            people: [
-                { id: 'p', label: 'Parent' },
-                { id: 'q', label: 'Second' },
-            ],
-        },
-        undeclared: nothingUndeclared,
-    },
-    { label: 'keeps and reports a column and a table its declaration leaves out', steps: [firstDeclaration, { declared: [peopleWithoutRank] }], tables: ['people', 'pets'], stored: firstDeclaration.rows, undeclared: { ...nothingUndeclared, tables: ['pets'], columns: [{ table: 'people', column: 'rank' }] } },
-    {
-        label: 'adds a nullable column as null and a required column as its declared default',
-        steps: [firstDeclaration, { declared: [peopleWithState, pets] }],
-        tables: ['people', 'pets'],
-        stored: {
-            people: [
-                { id: 'p', label: 'Parent', rank: 1, note: null, state: 'open' },
-                { id: 'q', label: 'Second', rank: 2, note: null, state: 'open' },
-            ],
-        },
-        undeclared: nothingUndeclared,
-    },
-    {
-        label: 'adds a required column without a default while its table holds no row',
-        steps: [{ declared: [people] }, { declared: [peopleWithOwner], rows: { people: [{ id: 'p', label: 'Parent', rank: 1, owner: 'o' }] } }],
-        tables: ['people'],
-        stored: { people: [{ id: 'p', label: 'Parent', rank: 1, owner: 'o' }] },
-        undeclared: nothingUndeclared,
-    },
+    { label: 'drops a retired column and a retired table', steps: [firstDeclaration, { declared: [peopleRankRetired], retired: ['pets'] }], stored: { people: firstDeclaration.rows.people.map(Struct.omit(['rank'])) } },
+    { label: 'keeps and reports a column and a table its declaration leaves out', steps: [firstDeclaration, { declared: [peopleWithoutRank] }], stored: firstDeclaration.rows, undeclared: { ...nothingUndeclared, tables: ['pets'], columns: [{ table: 'people', column: 'rank' }] } },
+    { label: 'adds a nullable column as null and a required column as its declared default', steps: [firstDeclaration, { declared: [peopleWithState, pets] }], stored: { ...firstDeclaration.rows, people: firstDeclaration.rows.people.map((row) => ({ ...row, note: null, state: 'open' })) } },
+    { label: 'adds a required column without a default while its table holds no row', steps: [{ declared: [people] }, { declared: [peopleWithOwner], rows: { people: [{ id: 'p', label: 'Parent', rank: 1, owner: 'o' }] } }], stored: { people: [{ id: 'p', label: 'Parent', rank: 1, owner: 'o' }] } },
     {
         label: 'retypes a column declared for retype keeping its values',
         steps: [firstDeclaration, { declared: [peopleRankRetyped, pets], rows: { people: [{ id: 'r', label: 'Third', rank: 2.5 }] } }],
-        tables: ['people', 'pets'],
-        stored: { people: [...firstDeclaration.rows.people, { id: 'r', label: 'Third', rank: 2.5 }] },
-        undeclared: nothingUndeclared,
+        stored: { ...firstDeclaration.rows, people: [...firstDeclaration.rows.people, { id: 'r', label: 'Third', rank: 2.5 }] },
     },
     {
         label: 'keeps an undeclared column and its values while it retypes another column',
         steps: [{ declared: [peopleWithNote], rows: { people: [{ id: 'p', label: 'Parent', rank: 1, note: 'kept' }] } }, { declared: [peopleRankRetyped] }],
-        tables: ['people'],
         stored: { people: [{ id: 'p', label: 'Parent', rank: 1, note: 'kept' }] },
         undeclared: { ...nothingUndeclared, columns: [{ table: 'people', column: 'note' }] },
     },
-    {
-        label: 'replaces a retired column with a new column of its name, holding no old value',
-        steps: [{ declared: [peopleWithNote], rows: { people: [{ id: 'p', label: 'Parent', rank: 1, note: 'old' }] } }, { declared: [peopleNoteReplaced] }],
-        tables: ['people'],
-        stored: { people: [{ id: 'p', label: 'Parent', rank: 1, note: null }] },
-        undeclared: nothingUndeclared,
-    },
+    { label: 'replaces a retired column with a new column of its name, holding no old value', steps: [{ declared: [peopleWithNote], rows: { people: [{ id: 'p', label: 'Parent', rank: 1, note: 'old' }] } }, { declared: [peopleNoteReplaced] }], stored: { people: [{ id: 'p', label: 'Parent', rank: 1, note: null }] } },
     {
         label: 'keeps a column added under a retired name when the retiring declaration runs again',
         steps: [{ declared: [peopleWithNote] }, { declared: [peopleNoteReplaced], rows: { people: [{ id: 'p', label: 'Parent', rank: 1, note: 7 }] } }, { declared: [peopleNoteRetired] }],
-        tables: ['people'],
         stored: { people: [{ id: 'p', label: 'Parent', rank: 1, note: 7 }] },
         undeclared: { ...nothingUndeclared, columns: [{ table: 'people', column: 'note' }] },
     },
@@ -261,91 +208,87 @@ const bounds = [
 
 const reconciliationCases = {
     releases: {
+        name: 'keeps each value under its column and settles in one reconcile through any releases',
         arbitraries: { releases: Schema.NonEmptyArray(Release).check(Schema.isMinLength(3), Schema.isMaxLength(5)) },
-        run: (command: <A, E, R>(statement: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>) =>
-            Effect.fnUntraced(function* ({ releases }: { readonly releases: readonly (typeof Release.Type)[] }) {
-                const [sql, { ddl }] = yield* Effect.all([SqlClient.SqlClient, SqlDialect]);
-                const linked = ddl.mergeTree === undefined;
-                const parent = Table.make('parent', { id: Schema.Int });
-                yield* Database.make({ tables: [parent] }).reconcile();
-                yield* command(sql`INSERT INTO parent (id) VALUES (1)`);
-                yield* Effect.reduce(
-                    releases,
-                    (): Released => ({ table: 'first', columns: [], extras: [], handmade: [], retired: [], renames: [], rows: [] }),
-                    Effect.fnUntraced(function* (previous, change) {
-                        const { renamed, ...next } = release(previous, { ...change, owner: change.owner && ddl.policy !== undefined });
-                        const { columns } = next;
-                        const computed = columns.slice(0, next.extras.includes('computed') ? 1 : 0);
-                        const owner = next.extras.includes('owner');
-                        const texts = columns.filter(({ kind }) => kind === 'text' || kind === 'state').map(Struct.get('name'));
-                        const links = columns.filter(({ kind }) => linked && kind === 'link').map(Struct.get('name'));
-                        const fields = Record.fromEntries([
-                            ['id', Schema.Int],
-                            ...columns.map(({ name, kind, required }) => [name, required ? released[kind] : Schema.NullOr(released[kind])] as const),
-                            ...computed.map(() => ['computed', Schema.BooleanFromBit] as const),
-                            ...(owner ? [['owner', Schema.String] as const] : []),
-                        ]);
-                        const table = Table.make(next.table, fields, {
-                            previousNames: renamed,
-                            retired: next.retired,
-                            retype: [...columns.map(Struct.get('name')), ...next.extras],
-                            indexes: columns.filter(({ index }) => index !== 'none').map(({ name, index }) => ({ columns: [name] as const, ...(linked && index === 'partial' && { where: { [name]: { not: null } } }) })),
-                            retiredIndexes: [...names, 'fts', 'search'].map((name) => [name] as const),
-                            references: links.map((name) => ({ columns: [name] as const, table: parent })),
-                            generated: Record.fromIterableWith(computed, ({ name }) => ['computed', { where: { [name]: { not: null } } }]),
-                            ...(next.table !== previous.table && { renamedFrom: previous.table }),
-                            ...(owner && { defaults: { owner: 'nobody' }, tenant: { column: 'owner', setting: 'app.owner' } }),
-                            ...(ddl.fulltext !== undefined && change.searched && Array.isReadonlyArrayNonEmpty(texts) && { fulltext: { columns: [texts[0]] as const, tokenizer: Table.Tokenizer.Trigram() } }),
-                        });
-                        const database = Database.make({ tables: [parent, table] });
-                        yield* database.reconcile();
-                        const {
-                            undeclared: { indexes, ...undeclared },
-                            ...planned
-                        } = yield* database.plan();
-                        const rowId = previous.rows.length;
-                        const read = yield* table.select({}, { order: ['id'] });
-                        assert.deepStrictEqual<unknown>(
-                            { read, pending: Struct.pick(planned, ['statements', 'concurrent']), undeclared, indexes: Array.sort(indexes, Order.String) },
-                            {
-                                read: previous.rows.map((row, id) => ({ id, ...Record.fromIterableWith(columns, ({ name, key }) => [name, row.get(key) ?? null]), ...Record.fromIterableWith(computed, ({ key }) => ['computed', row.has(key)]), ...(owner && { owner: 'nobody' }) })),
-                                pending: { statements: [], concurrent: [] },
-                                undeclared: Struct.omit(nothingUndeclared, ['indexes']),
-                                indexes: Array.sort(next.handmade.map(Struct.get('name')), Order.String),
-                            },
-                        );
-                        const row = new Map(columns.map(({ key, kind }) => [key, { text: `${key} of ${rowId}`, state: rowId % 2 === 0 ? 'even' : 'odd', whole: key + rowId, real: key + rowId, link: 1 }[kind]]));
-                        yield* command(sql`INSERT INTO ${sql(next.table)} ${sql.insert({ id: rowId, ...Record.fromIterableWith(columns, ({ name, key }) => [name, row.get(key) ?? null]) })}`);
-                        const handmade = linked && change.handmade && Array.isReadonlyArrayNonEmpty(columns) ? [{ name: `handmade_${rowId}`, key: columns[0].key, column: columns[0].name }] : [];
-                        yield* Effect.forEach(handmade, ({ name, column }) => sql`CREATE INDEX ${sql(name)} ON ${sql(next.table)} (${sql(column)})`, { discard: true });
-                        return { ...next, handmade: [...next.handmade, ...handmade.map(Struct.pick(['name', 'key']))], rows: [...previous.rows, row] };
-                    }),
-                );
-            }),
+        run: Effect.fnUntraced(function* ({ releases, command = Function.identity }: { readonly releases: readonly (typeof Release.Type)[]; readonly command?: Command }) {
+            const [sql, { ddl }] = yield* Effect.all([SqlClient.SqlClient, SqlDialect]);
+            const linked = ddl.mergeTree === undefined;
+            const parent = Table.make('parent', { id: Schema.Int });
+            yield* Database.make({ tables: [parent] }).reconcile();
+            yield* command(sql`INSERT INTO parent (id) VALUES (1)`);
+            yield* Effect.reduce(
+                releases,
+                (): Released => ({ table: 'first', columns: [], extras: [], handmade: [], retired: [], renames: [], rows: [] }),
+                Effect.fnUntraced(function* (previous, change) {
+                    const { renamed, ...next } = release(previous, { ...change, owner: change.owner && ddl.policy !== undefined });
+                    const { columns } = next;
+                    const computed = columns.slice(0, next.extras.includes('computed') ? 1 : 0);
+                    const owner = next.extras.includes('owner');
+                    const texts = columns.filter(({ kind }) => kind === 'text' || kind === 'state').map(Struct.get('name'));
+                    const links = columns.filter(({ kind }) => linked && kind === 'link').map(Struct.get('name'));
+                    const fields = Record.fromEntries([
+                        ['id', Schema.Int],
+                        ...columns.map(({ name, kind, required }) => [name, required ? released[kind] : Schema.NullOr(released[kind])] as const),
+                        ...computed.map(() => ['computed', Schema.BooleanFromBit] as const),
+                        ...(owner ? [['owner', Schema.String] as const] : []),
+                    ]);
+                    const table = Table.make(next.table, fields, {
+                        previousNames: renamed,
+                        retired: next.retired,
+                        retype: [...columns.map(Struct.get('name')), ...next.extras],
+                        indexes: columns.filter(({ index }) => index !== 'none').map(({ name, index }) => ({ columns: [name] as const, ...(linked && index === 'partial' && { where: { [name]: { not: null } } }) })),
+                        retiredIndexes: [...names, 'fts', 'search'].map((name) => [name] as const),
+                        references: links.map((name) => ({ columns: [name] as const, table: parent })),
+                        generated: Record.fromIterableWith(computed, ({ name }) => ['computed', { where: { [name]: { not: null } } }]),
+                        ...(next.table !== previous.table && { renamedFrom: previous.table }),
+                        ...(owner && { defaults: { owner: 'nobody' }, tenant: { column: 'owner', setting: 'app.owner' } }),
+                        ...(ddl.fulltext !== undefined && change.searched && Array.isReadonlyArrayNonEmpty(texts) && { fulltext: { columns: [texts[0]] as const, tokenizer: Table.Tokenizer.Trigram() } }),
+                    });
+                    const database = Database.make({ tables: [parent, table] });
+                    yield* database.reconcile();
+                    const {
+                        undeclared: { indexes, ...undeclared },
+                        ...planned
+                    } = yield* database.plan();
+                    const rowId = previous.rows.length;
+                    const read = yield* table.select({}, { order: ['id'] });
+                    assert.deepStrictEqual<unknown>(
+                        { read, pending: Struct.pick(planned, ['statements', 'concurrent']), undeclared, indexes: Array.sort(indexes, Order.String) },
+                        {
+                            read: previous.rows.map((row, id) => ({ id, ...Record.fromIterableWith(columns, ({ name, key }) => [name, row.get(key) ?? null]), ...Record.fromIterableWith(computed, ({ key }) => ['computed', row.has(key)]), ...(owner && { owner: 'nobody' }) })),
+                            pending: { statements: [], concurrent: [] },
+                            undeclared: Struct.omit(nothingUndeclared, ['indexes']),
+                            indexes: Array.sort(next.handmade.map(Struct.get('name')), Order.String),
+                        },
+                    );
+                    const row = new Map(columns.map(({ key, kind }) => [key, { text: `${key} of ${rowId}`, state: rowId % 2 === 0 ? 'even' : 'odd', whole: key + rowId, real: key + rowId, link: 1 }[kind]]));
+                    yield* command(sql`INSERT INTO ${sql(next.table)} ${sql.insert({ id: rowId, ...Record.fromIterableWith(columns, ({ name, key }) => [name, row.get(key) ?? null]) })}`);
+                    const handmade = linked && change.handmade && Array.isReadonlyArrayNonEmpty(columns) ? [{ name: `handmade_${rowId}`, key: columns[0].key, column: columns[0].name }] : [];
+                    yield* Effect.forEach(handmade, ({ name, column }) => sql`CREATE INDEX ${sql(name)} ON ${sql(next.table)} (${sql(column)})`, { discard: true });
+                    return { ...next, handmade: [...next.handmade, ...handmade.map(Struct.pick(['name', 'key']))], rows: [...previous.rows, row] };
+                }),
+            );
+        }),
     },
     register(
         it: Vitest.MethodsNonLive<SqlDialect | SqlClient.SqlClient>,
-        dialect: {
-            readonly tables: Effect.Effect<readonly unknown[], SqlError.SqlError, SqlClient.SqlClient>;
-            readonly fault: (error: unknown) => unknown;
-            readonly check: unknown;
-            readonly command: <A, E, R>(statement: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
-            readonly isolated: number;
-            readonly runs?: number;
-        },
+        { command = Function.identity, runs = 12, isolated, ...dialect }: { readonly tables: Effect.Effect<readonly unknown[], SqlError.SqlError, SqlClient.SqlClient>; readonly fault: (error: unknown) => unknown; readonly check: unknown; readonly command?: Command; readonly isolated: number; readonly runs?: number },
     ) {
+        const arbitrary = { runs, concurrency: isolated };
         const reconcileStep = ({ declared, ...step }: (typeof transitions)[number]['steps'][number]) =>
             SqlClient.SqlClient.use((sql) =>
                 Effect.tap(Database.make({ tables: declared, retired: 'retired' in step ? step.retired : [] }).reconcile(), () =>
-                    Effect.forEach(Record.toEntries<string, Array.NonEmptyReadonlyArray<Record<string, unknown>>>('rows' in step ? step.rows : {}), ([table, rows]) => dialect.command(sql`INSERT INTO ${sql(table)} ${sql.insert(rows)}`), { discard: true }),
+                    Effect.forEach(Record.toEntries<string, Array.NonEmptyReadonlyArray<Record<string, unknown>>>('rows' in step ? step.rows : {}), ([table, rows]) => command(sql`INSERT INTO ${sql(table)} ${sql.insert(rows)}`), { discard: true }),
                 ),
             );
         it.effect.each(transitions)(
             '$label',
-            Effect.fnUntraced(function* ({ steps, tables, stored, undeclared }) {
+            Effect.fnUntraced(function* (transition) {
+                const { steps, stored } = transition;
+                const tables = Array.sort(Object.keys(stored), Order.String);
                 const reports = yield* Effect.forEach(steps, reconcileStep);
-                const observed = yield* Effect.all(Record.map<string, unknown, ReturnType<typeof selectAll>>(stored, (_, table) => selectAll(table)));
-                assert.deepStrictEqual({ tables: yield* dialect.tables, stored: observed, undeclared: Array.lastNonEmpty(reports) }, { tables, stored, undeclared });
+                const observed = yield* Effect.all(Record.fromIterableWith(tables, (table) => [table, selectAll(table)]));
+                assert.deepStrictEqual({ tables: yield* dialect.tables, stored: observed, undeclared: Array.lastNonEmpty(reports) }, { tables, stored, undeclared: 'undeclared' in transition ? transition.undeclared : nothingUndeclared });
             }),
         );
         it.effect.each(refusals)(
@@ -362,22 +305,14 @@ const reconciliationCases = {
             Effect.fnUntraced(function* () {
                 const sql = yield* SqlClient.SqlClient;
                 yield* Database.make({ tables: [bounded] }).reconcile();
-                const faults = yield* Effect.forEach(bounds, ({ field, accepted, invalidValue }, index) =>
-                    Effect.andThen(dialect.command(sql`INSERT INTO bounded ${sql.insert({ ...valid, id: `ok-${index}`, [field]: accepted })}`), Effect.flip(dialect.command(sql`INSERT INTO bounded ${sql.insert({ ...valid, id: `bad-${index}`, [field]: invalidValue })}`))).pipe(
-                        Effect.map((error) => ({ field, invalidValue, fault: dialect.fault(error) })),
-                    ),
-                );
+                const validRows = Array.map(bounds, ({ field, accepted }, index) => ({ ...valid, id: `ok-${index}`, [field]: accepted }));
+                yield* command(sql`INSERT INTO bounded ${sql.insert(validRows)}`);
+                const faults = yield* Effect.forEach(bounds, ({ field, invalidValue }, index) => Effect.map(Effect.flip(command(sql`INSERT INTO bounded ${sql.insert({ ...valid, id: `bad-${index}`, [field]: invalidValue })}`)), (error) => ({ field, invalidValue, fault: dialect.fault(error) })));
                 assert.deepStrictEqual(
-                    { faults, stored: yield* sql`SELECT id FROM bounded ORDER BY 1` },
-                    {
-                        faults: Array.map(bounds, ({ field, invalidValue }) => ({ field, invalidValue, fault: dialect.check })),
-                        stored: Array.sortWith(
-                            bounds.map((_, index) => ({ id: `ok-${index}` })),
-                            Struct.get('id'),
-                            Order.String,
-                        ),
-                    },
+                    faults,
+                    bounds.map(({ field, invalidValue }) => ({ field, invalidValue, fault: dialect.check })),
                 );
+                assert.sameDeepMembers([...(yield* sql`SELECT id FROM bounded`)], validRows.map(Struct.pick(['id'])));
             }),
         );
         it.effect(
@@ -386,9 +321,9 @@ const reconciliationCases = {
                 const sql = yield* SqlClient.SqlClient;
                 const row = { id: 'a', real: 2.5, whole: 2, text: 'hello' };
                 yield* Database.make({ tables: [unions] }).reconcile();
-                yield* dialect.command(sql`INSERT INTO unions ${sql.insert(row)}`);
-                const textInReal = yield* Effect.flip(dialect.command(sql`INSERT INTO unions ${sql.insert({ ...row, id: 'b', real: 'not-a-number' })}`));
-                const unsafeWhole = yield* Effect.flip(dialect.command(sql`INSERT INTO unions ${sql.insert({ ...row, id: 'c', whole: Number.MAX_SAFE_INTEGER + 1 })}`));
+                yield* command(sql`INSERT INTO unions ${sql.insert(row)}`);
+                const textInReal = yield* Effect.flip(command(sql`INSERT INTO unions ${sql.insert({ ...row, id: 'b', real: 'not-a-number' })}`));
+                const unsafeWhole = yield* Effect.flip(command(sql`INSERT INTO unions ${sql.insert({ ...row, id: 'c', whole: Number.MAX_SAFE_INTEGER + 1 })}`));
                 assert.deepStrictEqual({ textInReal: textInReal._tag, unsafeWhole: dialect.fault(unsafeWhole), stored: yield* selectAll('unions') }, { textInReal: 'SqlError', unsafeWhole: dialect.check, stored: [row] });
             }),
         );
@@ -422,9 +357,10 @@ const reconciliationCases = {
                 yield* database.reconcile();
                 assert.deepStrictEqual({ pending: yield* planOf(database), undeclared: yield* database.reconcile() }, { pending: { statements: [], concurrent: [] }, undeclared: nothingUndeclared });
             }),
-            { arbitrary: { runs: dialect.runs ?? 12, concurrency: dialect.isolated } },
+            { arbitrary },
         );
-        it.effect.prop('keeps each value under its column and settles in one reconcile through any releases', reconciliationCases.releases.arbitraries, reconciliationCases.releases.run(dialect.command), { arbitrary: { runs: dialect.runs ?? 12, concurrency: dialect.isolated } });
+        const { name, arbitraries, run } = reconciliationCases.releases;
+        it.effect.prop(name, arbitraries, (input) => run({ ...input, command }), { arbitrary });
     },
 };
 

@@ -9,36 +9,21 @@ import type { Mod } from '#/mod';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const matchNames = (prefix: string, names: readonly string[]) => new RegExp(`^${prefix}(?:${names.map(RegExp.escape).join('|')})$`, 'u');
-const runHandlers = <A>(handlers: Ref.Ref<HashSet.HashSet<(fact: A) => Effect.Effect<void>>>, fact: A) => handlers.pipe(Ref.get, Effect.flatMap(Effect.forEach((handler) => handler(fact), { concurrency: 'unbounded', discard: true })));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const registerMod = <A, S>(on: On, options: PluginOptions, mod: Mod<A, S>): void => {
     MutableRef.set(mod.options, options);
     const { agents = {}, commands = {}, render, toolkit } = mod.declared;
-    on('session.start', {}, ($, e, next) => runHook($, mod, next, (proceed) => proceed(e)));
+    on('session.start', {}, ($, e, next) => runHook($, mod, next, { input: e }));
     on('session.end', {}, ($, e, next) => {
-        const end = Effect.promise(() => runHook($, mod, next, (proceed) => SessionState.use(({ endings, running }) => runHandlers(endings, e).pipe(Effect.andThen(SubscriptionRef.set(running, HashSet.empty())), Effect.andThen(proceed(e))))));
+        const end = Effect.promise(() => runHook($, mod, next, { input: e, before: SessionState.use(({ endings, running }) => Effect.andThen(endings.publish(e), SubscriptionRef.set(running, HashSet.empty()))) }));
         const dispose = Effect.suspend(() => MutableRef.getAndSet(mod.runtime, Option.none()).valueOrUndefined?.disposeEffect ?? Effect.void);
         return Effect.runPromise(e.reason === 'clear' || e.reason === 'resume' ? end : Effect.ensuring(end, dispose));
     });
-    on('session.compact', { messages: {} }, ($, e, next) => runHook($, mod, next, (proceed) => Effect.tap(proceed(e), ({ skip }) => (skip === undefined && e.trigger !== 'precompute' && e.agentId === undefined ? SessionState.use(({ compactions }) => runHandlers(compactions, e.trigger)) : Effect.void))));
-    on('turn.start', {}, ($, e, next) =>
-        runHook($, mod, next, (proceed) =>
-            Effect.andThen(
-                SessionState.use(({ running }) => SubscriptionRef.update(running, HashSet.add(e.agentId))),
-                proceed(e),
-            ),
-        ),
-    );
-    on('turn.complete', {}, ($, e, next) =>
-        runHook($, mod, next, (proceed) =>
-            Effect.andThen(
-                SessionState.use(({ completions, running }) => Effect.andThen(SubscriptionRef.update(running, HashSet.remove(e.agentId)), PubSub.publish(completions, e))),
-                proceed(e),
-            ),
-        ),
-    );
+    on('session.compact', { messages: {} }, ($, e, next) => runHook($, mod, next, (proceed) => Effect.tap(proceed(e), ({ skip }) => (skip === undefined && e.trigger !== 'precompute' && e.agentId === undefined ? SessionState.use(({ compactions }) => compactions.publish(e.trigger)) : Effect.void))));
+    on('turn.start', {}, ($, e, next) => runHook($, mod, next, { input: e, before: SessionState.use(({ running }) => SubscriptionRef.update(running, HashSet.add(e.agentId))) }));
+    on('turn.complete', {}, ($, e, next) => runHook($, mod, next, { input: e, before: SessionState.use(({ completions, running }) => Effect.andThen(SubscriptionRef.update(running, HashSet.remove(e.agentId)), PubSub.publish(completions, e))) }));
     on('command.run', { command: Record.keys(Record.filter(commands, ({ run }) => run !== undefined)) }, ($, e, next) => runHook($, mod, next, () => Dispatch.use(({ runCommand }) => runCommand(e)))).catch((_, e, proceed) =>
         proceed.called ? proceed(e) : { text: `/${e.command} failed: ${proceed.error.message ?? proceed.error.kind}`, isTextDisplayOnly: true },
     );
@@ -49,14 +34,7 @@ const registerMod = <A, S>(on: On, options: PluginOptions, mod: Mod<A, S>): void
         isOffered: false,
     }));
     on('ui.render', { component: [...(render === undefined ? [] : Struct.keys(Struct.omit(render, ['state']))), 'AbovePrompt'] }, ($, e, next) => runHook($, mod, next, (proceed) => Dispatch.use(({ draw }) => draw(e, proceed))));
-    on('ui.pointer', { scene: Record.keys(render?.Backdrop ?? {}) }, ($, e, next) =>
-        runHook($, mod, next, (proceed) =>
-            Effect.andThen(
-                Dispatch.use(({ onPointer }) => onPointer(e)),
-                proceed(e),
-            ),
-        ),
-    );
+    on('ui.pointer', { scene: Record.keys(render?.Backdrop ?? {}) }, ($, e, next) => runHook($, mod, next, { input: e, before: Dispatch.use(({ onPointer }) => onPointer(e)) }));
     on('ui.close', { id: Record.keys(Record.filter(render?.Pane ?? {}, ({ beforeClose }) => beforeClose !== undefined)) }, ($, e, next) =>
         runHook($, mod, next, (proceed) =>
             Effect.flatMap(

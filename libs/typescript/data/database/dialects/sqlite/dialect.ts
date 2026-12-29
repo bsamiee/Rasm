@@ -349,13 +349,11 @@ const sqliteDialect = <const Fulltext extends boolean = true>(
                 const populated = new Set(yield* resolved.populated);
                 const quoted = (name: string) => sql`${sql(name)}`;
                 const tables = resolved.matched.map((entry) => {
-                    const dropping = new Set(entry.dropping.map(Struct.get('name')));
                     const existingNames = new Set([...entry.fields.map(({ definition }) => definition.column.name), ...entry.retained.map(Struct.get('name'))]);
                     const foreignKeys: MatchedTable['live']['references'] = entry.live.references.map((reference) => {
                         const parent = resolved.resolveTarget(reference.target);
                         return { ...reference, target: parent.name, columns: Array.map(reference.columns, entry.renamed), to: reference.to.map(parent.renamed) };
                     });
-                    const declaredReferenceColumns = HashSet.fromIterable(entry.foreignKeys.map(Struct.get('columns')));
                     const fields = ['target', 'columns', 'onDelete', 'to'] as const;
                     const liveKeys = HashSet.fromIterable(foreignKeys.map(Struct.pick(fields)));
                     const needsRebuild =
@@ -364,7 +362,7 @@ const sqliteDialect = <const Fulltext extends boolean = true>(
                             entry.live.withoutRowid !== entry.declared.withoutRowid ||
                             (Array.isReadonlyArrayNonEmpty(entry.required) && !populated.has(entry.live.name)) ||
                             entry.foreignKeys.map(Struct.pick(fields)).some((link) => !HashSet.has(liveKeys, link) && !HashSet.has(liveKeys, { ...link, to: [] })) ||
-                            foreignKeys.some(({ columns }) => columns.some((name) => dropping.has(name))) ||
+                            foreignKeys.some(({ columns }) => columns.some((name) => entry.droppedNames.has(name))) ||
                             Array.isReadonlyArrayNonEmpty(entry.severed) ||
                             (entry.live.name !== entry.declared.name && Option.isNone(entry.live.identity)) ||
                             [entry, ...entry.fields].some(({ recorded, identity }) => Option.exists(recorded, ({ origin, generation }) => !Equal.equals({ origin, generation }, identity))) ||
@@ -377,7 +375,7 @@ const sqliteDialect = <const Fulltext extends boolean = true>(
                                         (definition.column.retype && (differs(row, definition) || !Option.contains(recordedDigest, definition.digest))),
                                 ),
                             ));
-                    return { ...entry, foreignKeys, undeclaredReferences: foreignKeys.filter(({ columns }) => columns.every((name) => existingNames.has(name) && !dropping.has(name)) && !HashSet.has(declaredReferenceColumns, columns)), needsRebuild, objects: matchObjects(entry, observed.virtual) };
+                    return { ...entry, foreignKeys, undeclaredReferences: foreignKeys.filter(({ columns }) => columns.every((name) => existingNames.has(name) && !entry.droppedNames.has(name)) && !HashSet.has(entry.declaredLinks, columns)), needsRebuild, objects: matchObjects(entry, observed.virtual) };
                 });
                 const rebuildGraph = Graph.fromSnapshot(Reconciliation.dependencies(tables));
                 const rebuiltSet = new Set(rebuildGraph.pipe(Graph.dfs({ start: Graph.findNodes(rebuildGraph, Struct.get('needsRebuild')) }), Graph.values));
@@ -410,6 +408,7 @@ const sqliteDialect = <const Fulltext extends boolean = true>(
                         copy: sql`WITH live(${liveColumns}) AS (SELECT ${sql.literal(entry.live.withoutRowid ? '*' : '"rowid", *')} FROM ${entry.table}) INSERT INTO ${quoted(entry.staging)} (${copied}) SELECT ${copied} FROM live`,
                     };
                 });
+                const autoincrement = rebuildStatements.filter(({ live }) => live.autoincrement);
                 const createObject = ({ virtual, attached, population }: DeclaredObject) => [...[...Option.toArray(virtual), ...attached.map(Struct.get('sql'))].map((definition) => sql.unsafe(definition)), ...population];
                 const attach = ({ attached }: TableObject) => attached.map((object) => sql.unsafe(object.sql));
                 const dropVirtual = ({ name, virtual }: TableObject) => (Option.isSome(virtual) ? [sql`DROP TABLE ${sql(name)}`] : []);
@@ -418,9 +417,7 @@ const sqliteDialect = <const Fulltext extends boolean = true>(
                     findings: rebuilds.map(({ declared, retained }) => ({ table: declared.name, option: 'retired' as const, columns: retained.filter(({ hidden, constrained }) => hidden !== 0 || constrained).map(Struct.get('name')), detail: 'misses undeclared columns whose constraint a rebuild drops' })),
                     replaced: rebuilds.map(({ live }) => live.name),
                     populated: tables.filter(({ owned, required, live }) => Array.isReadonlyArrayNonEmpty(required) && (!owned || populated.has(live.name))).map(({ live }) => live.name),
-                    runConcurrent: Effect.void,
                     drifted: ({ live }, { definition, liveRow }) => live.strict && Option.exists(liveRow, (row) => differs(row, definition)),
-                    preamble: [],
                     prerequisites: Array.isReadonlyArrayNonEmpty(rebuilds) || Array.isReadonlyArrayNonEmpty(resolved.removed) ? [sql`PRAGMA defer_foreign_keys = on`] : [],
                     statements: [
                         ...resolved.removed
@@ -435,22 +432,15 @@ const sqliteDialect = <const Fulltext extends boolean = true>(
                             ...objects.missing.flatMap(createObject),
                         ]),
                         ...rebuildStatements.map(Struct.get('create')),
-                        ...Array.match(
-                            rebuildStatements.filter(({ live }) => live.autoincrement),
-                            {
-                                onEmpty: Array.empty,
-                                onNonEmpty: (autoincrementTables) => [
-                                    sql`INSERT INTO sqlite_sequence (name, seq) SELECT m.value, s.seq FROM sqlite_sequence s JOIN json_each(${Formatter.formatJson(Record.fromIterableWith(autoincrementTables, ({ declared: { name }, staging }) => [name, staging]))}) m ON m.key = s.name`,
-                                ],
-                            },
-                        ),
+                        ...(Array.isReadonlyArrayNonEmpty(autoincrement)
+                            ? [sql`INSERT INTO sqlite_sequence (name, seq) SELECT m.value, s.seq FROM sqlite_sequence s JOIN json_each(${Formatter.formatJson(Record.fromIterableWith(autoincrement, ({ declared: { name }, staging }) => [name, staging]))}) m ON m.key = s.name`]
+                            : []),
                         ...rebuildStatements.map(Struct.get('copy')),
                         ...rebuildStatements.map(({ table }) => sql`DROP TABLE ${table}`),
                         ...rebuildStatements.map(({ staging, table }) => sql`ALTER TABLE ${quoted(staging)} RENAME TO ${table}`),
                         ...rebuildStatements.flatMap(({ objects }) => [...objects.obsolete.flatMap(dropVirtual), ...objects.matched.flatMap(({ row }) => attach(row)), ...objects.missing.flatMap(createObject), ...objects.undeclared.flatMap(attach)]),
                         ...(indexed ? [sql`PRAGMA optimize`] : []),
                     ],
-                    concurrent: [],
                     undeclared: {
                         indexes: tables.flatMap(({ objects }) => objects.undeclared.filter(({ kind }) => kind !== 'trigger').map(Struct.get('name'))),
                         references: tables.flatMap(({ declared, undeclaredReferences }) => undeclaredReferences.map(({ columns, target }) => ({ table: declared.name, columns, target }))),

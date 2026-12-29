@@ -1,12 +1,13 @@
 import { execFileSync, type SpawnSyncOptions, type SpawnSyncOptionsWithBufferEncoding } from 'node:child_process';
-import { globSync, mkdirSync, mkdtempDisposableSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, globSync, mkdirSync, mkdtempDisposableSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { url } from 'node:inspector';
 import { devNull, tmpdir } from 'node:os';
-import { basename, delimiter, dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, delimiter, dirname, join, posix, relative, resolve, sep } from 'node:path';
 import process, { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { type ExecutorContext, type NxJsonConfiguration, type NxPlugin, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph, readTargetOptions, type Target, type TaskGraph, type TaskGraphExecutor, type Tree, workspaceRoot } from '@nx/devkit';
 import { type FileMapCache, getExecutorNameForTask, getLastValueFromAsyncIterableIterator, readNxJsonFromDisk } from '@nx/devkit/internal';
+import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { NxRuntime } from '@rasm/nx/runtime';
 import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -57,6 +58,7 @@ resolveImplementation('./dist/executors/run/executor', dirname(fileURLToPath(imp
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Task = Omit<Target, 'configuration'> & { readonly graph: ProjectGraph; readonly configuration?: string | undefined };
+type Plugin<T> = Partial<Pick<NxPlugin<T>, 'name'>> & Pick<NxPlugin<T>, 'createNodes' | 'createDependencies'>;
 
 class Workspace {
     readonly #folders;
@@ -114,6 +116,15 @@ class Workspace {
         });
         return this;
     }
+    withEdit<A>(file: string, edit: string | { readonly append: string }, read: () => Promise<A>) {
+        const path = join(this.root, file);
+        const replace = Predicate.isString(edit);
+        const original = replace && !existsSync(path) ? null : readFileSync(path);
+        writeFileSync(path, replace ? edit : edit.append, replace ? undefined : { flag: 'a' });
+        return Promise.try(read).finally(() => {
+            this.write({ [file]: original });
+        });
+    }
     zip(path: string, entries: Readonly<Record<string, string | Uint8Array>>) {
         return Stream.fromIterable(Record.toEntries(entries))
             .pipe(
@@ -124,12 +135,13 @@ class Workspace {
             )
             .then((bytes) => this.write({ [path]: bytes }));
     }
-    install(...manifests: readonly (string | readonly [name: string, manifest: string])[]) {
+    install(...manifests: readonly (string | readonly [name: string, manifest: string] | { readonly root: string })[]) {
         const modules = join(this.root, 'node_modules');
-        const bins = join(this.root, 'node_modules/.bin');
+        const bins = join(modules, '.bin');
         mkdirSync(bins, { recursive: true });
         manifests.forEach((entry) => {
-            const [linkName, manifest] = Predicate.isString(entry) ? [undefined, fileURLToPath(entry)] : [entry[0], fileURLToPath(entry[1])];
+            const [linkName, source] = Predicate.isString(entry) || 'root' in entry ? ([undefined, entry] as const) : entry;
+            const manifest = Predicate.isString(source) ? fileURLToPath(source) : resolve(this.root, source.root, 'package.json');
             const { name, bin = {} } = decodeManifest(readJsonFile(manifest));
             const linkPath = join(modules, linkName ?? name);
             mkdirSync(dirname(linkPath), { recursive: true });
@@ -216,7 +228,7 @@ class Workspace {
 
     // --- [GRAPH]
 
-    graph<T>({ name = NxWorkspace.ownManifest.name, createNodes, createDependencies }: Partial<Pick<NxPlugin<T>, 'name'>> & Pick<NxPlugin<T>, 'createNodes' | 'createDependencies'>, options?: T, previous?: ProjectGraph): Promise<ProjectGraph> {
+    graph<T>({ name = NxWorkspace.ownManifest.name, createNodes, createDependencies }: Plugin<T>, options?: T, previous?: ProjectGraph): Promise<ProjectGraph> {
         const attempt = <A>(step: () => Promise<A>) =>
             Effect.tryPromise({
                 try: step,
@@ -301,6 +313,9 @@ class Workspace {
         const { tasks, rows } = scheduled(task);
         return CaseScope.operate(this.#scope, () => this.#hash(task.graph, tasks, rows, variables)).then((hashes) => hashes.map(Struct.get('value')).join());
     }
+    hashes<T>(plugin: Plugin<T>, task: Target, ...edits: readonly Parameters<Workspace['write']>[0][]) {
+        return globalThis.Array.fromAsync([{}, ...edits], async (files) => this.hashed({ ...task, graph: await this.write(files).graph(plugin) }));
+    }
     planned(task: Task) {
         const { target, id } = scheduled(task).task;
         const inspector = new HashPlanInspector(task.graph, this.root);
@@ -369,6 +384,19 @@ class Workspace {
 
     // --- [RELEASE]
 
+    static manifest(Actions: Parameters<typeof Workspace.versionActions>[0], project: ProjectGraph['nodes'][string], manifest: string) {
+        const file = posix.join(project.data.root, manifest);
+        return async (text?: string, graph?: ProjectGraph) => {
+            const tree = createTreeWithEmptyWorkspace();
+            Array.fromNullishOr(text).forEach((content) => tree.write(file, content));
+            const actions = await Workspace.versionActions(Actions, { tree, graph: graph ?? { nodes: { [project.name]: project }, dependencies: {} }, project: project.name });
+            const update = async (version: string) => {
+                await actions.updateProjectVersion(tree, version);
+                return [tree.read(file, 'utf-8'), await actions.readCurrentVersionFromSourceManifest(tree)] as const;
+            };
+            return { tree, file, actions, update };
+        };
+    }
     static versionActions<A extends VersionActions>(
         Actions: new (...args: ConstructorParameters<typeof VersionActions>) => A,
         { tree, graph, project, release = { projects: [project], projectsRelationship: 'independent' } }: { readonly tree: Tree; readonly graph: ProjectGraph; readonly project: string; readonly release?: NxJsonConfiguration['release'] | undefined },
@@ -397,7 +425,11 @@ class Workspace {
             return workspace;
         })
         .extend('fileWorkspace', { scope: 'file' }, () => Workspace.#file)
-        .extend('scratch', () => (prefix: string) => mkdtempSync(join(tmpdir(), prefix)));
+        .extend('scratch', () => (prefix: string) => mkdtempSync(join(tmpdir(), prefix)))
+        .extend('counter', ({ scratch }) => {
+            const file = join(scratch('config-'), 'loads');
+            return { source: `process.getBuiltinModule('node:fs').appendFileSync(${Formatter.formatJson(file)}, '+');\n`, loads: () => statSync(file, { throwIfNoEntry: false })?.size ?? 0 };
+        });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

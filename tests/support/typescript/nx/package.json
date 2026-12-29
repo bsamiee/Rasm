@@ -9,6 +9,7 @@
     },
     "exports": {
         "./match-error": "./match-error.ts",
+        "./msbuild-report": "./msbuild-report.ts",
         "./package-stores": "./package-stores.ts",
         "./remote-cache": "./remote-cache.ts",
         "./share-tools": "./share-tools.ts",

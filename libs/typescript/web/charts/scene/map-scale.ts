@@ -11,19 +11,22 @@ interface Scale extends InferableScaleLike<ChartValue> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const factory = (source: ChartPositionScaleOptions['scale']): source is () => Scale => Predicate.isFunction(source) && !('copy' in source);
+const isScaleFactory = (source: unknown): source is () => Scale => Predicate.isFunction(source) && !('copy' in source);
 
 const configured = (source: ChartPositionScaleOptions['scale']): source is Scale => Predicate.isFunction(source) && 'copy' in source;
 
-const mapScale = (source: ChartPositionScaleOptions['scale'], transform: (scale: Scale, inferred: boolean) => Scale): ChartPositionScaleOptions['scale'] => {
-    const inferred = factory(source);
-    const apply = (scale: Scale): Scale => {
-        const { copy } = scale;
-        return Object.assign(transform(scale, inferred), { copy: () => apply(copy()) });
-    };
-    const instance = configured(source) ? apply(source.copy()) : source;
-    return inferred ? () => apply(source()) : instance;
-};
+const mapScale = Object.assign(
+    (source: ChartPositionScaleOptions['scale'], transform: (scale: Scale, inferred: boolean) => Scale): ChartPositionScaleOptions['scale'] => {
+        const inferred = isScaleFactory(source);
+        const apply = (scale: Scale): Scale => {
+            const { copy } = scale;
+            return Object.assign(transform(scale, inferred), { copy: () => apply(copy()) });
+        };
+        const instance = configured(source) ? apply(source.copy()) : source;
+        return inferred ? () => apply(source()) : instance;
+    },
+    { isScaleFactory },
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

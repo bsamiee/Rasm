@@ -12,6 +12,12 @@ import { CollectionCases } from '#/collection.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const focus = (target: Locator) => {
+    const element = target.element();
+    assert.instanceOf(element, HTMLElement);
+    element.focus();
+};
+
 const row = (name: string) => page.getByRole('row', { name });
 
 const expectLog = (text: string) => Effect.promise(() => expect.element(page.getByLabelText('Logged')).toHaveTextContent(text));
@@ -24,9 +30,9 @@ const expectItems = (container: Element, expected: readonly string[]) => Effect.
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect.each([['selectable'], ['clickable'], ['linked'], ['plain'], ['grouped'], ['board'], ['table'], ['groupedTable'], ['tree'], ['treeTable'], ['persian'], ['movable'], ['movableBoard'], ['movableTree'], ['movableTable'], ['pair'], ['emptyBasket'], ['growing'], ['empty']] as const)(
+it.effect.each(['selectable', 'clickable', 'linked', 'plain', 'grouped', 'board', 'table', 'groupedTable', 'tree', 'treeTable', 'persian', 'movable', 'movableBoard', 'movableTree', 'movableTable', 'pair', 'emptyBasket', 'growing', 'empty'] as const)(
     'reads well to a screen reader: %s',
-    Effect.fnUntraced(function* ([state]) {
+    Effect.fnUntraced(function* (state) {
         const { container } = yield* openCase(CollectionCases[state]);
         assert.deepStrictEqual(yield* Effect.promise(() => scanAccessibility(container)), []);
     }),
@@ -199,26 +205,21 @@ it.effect(
 it.effect(
     'moves, hides, widens and brings back a column by keys and menus',
     Effect.fnUntraced(function* () {
-        const { container, keyboard } = yield* openCase(CollectionCases.table);
+        const { container, keyboard, pressButton } = yield* openCase(CollectionCases.table);
         const headings = () => [...container.querySelectorAll('.part-CollectionTable-sort')].map(({ textContent }) => textContent);
         const menu = (name: string) => Effect.promise(() => page.getByRole('button', { name: `Options for ${name}` }).click());
-        const press = (name: string) => Effect.promise(() => page.getByRole('button', { name, exact: true }).click());
         yield* menu('Total');
-        yield* press('Move earlier');
+        yield* pressButton('Move earlier');
         yield* Effect.promise(() => expect.poll(headings).toStrictEqual(['Id', 'Total', 'Customer', 'Status']));
         yield* menu('Status');
-        yield* press('Hide column');
+        yield* pressButton('Hide column');
         yield* Effect.promise(() => expect.poll(headings).toStrictEqual(['Id', 'Total', 'Customer']));
         const edge = page.getByRole('separator', { name: 'Width of Customer' });
         const { width } = page.getByRole('columnheader', { name: 'Customer' }).element().getBoundingClientRect();
-        yield* Effect.sync(() => {
-            const element = edge.element();
-            assert.instanceOf(element, HTMLElement);
-            element.focus();
-        });
+        focus(edge);
         yield* keyboard('{ArrowRight}');
         yield* Effect.promise(() => expect.element(edge).toHaveAttribute('aria-valuenow', `${Math.round(width + 16)}`));
-        yield* press('Columns');
+        yield* pressButton('Columns');
         yield* Effect.promise(() => page.getByRole('checkbox', { name: 'Status' }).click());
         yield* Effect.promise(() => expect.poll(headings).toStrictEqual(['Id', 'Total', 'Customer', 'Status']));
     }),
@@ -244,9 +245,9 @@ it.live(
     }),
 );
 
-it.effect.each([['selectable'], ['movable']] as const)(
+it.effect.each(['selectable', 'movable'] as const)(
     'says Select all in sight, over the boxes of the rows it chooses: %s',
-    Effect.fnUntraced(function* ([state]) {
+    Effect.fnUntraced(function* (state) {
         yield* openCase(CollectionCases[state]);
         const all = page.getByRole('checkbox', { name: 'Select all' });
         yield* Effect.promise(() => expect.element(all).toHaveTextContent('Select all'));
@@ -260,11 +261,7 @@ it.live(
         const { container, keyboard } = yield* openCase(CollectionCases.movable);
         const handle = page.getByRole('button', { name: 'Move Ann' });
         const hears = (text: string) => Effect.promise(() => expect.poll(() => [...container.querySelectorAll(`[role='status']`)].map(({ textContent }) => textContent).join(' ')).toContain(text));
-        yield* Effect.sync(() => {
-            const element = handle.element();
-            assert.instanceOf(element, HTMLElement);
-            element.focus();
-        });
+        focus(handle);
         yield* keyboard('{Enter}');
         yield* hears('Ann picked up, position 1 of 4.');
         yield* keyboard('{ArrowDown}{ArrowDown}');
@@ -306,17 +303,12 @@ it.effect(
     'moves a card to another column by keys, past one that refuses it',
     Effect.fnUntraced(function* () {
         const { container, keyboard } = yield* openCase(CollectionCases.movableBoard);
-        const focus = (name: string) =>
-            Effect.sync(() => {
-                const element = page.getByRole('button', { name: `Move ${name}` }).element();
-                assert.instanceOf(element, HTMLElement);
-                element.focus();
-            });
+        const move = (name: string) => page.getByRole('button', { name: `Move ${name}` });
         const counts = () => [...container.querySelectorAll('.part-Collection-count')].map(({ textContent }) => textContent);
-        yield* focus('Ann');
+        focus(move('Ann'));
         yield* keyboard('{Enter}{ArrowRight}{Enter}');
         yield* Effect.promise(() => expect.poll(counts).toStrictEqual(['2 of 3', '2 of 3', '0 of 3']));
-        yield* focus('Cy 9');
+        focus(move('Cy 9'));
         yield* keyboard('{Enter}{ArrowRight}{ArrowRight}{Enter}');
         yield* Effect.promise(() => expect.poll(counts).toStrictEqual(['1 of 3', '2 of 3', '1 of 3']));
     }),
@@ -429,11 +421,7 @@ it.live(
     'takes a row of another collection by keys, and says that it did',
     Effect.fnUntraced(function* () {
         const { container, keyboard } = yield* openCase(CollectionCases.pair);
-        yield* Effect.sync(() => {
-            const element = page.getByRole('button', { name: 'Move Ann' }).element();
-            assert.instanceOf(element, HTMLElement);
-            element.focus();
-        });
+        focus(page.getByRole('button', { name: 'Move Ann' }));
         yield* keyboard('{Enter}');
         yield* keyboard('{ArrowRight}');
         yield* Effect.promise(() => expect.poll(() => [...container.querySelectorAll(`[role='status']`)].map(({ textContent }) => textContent).join(' ')).toContain('1 row moved to position'));
@@ -510,11 +498,7 @@ it.live(
         assert.lengthOf(page.getByRole('rowgroup', { name: 'Paid' }).elements(), 1);
         assert.lengthOf(page.getByRole('row').elements(), 9);
         const handle = page.getByRole('button', { name: 'Move Customer 14' });
-        yield* Effect.sync(() => {
-            const element = handle.element();
-            assert.instanceOf(element, HTMLElement);
-            element.focus();
-        });
+        focus(handle);
         yield* keyboard('{Enter}{End}{Enter}');
         yield* expectLog('order-14 to paid, before nothing');
         yield* expectItems(container, ['order-15', 'order-16', 'order-17', 'order-18', 'order-14', 'order-19']);
@@ -532,11 +516,7 @@ it.live(
         yield* pointer({ keys: '[/MouseLeft]' });
         yield* expectLog('order-14 to paid, before order-15');
         yield* expectItems(container, ['order-14', 'order-15', 'order-16', 'order-17', 'order-18', 'order-19']);
-        yield* Effect.sync(() => {
-            const element = handle.element();
-            assert.instanceOf(element, HTMLElement);
-            element.focus();
-        });
+        focus(handle);
         yield* keyboard('{Enter}{End}{ArrowDown}{Enter}');
         yield* expectLog('order-14 to pending, before order-19');
         yield* expectItems(container, ['order-15', 'order-16', 'order-17', 'order-18', 'order-14', 'order-19']);

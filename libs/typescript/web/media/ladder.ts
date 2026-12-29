@@ -1,4 +1,4 @@
-import { Array, ByteSize, Equivalence, Number, Option, Order, Schema } from 'effect';
+import { Array, ByteSize, Equivalence, Number, Option, Schema } from 'effect';
 import { Rendition } from '#/rendition';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -15,25 +15,31 @@ class Ladder extends Schema.Class<Ladder, { readonly brand: unique symbol }>('La
     formats: Schema.NonEmptyArray(Rendition.Format).check(Schema.makeFilter((formats) => Array.dedupeWith(formats, Equivalence.Struct({ mime: Equivalence.String })).length === formats.length, { expected: 'one row per format' })),
 }) {
     nextWidth(sourceWidth: number, renditions: readonly Pick<Rendition, 'width' | 'size'>[]): Option.Option<number> {
-        const candidates = Widths.match(this.widths, {
+        return Widths.match(this.widths, {
             Layout: ({ slots, density }) => {
-                const densities = Array.range(Math.floor(density.minimum), Math.ceil(density.maximum)).map(Number.clamp(density));
-                return slots.flatMap(({ minimum, maximum }) => Array.cartesianWith([minimum, maximum], densities, (slotWidth, ratio) => Number.min(sourceWidth, Math.ceil(slotWidth * ratio))));
+                const limit = renditions.at(-1)?.width ?? Infinity;
+                const widest = (slot: number) => {
+                    const largest = Number.min(sourceWidth, Math.ceil(slot * density.maximum));
+                    const candidate = largest < limit ? largest : Math.ceil(slot * Number.max(density.minimum, Math.floor((limit - 1) / slot)));
+                    return candidate < limit ? candidate : 0;
+                };
+                return Option.liftPredicate(
+                    slots.reduce((best, { minimum, maximum }) => Math.max(best, widest(minimum), widest(maximum)), 0),
+                    (candidate) => candidate > 0,
+                );
             },
             Bytes: ({ minimumWidth, minimumStep, maximumCount }) =>
                 Array.match(renditions, {
-                    onEmpty: () => [sourceWidth],
+                    onEmpty: () => Option.some(sourceWidth),
                     onNonEmpty: (rungs) => {
                         const top = Array.headNonEmpty(rungs);
                         const last = Array.lastNonEmpty(rungs);
                         const evenStep = (ByteSize.toUnit(top.size, 'B') * (1 - (minimumWidth / top.width) ** 2)) / (maximumCount - 1);
                         const sizeRatio = 1 - Number.max(ByteSize.toUnit(minimumStep, 'B'), evenStep) / ByteSize.toUnit(last.size, 'B');
-                        return [rungs.length < maximumCount - 1 ? Number.max(minimumWidth, Math.floor(last.width * Math.sqrt(Number.max(0, sizeRatio)))) : minimumWidth];
+                        return Option.liftPredicate(rungs.length < maximumCount - 1 ? Number.max(minimumWidth, Math.floor(last.width * Math.sqrt(Number.max(0, sizeRatio)))) : minimumWidth, (candidate) => candidate < last.width);
                     },
                 }),
         });
-        const narrower = candidates.filter((candidate) => candidate < (renditions.at(-1)?.width ?? Infinity));
-        return Option.map(Option.liftPredicate(narrower, Array.isArrayNonEmpty), Array.max(Order.Number));
     }
 }
 

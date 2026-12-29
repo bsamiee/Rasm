@@ -2,7 +2,7 @@ import { type Methods, defaults, spaces } from 'colorjs.io/fn';
 import { constrain } from 'colorjs.io/src/angles.js';
 import { zdiv } from 'colorjs.io/src/util.js';
 import { fixupHueDecreasing, fixupHueIncreasing, fixupHueLonger, fixupHueShorter, interpolatorSplineBasis, interpolatorSplineBasisClosed, interpolatorSplineMonotone, interpolatorSplineMonotone2, interpolatorSplineMonotoneClosed, interpolatorSplineNatural, interpolatorSplineNaturalClosed } from 'culori/fn';
-import { bisector } from 'd3-array';
+import { bisectRight, bisector } from 'd3-array';
 import { Array, Data, Function, Number, Option, Predicate, Record, Schema, Struct } from 'effect';
 import { Color } from '#/color';
 
@@ -34,14 +34,25 @@ type Stops = Array.NonEmptyReadonlyArray<Color>;
 type Spacing = { readonly gamut?: typeof Color.Gamut.Type | undefined; readonly method?: Methods | undefined };
 
 class Gradient extends Data.Class<{ readonly colorAt: (position: number) => Color; readonly pieces: number }> {
-    static readonly piecewise = (stops: Stops, interpolate: (from: Color, into: Color) => (ratio: number) => Color): Gradient => {
+    static readonly piecewise = (stops: Stops, interpolate: (from: Color, into: Color) => (ratio: number) => Color, positionOf?: (color: Color, index: number) => number): Gradient => {
+        const positions = positionOf === undefined ? undefined : stops.map(positionOf);
         const parts = Array.window(stops, 2).map(([from, into]) => interpolate(from, into));
+        const uniform = (position: number) => {
+            const offset = Color.clampUnit(position) * parts.length;
+            return parts[Math.floor(offset)]?.(offset % 1) ?? parts.at(-1)?.(1) ?? stops[0];
+        };
         return new Gradient({
             pieces: Number.max(parts.length, 1),
-            colorAt: (position) => {
-                const offset = Color.clampUnit(position) * parts.length;
-                return Option.match(Array.get(parts, Math.floor(offset)), { onNone: () => parts.at(-1)?.(1) ?? Array.headNonEmpty(stops), onSome: (part) => part(offset % 1) });
-            },
+            colorAt:
+                positions === undefined
+                    ? uniform
+                    : (position) => {
+                          const index = bisectRight(positions, position);
+                          const from = positions[index - 1];
+                          const into = positions[index];
+                          const endpoint = index === 0 ? stops[0] : Array.lastNonEmpty(stops);
+                          return from === undefined || into === undefined ? endpoint : Array.getUnsafe(parts, index - 1)((position - from) / (into - from));
+                      },
         });
     };
 

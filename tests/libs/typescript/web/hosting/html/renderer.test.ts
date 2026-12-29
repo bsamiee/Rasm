@@ -2,6 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { ContentSecurityPolicy } from '@rasm/http/policy/content-security';
 import { ResponsePolicy } from '@rasm/http/policy/response';
+import { webHandler } from '@rasm/testing/server/web-handler';
 import { validateHtml } from '@rasm/testing/web/validate-html';
 import { HostingError } from '@rasm/web-hosting/errors';
 import { HtmlRenderer } from '@rasm/web-hosting/html/renderer';
@@ -173,10 +174,7 @@ it.effect(
     'serves a routed app under one nonce per response, with 404 for its catch-all route',
     Effect.fnUntraced(function* () {
         const pages = htmlRoutes(SiteRoute, (route, options) => HtmlRenderer.render(SitePage, { route }, { ...options, responses: ResponsePolicy.make({ contentSecurityPolicy: { 'script-src': ["'self'"] } }) })).pipe(HttpRouter.provideRequest(renderer()));
-        const { handler } = yield* Effect.acquireRelease(
-            Effect.sync(() => HttpRouter.toWebHandler(pages, { disableLogger: true })),
-            ({ dispose }) => Effect.promise(dispose),
-        );
+        const handler = yield* webHandler(pages);
         const answers = yield* Effect.forEach(['/', '/plans'], (path) =>
             Effect.promise(async () => {
                 const response = await handler(new Request(`https://drawing.example${path}`));
@@ -198,10 +196,7 @@ it.effect(
     'sends a reader on from an address that moved or holds a value no route reads, keeping the rest of its search',
     Effect.fnUntraced(function* () {
         const pages = htmlRoutes(SiteRoute, (route, options) => HtmlRenderer.render(SitePage, { route }, options)).pipe(HttpRouter.provideRequest(renderer()));
-        const { handler } = yield* Effect.acquireRelease(
-            Effect.sync(() => HttpRouter.toWebHandler(pages, { disableLogger: true })),
-            ({ dispose }) => Effect.promise(dispose),
-        );
+        const handler = yield* webHandler(pages);
         const answers = yield* Effect.forEach(['/plan?level=2&utm_source=mail', '/plan/', '/plan?level=attic&utm_source=mail'], (path) => Effect.promise(() => handler(new Request(`https://drawing.example${path}`)).then(({ status, headers }) => ({ status, location: headers.get('location') }))));
         assert.deepStrictEqual(answers, [
             { status: 200, location: null },

@@ -3,7 +3,7 @@ import { assert, layer } from '@effect/vitest';
 import { Database } from '@rasm/database/database';
 import { Pglite } from '@rasm/database/dialects/postgres/pglite';
 import { Table } from '@rasm/database/schema/table';
-import { Array, Context, Effect, Function, Layer, Predicate, Schema, Struct } from 'effect';
+import { Array, Context, Effect, Layer, Predicate, Schema, Struct } from 'effect';
 import { SqlClient, SqlError, SqlSchema } from 'effect/sql';
 import { reconciliationCases } from '#/reconciliation-cases';
 import { relationalCases } from '#/relational-cases';
@@ -77,7 +77,6 @@ const postgres = {
     check: '23514',
     unique: '23505',
     reference: '23503',
-    command: Function.identity,
     isolated: 1,
 };
 const finite = { id: 'a', ratio: 1, amount: '1', at: '2026-01-01T00:00:00.000Z' };

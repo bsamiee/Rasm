@@ -1,7 +1,7 @@
 import { ATTR_ERROR_TYPE, ATTR_RPC_METHOD, ATTR_RPC_STATUS_CODE, ATTR_RPC_SYSTEM_NAME, ERROR_TYPE_VALUE_OTHER, METRIC_RPC_SERVER_CALL_DURATION } from '@opentelemetry/semantic-conventions';
 import { RPC_SYSTEM_NAME_VALUE_JSONRPC } from '@opentelemetry/semantic-conventions/incubating';
 import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
-import { Cause, Clock, type Context, DateTime, Deferred, Duration, Effect, Exit, FiberSet, Function, Layer, Number, Option, RcMap, Record, Redacted, Ref, Result, Schema, Stream, Struct, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
+import { Cause, Clock, type Context, DateTime, Deferred, Duration, Effect, FiberSet, Function, Layer, Number, Option, RcMap, Record, Redacted, Ref, Result, Schema, Stream, Struct, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
 import { McpSchema, McpServer } from 'effect/ai';
 import { type Aead, SecureRandom } from 'effect/crypto';
 import { Jwk } from 'effect/jose';
@@ -33,7 +33,7 @@ const openServerState = Effect.fnUntraced(function* ({
 }) {
     const { targets = 256, boundaries = { min: '10 millis', max: '5 minutes' } } = metrics;
     const scheme = yield* Effect.mapError(decodeScheme(name), () => new Cause.IllegalArgumentError(`name: ${name} is no URI scheme, use letters, digits, "+", "-" and "." after a letter`));
-    const [server, scope, live, random, crypto, draining, persisted, visibility, closing, keyValue] = yield* Effect.all([
+    const [server, scope, live, random, crypto, draining, persisted, visibility, keyValue] = yield* Effect.all([
         McpServer.McpServer,
         Effect.scope,
         TxSubscriptionRef.make<Record.ReadonlyRecord<string, TxSubscriptionRef.TxSubscriptionRef<HandleState>>>({}),
@@ -42,7 +42,6 @@ const openServerState = Effect.fnUntraced(function* ({
         Deferred.make<void>(),
         Ref.make(Record.empty<string, (values: Context.Context<never>) => Effect.Effect<Schema.Json>>()),
         Ref.make<Record.ReadonlyRecord<'tools' | 'resources' | 'prompts', Record.ReadonlyRecord<string, boolean>>>({ tools: {}, resources: {}, prompts: {} }),
-        Ref.make(false),
         KeyValueStore.KeyValueStore,
     ]);
 
@@ -70,12 +69,11 @@ const openServerState = Effect.fnUntraced(function* ({
     const [stored, ended] = Record.partition(Record.getSomes(loaded), (body) => (body.used > since ? Result.succeed(body) : Result.fail(body)));
     yield* Effect.forEach(Record.keys(ended), records.remove, { discard: true });
     const last = Record.values(stored).reduce((latest, record) => record.notices.reduce((maximum, notice) => Number.max(maximum, notice.sequence), latest), 0);
-    const storedFields = Struct.keys(Struct.omit(HandleState.Stored.fields, ['state', 'running']));
     const isNewest = (id: string, { used }: HandleState) => Effect.map(readable(records.get(id), id), (record) => !Option.exists(record, (latest) => latest.used > used));
     const write = Effect.fnUntraced(
         function* (id: string, state: HandleState) {
             const values = yield* Effect.all(Record.map(yield* Ref.get(persisted), Function.apply(state.values)));
-            yield* records.set(id, { ...Struct.pick(state, storedFields), state: { ...state.undecoded, ...values }, running: state.running.map(Struct.pick(['call', 'tool'])) });
+            yield* records.set(id, state.store(values));
         },
         (writing, id, state) =>
             writing.pipe(
@@ -90,8 +88,8 @@ const openServerState = Effect.fnUntraced(function* ({
     const handles = yield* RcMap.make({
         lookup: Effect.fnUntraced(function* (id: string) {
             const [state, fibers] = yield* Effect.all([TxSubscriptionRef.make(HandleState.empty), FiberSet.make()]);
-            const settle = Effect.flatMap(Effect.all([Ref.get(closing), TxSubscriptionRef.get(state)]), ([ends, current]) => (ends ? write(id, current) : records.remove(id).pipe(Effect.when(isNewest(id, current)), Effect.ignore({ log: 'Warn' }))));
-            yield* Effect.acquireRelease(TxSubscriptionRef.update(live, Record.set(id, state)), () => Effect.andThen(TxSubscriptionRef.update(live, Record.remove(id)), settle));
+            const settle = Effect.flatMap(TxSubscriptionRef.get(state), (current) => (scope.state._tag === 'Closed' ? Effect.asVoid(write(id, current)) : records.remove(id).pipe(Effect.when(isNewest(id, current)), Effect.ignore({ log: 'Warn' }))));
+            yield* Effect.acquireRelease(TxSubscriptionRef.update(live, Record.set(id, state)), () => TxSubscriptionRef.modify(live, (refs) => (refs[id] === state ? [settle, Record.remove(refs, id)] : [Effect.void, refs])).pipe(Effect.flatten));
             yield* TxSubscriptionRef.changesStream(state).pipe(
                 Stream.prepend([HandleState.empty]),
                 Stream.changesWith(HandleState.storesAlike),
@@ -104,16 +102,12 @@ const openServerState = Effect.fnUntraced(function* ({
         }),
         idleTimeToLive: retention,
     });
-    yield* Effect.addFinalizer(() => Ref.set(closing, true));
     yield* Effect.forEach(
         Record.toEntries(stored),
         ([id, storedHandle]) =>
             Effect.gen(function* () {
                 const { state } = yield* RcMap.get(handles, id);
-                yield* TxSubscriptionRef.set(
-                    state,
-                    storedHandle.running.reduce<HandleState>((current, each, index) => current.finish(each, Exit.interrupt(), { sequence: last + index + 1, limit: notices }), HandleState.empty.with({ ...Struct.pick(storedHandle, storedFields), undecoded: storedHandle.state })),
-                );
+                yield* TxSubscriptionRef.set(state, HandleState.restore(storedHandle, last, notices));
                 yield* TxSubscriptionRef.get(state).pipe(
                     Effect.delay(storedHandle.used + lasting - opened),
                     Effect.flatMap(({ used }) => (used === storedHandle.used ? RcMap.invalidate(handles, id) : Effect.void)),
@@ -152,7 +146,7 @@ const openServerState = Effect.fnUntraced(function* ({
         draining,
         persisted,
         visibility,
-        argument,
+        decodeArgument: Schema.decodeEffect(argument),
         properties: Record.map(argument.fields, (field) => Schema.toJsonSchemaDocument(field).schema),
     };
 });

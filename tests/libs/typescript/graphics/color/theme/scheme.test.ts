@@ -28,7 +28,7 @@ const unregistered = emit({ declarations: 'unregistered' }).filter((node) => nod
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe(ColorScheme, () => {
-    it.each(['light', 'dark'] as const)('reads as a %s scheme by default, its overlays no more colorful than its canvas, its shadows deepening from ambient to key and its tints from disabled to pressed', (mode) => {
+    it.each(Struct.keys(AdaptiveColor.fields))('reads as a %s scheme by default, its overlays no more colorful than its canvas, its shadows deepening from ambient to key and its tints from disabled to pressed', (mode) => {
         const { colors } = ColorScheme.default;
         const shadows = (['shadow-ambient', 'shadow', 'shadow-key'] as const).map((token) => Number.Number(colors[token][mode].alpha));
         const tints = (['accent-tint-disabled', 'accent-tint', 'accent-tint-hover', 'accent-tint-pressed'] as const).map((token) => Number.Number(colors[token][mode].alpha));
@@ -41,13 +41,17 @@ describe(ColorScheme, () => {
 
     it.prop(
         'keeps each channel of a tone the caller names legible as an 8-bit display shows it, on every ground and tint it is read over',
-        { hue: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 360 })), mode: Schema.Literals(['light', 'dark']), contrast: ColorScheme.fields.contrast },
+        { hue: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 360 })), mode: Schema.Literals(Struct.keys(AdaptiveColor.fields)), contrast: ColorScheme.fields.contrast },
         ({ hue, mode, contrast }) => {
             const scheme = Result.getOrThrow(ColorScheme.derive({ tones: { brand: Color.of(spaces.OKLCH, [0.65, 0.16, hue]) }, contrast }));
-            const colorOf = (token: string) => Option.getOrThrow(Record.get(scheme.tokens(), token))[mode];
+            const tokens = scheme.tokens();
+            const colorOf = (token: string) => Option.getOrThrow(Record.get(tokens, token))[mode];
             const grounds = Array.map(ColorScheme.Background.literals, colorOf);
             const surfaces = [...grounds, ...Array.cartesianWith(['neutral-tint-pressed', 'accent-tint-hover', 'brand-tint', 'brand-tint-pressed'], grounds, (tint, ground) => colorOf(tint).compositeOver(ground).quantize(spaces.sRGB))];
-            const lowestContrast = (token: string, backdrops: readonly Color[]) => Number.ReducerMin.combineAll(backdrops.map((backdrop) => colorOf(token).quantize(spaces.sRGB).contrast(backdrop)));
+            const lowestContrast = (token: string, backdrops: readonly Color[]) => {
+                const foreground = colorOf(token).quantize(spaces.sRGB);
+                return Number.ReducerMin.combineAll(backdrops.map((backdrop) => foreground.contrast(backdrop)));
+            };
             const fills = ['brand-fill', 'brand-fill-hover', 'brand-fill-pressed'].map(colorOf);
             assert.isAtLeast(Number.min(lowestContrast('brand-text', surfaces), lowestContrast('brand-on-fill', fills)), contrast._tag === 'High' ? 7 : 4.5);
             assert.isAtLeast(Number.min(lowestContrast('brand-border', surfaces), lowestContrast('brand-fill', grounds)), 3);

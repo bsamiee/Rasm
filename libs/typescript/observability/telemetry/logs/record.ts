@@ -31,42 +31,27 @@ const LogRecord = {
         const resourceAttributes = { ...resource.attributes, ...Record.filter({ [ATTR_SERVICE_NAME]: resource.serviceName, [ATTR_SERVICE_VERSION]: resource.serviceVersion }, Predicate.isTruthy) };
         const serviceScope = Option.fromUndefinedOr(resourceAttributes[ATTR_SERVICE_NAME]).pipe(Option.filter(Predicate.isString), Option.filter(String.isNonEmpty));
         return Logger.make(({ cause, date, fiber, logLevel, message }: Logger.Options<unknown>) => {
-            const span = Context.getOption(fiber.context, Tracer.ParentSpan);
+            const span = Option.getOrUndefined(Context.getOption(fiber.context, Tracer.ParentSpan));
+            const scope = span?._tag === 'Span' && String.isNonEmpty(span.name) ? span.name : Option.getOrUndefined(serviceScope);
+            const trace = span && Option.getOrUndefined(HttpTraceContext.w3c(HttpTraceContext.toHeaders(span)));
             const errors = Cause.prettyErrors(cause, { includeCauseInStack: true });
+            const [first] = errors;
             const text = Array.map(Array.ensure(message), formatValue);
-            const frame = LogLevel.isGreaterThanOrEqualTo(logLevel, 'Warn') ? Option.fromUndefinedOr(fiber.getRef(References.CurrentStackFrame)) : Option.none();
+            const frame = LogLevel.isGreaterThanOrEqualTo(logLevel, 'Warn') ? fiber.getRef(References.CurrentStackFrame) : undefined;
             const eventMillis = date.getTime();
             return {
                 timestamp: date.toISOString().replace('Z', '000Z'),
                 severity_text: String.toUpperCase(logLevel),
                 severity_number: SEVERITY_NUMBERS[logLevel],
                 body: (Array.isReadonlyArrayNonEmpty(text) ? text : Array.map(errors, Struct.get('message'))).join(' '),
-                ...span.pipe(
-                    Option.filter((current) => current._tag === 'Span'),
-                    Option.map(Struct.get('name')),
-                    Option.filter(String.isNonEmpty),
-                    Option.orElse(() => serviceScope),
-                    Option.bindTo('scope'),
-                    Option.getOrUndefined,
-                ),
-                ...span.pipe(
-                    Option.map(HttpTraceContext.toHeaders),
-                    Option.flatMap(HttpTraceContext.w3c),
-                    Option.map(({ traceId, spanId, sampled }) => ({ trace_id: traceId, span_id: spanId, trace_flags: sampled ? '01' : '00' })),
-                    Option.getOrUndefined,
-                ),
+                ...(scope !== undefined && { scope }),
+                ...(trace && { trace_id: trace.traceId, span_id: trace.spanId, trace_flags: trace.sampled ? '01' : '00' }),
                 attributes: {
                     ...fiber.getRef(References.CurrentLogAnnotations),
                     'effect.fiberId': fiber.id,
                     ...Record.fromIterableWith(fiber.getRef(References.CurrentLogSpans), ([label, startTime]) => [`effect.log_span.${label}`, eventMillis - startTime]),
-                    ...Array.head(errors).pipe(
-                        Option.map((first) => ({ [ATTR_EXCEPTION_TYPE]: first.name, [ATTR_EXCEPTION_MESSAGE]: first.message, [ATTR_EXCEPTION_STACKTRACE]: errors.map((error) => error.stack ?? error.message).join('\n') })),
-                        Option.getOrUndefined,
-                    ),
-                    ...frame.pipe(
-                        Option.map((current) => ({ [ATTR_CODE_FUNCTION_NAME]: current.name, ...Option.fromUndefinedOr(current.stack()).pipe(Option.bindTo(ATTR_CODE_STACKTRACE), Option.getOrUndefined) })),
-                        Option.getOrUndefined,
-                    ),
+                    ...(first && { [ATTR_EXCEPTION_TYPE]: first.name, [ATTR_EXCEPTION_MESSAGE]: first.message, [ATTR_EXCEPTION_STACKTRACE]: errors.map((error) => error.stack ?? error.message).join('\n') }),
+                    ...(frame && { [ATTR_CODE_FUNCTION_NAME]: frame.name, ...Record.getSomes({ [ATTR_CODE_STACKTRACE]: Option.fromUndefinedOr(frame.stack()) }) }),
                 },
                 resource: resourceAttributes,
             };
@@ -85,16 +70,12 @@ const LogRecord = {
         ]
             .filter(String.isNonEmpty)
             .join(' '),
-    setting: <A>(name: string, config: (name: string) => Config.Config<A>) =>
-        config(name).pipe(
+    setting: <A>(name: string, config: Config.Config<A>) =>
+        config.pipe(
             Config.option,
             Config.map((value) => ({ value: Option.getOrUndefined(value), invalidSettings: [] })),
-            Config.orElse((error) =>
-                Config.String(name).pipe(
-                    Config.option,
-                    Config.map((value) => ({ value: undefined, invalidSettings: [{ setting: `log.${name}`, value, error }] })),
-                ),
-            ),
+            Config.orElse((error) => Config.map(Config.option(Config.String()), (value) => ({ value: undefined, invalidSettings: [{ setting: `log.${name}`, value, error }] }))),
+            Config.nested(name),
             Config.nested('log'),
         ),
     warnInvalidSettings: (invalidSettings: readonly { readonly setting: string; readonly value: Option.Option<string>; readonly error: Config.ConfigError }[] = []) =>

@@ -3,7 +3,7 @@ import type { Keymap, KeymapEvent, KeySequencePart } from '@opentui/keymap';
 import { registerBackspacePopsPendingSequence, registerEmacsBindings, registerEscapeClearsPendingSequence, registerModBindings, registerNeovimDisambiguation, registerTimedLeader, type TimedLeaderOptions } from '@opentui/keymap/addons';
 import { type BindingValue, createBindingLookup, type FormatKeySequenceOptions, formatKeySequence } from '@opentui/keymap/extras';
 import { getGraphSnapshot } from '@opentui/keymap/extras/graph';
-import { Array, Context, Effect, Formatter, Function, Number, Option, Order, pipe, Predicate, Queue, Record, Schema, Stream, Struct } from 'effect';
+import { Array, Context, Effect, FiberSet, Formatter, Function, Number, Option, Order, pipe, Predicate, Queue, Record, Schema, Stream, Struct } from 'effect';
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { Subscription } from 'effect/ui';
 
@@ -122,44 +122,36 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
         registry.set(keymapState, { hints: readHints, commands: readCommands });
     };
     const changes = yield* Queue.sliding<void>(1);
+    const log = yield* FiberSet.makeRuntime();
+    const report = ({ message }: { readonly message: string }) => {
+        log(Effect.logWarning(message));
+    };
     const announce = () => {
         publish();
         Queue.offerUnsafe(changes, undefined);
     };
-    yield* Effect.acquireRelease(
-        Effect.sync(() => [
-            ...Array.fromNullishOr(leader).map((options) => registerTimedLeader(keymap, options)),
-            registerEmacsBindings(keymap),
-            registerModBindings(keymap),
-            registerNeovimDisambiguation(keymap),
-            registerEscapeClearsPendingSequence(keymap),
-            registerBackspacePopsPendingSequence(keymap),
-            keymap.registerLayerFields({ scope: (value, context) => context.activeWhen({ get: () => reachable(value), subscribe: (onChange) => registry.subscribe(minimumScope, onChange) }) }),
-            keymap.registerBindingFields({ title: (value, context) => context.attr('title', value), typed: (_, context) => context.activeWhen({ get: () => !registry.get(isTyping), subscribe: (onChange) => registry.subscribe(isTyping, onChange) }) }),
-            keymap.appendBindingTransformer((binding, context) =>
-                Array.filter([binding], ({ sequence }) => sequence.every(({ stroke }) => !stroke.ctrl && !stroke.meta && !stroke.super && ([...stroke.name].length === 1 || EDITOR_KEYS.has(stroke.name)))).forEach((parsed) => {
-                    context.skipOriginal();
-                    context.add({ ...parsed, typed: true });
-                }),
-            ),
-            keymap.intercept('key:after', ({ handled, focused, consume }) => (handled || focused !== null || registry.get(isTyping) || reachable(0) ? undefined : consume({ preventDefault: true, stopPropagation: true }))),
-            keymap.on('state', announce),
-            keymap.on('pendingSequence', publish),
-        ]),
-        (detach) => Effect.forEach(detach, (off) => Effect.sync(off), { discard: true }),
+    const listeners = yield* Effect.acquireDisposable(Effect.sync(() => new DisposableStack()));
+    Array.fromNullishOr(leader).forEach((options) => listeners.defer(registerTimedLeader(keymap, options)));
+    listeners.defer(registerEmacsBindings(keymap));
+    listeners.defer(registerModBindings(keymap));
+    listeners.defer(registerNeovimDisambiguation(keymap));
+    listeners.defer(registerEscapeClearsPendingSequence(keymap));
+    listeners.defer(registerBackspacePopsPendingSequence(keymap));
+    listeners.defer(keymap.registerLayerFields({ scope: (value, context) => context.activeWhen({ get: () => reachable(value), subscribe: (onChange) => registry.subscribe(minimumScope, onChange) }) }));
+    listeners.defer(keymap.registerBindingFields({ title: (value, context) => context.attr('title', value), typed: (_, context) => context.activeWhen({ get: () => !registry.get(isTyping), subscribe: (onChange) => registry.subscribe(isTyping, onChange) }) }));
+    listeners.defer(
+        keymap.appendBindingTransformer((binding, context) =>
+            Array.filter([binding], ({ sequence }) => sequence.every(({ stroke }) => !stroke.ctrl && !stroke.meta && !stroke.super && ([...stroke.name].length === 1 || EDITOR_KEYS.has(stroke.name)))).forEach((parsed) => {
+                context.skipOriginal();
+                context.add({ ...parsed, typed: true });
+            }),
+        ),
     );
-    yield* Stream.callback<string>((queue) => {
-        const report = ({ message }: { readonly message: string }) => {
-            Queue.offerUnsafe(queue, message);
-        };
-        return Effect.acquireRelease(
-            Effect.sync(() => [keymap.on('warning', report), keymap.on('error', report)]),
-            (detach) => Effect.forEach(detach, (off) => Effect.sync(off), { discard: true }),
-        );
-    }).pipe(
-        Stream.runForEach((message) => Effect.logWarning(message)),
-        Effect.forkScoped({ startImmediately: true }),
-    );
+    listeners.defer(keymap.intercept('key:after', ({ handled, focused, consume }) => (handled || focused !== null || registry.get(isTyping) || reachable(0) ? undefined : consume({ preventDefault: true, stopPropagation: true }))));
+    listeners.defer(keymap.on('state', announce));
+    listeners.defer(keymap.on('pendingSequence', publish));
+    listeners.defer(keymap.on('warning', report));
+    listeners.defer(keymap.on('error', report));
     yield* Stream.fromQueue(changes).pipe(
         Stream.runForEach(() => Effect.sync(publish)),
         Effect.forkScoped({ startImmediately: true }),

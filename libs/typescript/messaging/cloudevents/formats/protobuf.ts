@@ -1,8 +1,9 @@
 import { DateTime, flow, Match, Option, Predicate, Record, Result, Schema, SchemaTransformation, Struct } from 'effect';
-import { ProtobufDescriptor, ProtobufDescriptorProto, ProtobufMessage } from 'effect/protobuf';
+import { ProtobufDescriptor, ProtobufDescriptorProto } from 'effect/protobuf';
 import { MIMEType } from 'whatwg-mimetype';
 import { CloudEvent } from '#/event';
 import { EventFormat } from '#/format';
+import { protobufDefinition } from '#/protobuf-definition';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -65,28 +66,22 @@ const Timestamp = Schema.Struct({ seconds: Schema.Int.check(Schema.isBetween({ m
 );
 const Attribute = Schema.TaggedUnion({ ce_boolean: { value: Schema.Boolean }, ce_integer: { value: Schema.Int }, ...Struct.Record(['ce_string', 'ce_uri', 'ce_uri_ref'], { value: Schema.String }), ce_bytes: { value: Schema.Uint8Array }, ce_timestamp: { value: Timestamp } });
 const EventData = Schema.TaggedUnion({ binary_data: { value: Schema.Uint8Array }, text_data: { value: Schema.String }, proto_data: { value: Schema.Struct({ type_url: Schema.String, value: Schema.Uint8Array }) } });
-const Event = Schema.Struct({ ...Struct.Record(contextFields, Schema.String), attributes: Schema.Record(Schema.String, Schema.Struct({ attr: Attribute })), data: Schema.optionalKey(EventData) });
-const Batch = Schema.Struct({ events: Schema.Array(Schema.Unknown) });
+const Message = Schema.Struct({ ...Struct.Record(contextFields, Schema.String), attributes: Schema.Record(Schema.String, Schema.Struct({ attr: Attribute })), data: Schema.optionalKey(EventData) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encodeJson = Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown));
-const encodeEvent = Schema.encodeUnknownResult(Event);
-const decodeEvent = Schema.decodeUnknownResult(Event);
-const decodeBatch = Schema.decodeUnknownResult(Batch);
-const decodeBytes = Schema.decodeUnknownResult(Schema.Uint8Array);
-
-const attributeCase = Match.type<CloudEvent['extensions'][string]>().pipe(
-    Match.when(Predicate.isBoolean, () => 'ce_boolean'),
-    Match.when(Predicate.isNumber, () => 'ce_integer'),
-    Match.when(Predicate.isUint8Array, () => 'ce_bytes'),
-    Match.when(DateTime.isDateTime, () => 'ce_timestamp'),
-    Match.orElse(() => 'ce_string'),
+const attribute = Match.fn((value: CloudEvent['extensions'][string], _name: string) => value).pipe(
+    Match.when(Predicate.isBoolean, (value) => Attribute.cases.ce_boolean.make({ value })),
+    Match.when(Predicate.isNumber, (value) => Attribute.cases.ce_integer.make({ value })),
+    Match.when(Predicate.isUint8Array, (value) => Attribute.cases.ce_bytes.make({ value })),
+    Match.when(Predicate.isString, (value, _, name) => (name === 'dataschema' ? Attribute.cases.ce_uri : Attribute.cases.ce_string).make({ value })),
+    Match.orElse((value) => Attribute.cases.ce_timestamp.make({ value })),
 );
 
 const isMessage = (contentType: unknown): contentType is string => Predicate.isString(contentType) && MIMEType.parse(contentType)?.essence === MESSAGE;
 
-const toMessage = (event: CloudEvent): Result.Result<object, unknown> =>
+const toMessage = (event: CloudEvent) =>
     Result.gen(function* () {
         const content = yield* Result.transposeMapOption(
             yield* event.payload(),
@@ -98,12 +93,11 @@ const toMessage = (event: CloudEvent): Result.Result<object, unknown> =>
         );
         const { data, ...impliedAttributes } = Option.getOrElse(content, () => ({ data: undefined }));
         const attributes: CloudEvent['extensions'] = { ...impliedAttributes, ...Struct.omit(event.attributes(), ['specversion', 'id', 'source', 'type']) };
-        return yield* encodeEvent({ ...Struct.pick(event, ['id', 'source', 'type']), spec_version: event.specversion, attributes: Record.map(attributes, (value, name) => ({ attr: { _tag: name === 'dataschema' ? 'ce_uri' : attributeCase(value), value } })), ...(data !== undefined && { data }) });
+        return { ...Struct.pick(event, ['id', 'source', 'type']), spec_version: event.specversion, attributes: Record.map(attributes, (value, name) => ({ attr: attribute(value, name) })), ...(data !== undefined && { data }) };
     });
 
-const fromMessage = (wire: unknown): Result.Result<CloudEvent, unknown> =>
+const fromMessage = ({ attributes, data, spec_version, ...context }: typeof Message.Type) =>
     Result.gen(function* () {
-        const { attributes, data, spec_version: specversion, ...context } = yield* decodeEvent(wire);
         const values = Record.map(attributes, ({ attr }) => attr.value);
         const contentType = Option.getOrUndefined(Option.filter(Record.get(values, 'datacontenttype'), Predicate.isString));
         const content = yield* Result.transposeMapOption(
@@ -114,25 +108,21 @@ const fromMessage = (wire: unknown): Result.Result<CloudEvent, unknown> =>
                 proto_data: ({ value: { type_url: typeUrl, value } }) => Result.succeed({ value, impliedAttributes: { datacontenttype: isMessage(contentType) ? contentType : MESSAGE, dataschema: typeUrl.includes('://') ? typeUrl : `https://${typeUrl}` } }),
             }),
         );
-        return yield* CloudEvent.fromAttributes({ ...values, ...Option.getOrUndefined(content)?.impliedAttributes, ...context, specversion }, Option.map(content, Struct.get('value')));
+        return yield* CloudEvent.fromAttributes({ ...values, ...Option.getOrUndefined(content)?.impliedAttributes, ...context, specversion: spec_version }, Option.map(content, Struct.get('value')));
     });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const Event = EventFormat.record(Message, fromMessage, toMessage);
+const single = protobufDefinition(descriptors.event, Event).data;
+const batch = protobufDefinition(descriptors.batch, Schema.Struct({ events: Schema.Array(Event) })).data;
+const encodeBatch = Schema.encodeResult(batch);
 const ProtobufFormat = new EventFormat({
     suffix: 'protobuf',
     subprotocol: 'cloudevents.proto',
     definition,
-    event: { encode: flow(toMessage, Result.flatMap(ProtobufMessage.encode(descriptors.event))), decode: flow(decodeBytes, Result.flatMap(ProtobufMessage.decode(descriptors.event)), Result.flatMap(fromMessage)) },
-    batch: {
-        encode: (events) => Result.flatMap(Result.all(events.map(toMessage)), (batch) => ProtobufMessage.encode(descriptors.batch)({ events: batch })),
-        decode: flow(
-            decodeBytes,
-            Result.flatMap(ProtobufMessage.decode(descriptors.batch)),
-            Result.flatMap(decodeBatch),
-            Result.flatMap(({ events }) => Result.all(events.map(fromMessage))),
-        ),
-    },
+    event: { encode: Schema.encodeResult(single), decode: Schema.decodeUnknownResult(single) },
+    batch: { encode: (events) => encodeBatch({ events }), decode: flow(Schema.decodeUnknownResult(batch), Result.map(Struct.get('events'))) },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

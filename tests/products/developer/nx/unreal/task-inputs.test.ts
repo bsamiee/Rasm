@@ -37,9 +37,8 @@ describe('@rasm/nx-unreal task hashes', () => {
         { project: 'native_lib', target: 'build', edited: { 'Engine/Engine/Build/Build.version': Formatter.formatJson({ ...ENGINE, PatchVersion: 1 }) }, changes: false },
         { project: 'Marker', target: 'test', edited: { 'Game/Source/Game/Game.cpp': '#include "Game.h"\n' }, changes: true },
     ])('$project hash changes ($changes) after editing $edited', async ({ project, target = 'build', base = {}, edited, changes }, { workspace }) => {
-        const before = await workspace.hashed({ graph: await workspace.write({ ...BASE_FILES, ...base }).graph(plugin), project, target });
-        const after = await workspace.hashed({ graph: await workspace.write(edited).graph(plugin), project, target });
+        const [before, after] = await workspace.write({ ...BASE_FILES, ...base }).hashes(plugin, { project, target }, edited);
 
-        expect(before === after).toBe(!changes);
+        expect(before !== after).toBe(changes);
     });
 });

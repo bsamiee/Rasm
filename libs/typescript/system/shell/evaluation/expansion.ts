@@ -140,7 +140,7 @@ const measure = (node: Parameters<typeof calculate>[0], from: Scope, frame: Fram
         },
         matches: (word, subject, current) => {
             const expansion = Expansion.of(word, { ...frame, role: 'Pattern', scope: current });
-            const after = [...current.errors, ...expansion.errors].reduce((prior, { origin, certain }) => prior.fail(origin, certain), expansion.scope);
+            const after = expansion.scope.withErrors([...current.errors, ...expansion.errors]);
             return [after, Option.flatMap(subject, (text) => expansion.matches(text))];
         },
     });
@@ -184,7 +184,6 @@ const look: Operator = (carry, { nestedParam, index, excl, names }, frame) => {
 // --- [OPERATORS]
 
 const keep: Operator = (carry) => carry;
-const forget: Operator = (carry) => ({ ...carry, value: carry.value.toUnknown() });
 const demand: Operator = (carry, exp, frame) => {
     const [next] = expandWord(exp.exp?.word, carry.scope, { ...frame, role: operand });
     return { ...carry, scope: next.fail(variableOrigin(carry.name), true) };
@@ -208,21 +207,41 @@ const assign: Operator = (carry, exp, frame) => {
     const scope = next.hasFailed ? next : (named ? writeVariable : unnamed)();
     return { ...carry, value: named ? value : value.toUnknown(), scope };
 };
-const test = (colon: boolean, empty: Operator, full: Operator = keep) => ({ colon, empty, full });
-const remove =
-    (cut: Parameters<Parameter['remove']>[1]): Operator =>
+const test =
+    (colon: boolean, empty: Operator, full?: Operator): Operator =>
     (carry, exp, frame) => {
+        const { scope, value } = carry;
+        return Option.match(value.isEmpty(colon, scope.dialect), {
+            onSome: (missing) => (missing ? empty : (full ?? keep))(carry, exp, frame),
+            onNone: () => {
+                const selected = (full ?? empty)(carry, exp, { ...frame, conditional: true });
+                const joined = selected.scope.hasFailed ? scope : scope.join(selected.scope);
+                const errors = selected.scope.errors.slice(scope.errors.length).map(({ origin }) => ({ origin, certain: false }));
+                return { ...carry, scope: joined.withErrors(errors), value: value.toUnknown({ origins: HashSet.union(value.origins, selected.value.origins) }) };
+            },
+        });
+    };
+const readValue =
+    (apply: Operator): Operator =>
+    (carry, exp, frame) => {
+        const { name, scope, value } = carry;
+        const unset = Option.exists(value.slots, Array.isReadonlyArrayEmpty);
+        const fails = scope.dialect.options.nounset && !exp.isSet && !value.list && (unset || Option.isNone(value.slots));
+        const next = fails ? { ...carry, scope: scope.fail(variableOrigin(name), unset) } : carry;
+        return next.scope.hasFailed ? next : apply(next, exp, frame);
+    };
+const forget = readValue((carry) => ({ ...carry, value: carry.value.toUnknown() }));
+const remove = (cut: Parameters<Parameter['remove']>[1]): Operator =>
+    readValue((carry, exp, frame) => {
         const role = roles.Pattern();
         const [scope, tokens] = expandParts(exp.exp?.word?.parts ?? [], carry.scope, { ...frame, role, quoted: false, result: false });
         const pattern = fieldOf(tokens.filter(isWritten), scope.dialect, role.glob);
         return { ...carry, scope, value: carry.value.remove(pattern, cut) };
-    };
-const support =
-    (feature: Parameters<Dialect['supports']>[0], change: (value: Parameter, exp: ParamExp) => Parameter): Operator =>
-    (carry, exp) =>
-        carry.scope.dialect.supports(feature) ? { ...carry, value: change(carry.value, exp) } : { ...carry, value: carry.value.toUnknown(), scope: carry.scope.fail(Origin.Unsupported(), true) };
+    });
+const support = (feature: Parameters<Dialect['supports']>[0], change: (value: Parameter, exp: ParamExp) => Parameter): Operator =>
+    readValue((carry, exp) => (carry.scope.dialect.supports(feature) ? { ...carry, value: change(carry.value, exp) } : { ...carry, value: carry.value.toUnknown(), scope: carry.scope.fail(Origin.Unsupported(), true) }));
 const recase = (change: (text: string) => string) => support('caseModification', (value, exp) => (exp.exp?.word === null ? value.recase(change) : value.toUnknown()));
-const operators: Record<ParExpOperator, Operator | ReturnType<typeof test>> = {
+const operators: Record<ParExpOperator, Operator> = {
     [ParExpOperator.DefaultUnset]: test(false, substitute),
     [ParExpOperator.DefaultUnsetOrNull]: test(true, substitute),
     [ParExpOperator.AlternateUnset]: test(false, omit, substitute),
@@ -281,32 +300,12 @@ const replace: Operator = (carry, { repl }, frame) => {
     const mode = Record.get(anchors, lexicalAnchor || expandedAnchor).pipe(Option.getOrElse(() => (every ? 'All' : 'First')));
     return { ...carry, scope, value: carry.value.replace(pattern, mode, (match) => Option.map(compiled, (pieces) => pieces.map((piece) => piece(match)).join('')), dialect) };
 };
-const operate: Operator = (carry, exp, frame) => {
-    const { name, scope, value } = carry;
-    const operation = exp.exp === null ? keep : operators[exp.exp.op];
-    const read = (apply: Operator) => {
-        const unset = Option.exists(value.items, Array.isReadonlyArrayEmpty);
-        const fails = scope.dialect.options.nounset && !exp.isSet && !value.list && (unset || Option.isNone(value.items));
-        const next = fails ? { ...carry, scope: scope.fail(variableOrigin(name), unset) } : carry;
-        return next.scope.hasFailed ? next : apply(next, exp, frame);
-    };
-    const choose = ({ colon, empty, full }: ReturnType<typeof test>) =>
-        Option.match(value.isEmpty(colon, scope.dialect), {
-            onSome: (missing) => (missing ? empty : full)(carry, exp, frame),
-            onNone: () => {
-                const selected = (full === keep ? empty : full)(carry, exp, { ...frame, conditional: true });
-                const joined = selected.scope.hasFailed ? scope : scope.join(selected.scope);
-                const after = selected.scope.errors.slice(scope.errors.length).reduce((current, { origin }) => current.fail(origin, false), joined);
-                return { ...carry, scope: after, value: value.toUnknown({ origins: HashSet.union(value.origins, selected.value.origins) }) };
-            },
-        });
-    return 'colon' in operation ? choose(operation) : read(operation);
-};
+const lookup = readValue(keep);
 const resolve = (exp: ParamExp, from: Scope, frame: Frame, trail: readonly string[] = []): Carry => {
     const letters = [...exp.modifiers.map(({ value }) => value), ...trail];
     const flags = exp.flags?.value ?? '';
     const initial = { ...from.select(exp.param?.value ?? ''), scope: from };
-    const steps = [look, operate, ...(exp.slice === null ? [] : [slice]), ...(exp.repl === null ? [] : [replace])];
+    const steps = [look, exp.exp === null ? lookup : operators[exp.exp.op], ...(exp.slice === null ? [] : [slice]), ...(exp.repl === null ? [] : [replace])];
     const carry = steps.reduce<Carry>((current, step) => (current.scope.hasFailed ? current : step(current, exp, frame)), initial);
     const partial = exp.width || exp.rcExpand === 1 || exp.subscripts.length > 0 || (exp.names !== ParNamesOperator.None && !exp.excl);
     const plain = !partial && letters.length === 0 && flags === '' && !exp.length && !exp.isSet;

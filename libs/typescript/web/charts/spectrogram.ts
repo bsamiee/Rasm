@@ -1,15 +1,14 @@
 import { translate } from '@rasm/intl/translate';
 import { Pacing } from '@rasm/web-effects/pacing';
+import { Paint } from '@rasm/web-effects/paint';
 import { Move } from '@rasm/web-interaction/pointer/move';
 import { SynchronousStream } from '@rasm/web-interaction/synchronous-stream';
-import { Array, Clock, Duration, Effect, Equal, Function, Number, Predicate, Queue, Ref, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Clock, Duration, Effect, Equal, Number, Predicate, Queue, Ref, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlKeyboard } from 'effect/ui/html';
 import { ChartProvider } from '#/provider';
 
 // --- [VALUES] --------------------------------------------------------------------------
-
-const SHADES = 256;
 
 const SEMITONE = 2 ** (1 / 12);
 
@@ -86,7 +85,7 @@ const resample = (previous: History, { columns, bins, step }: Pick<History, 'col
 const Draw = Mount.makeStream('Spectrogram', { args: { look: Look, cursor: Schema.NullOr(Cursor), paused: Schema.Boolean, hasMotion: Schema.Boolean } }, (canvas: HTMLCanvasElement, first, changes) =>
     Effect.gen(function* () {
         const painter = yield* Effect.fromNullishOr(canvas.getContext('2d'));
-        const palette = yield* Effect.fromNullishOr(new OffscreenCanvas(SHADES, 1).getContext('2d', { willReadFrequently: true }));
+        const palette = yield* Effect.fromNullishOr(new OffscreenCanvas(Paint.levels + 1, 1).getContext('2d', { willReadFrequently: true }));
         const cursorRef = yield* Ref.make(first.cursor);
         const history = yield* Ref.make<History>({ levels: new Float32Array(0), columns: 0, bins: 0, step: 1, until: yield* Clock.currentTimeMillis });
 
@@ -100,7 +99,11 @@ const Draw = Mount.makeStream('Spectrogram', { args: { look: Look, cursor: Schem
             return Message.Heard({ level: Number.Number.isFinite(level) ? level : null });
         });
 
-        const play = ({ look, paused, hasMotion }: Pick<typeof first, 'look' | 'paused' | 'hasMotion'>, box: { readonly width: number; readonly height: number; readonly ratio: number }, tier: { readonly rate: number; readonly scale: number; readonly slow: Effect.Effect<void> }) => {
+        const scenes = changes.pipe(
+            Stream.map(({ look, paused, hasMotion }) => ({ look, paused, hasMotion, margin: '0px' })),
+            Stream.changes,
+        );
+        const playback = Pacing.playWhileVisible(canvas, scenes, ({ look, paused, hasMotion }, box, tier) => {
             const { source, duration, decibels } = look;
             const bins = source.frequencyBinCount;
             const nyquist = source.context.sampleRate / 2;
@@ -108,26 +111,28 @@ const Draw = Mount.makeStream('Spectrogram', { args: { look: Look, cursor: Schem
             const columns = pixelsOf(box.width);
             const rows = pixelsOf(box.height);
             const step = Duration.toMillis(duration) / columns;
+            const sounding = new Float32Array(bins);
+            const offsets = Array.makeBy(Math.min(columns, Math.ceil((1000 * bins) / nyquist / step)), (index) => (columns - 1 - index) * bins);
             const pitch = pitchOf(look);
             const reach = (pitchShare: number) => Number.clamp((pitch.frequencyAt(pitchShare) / nyquist) * bins, { minimum: 0, maximum: bins - 1 });
             const lines = Array.makeBy(rows, (row) => [reach(1 - (row + 1) / rows), reach(1 - row / rows)] as const);
             const style = getComputedStyle(canvas);
 
             const shadesOf = (ramp: string) => {
-                const colors = ramp.match(/[\w#\-]+(?:\([^\)]*\))?/gv) ?? [];
-                const gradient = palette.createLinearGradient(0, 0, SHADES, 0);
+                const colors = Paint.rampColors(ramp);
+                const { width, height } = palette.canvas;
+                const gradient = palette.createLinearGradient(0, 0, width, 0);
                 colors.forEach((color, index) => gradient.addColorStop(index / Math.max(1, colors.length - 1), color));
-                Object.assign(palette, { fillStyle: gradient }).fillRect(0, 0, SHADES, 1);
-                return new Uint32Array(palette.getImageData(0, 0, SHADES, 1).data.buffer);
+                Object.assign(palette, { fillStyle: gradient, globalCompositeOperation: 'copy' }).fillRect(0, 0, width, height);
+                return new Uint32Array(palette.getImageData(0, 0, width, height).data.buffer);
             };
 
-            const paint = (levels: Float32Array, ramp: string, width: number) => {
-                const shades = shadesOf(ramp);
+            const paint = (levels: Float32Array, shades: Uint32Array, width: number) => {
                 const pixels = Uint32Array.from({ length: width * rows }, (_, index) => {
                     const start = (columns - width + (index % width)) * bins;
                     const [from, to] = lines[Math.floor(index / width)] ?? [0, 0];
                     const share = (loudest(levels, start + from, start + to) - decibels.low) / (decibels.high - decibels.low);
-                    return shades[Math.round(Number.clamp(share, { minimum: 0, maximum: 1 }) * (SHADES - 1))] ?? 0;
+                    return shades[Math.round(Number.clamp(share, { minimum: 0, maximum: 1 }) * (shades.length - 1))] ?? 0;
                 });
                 painter.globalCompositeOperation = 'copy';
                 painter.drawImage(canvas, -width, 0);
@@ -136,43 +141,43 @@ const Draw = Mount.makeStream('Spectrogram', { args: { look: Look, cursor: Schem
 
             return Stream.callback<typeof Message.Type>(
                 Effect.fnUntraced(function* (messages) {
-                    const painted = yield* Ref.make('');
+                    const painted = yield* Ref.make<{ readonly ramp: string; readonly shades: Uint32Array } | undefined>(undefined);
                     yield* Ref.update(history, (previous) => (previous.columns === columns && previous.bins === bins && previous.step === step ? previous : resample(previous, { columns, bins, step })));
                     Object.assign(canvas, { width: columns, height: rows });
 
                     const draw = Effect.gen(function* () {
                         const now = yield* Clock.currentTimeMillis;
-                        const { levels, until } = yield* Ref.get(history);
-                        const steps = paused ? 0 : Math.floor((now - until) / step);
+                        const current = yield* Ref.get(history);
+                        const { levels, until } = current;
+                        const steps = paused ? 0 : Math.max(0, Math.floor((now - until) / step));
                         const passed = Math.min(columns, steps);
-                        const sounding = new Float32Array(bins);
-                        source.getFloatFrequencyData(sounding);
-                        levels.copyWithin(0, passed * bins).fill(Number.Number.NaN, (columns - passed) * bins);
-                        Array.makeBy(columns, Function.identity)
-                            .slice(columns - Math.min(passed, Math.ceil((1000 * bins) / nyquist / step)))
-                            .forEach((column) => levels.set(sounding, column * bins));
                         const nextUntil = until + steps * step;
-                        yield* Ref.update(history, (previous) => ({ ...previous, until: nextUntil }));
+                        yield* passed > 0
+                            ? Effect.suspend(() => {
+                                  source.getFloatFrequencyData(sounding);
+                                  levels.copyWithin(0, passed * bins).fill(Number.Number.NaN, (columns - passed) * bins);
+                                  offsets
+                                      .values()
+                                      .take(passed)
+                                      .forEach((offset) => levels.set(sounding, offset));
+                                  return Ref.set(history, { ...current, until: nextUntil });
+                              })
+                            : Effect.void;
                         const ramp = style.getPropertyValue('--chart-ramp');
-                        const restyled = ramp !== (yield* Ref.getAndSet(painted, ramp));
+                        const previous = yield* Ref.get(painted);
+                        const restyled = previous?.ramp !== ramp;
+                        const shades = restyled ? shadesOf(ramp) : previous.shades;
+                        yield* restyled ? Ref.set(painted, { ramp, shades }) : Effect.void;
                         const turned = !hasMotion && Math.floor(nextUntil / 1000) > Math.floor(until / 1000);
                         const width = restyled || turned ? columns : Number.multiply(passed, globalThis.Number(hasMotion));
-                        yield* Effect.when(
-                            Effect.sync(() => paint(levels, ramp, width)),
-                            Effect.succeed(width > 0),
-                        );
+                        yield* width > 0 ? Effect.sync(() => paint(levels, shades, width)) : Effect.void;
                         yield* Queue.offer(messages, yield* readLevel(look));
                         return { works: !paused, behind: false };
                     });
                     return yield* Pacing.frames(tier, Pacing.styleChanges(canvas), () => draw);
                 }),
             ).pipe(Stream.changes);
-        };
-
-        const scenes = changes.pipe(
-            Stream.map(({ look, paused, hasMotion }) => ({ look, paused, hasMotion, margin: '0px' })),
-            Stream.changes,
-        );
+        });
         const moves = Move.stream(canvas, { hover: true }).pipe(
             Stream.map((event) => {
                 const { clientWidth, clientHeight } = canvas;
@@ -183,7 +188,7 @@ const Draw = Mount.makeStream('Spectrogram', { args: { look: Look, cursor: Schem
             Stream.changesWith((one, other) => Equal.equals(one.cursor, other.cursor)),
             Stream.mapEffect(({ cursor, look }) => Effect.andThen(Ref.set(cursorRef, cursor), readLevel(look))),
         );
-        return SynchronousStream.merge<typeof Message.Type, never, never>([Pacing.playWhileVisible(canvas, scenes, play), moves, readings]);
+        return SynchronousStream.merge<typeof Message.Type, never, never>([playback, moves, readings]);
     }).pipe(Effect.orDie, Stream.unwrap),
 );
 

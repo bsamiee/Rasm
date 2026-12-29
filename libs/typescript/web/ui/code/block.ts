@@ -1,7 +1,7 @@
 import type { Format } from '@rasm/intl/format';
 import { translate } from '@rasm/intl/translate';
 import { FollowEnd } from '@rasm/web-interaction/scroll/follow-end';
-import { Array, Effect, Match, Option, Record, Schema } from 'effect';
+import { Array, Effect, Function, Match, Option, Record, Schema } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { Command, Mount, Query, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
@@ -144,20 +144,25 @@ const CodeRef = Html.ref('CodeBlockCode', 'pre');
 
 const focusCode = Command.asNoop(HtmlCommand.Focus.make({ ref: CodeRef, options: { preventScroll: true } }));
 
-const parseSource = ({ code, language = '', meta }: Pick<typeof Props.Type, 'code' | 'language' | 'meta'>) => (meta === undefined ? { language, code, marks: [] } : { language, ...parseCommentNotation(code) });
-
-const getHighlightArgs = ({ streaming = false, ...props }: typeof Props.Type) => {
-    const { language, code } = parseSource(props);
-    return { language, code: streaming && language !== 'ansi' ? code.slice(0, code.lastIndexOf('\n') + 1) : code };
-};
+const parseSource = Function.memoize(({ code: input, language = '', meta, streaming, label, marks = [] }: typeof Props.Type) => {
+    const { code, marks: comments } = meta === undefined ? { code: input, marks: [] } : parseCommentNotation(input);
+    const fence = parseFenceMeta(meta ?? '', code);
+    return {
+        language,
+        code,
+        title: label ?? fence.title?.['double'] ?? fence.title?.['single'] ?? fence.title?.['bare'],
+        marksByLine: CodeLine.groupMarks(code, [...marks, ...comments, ...fence.marks]),
+        highlight: { language, code: streaming === true && language !== 'ansi' ? code.slice(0, code.lastIndexOf('\n') + 1) : code },
+    };
+});
 
 const reconcileLines = (previousLines: readonly Line[], { language, code }: ReturnType<typeof parseSource>): readonly Line[] =>
     CodeLine.splitLines(code).map((source, index) => {
         const text = language === 'ansi' ? Ansi.toPlainText(source) : source;
         const line = previousLines[index] ?? CodeLine.fromText('');
-        const unchangedLine = text.startsWith(CodeLine.toText(line)) ? line : CodeLine.fromText('');
-        const addedLine = CodeLine.fromText(text.slice(CodeLine.toText(unchangedLine).length));
-        return addedLine.length === 0 ? unchangedLine : [...unchangedLine, ...addedLine];
+        const prefix = CodeLine.toText(line);
+        const complete = text === prefix ? line : CodeLine.fromText(text);
+        return text.length > prefix.length && text.startsWith(prefix) ? [...line, ...CodeLine.fromText(text.slice(prefix.length))] : complete;
     });
 
 const renderLine = <Msg>(h: Html.H<Msg>, line: Line, marks: Marks, number: number, isLast: boolean) => {
@@ -174,7 +179,7 @@ const Block = Html.component({
     model: Schema.Struct({ copyState: CopyState, isExpanded: Schema.Boolean, followsEnd: Schema.Boolean }),
     message: Message,
     reads: Localized.reads,
-    queries: { lines: { query: HighlightCode, args: ({ props }) => getHighlightArgs(props), restore: false } },
+    queries: { lines: { query: HighlightCode, args: ({ props }) => parseSource(props).highlight, restore: false } },
 }).make({
     init: () => ({ copyState: 'idle' as const, isExpanded: false, followsEnd: true }),
     update: {
@@ -189,15 +194,14 @@ const Block = Html.component({
         FollowChanged: ($, { followsEnd }) => $.evolve({ followsEnd }),
     },
     view: (h, { copyState, isExpanded, followsEnd }) => {
-        const { meta = '', label, marks = [], lineNumbers = false, lineWrapping = false, collapsed, streaming = false } = h.props;
+        const { lineNumbers = false, lineWrapping = false, collapsed, streaming = false } = h.props;
         const text = messages(h.reads.locale);
         const source = parseSource(h.props);
-        const fence = parseFenceMeta(meta, source.code);
+        const { title, marksByLine } = source;
         const lines = reconcileLines(
             Option.getOrElse(AsyncResult.value(h.queries.lines), (): readonly Line[] => []),
             source,
         );
-        const marksByLine = CodeLine.groupMarks(source.code, [...marks, ...source.marks, ...fence.marks]);
         const hiddenCount = collapsed === undefined || isExpanded ? 0 : Math.max(0, lines.length - collapsed.lineCount);
         const startIndex = collapsed?.from === 'end' ? hiddenCount : 0;
         const end = startIndex + lines.length - hiddenCount;
@@ -210,7 +214,6 @@ const Block = Html.component({
                   ] as const)
                 : Option.none(),
         );
-        const title = label ?? fence.title?.['double'] ?? fence.title?.['single'] ?? fence.title?.['bare'];
         const expandButton = hiddenCount === 0 ? undefined : h.button.key('all').attrs({ class: 'part-CodeBlock-expand', type: 'button' }).on('click', Message.Expanded()).children(text.expand(lines.length));
         const code = h.code.children(
             chunks.map(({ start, stop }, index) =>

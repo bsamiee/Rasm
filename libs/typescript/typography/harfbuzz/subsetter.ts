@@ -9,26 +9,22 @@ import { Symbols } from '#/symbols';
 type SubsetMemory = Memory<(typeof Symbols.reactor)[number]>;
 
 class Owned {
-    static readonly #registry = new FinalizationRegistry<() => void>((release) => {
-        release();
+    static readonly #registry = new FinalizationRegistry<DisposableStack>((resources) => {
+        resources.dispose();
     });
+    readonly #resources = new DisposableStack();
     protected readonly memory: SubsetMemory;
     readonly ptr: number;
-    readonly #release: () => void;
 
     constructor(memory: SubsetMemory, ptr: number, release: Extract<(typeof Symbols.reactor)[number], `${string}_destroy`>) {
         this.memory = memory;
-        this.ptr = ptr;
-        this.#release = () => {
-            memory.calls[release](ptr);
-        };
-        Owned.#registry.register(this, this.#release, this);
+        this.ptr = Memory.adopt(this.#resources, ptr, memory.calls[release]);
+        Owned.#registry.register(this, this.#resources, this);
     }
 
     [Symbol.dispose](): void {
-        if (Owned.#registry.unregister(this)) {
-            this.#release();
-        }
+        Owned.#registry.unregister(this);
+        this.#resources.dispose();
     }
 }
 
@@ -47,45 +43,35 @@ class SubsetFace extends Owned {
     }
 }
 
-class SubsetSet {
-    readonly #memory: SubsetMemory;
-    readonly #ptr: number;
-
-    constructor(memory: SubsetMemory, ptr: number) {
-        this.#memory = memory;
-        this.#ptr = ptr;
-    }
-
-    add(values: Iterable<number> | readonly string[]): void {
-        this.#each(this.#memory.calls.hb_set_add, values);
-    }
-
-    delete(values: Iterable<number> | readonly string[]): void {
-        this.#each(this.#memory.calls.hb_set_del, values);
-    }
-
-    clear(): void {
-        this.#memory.calls.hb_set_clear(this.#ptr);
-    }
-
-    invert(): void {
-        this.#memory.calls.hb_set_invert(this.#ptr);
-    }
-
-    values(): Uint32Array | undefined {
-        return this.#memory.calls.hb_set_is_inverted(this.#ptr) === 0 ? this.#memory.set(this.#ptr) : undefined;
-    }
-
-    #each(call: SubsetMemory['calls']['hb_set_add'], values: Iterable<number | string>): void {
-        Iterator.from(values).forEach((value) => {
-            call(this.#ptr, Predicate.isString(value) ? Memory.tag(value) : value);
-        });
-    }
-}
-
 class SubsetInput extends Owned {
-    set(kind: SubsetSets): SubsetSet {
-        return new SubsetSet(this.memory, this.memory.calls.hb_subset_input_set(this.ptr, kind));
+    set(kind: SubsetSets) {
+        const set = this.memory.calls.hb_subset_input_set(this.ptr, kind);
+        const change = (call: SubsetMemory['calls']['hb_set_add'], values: Iterable<number | string>) =>
+            Iterator.from(values).forEach((value) => {
+                call(set, Predicate.isString(value) ? Memory.tag(value) : value);
+            });
+        const add = (values: Iterable<number | string>) => change(this.memory.calls.hb_set_add, values);
+        const clear = () => {
+            this.memory.calls.hb_set_clear(set);
+        };
+        const invert = () => {
+            this.memory.calls.hb_set_invert(set);
+        };
+        return {
+            add,
+            delete: (values: Iterable<number | string>) => change(this.memory.calls.hb_set_del, values),
+            clear,
+            invert,
+            replace: (values: Iterable<number | string>) => {
+                clear();
+                add(values);
+            },
+            all: () => {
+                clear();
+                invert();
+            },
+            values: () => (this.memory.calls.hb_set_is_inverted(set) === 0 ? this.memory.set(set) : undefined),
+        };
     }
 
     getFlags(): number {
@@ -103,10 +89,8 @@ class SubsetInput extends Owned {
     overrideName(name: number, text?: string, { platform = 3, encoding = 1, language = 0x04_09 }: { readonly platform?: number; readonly encoding?: number; readonly language?: number } = {}): boolean {
         const { calls } = this.memory;
         const bytes = ENCODER.encode(text);
-        const pointer = this.memory.write(bytes);
-        const isOverridden = calls.hb_subset_input_override_name_table(this.ptr, name, platform, encoding, language, pointer, bytes.byteLength) !== 0;
-        calls.free(pointer);
-        return isOverridden;
+        using scope = new DisposableStack();
+        return calls.hb_subset_input_override_name_table(this.ptr, name, platform, encoding, language, Memory.adopt(scope, this.memory.write(bytes), calls.free), bytes.byteLength) !== 0;
     }
 
     // --- [AXES]
@@ -124,10 +108,7 @@ class SubsetInput extends Owned {
     }
 
     getAxisRange(tag: string): Readonly<Record<'min' | 'default' | 'max', number>> | undefined {
-        return this.memory.outputs(this.memory.calls.hb_subset_input_get_axis_range, [this.ptr, Memory.tag(tag)], 3, (buffer) => {
-            const [min = 0, max = 0, middle = 0] = new Float32Array(buffer);
-            return { min, default: middle, max };
-        });
+        return this.memory.outputs(this.memory.calls.hb_subset_input_get_axis_range, [this.ptr, Memory.tag(tag)], 3, ([min = 0, max = 0, middle = 0]) => ({ min, default: middle, max }), Float32Array);
     }
 
     setAxisRange(face: SubsetFace, tag: string, { min = Number.NaN, default: middle = Number.NaN, max = Number.NaN }: Readonly<Partial<Record<'min' | 'default' | 'max', number | undefined>>>): boolean {
@@ -179,10 +160,9 @@ class Subsetter {
     createFace(data: Uint8Array, index = 0): SubsetFace {
         const { calls } = this.#memory;
         const pointer = this.#memory.write(data);
-        const blob = calls.hb_blob_create(pointer, data.byteLength, MemoryMode.WRITABLE, pointer, this.#free);
-        const face = calls.hb_face_create(blob, index);
-        calls.hb_blob_destroy(blob);
-        return new SubsetFace(this.#memory, face, 'hb_face_destroy');
+        using scope = new DisposableStack();
+        const blob = Memory.adopt(scope, calls.hb_blob_create(pointer, data.byteLength, MemoryMode.WRITABLE, pointer, this.#free), calls.hb_blob_destroy);
+        return new SubsetFace(this.#memory, calls.hb_face_create(blob, index), 'hb_face_destroy');
     }
 
     createInput(): SubsetInput | undefined {
@@ -198,9 +178,8 @@ const ENCODER = new TextEncoder();
 const decodeTable = Schema.decodeUnknownSync(Schema.Struct({ __indirect_function_table: Schema.instanceOf(WebAssembly.Table) }));
 
 const file = (memory: SubsetMemory, face: number): Uint8Array | undefined => {
-    const data = face === 0 ? undefined : memory.blob(memory.calls.hb_face_reference_blob(face));
-    memory.calls.hb_face_destroy(face);
-    return data;
+    using scope = new DisposableStack();
+    return face === 0 ? undefined : memory.blob(memory.calls.hb_face_reference_blob(Memory.adopt(scope, face, memory.calls.hb_face_destroy)));
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

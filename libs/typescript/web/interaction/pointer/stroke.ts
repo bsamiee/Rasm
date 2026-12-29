@@ -87,7 +87,7 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stre
             onFlush: (drawing, { disabled }) => (disabled === true ? stop(drawing, 'disabled') : undefined),
             draw: ({ pointerId }, before, { tools = Tool.literals, disabled = false }) => {
                 node.style.setProperty('touch-action', !disabled && tools.includes('touch') ? 'pinch-zoom' : null);
-                UndefinedOr.map(pointerId === before.pointerId ? undefined : pointerId, (id) => node.setPointerCapture(id));
+                Move.capture(node, pointerId, before.pointerId);
             },
             clear: () => {
                 node.style.removeProperty('touch-action');

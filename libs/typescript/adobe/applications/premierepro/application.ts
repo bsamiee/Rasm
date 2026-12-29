@@ -8,7 +8,7 @@ import { SearchError } from '@rasm/search/errors';
 import { UxpApplication } from '@rasm/uxp/application';
 import { UxpHost } from '@rasm/uxp/host';
 import type { File } from 'adobe:uxp';
-import { Array, Context, Effect, Layer, MutableRef, Option, Predicate, Schema, Stream, Struct } from 'effect';
+import { Array, Context, Effect, MutableRef, Option, Predicate, Schema, Stream, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -108,7 +108,7 @@ class PremierePro extends Context.Service<PremierePro>()('@rasm/premierepro/appl
 
     // --- [LAYER]
 
-    static readonly layer = UxpApplication.layer({ execute: PremierePro.execute, render: PremierePro.render, events: PremierePro.events }).pipe(Layer.provideMerge(Layer.effect(PremierePro, PremierePro.make)));
+    static readonly layer = UxpApplication.host(this);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -9,7 +9,7 @@ interface Write {
     readonly key: string;
     readonly value: unknown;
     readonly path: string;
-    readonly prior: { readonly readable: false } | { readonly readable: true; readonly value: unknown };
+    readonly prior: { readonly value: unknown } | undefined;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -21,30 +21,13 @@ const recover = <A, B>(run: () => A, onError: (error: unknown) => B): A | B => {
         return onError(error);
     }
 };
+const attempt = <A>(read: () => A) => recover(read, () => undefined);
 const isObject = (value: unknown): value is Readonly<Record<string, unknown>> => (typeof value === 'object' || typeof value === 'function') && value !== null;
-const isArray = (value: unknown): value is readonly unknown[] =>
-    recover(
-        () => Array.isArray(value),
-        () => false,
-    );
+const isArray = (value: unknown): value is readonly unknown[] => attempt(() => Array.isArray(value)) ?? false;
 const isSafeInt = (value: unknown): value is number => typeof value === 'number' && isFinite(value) && Math.floor(value) === value && Math.abs(value) <= 9_007_199_254_740_991;
-const tagOf = (value: unknown): string =>
-    recover(
-        () => Object.prototype.toString.call(value),
-        () => '[object]',
-    );
-const textOf = (value: unknown): string =>
-    recover(
-        () => String(value),
-        () => tagOf(value),
-    );
-const read = (value: unknown, key: string): unknown =>
-    isObject(value)
-        ? recover(
-              () => value[key],
-              () => undefined,
-          )
-        : undefined;
+const tagOf = (value: unknown): string => attempt(() => Object.prototype.toString.call(value)) ?? '[object]';
+const textOf = (value: unknown): string => attempt(() => String(value)) ?? tagOf(value);
+const read = (value: unknown, key: string): unknown => (isObject(value) ? attempt(() => value[key]) : undefined);
 const quote = (text: string) => `"${text.replace(/[^ !#-[\]-~]/g, (character) => `\\u${(character.charCodeAt(0) + 0x1_00_00).toString(16).slice(1)}`)}"`;
 const stringify = (value: Schema.Json | undefined): string =>
     isArray(value)
@@ -56,7 +39,6 @@ const stringify = (value: Schema.Json | undefined): string =>
           : typeof value === 'string'
             ? quote(value)
             : String(value);
-const messageOf = (error: unknown): string => textOf(read(error, 'message') ?? error);
 const isWritable = (owner: unknown, key: string): boolean => {
     const descriptor = isObject(owner) ? Object.getOwnPropertyDescriptor(owner, key) : undefined;
     const next: unknown = isObject(owner) && descriptor === undefined ? Object.getPrototypeOf(owner) : owner;
@@ -67,23 +49,19 @@ const assign = ({ target, key, value, path }: Pick<Write, 'target' | 'key' | 'va
         (target as Record<string, unknown>)[key] = value;
         return [];
     };
-    const isAssignable = recover(
-        () => isWritable(target, key),
-        () => true,
-    );
-    return key === '__proto__' ? [`${path}: forbidden property`] : isAssignable ? recover(write, (error) => [`${path}: ${messageOf(error)}`]) : [`${path}: property is read-only`];
+    const forbidden = key === '__proto__';
+    const writable = !forbidden && (attempt(() => isWritable(target, key)) ?? true);
+    const refusal = forbidden ? 'forbidden property' : 'property is read-only';
+    return writable ? recover(write, (error) => [`${path}: ${textOf(read(error, 'message') ?? error)}`]) : [`${path}: ${refusal}`];
 };
 const collect = (target: object, values: Readonly<Record<string, unknown>>, prefix: string): readonly Write[] =>
     Object.keys(values)
-        .filter((key) => values[key] !== undefined)
-        .reduce<readonly Write[]>((all, key) => {
-            const value = values[key];
+        .map((key) => ({ key, value: values[key] }))
+        .filter(({ value }) => value !== undefined)
+        .reduce<readonly Write[]>((all, { key, value }) => {
             const path = `${prefix}${key}`;
-            const prior: Write['prior'] = recover(
-                () => ({ readable: true, value: (target as Readonly<Record<string, unknown>>)[key] }) as const,
-                () => ({ readable: false }) as const,
-            );
-            return key !== '__proto__' && key !== 'constructor' && key !== 'prototype' && prior.readable && typeof prior.value === 'object' && prior.value !== null && !isArray(prior.value) && isObject(value) && isRecord(value)
+            const prior = attempt(() => ({ value: (target as Readonly<Record<string, unknown>>)[key] }));
+            return key !== '__proto__' && key !== 'constructor' && key !== 'prototype' && prior !== undefined && typeof prior.value === 'object' && prior.value !== null && !isArray(prior.value) && isObject(value) && isRecord(value)
                 ? all.concat(collect(prior.value, value, `${path}.`))
                 : all.concat([{ target, key, value, path, prior }]);
         }, []);
@@ -98,12 +76,12 @@ const ScriptRuntime = {
             const number = read(error, 'number');
             const line = read(error, 'line');
             const throwLine = isSafeInt(line) ? line : read(error, 'lineNumber');
-            return stringify(tag === 'IllegalArgument' && typeof message === 'string' ? { _tag: 'IllegalArgument', message } : encode({ _tag: 'Thrown', message: messageOf(error), number: typeof number === 'number' && isFinite(number) ? number : undefined, line: isSafeInt(throwLine) ? throwLine : undefined }));
+            return stringify(tag === 'IllegalArgument' && typeof message === 'string' ? { _tag: 'IllegalArgument', message } : encode({ _tag: 'Thrown', message: textOf(message ?? error), number: typeof number === 'number' && isFinite(number) ? number : undefined, line: isSafeInt(throwLine) ? throwLine : undefined }));
         }
     },
     preserve: <A>(target: object, values: Readonly<Record<string, unknown>>, body: () => A): A => {
         const writes = collect(target, values, '').map((write) => ({ write, refusals: assign(write) }));
-        const restore = () => writes.reduceRight<readonly string[]>((all, { write, refusals }) => (refusals.length > 0 || !write.prior.readable ? all : all.concat(assign({ target: write.target, key: write.key, value: write.prior.value, path: write.path }))), []);
+        const restore = () => writes.reduceRight<readonly string[]>((all, { write, refusals }) => (refusals.length > 0 || write.prior === undefined ? all : all.concat(assign({ target: write.target, key: write.key, value: write.prior.value, path: write.path }))), []);
         const refusals = writes.reduce<readonly string[]>((all, step) => all.concat(step.refusals), []);
         if (refusals.length > 0) {
             throw { _tag: 'IllegalArgument', message: `${tagOf(target)} refused ${refusals.concat(restore()).join(', ')}` };

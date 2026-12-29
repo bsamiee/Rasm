@@ -1,51 +1,26 @@
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/ui.css';
 import { expect, it } from '@effect/vitest';
-import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Effect } from 'effect';
-import { type Locator, page } from 'vitest/browser';
+import { page } from 'vitest/browser';
+import { openControl } from '#/input/open-control.browser';
 import { XyPadCases } from '#/input/xy-pad.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const body = () => page.elementLocator(document.querySelector<HTMLElement>('.part-InputXyPad-control') ?? document.body);
-
-const place = (x: number, y: number) => {
-    const { width, height } = body().element().getBoundingClientRect();
-    return [width * x, height * y] as const;
-};
-
-const openReady = (state: Parameters<typeof openCase>[0]) =>
-    openCase(state, { style: 'inline-size: 320px; margin: 40px' }).pipe(
-        Effect.tap(() =>
-            Effect.promise(() =>
-                expect
-                    .poll(() => {
-                        const element = document.querySelector('.part-InputXyPad-control');
-                        return element instanceof HTMLElement ? element.style.touchAction : '';
-                    })
-                    .not.toBe(''),
-            ),
-        ),
-    );
-
-const focus = (locator: Locator) =>
-    Effect.sync(() => {
-        HTMLElement.prototype.focus.call(locator.element());
-    });
+const open = openControl('.part-InputXyPad-control');
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.live.each([{ direction: 'ltr' }, { direction: 'rtl' }])(
     'puts the point where it was pressed, from the top left of a picture, in $direction',
     Effect.fnUntraced(function* ({ direction }) {
-        const { container, pointer, expectStatus, coordsIn } = yield* openReady(XyPadCases.point);
+        const { container, pointer, expectStatus, at } = yield* open(XyPadCases.point);
         container.dir = direction;
-        const at = coordsIn(body());
-        yield* pointer({ ...at(...place(0.2, 0.7)), keys: '[MouseLeft>]' });
+        yield* pointer({ ...at(0.2, 0.7), keys: '[MouseLeft>]' });
         yield* expectStatus('Value', '20, 70');
-        yield* pointer(at(...place(0.8, 0.9)), { keys: '[/MouseLeft]' });
+        yield* pointer(at(0.8, 0.9), { keys: '[/MouseLeft]' });
         yield* expectStatus('Saves', '80, 90');
     }),
 );
@@ -53,8 +28,8 @@ it.live.each([{ direction: 'ltr' }, { direction: 'rtl' }])(
 it.live(
     'moves the point along both axes by the arrow keys of either',
     Effect.fnUntraced(function* () {
-        const { keyboard, expectStatus } = yield* openReady(XyPadCases.point);
-        yield* focus(page.getByRole('slider', { name: 'Across' }));
+        const { keyboard, expectStatus } = yield* open(XyPadCases.point);
+        page.getByRole('slider', { name: 'Across' }).element().focus();
         yield* keyboard('{ArrowRight}');
         yield* expectStatus('Saves', '55, 25');
         yield* keyboard('{ArrowDown}');
@@ -71,9 +46,8 @@ it.live.each([
 ] as const)(
     'crops by $grip',
     Effect.fnUntraced(function* ({ start, end, region }) {
-        const { pointer, expectStatus, coordsIn } = yield* openReady(XyPadCases.crop);
-        const at = coordsIn(body());
-        yield* pointer({ ...at(...place(start.x, start.y)), keys: '[MouseLeft>]' }, at(...place(end.x, end.y)));
+        const { pointer, expectStatus, at } = yield* open(XyPadCases.crop);
+        yield* pointer({ ...at(start.x, start.y), keys: '[MouseLeft>]' }, at(end.x, end.y));
         yield* expectStatus('Value', region);
         yield* pointer({ keys: '[/MouseLeft]' });
         yield* expectStatus('Saves', region);
@@ -83,7 +57,7 @@ it.live.each([
 it.live.each(['point', 'crop'] as const)(
     'names each axis of a %s for a screen reader',
     Effect.fnUntraced(function* (state) {
-        const { container } = yield* openReady(XyPadCases[state]);
+        const { container } = yield* open(XyPadCases[state]);
 
         expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
     }),

@@ -8,6 +8,7 @@ import { scaleUtc } from '@tanstack/charts/scales/time';
 import { defaultChartTheme } from '@tanstack/charts/scene';
 import type { ChartAxisValue, ChartDefinitionOptions, ChartMark, ChartMarkDatum, ChartPoint, ChartPositionScaleOptions, ChartSpec, ChartValue, InitializedMark, SceneNode, StaticChartDefinition } from '@tanstack/charts/types';
 import { Array, Function, Match, Number, Predicate, Record } from 'effect';
+import { mapScale } from '#/scene/map-scale';
 import { SceneSeries } from '#/scene/series';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -78,8 +79,6 @@ const dotRead = ({ channels, id, render }: InitializedMark): ChartMark<never, ne
 
 // --- [SCALES]
 
-const isFactory = (scale: unknown): scale is () => unknown => Predicate.isFunction(scale) && !('copy' in scale);
-
 const inferScale = (values: readonly unknown[], { padding = 0.2, minimum = 3 }: Bands, { usesBandwidth, isFocusAxis }: { readonly usesBandwidth: boolean; readonly isFocusAxis: boolean }) =>
     Match.value({ hasNames: values.some(Predicate.isString), hasDates: values.some(Predicate.isDate), hasNumbers: values.some(Predicate.isNumber), usesBandwidth, isFocusAxis }).pipe(
         Match.when({ hasNames: false, hasDates: true }, () => scaleUtc),
@@ -110,7 +109,7 @@ const deriveScales = (ready: readonly InitializedMark[], scaleOptions: Record.Re
         const channel = AXES.find((axis) => [id, ownOptions?.channel, ...own.map((entry) => entry.channel)].includes(axis)) ?? 'x';
         const values = own.flatMap((entry) => entry.values);
         const scale = ownOptions?.scale ?? inferScale(values, bands, { usesBandwidth: bandScaleIds.has(id), isFocusAxis: focusAxis === channel });
-        const inferred = isFactory(scale);
+        const inferred = mapScale.isScaleFactory(scale);
         const instance: unknown = inferred ? scale() : scale;
         const isMeasure = channel !== focusAxis && values.some(Predicate.isNumber) && Predicate.hasProperty(instance, 'ticks');
         const numbers = isMeasure ? values.filter(Predicate.isNumber) : [];

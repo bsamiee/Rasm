@@ -6,7 +6,7 @@ import { join, relative, sep } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { parentPort, Worker } from 'node:worker_threads';
-import { Array, Cause, Context, Effect, Exit, Formatter, Function, Layer, ManagedRuntime, Option, Pool, Predicate, Record, Result, Schema, Semaphore, Struct } from 'effect';
+import { Array, Cause, Context, Effect, Exit, Formatter, Function, Layer, ManagedRuntime, Option, Pool, Predicate, Record, Schema, Semaphore, Struct } from 'effect';
 import { isContainedRelativePath, normalizePath } from 'nx/src/utils/path';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -27,14 +27,13 @@ const decodeRequest = Schema.decodeUnknownSync(WorkerRequest);
 const decodeReply = Schema.decodeUnknownOption(WorkerReply);
 const toEvaluateError = (cause: unknown): typeof EvaluateError.Type => (Error.isError(cause) ? { message: cause.message, ...(cause.stack !== undefined && { stack: cause.stack }) } : { message: Formatter.format(cause) });
 
-const spawnWorker = Effect.acquireRelease(
+const spawnWorker = Effect.acquireDisposable(
     Effect.sync(() => {
         const worker = new Worker(new URL(import.meta.url), { env: { ...process.env, NODE_OPTIONS: [...Array.fromNullishOr(process.env['NODE_OPTIONS']), '--disable-warning=ExperimentalWarning'].join(' ') } });
         worker.on('error', Function.constVoid);
         worker.unref();
         return worker;
     }),
-    (worker) => Effect.promise(() => worker.terminate()).pipe(Effect.asVoid),
 );
 
 const poolRuntime = Pool.makeWithStrategy({ acquire: spawnWorker, min: 0, max: availableParallelism(), strategy: IDLE_STRATEGY }).pipe(Layer.effect(EvaluatorPool), ManagedRuntime.make);
@@ -67,21 +66,17 @@ const evaluate = Effect.fnUntraced(function* <S extends Schema.Decoder<object>>(
     const subject = source?.file ?? module;
     const request = { module, env: Record.filter(process.env, Predicate.isString), task, ...(source !== undefined && { source: { workspaceRoot: source.workspaceRoot, entry: join(source.workspaceRoot, source.file) } }) };
     const pool = Context.get(yield* poolRuntime.contextEffect, EvaluatorPool);
-    const answer = yield* send(pool, request, subject).pipe(
-        Effect.filterOrFail(
-            (outcome): outcome is Extract<typeof WorkerReply.Type, { readonly ok: true }> => outcome.ok,
-            (outcome) => new Cause.UnknownError(outcome.ok ? outcome : Object.assign(new Error(outcome.error.message), outcome.error.stack === undefined ? {} : { stack: outcome.error.stack }), subject),
-        ),
-    );
+    const answer = yield* send(pool, request, subject);
+    const response = yield* answer.ok ? Effect.succeed(answer) : new Cause.UnknownError(Object.assign(new Error(answer.error.message), answer.error), subject);
     return {
-        ...(yield* Schema.decodeUnknownEffect(reply)(answer.value)),
-        loaded: source === undefined ? Array.empty<string>() : Array.dedupe([source.file, ...answer.loaded.map((path) => normalizePath(relative(source.workspaceRoot, path)) || '.')]).filter((rel) => isContainedRelativePath(rel) && !rel.split('/').includes('node_modules')),
+        ...(yield* Schema.decodeUnknownEffect(reply)(response.value)),
+        loaded: source === undefined ? Array.empty<string>() : Array.dedupe([source.file, ...response.loaded.map((path) => normalizePath(relative(source.workspaceRoot, path)) || '.')]).filter((rel) => isContainedRelativePath(rel) && !rel.split('/').includes('node_modules')),
     };
 });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-Option.filter(Option.fromNullishOr(parentPort), () => import.meta.main).pipe(
+Option.fromNullishOr(import.meta.main ? parentPort : null).pipe(
     Option.match({
         onNone: Function.constVoid,
         onSome: (port) => {
@@ -126,9 +121,8 @@ Option.filter(Option.fromNullishOr(parentPort), () => import.meta.main).pipe(
                     .forEach((key) => {
                         Reflect.deleteProperty(cache, key);
                     });
-                const answered = yield* Effect.suspend((): Effect.Effect<Reply, typeof EvaluateError.Type> =>
-                    Result.match(Result.try({ try: () => handle({ ...source, ...task }), catch: toEvaluateError }), { onFailure: Effect.fail, onSuccess: (out) => (Effect.isEffect(out) ? Effect.mapError(out, toEvaluateError) : Effect.tryPromise({ try: () => Promise.resolve(out), catch: toEvaluateError })) }),
-                ).pipe(Effect.catchDefect((defect) => Effect.fail(toEvaluateError(defect))));
+                const response = handle({ ...source, ...task });
+                const answered = yield* Effect.isEffect(response) ? Effect.mapError(response, toEvaluateError) : Effect.tryPromise({ try: () => Promise.resolve(response), catch: toEvaluateError });
                 const reportedFiles = Predicate.hasProperty(answered, 'loaded') && Array.isArray(answered.loaded) ? answered.loaded.filter(Predicate.isString) : [];
                 return { value: Struct.omit(answered, ['loaded']), loaded: Array.dedupe([...reportedFiles, ...evaluation.loaded]) };
             });
@@ -141,8 +135,9 @@ Option.filter(Option.fromNullishOr(parentPort), () => import.meta.main).pipe(
                             evaluation.loaded.clear();
                         }),
                     ),
-                    Effect.match({ onSuccess: ({ value, loaded }) => ({ ok: true as const, value, loaded }), onFailure: (error) => ({ ok: false as const, error }) }),
-                    Effect.tap((reply) => Effect.sync(() => Result.match(Result.try({ try: () => port.postMessage(reply), catch: toEvaluateError }), { onSuccess: Function.constVoid, onFailure: (error) => port.postMessage({ ok: false as const, error }) }))),
+                    Effect.flatMap(({ value, loaded }) => Effect.try({ try: () => port.postMessage({ ok: true, value, loaded }), catch: toEvaluateError })),
+                    Effect.catchDefect((defect) => Effect.fail(toEvaluateError(defect))),
+                    Effect.catch((error) => Effect.sync(() => port.postMessage({ ok: false, error }))),
                     serial.withPermits(1),
                     Effect.runFork,
                 );

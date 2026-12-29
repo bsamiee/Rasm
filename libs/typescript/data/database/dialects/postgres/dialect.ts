@@ -1,4 +1,4 @@
-import { Array, Context, Duration, Effect, Equal, Exit, Filter, Formatter, Function, Hash, HashSet, Match, Option, Predicate, Record, Result, Schedule, Schema, Struct } from 'effect';
+import { Array, Context, Duration, Effect, Equal, Exit, Filter, Formatter, Function, Hash, HashSet, Iterable, Match, Option, Predicate, Record, Result, Schedule, Schema, Struct } from 'effect';
 import { SqlClient, type SqlConnection, type SqlError, SqlSchema, type Statement } from 'effect/sql';
 import type { Database } from '#/database';
 import type { Column } from '#/schema/column';
@@ -93,11 +93,15 @@ class PgTable extends PgObject.extend<PgTable>('PgTable')({
     policies: Schema.Array(Schema.Struct({ name: Schema.String, columns: Schema.Array(Schema.String), using: Schema.NullOr(Schema.String), check: Schema.NullOr(Schema.String), roles: Schema.Array(Schema.String) })),
 }) {
     readonly #columnsByName = Record.fromIterableBy(this.columns, Struct.get('name'));
+    readonly #checks = Map.groupBy(
+        this.checks.filter(({ columns }) => columns.length === 1),
+        ({ columns }) => columns[0],
+    );
     column(name: string) {
         return Record.get(this.#columnsByName, name);
     }
     checksOf(column: string) {
-        return HashSet.fromIterable(this.checks.filter(({ columns }) => Equal.equals(columns, [column])).map(Struct.get('tree')));
+        return HashSet.fromIterable((this.#checks.get(column) ?? []).map(Struct.get('tree')));
     }
     hasColumnDrift(live: PgAttribute, { definition }: MatchedPgTable['fields'][number]) {
         return Option.exists(this.column(definition.column.name), (desired) => !live.bothGenerated(desired) && (!live.hasSameShape(desired) || !Equal.equals(live.expression, desired.expression)));
@@ -323,56 +327,40 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
             const observed = yield* Array.head(catalogRows).pipe(Effect.fromOption, Effect.flatMap(decodeCatalog), Effect.catchTag(['SchemaError', 'NoSuchElementError'], Effect.die), Effect.map(Struct.get('observed')));
             const resolved = compiled.diff(observed.tables);
             const populated = yield* resolved.populated;
-            const grantees = Record.toEntries({ runtime: applicationRole, reader: database.readerRole }).flatMap(([kind, selected]) =>
-                Option.toArray(selected)
-                    .filter((name) => name !== environment.migrator)
-                    .map((grantee) => ({ grantee, privileges: privileges[kind] })),
-            );
+            const grantees = Record.toEntries({ runtime: applicationRole, reader: database.readerRole }).flatMap(([kind, selected]) => Option.toArray(Option.filter(selected, (name) => name !== environment.migrator)).map((name) => [kind, name] as const));
             const driftedConfigurations = new Set(environment.configurations.filter(({ drift }) => Array.isReadonlyArrayNonEmpty(drift)).map(Struct.get('name')));
             const accessControl = (
                 table: Statement.Fragment,
                 live: Pick<PgTable, 'grants' | 'rls' | 'force'>,
                 { missing, renames, enforced }: { readonly missing: readonly Option.Option.Value<MatchedPgTable['policy']>[]; readonly renames: ReturnType<MatchedPgTable['align']>['renames']; readonly enforced: Option.Option<boolean> },
             ) => [
-                ...Array.filterMap(grantees, (grant) => {
-                    const ungranted = Array.difference(grant.privileges, Option.getOrElse(Record.get(live.grants, grant.grantee), Array.empty<string>));
-                    return Array.isReadonlyArrayNonEmpty(ungranted) ? Result.succeed(sql`GRANT ${sql.literal(ungranted.join(', '))} ON ${table} TO ${sql(grant.grantee)}`) : Result.failVoid;
+                ...Array.filterMap(grantees, ([kind, grantee]) => {
+                    const ungranted = Array.difference(privileges[kind], Option.getOrElse(Record.get(live.grants, grantee), Array.empty<string>));
+                    return Array.isReadonlyArrayNonEmpty(ungranted) ? Result.succeed(sql`GRANT ${sql.literal(ungranted.join(', '))} ON ${table} TO ${sql(grantee)}`) : Result.failVoid;
                 }),
                 ...Option.toArray(enforced).flatMap((on) => [...(live.rls === on ? [] : [sql`ALTER TABLE ${table} ${sql.literal(on ? 'ENABLE' : 'DISABLE')} ROW LEVEL SECURITY`]), ...(live.force === on ? [] : [sql`ALTER TABLE ${table} ${sql.literal(on ? 'FORCE' : 'NO FORCE')} ROW LEVEL SECURITY`])]),
                 ...renames.map(({ from, to }) => sql`ALTER POLICY ${sql(from)} ON ${table} RENAME TO ${sql(to)}`),
                 ...missing.map(({ text }) => text(role)),
             ];
             const staged = Record.fromIterableBy(observed.staged, Struct.get('name'));
-            const comparedTables = Array.filterMap(
-                resolved.matched,
-                Filter.fromPredicateOption((entry) =>
-                    Option.map(Record.get(staged, entry.declared.name), (desired) => {
-                        const { live, fields } = entry;
-                        const located = entry.owned ? fields.flatMap((field) => Option.toArray(Option.zipWith(desired.column(field.definition.column.name), field.liveRow, (desiredColumn, liveColumn) => ({ ...field, desiredColumn, liveColumn })))) : [];
-                        const [generatedColumns, comparedColumns] = Array.partition(
-                            located,
-                            Filter.fromPredicate(({ desiredColumn, liveColumn }) => liveColumn.bothGenerated(desiredColumn)),
-                        );
-                        const retyped = comparedColumns.filter((field) => field.definition.column.retype || (field.owned && desired.hasCheckDrift(live, field)));
-                        const typeChanges = retyped.filter(({ desiredColumn, liveColumn }) => liveColumn.type !== desiredColumn.type);
-                        const reads = (columns: readonly string[], names: ReadonlySet<string>) => columns.some((name) => names.has(entry.renamed(name)));
-                        return {
-                            ...entry,
-                            desired,
-                            generatedColumns,
-                            retyped,
-                            typeChanges,
-                            typeChangeNames: new Set(typeChanges.map(({ definition }) => definition.column.name)),
-                            mistypedNames: new Set(fields.filter(({ definition, liveRow }) => Option.exists(Option.all([desired.column(definition.column.name), liveRow]), ([target, row]) => target.type !== row.type)).map(({ definition }) => definition.column.name)),
-                            droppedNames: new Set(entry.dropping.map(Struct.get('name'))),
-                            reads,
-                        };
-                    }),
-                ),
+            const comparedTables = resolved.matched.flatMap((entry) =>
+                Option.toArray(Record.get(staged, entry.declared.name)).map((desired) => {
+                    const located = entry.fields.flatMap((field) => Option.toArray(Option.zipWith(desired.column(field.definition.column.name), field.liveRow, (desiredColumn, liveColumn) => ({ ...field, desiredColumn, liveColumn }))));
+                    const [generatedColumns, comparedColumns] = Array.partition(
+                        entry.owned ? located : [],
+                        Filter.fromPredicate(({ desiredColumn, liveColumn }) => liveColumn.bothGenerated(desiredColumn)),
+                    );
+                    const retyped = comparedColumns.filter((field) => field.definition.column.retype || (field.owned && desired.hasCheckDrift(entry.live, field)));
+                    const mistyped = ({ desiredColumn, liveColumn }: (typeof located)[number]) => liveColumn.type !== desiredColumn.type;
+                    const typeChanges = retyped.filter(mistyped);
+                    const names = (columns: typeof located) => new Set(columns.map(({ definition }) => definition.column.name));
+                    return { ...entry, desired, generatedColumns, retyped, typeChanges, typeChangeNames: names(typeChanges), mistypedNames: names(located.filter(mistyped)) };
+                }),
             );
             const typeChangesByTable = new Map(comparedTables.map(({ declared, typeChangeNames }) => [declared.name, typeChangeNames]));
             const altered = comparedTables.map((entry) => {
-                const { declared, table, live, fields, desired, generatedColumns, retyped, typeChanges, typeChangeNames, mistypedNames, droppedNames, reads } = entry;
+                const { declared, table, live, fields, desired, generatedColumns, retyped, typeChanges, typeChangeNames, mistypedNames, droppedNames } = entry;
+                const reads = (columns: readonly string[], names: ReadonlySet<string>) => columns.some((name) => names.has(entry.renamed(name)));
                 const former = sql`${sql(live.name)}`;
                 const severed = ({ columns }: { readonly columns: readonly string[] }) => reads(columns, droppedNames);
                 const retyping = new Set(retyped.map(({ definition }) => definition.column.name));
@@ -422,16 +410,13 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                 const added = [...entry.added.flatMap((definition) => Option.toArray(desired.column(definition.column.name)).map((row) => ({ row, definition }))), ...recreatedColumns.map(({ definition, desiredColumn }) => ({ row: desiredColumn, definition }))];
                 const addedNames = new Set(added.map(({ definition }) => definition.column.name));
                 const addedChecks = desired.checks.filter(({ columns }) => Array.isReadonlyArrayNonEmpty(columns) && new Set(columns).isSubsetOf(addedNames));
+                const constraints = new Set(live.constraints);
                 const newlyRequired = retyped
                     .filter(({ definition, desiredColumn, liveColumn }) => desiredColumn.required && !liveColumn.required && !guarded.has(definition.column.name))
-                    .flatMap(({ definition: { column } }) =>
-                        Option.toArray(
-                            Array.findFirst(
-                                Array.makeBy(live.constraints.length + 1, (ordinal) => identifier([declared.name, column.name, 'not', `null${ordinal === 0 ? '' : ordinal}`])),
-                                (name) => !live.constraints.includes(name),
-                            ),
-                        ).map((name) => ({ column: column.name, name })),
-                    );
+                    .flatMap(({ definition: { column } }) => {
+                        const names = Iterable.makeBy((ordinal) => identifier([declared.name, column.name, 'not', `null${ordinal === 0 ? '' : ordinal}`]), { length: live.constraints.length + 1 });
+                        return Option.toArray(Iterable.findFirst(names, (name) => !constraints.has(name))).map((name) => ({ column: column.name, name }));
+                    });
                 const changes = retyped.flatMap(({ definition, desiredColumn, liveColumn }) => {
                     const column = sql(definition.column.name);
                     return [
@@ -472,7 +457,7 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                         ),
                     ],
                     attached: [
-                        ...referenceMatches.missing.map(({ name, text }) => sql`ALTER TABLE ${table} ADD CONSTRAINT ${sql(name)} ${text} NOT VALID`),
+                        ...referenceMatches.missing.map(({ name, text }) => sql`ALTER TABLE ${table} ADD CONSTRAINT ${sql(name)} ${text()} NOT VALID`),
                         ...accessControl(table, live, { ...policies, enforced: Option.isSome(entry.policy) || Array.isReadonlyArrayEmpty(policies.obsolete) || Array.isReadonlyArrayNonEmpty(policies.undeclared) ? Option.as(entry.policy, true) : Option.some(false) }),
                         ...formatIdentity(sql, { table, column: Option.none(), name: declared.name }, entry),
                         ...fields
@@ -501,7 +486,6 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                 populated,
                 preamble,
                 findings: altered.map(({ declared, stranded }) => ({ table: declared.name, option: 'retired' as const, columns: stranded.map(Struct.get('name')), detail: 'misses undeclared generated columns whose source is renamed and retyped at once' })),
-                replaced: [],
                 drifted: ({ declared }, field) => Option.zipWith(Record.get(staged, declared.name), field.liveRow, (target, liveColumn) => target.hasColumnDrift(liveColumn, field)).pipe(Option.getOrElse(Function.constFalse)),
                 prerequisites: [
                     ...environment.absent.map((name) => sql`CREATE EXTENSION IF NOT EXISTS ${sql(name)}`),
@@ -523,7 +507,7 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                             ...accessControl(created.table, { grants: {}, rls: false, force: false }, { missing: Option.toArray(created.policy), renames: [], enforced: Option.as(created.policy, true) }),
                         ];
                     }),
-                    ...resolved.created.flatMap(({ table, deferred }) => deferred.map((link) => sql`ALTER TABLE ${table} ADD ${formatConstraint(sql, link.name, link.text)}`)),
+                    ...resolved.created.flatMap(({ table, deferred }) => deferred.map((link) => sql`ALTER TABLE ${table} ADD ${formatConstraint(sql, link.name, link.text())}`)),
                     ...altered.flatMap(Struct.get('attached')),
                 ],
                 concurrent: concurrent.map(Struct.get('statement')),

@@ -110,17 +110,13 @@ const surfaceOf = (ink: Ink): Region => Region.unionAll(ink.layers.filter(Ink.La
 
 const linesOf = (path: Path, roundoff: number): readonly Line[] =>
     Array.zip(path.contours, path.toBeziers()).flatMap(([{ closed }, curves]) =>
-        curves.flatMap((curve, index) =>
-            Array.match(curve.map(Point.fromTuple), {
-                onEmpty: () => [],
-                onNonEmpty: (points) => {
-                    const start = Array.headNonEmpty(points);
-                    const end = Array.lastNonEmpty(points);
-                    const axes = Struct.keys(AXES).filter((axis) => points.every((point) => Math.abs(point[axis] - start[axis]) <= roundoff) && Math.abs(end[AXES[axis].direction] - start[AXES[axis].direction]) > roundoff);
-                    return axes.map((axis) => ({ axis, start, end, isFirst: !closed && index === 0, isLast: !closed && index === curves.length - 1 }));
-                },
-            }),
-        ),
+        curves.flatMap((curve, index) => {
+            const points = Array.map(curve, Point.fromTuple);
+            const [start] = points;
+            const end = Array.lastNonEmpty(points);
+            const axes = Struct.keys(AXES).filter((axis) => points.every((point) => Math.abs(point[axis] - start[axis]) <= roundoff) && Math.abs(end[AXES[axis].direction] - start[AXES[axis].direction]) > roundoff);
+            return axes.map((axis) => ({ axis, start, end, isFirst: !closed && index === 0, isLast: !closed && index === curves.length - 1 }));
+        }),
     );
 
 const edgesOf = (region: Region, roundoff: number): readonly Edge[] => {

@@ -5,35 +5,33 @@ import type { BrowserCommand } from 'vitest/node';
 
 const lastTurns = new WeakMap<Browser, Promise<void>>();
 
-const heldTurns = new WeakMap<Page, () => void>();
+const heldTurns = new WeakMap<Page, { readonly ready: Promise<void>; readonly release: () => void }>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const release = (page: Page) => {
-    heldTurns.get(page)?.();
-    heldTurns.delete(page);
-};
-
-const takeTurn = (page: Page, browser: Browser): Promise<void> => {
-    const { promise, resolve } = Promise.withResolvers<void>();
-    const lastTurn = lastTurns.get(browser) ?? Promise.resolve();
-    heldTurns.set(page, resolve);
-    page.once('close', () => release(page));
-    lastTurns.set(
-        browser,
-        lastTurn.then(() => promise),
-    );
-    return lastTurn;
-};
-
-const holdClipboard: BrowserCommand<[]> = ({ page }) => {
-    const browser = page.context().browser();
-    return browser === null || heldTurns.has(page) ? Promise.resolve() : takeTurn(page, browser);
-};
-
-const releaseClipboard: BrowserCommand<[]> = ({ page }) => release(page);
-
-const clipboardTurns = { holdClipboard, releaseClipboard };
+const clipboardTurns = {
+    holdClipboard: ({ page }) => {
+        const browser = page.context().browser();
+        return browser === null
+            ? Promise.resolve()
+            : heldTurns.getOrInsertComputed(page, () => {
+                  const { promise, resolve } = Promise.withResolvers<void>();
+                  const ready = lastTurns.get(browser) ?? Promise.resolve();
+                  const release = () => {
+                      page.off('close', release);
+                      heldTurns.delete(page);
+                      resolve();
+                  };
+                  page.once('close', release);
+                  lastTurns.set(
+                      browser,
+                      ready.then(() => promise),
+                  );
+                  return { ready, release };
+              }).ready;
+    },
+    releaseClipboard: ({ page }) => heldTurns.get(page)?.release(),
+} satisfies Record<string, BrowserCommand<[]>>;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

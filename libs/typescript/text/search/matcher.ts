@@ -19,8 +19,8 @@ const WITHIN_WORD = /^[\p{L}\p{Nd}]{2}$/v;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Range = readonly [start: number, end: number];
-type Locate = (text: FieldText) => readonly Range[];
-type MatchMethod = (needle: string, rows: readonly Pick<Row<unknown>, 'texts'>[]) => { readonly isCandidate: (row: Pick<Row<unknown>, 'lower'>) => boolean; readonly locate: Locate };
+type Occurrences = readonly (readonly Range[])[];
+type MatchMethod = (needle: string, rows: readonly Pick<Row<unknown>, 'texts'>[]) => { readonly isCandidate: (row: Pick<Row<unknown>, 'lower'>) => boolean; readonly locate: (text: FieldText) => readonly Range[] };
 
 interface FieldText {
     readonly field: { readonly name: string; readonly weight: number; readonly bound: readonly [start: number, end: number]; readonly initials: boolean; readonly typos: boolean };
@@ -38,7 +38,7 @@ interface Row<out A> {
     readonly lower: string;
     readonly score: number;
     readonly tier: number;
-    readonly locators: readonly Locate[];
+    readonly matches: readonly Occurrences[];
 }
 
 class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument; readonly sensitivity?: Intl.CollatorOptions['sensitivity']; readonly scores?: { readonly [K in keyof typeof SCORES]?: number }; readonly typos?: { readonly [K in keyof typeof TYPOS]?: number } }> {
@@ -57,12 +57,12 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
     readonly #segmenter = new Intl.Segmenter(this.locales, { granularity: 'word' });
     readonly #fuzzy = new UFuzzy({ intraMode: 1, unicode: true, interSplit: String.String.raw`[^\p{L}\p{Nd}']+`, intraSplit: null, intraBound: null, intraChars: String.String.raw`[\p{L}\p{Nd}']`, toLower: String.toLowerCase });
     readonly #letters = new Map(['', ...'abcdefghijklmnopqrstuvwxyz', 'ae', 'oe', 'ss', 'th', 'σ'].map((letter) => [letter, letter]));
-    readonly #equals = (left: string, right: string) => this.#collator.compare(ofKeyboard(left), ofKeyboard(right)) === 0;
+    readonly #equivalence = Equivalence.make((left: string, right: string) => this.#collator.compare(ofKeyboard(left), ofKeyboard(right)) === 0);
 
     // --- [WORDS]
 
     get equivalence() {
-        return Equivalence.make(this.#equals);
+        return this.#equivalence;
     }
 
     fold(text: string): string {
@@ -72,7 +72,7 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
     containsWords(phrase: string): Predicate.Predicate<string> {
         const containsSequence = Array.containsWith(Equivalence.Array(Equivalence.mapInput(this.equivalence, ({ word }: { readonly word: string }) => word)));
         const phraseWords = this.#words(phrase).filter(Array.isReadonlyArrayNonEmpty);
-        return (text) => phraseWords.length > 0 && (this.#equals(text, phrase) || this.#words(text).some((words) => phraseWords.some((sequence) => containsSequence(Array.window(words, sequence.length), sequence))));
+        return (text) => phraseWords.length > 0 && (this.equivalence(text, phrase) || this.#words(text).some((words) => phraseWords.some((sequence) => containsSequence(Array.window(words, sequence.length), sequence))));
     }
 
     #words(text: string) {
@@ -97,8 +97,9 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
         readonly tieBreaker?: (item: A, position: number) => number;
     }): (items: readonly A[], query: string | ReturnType<Grammar<A, S, Field, G>['parse']>) => readonly { readonly item: A; readonly score: number; readonly ranges: (field: Field, position?: number) => readonly Range[] }[] {
         const grammar = UndefinedOr.map(grammarOptions, (rows) => new Grammar<A, S, Field, G>({ ...rows, fields }));
-        const searchable: ReadonlySet<string> = new Set(Record.toEntries(fields).flatMap(([name, field]) => (field.matches === undefined ? [name] : [])));
-        const readers = Record.toEntries(fields).map(([name, { value, weight = 1, bound = 'anywhere', initials = true, typos = true }]) => ({ value, field: { name, weight, bound: BOUNDS[bound], initials, typos } }));
+        const entries = Record.toEntries(fields);
+        const searchable: ReadonlySet<string> = new Set(entries.flatMap(([name, field]) => (field.matches === undefined ? [name] : [])));
+        const readers = entries.map(([name, { value, weight = 1, bound = 'anywhere', initials = true, typos = true }]) => ({ value, field: { name, weight, bound: BOUNDS[bound], initials, typos } }));
         const readItem = (item: A) => {
             const texts = readers.flatMap(({ value, field }) =>
                 Array.ensure(value(item)).map((source, position): FieldText => {
@@ -112,46 +113,42 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
         const search = (rows: readonly Row<A>[], query: string | ReturnType<Grammar<A, S, Field, G>['parse']>) => {
             const { filters, negated, scopes, tokens } = Predicate.isString(query) ? (grammar?.parse(query) ?? { filters: [], negated: [], scopes: [], tokens: query.split(/\s+/v).map((value) => ({ _tag: 'Term' as const, value })) }) : query;
             const needles = Array.dedupeWith(
-                tokens.flatMap((span) => {
-                    const isTerm = span._tag === 'Term';
-                    const needle = isTerm || span._tag === 'Phrase' ? this.fold(isTerm ? span.value.replace(/^-+/v, '') : span.value) : '';
-                    return needle === '' || !('value' in span) ? [] : [{ methods: isTerm ? [exact, this.#joined, this.#misspelled, this.#abbreviated] : [exact], literal: span.value, needle }];
-                }),
+                tokens
+                    .flatMap((span) => (span._tag === 'Term' || span._tag === 'Phrase' ? [{ methods: span._tag === 'Term' ? [exact, this.#joined, this.#misspelled, this.#abbreviated] : [exact], literal: span.value, needle: this.fold(span._tag === 'Term' ? span.value.replace(/^-+/v, '') : span.value) }] : []))
+                    .filter(({ needle }) => String.isNonEmpty(needle)),
                 Equivalence.mapInput(String.Equivalence, Struct.get('needle')),
             );
-            const negatedTerms = negated.map((value) => exact(this.fold(value)).locate);
-            const filterFinders = filters.filter(({ key }) => searchable.has(key)).map(({ key, value, negated: isExcluded }) => ({ key, isExcluded, locate: exact(this.fold(value)).locate }));
-            const filteredRows: readonly Row<A>[] = rows.filter(({ item, texts }) => {
-                const containsMatch = (locate: Locate, key?: string) => texts.some((text) => (key === undefined || text.field.name === key) && locate(text).length > 0);
-                return (grammar?.accepts(item, { scopes, filters }) ?? true) && filterFinders.every(({ key, isExcluded, locate }) => containsMatch(locate, key) !== isExcluded) && !negatedTerms.some((locate) => containsMatch(locate));
-            });
+            const constraints = [...filters.filter(({ key }) => searchable.has(key)).map(({ key, value, negated: isExcluded }) => ({ key, isExcluded, needle: this.fold(value) })), ...negated.map((value) => ({ key: undefined, isExcluded: true, needle: this.fold(value) }))];
+            const filteredRows: readonly Row<A>[] = rows.filter(
+                ({ item, texts }) => (grammar?.accepts(item, { scopes, filters }) ?? true) && constraints.every(({ key, isExcluded, needle }) => (needle.length > 0 && texts.some(({ field, lower }) => (key === undefined || field.name === key) && lower.includes(needle))) !== isExcluded),
+            );
             return Array.reduce(needles, filteredRows, (matchedRows, { needle, methods }) => this.#matchTerms(matchedRows, needle, methods))
-                .filter(({ texts, locators }) => !ordered || texts.some((text) => inOrder(locators.map((locate) => locate(text)))))
+                .filter(({ texts, matches }) => !ordered || (needles.length === 0 ? texts.length > 0 : matches.some(inOrder)))
                 .map((row) => ({
                     ...row,
                     score:
                         row.score +
-                        (row.locators.length < 2
+                        (needles.length < 2
                             ? 0
                             : Math.max(
                                   0,
-                                  best(row.texts, (text) => this.#rateTogether(text, row.locators)),
+                                  best(row.texts, ({ field }, index) => this.#rateTogether(field.weight, row.matches[index] ?? [])),
                               )),
                     literalMatches: needles.filter(({ literal }) => row.texts.some(({ source }) => source.includes(literal))).length,
                 }))
                 .toSorted((left, right) => left.tier - right.tier || right.score - left.score || right.tieBreaker - left.tieBreaker || right.literalMatches - left.literalMatches || left.position - right.position)
-                .map(({ item, score, texts, locators }) => ({
+                .map(({ item, score, texts, matches }) => ({
                     item,
                     score,
                     ranges: (field: Field, position = 0) => {
-                        const text = texts.find((candidate) => candidate.field.name === field && candidate.position === position);
-                        const fieldLocators = [...locators, ...filterFinders.filter(({ key, isExcluded }) => key === field && !isExcluded).map(Struct.get('locate'))];
-                        return text === undefined ? [] : mergeRanges(this.#toSource(text, mergeRanges(fieldLocators.flatMap((locate) => locate(text)))));
+                        const index = texts.findIndex((candidate) => candidate.field.name === field && candidate.position === position);
+                        const text = texts[index];
+                        return text === undefined ? [] : this.#toSource(text, [...(matches[index] ?? []).flat(), ...constraints.flatMap(({ key, isExcluded, needle }) => (key === field && !isExcluded ? rangesOf(text.lower, needle) : []))]);
                     },
                 }));
         };
         const listOf = Function.memoize((items: readonly A[]) => ({
-            rows: items.map((item, position): Row<A> => ({ item, position, tieBreaker: tieBreaker(item, position), ...(Predicate.isObjectOrArray(item) ? readOnce(item) : readItem(item)), score: 0, tier: 0, locators: [] })),
+            rows: items.map((item, position): Row<A> => ({ item, position, tieBreaker: tieBreaker(item, position), ...(Predicate.isObjectOrArray(item) ? readOnce(item) : readItem(item)), score: 0, tier: 0, matches: [] })),
             latest: MutableRef.make<{ readonly query: unknown; readonly ranked: ReturnType<typeof search> } | undefined>(undefined),
         }));
         return (items, query) => {
@@ -167,8 +164,9 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
         const [, matched] = Array.mapAccum(methods, rows, (unmatched: readonly Row<A>[], method, tier) => {
             const { isCandidate, locate } = method(needle, unmatched);
             const [scored, remaining] = Array.partition(unmatched, (row) => {
-                const score = isCandidate(row) ? best(row.texts, (text) => this.#rate(text, locate(text))) : MISSED;
-                return score === MISSED ? Result.fail(row) : Result.succeed({ ...row, score: row.score + score, tier: row.tier + tier, locators: [...row.locators, locate] });
+                const ranges = isCandidate(row) ? row.texts.map(locate) : [];
+                const score = best(ranges, (found, index) => this.#rate(Array.getUnsafe(row.texts, index), found));
+                return score === MISSED ? Result.fail(row) : Result.succeed({ ...row, score: row.score + score, tier: row.tier + tier, matches: ranges.map((found, index) => [...(row.matches[index] ?? []), found]) });
             });
             return [remaining, scored];
         });
@@ -184,15 +182,14 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
         });
     }
 
-    #rateTogether(text: FieldText, locators: readonly Locate[]): number {
+    #rateTogether(weight: number, rangesByLocator: Occurrences): number {
         const { gap, near, ordered, together } = this.#scores;
-        const rangesByLocator = locators.map((locate) => locate(text));
         const sequence = inOrder(rangesByLocator) ? ordered : 0;
         return rangesByLocator.every(Array.isReadonlyArrayNonEmpty)
             ? best(rangesByLocator[0] ?? [], ([anchor]) => {
                   const nearestRanges = rangesByLocator.map((ranges) => ranges.reduce((nearest, range) => (Math.abs(range[0] - anchor) < Math.abs(nearest[0] - anchor) ? range : nearest)));
                   const between = Number.sumAll(Array.window(Array.sort(nearestRanges, RANGE_ORDER), 2).map(([[, end], [start]]) => Math.max(0, start - end - 1)));
-                  return text.field.weight * (together + Math.max(0, near + between * gap) + sequence);
+                  return weight * (together + Math.max(0, near + between * gap) + sequence);
               })
             : MISSED;
     }
@@ -232,7 +229,10 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
         };
     };
 
-    readonly #initials = Function.memoize(({ foldedText, source }: FieldText) => this.#words(source).map((words) => words.map(({ index }) => (foldedText === source ? index : this.#unify(source.slice(0, index)).length))));
+    readonly #initials = Function.memoize((text: FieldText) => {
+        const offsets = this.#offsets(text)?.folded;
+        return this.#words(text.source).map((words) => words.map(({ index }) => (offsets === undefined ? index : (offsets.get(index) ?? this.fold(text.source.slice(0, index)).length))));
+    });
 
     // --- [LETTERS]
 
@@ -240,7 +240,7 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
 
     readonly #letter = (letter: string): string => {
         const lower = letter.toLowerCase();
-        const baseLetter = this.#letters.get(lower) ?? Array.fromIterable(this.#letters.values()).find((candidate) => this.#equals(candidate, lower)) ?? lower;
+        const baseLetter = this.#letters.get(lower) ?? Option.getOrUndefined(Array.findFirst(this.#letters.values(), (candidate) => this.equivalence(candidate, lower))) ?? lower;
         this.#letters.set(lower, baseLetter);
         return letter === lower ? baseLetter : baseLetter.toUpperCase();
     };
@@ -249,16 +249,29 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
         return /^\p{ASCII}*$/v.test(text) ? text : Digits.fold(text.normalize('NFKD').replaceAll(this.#ignores.marks ? /[\p{Cf}\p{M}]/gv : /\p{Cf}/gv, '')).replaceAll(/[\p{L}--[\p{ASCII}\p{sc=Han}]]/gv, this.#letter);
     }
 
-    #toSource({ foldedText, source }: FieldText, ranges: readonly Range[]): readonly Range[] {
-        const clusters =
-            foldedText === source || ranges.length === 0
-                ? []
-                : Array.fromIterable(this.#graphemes.segment(source)).flatMap(({ index, segment }) =>
-                      this.#unify(segment)
-                          .split('')
-                          .map(() => [index, index + segment.length] as const),
-                  );
-        return clusters.length === 0 ? ranges : ranges.flatMap(([from, to]) => Array.match(clusters.slice(from, to), { onEmpty: Array.empty<Range>, onNonEmpty: (matchedClusters) => [[Array.headNonEmpty(matchedClusters)[0], Array.lastNonEmpty(matchedClusters)[1]] as const] }));
+    #offsets(text: FieldText) {
+        return text.foldedText === text.source && text.lower.length === text.source.length ? undefined : this.#clusters(text);
+    }
+
+    readonly #clusters = Function.memoize(({ source }: FieldText) => {
+        const [, clusters] = Array.mapAccum(this.#graphemes.segment(source), 0, (offset, { index, segment }) => {
+            const { length } = this.fold(segment);
+            return [offset + length, { index, offset, length, range: [index, index + segment.length] as const }] as const;
+        });
+        return { folded: new Map(clusters.map(({ index, offset }) => [index, offset] as const)), source: clusters.flatMap(({ length, range }) => globalThis.Array.from({ length }, () => range)) };
+    });
+
+    #toSource(text: FieldText, ranges: readonly Range[]): readonly Range[] {
+        const units = ranges.length === 0 ? undefined : this.#offsets(text)?.source;
+        return mergeRanges(
+            units === undefined
+                ? ranges
+                : ranges.flatMap(([from, to]) => {
+                      const first = units[from];
+                      const last = units[Math.min(units.length, to) - 1];
+                      return first === undefined || last === undefined || from >= to ? [] : [[first[0], last[1]] as const];
+                  }),
+        );
     }
 }
 
@@ -266,7 +279,7 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
 
 const RANGE_ORDER = Order.Tuple([Number.Order, Number.Order]);
 
-const best = <A>(values: readonly A[], rate: (value: A) => number): number => values.reduce((top, value) => Math.max(top, rate(value)), MISSED);
+const best = <A>(values: readonly A[], rate: (value: A, index: number) => number): number => values.reduce((top, value, index) => Math.max(top, rate(value, index)), MISSED);
 
 const rangesOf = (text: string, needle: string): readonly Range[] => Array.unfold(needle === '' ? -1 : text.indexOf(needle), (start) => (start === -1 ? Option.none() : Option.some([[start, start + needle.length] as const, text.indexOf(needle, start + needle.length)] as const)));
 
@@ -277,7 +290,7 @@ const breakAt = (text: string, offset: number) => {
     return WITHIN_WORD.test(pair) ? Number.Number(SHAPE_CHANGE.test(pair)) : 2;
 };
 
-const inOrder = (matches: readonly (readonly Range[])[]) => matches.reduce((offset, ranges) => ranges.find(([start]) => start >= offset)?.[1] ?? UNFOUND, 0) !== UNFOUND;
+const inOrder = (matches: Occurrences) => matches.reduce((offset, ranges) => ranges.find(([start]) => start >= offset)?.[1] ?? UNFOUND, 0) !== UNFOUND;
 
 const afterNext = (text: string, letter: string, from: number) => {
     const index = text.indexOf(letter, from);

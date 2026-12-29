@@ -13,19 +13,20 @@ import { FakeExtendScriptDebugger } from '#/fake-extendscript-debugger';
 
 const CORE = 'fake-extendscript-debugger';
 const TARGET = { specifier: 'indesign', engine: 'main' };
+const frames = [{ file: 'art.jsx', line: 3 }] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Response = Schema.Struct({ type: Schema.Literal('response'), request_seq: Schema.Int, success: Schema.Boolean, body: Schema.optionalKey(Schema.Unknown), message: Schema.optionalKey(Schema.String) });
 const Message = Schema.Union([Response, Schema.Struct({ type: Schema.Literal('event'), event: Schema.String, body: Schema.optionalKey(Schema.Unknown) })]).pipe(Schema.toTaggedUnion('type'));
-const Breakpoints = Schema.Struct({ breakpoints: Schema.Array(Schema.Struct({ id: Schema.Int, verified: Schema.Boolean, line: Schema.Int, message: Schema.optionalKey(Schema.String) })) });
 const Scope = Schema.Struct({ name: Schema.String, variablesReference: Schema.Int, expensive: Schema.Boolean });
-const Scopes = Schema.Struct({ scopes: Schema.Tuple([Scope, Scope]) });
 const Variable = Schema.Struct({ name: Schema.String, value: Schema.String, type: Schema.String, evaluateName: Schema.String, variablesReference: Schema.Int, presentationHint: Schema.optionalKey(Schema.Unknown) });
-const Variables = Schema.Struct({ variables: Schema.Array(Variable) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeBreakpoints = Schema.decodeUnknownEffect(Schema.Struct({ breakpoints: Schema.Array(Schema.Struct({ id: Schema.Int, verified: Schema.Boolean, line: Schema.Int, message: Schema.optionalKey(Schema.String) })) }));
+const decodeScopes = Schema.decodeUnknownEffect(Schema.Struct({ scopes: Schema.Tuple([Scope, Scope]) }));
+const decodeVariables = Schema.decodeUnknownEffect(Schema.Struct({ variables: Schema.Array(Variable) }));
 const readMessage = Schema.decodeUnknownSync(Schema.fromJsonString(Message));
 const writeMessage = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -40,7 +41,7 @@ const openSession = Effect.fnUntraced(function* (settings: ConstructorParameters
     adapter.setRunAsServer(true);
     const next = yield* Ref.make(1);
     const responses = new Map<number, Deferred.Deferred<typeof Response.Type>>();
-    const events = yield* Queue.unbounded<{ readonly event: string; readonly body?: unknown }>();
+    const events = yield* Queue.unbounded<typeof Message.cases.event.Type>();
     adapter.onDidSendMessage((message) => {
         Message.match(readMessage(writeMessage(message)), { event: (sent) => Queue.offerUnsafe(events, sent), response: (sent) => Option.exists(Option.fromUndefinedOr(responses.get(sent.request_seq)), (response) => Deferred.doneUnsafe(response, Effect.succeed(sent))) });
     });
@@ -68,7 +69,8 @@ const openSession = Effect.fnUntraced(function* (settings: ConstructorParameters
             assert.strictEqual(sent.event, name);
             return sent.body;
         });
-    const open = Effect.fnUntraced(function* (command: 'attach' | 'launch', args: object = {}, configure: Effect.Effect<unknown, Error> = Effect.void) {
+    const open = Effect.fnUntraced(function* (command: 'attach' | 'launch', args: object, client: Partial<DebugProtocol.InitializeRequestArguments> = {}, configure: Effect.Effect<unknown, Error> = Effect.void) {
+        yield* request('initialize', client);
         const response = Deferred.await(yield* send(command, { ...TARGET, ...args }));
         const configured = event('initialized').pipe(Effect.andThen(configure), Effect.andThen(request('configurationDone')), Effect.andThen(response));
         return yield* Effect.raceFirst(response, configured);
@@ -87,7 +89,6 @@ const openSession = Effect.fnUntraced(function* (settings: ConstructorParameters
                 assert.isFalse(success);
                 return message;
             }),
-        attach: (linesStartAt1 = true) => Effect.andThen(request('initialize', { linesStartAt1 }), open('attach')),
         stopped: (failure?: Parameters<typeof host.stop>[0]) =>
             Effect.andThen(
                 Effect.sync(() => {
@@ -95,11 +96,13 @@ const openSession = Effect.fnUntraced(function* (settings: ConstructorParameters
                 }),
                 event('stopped'),
             ),
-        setBreakpoints: (breakpoints: readonly object[], source = file) => Effect.flatMap(request('setBreakpoints', { source: { path: source }, breakpoints }), Schema.decodeUnknownEffect(Breakpoints)),
-        scopes: (frameId = 0) => Effect.map(Effect.flatMap(request('scopes', { frameId }), Schema.decodeUnknownEffect(Scopes)), Struct.get('scopes')),
-        variables: ({ variablesReference }: { readonly variablesReference: number }) => Effect.map(Effect.flatMap(request('variables', { variablesReference }), Schema.decodeUnknownEffect(Variables)), Struct.get('variables')),
+        setBreakpoints: (breakpoints: readonly DebugProtocol.SourceBreakpoint[], source = file) => Effect.flatMap(request('setBreakpoints', { source: { path: source }, breakpoints }), decodeBreakpoints),
+        scopes: (frameId = 0) => Effect.map(Effect.flatMap(request('scopes', { frameId }), decodeScopes), Struct.get('scopes')),
+        variables: ({ variablesReference }: Pick<typeof Variable.Type, 'variablesReference'>) => Effect.map(Effect.flatMap(request('variables', { variablesReference }), decodeVariables), Struct.get('variables')),
     };
 });
+
+const attached = (settings?: ConstructorParameters<typeof FakeExtendScriptDebugger>[0]) => Effect.tap(openSession(settings), ({ open }) => open('attach', {}, { linesStartAt1: true }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -107,8 +110,7 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
     suite.effect(
         'attaches to the named engine of a running application as the one thread',
         Effect.fnUntraced(function* () {
-            const session = yield* openSession({ engines: ['other', 'main'] });
-            yield* session.attach();
+            const session = yield* attached({ engines: ['other', 'main'] });
             assert.deepStrictEqual(yield* session.request('threads'), { threads: [{ id: 1, name: 'main' }] });
         }),
     );
@@ -121,7 +123,6 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
         'refuses to attach to $refusal',
         Effect.fnUntraced(function* ({ settings, request, expected }) {
             const session = yield* openSession(settings);
-            yield* session.request('initialize');
             const { success, message = '' } = yield* session.open('attach', request);
             assert.isFalse(success);
             assert.match(message, expected);
@@ -131,14 +132,13 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
     suite.effect(
         'reports the stop an engine is already held at when the client attaches',
         Effect.fnUntraced(function* () {
-            const session = yield* openSession({
+            const session = yield* attached({
                 stopped: true,
                 frames: [
                     { file: 'art.jsx', line: 3, name: 'draw' },
                     { file: 'art.jsx', line: 9 },
                 ],
             });
-            yield* session.attach();
             assert.deepStrictEqual(yield* session.event('stopped'), { reason: 'breakpoint', threadId: 1 });
             assert.deepInclude(yield* session.request('stackTrace', { startFrame: 2 }), { totalFrames: 2 });
         }),
@@ -149,7 +149,7 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
         Effect.fnUntraced(function* () {
             const session = yield* openSession({ refusedLines: [9] });
             yield* session.fs.writeFileString(session.file, '// plate\n\nvar ink = 1;\nfunction draw() {\n    ink++;\n}\n\n\ndraw();\n');
-            yield* session.attach(false);
+            yield* session.open('attach', {}, { linesStartAt1: false });
             yield* session.setBreakpoints([{ line: 4 }], 'other.jsx');
             const { breakpoints } = yield* session.setBreakpoints([{ line: 0, hitCondition: '3' }, { line: 3 }, { line: 6 }, { line: 9 }]);
             assert.deepStrictEqual(
@@ -180,8 +180,7 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
     ])(
         'compiles a conditional log point to an ExtendScript condition that logs at width $width as $logs and never stops',
         Effect.fnUntraced(function* ({ width, logs }) {
-            const session = yield* openSession();
-            yield* session.attach();
+            const session = yield* attached();
             yield* session.setBreakpoints([{ line: 2, condition: 'width > 0', logMessage: 'width={width} ]]>' }]);
             const condition = yield* Effect.fromOption(Option.map(Array.head(session.host.breakpoints), Xml.text));
             const writeln = vi.fn<(line: string) => void>();
@@ -193,8 +192,7 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
     suite.effect(
         'leaves caught exceptions running until the client selects that filter, through every resume and after it disconnects',
         Effect.fnUntraced(function* () {
-            const session = yield* openSession({ frames: [{ file: 'art.jsx', line: 3 }] });
-            yield* session.attach();
+            const session = yield* attached({ frames });
             yield* session.setBreakpoints([{ line: 2 }]);
             const ignored = 1024;
             assert.strictEqual(session.host.flags, ignored);
@@ -214,8 +212,7 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
     suite.effect(
         'relays prints as written and stops of its own engine in its own application alone',
         Effect.fnUntraced(function* () {
-            const session = yield* openSession({ frames: [{ file: 'art.jsx', line: 3 }] });
-            yield* session.attach();
+            const session = yield* attached({ frames });
             session.host.emit('<print engine="main">foreign</print>', 'illustrator-30#estk');
             session.host.emit('<print engine="other">other</print>');
             session.host.emit('<print engine="main">  1.50 &lt; a &amp; b\n</print>');
@@ -230,8 +227,7 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
     suite.effect(
         'reports the breakpoint a stop hit by its id, and lists its frame, scopes and locals with one command to the host',
         Effect.fnUntraced(function* () {
-            const session = yield* openSession({ frames: [{ file: 'art.jsx', line: 3, name: 'draw' }], properties: { '': { width: { type: 'number', value: '4' } } } });
-            yield* session.attach();
+            const session = yield* attached({ frames: [{ file: 'art.jsx', line: 3, name: 'draw' }], properties: { '': { width: { type: 'number', value: '4' } } } });
             const { breakpoints } = yield* session.setBreakpoints([{ line: 2 }, { line: 3 }], 'art.jsx');
             const commandCount = session.host.commands.length;
             assert.deepStrictEqual(yield* session.stopped(), { reason: 'breakpoint', threadId: 1, hitBreakpointIds: breakpoints.slice(1).map(Struct.get('id')) });
@@ -242,10 +238,7 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
                 { name: 'this', value: '[receiver of frame 0]' },
                 { name: 'width', value: '4' },
             ]);
-            assert.deepStrictEqual(
-                session.host.commands.slice(commandCount).map(({ name }) => name),
-                ['get-properties'],
-            );
+            assert.deepStrictEqual(session.host.commands.slice(commandCount).map(Struct.get('name')), ['get-properties']);
         }),
     );
 
@@ -259,7 +252,7 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
                 { file: '', line: 0, type: 'compiled' },
             ];
             yield* session.fs.writeFileString(session.file, 'draw();');
-            yield* session.attach(false);
+            yield* session.open('attach', {}, { linesStartAt1: false });
             yield* session.stopped();
             const page = yield* Effect.flatMap(
                 session.request('stackTrace', { startFrame: 1, levels: 1 }),
@@ -276,11 +269,10 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
     suite.effect(
         'lists the top-level bindings the frame source declares as its script scope, read-only ones marked, leaving out those inside its functions',
         Effect.fnUntraced(function* () {
-            const session = yield* openSession({
+            const session = yield* attached({
                 frames: [{ file: 'art.jsx', line: 3, source: 'var width = 4; function draw(hidden) { var inner = hidden; }' }],
                 properties: { '': { width: { type: 'number', value: '4', readonly: true }, draw: { type: 'Function', value: 'function draw() {}' }, inner: { type: 'number', value: '8' } } },
             });
-            yield* session.attach();
             yield* session.stopped();
             const [script, global] = yield* session.scopes();
             assert.deepStrictEqual([script.name, script.expensive, global.expensive], ['Script', false, true]);
@@ -295,12 +287,11 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
         'expands a member of any name by the path that evaluates to it, and sets a member and an expression through theirs',
         Effect.fnUntraced(function* () {
             const session = yield* openSession({
-                frames: [{ file: 'art.jsx', line: 3 }],
+                frames,
                 properties: { '$.global': { 'a "<&> b': { type: 'Object', value: '[Document]' } }, [String.raw`$.global["a \"<&> b"]`]: { name: { type: 'string', value: 'page \u{18} of 1.50' } } },
                 evaluations: { [String.raw`$.global["a \"<&> b"]["name"] = ("Draft")`]: { type: 'string', value: 'Draft' }, 'app.name = (2)': { type: 'number', value: '2' } },
             });
-            yield* session.request('initialize', { supportsInvalidatedEvent: true });
-            yield* session.open('attach');
+            yield* session.open('attach', {}, { supportsInvalidatedEvent: true });
             yield* session.stopped();
             const [, global] = yield* session.scopes();
             const document = yield* Effect.fromOption(Array.head(yield* session.variables(global)));
@@ -319,8 +310,7 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
         'completes $text at column $column to $targets while a stop is held',
         Effect.fnUntraced(function* ({ text, column, targets, start, length }) {
             const object = { type: 'Object', value: '' };
-            const session = yield* openSession({ frames: [{ file: 'art.jsx', line: 3, name: 'draw' }], properties: { '': { width: object, height: object }, '$.global': { width: object, 'wid th': object }, app: { documents: object, doScript: object, name: object } } });
-            yield* session.attach();
+            const session = yield* attached({ frames: [{ file: 'art.jsx', line: 3, name: 'draw' }], properties: { '': { width: object, height: object }, '$.global': { width: object, 'wid th': object }, app: { documents: object, doScript: object, name: object } } });
             yield* session.stopped();
             assert.deepStrictEqual(yield* session.request('completions', { text, column, frameId: 0 }), { targets: targets.map((label) => ({ label, start, length })) });
         }),
@@ -329,14 +319,13 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
     suite.effect(
         'reads the locals of the frame asked for, the receiver of the top frame alone, and selects a frame only where another is selected',
         Effect.fnUntraced(function* () {
-            const session = yield* openSession({
+            const session = yield* attached({
                 frames: [
                     { file: 'art.jsx', line: 3, name: 'inner' },
                     { file: 'art.jsx', line: 9, name: 'outer' },
                 ],
                 properties: { '0:': { depth: { type: 'number', value: '2' } }, '1:': { depth: { type: 'number', value: '1' } } },
             });
-            yield* session.attach();
             yield* session.stopped();
             const [[inner], [outer]] = yield* Effect.all([session.scopes(0), session.scopes(1)]);
             const variables = yield* Effect.forEach([outer, outer, inner], (scope) =>
@@ -356,8 +345,7 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
     suite.effect(
         'answers an evaluation with its host value, and refuses one the host threw on or cannot resolve with the reason it gave',
         Effect.fnUntraced(function* () {
-            const session = yield* openSession({ frames: [{ file: 'art.jsx', line: 3 }], evaluations: { 'width < 3 && "]]>"': { type: 'string', value: ' ]]>\n' }, 'bad()': { error: 'bad < 1 is not a function', line: 5 } } });
-            yield* session.attach();
+            const session = yield* attached({ frames, evaluations: { 'width < 3 && "]]>"': { type: 'string', value: ' ]]>\n' }, 'bad()': { error: 'bad < 1 is not a function', line: 5 } } });
             yield* session.stopped();
             assert.deepStrictEqual(yield* session.request('evaluate', { frameId: 0, expression: 'width < 3 && "]]>"' }), { result: ' ]]>\n', type: 'string', variablesReference: 0 });
             assert.match((yield* session.refusal('evaluate', { expression: 'bad()' })) ?? '', /bad < 1 is not a function.*5/v);
@@ -368,8 +356,7 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
     suite.effect(
         'describes an exception stop, and refuses to evaluate there without reaching the host',
         Effect.fnUntraced(function* () {
-            const session = yield* openSession({ frames: [{ file: 'art.jsx', line: 3 }], evaluations: { 'width * 3': { type: 'number', value: '12' } } });
-            yield* session.attach();
+            const session = yield* attached({ frames, evaluations: { 'width * 3': { type: 'number', value: '12' } } });
             assert.deepStrictEqual(yield* session.stopped({ id: 34, error: 'Missing <swatch>' }), { reason: 'exception', threadId: 1, text: 'Missing <swatch>' });
             assert.deepStrictEqual(yield* session.request('exceptionInfo'), { exceptionId: '34', description: 'Missing <swatch>', breakMode: 'always' });
             assert.match((yield* session.refusal('evaluate', { expression: 'width * 3' })) ?? '', /exception stop/v);
@@ -380,8 +367,7 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
     suite.effect(
         'follows a renamed engine for prints, threads, and the breakpoints and continue it sends on disconnect',
         Effect.fnUntraced(function* () {
-            const session = yield* openSession({ frames: [{ file: 'art.jsx', line: 3 }] });
-            yield* session.attach();
+            const session = yield* attached({ frames });
             yield* session.setBreakpoints([{ line: 2 }]);
             session.host.emit('<engine-name old="main" new="art-engine"/>');
             session.host.emit('<print engine="art-engine">renamed</print>');
@@ -397,8 +383,7 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
     suite.effect(
         'halts the engine on terminateDebuggee, leaving no breakpoint behind to hold a later script',
         Effect.fnUntraced(function* () {
-            const session = yield* openSession();
-            yield* session.attach();
+            const session = yield* attached();
             yield* session.setBreakpoints([{ line: 2 }]);
             yield* session.request('disconnect', { terminateDebuggee: true });
             assert.isEmpty(session.host.breakpoints);
@@ -410,8 +395,7 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
     suite.effect(
         'terminates an attached session when its engine disappears, refusing every later request',
         Effect.fnUntraced(function* () {
-            const session = yield* openSession();
-            yield* session.attach();
+            const session = yield* attached();
             session.host.emit('<engine-name old="main" new=""/>');
             yield* session.event('terminated');
             assert.match((yield* session.refusal('threads')) ?? '', /ExtendScript engine for session: unavailable/v);
@@ -425,8 +409,7 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
     ])(
         'relays $command as $hostCommand, drops the exception and variables of the old stop, and reports the next break as $stop',
         Effect.fnUntraced(function* ({ command, hostCommand, stop }) {
-            const session = yield* openSession({ frames: [{ file: 'draw.jsx', line: 4, name: 'draw' }], properties: { '': {} } });
-            yield* session.attach();
+            const session = yield* attached({ frames: [{ file: 'draw.jsx', line: 4, name: 'draw' }], properties: { '': {} } });
             yield* session.stopped({ error: 'Failed' });
             const [{ variablesReference }] = yield* session.scopes();
             yield* session.request(command);
@@ -446,10 +429,10 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
             const session = yield* openSession({ frames: [{ file: 'art.jsx', line: hostLine }] });
             const program = session.file.replace('jsx', extension);
             yield* session.fs.writeFileString(program, source);
-            yield* session.request('initialize', { linesStartAt1 });
             const { success } = yield* session.open(
                 'launch',
                 { program, stopOnEntry },
+                { linesStartAt1 },
                 Effect.map(session.setBreakpoints([{ line: breakpoint }, { line: 500 }], program), ({ breakpoints }) => {
                     assert.deepStrictEqual(breakpoints.map(Struct.pick(['line', 'verified'])), [
                         { line: clientLine, verified: true },
@@ -482,7 +465,6 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
             const session = yield* openSession();
             const program = session.file.replace('jsx', 'ts');
             yield* session.fs.writeFileString(program, '//@include "ink.jsxinc"\n//@targetengine "main"\n// \u{200C} plate\nconst a: number = 1; const b = 2;\nthrow new Error("marked");');
-            yield* session.request('initialize');
             yield* session.open('launch', { program });
             const { source } = yield* Effect.promise(() => session.host.launched.promise);
             assert.match(source, /^\/\/@include "ink\.jsxinc"\n\/\/@targetengine "main"\n/v);
@@ -509,7 +491,6 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
             const session = yield* openSession();
             const program = session.file.replace('jsx', 'ts');
             yield* Effect.all([session.fs.writeFileString(program, 'const a = 1; const b = 2;\n$.evalFile(library);'), session.fs.writeFileString(session.file, 'fail();')]);
-            yield* session.request('initialize');
             yield* session.open('launch', { program });
             session.host.finished.resolve({ error: 'fail is undefined', file: encodeURI(session.file), line: 1 });
             assert.deepStrictEqual(yield* session.event('output'), { category: 'stderr', output: `${session.file}:1:fail is undefined\n` });
@@ -522,7 +503,6 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
         Effect.fnUntraced(function* () {
             const session = yield* openSession();
             yield* session.fs.writeFileString(session.file, '"proof";');
-            yield* session.request('initialize');
             yield* session.open('launch', { program: session.file });
             yield* Effect.promise(() => session.host.launched.promise);
             session.host.emit('<print engine="main">drawn\n</print>');

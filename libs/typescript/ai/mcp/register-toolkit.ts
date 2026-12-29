@@ -9,7 +9,7 @@ const registerToolkit = <Tools extends Record.ReadonlyRecord<string, Tool.Any & 
     toolkit: Toolkit.Toolkit<Tools>,
     { descriptions = {}, annotations = Context.empty() }: { readonly descriptions?: { readonly [Name in keyof Tools]?: string } | undefined; readonly annotations?: Context.Context<never> | undefined } = {},
 ): Effect.Effect<void, never, McpServer.McpServer | McpServer.ToolkitRequirements<Tools>> => {
-    const decoders = Record.map(toolkit.tools, (tool) => Schema.decodeUnknownEffect(Schema.toCodecJson(tool.parametersSchema)));
+    const decoders = Record.map(toolkit.tools, (tool) => Schema.decodeUnknownEffect(Schema.toCodecJson(tool.parametersSchema), { errors: 'all', onExcessProperty: 'error' }));
     const strict = toolkit.pipe(
         Struct.lambda<<Definitions extends Record.ReadonlyRecord<string, Tool.Any>>(source: Toolkit.Toolkit<Definitions>) => Toolkit.Toolkit<Definitions>>((source) =>
             Toolkit.make(...Record.collect(source.tools, (_, tool) => (Tool.isDynamic(tool) || Tool.getStrictMode(tool) !== undefined ? tool : tool.annotate(Tool.Strict, true)))),
@@ -21,22 +21,22 @@ const registerToolkit = <Tools extends Record.ReadonlyRecord<string, Tool.Any & 
                 ...server,
                 addTool: (registration) => {
                     const { name, description } = registration.tool;
-                    const explain = (payload: Schema.JsonObject, invalidParams: McpSchema.InvalidParams) =>
-                        Option.match(Record.get(decoders, name), {
-                            onNone: () => Effect.fail(invalidParams),
-                            onSome: (decode) => Effect.matchEffect(decode(payload, { errors: 'all', onExcessProperty: 'error' }), { onFailure: ({ issue }) => Effect.fail(ToolCall.invalidParams(issue)), onSuccess: () => Effect.fail(invalidParams) }),
-                        });
+                    const decode = Option.getOrUndefined(Record.get(decoders, name));
+                    const lines = [description, Option.getOrUndefined(Record.get<string, string | undefined>(descriptions, name))].filter((line) => line !== undefined);
                     return server.addTool({
                         ...registration,
-                        annotations: Context.make(Annotations.ResultLimit, Annotations.ResultLimit.defaultValue()).pipe(Context.merge(registration.annotations), Context.merge(annotations)),
-                        tool: McpSchema.Tool.make({
-                            ...registration.tool,
-                            ...Array.match(
-                                [description, Record.get<string, string | undefined>(descriptions, name).pipe(Option.getOrUndefined)].filter((line) => line !== undefined),
-                                { onEmpty: () => ({}), onNonEmpty: (lines) => ({ description: lines.join('\n') }) },
+                        annotations: Context.mergeAll(Context.make(Annotations.ResultLimit, Annotations.ResultLimit.defaultValue()), registration.annotations, annotations),
+                        tool: Array.isArrayNonEmpty(lines) ? McpSchema.Tool.make({ ...registration.tool, description: lines.join('\n') }) : registration.tool,
+                        handle: (payload: Schema.JsonObject) =>
+                            Effect.catchTag(
+                                registration.handle(payload),
+                                'InvalidParams',
+                                (error) =>
+                                    decode?.(payload).pipe(
+                                        Effect.mapError(({ issue }) => ToolCall.invalidParams(issue)),
+                                        Effect.andThen(Effect.fail(error)),
+                                    ) ?? Effect.fail(error),
                             ),
-                        }),
-                        handle: (payload: Schema.JsonObject) => Effect.catchTag(registration.handle(payload), 'InvalidParams', (invalidParams) => explain(payload, invalidParams)),
                     });
                 },
             }),

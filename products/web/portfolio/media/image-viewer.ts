@@ -4,7 +4,8 @@ import { PanZoomArea } from '@rasm/web-ui/pan-zoom/area';
 import { Schema } from 'effect';
 import { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
-import { ArrowUpRight, Minus, Plus } from 'lucide';
+import { Minus, Plus } from 'lucide';
+import { MediaStatus } from '#/media/status';
 import { Asset } from '#/model/asset';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -32,10 +33,7 @@ const ImageViewer = Html.component({ name: 'ImageViewer', props: Schema.Struct({
                                         Button(h, { element: actions.fit.part(h.button.key('fit').class('button', 'button-ghost')).attr('aria-label', undefined) }).children('Fit'),
                                         Button(h, { element: actions.in.part(h.button.key('zoom-in').class('button', 'button-ghost')) }).children(Icon(h, Plus)),
                                     ),
-                                h.a
-                                    .class('quiet-link')
-                                    .attrs({ href: Asset.href(h.props.asset), rel: 'noreferrer', target: '_blank' })
-                                    .children('Original', Icon(h, ArrowUpRight)),
+                                MediaStatus.original(h, h.props.asset),
                             ),
                         frame(h.div.class('viewer-stage')).children(plane(h.div).children(content(h.div).children(h.slots.content))),
                     ),

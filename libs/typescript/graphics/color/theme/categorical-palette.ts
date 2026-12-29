@@ -59,37 +59,39 @@ const chromatic = (hue: number, marks: readonly Mark[], { count, hues, gamut, ch
         return Array.makeBy(toneCount, (tone) => sample((spread * (tone + 0.5)) / toneCount).coords[0]);
     });
     const candidates = (familyHue: number) =>
-        Array.zipWith(marks, lightnesses, ({ isLegible }, levels) =>
-            levels
-                .map((lightness) => Color.of(spaces.OKLCH, [lightness, chroma.target, constrain(familyHue)]).withOklch({}, space))
-                .filter((color) => (color.coords[1] ?? 0) >= chroma.minimum)
-                .map((color) => color.quantize(space))
-                .filter(isLegible),
+        Option.all(
+            Array.zipWith(marks, lightnesses, ({ isLegible }, levels) =>
+                Option.liftPredicate(
+                    levels
+                        .map((lightness) => Color.of(spaces.OKLCH, [lightness, chroma.target, constrain(familyHue)]).withOklch({}, space))
+                        .filter((color) => (color.coords[1] ?? 0) >= chroma.minimum)
+                        .map((color) => color.quantize(space))
+                        .filter(isLegible),
+                    Array.isArrayNonEmpty,
+                ),
+            ),
         );
     const familyHues = hues ?? Array.makeBy(count, (family) => hue + (family * 360) / count);
-    const families = Array.map(familyHues, (familyHue) =>
-        Option.getOrElse(
-            Iterable.findFirst(
-                Iterable.map(drifts, (drift) => candidates(familyHue + (drift * 360) / familyHues.length)),
-                (family) => family.every(Array.isArrayNonEmpty),
+    const families = Array.getSomes(
+        familyHues.map((familyHue, familyIndex) =>
+            Option.map(
+                Iterable.findFirst(drifts, (drift) => candidates(familyHue + (drift * 360) / familyHues.length)),
+                (family) => ({ familyIndex, family }),
             ),
-            () => marks.map(() => Array.empty<Color>()),
         ),
     );
     const openings = families
-        .values()
-        .map((family, familyIndex) => Array.getSomes(Array.makeBy(toneCount, (tone) => Option.map(Option.all(family.map((levels) => Array.get(levels, tone))), (first) => ({ familyIndexes: [familyIndex], slots: [first], weakest: Number.Number.POSITIVE_INFINITY, closest: Number.Number.POSITIVE_INFINITY, total: 0 })))))
-        .find((starts) => starts.length > 0);
-    const palettes = Array.scan(Array.drop(families.keys(), 1), openings ?? [], (series, slotIndex) =>
+        .slice(0, 1)
+        .flatMap(({ familyIndex, family }) => Array.makeBy(Number.ReducerMin.combineAll([toneCount, ...family.map(({ length }) => length)]), (tone) => ({ familyIndexes: [familyIndex], slots: [family.map((levels) => Array.getUnsafe(levels, tone))], weakest: Infinity, closest: Infinity, total: 0 })));
+    const palettes = Iterable.scan(familyHues.keys().drop(1), openings, (series, slotIndex) =>
         pipe(
-            Array.cartesian(series, [...families.entries()]),
-            Array.filter(([{ familyIndexes }, [familyIndex]]) => (hues === undefined ? !familyIndexes.includes(familyIndex) : familyIndex === slotIndex)),
-            Array.flatMap(([{ familyIndexes, slots, weakest, closest, total }, [familyIndex, family]]) =>
-                Option.all(
-                    family.map((levels, mark) =>
-                        Option.map(Option.liftPredicate(levels, Array.isArrayNonEmpty), (availableTones) =>
+            series.flatMap(({ familyIndexes, slots, weakest, closest, total }) =>
+                families
+                    .filter(({ familyIndex }) => (hues === undefined ? !familyIndexes.includes(familyIndex) : familyIndex === slotIndex))
+                    .map(({ familyIndex, family }) => {
+                        const next = family.map((levels, mark) =>
                             Array.min(
-                                Array.map(availableTones, (color) => {
+                                Array.map(levels, (color) => {
                                     const gaps = slots.map((slot) => separationOf(Array.getUnsafe(slot, mark))(color));
                                     const nearest = Number.ReducerMin.combineAll(gaps);
                                     const gap = slotIndex < allPairsCount ? nearest : (gaps.at(-1) ?? nearest);
@@ -97,24 +99,22 @@ const chromatic = (hue: number, marks: readonly Mark[], { count, hues, gamut, ch
                                 }),
                                 BY_SEPARATION,
                             ),
-                        ),
-                    ),
-                ).pipe(
-                    Option.map((next) => ({
-                        familyIndexes: [...familyIndexes, familyIndex],
-                        slots: [...slots, next.map(({ color }) => color)],
-                        weakest: Number.ReducerMin.combineAll([weakest, ...next.map((tone) => tone.weakest)]),
-                        closest: Number.ReducerMin.combineAll([closest, ...next.map((tone) => tone.closest)]),
-                        total: total + Number.sumAll(next.map((tone) => tone.total)),
-                    })),
-                    Option.toArray,
-                ),
+                        );
+                        return {
+                            familyIndexes: [...familyIndexes, familyIndex],
+                            slots: [...slots, next.map(({ color }) => color)],
+                            weakest: Number.ReducerMin.combineAll([weakest, ...next.map((tone) => tone.weakest)]),
+                            closest: Number.ReducerMin.combineAll([closest, ...next.map((tone) => tone.closest)]),
+                            total: total + Number.sumAll(next.map((tone) => tone.total)),
+                        };
+                    }),
             ),
+            Array.filter(({ weakest }) => weakest >= 1),
             Array.sort(BY_SEPARATION),
             Array.take(orders),
         ),
     );
-    return Array.findLast(palettes, (series) => series.some(({ weakest }) => weakest >= 1)).pipe(Option.flatMap(Array.head), Option.match({ onNone: () => [], onSome: ({ slots }) => slots }));
+    return Iterator.from(Iterable.takeWhile(palettes, Array.isArrayNonEmpty)).reduce((_, series) => series, openings)[0]?.slots ?? [];
 };
 
 const BY_SEPARATION: Order.Order<{ readonly weakest: number; readonly closest: number; readonly total: number }> = Order.flip(Order.Struct({ weakest: Order.mapInput(Number.Order, Number.min(1)), closest: Number.Order, total: Number.Order }));

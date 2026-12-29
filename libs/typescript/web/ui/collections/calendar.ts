@@ -2,7 +2,7 @@ import { Format } from '@rasm/intl/format';
 import { Locale } from '@rasm/intl/locale';
 import { translate } from '@rasm/intl/translate';
 import { Move } from '@rasm/web-interaction/pointer/move';
-import { Array, DateTime, Duration, Effect, Equal, Match, Number, Order, Predicate, Record, Schedule, Schema, Stream, Tuple, UndefinedOr } from 'effect';
+import { Array, DateTime, Duration, Effect, Equal, Match, Number, Order, Result, Schedule, Schema, Stream, Tuple, UndefinedOr } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlKeyboard, HtmlMount } from 'effect/ui/html';
 import type { Collection } from '#/collection';
@@ -35,11 +35,13 @@ const Range = Schema.Struct({ start: Schema.DateTimeUtc, end: Schema.DateTimeUtc
 
 const EventRange = Schema.Struct({ id: Schema.String, ...Range.fields });
 
+const Resize = Schema.Struct({ id: Schema.String, minutes: Schema.Finite });
+
 const eventFields = { ChangedView: { view: View }, ChangedRange: EventRange.fields, RequestedEvent: { range: Range } };
 
 const Events = UiSchema.TaggedEnum(eventFields);
 
-const Message = UiSchema.TaggedEnum({ Ticked: { now: Schema.DateTimeUtc }, Measured: { laneCount: Schema.Int, height: Schema.Finite }, Resized: { id: Schema.String, minutes: Schema.Finite }, CancelledResize: {}, ...eventFields });
+const Message = UiSchema.TaggedEnum({ Ticked: { now: Schema.DateTimeUtc }, Measured: { laneCount: Schema.Int, height: Schema.Finite }, Resized: Resize.fields, CancelledResize: {}, ...eventFields });
 
 interface Span {
     readonly start: DateTime.DateTime;
@@ -62,7 +64,7 @@ interface CalendarEvent {
     readonly id: string;
     readonly start: Temporal.ZonedDateTime;
     readonly end: Temporal.ZonedDateTime;
-    readonly allDay: boolean;
+    readonly multiDay: boolean;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -114,13 +116,20 @@ const listWeeks = (date: Temporal.PlainDate, period: typeof Period.Type, firstDa
         Match.exhaustive,
     );
 
+const readTarget = (target: string) => (target.includes('T') ? Temporal.ZonedDateTime.from(target) : Temporal.PlainDate.from(target));
+
 const moveSpan = ({ start, end = start }: Span, target: string, timeZone: string): typeof Range.Type => {
     const previousStart = toZoned(start, timeZone, 'iso8601');
-    const nextStart = target.includes('T') ? Temporal.ZonedDateTime.from(target) : Temporal.PlainDate.from(target).toZonedDateTime({ timeZone, plainTime: previousStart.toPlainTime() });
+    const destination = readTarget(target);
+    const nextStart = destination instanceof Temporal.PlainDate ? destination.toZonedDateTime({ timeZone, plainTime: previousStart.toPlainTime() }) : destination;
     return { start: toUtc(nextStart), end: toUtc(nextStart.add(previousStart.until(toZoned(end, timeZone, 'iso8601'), { largestUnit: 'days' }))) };
 };
 
-const labelTarget = (target: string, locale: Intl.Locale) => (target.includes('T') ? Format.of(locale).date(Temporal.ZonedDateTime.from(target).toPlainDateTime(), { ...dateFormat, ...timeFormat }) : Format.of(locale).date(Temporal.PlainDate.from(target), dateFormat));
+const labelTarget = (target: string, locale: Intl.Locale) => {
+    const destination = readTarget(target);
+    const format = Format.of(locale);
+    return destination instanceof Temporal.PlainDate ? format.date(destination, dateFormat) : format.date(destination.toPlainDateTime(), { ...dateFormat, ...timeFormat });
+};
 
 // --- [LANES]
 
@@ -132,8 +141,6 @@ const assignLanes = <A extends { readonly start: number; readonly end: number }>
         const next = isSeparate ? { laneEnds: [segment.end], group: group + 1 } : { laneEnds: laneEnds.toSpliced(lane, 1, segment.end), group };
         return Tuple.make(next, { ...segment, lane: isSeparate ? 0 : lane, group: next.group });
     })[1];
-
-const isMultiDay = ({ start, end, allDay }: CalendarEvent) => allDay || start.until(end).total('hours') >= 24;
 
 const arrangeDays = (events: readonly CalendarEvent[], days: Array.NonEmptyReadonlyArray<Temporal.PlainDate>) => {
     const firstDay = days[0].withCalendar('iso8601');
@@ -153,7 +160,7 @@ const arrangeTimes = (events: readonly CalendarEvent[], date: Temporal.PlainDate
             .filter(({ event, isStart, isEnd }) => isStart || (isEnd && minuteOfDay(event.end) > 0))
             .map(({ event, isStart, isEnd }) => ({ event, start: isStart ? minuteOfDay(event.start) : 0, end: isEnd ? minuteOfDay(event.end) : minutesPerDay, continuesBefore: !isStart })),
     );
-    return Record.values(Array.groupBy(segments, ({ group }) => `${group}`)).flatMap((overlapping) => {
+    return [...Map.groupBy(segments, ({ group }) => group).values()].flatMap((overlapping) => {
         const laneCount = overlapping.reduce((count, { lane }) => Number.max(count, lane + 1), 1);
         return overlapping.map((segment) => ({ ...segment, laneCount }));
     });
@@ -176,7 +183,7 @@ const Measure = Mount.makeStream('CalendarMeasure', {}, (node: HTMLElement) => {
 const CalendarState = Html.component({
     name: 'CollectionCalendar',
     props: Schema.Struct({ view: Schema.optional(View), visibleMinutes: Schema.Finite, slotMinutes: Schema.Finite }),
-    model: Schema.Struct({ view: View, now: Schema.DateTimeUtc, laneCount: Schema.Int, height: Schema.Finite, resize: Schema.NullOr(Schema.Struct({ id: Schema.String, minutes: Schema.Finite })) }),
+    model: Schema.Struct({ view: View, now: Schema.DateTimeUtc, laneCount: Schema.Int, height: Schema.Finite, resize: Schema.NullOr(Resize) }),
     message: Message,
     events: Events,
 }).make({
@@ -228,18 +235,19 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
     const messages = texts(h.reads.locale);
     const locale = h.reads.locale ?? messages.locale;
     const format = Format.of(locale);
-    const { calendar } = new Intl.DateTimeFormat(locale).resolvedOptions();
+    const { calendar } = format.dateOptions();
     const firstDay = Locale.firstDayOf(locale);
     const slotMinutes = Number.max(1, Duration.toMinutes(slotDuration));
     const events = collection.rows.flatMap(({ id, item }) =>
         Array.fromNullishOr(span(item)).map((interval): CalendarEvent => {
             const start = toZoned(interval.start, timeZone, calendar);
-            const end = toZoned(interval.end ?? interval.start, timeZone, calendar);
-            const { allDay = false } = interval;
-            return { id, start, end: Temporal.ZonedDateTime.compare(end, start) > 0 ? end : start.add(allDay ? { days: 1 } : { minutes: slotMinutes }), allDay };
+            const last = interval.end === undefined ? start : toZoned(interval.end, timeZone, calendar);
+            const end = Temporal.ZonedDateTime.compare(last, start) > 0 ? last : start.add(interval.allDay === true ? { days: 1 } : { minutes: slotMinutes });
+            return { id, start, end, multiDay: interval.allDay === true || start.until(end).total('hours') >= 24 };
         }),
     );
-    const timedEvents = events.filter(Predicate.not(isMultiDay));
+    const [timedEvents, multiDayEvents] = Array.partition(events, (event) => (event.multiDay ? Result.fail(event) : Result.succeed(event)));
+    const slotRange = (start: Temporal.ZonedDateTime) => ({ start: toUtc(start), end: toUtc(start.add({ minutes: slotMinutes })) });
     const { start: firstHour, end: lastHour } = timedEvents.reduce((visible, { start, end }) => {
         const sameDay = start.toPlainDate().equals(end.toPlainDate());
         return { start: Number.min(visible.start, sameDay ? start.hour : 0), end: Number.max(visible.end, sameDay ? Math.ceil(minuteOfDay(end) / 60) : 24) };
@@ -284,7 +292,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
                                     return (isRepeated ? element.attr('aria-hidden', 'true') : collection.row(element, event.id)).children(
                                         isRepeated ? undefined : collection.controls(event.id),
                                         collection.item(event.id),
-                                        isMultiDay(event) ? undefined : h.span.key('time').class('part-CollectionCalendar-time').children(format.date(event.start.toPlainTime(), timeFormat)),
+                                        event.multiDay ? undefined : h.span.key('time').class('part-CollectionCalendar-time').children(format.date(event.start.toPlainTime(), timeFormat)),
                                     );
                                 }),
                             hiddenCount === 0
@@ -315,7 +323,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
                         .attrs({ class: 'part-CollectionCalendar-slot', 'aria-hidden': 'true', 'data-hour': minute % 60 === 0 ? '' : undefined })
                         .style({ '--start': toFraction(minute), '--end': toFraction(minute + slotMinutes) });
                     const zone = collection.list(element, start.toString({ smallestUnit: 'minute', calendarName: 'never' }));
-                    return onCreate === undefined ? zone : slot(zone, { start: toUtc(start), end: toUtc(start.add({ minutes: slotMinutes })) });
+                    return onCreate === undefined ? zone : slot(zone, slotRange(start));
                 });
             const drawTimes = (value: Temporal.PlainDate) =>
                 arrangeTimes(timedEvents, value).map(({ event, start, end, lane, laneCount: eventLanes, continuesBefore }) => {
@@ -336,7 +344,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
                 });
             const drawWeek = () => [
                 h.span.key('all-day').class('part-CollectionCalendar-weekday').children(messages.allDay),
-                Array.zipWith(days, drawDays(events.filter(isMultiDay), weeks[0] ?? Array.of(date), 0, Infinity), (value, list) =>
+                Array.zipWith(days, drawDays(multiDayEvents, weeks[0] ?? Array.of(date), 0, Infinity), (value, list) =>
                     h.div
                         .key(`all-day-${formatIsoDate(value)}`)
                         .class('part-CollectionCalendar-day')
@@ -396,7 +404,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
                                 .children(messages[option]),
                         ),
                     ),
-                    onCreate === undefined ? undefined : slot(Part(h.button.attrs({ type: 'button', class: 'part-CollectionCalendar-create' }), 'button', { size: 's' }), { start: toUtc(openingTime), end: toUtc(openingTime.add({ minutes: slotMinutes })) }).children(messages.newEvent),
+                    onCreate === undefined ? undefined : slot(Part(h.button.attrs({ type: 'button', class: 'part-CollectionCalendar-create' }), 'button', { size: 's' }), slotRange(openingTime)).children(messages.newEvent),
                 ),
                 period === 'month' ? grid(table).children(h.span.attrs({ class: 'part-CollectionCalendar-lane', 'aria-hidden': 'true' }), weekdays, drawMonth()) : table.children(h.span.attr('aria-hidden', 'true'), weekdays, ...drawWeek()),
             );

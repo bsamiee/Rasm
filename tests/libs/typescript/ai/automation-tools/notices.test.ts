@@ -33,138 +33,122 @@ const targeted = Effect.fnUntraced(function* (settle: Effect.Effect<void>, { tre
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect('reports a dialog opened after the last read, and neither a window that read covers nor a toolbar', () =>
-    withSupervisor(
-        Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
-            const { happen, next } = yield* targeted(settle, { tree: { sequence: 30, elements: [container(7, 'main', { title: 'Canvas', children: [] })] } });
-            const opened = { _tag: 'opened', container: 9, kind: 'dialog', title: 'Save sketch', buttons: [], text: [] } as const;
-            yield* happen(29, { _tag: 'opened', container: 7, kind: 'window', buttons: [], text: [] });
-            yield* happen(31, { _tag: 'opened', container: 8, kind: 'toolbar', buttons: [], text: [] });
-            yield* happen(32, opened);
-            assert.deepStrictEqual((yield* next).reported, [notice(opened)]);
-        }),
-    ),
+    withSupervisor(function* (settle) {
+        const { happen, next } = yield* targeted(settle, { tree: { sequence: 30, elements: [container(7, 'main', { title: 'Canvas', children: [] })] } });
+        const opened = { _tag: 'opened', container: 9, kind: 'dialog', title: 'Save sketch', buttons: [], text: [] } as const;
+        yield* happen(29, { _tag: 'opened', container: 7, kind: 'window', buttons: [], text: [] });
+        yield* happen(31, { _tag: 'opened', container: 8, kind: 'toolbar', buttons: [], text: [] });
+        yield* happen(32, opened);
+        assert.deepStrictEqual((yield* next).reported, [notice(opened)]);
+    }),
 );
 
 it.effect('reports a prompt with a secure field even in a container the last read covers', () =>
-    withSupervisor(
-        Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
-            const prompting = { _tag: 'prompting', container: 9, kind: 'prompt', answers: [{ ref: 10, label: 'Cancel' }], secure: { ref: 11, label: 'Private field' }, text: [] } as const;
-            const { happen, next } = yield* targeted(settle, { tree: { sequence: 30, elements: [container(9, 'prompt', { title: 'Account settings', children: [], kind: 'prompt' })] } });
-            yield* happen(29, prompting);
-            assert.deepStrictEqual((yield* next).reported, [notice(prompting)]);
-        }),
-    ),
+    withSupervisor(function* (settle) {
+        const prompting = { _tag: 'prompting', container: 9, kind: 'prompt', answers: [{ ref: 10, label: 'Cancel' }], secure: { ref: 11, label: 'Private field' }, text: [] } as const;
+        const { happen, next } = yield* targeted(settle, { tree: { sequence: 30, elements: [container(9, 'prompt', { title: 'Account settings', children: [], kind: 'prompt' })] } });
+        yield* happen(29, prompting);
+        assert.deepStrictEqual((yield* next).reported, [notice(prompting)]);
+    }),
 );
 
 it.effect('reports hang reports and samples of a stalled application alone, each with the start of its stall, as its recovery is', () =>
-    withSupervisor(
-        Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
-            const { happen, next } = yield* targeted(settle);
-            const stalled = { _tag: 'status', status: { _tag: 'unresponsive', thread: 'sleeping', source: 'accessibility' } } as const;
-            const recovered = { _tag: 'status', status: { _tag: 'responding' } } as const;
-            const reported = { _tag: 'reported', report: Instance.CrashReport.make({ url: new URL('file:///synthetic/hang.ips'), kind: 'hang', date: DateTime.makeUnsafe(3000), pid: 123 }) } as const;
-            const sampled = { _tag: 'sampled', report: new URL('file:///synthetic/sample.txt') } as const;
-            const start = DateTime.makeUnsafe(4000);
-            yield* happen(2, reported);
-            yield* happen(3, sampled);
-            assert.deepStrictEqual((yield* next).reported, []);
+    withSupervisor(function* (settle) {
+        const { happen, next } = yield* targeted(settle);
+        const stalled = { _tag: 'status', status: { _tag: 'unresponsive', thread: 'sleeping', source: 'accessibility' } } as const;
+        const recovered = { _tag: 'status', status: { _tag: 'responding' } } as const;
+        const reported = { _tag: 'reported', report: Instance.CrashReport.make({ url: new URL('file:///synthetic/hang.ips'), kind: 'hang', date: DateTime.makeUnsafe(3000), pid: 123 }) } as const;
+        const sampled = { _tag: 'sampled', report: new URL('file:///synthetic/sample.txt') } as const;
+        const start = DateTime.makeUnsafe(4000);
+        yield* happen(2, reported);
+        yield* happen(3, sampled);
+        assert.deepStrictEqual((yield* next).reported, []);
 
-            yield* happen(4, stalled);
-            yield* happen(5, { _tag: 'status', status: { _tag: 'unresponsive', thread: 'running', source: 'accessibility' } });
-            yield* happen(6, reported);
-            yield* happen(7, sampled);
-            assert.deepStrictEqual((yield* next).reported, [notice(stalled), notice(reported, start), notice(sampled, start)]);
+        yield* happen(4, stalled);
+        yield* happen(5, { _tag: 'status', status: { _tag: 'unresponsive', thread: 'running', source: 'accessibility' } });
+        yield* happen(6, reported);
+        yield* happen(7, sampled);
+        assert.deepStrictEqual((yield* next).reported, [notice(stalled), notice(reported, start), notice(sampled, start)]);
 
-            yield* happen(8, recovered);
-            assert.deepStrictEqual((yield* next).reported, [notice(recovered, start)]);
-        }),
-    ),
+        yield* happen(8, recovered);
+        assert.deepStrictEqual((yield* next).reported, [notice(recovered, start)]);
+    }),
 );
 
 it.effect('reports that an application hid, except while a call launches it', () =>
-    withSupervisor((settle) =>
-        Effect.gen(function* () {
-            const [launchStarted, opened] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
-            const { LaunchEvent } = AutomationRpcs;
-            const { call, happen, next } = yield* targeted(settle, {
-                client: {
-                    launch: () =>
-                        Stream.make(LaunchEvent.cases.launched.make({ instance: instance.instance, identifier: installation.identifier, created: true, replacedOnDisk: false })).pipe(
-                            Stream.concat(Stream.fromEffectDrain(launchStarted.pipe(Deferred.succeed<void>(undefined), Effect.andThen(Deferred.await(opened))))),
-                            Stream.concat(Stream.make(LaunchEvent.cases.state.make({ state: instance.state }))),
-                        ),
-                },
-            });
-            const hidden = { _tag: 'hidden', hidden: true } as const;
-            const launching = yield* Effect.forkChild(call('applications', { action: 'open', application: installation.name }));
-            yield* Deferred.await(launchStarted);
-            yield* settle;
-            yield* happen(2, hidden);
-            yield* Deferred.succeed(opened, undefined);
-            assert.deepStrictEqual((yield* Fiber.join(launching)).notices, []);
-            yield* settle;
-            yield* happen(3, hidden);
-            assert.deepStrictEqual((yield* next).reported, [notice(hidden)]);
-        }),
-    ),
+    withSupervisor(function* (settle) {
+        const [launchStarted, opened] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
+        const { LaunchEvent } = AutomationRpcs;
+        const { call, happen, next } = yield* targeted(settle, {
+            client: {
+                launch: () =>
+                    Stream.make(LaunchEvent.cases.launched.make({ instance: instance.instance, identifier: installation.identifier, created: true, replacedOnDisk: false })).pipe(
+                        Stream.concat(Stream.fromEffectDrain(launchStarted.pipe(Deferred.succeed<void>(undefined), Effect.andThen(Deferred.await(opened))))),
+                        Stream.concat(Stream.make(LaunchEvent.cases.state.make({ state: instance.state }))),
+                    ),
+            },
+        });
+        const hidden = { _tag: 'hidden', hidden: true } as const;
+        const launching = yield* Effect.forkChild(call('applications', { action: 'open', application: installation.name }));
+        yield* Deferred.await(launchStarted);
+        yield* settle;
+        yield* happen(2, hidden);
+        yield* Deferred.succeed(opened, undefined);
+        assert.deepStrictEqual((yield* Fiber.join(launching)).notices, []);
+        yield* settle;
+        yield* happen(3, hidden);
+        assert.deepStrictEqual((yield* next).reported, [notice(hidden)]);
+    }),
 );
 
 it.effect('clears a crashed target immediately and keeps its identity for the final exit report', () =>
-    withSupervisor((settle) =>
-        Effect.gen(function* () {
-            const { happen, next } = yield* targeted(settle);
-            const exited = { _tag: 'exited', termination: { _tag: 'signal', signal: 11, reportPending: true } } as const;
-            yield* happen(2, exited);
-            assert.deepStrictEqual(yield* next, { target: Option.none(), reported: [notice(exited)] });
-            const final = { _tag: 'exited', termination: { _tag: 'signal', signal: 11 } } as const;
-            yield* happen(3, final);
-            assert.deepStrictEqual(yield* next, { target: Option.none(), reported: [notice(final)] });
-        }),
-    ),
+    withSupervisor(function* (settle) {
+        const { happen, next } = yield* targeted(settle);
+        const exited = { _tag: 'exited', termination: { _tag: 'signal', signal: 11, reportPending: true } } as const;
+        yield* happen(2, exited);
+        assert.deepStrictEqual(yield* next, { target: Option.none(), reported: [notice(exited)] });
+        const final = { _tag: 'exited', termination: { _tag: 'signal', signal: 11 } } as const;
+        yield* happen(3, final);
+        assert.deepStrictEqual(yield* next, { target: Option.none(), reported: [notice(final)] });
+    }),
 );
 
 it.effect.each([
     { ended: 'nobody here quits', quits: false, reported: true },
     { ended: 'a call here quits', quits: true, reported: false },
 ])('clears the target of a process $ended (reports exit: $reported)', ({ quits, reported }) =>
-    withSupervisor((settle) =>
-        Effect.gen(function* () {
-            const termination = { _tag: 'status', status: 0 } as const;
-            const { call, list, happen, next } = yield* targeted(settle, { client: { quit: () => Effect.succeed({ state: Instance.State.cases.exited.make({ termination }) }) } });
-            const closing = yield* Effect.forkChild(quits ? call('applications', { action: 'close' }) : Effect.void);
-            yield* settle;
-            yield* list([]);
-            yield* Fiber.join(closing);
-            yield* settle;
-            yield* happen(2, { _tag: 'exited', termination });
-            assert.deepStrictEqual(yield* next, { target: Option.none(), reported: reported ? [notice({ _tag: 'exited', termination })] : [] });
-        }),
-    ),
+    withSupervisor(function* (settle) {
+        const termination = { _tag: 'status', status: 0 } as const;
+        const { call, list, happen, next } = yield* targeted(settle, { client: { quit: () => Effect.succeed({ state: Instance.State.cases.exited.make({ termination }) }) } });
+        const closing = yield* Effect.forkChild(quits ? call('applications', { action: 'close' }) : Effect.void);
+        yield* settle;
+        yield* list([]);
+        yield* Fiber.join(closing);
+        yield* settle;
+        yield* happen(2, { _tag: 'exited', termination });
+        assert.deepStrictEqual(yield* next, { target: Option.none(), reported: reported ? [notice({ _tag: 'exited', termination })] : [] });
+    }),
 );
 
 it.effect('reports a crash during a quit of this agent, and blames no other agent for it', () =>
-    withSupervisor((settle) =>
-        Effect.gen(function* () {
-            const crashed = { _tag: 'signal', signal: 11 } as const;
-            const { call, list, happen } = yield* targeted(settle, { client: { quit: () => Effect.succeed({ state: Instance.State.cases.exited.make({ termination: crashed }) }) } });
-            const closing = yield* Effect.forkChild(call('applications', { action: 'close' }));
-            yield* settle;
-            yield* happen(2, { _tag: 'exited', termination: crashed });
-            yield* list([]);
-            assert.deepStrictEqual(yield* Effect.flatMap(Fiber.join(closing), heard), [notice({ _tag: 'exited', termination: crashed })]);
-        }),
-    ),
+    withSupervisor(function* (settle) {
+        const crashed = { _tag: 'signal', signal: 11 } as const;
+        const { call, list, happen } = yield* targeted(settle, { client: { quit: () => Effect.succeed({ state: Instance.State.cases.exited.make({ termination: crashed }) }) } });
+        const closing = yield* Effect.forkChild(call('applications', { action: 'close' }));
+        yield* settle;
+        yield* happen(2, { _tag: 'exited', termination: crashed });
+        yield* list([]);
+        assert.deepStrictEqual(yield* Effect.flatMap(Fiber.join(closing), heard), [notice({ _tag: 'exited', termination: crashed })]);
+    }),
 );
 
 it.effect('reports the exit of a process that outlived the call asked to quit it', () =>
-    withSupervisor((settle) =>
-        Effect.gen(function* () {
-            const { call, happen, next } = yield* targeted(settle, { client: { quit: () => AutomationError.of({ _tag: 'cancelled' }, 'quit') } });
-            yield* call('applications', { action: 'close' });
-            yield* settle;
-            const exited = { _tag: 'exited', termination: { _tag: 'status', status: 0 } } as const;
-            yield* happen(2, exited);
-            assert.deepStrictEqual((yield* next).reported, [notice(exited)]);
-        }),
-    ),
+    withSupervisor(function* (settle) {
+        const { call, happen, next } = yield* targeted(settle, { client: { quit: () => AutomationError.of({ _tag: 'cancelled' }, 'quit') } });
+        yield* call('applications', { action: 'close' });
+        yield* settle;
+        const exited = { _tag: 'exited', termination: { _tag: 'status', status: 0 } } as const;
+        yield* happen(2, exited);
+        assert.deepStrictEqual((yield* next).reported, [notice(exited)]);
+    }),
 );

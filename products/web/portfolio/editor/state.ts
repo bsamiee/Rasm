@@ -7,7 +7,7 @@ import { KeyValueStore } from 'effect/persistence';
 import { Command, Component, Mount, UiSchema } from 'effect/ui';
 import { Api } from '#/model/api';
 import { Asset } from '#/model/asset';
-import type { Placement } from '#/model/placement';
+import { Placement } from '#/model/placement';
 import { Portfolio } from '#/model/portfolio';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -22,34 +22,27 @@ const Remote = <F extends Schema.Struct.Fields>(loaded: F) => UiSchema.TaggedEnu
 
 const UploadDestination = Schema.TaggedUnion({ Library: {}, Hero: {}, Entry: { id: Portfolio.Entry.fields.id } });
 
-const UploadStatus = Schema.TaggedUnion({
-    Queued: {},
-    Waiting: {},
-    Converting: { progress: Schema.Finite },
-    Reading: {},
-    Uploading: { uploaded: Schema.ByteSize, total: Schema.ByteSize },
-    Saving: {},
-    Done: { assetId: Asset.Id, compositions: Schema.Array(Portfolio.Composition.fields.id) },
-    Failed: { message: Schema.String },
-});
+const UploadProgress = { Converting: { progress: Schema.Finite }, Reading: {}, Uploading: { uploaded: Schema.ByteSize, total: Schema.ByteSize }, Saving: {}, Failed: { message: Schema.String } };
+
+const UploadStatus = Schema.TaggedUnion({ ...UploadProgress, Queued: {}, Waiting: {}, Done: { compositions: Schema.Array(Portfolio.Composition.fields.id) } });
 
 const UploadItem = Schema.Struct({ id: Asset.Id, file: Schema.File, destination: UploadDestination, status: UploadStatus });
 
 const Inspection = Schema.Union([UploadStatus.cases.Converting, UploadStatus.cases.Reading, Schema.TaggedStruct('Inspected', { asset: Schema.revealCodec(Schema.toType(Asset)), files: Schema.ReadonlyMap(Schema.String, Schema.instanceOf(Blob)) })]).pipe(Schema.toTaggedUnion('_tag'));
 
+const Compositions: Schema.Codec<readonly (typeof Portfolio.Composition.Type)[]> = Portfolio.Composition.pipe(Schema.toType, Schema.Array);
+
 const portfolioCodec = Schema.revealCodec(Schema.toType(Portfolio));
 
 const Draft = Schema.Struct({ portfolio: portfolioCodec, saved: portfolioCodec, assets: Schema.revealCodec(Schema.toType(Asset.Library.schema)), revision: Schema.Natural });
 
-const DraftLoad = Remote({ draft: Draft });
+const DraftLoad = Remote({ draft: Draft, conflict: Schema.optionalKey(RequestError) });
 
 const RecoveryLoad = Remote({ uploads: Schema.Array(Api.IncompleteUpload) });
 
 const SaveDraftOutcome = UiSchema.TaggedEnum({ Saved: { ...Struct.omit(Draft.fields, ['saved']), publish: Schema.Boolean }, Failed: { error: RequestError, portfolio: portfolioCodec } });
 
 const DeleteAssetOutcome = Schema.TaggedUnion({ Deleted: { id: Asset.Id }, Failed: { error: RequestError } });
-
-const RestoredEdits = Schema.Struct({ draft: Draft, conflict: Schema.NullOr(RequestError) });
 
 const UnsavedEdits = Schema.Struct({ portfolio: Portfolio.Stored, revision: Schema.Natural });
 
@@ -79,6 +72,13 @@ const updatePortfolio =
     (update: (portfolio: Portfolio) => Portfolio) =>
     (draft: typeof Draft.Type): typeof Draft.Type => ({ ...draft, portfolio: update(draft.portfolio) });
 
+const entries = Optic.id<Portfolio>().key('entries');
+const updateEntries = (update: (values: Portfolio['entries']) => Portfolio['entries']) => updatePortfolio(entries.modify(update));
+const updateEntry = (id: typeof Portfolio.Entry.fields.id.Type, update: (entry: typeof Portfolio.Entry.Type) => typeof Portfolio.Entry.Type) => updateEntries(Array.map((entry) => (entry.id === id ? update(entry) : entry)));
+
+const compose = (placements: readonly (typeof Placement.Type)[]) =>
+    SecureRandom.SecureRandom.use((random) => Effect.forEach(placements, (placement) => Effect.map(random.uuidV7(), (id) => Portfolio.Composition.make({ id: Portfolio.Composition.fields.id.make(id), items: [placement] })))).pipe(Effect.provide(SecureRandom.layerWebCrypto));
+
 const isPendingUpload = ({ status }: typeof UploadItem.Type): boolean => !UploadStatus.guards.Done(status);
 
 const encodePortfolio = Schema.encodeEffect(Portfolio);
@@ -94,28 +94,51 @@ const dropEdits = Effect.ignore(
     { log: 'Warn' },
 );
 
+const restoreEdits = (draft: typeof Draft.Type) =>
+    Effect.gen(function* () {
+        const { portfolio, revision } = yield* Effect.flatMap(
+            unsavedEdits(({ get }) => get(EDITS)),
+            Effect.fromOption,
+        );
+        const restored = yield* Effect.result(Effect.provideService(decodePortfolio(portfolio), Asset.Library, draft.assets));
+        return Result.match(restored, {
+            onFailure: ({ issue }) => DraftLoad.Loaded({ draft, conflict: RequestError.cases.SchemaError.make(formatIssue(issue)) }),
+            onSuccess: (value) => (Equal.equals(value, draft.saved) ? DraftLoad.Loaded({ draft }) : DraftLoad.Loaded({ draft: { ...draft, portfolio: value, revision }, ...(revision !== draft.revision && { conflict: RequestError.cases.PreconditionFailed.make({ revision: draft.revision }) }) })),
+        });
+    }).pipe(Effect.orElseSucceed(() => DraftLoad.Loaded({ draft })));
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const EditorState = {
     Tab: Schema.Literals(['entries', 'files', 'profile']),
     EntryField: Schema.Literals(Struct.keys(Struct.omit(Portfolio.Entry.fields, ['id', 'kind', 'cover', 'compositions']))),
     ProfileField: Schema.Literals(Struct.keys(Struct.omit(Portfolio.fields, ['hero', 'entries']))),
-    EntriesPage: Schema.TaggedUnion({ List: { lastOpenedId: Schema.NullOr(Portfolio.Entry.fields.id) }, Entry: { entryId: Portfolio.Entry.fields.id, compositionId: Schema.NullOr(Portfolio.Composition.fields.id) }, Picker: { entryId: Portfolio.Entry.fields.id, assetId: Schema.NullOr(Asset.Id) } }),
+    EntriesPage: Schema.TaggedUnion({
+        List: { lastOpenedId: Schema.NullOr(Portfolio.Entry.fields.id) },
+        Entry: { entryId: Portfolio.Entry.fields.id, compositionId: Schema.NullOr(Portfolio.Composition.fields.id) },
+        Picker: { entryId: Portfolio.Entry.fields.id, assetId: Schema.NullOr(Asset.Id), order: Schema.Array(Schema.String) },
+    }),
     RequestError,
     Draft,
+    Compositions,
     DraftLoad,
     RecoveryLoad,
     UploadDestination,
     UploadStatus,
+    UploadProgress,
+    canRemove: UploadStatus.isAnyOf(['Queued', 'Failed', 'Done']),
     UploadItem,
     Inspection,
     SaveDraftOutcome,
     DeleteAssetOutcome,
     DiscardUploadOutcome,
-    RestoredEdits,
-    LoadDraft: Command.make('Editor.LoadDraft', { args: {} }, () =>
+    LoadDraft: Command.make('Editor.LoadDraft', { args: { restore: Schema.Boolean } }, ({ restore }) =>
         request(
-            (api) => Effect.map(api.documents.draft({}), ({ body, headers }) => DraftLoad.Loaded({ draft: { ...body, saved: body.portfolio, revision: headers['draft-etag'] } })),
+            (api) =>
+                Effect.flatMap(api.documents.draft({}), ({ body, headers }) => {
+                    const draft = { ...body, saved: body.portfolio, revision: headers['draft-etag'] };
+                    return restore ? restoreEdits(draft) : Effect.as(dropEdits, DraftLoad.Loaded({ draft }));
+                }),
             (error) => DraftLoad.Failed({ error }),
         ),
     ),
@@ -143,21 +166,9 @@ const EditorState = {
             Effect.as(Component.noop),
         ),
     ),
-    RestoreEdits: Command.make('Editor.RestoreEdits', { args: { draft: Draft } }, ({ draft }) =>
-        Effect.gen(function* () {
-            const { portfolio, revision } = yield* Effect.flatMap(
-                unsavedEdits(({ get }) => get(EDITS)),
-                Effect.fromOption,
-            );
-            const decodedPortfolio = yield* Effect.provideService(decodePortfolio(portfolio), Asset.Library, draft.assets).pipe(Effect.result);
-            return Result.match(decodedPortfolio, {
-                onFailure: ({ issue }) => RestoredEdits.make({ draft, conflict: RequestError.cases.SchemaError.make(formatIssue(issue)) }),
-                onSuccess: (restoredPortfolio) => (Equal.equals(restoredPortfolio, draft.saved) ? null : RestoredEdits.make({ draft: { ...draft, portfolio: restoredPortfolio, revision }, conflict: revision === draft.revision ? null : RequestError.cases.PreconditionFailed.make({ revision: draft.revision }) })),
-            });
-        }).pipe(Effect.orElseSucceed(() => null)),
-    ),
-    DropEdits: Command.make('Editor.DropEdits', { args: {} }, () => Effect.as(dropEdits, Component.noop)),
-    MakeIds: Command.make('Editor.MakeIds', { args: { count: Schema.Int } }, ({ count }) => SecureRandom.SecureRandom.use((random) => Effect.all(Array.makeBy(count, () => random.uuidV7()))).pipe(Effect.provide(SecureRandom.layerWebCrypto))),
+    MakeId: Command.make('Editor.MakeId', {}, () => SecureRandom.SecureRandom.use((random) => random.uuidV7()).pipe(Effect.provide(SecureRandom.layerWebCrypto))),
+    compose,
+    Compose: Command.make('Editor.Compose', { args: { placements: Schema.Array(Schema.toType(Placement)) } }, ({ placements }) => compose(placements)),
     DeleteAsset: Command.make('Editor.DeleteAsset', { args: { id: Asset.Id } }, ({ id }) =>
         request(
             (api) => Effect.as(api.assets.delete({ params: { id } }), DeleteAssetOutcome.cases.Deleted.make({ id })),
@@ -177,15 +188,11 @@ const EditorState = {
         ),
     ),
     nonEmptyText: (input: string) => Option.getOrUndefined(Option.liftPredicate(input, String.isNonEmpty)),
-    updateEntry: (id: Portfolio['entries'][number]['id'], update: (entry: Portfolio['entries'][number]) => Portfolio['entries'][number]) =>
-        updatePortfolio(
-            Optic.id<Portfolio>()
-                .key('entries')
-                .modify(Array.map((entry) => (entry.id === id ? update(entry) : entry))),
-        ),
+    updateCompositions: (id: typeof Portfolio.Entry.fields.id.Type, update: (values: typeof Compositions.Type) => typeof Compositions.Type) => updateEntry(id, Struct.evolve({ compositions: update })),
+    updateEntries,
+    updateEntry,
     updatePortfolio,
     updateHero: (placement: typeof Placement.Type | undefined) => updatePortfolio(Optic.replace(Optic.id<Portfolio>().optionalKey('hero'), placement)),
-    destinationKey: UploadDestination.match({ Library: () => 'library', Hero: () => 'hero', Entry: ({ id }) => id }),
     isPendingUpload,
     isPendingHero: (uploads: readonly (typeof UploadItem.Type)[], excludeId?: string): boolean => uploads.some((item) => item.id !== excludeId && isPendingUpload(item) && item.destination._tag === 'Hero'),
 } as const;

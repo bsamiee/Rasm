@@ -83,9 +83,8 @@ const decodeBytesPiece = (piece: Partial<HttpStreamChunk>) => UndefinedOr.match(
 
 const fileError = (_tag: PlatformError.SystemErrorTag, method: string, pathOrDescriptor: string) => PlatformError.systemError({ _tag, module: 'FileSystem', method, pathOrDescriptor });
 const toCount = Function.flow(ByteSize.fromInputUnsafe, ByteSize.toNumberUnsafe);
-const isFolder = ({ isLink, kind }: Pick<FsStat, 'isLink' | 'kind'>) => !isLink && kind === 'dir';
-const ignoreMissing = (effect: Effect.Effect<void, PlatformError.PlatformError>, force: boolean) => (force ? Effect.catchReason(effect, 'PlatformError', 'NotFound', () => Effect.void) : effect);
-const toFileInfo = ({ kind, mtimeMs, size }: FsStat, link: boolean): FileSystem.File.Info => ({ ...EMPTY_FILE_INFO, type: link ? 'SymbolicLink' : KINDS[kind], mtime: Option.map(DateTime.make(mtimeMs), DateTime.toDateUtc), size: ByteSize.bytes(size) });
+const fileType = ({ kind, isLink }: Pick<FsStat, 'isLink' | 'kind'>): FileSystem.File.Type => (isLink ? 'SymbolicLink' : KINDS[kind]);
+const toFileInfo = ({ kind, mtimeMs, size }: FsStat, type: FileSystem.File.Type = KINDS[kind]): FileSystem.File.Info => ({ ...EMPTY_FILE_INFO, type, mtime: Option.map(DateTime.make(mtimeMs), DateTime.toDateUtc), size: ByteSize.bytes(size) });
 
 const makeFileSystem = Effect.fnUntraced(function* (calls: ReturnType<typeof makeCalls>) {
     const [{ dirname }, random] = yield* Effect.all([Path.Path, SecureRandom.SecureRandom]);
@@ -99,6 +98,7 @@ const makeFileSystem = Effect.fnUntraced(function* (calls: ReturnType<typeof mak
                 return [Array.liftPredicate((bytes: Uint8Array) => bytes.byteLength > 0)(piece), piece.byteLength < Math.max(length, 1) || rest.remaining === 0 ? Option.none() : Option.some(rest)];
             });
         });
+    const readBytes = (path: string) => Stream.mkUint8Array(stream(path));
     const writeData = (path: string, payload: string | FsBytes, options?: Parameters<FileSystem.FileSystem['writeFile']>[2]) =>
         Match.value({ flag: options?.flag ?? 'w', mode: options?.mode }).pipe(
             Match.when({ flag: 'w', mode: undefined }, () => calls.fs.write(path, payload)),
@@ -111,24 +111,24 @@ const makeFileSystem = Effect.fnUntraced(function* (calls: ReturnType<typeof mak
             Match.orElse(() => unsupportedOption('FileSystem', 'writeFile', 'flag or mode')),
         );
 
-    const walk = (folder: string, prefix: string): Effect.Effect<(Pick<FsStat, 'isLink' | 'kind'> & { readonly path: string })[], PlatformError.PlatformError> =>
-        Effect.flatMap(list(folder), (entries) =>
-            Effect.forEach(entries, ({ name, kind, isLink }) => {
-                const entry = { path: joinPath(prefix, name), kind, isLink };
-                return isFolder(entry) ? Effect.map(walk(joinPath(folder, name), entry.path), Array.prepend(entry)) : Effect.succeed([entry]);
+    const entries = (folder: string) => Effect.map(list(folder), (items) => items.map((item) => ({ name: item.name, type: fileType(item) })));
+    const walk = (folder: string, prefix = ''): ReturnType<typeof entries> =>
+        Effect.flatMap(entries(folder), (items) =>
+            Effect.forEach(items, ({ name, type }) => {
+                const entry = { name: joinPath(prefix, name), type };
+                return type === 'Directory' ? Effect.map(walk(joinPath(folder, name), entry.name), Array.prepend(entry)) : Effect.succeed([entry]);
             }).pipe(Effect.map(Array.flatten)),
         );
-    const removeOne = (target: string, force: boolean) => ignoreMissing(calls.fs.remove(target), force);
-    const removeTree = (target: string, info: Pick<FsStat, 'isLink' | 'kind'>, force: boolean): Effect.Effect<void, PlatformError.PlatformError> =>
-        isFolder(info) ? ignoreMissing(list(target).pipe(Effect.flatMap(Effect.forEach((entry) => removeTree(joinPath(target, entry.name), entry, force), { discard: true })), Effect.andThen(removeOne(target, force))), force) : removeOne(target, force);
     const remove: FileSystem.FileSystem['remove'] = (path, { force = false, recursive = false } = {}) => {
-        const target = path.replace(/(?<!\/)\/+$/v, '') || path.slice(0, 1);
-        return recursive
-            ? ignoreMissing(
-                  Effect.flatMap(stat(target), (info) => removeTree(target, info, force)),
-                  force,
-              )
-            : removeOne(target, force);
+        const drop = (target: string, type?: FileSystem.File.Type): Effect.Effect<void, PlatformError.PlatformError> => {
+            const removing = Effect.gen(function* () {
+                const directory = recursive && (type ?? fileType(yield* stat(target))) === 'Directory';
+                yield* directory ? Effect.forEach(yield* entries(target), (entry) => drop(joinPath(target, entry.name), entry.type), { discard: true }) : Effect.void;
+                yield* calls.fs.remove(target);
+            });
+            return force ? Effect.catchReason(removing, 'PlatformError', 'NotFound', () => Effect.void) : removing;
+        };
+        return drop(path.replace(/(?<!\/)\/+$/v, '') || path.slice(0, 1));
     };
 
     const kindAt = (path: string) =>
@@ -149,12 +149,18 @@ const makeFileSystem = Effect.fnUntraced(function* (calls: ReturnType<typeof mak
         yield* Option.match(existing, { onNone: () => plant(path), onSome: (kind) => (recursive && kind === 'dir' ? Effect.void : fileError('AlreadyExists', 'makeDirectory', path)) });
     });
     const copy: FileSystem.FileSystem['copy'] = Effect.fnUntraced(function* (fromPath, toPath, { overwrite = false } = {}) {
-        const root = yield* stat(fromPath);
-        const entries = isFolder(root) ? yield* walk(fromPath, '') : [];
-        yield* root.isLink || entries.some(Struct.get('isLink')) ? unsupportedOption('FileSystem', 'copy', 'symbolic link') : Effect.void;
-        const copyOne = (from: string, to: string) => Effect.flatMap(overwrite ? Effect.succeed(false) : exists(to), (stands) => (stands ? Effect.void : calls.fs.copy(from, to)));
-        yield* isFolder(root) ? makeDirectory(toPath, { recursive: true }) : copyOne(fromPath, toPath);
-        yield* Effect.forEach(entries, (entry) => (isFolder(entry) ? makeDirectory(joinPath(toPath, entry.path), { recursive: true }) : copyOne(joinPath(fromPath, entry.path), joinPath(toPath, entry.path))), { discard: true });
+        const root = fileType(yield* stat(fromPath));
+        const tree = [{ name: '', type: root }, ...(root === 'Directory' ? yield* walk(fromPath) : [])];
+        yield* tree.some(({ type }) => type === 'SymbolicLink') ? unsupportedOption('FileSystem', 'copy', 'symbolic link') : Effect.void;
+        yield* Effect.forEach(
+            tree,
+            ({ name, type }) => {
+                const at = (base: string) => (name === '' ? base : joinPath(base, name));
+                const to = at(toPath);
+                return type === 'Directory' ? makeDirectory(to, { recursive: true }) : Effect.flatMap(overwrite ? Effect.succeed(false) : exists(to), (present) => (present ? Effect.void : calls.fs.copy(at(fromPath), to)));
+            },
+            { discard: true },
+        );
     });
     const scratch = calls.session
         .info()
@@ -179,16 +185,16 @@ const makeFileSystem = Effect.fnUntraced(function* (calls: ReturnType<typeof mak
         access: (path, options) => (options?.readable === true || options?.writable === true ? unsupportedOption('FileSystem', 'access', 'readable or writable check') : exists(path).pipe(Effect.filterOrFail(Predicate.isTruthy, () => fileError('NotFound', 'access', path)))).pipe(Effect.asVoid),
         copy,
         copyFile: calls.fs.copy,
-        lstat: (path) => Effect.map(stat(path), (info) => toFileInfo(info, info.isLink)),
+        lstat: (path) => Effect.map(stat(path), (info) => toFileInfo(info, fileType(info))),
         makeDirectory,
         makeTempDirectory,
         makeTempDirectoryScoped: (options) => Effect.acquireRelease(makeTempDirectory(options), (folder) => Effect.orDie(remove(folder, { recursive: true, force: true }))),
         makeTempFile,
         makeTempFileScoped: (options) => Effect.acquireRelease(makeTempFile(options), (file) => Effect.orDie(remove(dirname(file), { recursive: true, force: true }))),
         open: () => unsupportedOption('FileSystem', 'open', 'file descriptor'),
-        readDirectory: (path, options) => (options?.recursive === true ? Effect.map(walk(path, ''), Array.map(Struct.get('path'))) : Effect.map(list(path), Array.map(Struct.get('name')))),
-        readDirectoryEntries: (path) => Effect.map(list(path), (entries) => entries.map(({ name, kind, isLink }) => ({ name, type: isLink ? 'SymbolicLink' : KINDS[kind] }))),
-        readFile: (path) => Effect.flatMap(stat(path), ({ kind }) => (kind === 'file' ? Stream.mkUint8Array(stream(path)) : readChunk(path, {}))),
+        readDirectory: (path, options) => Effect.map(options?.recursive === true ? walk(path) : entries(path), Array.map(Struct.get('name'))),
+        readDirectoryEntries: entries,
+        readFile: (path) => Effect.flatMap(stat(path), ({ kind }) => (kind === 'file' ? readBytes(path) : readChunk(path, {}))),
         readLink: (path) => Effect.flatMap(stat(path, { resolve: true }), ({ isLink, realPath }) => (isLink && realPath !== undefined ? Effect.succeed(realPath) : fileError('NotFound', 'readLink', path))),
         realPath: (path) => Effect.flatMap(stat(path, { resolve: true }), ({ realPath }) => UndefinedOr.match(realPath, { onUndefined: () => fileError('NotFound', 'realPath', path), onDefined: Effect.succeed })),
         remove,
@@ -198,14 +204,14 @@ const makeFileSystem = Effect.fnUntraced(function* (calls: ReturnType<typeof mak
                 stat(path),
                 (info) => !info.isLink || info.kind !== 'other',
                 () => Effect.filterOrFail(stat(path, { resolve: true }), Function.flow(Struct.get('realPath'), Predicate.isNotUndefined), () => fileError('NotFound', 'stat', path)),
-            ).pipe(Effect.map((info) => toFileInfo(info, false))),
+            ).pipe(Effect.map(toFileInfo)),
         watch: () => Stream.fail(unsupportedOption('FileSystem', 'watch', 'watch')),
         writeFile: (path, data, options) => writeData(path, { base64: data.toBase64() }, options),
     });
     return FileSystem.FileSystem.of({
         ...files,
         readFileString: (path, encoding) =>
-            UndefinedOr.match(encoding, { onUndefined: () => Effect.flatMap(stat(path), ({ kind, size }) => (kind !== 'file' || size <= CHUNK_LIMIT ? calls.fs.read(path) : Effect.map(files.readFile(path), (bytes) => new TextDecoder().decode(bytes)))), onDefined: (label) => files.readFileString(path, label) }),
+            UndefinedOr.match(encoding, { onUndefined: () => Effect.flatMap(stat(path), ({ kind, size }) => (kind !== 'file' || size <= CHUNK_LIMIT ? calls.fs.read(path) : Effect.map(readBytes(path), (bytes) => new TextDecoder().decode(bytes)))), onDefined: (label) => files.readFileString(path, label) }),
         stream,
         writeFileString: (path, data, options) => writeData(path, data, options),
     });
@@ -294,20 +300,13 @@ const launch = Effect.fnUntraced(function* (calls: ReturnType<typeof makeCalls>,
 const makeSpawner = (calls: ReturnType<typeof makeCalls>) =>
     ChildProcessSpawner.make(
         Effect.fnUntraced(function* (spawned: ChildProcess.Command) {
-            const stage = yield* spawned.pipe(
-                Result.liftPredicate(ChildProcess.isStandardCommand, () => unsupportedOption('ChildProcess', 'spawn', 'pipeline')),
-                Result.filterOrFail(
-                    ({ options: { additionalFds, shell = false } }) => shell === false && additionalFds === undefined,
-                    ({ options: { additionalFds } }) => unsupportedOption('ChildProcess', 'spawn', additionalFds === undefined ? 'shell' : 'descriptors past stderr'),
-                ),
-                Effect.fromResult,
-            );
+            const stage = yield* ChildProcess.isStandardCommand(spawned) ? Effect.succeed(spawned) : unsupportedOption('ChildProcess', 'spawn', 'pipeline');
             const { command, options } = stage;
+            const { additionalFds, shell = false, stdin } = options;
+            yield* additionalFds === undefined ? Effect.void : unsupportedOption('ChildProcess', 'spawn', 'descriptors past stderr');
+            yield* shell === false ? Effect.void : unsupportedOption('ChildProcess', 'spawn', 'shell');
             const ofCommand = <A>(call: Effect.Effect<A, PlatformError.PlatformError>) => Effect.mapError(call, (error) => (error.reason._tag === 'BadArgument' ? error : PlatformError.systemError({ ...error.reason, pathOrDescriptor: command })));
-            const config = Match.value(options.stdin).pipe(
-                Match.when(Predicate.hasProperty('stream'), (stdin) => stdin),
-                Match.orElse((stream) => ({ stream, endOnDone: true })),
-            );
+            const config = typeof stdin === 'object' && 'stream' in stdin ? stdin : { stream: stdin, endOnDone: true };
             const { input, ...outputQueues } = yield* Effect.all({
                 input: Match.value(config.stream ?? 'pipe').pipe(
                     Match.whenOr('inherit', 'overlapped', Match.number, () => unsupportedOption('ChildProcess', 'spawn', 'input inherit, overlapped, or descriptor')),
@@ -319,13 +318,11 @@ const makeSpawner = (calls: ReturnType<typeof makeCalls>) =>
             const request = yield* launch(calls, stage);
             const { token, pid } = yield* Effect.acquireRelease(ofCommand(calls.process.open(request)), (opened) => Effect.ignore(ofCommand(calls.process.close({ token: opened.token }))));
             const send = (bytes: Uint8Array) =>
-                bytes.byteLength > 0
-                    ? Effect.forEach(
-                          Array.makeBy(Math.ceil(bytes.byteLength / CHUNK_LIMIT), (index) => bytes.subarray(index * CHUNK_LIMIT, (index + 1) * CHUNK_LIMIT)),
-                          (slice) => ofCommand(calls.process.send({ token, base64: slice.toBase64() })),
-                          { discard: true },
-                      )
-                    : Effect.void;
+                Effect.forEach(
+                    globalThis.Array.from({ length: Math.ceil(bytes.byteLength / CHUNK_LIMIT) }, (_, index) => bytes.subarray(index * CHUNK_LIMIT, (index + 1) * CHUNK_LIMIT)),
+                    (slice) => ofCommand(calls.process.send({ token, base64: slice.toBase64() })),
+                    { discard: true },
+                );
             const endInput = Effect.ignore(ofCommand(calls.process.end({ token })));
             const endOnDone = (config.endOnDone ?? true) ? endInput : Effect.void;
             const exit = yield* Deferred.make<ProcessSpawnResult, PlatformError.PlatformError>();
@@ -334,13 +331,16 @@ const makeSpawner = (calls: ReturnType<typeof makeCalls>) =>
             yield* ofCommand(calls.process.read({ token, as: 'bytes' })).pipe(
                 Effect.flatMap((piece) =>
                     Match.value(piece).pipe(
-                        Match.when({ exit: Match.defined }, (ended) => exit.pipe(Deferred.succeed(ended.exit), Effect.as(true))),
-                        Match.orElse((chunk) => Option.match(outputQueues[chunk.stream], { onNone: () => Effect.succeed(false), onSome: (queue) => Queue.offer(queue, decodeBytesPiece(chunk)).pipe(Effect.as(false)) })),
+                        Match.when({ exit: Match.defined }, (ended) => Effect.as(Deferred.succeed(exit, ended.exit), true)),
+                        Match.orElse((chunk) => Option.match(outputQueues[chunk.stream], { onNone: () => Effect.succeed(false), onSome: (queue) => Effect.as(Queue.offer(queue, decodeBytesPiece(chunk)), false) })),
                     ),
                 ),
                 Effect.repeat({ until: Function.identity<boolean> }),
                 Effect.onError((cause) => Deferred.failCause(exit, cause)),
-                Effect.onExit((done) => Effect.forEach(Array.getSomes(Record.values(outputQueues)), (queue) => Exit.getCause(done).pipe(Option.filter(Predicate.not(Cause.hasInterruptsOnly)), Option.match({ onNone: () => Queue.end(queue), onSome: (cause) => Queue.failCause(queue, cause) })), { discard: true })),
+                Effect.onExit((done) => {
+                    const failure = Exit.getCause(done).pipe(Option.filter(Predicate.not(Cause.hasInterruptsOnly)));
+                    return Effect.forEach(Array.getSomes(Record.values(outputQueues)), (queue) => Option.match(failure, { onNone: () => Queue.end(queue), onSome: (value) => Queue.failCause(queue, value) }), { discard: true });
+                }),
                 Effect.forkScoped({ startImmediately: true }),
             );
             const streams = Record.map(outputQueues, Option.match({ onNone: () => Stream.empty, onSome: Stream.fromQueue }));

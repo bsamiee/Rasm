@@ -20,7 +20,7 @@ const CloudEvents = Endpoint.make({
     contentType: JsonFormat.batchMediaType,
     binding: {
         accepts: (headers) => http.accepts({ headers }),
-        decode: (message) => Result.mapError(http.decode(http.accepts(message) ? message : { ...message, contentType: JsonFormat.mediaType }), toSchemaError),
+        decode: (message) => Result.mapError(http.decode(message, JsonFormat), toSchemaError),
         encode: (events) => Result.mapBoth(http.encode(single(events) ?? events, JsonFormat), { onSuccess: ({ headers, body }) => ({ headers, body: Option.getOrElse(body, () => new Uint8Array()) }), onFailure: toSchemaError }),
     },
     deliveryId: (events) => single(events)?.id,

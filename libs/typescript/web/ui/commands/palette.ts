@@ -93,8 +93,6 @@ const Message = UiSchema.TaggedEnum({
     HighlightedOption: { id: Schema.String },
     ClickedOption: { id: Schema.String },
     ClickedBreadcrumb: { depth: Schema.Int },
-    ClickedSelect: {},
-    ClickedActions: {},
     PaintedClosed: { request: CommandRegistry.Message },
 });
 
@@ -165,7 +163,7 @@ const buildIndex = Function.memoize(({ offers, recentIds }: RegistryValue) =>
 
 const groupCommands = (commands: readonly OfferedCommand[]): readonly Section[] => [...Map.groupBy(commands, ({ group }) => group)].map(([title, members]) => ({ title, commands: members }));
 
-const buildListing = (registry: RegistryValue, reachableOffers: typeof ReachableOffers.Type, { id, kind, query, highlightedId }: typeof Page.Type, { recentLimit, limit }: { readonly recentLimit: number; readonly limit: number }, texts: ReturnType<typeof getTexts>) => {
+const buildListing = (registry: RegistryValue, reachableOffers: typeof ReachableOffers.Type, { id, kind, query, highlightedId, values }: typeof Page.Type, { recentLimit, limit }: { readonly recentLimit: number; readonly limit: number }, texts: ReturnType<typeof getTexts>) => {
     const index = buildIndex(registry)(reachableOffers);
     const text = query.trim();
     const isSearching = kind !== 'form' && String.isNonEmpty(text);
@@ -199,6 +197,7 @@ const buildListing = (registry: RegistryValue, reachableOffers: typeof Reachable
         runnableCommand: highlightedCommand && index.findRunnable(highlightedCommand),
         actions: kind !== 'list' || highlightedCommand === undefined || highlightedCommand.isMenu ? [] : (index.childrenById.get(highlightedCommand.id) ?? []),
         pageCommand,
+        field: kind === 'form' ? CommandRegistry.nextField(pageCommand?.form, values) : undefined,
         sections: visibleSections,
         commands,
         resultCount,
@@ -256,15 +255,6 @@ const exclusiveScopes = Stream.callback<string | undefined>((queue) => {
 
 const requestOpen = (node: HTMLElement, commandId: string | null) => Message.RequestedOpen({ offers: CommandRegistry.findReachableOffers(node), commandId });
 
-const listenToPaletteKey = (node: HTMLElement, shortcut: AppHotkeyBinding | undefined, shortcuts: Stream.Stream<AppHotkeyBinding | undefined>) => {
-    const getKeys = (hotkey: AppHotkeyBinding | undefined, scope: string | undefined) => (hotkey === undefined ? {} : { open: { hotkey }, ...(scope !== undefined && { openInScope: { hotkey, scope } }) });
-    const keyChanges = Stream.zipLatestWith(Stream.changes(shortcuts), exclusiveScopes, getKeys);
-    return Effect.map(
-        Shortcuts.listen(getKeys(shortcut, getHotkeyManager().scopes.state.exclusive ?? undefined), { whileModal: true }, keyChanges),
-        Stream.map(() => requestOpen(node, null)),
-    );
-};
-
 const PaletteTrigger = Mount.makeStream('CommandPaletteTrigger', { args: { shortcut: Schema.optional(CommandRegistry.HotkeySchema), isInline: Schema.Boolean, isOpen: Schema.Boolean, offerIds: Schema.Array(Schema.String), incompleteCommandId: Schema.NullOr(Schema.String) } }, (node: HTMLElement, args, changes) => {
     const offerChanges = changes.pipe(
         Stream.map(({ isInline, isOpen, offerIds }) => ({ isInline, isOpen, offerIds: isInline ? offerIds : [] })),
@@ -279,15 +269,22 @@ const PaletteTrigger = Mount.makeStream('CommandPaletteTrigger', { args: { short
         Stream.filter((commandId) => commandId !== null && commandId !== args.incompleteCommandId),
         Stream.map((commandId) => requestOpen(node, commandId)),
     );
-    return Stream.unwrap(
-        Effect.map(
-            listenToPaletteKey(
-                node,
-                args.shortcut,
-                Stream.map(changes, ({ shortcut }) => shortcut),
+    const getKeys = (hotkey: AppHotkeyBinding | undefined, scope: string | undefined) => (hotkey === undefined ? {} : { open: { hotkey }, ...(scope !== undefined && { openInScope: { hotkey, scope } }) });
+    const shortcuts = changes.pipe(
+        Stream.map(({ shortcut }) => shortcut),
+        Stream.changes,
+    );
+    const keyChanges = Stream.zipLatestWith(shortcuts, exclusiveScopes, getKeys);
+    const keys = getKeys(args.shortcut, getHotkeyManager().scopes.state.exclusive ?? undefined);
+    return Shortcuts.listen(keys, { whileModal: true }, keyChanges).pipe(
+        Effect.map((presses) =>
+            presses.pipe(
+                Stream.map(() => requestOpen(node, null)),
+                Stream.merge(formRequests),
+                Stream.merge(offerChanges),
             ),
-            (shortcutPresses) => shortcutPresses.pipe(Stream.merge(formRequests), Stream.merge(offerChanges)),
         ),
+        Stream.unwrap,
     );
 });
 
@@ -365,19 +362,20 @@ const Palette = Part(
                 return isOpen ? start() : keepModel();
             };
             const showNextField = ({ id }: OfferedCommand, values: typeof FormValues.Type) => (page.kind === 'form' ? $.evolve({ pages: changePage({ values, query: '', error: null }) }) : openPage({ id, kind: 'form', values }));
-            const submitValues = (command: OfferedCommand, values: typeof FormValues.Type) => ((command.form?.fields ?? []).every(({ name }) => Record.has(values, name)) ? run(command, values) : showNextField(command, values));
+            const submitValues = (command: OfferedCommand, values: typeof FormValues.Type) => (CommandRegistry.nextField(command.form, values) === undefined ? run(command, values) : showNextField(command, values));
             const submitField = (command: OfferedCommand) => {
-                const { name } = command.form?.fields.find((field) => !Record.has(page.values, field.name)) ?? { name: '' };
+                const name = listing.field?.name ?? '';
                 return Option.match(command.form?.validate(name, page.query) ?? Option.none(), { onNone: () => submitValues(command, { ...page.values, [name]: page.query }), onSome: (error) => $.evolve({ pages: changePage({ error }) }) });
             };
-            const select = (command: OfferedCommand) => {
-                const initialValues = listing.isFallback(command) ? Record.fromEntries((command.form?.fields ?? []).slice(0, 1).map(({ name }) => [name, page.query.trim()])) : {};
-                return UndefinedOr.match(listing.findRunnable(command), { onUndefined: keepModel, onDefined: (runnable) => (runnable.isMenu ? openPage({ id: runnable.id }) : submitValues(runnable, initialValues)) });
-            };
-            const selectHighlighted = () => {
-                const submitPage = () => (page.kind === 'form' && pageCommand !== undefined ? submitField(pageCommand) : keepModel());
-                return highlightedCommand === undefined ? submitPage() : select(highlightedCommand);
-            };
+            const select = (command: OfferedCommand | undefined) =>
+                UndefinedOr.match(UndefinedOr.map(command, listing.findRunnable), {
+                    onUndefined: keepModel,
+                    onDefined: (runnable) => {
+                        const first = command !== undefined && listing.isFallback(command) ? command.form?.fields[0] : undefined;
+                        return runnable.isMenu ? openPage({ id: runnable.id }) : submitValues(runnable, first === undefined ? {} : { [first.name]: page.query.trim() });
+                    },
+                });
+            const selectHighlighted = () => (highlightedCommand === undefined && page.kind === 'form' && pageCommand !== undefined ? submitField(pageCommand) : select(highlightedCommand));
             return Message.match(message, {
                 RequestedOpen: ({ offers: reachableOffers, commandId }) => (isInline ? $.evolve({ offers: reachableOffers }).run(focusField) : openDialog(reachableOffers, commandId)),
                 ChangedOffers: ({ offers: reachableOffers }) => {
@@ -395,20 +393,10 @@ const Palette = Part(
                         Match.when('escape', escape),
                         Match.orElse((navigation) => highlight(findTargetIndex(navigation, isRepeat, listing))),
                     ),
-                PressedShortcut: ({ hotkey }) =>
-                    UndefinedOr.match(
-                        [...actions, ...commands].find(({ shortcut }) => shortcut !== undefined && CommandRegistry.isSameHotkey(shortcut, hotkey)),
-                        { onUndefined: keepModel, onDefined: select },
-                    ),
+                PressedShortcut: ({ hotkey }) => select([...actions, ...commands].find(({ shortcut }) => shortcut !== undefined && CommandRegistry.isSameHotkey(shortcut, hotkey))),
                 HighlightedOption: ({ id }) => $.evolve({ pages: changePage({ highlightedId: id }) }),
-                ClickedOption: ({ id }) =>
-                    Option.match(
-                        Array.findFirst(commands, (command) => command.id === id),
-                        { onNone: keepModel, onSome: select },
-                    ),
+                ClickedOption: ({ id }) => select(commands.find((command) => command.id === id)),
                 ClickedBreadcrumb: ({ depth }) => goBack(depth),
-                ClickedSelect: selectHighlighted,
-                ClickedActions: toggleActions,
                 PaintedClosed: ({ request }) => $.send(CommandRegistry, request),
             });
         },
@@ -427,8 +415,7 @@ const Palette = Part(
             };
             const list = buildList(page);
             const lists = [...(page.kind === 'list' ? [] : pages.slice(-2, -1).map(buildList)), list];
-            const { highlightedCommand, runnableCommand, commands, actions, commandsById, hiddenCount, resultCount, isLoading, hasFailed, hasNoMatch, isLoadingFirstResults, pageCommand } = list;
-            const field = page.kind === 'form' ? pageCommand?.form?.fields.find(({ name }) => !Record.has(page.values, name)) : undefined;
+            const { highlightedCommand, runnableCommand, commands, actions, commandsById, hiddenCount, resultCount, isLoading, hasFailed, hasNoMatch, isLoadingFirstResults, pageCommand, field } = list;
             const defaultCommand = (field && pageCommand) ?? runnableCommand;
             const enabledHotkeys = isOpen ? [...actions, ...commands].flatMap((command) => Array.fromNullishOr(command.shortcut)) : [];
             const visibleShortcuts = Array.dedupeWith(
@@ -520,8 +507,8 @@ const Palette = Part(
                     ),
                     description: p.part('span', (b, commandList: (typeof lists)[number], id: string) => b.attrs({ id: getPartId(commandList, 'description', id), 'aria-hidden': 'true' })),
                     status: p.part('p', (b) => b.attr('id', statusId)),
-                    selectButton: p.part('button', (b) => b.attrs({ type: 'button', 'aria-disabled': defaultCommand === undefined ? 'true' : undefined }).on('click', Message.ClickedSelect())),
-                    actionsButton: p.part('button', (b) => b.attrs({ type: 'button', 'aria-expanded': `${page.kind === 'actions'}` }).on('click', Message.ClickedActions())),
+                    selectButton: p.part('button', (b) => b.attrs({ type: 'button', 'aria-disabled': defaultCommand === undefined ? 'true' : undefined }).on('click', Message.PressedKey({ action: 'select', isRepeat: false }))),
+                    actionsButton: p.part('button', (b) => b.attrs({ type: 'button', 'aria-expanded': `${page.kind === 'actions'}` }).on('click', Message.PressedKey({ action: 'actions', isRepeat: false }))),
                 }),
             });
         },

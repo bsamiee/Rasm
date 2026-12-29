@@ -1,6 +1,6 @@
+import { Point } from '@rasm/web-interaction/point';
 import { Array, Number, Order, Record, Schema } from 'effect';
 import { distance, distance2D } from 'motion-dom';
-import { Pan } from '#/gestures/pan';
 import { RubberBand } from '#/rubber-band';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -11,7 +11,7 @@ const tolerance = Schema.optionalKey(Distance);
 
 const Rule = Schema.TaggedUnion({ Detents: { positions: Schema.Array(Schema.Finite), tolerance }, Stride: { step: Distance, offset: Schema.optionalKey(Schema.Finite), tolerance }, Edges: { tolerance } });
 
-const Places = Schema.Union([Schema.Struct({ points: Schema.NonEmptyArray(Pan.Point), tolerance }), Schema.Struct({ x: Schema.optionalKey(Rule), y: Schema.optionalKey(Rule) })]);
+const Places = Schema.Union([Schema.Struct({ points: Schema.NonEmptyArray(Point), tolerance }), Schema.Struct({ x: Schema.optionalKey(Rule), y: Schema.optionalKey(Rule) })]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -26,9 +26,9 @@ const resolve = (rule: typeof Rule.Type | undefined, landing: number, limits: ty
     return nearest(candidates, landing, (value) => RubberBand.constrain(value, limits), distance, rule?.tolerance);
 };
 
-const resolvePoint = (places: typeof Places.Type, landing: typeof Pan.Point.Type, limits: typeof RubberBand.Bounds.Type): typeof Pan.Point.Type =>
+const resolvePoint = (places: typeof Places.Type, landing: Point, limits: typeof RubberBand.Bounds.Type): Point =>
     'points' in places
-        ? nearest<typeof Pan.Point.Type>(
+        ? nearest<Point>(
               places.points,
               landing,
               Record.map((value, axis) => RubberBand.constrain(value, limits[axis])),

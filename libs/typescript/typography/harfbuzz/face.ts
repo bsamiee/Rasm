@@ -31,7 +31,7 @@ class Face extends EngineFace {
     // --- [TABLES]
 
     tableTags(): string[] {
-        return memory.rows(wasm.hb_face_get_table_tags, [this.ptr]).flat().map(hb_untag);
+        return globalThis.Array.from(memory.collect(wasm.hb_face_get_table_tags, [this.ptr]), hb_untag);
     }
 
     override referenceTable(table: string): Uint8Array | undefined {
@@ -39,7 +39,7 @@ class Face extends EngineFace {
     }
 
     metaTags(): string[] {
-        return memory.rows(wasm.hb_ot_meta_get_entry_tags, [this.ptr]).flat().map(hb_untag);
+        return globalThis.Array.from(memory.collect(wasm.hb_ot_meta_get_entry_tags, [this.ptr]), hb_untag);
     }
 
     meta(tag: string): Uint8Array | undefined {
@@ -63,7 +63,7 @@ class Face extends EngineFace {
                 coordinates: memory.words(1 + axes, (pointer, view) => {
                     view().setUint32(0, axes, true);
                     wasm.hb_ot_var_named_instance_get_design_coords(this.ptr, index, pointer, pointer + 4);
-                    return globalThis.Array.from({ length: view().getUint32(0, true) }, (_coordinate, axis) => view().getFloat32(4 + axis * 4, true));
+                    return [...new Float32Array(memory.buffer, pointer + 4, view().getUint32(0, true))];
                 }),
             };
         });
@@ -76,24 +76,16 @@ class Face extends EngineFace {
     }
 
     opticalSize(): { readonly designSize: number; readonly subfamily: { readonly id: number; readonly nameId: number; readonly rangeStart: number; readonly rangeEnd: number } | undefined } | undefined {
-        return memory.outputs(wasm.hb_ot_layout_get_size_params, [this.ptr], 5, (buffer) => {
-            const [designSize = 0, id = 0, nameId = 0, rangeStart = 0, rangeEnd = 0] = new Uint32Array(buffer);
-            return { designSize: designSize / 10, subfamily: id === 0 ? undefined : { id, nameId, rangeStart: rangeStart / 10, rangeEnd: rangeEnd / 10 } };
-        });
+        return memory.outputs(wasm.hb_ot_layout_get_size_params, [this.ptr], 5, ([designSize = 0, id = 0, nameId = 0, rangeStart = 0, rangeEnd = 0]) => ({ designSize: designSize / 10, subfamily: id === 0 ? undefined : { id, nameId, rangeStart: rangeStart / 10, rangeEnd: rangeEnd / 10 } }));
     }
 
     requiredFeature(table: LayoutTable, script: number, language: number): { readonly index: number; readonly tag: string } | undefined {
-        return memory.outputs(wasm.hb_ot_layout_language_get_required_feature, [this.ptr, Memory.tag(table), script, language], 2, (buffer) => {
-            const [index = 0, tag = 0] = new Uint32Array(buffer);
-            return { index, tag: hb_untag(tag) };
-        });
+        return memory.outputs(wasm.hb_ot_layout_language_get_required_feature, [this.ptr, Memory.tag(table), script, language], 2, ([index = 0, tag = 0]) => ({ index, tag: hb_untag(tag) }));
     }
 
     selectTableScript(table: LayoutTable, scripts: readonly string[]): { readonly index: number; readonly tag: string; readonly requested: boolean } | undefined {
         return memory.words(2 + scripts.length, (pointer, view) => {
-            scripts.forEach((script, index) => {
-                view().setUint32(8 + index * 4, Memory.tag(script), true);
-            });
+            new Uint32Array(memory.buffer, pointer + 8, scripts.length).set(scripts.map(Memory.tag));
             const requested = wasm.hb_ot_layout_table_select_script(this.ptr, Memory.tag(table), scripts.length, pointer + 8, pointer, pointer + 4) !== 0;
             const index = view().getUint32(0, true);
             return index === NONE ? undefined : { index, tag: hb_untag(view().getUint32(4, true)), requested };
@@ -107,31 +99,27 @@ class Face extends EngineFace {
     }
 
     glyphAlternates(lookup: number, glyph: number): Uint32Array {
-        return Uint32Array.from(memory.rows(wasm.hb_ot_layout_lookup_get_glyph_alternates, [this.ptr, lookup, glyph]).flat());
+        return memory.collect(wasm.hb_ot_layout_lookup_get_glyph_alternates, [this.ptr, lookup, glyph]);
     }
 
     featureCharacters(table: LayoutTable, feature: number): Uint32Array {
-        return Uint32Array.from(memory.rows(wasm.hb_ot_layout_feature_get_characters, [this.ptr, Memory.tag(table), feature]).flat());
+        return memory.collect(wasm.hb_ot_layout_feature_get_characters, [this.ptr, Memory.tag(table), feature]);
     }
 
     extenderGlyphs(script: string, language?: string): Uint32Array {
-        return Uint32Array.from(memory.rows(wasm.hb_ot_layout_get_extender_glyphs, [this.ptr, wasm.hb_script_from_iso15924_tag(Memory.tag(script)), language === undefined ? 0 : language_from_string(language)]).flat());
+        return memory.collect(wasm.hb_ot_layout_get_extender_glyphs, [this.ptr, wasm.hb_script_from_iso15924_tag(Memory.tag(script)), language === undefined ? 0 : language_from_string(language)]);
     }
 
     aatFeatures(): readonly { readonly type: number; readonly nameId: number; readonly selectors: readonly { readonly nameId: number; readonly enable: number; readonly disable: number; readonly featureTags: readonly string[] }[]; readonly defaultIndex: number | undefined }[] {
         return memory.words(1, (pointer, view) =>
-            memory
-                .rows(wasm.hb_aat_layout_get_feature_types, [this.ptr])
-                .flatMap((types) =>
-                    types.map((type) => ({
-                        type,
-                        nameId: wasm.hb_aat_layout_feature_type_get_name_id(this.ptr, type),
-                        selectors: memory
-                            .rows(wasm.hb_aat_layout_feature_type_get_selector_infos, [this.ptr, type], { width: 4, rest: [pointer] })
-                            .map(([nameId = 0, enable = 0, disable = 0]) => ({ nameId, enable, disable, featureTags: memory.rows(wasm.hb_aat_layout_feature_selector_get_feature_tags, [type, enable]).flat().map(hb_untag) })),
-                        defaultIndex: Option.getOrUndefined(Option.liftPredicate(view().getUint32(0, true), Number.isLessThan(NONE))),
-                    })),
-                ),
+            globalThis.Array.from(memory.collect(wasm.hb_aat_layout_get_feature_types, [this.ptr]), (type) => ({
+                type,
+                nameId: wasm.hb_aat_layout_feature_type_get_name_id(this.ptr, type),
+                selectors: memory
+                    .collect(wasm.hb_aat_layout_feature_type_get_selector_infos, [this.ptr, type], { width: 4, rest: [pointer] })
+                    .map(([nameId = 0, enable = 0, disable = 0]) => ({ nameId, enable, disable, featureTags: globalThis.Array.from(memory.collect(wasm.hb_aat_layout_feature_selector_get_feature_tags, [type, enable]), hb_untag) })),
+                defaultIndex: Option.getOrUndefined(Option.liftPredicate(view().getUint32(0, true), Number.isLessThan(NONE))),
+            })),
         );
     }
 
@@ -159,13 +147,10 @@ class Face extends EngineFace {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const collected = (count: number, collect: (...sets: readonly number[]) => number): Uint32Array[] => {
-    const sets = Array.makeBy(count, () => wasm.hb_set_create());
+    using scope = new DisposableStack();
+    const sets = Array.makeBy(count, () => Memory.adopt(scope, wasm.hb_set_create(), wasm.hb_set_destroy));
     collect(...sets);
-    return sets.map((set) => {
-        const members = memory.set(set);
-        wasm.hb_set_destroy(set);
-        return members;
-    });
+    return sets.map((set) => memory.set(set));
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

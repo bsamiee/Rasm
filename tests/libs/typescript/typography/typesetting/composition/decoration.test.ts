@@ -1,9 +1,9 @@
-import { assert, it } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
 import { decoration } from '@rasm/typesetting/composition/decoration';
-import { FontLoader } from '@rasm/typesetting/font/loader';
 import { Paragraph } from '@rasm/typesetting/paragraph';
 import { Array, Effect } from 'effect';
+import { fonts } from '#/fonts';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -22,63 +22,67 @@ const FONT = sampleFont({
 });
 
 const lineOf = Effect.fnUntraced(function* (runs: Array.NonEmptyReadonlyArray<readonly [text: string, size: number]>) {
-    const face = yield* FontLoader.use((loader) => loader.open(FONT));
+    const face = yield* fonts.open(FONT);
     const content = Array.map(runs, ([text, size]) => ({ _tag: 'Text' as const, text, character: { size } }));
     const paragraph = yield* Paragraph.of(content, { families: [[face]] });
-    const [line] = paragraph.compose(100);
-    return { paragraph, line };
+    return paragraph.compose(100)[0];
 });
+const mixed = lineOf([
+    ['A', 8],
+    ['A', 24],
+]);
+const underline = { _tag: 'Underline', position: 'from-font', offset: 0 } as const;
+const strike = { _tag: 'LineThrough', offset: 0 } as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(FontLoader.layer, { excludeTestServices: true })('decoration', (methods) => {
+fonts.suite('decoration', (methods) => {
     methods.effect.each([
-        { text: 'ApA', name: 'underline', kind: { _tag: 'Underline' as const, position: 'from-font' as const, offset: 0 }, skipInk: 'none' as const, segments: [{ start: 0, end: 12, position: -1.5, thickness: 1 }] },
+        { text: 'ApA', kind: underline, skipInk: 'none', position: -1.5, spans: [[0, 12]] },
         {
             text: 'ApA',
-            name: 'underline',
-            kind: { _tag: 'Underline' as const, position: 'from-font' as const, offset: 0 },
-            skipInk: 'auto' as const,
-            segments: [
-                { start: 0, end: 4, position: -1.5, thickness: 1 },
-                { start: 8, end: 12, position: -1.5, thickness: 1 },
+            kind: underline,
+            skipInk: 'auto',
+            position: -1.5,
+            spans: [
+                [0, 4],
+                [8, 12],
             ],
         },
-        { text: 'ApA', name: 'line-through', kind: { _tag: 'LineThrough' as const, offset: 0 }, skipInk: 'all' as const, segments: [{ start: 0, end: 12, position: 2.5, thickness: 1 }] },
-        { text: '\u4E00', name: 'underline', kind: { _tag: 'Underline' as const, position: 'from-font' as const, offset: 0 }, skipInk: 'auto' as const, segments: [{ start: 0, end: 8, position: -1.5, thickness: 1 }] },
+        { text: 'ApA', kind: strike, skipInk: 'all', position: 2.5, spans: [[0, 12]] },
+        { text: '\u4E00', kind: underline, skipInk: 'auto', position: -1.5, spans: [[0, 8]] },
         {
             text: '\u4E00',
-            name: 'underline',
-            kind: { _tag: 'Underline' as const, position: 'from-font' as const, offset: 0 },
-            skipInk: 'all' as const,
-            segments: [
-                { start: 0, end: 2, position: -1.5, thickness: 1 },
-                { start: 6, end: 8, position: -1.5, thickness: 1 },
+            kind: underline,
+            skipInk: 'all',
+            position: -1.5,
+            spans: [
+                [0, 2],
+                [6, 8],
             ],
         },
-    ])(
-        'draws the $name of $text with text-decoration-skip-ink $skipInk, leaving one thickness of gap on each side of crossed ink',
-        Effect.fnUntraced(function* ({ text, kind, skipInk, segments }) {
-            const { line } = yield* lineOf([[text, 8]]);
-            assert.deepStrictEqual(decoration(line, { kind, skipInk }), segments);
+    ] as const)(
+        'draws the $kind._tag of $text with text-decoration-skip-ink $skipInk, leaving one thickness of gap on each side of crossed ink',
+        Effect.fnUntraced(function* ({ text, kind, skipInk, position, spans }) {
+            const line = yield* lineOf([[text, 8]]);
+            assert.deepStrictEqual(
+                decoration(line, { kind, skipInk }),
+                spans.map(([start, end]) => ({ start, end, position, thickness: 1 })),
+            );
         }),
     );
 
     methods.effect.each([
-        { name: 'from-font underline', kind: { _tag: 'Underline' as const, position: 'from-font' as const, offset: 0 }, statedThickness: undefined, position: -3.75, thickness: 2.5 },
-        { name: 'from-font underline with text-underline-offset 2', kind: { _tag: 'Underline' as const, position: 'from-font' as const, offset: 2 }, statedThickness: undefined, position: -5.75, thickness: 2.5 },
-        { name: 'from-font underline with text-decoration-thickness 2', kind: { _tag: 'Underline' as const, position: 'from-font' as const, offset: 0 }, statedThickness: 2, position: -3.5, thickness: 2 },
-        { name: 'alphabetic underline', kind: { _tag: 'Underline' as const, position: 'alphabetic' as const, offset: 0 }, statedThickness: undefined, position: -1.25, thickness: 2.5 },
-        { name: 'under underline', kind: { _tag: 'Underline' as const, position: 'under' as const, offset: 0 }, statedThickness: undefined, position: -7.25, thickness: 2.5 },
-        { name: 'overline', kind: { _tag: 'Overline' as const, offset: 0 }, statedThickness: undefined, position: 19.25, thickness: 2.5 },
+        { name: 'from-font underline', options: { kind: underline }, position: -3.75, thickness: 2.5 },
+        { name: 'from-font underline with text-underline-offset 2', options: { kind: { ...underline, offset: 2 } }, position: -5.75, thickness: 2.5 },
+        { name: 'from-font underline with text-decoration-thickness 2', options: { kind: underline, thickness: 2 }, position: -3.5, thickness: 2 },
+        { name: 'alphabetic underline', options: { kind: { ...underline, position: 'alphabetic' as const } }, position: -1.25, thickness: 2.5 },
+        { name: 'under underline', options: { kind: { ...underline, position: 'under' as const } }, position: -7.25, thickness: 2.5 },
+        { name: 'overline', options: { kind: { _tag: 'Overline' as const, offset: 0 } }, position: 19.25, thickness: 2.5 },
     ])(
         'draws one $name at $position across runs of 8 and 24 px weighted by their advances',
-        Effect.fnUntraced(function* ({ kind, statedThickness, position, thickness }) {
-            const { line } = yield* lineOf([
-                ['A', 8],
-                ['A', 24],
-            ]);
-            assert.deepStrictEqual(decoration(line, { kind, ...(statedThickness !== undefined && { thickness: statedThickness }), skipInk: 'none' }), [
+        Effect.fnUntraced(function* ({ options, position, thickness }) {
+            assert.deepStrictEqual(decoration(yield* mixed, { ...options, skipInk: 'none' }), [
                 { start: 0, end: 4, position, thickness },
                 { start: 4, end: 16, position, thickness },
             ]);
@@ -88,11 +92,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('decoration', (methods
     methods.effect(
         'strikes each font size through its own OS/2 strikeout across runs of 8 and 24 px',
         Effect.fnUntraced(function* () {
-            const { line } = yield* lineOf([
-                ['A', 8],
-                ['A', 24],
-            ]);
-            assert.deepStrictEqual(decoration(line, { kind: { _tag: 'LineThrough' as const, offset: 0 }, skipInk: 'none' }), [
+            assert.deepStrictEqual(decoration(yield* mixed, { kind: strike, skipInk: 'none' }), [
                 { start: 0, end: 4, position: ((375 - 125 / 2) / 1000) * 8, thickness: (125 / 1000) * 8 },
                 { start: 4, end: 16, position: ((375 - 125 / 2) / 1000) * 24, thickness: (125 / 1000) * 24 },
             ]);
@@ -106,7 +106,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('decoration', (methods
     ])(
         'centers a half-size text-emphasis mark $position each grapheme of "$text" except separators and punctuation other than symbols',
         Effect.fnUntraced(function* ({ text, position, xs, y }) {
-            const { line } = yield* lineOf([[text, 8]]);
+            const line = yield* lineOf([[text, 8]]);
             assert.deepStrictEqual(
                 line.emphasize('\u2022', position).map(({ x, mark }) => ({ x, size: mark.size, offsets: mark.glyphs.map(({ xOffset, yOffset }) => [xOffset, yOffset]) })),
                 xs.map((x) => ({ x, size: 4, offsets: [[((-500 / 1000) * 4) / 2, y]] })),

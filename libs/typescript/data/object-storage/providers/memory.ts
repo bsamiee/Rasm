@@ -15,27 +15,18 @@ const MemoryProvider = ObjectStorage.driver(
                 return { body, info: { ...attributes, key, size: body.byteLength, digest, etag: `"${digest}"`, lastModified } };
             });
         const encoder = new TextEncoder();
-        const objects = yield* Effect.forEach(Record.toEntries(initial), ([key, body]) => Effect.map(createObject(key, body instanceof Uint8Array ? body : encoder.encode(body)), (stored) => [key, stored] as const)).pipe(Effect.flatMap(Function.flow(HashMap.fromIterable, SynchronizedRef.make)));
+        const objects = yield* Effect.forEach(Record.toEntries(initial), ([key, body]) => Effect.map(createObject(key, body instanceof Uint8Array ? Uint8Array.from(body) : encoder.encode(body)), (stored) => [key, stored] as const)).pipe(Effect.flatMap(Function.flow(HashMap.fromIterable, SynchronizedRef.make)));
         const find = <A>(stored: HashMap.HashMap<string, A>, key: string) => Effect.fromOption(HashMap.get(stored, key), () => ({ _tag: 'NotFound' as const }));
+        const lookup = (key: string) => Effect.flatMap(SynchronizedRef.get(objects), (stored) => find(stored, key));
         return {
             isKey: Function.constTrue,
-            head: (key) =>
-                SynchronizedRef.get(objects).pipe(
-                    Effect.flatMap((stored) => find(stored, key)),
-                    Effect.map(Struct.get('info')),
-                ),
+            head: (key) => Effect.map(lookup(key), Struct.get('info')),
             get: Effect.fnUntraced(function* (key, options) {
-                const { body, info } = yield* find(yield* SynchronizedRef.get(objects), key);
+                const { body, info } = yield* lookup(key);
                 const range = yield* ObjectInfo.resolveRange(info, options);
                 return { info, range, stream: Stream.sync(() => (range === undefined ? body.slice() : body.slice(range.start, range.end + 1))) };
             }),
-            list: {
-                keys: () =>
-                    objects.pipe(
-                        SynchronizedRef.get,
-                        Effect.map((stored) => [...HashMap.keys(stored)]),
-                    ),
-            },
+            list: { keys: () => Effect.map(SynchronizedRef.get(objects), (stored) => [...HashMap.keys(stored)]) },
             put: Effect.fnUntraced(function* (key, stream, { attributes, condition }) {
                 const stored = yield* stream.pipe(
                     Stream.mkUint8Array,

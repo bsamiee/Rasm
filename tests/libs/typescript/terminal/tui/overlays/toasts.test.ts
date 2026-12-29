@@ -109,7 +109,7 @@ describe('TuiToasts', () => {
     ])(
         'follows an effect from its start to $name in one toast',
         Effect.fnUntraced(function* ({ finish, expectedTitle }) {
-            const { overlay, provide } = yield* TestApp.headless(OpenTuiPlay.make(App, {}), STAGE);
+            const { overlay, fork } = yield* TestApp.headless(OpenTuiPlay.make(App, {}), STAGE);
             const done = yield* Deferred.make<number, Error>();
             const tracked = Deferred.await(done).pipe(
                 TuiToasts.track({
@@ -123,7 +123,7 @@ describe('TuiToasts', () => {
                     }),
                 }),
             );
-            const running = yield* provide(Effect.forkChild(tracked, { startImmediately: true }));
+            const running = yield* fork(tracked);
             yield* overlay.expect(Locator.text('Exporting')).toExist();
             yield* finish(done);
             yield* Fiber.await(running);
@@ -135,8 +135,8 @@ describe('TuiToasts', () => {
     it.effect(
         'closes the toast of an effect that is interrupted',
         Effect.fnUntraced(function* () {
-            const { overlay, provide } = yield* TestApp.headless(OpenTuiPlay.make(App, {}), STAGE);
-            const running = yield* provide(Effect.never.pipe(TuiToasts.track({ loading: { title: 'Exporting' }, success: () => ({ title: 'Exported' }), failure: () => ({ title: 'Failed' }) }), Effect.forkChild({ startImmediately: true })));
+            const { overlay, fork } = yield* TestApp.headless(OpenTuiPlay.make(App, {}), STAGE);
+            const running = yield* fork(Effect.never.pipe(TuiToasts.track({ loading: { title: 'Exporting' }, success: () => ({ title: 'Exported' }), failure: () => ({ title: 'Failed' }) })));
             yield* overlay.expect(Locator.text('Exporting')).toExist();
             yield* Fiber.interrupt(running);
             yield* overlay.expect(Locator.text('Exporting')).toBeAbsent();

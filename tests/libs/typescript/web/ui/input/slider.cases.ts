@@ -1,7 +1,7 @@
 import { NumericScale } from '@rasm/web-interaction/scrubbing/numeric-scale';
 import { InputSlider } from '@rasm/web-ui/input/slider';
 import { Localized } from '@rasm/web-ui/localized';
-import { Schema } from 'effect';
+import { Record, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
@@ -14,14 +14,12 @@ const Message = UiSchema.TaggedEnum({ Moved: { value: Schema.Finite }, Saved: { 
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const percentScale = NumericScale.make({ minimum: 0, maximum: 100, step: 5 });
-
-const scales = { track: percentScale, stars: NumericScale.make({ minimum: 0, maximum: 5, step: 0.5 }), ruler: NumericScale.make({ minimum: -45, maximum: 45, step: 1 }) };
+const presentations = { track: { initial: 40, scale: NumericScale.make({ minimum: 0, maximum: 100, step: 5 }) }, stars: { initial: 2, scale: NumericScale.make({ minimum: 0, maximum: 5, step: 0.5 }) }, ruler: { initial: 0, scale: NumericScale.make({ minimum: -45, maximum: 45, step: 1 }) } };
 
 const Page = Html.component({
     name: 'SliderPage',
     props: Schema.Struct({
-        presentation: Schema.optionalKey(Schema.Literals(['track', 'ruler', 'stars'])),
+        presentation: Schema.optionalKey(Schema.Literals(Record.keys(presentations))),
         spread: Schema.optionalKey(Schema.Boolean),
         axis: Schema.optionalKey(Schema.Literals(['inline', 'block'])),
         language: Schema.optionalKey(Schema.String),
@@ -33,14 +31,14 @@ const Page = Html.component({
     message: Message,
     reads: Localized.reads,
 }).make({
-    init: ({ props: { presentation = 'track', empty } }) => ({ value: empty === true ? null : { track: 40, stars: 2, ruler: 0 }[presentation], span: [20, 60] as const, saves: [] }),
+    init: ({ props: { presentation = 'track', empty } }) => ({ value: empty === true ? null : presentations[presentation].initial, span: [20, 60] as const, saves: [] }),
     update: { Moved: ($, { value }) => $.evolve({ value }), Saved: ($, { value }) => $.evolve({ value, saves: (saves) => [...saves, `${value}`] }), Spread: ($, { value }) => $.evolve({ span: value }), SavedSpread: ($, { value }) => $.evolve({ span: value, saves: (saves) => [...saves, value.join(' to ')] }) },
     view: (h, { value, span, saves }) => {
         const { presentation = 'track', spread = false, axis = 'inline', savesAlone = false, disabled = false } = h.props;
-        const field = { label: 'Volume', value, disabled, ...(!savesAlone && { onUpdate: (next: number) => Message.Moved({ value: next }) }), onCommit: (next: number) => Message.Saved({ value: next }) };
-        const sliders = { track: () => InputSlider(h, { ...field, scale: scales.track, axis }), ruler: () => InputSlider(h, { ...field, scale: scales.ruler, presentation: 'ruler' }), stars: () => InputSlider(h, { ...field, scale: scales.stars, presentation: 'stars' }) };
         return h.main.children(
-            spread ? InputSlider(h, { label: 'Price', scale: percentScale, value: span, range: true, thumbs: ['From', 'To'], minStepsBetweenValues: 2, onUpdate: (next) => Message.Spread({ value: next }), onCommit: (next) => Message.SavedSpread({ value: next }) }) : sliders[presentation](),
+            spread
+                ? InputSlider(h, { label: 'Price', scale: presentations.track.scale, value: span, range: true, thumbs: ['From', 'To'], minStepsBetweenValues: 2, onUpdate: (next) => Message.Spread({ value: next }), onCommit: (next) => Message.SavedSpread({ value: next }) })
+                : InputSlider(h, { label: 'Volume', value, disabled, scale: presentations[presentation].scale, ...(presentation === 'track' ? { axis } : { presentation }), ...(!savesAlone && { onUpdate: (next: number) => Message.Moved({ value: next }) }), onCommit: (next) => Message.Saved({ value: next }) }),
             h.output.attr('aria-label', 'Value').children(spread ? span.join(' to ') : `${value}`),
             h.output.attr('aria-label', 'Saves').children(saves.join(', ')),
         );

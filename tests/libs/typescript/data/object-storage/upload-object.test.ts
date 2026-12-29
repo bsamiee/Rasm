@@ -6,7 +6,7 @@ import { ObjectStorage } from '@rasm/object-storage/storage';
 import { uploadObject } from '@rasm/object-storage/upload-object';
 import { Array, ByteSize, Effect, Number, Option, Ref, Schedule, Stream } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
-import { rustfs } from '#/rustfs';
+import { Rustfs } from '#/rustfs';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -15,24 +15,6 @@ const MIB = 1024 * 1024;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const upload = (options: Omit<Parameters<typeof uploadObject>[0], 'sign'>) => Stream.unwrap(ObjectStorage.useSync(({ sign }) => uploadObject({ retry: Schedule.recurs(0), sign, ...options })));
-const interruptUpload = (options: Omit<Parameters<typeof uploadObject>[0], 'sign'>) =>
-    ObjectStorage.use(({ sign }) =>
-        uploadObject({
-            retry: Schedule.recurs(0),
-            ...options,
-            sign: (request) =>
-                Effect.filterOrFail(
-                    sign(request),
-                    () => request._tag !== 'CompleteMultipartUpload',
-                    () => request,
-                ),
-        }).pipe(Stream.runDrain, Effect.flip),
-    ).pipe(
-        Effect.map((failure) => {
-            assertTrue(failure._tag === 'CompleteMultipartUpload');
-            return failure.uploadId;
-        }),
-    );
 const digest = (bytes: Uint8Array) => hash('sha256', bytes);
 const storedDigest = (key: string) =>
     ObjectStorage.use((storage) => storage.get(key)).pipe(
@@ -46,7 +28,7 @@ const FILE = new Blob([new Uint8Array(5 * MIB).fill(31), new Uint8Array(5 * MIB)
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(rustfs, { excludeTestServices: true })('uploadObject to S3', (suite) => {
+layer(Rustfs.layer, { excludeTestServices: true })('uploadObject to S3', (suite) => {
     suite.effect.each([0, 5 * MIB])(
         'sends a file of %i bytes, no more than one part, in one request',
         Effect.fnUntraced(function* (size) {
@@ -76,7 +58,7 @@ layer(rustfs, { excludeTestServices: true })('uploadObject to S3', (suite) => {
     suite.effect(
         'resumes an upload, keeping the parts whose size still fits the file and sending the rest again',
         Effect.fnUntraced(function* () {
-            const uploadId = yield* interruptUpload({ key: 'resumed', file: FILE.slice(0, 5 * MIB + 123), abortOnError: false });
+            const uploadId = yield* Rustfs.interruptUpload({ key: 'resumed', file: FILE.slice(0, 5 * MIB + 123), abortOnError: false });
             const progress = yield* Stream.runCollect(upload({ key: 'resumed', file: FILE, uploadId, concurrency: 1 }));
             assert.deepStrictEqual(
                 progress.map(({ uploaded }) => ByteSize.toNumberUnsafe(uploaded)),
@@ -94,8 +76,8 @@ layer(rustfs, { excludeTestServices: true })('uploadObject to S3', (suite) => {
     ])(
         '$name',
         Effect.fnUntraced(function* ({ name, options, resumed, status }) {
-            const opened = resumed ? { uploadId: yield* interruptUpload({ key: name, file: FILE, abortOnError: false }) } : {};
-            const uploadId = yield* interruptUpload({ key: name, file: FILE, ...options, ...opened });
+            const opened = resumed ? { uploadId: yield* Rustfs.interruptUpload({ key: name, file: FILE, abortOnError: false }) } : {};
+            const uploadId = yield* Rustfs.interruptUpload({ key: name, file: FILE, ...options, ...opened });
             const { url } = yield* ObjectStorage.use((storage) => storage.sign(PresignedUrl.Request.cases.ListParts.make({ key: name, uploadId })));
             assert.strictEqual((yield* HttpClient.get(url)).status, status);
         }),

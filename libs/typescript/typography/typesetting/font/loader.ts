@@ -43,17 +43,19 @@ const read = Effect.fnUntraced(function* ({ bytes, selection: { postscriptName, 
         Effect.gen(function* () {
             const names = FontNames.of(handle, Option.getOrElse(yield* FontTables.names(handle, subject), Array.empty));
             const infos = Array.sortWith(Record.values(handle.getAxisInfos()), Struct.get('axisIndex'), Order.Number);
+            const tags = infos.map(Struct.get('tag'));
+            const axesOf = (values: readonly number[]) => Record.fromEntries(Array.zip(tags, values));
             const ownName = names.find('postscriptName');
-            const instances = yield* Effect.forEach(handle.namedInstances(), (record) => Effect.map(names.namedInstance(record), (instance) => ({ ...instance, variations: Record.fromEntries(Array.zip(infos.map(Struct.get('tag')), record.coordinates)) })));
+            const instances = yield* Effect.forEach(handle.namedInstances(), (record) => Effect.map(names.namedInstance(record), (instance) => ({ ...instance, variations: axesOf(record.coordinates) })));
             const base = { names: { postscriptName: ownName, fullName: names.find('fullName'), style: names.find('style') }, keys: Option.toArray(ownName), variations: UNMOVED };
-            return { index, handle, names, infos, base, instances };
+            return { index, handle, names, infos, tags, axesOf, base, instances };
         }),
     );
     const rows = members.flatMap((member) => [member.base, ...member.instances].map((row) => ({ ...row, member })));
     const generated = (name: string) =>
         Option.flatMap(decodeGenerated(name), (parsed) =>
             Option.map(
-                Array.findFirst(members, ({ names, infos }) => Option.contains(names.prefix(), parsed.prefix) && Record.keys(parsed.variations).every((tag) => infos.some((info) => info.tag === tag))),
+                Array.findFirst(members, ({ names, tags }) => Option.contains(names.prefix(), parsed.prefix) && Record.keys(parsed.variations).every((tag) => tags.includes(tag))),
                 (member) => ({ member, variations: parsed.variations, names: undefined }),
             ),
         );
@@ -65,36 +67,35 @@ const read = Effect.fnUntraced(function* ({ bytes, selection: { postscriptName, 
     const single = Effect.map(lookup(members, { subject: 'face in collection', names: ({ base: { names }, index }) => [Option.getOrElse(names.postscriptName, () => `face ${index}`)] }), (member) => ({ member, variations: UNMOVED, names: member.base.names }));
     const { member, variations: instanceVariations, names: own } = yield* postscriptName === undefined ? single : selected(postscriptName);
     const { handle, names, infos, index } = member;
-    const overrides: Coordinates = { ...Record.getSomes({ [StyleTag.OPTICAL_SIZE]: Option.fromUndefinedOr(size) }), ...Record.fromEntries(Array.zip(infos.map(Struct.get('tag')), coordinates)), ...variations };
-    const requested: Coordinates = { ...instanceVariations, ...overrides };
-    const pinned: Coordinates = { ...Struct.omit(instanceVariations, [StyleTag.OPTICAL_SIZE]), ...overrides };
+    const overrides: Coordinates = { ...(size !== undefined && { [StyleTag.OPTICAL_SIZE]: size }), ...member.axesOf(coordinates), ...variations };
     const axes = infos.map(({ tag, nameId, flags, min, default: origin, max }) => {
-        const value = Number.clamp(requested[tag] ?? origin, { minimum: min, maximum: max });
-        return { tag, name: names.findById(nameId), default: origin, value, ...(pinned[tag] === undefined ? { min, max } : { min: value, max: value }), hidden: (flags & AxisFlags.HIDDEN) !== 0 };
+        const value = Number.clamp(overrides[tag] ?? instanceVariations[tag] ?? origin, { minimum: min, maximum: max });
+        const pinned = overrides[tag] !== undefined || (tag !== StyleTag.OPTICAL_SIZE && instanceVariations[tag] !== undefined);
+        return { tag, name: names.findById(nameId), default: origin, value, ...(pinned ? { min: value, max: value } : { min, max }), hidden: (flags & AxisFlags.HIDDEN) !== 0 };
     });
     const tables = yield* FontTables.read(handle, subject);
     const styles = new StyleAttributes({
         values: Option.toArray(tables.styles).flatMap(({ values }) => values.flatMap(({ nameId, ...value }) => Option.toArray(names.findById(nameId)).map((name) => ({ ...value, name })))),
         fallback: Option.flatMap(tables.styles, ({ fallbackId }) => Option.flatMap(fallbackId, (id) => names.findById(id))),
     });
-    const changedAxes = axes.filter(({ value, default: origin }) => !styles.same(value, origin));
     const picked = own === undefined ? [] : [{ names: own, variations: instanceVariations }];
     const origin = { names: member.base.names, variations: Record.fromIterableWith(axes, (axis) => [axis.tag, axis.default]) };
     const identity = Array.findFirst([...picked, origin, ...member.instances], (row) => axes.every(({ tag, value }) => Option.exists(Record.get(row.variations, tag), (coordinate) => styles.same(coordinate, value))));
-    const unnamed = Effect.map(names.generated(Record.fromIterableWith(changedAxes, ({ tag, value }) => [tag, value])), (name) => ({ postscriptName: name, fullName: Option.none<string>(), style: Option.none<string>() }));
+    const identityNames = yield* Option.match(identity, {
+        onSome: (row) => Effect.succeed(row.names),
+        onNone: () =>
+            Effect.map(
+                names.generated(
+                    Record.fromIterableWith(
+                        axes.filter((axis) => !styles.same(axis.value, axis.default)),
+                        ({ tag, value }) => [tag, value],
+                    ),
+                ),
+                (name) => ({ postscriptName: name, fullName: Option.none<string>(), style: Option.none<string>() }),
+            ),
+    });
     return Equal.byReferenceUnsafe(
-        new FontFace({
-            ...(yield* Option.match(identity, { onNone: () => unnamed, onSome: (row) => Effect.succeed(row.names) })),
-            family: names.find('family'),
-            version: names.find('version'),
-            handle,
-            names,
-            sfnt: { data, index },
-            tables,
-            styles,
-            axes,
-            namedInstances: member.instances.map((row) => ({ style: row.names.style, postscriptName: row.names.postscriptName, variations: row.variations })),
-        }),
+        new FontFace({ ...identityNames, family: names.find('family'), version: names.find('version'), handle, names, sfnt: { data, index }, tables, styles, axes, namedInstances: member.instances.map((row) => ({ style: row.names.style, postscriptName: row.names.postscriptName, variations: row.variations })) }),
     );
 });
 

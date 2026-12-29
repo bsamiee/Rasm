@@ -1,8 +1,8 @@
 import { MotionPolicy } from '@rasm/web-motion/policy';
 import { Localized } from '@rasm/web-ui/localized';
-import { Cause, Effect, Function, Option, Schema, Stream, Struct } from 'effect';
-import { Component, Mount, UiSchema } from 'effect/ui';
-import { Html, HtmlMount, HtmlSubscription } from 'effect/ui/html';
+import { Effect, Option, Schema, Stream, Struct } from 'effect';
+import { Mount, UiSchema } from 'effect/ui';
+import { Html, HtmlSubscription } from 'effect/ui/html';
 import { MediaAsset } from '#/asset';
 import { WebMediaError } from '#/errors';
 import { LoadState } from '#/view/load-state';
@@ -16,25 +16,12 @@ const Message = UiSchema.TaggedEnum({ ...LoadState.cases, Revealed: { width: Sch
 
 const ModelViewerElement = Html.customElement({ tag: 'model-viewer', events: { load: Schema.Struct({}), error: Schema.Struct({}) } });
 
-const loadElement = Effect.tryPromise({ try: () => import('@google/model-viewer'), catch: WebMediaError.from({ _tag: 'Unavailable' }, '@google/model-viewer') });
-
-const ModelReveal = Mount.makeStream('ModelReveal', {}, (node: HTMLElement) =>
-    HtmlMount.onScreen(node, {}).pipe(
-        Stream.filter(Function.identity),
-        Stream.take(1),
-        Stream.flatMap(() =>
-            Stream.concat(
-                Stream.succeed<typeof Message.Type | Component.Noop>(Message.Revealed({ width: node.getBoundingClientRect().width })),
-                Stream.fromEffect(
-                    loadElement.pipe(
-                        Effect.as(Component.noop),
-                        Effect.catch((error) => error.pipe(Cause.fail, Effect.logWarning, Effect.as(Message.FailedLoad()))),
-                    ),
-                ),
-            ),
-        ),
-    ),
+const loadElement = Stream.fromEffectDrain(Effect.tryPromise({ try: () => import('@google/model-viewer'), catch: WebMediaError.from({ _tag: 'Unavailable' }, '@google/model-viewer') })).pipe(
+    Stream.tapError(Effect.logWarning),
+    Stream.orElseSucceed(() => Message.FailedLoad()),
 );
+
+const ModelReveal = Mount.makeStream('ModelReveal', {}, (node: HTMLElement) => Stream.flatMap(LoadState.firstReveal(node), () => Stream.prepend(loadElement, [Message.Revealed({ width: node.getBoundingClientRect().width })])));
 
 const ModelViewer = Html.component({
     name: 'ModelViewer',
@@ -54,15 +41,11 @@ const ModelViewer = Html.component({
             : ModelViewerElement(h)
                   .key(`${state.attempt}`)
                   .attrs({ src, alt, 'camera-controls': '', 'touch-action': 'pan-y', ar: ar ? '' : undefined, 'auto-rotate': state.reduced || (h.reads.motion ?? 'system') !== 'system' ? undefined : '', class: 'part-root part-ModelViewer-root' })
+                  .on('load', Message.Loaded())
                   .on('error', Message.FailedLoad())
                   .onMount(ModelReveal())
                   .style(MediaAsset.placeholderStyle(model))
-                  .children(
-                      ...Option.all({ width: state.revealed, still: Option.fromUndefinedOr(poster) }).pipe(
-                          Option.map(({ width, still }) => h.div.attr('slot', 'poster').children(Picture(h, { key: 'poster', props: { ...still, sizes: `${Math.ceil(width)}px`, priority: 'visible' } }))),
-                          Option.toArray,
-                      ),
-                  );
+                  .children(Picture.poster(h, poster, Option.getOrUndefined(state.revealed)));
     },
 });
 

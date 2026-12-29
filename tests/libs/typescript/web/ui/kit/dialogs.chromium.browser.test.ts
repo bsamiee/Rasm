@@ -12,22 +12,13 @@ import { UiSchema } from 'effect/ui';
 import { BrowserHost, Html } from 'effect/ui/html';
 import { type Locator, page, userEvent } from 'vitest/browser';
 import { DialogCases } from '#/kit/dialogs.cases';
+import { openDrawer } from '#/kit/open-drawer.browser';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const layers = page.getByTestId('layers');
-
 const viewport = page.getByTestId('viewport');
 
-const readSwipeMovement = (axis: 'x' | 'y') => Number.parseFloat(getComputedStyle(layers.element()).getPropertyValue(`--drawer-swipe-movement-${axis}`));
-
-const enters = (locator: Locator) => Effect.promise(() => expect.poll(() => locator.element().contains(document.activeElement)).toBe(true));
-
-const openDrawer = Effect.fnUntraced(function* (state: Parameters<typeof openCase>[0]) {
-    yield* openCase(state);
-    yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: 'Open layers' })));
-    yield* enters(layers);
-});
+const readSwipeMovement = (layers: Locator, axis: 'x' | 'y') => Number.parseFloat(getComputedStyle(layers.element()).getPropertyValue(`--drawer-swipe-movement-${axis}`));
 
 const Message = UiSchema.TaggedEnum({ Closed: { reason: Schema.String } });
 
@@ -73,11 +64,11 @@ it.live.each([
     { content: 'a right-to-left strip at its start', state: DialogCases.strip, on: 'strip', axis: 'x', travel: { x: -60, y: 0 } },
 ] as const)('moves a drawer by all of a swipe on $content', ({ state, on, axis, travel }) =>
     Effect.gen(function* () {
-        yield* openDrawer(state);
+        const { layers } = yield* openDrawer(state);
         const finger = DeviceInput.touch(page.getByTestId(on));
         yield* finger.press;
         yield* finger.move(travel);
-        yield* Effect.promise(() => expect.poll(() => readSwipeMovement(axis)).toBeCloseTo(travel[axis], 0));
+        yield* Effect.promise(() => expect.poll(() => readSwipeMovement(layers, axis)).toBeCloseTo(travel[axis], 0));
         yield* finger.release;
     }),
 );
@@ -85,10 +76,10 @@ it.live.each([
 it.live(
     'scrolls a drawer taller than the window back up under a finger',
     Effect.fnUntraced(function* () {
-        yield* openDrawer(DialogCases.tall);
+        const { layers } = yield* openDrawer(DialogCases.tall);
         viewport.element().scrollTop = 500;
         yield* DeviceInput.touch(layers).swipe({ x: 0, y: 90 });
         yield* Effect.promise(() => expect.poll(() => viewport.element().scrollTop).toBeLessThan(500));
-        assert.strictEqual(readSwipeMovement('y'), 0);
+        assert.strictEqual(readSwipeMovement(layers, 'y'), 0);
     }),
 );

@@ -1,8 +1,8 @@
-import { assert, it } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { MathConstant } from '@rasm/harfbuzz/types';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { FontLoader } from '@rasm/typesetting/font/loader';
 import { Array, Effect, Option, Record } from 'effect';
+import { fonts } from '#/fonts';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -30,16 +30,15 @@ const STATED = new Map([
     [106, 60],
 ]);
 
-const table = (constants: ReadonlyMap<number, number>) =>
-    FontLoader.use((loader) => loader.open(sampleFont({ family: 'Stretchy', glyphs: GLYPHS, tables: { MATH: [1, 0, 10, 224, 306, ...Array.makeBy(107, (word) => constants.get(word) ?? 0), ...GLYPH_INFO, ...VARIANTS] } }))).pipe(Effect.flatMap((face) => Effect.fromOption(face.at().math())));
+const table = (constants: ReadonlyMap<number, number>) => fonts.open(sampleFont({ family: 'Stretchy', glyphs: GLYPHS, tables: { MATH: [1, 0, 10, 224, 306, ...Array.makeBy(107, (word) => constants.get(word) ?? 0), ...GLYPH_INFO, ...VARIANTS] } })).pipe(Effect.flatMap((face) => Effect.fromOption(face.at().math())));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(FontLoader.layer, { excludeTestServices: true })('MathTable', (methods) => {
+fonts.suite('MathTable', (methods) => {
     methods.effect(
         'reads no math table from a face lacking MATH',
         Effect.fnUntraced(function* () {
-            assert.deepStrictEqual((yield* FontLoader.use((loader) => loader.open(sampleFont()))).at().math(), Option.none());
+            assert.deepStrictEqual((yield* fonts.open(sampleFont())).at().math(), Option.none());
         }),
     );
 

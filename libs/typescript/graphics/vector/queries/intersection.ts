@@ -1,4 +1,4 @@
-import { Array, Function, Number, Option, Order, Schema, Struct } from 'effect';
+import { Array, Number, Option, Order, Schema, Struct } from 'effect';
 import { bezierBezierIntersection, bezierSelfIntersection, circleBezierIntersection, closestPointsBetweenBeziers, evalDeCasteljau, type X } from 'flo-bezier3';
 import type { Path } from '#/path';
 import type { Box } from '#/primitives/box';
@@ -30,18 +30,8 @@ type Intersection = typeof IntersectionUnion.Type;
 const Intersection = Object.assign(IntersectionUnion, {
     Location,
     Hit,
-    between: (a: Path, b: Path): readonly Intersection[] => {
-        const index = SpatialIndex.of(curvesOf(b), Struct.get('box'));
-        return distinct(curvesOf(a).flatMap((left) => index.search(left.box).map((right) => meet(left, right))));
-    },
-    selfIntersections: (path: Path): readonly Intersection[] => {
-        const curves = curvesOf(path);
-        const index = SpatialIndex.of(curves, Struct.get('box'));
-        return distinct(
-            curves.flatMap((a) => index.search(a.box, (b) => b.index >= a.index).map((b) => meet(a, b))),
-            ([a, b]) => (b.curve.index < a.curve.index ? [b, a] : [a, b]),
-        );
-    },
+    between: (a: Path, b: Path) => intersections(curvesOf(a), curvesOf(b)),
+    selfIntersections: (path: Path) => intersections(curvesOf(path)),
     withCircle: ({ center, radius }: { readonly center: Point; readonly radius: typeof Box.Extent.Type }, path: Path): readonly (typeof Place.Type)[] => {
         const meetings = curvesOf(path).flatMap((curve) => circleBezierIntersection({ center: Point.toTuple(center), radius }, curve.points).map(({ p, ri }) => ({ point: Point.fromTuple(p), side: continueToNext({ ...ri, curve }) })));
         return Array.dedupeWith(meetings, (one, other) => coincides(one.side, other.side)).map(({ point, side }) => ({ point, ...locationOf(side) }));
@@ -81,16 +71,23 @@ const loop = ({ points }: Curve): readonly Pick<X, 'p' | 'kind' | 'ri1' | 'ri2'>
     return t1 <= t2 ? [{ p: evalDeCasteljau(points, t1), kind: t1 === t2 ? 6 : kind, ri1: root(t1), ri2: root(t2) }] : [];
 };
 
-const distinct = (pairs: readonly (readonly Meeting[])[], orderSides: (sides: Sides) => Sides = Function.identity): readonly Intersection[] => {
-    const places = pairs.flat().map(({ kind, point, sides: [a, b] }): Meeting => ({ kind, point, sides: orderSides([continueToNext(a), continueToNext(b)]) }));
-    const points = [...Map.groupBy(places, ({ sides: [a, b] }) => `${a.curve.index} ${b.curve.index}`).values()]
+const intersections = (lefts: readonly Curve[], rights = lefts): readonly Intersection[] => {
+    const index = SpatialIndex.of(rights, Struct.get('box'));
+    const pairs = lefts.flatMap((a) => index.search(a.box, (b) => lefts !== rights || b.index >= a.index).map((b) => meet(a, b)));
+    const places = pairs.flat().map(({ kind, point, sides }): Meeting => {
+        const a = continueToNext(sides[0]);
+        const b = continueToNext(sides[1]);
+        return { kind, point, sides: lefts === rights && b.curve.index < a.curve.index ? [b, a] : [a, b] };
+    });
+    const points = [...Map.groupBy(places, ({ sides }) => sides[0].curve).values()]
+        .flatMap((group) => [...Map.groupBy(group, ({ sides }) => sides[1].curve).values()])
         .flatMap((group) => Array.dedupeWith([...group.filter(isShared), ...group], (one, other) => coincides(one.sides[0], other.sides[0]) && coincides(one.sides[1], other.sides[1])))
         .filter(({ kind, sides: [a, b] }) => kind === 'Degenerate' || !coincides(a, b));
-    const intersections: readonly Intersection[] = [
+    const hits: readonly Intersection[] = [
         ...points.flatMap((meeting) => (meeting.kind === 'Overlap' ? [] : [{ _tag: meeting.kind, ...hit(meeting) }])),
         ...pairs.flatMap((pair) => Array.chunksOf(pair.filter(isShared), 2).map((ends) => IntersectionUnion.cases.Overlap.make({ start: hit(Array.headNonEmpty(ends)), end: hit(Array.lastNonEmpty(ends)) }))),
     ];
-    return Array.sort(intersections, BY_FIRST_LOCATION);
+    return Array.sort(hits, BY_FIRST_LOCATION);
 };
 
 const isShared = ({ kind }: Meeting): boolean => kind === 'Overlap';

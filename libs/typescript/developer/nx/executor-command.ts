@@ -7,10 +7,10 @@ import { npmRunPathEnv } from 'npm-run-path';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class ExecutorCommand extends Schema.Opaque<ExecutorCommand>()(
-    Schema.Struct({ command: Schema.NonEmptyArray(Schema.String), cwd: Schema.optionalKey(Schema.String), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)), forwardAllArgs: Schema.optionalKey(Schema.Boolean), when: Schema.String.pipe(Schema.NonEmptyArray, Schema.optionalKey) }),
-) {
-    static readonly Entry = Schema.Union([Schema.NonEmptyArray(Schema.String), ExecutorCommand]).pipe(Schema.decodeTo(ExecutorCommand, SchemaTransformation.transform({ decode: (entry) => (Predicate.hasProperty(entry, 'command') ? entry : { command: entry }), encode: Function.identity })));
+const Command = Schema.NonEmptyArray(Schema.String);
+
+class ExecutorCommand extends Schema.Opaque<ExecutorCommand>()(Schema.Struct({ command: Command, cwd: Schema.optionalKey(Schema.String), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)), forwardAllArgs: Schema.optionalKey(Schema.Boolean), when: Schema.optionalKey(Command) })) {
+    static readonly Entry = Schema.Union([Command, ExecutorCommand]).pipe(Schema.decodeTo(ExecutorCommand, SchemaTransformation.transform({ decode: (entry) => (Predicate.hasProperty(entry, 'command') ? entry : { command: entry }), encode: Function.identity })));
     static readonly parse = Effect.map(
         Effect.promise(() => Promise.all([import('@rasm/shell/syntax/script'), import('@rasm/shell/syntax/dialect'), import('sh-syntax/sync')])),
         ([{ Script }, { Dialect }, { processor }]) => Script.parseCommand(processor, Dialect.of('bash')),

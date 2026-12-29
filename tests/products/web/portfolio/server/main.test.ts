@@ -12,9 +12,9 @@ import { startBucket } from '@rasm/testing/web/start-bucket';
 import { validateHtml } from '@rasm/testing/web/validate-html';
 import { App } from '@rasm/web-hosting/app';
 import { Identity } from '@rasm/web-hosting/auth/identity';
-import { Array, type Cause, Context, Effect, FileSystem, Layer, Option, Record, Schedule, Schema, Stream, Struct } from 'effect';
+import { Array, Context, Effect, FileSystem, Layer, Record, Schedule, Schema, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
-import { FetchHttpClient, HttpBody, HttpClient, type HttpClientError, HttpClientRequest, type HttpMethod } from 'effect/http';
+import { FetchHttpClient, HttpBody, HttpClient, HttpClientRequest, type HttpMethod } from 'effect/http';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -89,15 +89,15 @@ const drawings = {
 const File = Schema.Literals(Struct.keys(files));
 const Command = Schema.TaggedUnion({ Begin: { file: File }, Put: { file: File, attempt: Schema.Natural, whole: Schema.Boolean }, Complete: { file: File, attempt: Schema.Natural }, Discard: { file: File }, Delete: { file: File }, Publish: { files: Schema.Array(File).check(Schema.isUnique()) } });
 
-interface StoredFile {
-    readonly completedAttempt: Option.Option<string>;
-    readonly attempts: Record.ReadonlyRecord<string, readonly string[]>;
+interface Attempt {
+    readonly attempt: string;
+    readonly keys: readonly string[];
 }
 
 interface Library {
-    readonly attemptsByFile: Record.ReadonlyRecord<typeof File.Type, readonly { readonly attempt: string; readonly keys: readonly string[] }[]>;
-    readonly storedFiles: Record.ReadonlyRecord<string, StoredFile>;
-    readonly placedFiles: readonly (typeof File.Type)[];
+    readonly history: Readonly<Record<typeof File.Type, readonly Attempt[]>>;
+    readonly current: Partial<Record<typeof File.Type, Attempt & { readonly arrived: readonly string[]; readonly complete: boolean }>>;
+    readonly placed: readonly (typeof File.Type)[];
     readonly etag: string;
 }
 
@@ -106,94 +106,89 @@ const createDocument = (assetIds: readonly string[]) => ({ entries: assetIds.len
 const walk = Effect.fnUntraced(function* (commands: readonly (typeof Command.Type)[]) {
     const { begin, bucket, complete, put, send } = yield* Site;
     const ids = Record.map(files, () => SecureRandom.uuidV7Unsafe());
-    const findAttempt = ({ attemptsByFile }: Library, file: typeof File.Type, attempt: number) => Effect.fromOption(Array.get(attemptsByFile[file], attempt % Math.max(1, attemptsByFile[file].length)));
-    const status = (answer: ReturnType<typeof send>) => Effect.map(answer, Struct.get('status'));
-    const step = Command.match({
-        Begin: ({ file }) =>
-            Effect.fnUntraced(function* (library: Library) {
-                const { completedAttempt, attempts } = Option.getOrElse(Record.get(library.storedFiles, file), (): StoredFile => ({ completedAttempt: Option.none(), attempts: {} }));
-                const openAttempt = Option.orElse(completedAttempt, () => Array.head(Record.keys(attempts)));
-                const currentAttempt = Array.findFirst(library.attemptsByFile[file], ({ attempt }) => Option.contains(openAttempt, attempt));
-                const answer = yield* begin({ id: ids[file], ...files[file] });
-                const missingKeys = answer.objects.map(({ key }) => key);
-                const { attempt, keys } = Option.getOrElse(currentAttempt, () => ({ attempt: answer.attempt, keys: missingKeys }));
-                const arrivedKeys = Option.getOrElse(Record.get(attempts, attempt), () => []);
-                assert.deepStrictEqual({ status: answer.status, attempt: answer.attempt, whole: keys.length, missing: missingKeys }, { status: 200, attempt, whole: { section: 2, room: 1 }[file], missing: Option.isSome(completedAttempt) ? [] : Array.difference(keys, arrivedKeys) });
-                return {
-                    ...library,
-                    attemptsByFile: Option.isSome(currentAttempt) ? library.attemptsByFile : { ...library.attemptsByFile, [file]: [...library.attemptsByFile[file], { attempt, keys }] },
-                    storedFiles: Record.set(library.storedFiles, file, { completedAttempt, attempts: Record.set(attempts, attempt, arrivedKeys) }),
-                };
-            }),
-        Put: ({ file, attempt: index, whole }) =>
-            Effect.fnUntraced(function* (library: Library) {
-                const { attempt, keys } = yield* findAttempt(library, file, index);
-                const sentKeys = whole ? keys : keys.slice(0, 1);
-                const openFile = Option.filter(Record.get(library.storedFiles, file), ({ completedAttempt }) => Option.isNone(completedAttempt));
-                const attemptKeys = Option.flatMap(openFile, ({ attempts }) => Record.get(attempts, attempt));
-                assert.deepStrictEqual(
-                    yield* Effect.forEach(sentKeys, (key) => put(ids[file], attempt, key)),
-                    sentKeys.map((key) => Option.match(attemptKeys, { onNone: () => 400, onSome: (arrivedKeys) => (arrivedKeys.includes(key) ? 412 : 200) })),
-                );
-                return {
-                    ...library,
-                    storedFiles: Option.match(Option.all([openFile, attemptKeys]), { onNone: () => library.storedFiles, onSome: ([{ completedAttempt, attempts }, arrivedKeys]) => Record.set(library.storedFiles, file, { completedAttempt, attempts: Record.set(attempts, attempt, Array.union(arrivedKeys, sentKeys)) }) }),
-                };
-            }),
-        Complete: ({ file, attempt: index }) =>
-            Effect.fnUntraced(function* (library: Library) {
-                const { attempt, keys } = yield* findAttempt(library, file, index);
-                const attemptedFile = Option.filter(Record.get(library.storedFiles, file), ({ attempts }) => Record.has(attempts, attempt));
-                const next = Option.map(attemptedFile, ({ completedAttempt, attempts }) => ({ attempts, completedAttempt: Option.orElse(completedAttempt, () => (attempts[attempt]?.length === keys.length ? Option.some(attempt) : Option.none())) }));
-                const cleanedFile = Option.map(next, ({ completedAttempt, attempts }) => ({ completedAttempt, attempts: Option.match(completedAttempt, { onNone: () => attempts, onSome: (only) => Record.filter(attempts, (_, one) => one === only) }) }));
-                assert.strictEqual((yield* complete(ids[file], attempt)).status, Option.match(next, { onNone: () => 409, onSome: ({ completedAttempt }) => (Option.isSome(completedAttempt) ? 204 : 400) }));
-                return { ...library, storedFiles: Option.match(cleanedFile, { onNone: () => library.storedFiles, onSome: (changed) => Record.set(library.storedFiles, file, changed) }) };
-            }),
-        Discard: ({ file }) =>
-            Effect.fnUntraced(function* (library: Library) {
-                const storedFile = Record.get(library.storedFiles, file);
-                assert.strictEqual(yield* status(send('POST', `/api/assets/${ids[file]}/discard`)), Option.isSome(storedFile) ? 204 : 404);
-                return {
-                    ...library,
-                    storedFiles: storedFile.pipe(
-                        Option.flatMap(({ completedAttempt, attempts }) => Option.map(completedAttempt, (storedAttempt) => ({ completedAttempt, attempts: Record.filter(attempts, (_, attempt) => attempt === storedAttempt) }))),
-                        Option.match({ onNone: () => Record.remove(library.storedFiles, file), onSome: (cleanedFile) => Record.set(library.storedFiles, file, cleanedFile) }),
-                    ),
-                };
-            }),
-        Delete: ({ file }) =>
-            Effect.fnUntraced(function* (library: Library) {
-                const isPlaced = library.placedFiles.includes(file);
-                assert.strictEqual(yield* status(send('DELETE', `/api/assets/${ids[file]}`)), Option.match(Record.get(library.storedFiles, file), { onNone: () => 404, onSome: () => (isPlaced ? 409 : 204) }));
-                return isPlaced ? library : { ...library, storedFiles: Record.remove(library.storedFiles, file) };
-            }),
-        Publish: ({ files: publishedFiles }) =>
-            Effect.fnUntraced(function* (library: Library) {
-                const answer = yield* send('PUT', '/api/published', { headers: { 'if-match': library.etag }, body: createDocument(publishedFiles.map((file) => ids[file])) });
-                const placements = publishedFiles.flatMap((file, index) => (Option.exists(Record.get(library.storedFiles, file), ({ completedAttempt }) => Option.isSome(completedAttempt)) ? [] : [{ path: ['entries', 0, 'compositions', index, 'items', 0, 'assetId'], assetId: ids[file] }]));
-                const isAccepted = placements.length === 0;
-                assert.deepStrictEqual(Struct.pick(answer, ['status', 'body']), isAccepted ? { status: 204, body: '' } : { status: 409, body: { _tag: 'PlacementConflict', placements } });
-                return isAccepted ? { ...library, placedFiles: publishedFiles, etag: answer.etag ?? library.etag } : library;
-            }),
+    const statusOf = (answer: ReturnType<typeof send>) => Effect.map(answer, Struct.get('status'));
+    const inspect = (as: Readonly<Record<string, string>>) => Effect.all(Record.map(ids, (id) => statusOf(send('GET', `/api/assets/${id}`, { as }))));
+    const readState = Effect.all(
+        {
+            bucket: Effect.map(
+                Effect.promise(() => bucket.list()),
+                ({ objects }) => objects.map(Struct.get('key')).toSorted(),
+            ),
+            uploads: Effect.map(send('GET', '/api/assets/recovery'), Struct.get('body')),
+            owner: inspect(owner),
+            visitor: inspect({}),
+        },
+        { concurrency: 'unbounded' },
+    );
+    const observe = Effect.fnUntraced(function* (next: Library) {
+        const { current, placed } = next;
+        assert.deepStrictEqual(yield* readState, {
+            bucket: Object.values(current)
+                .flatMap(({ arrived }) => arrived)
+                .toSorted(),
+            uploads: Struct.keys(files).flatMap((file) => (current[file]?.complete === false ? [{ id: ids[file], name: files[file].name, status: 'incomplete' }] : [])),
+            owner: Record.map(files, (_, file) => (current[file]?.complete === true ? 200 : 404)),
+            visitor: Record.map(files, (_, file) => (placed.includes(file) ? 200 : 404)),
+        });
+        return next;
     });
-    const readState = Effect.all({
-        bucket: Effect.map(
-            Effect.promise(() => bucket.list()),
-            ({ objects }) => objects.map(({ key }) => key).toSorted(),
-        ),
-        uploads: Effect.map(send('GET', '/api/assets/recovery'), Struct.get('body')),
-        owner: Effect.all(Record.map(ids, (id) => status(send('GET', `/api/assets/${id}`)))),
-        visitor: Effect.all(Record.map(ids, (id) => status(send('GET', `/api/assets/${id}`, { as: {} })))),
-    });
-    const expected = ({ storedFiles, placedFiles }: Library) => ({
-        bucket: Record.values(storedFiles)
-            .flatMap(({ attempts }) => Record.values(attempts).flat())
-            .toSorted(),
-        uploads: Struct.keys(files).flatMap((file) =>
-            Option.toArray(Record.get(storedFiles, file)).flatMap(({ completedAttempt, attempts }) => (Record.keys(attempts).every((attempt) => Option.contains(completedAttempt, attempt)) ? [] : [{ id: ids[file], name: files[file].name, status: Option.isSome(completedAttempt) ? 'leftover' : 'incomplete' }])),
-        ),
-        owner: Record.map(files, (_, file) => (Option.exists(Record.get(storedFiles, file), ({ completedAttempt }) => Option.isSome(completedAttempt)) ? 200 : 404)),
-        visitor: Record.map(files, (_, file) => (placedFiles.includes(file) ? 200 : 404)),
+    const step = Effect.fnUntraced(function* (library: Library, command: typeof Command.Type) {
+        const { history, current, placed } = library;
+        const remove = (file: typeof File.Type) => ({ ...library, current: Struct.omit(current, [file]) });
+        const select = <E>(file: typeof File.Type, index: number, run: (attempt: Attempt) => Effect.Effect<Library, E>) => Array.match(history[file], { onEmpty: () => Effect.succeed(library), onNonEmpty: (attempts) => Effect.flatMap(run(Array.getUnsafe(attempts, index % attempts.length)), observe) });
+        return yield* Command.match(command, {
+            Begin: Effect.fnUntraced(function* ({ file }) {
+                const source = files[file];
+                const { status, attempt, objects } = yield* begin({ id: ids[file], ...source });
+                const missing = objects.map(Struct.get('key'));
+                const active = current[file] ?? { attempt, keys: missing, arrived: [], complete: false };
+                assert.deepStrictEqual({ status, attempt, whole: active.keys.length, missing }, { status: 200, attempt: active.attempt, whole: 1 + ('renditions' in source ? source.renditions.length : 0), missing: Array.difference(active.keys, active.arrived) });
+                return yield* observe({ ...library, history: current[file] === undefined ? { ...history, [file]: [...history[file], { attempt, keys: missing }] } : history, current: { ...current, [file]: active } });
+            }),
+            Put: (input) =>
+                select(
+                    input.file,
+                    input.attempt,
+                    Effect.fnUntraced(function* ({ attempt, keys }: Attempt) {
+                        const { file, whole } = input;
+                        const active = current[file];
+                        const sent = whole ? keys : keys.slice(0, 1);
+                        const open = active?.attempt === attempt && !active.complete ? active : undefined;
+                        assert.deepStrictEqual(yield* Effect.forEach(sent, (key) => put(ids[file], attempt, key)), open === undefined ? sent.map(() => 400) : sent.map((key) => (open.arrived.includes(key) ? 412 : 200)));
+                        return open === undefined ? library : { ...library, current: { ...current, [file]: { ...open, arrived: Array.union(open.arrived, sent) } } };
+                    }),
+                ),
+            Complete: (input) =>
+                select(
+                    input.file,
+                    input.attempt,
+                    Effect.fnUntraced(function* ({ attempt, keys }: Attempt) {
+                        const { file } = input;
+                        const active = current[file];
+                        const ready = active?.attempt === attempt && active.arrived.length === keys.length;
+                        const expected = ready ? 204 : 400;
+                        assert.strictEqual((yield* complete(ids[file], attempt)).status, active?.attempt === attempt ? expected : 409);
+                        return ready ? { ...library, current: { ...current, [file]: { ...active, complete: true } } } : library;
+                    }),
+                ),
+            Discard: Effect.fnUntraced(function* ({ file }) {
+                assert.strictEqual(yield* statusOf(send('POST', `/api/assets/${ids[file]}/discard`)), current[file] === undefined ? 404 : 204);
+                return yield* observe(current[file]?.complete === true ? library : remove(file));
+            }),
+            Delete: Effect.fnUntraced(function* ({ file }) {
+                const used = placed.includes(file);
+                const expected = used ? 409 : 204;
+                assert.strictEqual(yield* statusOf(send('DELETE', `/api/assets/${ids[file]}`)), current[file] === undefined ? 404 : expected);
+                return yield* observe(used ? library : remove(file));
+            }),
+            Publish: Effect.fnUntraced(function* ({ files: selected }) {
+                const answer = yield* send('PUT', '/api/published', { headers: { 'if-match': library.etag }, body: createDocument(selected.map((file) => ids[file])) });
+                const placements = selected.flatMap((file, index) => (current[file]?.complete === true ? [] : [{ path: ['entries', 0, 'compositions', index, 'items', 0, 'assetId'], assetId: ids[file] }]));
+                const accepted = placements.length === 0;
+                assert.deepStrictEqual(Struct.pick(answer, ['status', 'body']), accepted ? { status: 204, body: '' } : { status: 409, body: { _tag: 'PlacementConflict', placements } });
+                return yield* observe(accepted ? { ...library, placed: selected, etag: answer.etag ?? library.etag } : library);
+            }),
+        });
     });
     const { etag = '"0"' } = yield* send('GET', '/api/draft');
     const clearLibrary = Effect.gen(function* () {
@@ -201,16 +196,7 @@ const walk = Effect.fnUntraced(function* (commands: readonly (typeof Command.Typ
         yield* send('PUT', '/api/published', { headers: { 'if-match': draft.etag ?? etag }, body: {} });
         yield* Effect.forEach(Record.values(ids), (id) => send('DELETE', `/api/assets/${id}`));
     });
-    yield* Effect.reduce(
-        commands,
-        (): Library => ({ attemptsByFile: { section: [], room: [] }, storedFiles: {}, placedFiles: [], etag }),
-        Effect.fnUntraced(function* (library, command) {
-            const transition: Effect.Effect<Library, Cause.NoSuchElementError | HttpClientError.HttpClientError | Schema.SchemaError> = step(command)(library);
-            const next = yield* Effect.catchTag(transition, 'NoSuchElementError', () => Effect.succeed(library));
-            assert.deepStrictEqual(yield* readState, expected(next));
-            return next;
-        }),
-    ).pipe(Effect.ensuring(Effect.ignore(clearLibrary)));
+    yield* Effect.reduce(commands, (): Library => ({ history: Record.map(files, () => []), current: {}, placed: [], etag }), step).pipe(Effect.ensuring(Effect.orDie(clearLibrary)));
 });
 
 const previousFiles = { published: '0b0f7a52-6a0e-4b0e-9d59-6f0f3c1f7a11', open: '5d0c1a7e-2f3b-4c11-8a77-3f1f5f9b2c22', removing: '9e1d2b8f-4a5c-4d22-9b88-4a2a6a0c3d33' } as const;

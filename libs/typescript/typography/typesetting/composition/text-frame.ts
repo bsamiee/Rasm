@@ -17,7 +17,7 @@ import { Span } from '#/text/span';
 const ROUNDING = Math.sqrt(globalThis.Number.EPSILON);
 const STARTS = { anywhere: { column: false, frame: false }, column: { column: true, frame: false }, frame: { column: true, frame: true } } as const satisfies Record<ParagraphStyle['keep']['start'], Record<'column' | 'frame', boolean>>;
 const GRID = { none: () => false, all: () => true, first: (index: number) => index === 0 } as const satisfies Record<ParagraphStyle['grid'], (index: number) => boolean>;
-const SHARES = { center: 0.5, bottom: 1 } as const;
+const SHARES = { top: 0, center: 0.5, bottom: 1 } as const;
 const BASELINES = {
     ascent: (font: FontInstance) => {
         const { typo, horizontal } = font.metrics;
@@ -51,7 +51,7 @@ const Options = Schema.Struct({
     firstBaseline: Schema.Union([Schema.Literals([...Struct.keys(BASELINES), 'leading']), Schema.Finite]).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed('ascent'))),
     minimumFirstBaseline: Box.Extent.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(0))),
     grid: Schema.OptionFromOptionalKey(Schema.Struct({ increment: Schema.Finite.check(Schema.isGreaterThan(0)), start: Schema.Finite })),
-    verticalJustification: Schema.Union([Schema.Literals(['top', ...Struct.keys(SHARES)]), Schema.Struct({ paragraphSpacing: Box.Extent })]).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed('top'))),
+    verticalJustification: Schema.Union([Schema.Literals(Struct.keys(SHARES)), Schema.Struct({ paragraphSpacing: Box.Extent })]).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed('top'))),
     exclusions: Schema.Array(Schema.toType(Region)).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed([]))),
 });
 class TextFrame extends Data.Class<{
@@ -190,19 +190,17 @@ const place = (options: typeof Options.Type, left: number) => {
                 return Option.isNone(above) || (placedLine.baseline <= height && !(opening && STARTS[keep.start].column)) ? Option.some([placedLine, { index: index + 1, above: Option.some(placedLine) }] as const) : Option.none();
             }),
         );
-    return { aligned, blocked, band, walk };
+    return { left, aligned, blocked, band, walk };
 };
-const distribute = (options: typeof Options.Type, height: number, { left, placedLines }: { readonly left: number; readonly placedLines: readonly PlacedLine[] }): readonly PlacedLine[] => {
-    const { box, verticalJustification } = options;
-    const { aligned, blocked, band, walk } = place(options, left);
+const distribute = ({ box, verticalJustification }: typeof Options.Type, height: number, placedLines: readonly PlacedLine[], { aligned, blocked, band, walk }: ReturnType<typeof place>): readonly PlacedLine[] => {
     const last = (lines: readonly PlacedLine[], otherwise: number) => lines.at(-1)?.baseline ?? otherwise;
     const slack = Math.max(0, height - last(placedLines, height));
     const slots = placedLines.map(Struct.get('slot'));
     const stepped = (amount: number, gridSlots: readonly Slot[]) => Option.match(Option.firstSomeOf(gridSlots.map(aligned)), { onNone: () => amount, onSome: ({ increment }) => Math.floor(amount / increment + ROUNDING) * increment });
     const shifted = (fraction: number) => {
         const shiftLines = (shift: number) => walk(slots, { height: Infinity, shift });
-        const solved = greatest(slack, (shift) => (1 - fraction) * shift > fraction * (height - last(shiftLines(shift), 0)));
-        return shiftLines(stepped(solved, slots));
+        const solve = () => greatest(slack, (shift) => (1 - fraction) * shift > fraction * (height - last(shiftLines(shift), 0)));
+        return fraction === 0 ? placedLines : shiftLines(stepped(solve(), slots));
     };
     const spreadLines = (between: number) => {
         const opens = slots.slice(1).map(({ place: { index } }) => index === 0);
@@ -213,13 +211,14 @@ const distribute = (options: typeof Options.Type, height: number, { left, placed
             return Array.zipWith(placedLines, shifts, (placedLine, shift) => ({ ...placedLine, baseline: placedLine.baseline + shift }));
         };
         const fit = (total: number): number => {
-            const displacedIndex = Array.findFirstIndex(spread(total), ({ slot, baseline, band: previousBand }) => {
+            const moved = spread(total);
+            const displacedIndex = Array.findFirstIndex(moved, ({ slot, baseline, band: previousBand }) => {
                 const free = band(slot, baseline);
                 return free.left !== previousBand.left || free.width !== previousBand.width;
             });
             const lower = (index: number) => {
                 const { slot, baseline } = Array.getUnsafe(placedLines, index);
-                const tops = blocked(slot, Array.getUnsafe(spread(total), index).baseline).map(({ minY }) => minY - box.y - slot.line.descent);
+                const tops = blocked(slot, Array.getUnsafe(moved, index).baseline).map(({ minY }) => minY - box.y - slot.line.descent);
                 const ceiling = tops.length === 0 ? baseline : Number.ReducerMin.combineAll(tops);
                 return fit(greatest(total, (amount) => Array.getUnsafe(spread(amount), index).baseline > ceiling));
             };
@@ -227,29 +226,23 @@ const distribute = (options: typeof Options.Type, height: number, { left, placed
         };
         return spread(fit(stepped(slack, slots.slice(-1))));
     };
-    const justifyLines = (justification: (typeof Options.Type)['verticalJustification']) => (Predicate.isObject(justification) ? spreadLines(justification.paragraphSpacing) : shifted(justification === 'top' ? 0 : SHARES[justification]));
-    return verticalJustification === 'top' ? placedLines : justifyLines(verticalJustification);
+    return Predicate.isObject(verticalJustification) ? spreadLines(verticalJustification.paragraphSpacing) : shifted(SHARES[verticalJustification]);
 };
 const fill = (options: typeof Options.Type, direction: TextDirection, slots: readonly Slot[]) => {
     const { box, columns, gap, grow, balance } = options;
-    const lefts = Array.makeBy(columns, (column) => box.x + TextDirection.toVisual(direction, column, columns - 1 - column)[0] * (widthOf(options) + gap));
+    const width = widthOf(options);
+    const placements = Array.makeBy(columns, (column) => place(options, box.x + TextDirection.toVisual(direction, column, columns - 1 - column)[0] * (width + gap)));
     const fillTo = (height: number) => {
-        const [lineCount, columnLayouts] = Array.mapAccum(lefts, 0, (from, left) => {
-            const placedLines = place(options, left).walk(slots.slice(from), { height, shift: 0 });
+        const [lineCount, columnLayouts] = Array.mapAccum(placements, 0, (from, placement) => {
+            const placedLines = placement.walk(slots.slice(from), { height, shift: 0 });
             const next = slots[from + placedLines.length];
             const reason = next === undefined || (next.place.index === 0 && STARTS[next.paragraph.style.keep.start].column) ? undefined : penalty(next);
-            const keptCount =
-                reason === undefined
-                    ? 0
-                    : Math.max(
-                          0,
-                          placedLines.findLastIndex(({ slot }) => penalty(slot) === undefined),
-                      );
-            const keptLines = keptCount > 0 ? placedLines.slice(0, keptCount) : placedLines;
-            const nextSlot = keptCount > 0 ? placedLines[keptCount]?.slot : next;
+            const boundary = reason === undefined ? -1 : placedLines.findLastIndex(({ slot }) => penalty(slot) === undefined);
+            const keptLines = boundary > 0 ? placedLines.slice(0, boundary) : placedLines;
+            const nextSlot = slots[from + keptLines.length];
             const [first] = placedLines;
-            const violations = [...(first !== undefined && first.baseline > height ? [{ ...first.slot.place, reason: 'overfull' as const, isMoved: false }] : []), ...(reason !== undefined && nextSlot !== undefined ? [{ ...nextSlot.place, reason, isMoved: keptCount > 0 }] : [])];
-            return [from + keptLines.length, { left, placedLines: keptLines, violations }] as const;
+            const violations = [...(first !== undefined && first.baseline > height ? [{ ...first.slot.place, reason: 'overfull' as const, isMoved: false }] : []), ...(reason !== undefined && nextSlot !== undefined ? [{ ...nextSlot.place, reason, isMoved: boundary > 0 }] : [])];
+            return [from + keptLines.length, { placement, placedLines: keptLines, violations }] as const;
         });
         return { lineCount, columnLayouts, bottom: Number.ReducerMax.combineAll([0, ...columnLayouts.map(({ placedLines }) => placedLines.at(-1)?.baseline ?? 0)]) };
     };
@@ -259,7 +252,7 @@ const fill = (options: typeof Options.Type, direction: TextDirection, slots: rea
     };
     const height = grow ? Math.max(box.height, fillTo(bisect(0, fillTo(Infinity).bottom, takes(slots.length))[1]).bottom) : box.height;
     const { lineCount, columnLayouts } = fillTo(balance ? bisect(0, height, takes(fillTo(height).lineCount))[1] : height);
-    return { lineCount, box: { ...Struct.pick(box, ['y']), width: widthOf(options), height }, violations: columnLayouts.flatMap(Struct.get('violations')), columns: Array.map(columnLayouts, ({ left, placedLines }) => ({ left, placedLines: distribute(options, height, { left, placedLines }) })) };
+    return { lineCount, box: { y: box.y, width, height }, violations: columnLayouts.flatMap(Struct.get('violations')), columns: Array.map(columnLayouts, ({ placement, placedLines }) => ({ left: placement.left, placedLines: distribute(options, height, placedLines, placement) })) };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

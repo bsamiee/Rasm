@@ -63,14 +63,8 @@ const makeSpawner = Effect.fnUntraced(function* (channels: readonly (typeof Chan
           )
         : undefined;
     const environment = {
-        HOME: home,
-        USERPROFILE: home,
-        CFFIXED_USER_HOME: home,
-        APPDATA: home,
-        LOCALAPPDATA: home,
-        TMPDIR: tmp,
-        TMP: tmp,
-        TEMP: tmp,
+        ...Struct.Record(['HOME', 'USERPROFILE', 'CFFIXED_USER_HOME', 'APPDATA', 'LOCALAPPDATA'], home),
+        ...Struct.Record(['TMPDIR', 'TMP', 'TEMP'], tmp),
         BROWSER: 'true',
         DOTNET_CLI_USE_MSBUILD_SERVER: '0',
         ...(docker !== undefined && { DOCKER_CONFIG: docker }),

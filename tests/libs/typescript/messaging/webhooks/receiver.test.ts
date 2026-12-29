@@ -129,8 +129,8 @@ it.effect(
 it.effect(
     'says why it refuses another media type',
     Effect.fnUntraced(function* () {
-        const base = yield* serve(Endpoint.make({ scheme: HeaderScheme.standard, payload: Schema.Json }).layerReceiver({ path: '/in', secrets: [first], handle: () => Effect.die('refused delivery reached its handler') }));
-        const response = yield* HttpClient.execute(post(new URL('/in', base), jsonBody, 'text/plain'));
+        const url = yield* serve(Endpoint.make({ scheme: HeaderScheme.standard, payload: Schema.Json }).layerReceiver({ path: '/', secrets: [first], handle: () => Effect.die('refused delivery reached its handler') }));
+        const response = yield* HttpClient.execute(post(url, jsonBody, 'text/plain'));
         const { detail, ...problem } = yield* Schema.decodeUnknownEffect(Schema.StructWithRest(Schema.Struct({ detail: Schema.NonEmptyString }), [Schema.JsonObject]))(yield* response.json);
         assert.deepStrictEqual<unknown>([response.headers['content-type'], problem, detail.includes('text/plain')], ['application/problem+json', { type: 'about:blank', status: 415, title: 'Unsupported Media Type' }, true]);
     }, Effect.provide(services)),
@@ -145,9 +145,9 @@ it.effect.each([
     'answers a delivery with $label by $status before its handler runs',
     Effect.fnUntraced(function* ({ body, contentType, isSigned, status }) {
         const endpoint = Endpoint.make({ scheme: HeaderScheme.standard, payload: Schema.Json, maxBodySize: '64 B' });
-        const base = yield* serve(endpoint.layerReceiver({ path: '/in', secrets: [first], handle: () => Effect.die('refused delivery reached its handler') }));
+        const url = yield* serve(endpoint.layerReceiver({ path: '/', secrets: [first], handle: () => Effect.die('refused delivery reached its handler') }));
         const { sign } = yield* HeaderScheme.standard.loadSigner([first]);
-        const request = post(new URL('/in', base), body, contentType);
+        const request = post(url, body, contentType);
         const response = yield* HttpClient.execute(isSigned ? yield* sign(request, { nonce: 'msg_refused' }) : request);
         assert.strictEqual(response.status, status);
     }, Effect.provide(services)),
@@ -157,10 +157,10 @@ it.effect(
     'answers with the response of its handler, else with 204, and takes any media type when told to',
     Effect.fnUntraced(function* () {
         const endpoint = Endpoint.make({ scheme: HeaderScheme.standard, payload: Schema.Literals(['created', 'deleted']) });
-        const base = yield* serve(endpoint.layerReceiver({ path: '/in', secrets: [first], requireContentType: false, handle: ({ event }) => Effect.succeed(event === 'created' ? HttpServerResponse.jsonUnsafe({ accepted: true }, { status: 202 }) : undefined) }));
+        const url = yield* serve(endpoint.layerReceiver({ path: '/', secrets: [first], requireContentType: false, handle: ({ event }) => Effect.succeed(event === 'created' ? HttpServerResponse.jsonUnsafe({ accepted: true }, { status: 202 }) : undefined) }));
         const { sign } = yield* HeaderScheme.standard.loadSigner([first]);
         const statuses = yield* Effect.forEach(['"created"', '"deleted"'], (body) =>
-            sign(post(new URL('/in', base), body, 'text/plain'), { nonce: 'msg_answer' }).pipe(
+            sign(post(url, body, 'text/plain'), { nonce: 'msg_answer' }).pipe(
                 Effect.flatMap(HttpClient.execute),
                 Effect.map(({ status }) => status),
             ),
@@ -175,8 +175,8 @@ it.effect.each([
 ])(
     'answers a token sent in the URL by $status with Cache-Control $cacheControl',
     Effect.fnUntraced(function* ({ status, cacheControl }) {
-        const base = yield* serve(CloudEvents.layerReceiver({ path: '/in', secrets: [Redacted.make('token')], handle: () => Effect.succeed(HttpServerResponse.empty({ status })) }));
-        const response = yield* HttpClient.execute(post(new URL('/in?access_token=token', base), '{"specversion":"1.0","id":"ce-1","source":"/orders","type":"com.example.order"}', 'application/cloudevents+json'));
+        const base = yield* serve(CloudEvents.layerReceiver({ path: '/', secrets: [Redacted.make('token')], handle: () => Effect.succeed(HttpServerResponse.empty({ status })) }));
+        const response = yield* HttpClient.execute(post(new URL('?access_token=token', base), '{"specversion":"1.0","id":"ce-1","source":"/orders","type":"com.example.order"}', 'application/cloudevents+json'));
         assert.deepStrictEqual([response.status, response.headers['cache-control']], [status, cacheControl]);
     }, Effect.provide(services)),
 );
@@ -222,9 +222,9 @@ it.effect(
     Effect.fnUntraced(
         function* () {
             const endpoint = Endpoint.make({ scheme: Paddle.scheme, payload: Schema.Int });
-            const base = yield* serve(endpoint.layerReceiver({ path: '/in', secrets: [first], handle: ({ event }) => Effect.as(TestClock.adjust('1 second'), HttpServerResponse.empty({ status: event })) }));
+            const url = yield* serve(endpoint.layerReceiver({ path: '/', secrets: [first], handle: ({ event }) => Effect.as(TestClock.adjust('1 second'), HttpServerResponse.empty({ status: event })) }));
             const sender = yield* endpoint.sender({ secrets: [first], egress: EgressPolicy.permissive });
-            yield* Effect.forEach([204, 204, 500], (event) => Effect.result(sender.deliver({ url: new URL('/in', base) }, { event })), { discard: true });
+            yield* Effect.forEach([204, 204, 500], (event) => Effect.result(sender.deliver({ url }, { event })), { discard: true });
             const series = (yield* Metric.snapshot).flatMap(({ id, attributes, state }) => ('count' in state && id.startsWith('messaging.') ? [[id, attributes?.['messaging.operation.name'], attributes?.['error.type'], state.count, 'sum' in state ? state.sum : undefined]] : []));
             assert.includeDeepMembers(series, [
                 ['messaging.process.duration', 'process', undefined, 3, 3],

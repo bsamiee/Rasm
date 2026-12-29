@@ -8,32 +8,28 @@ import { CodegenModule } from '@rasm/nx/codegen-module';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { ExtensionManifest } from '@rasm/web-extension/manifest';
 import { extensionVite } from '@rasm/web-extension/vite.node';
-import { Array, Cause, Effect, FileSystem, Formatter, Function, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
-import type { KnipConfiguration, WorkspaceProjectConfig } from 'knip';
+import { Array, Cause, Effect, FileSystem, Filter, Formatter, Function, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
+import type { KnipConfiguration } from 'knip';
 import { defineConfig } from 'knip/config';
 import { matchGlobPaths } from 'nx/src/native';
+import { getPackageNameFromImportPath } from 'nx/src/utils/get-package-name-from-import-path';
 import { multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import ts from 'typescript';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const BUILTIN_IGNORED = new Set(['@types/node', 'knip', 'nx', 'typescript']);
-const PACKAGE = /^(?!node:)(?<name>(?:@[^\/]+\/)?[^#.\/][^\/]*)/v;
+const PACKAGE = /^(?!node:)[^#.\/]/v;
 const SCRIPT = /\.[cm]?ts$/v;
 const DECLARATIONS = '**/*.d.{ts,mts,cts,*.ts}';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const PackageManifest = Schema.fromJsonString(Schema.Struct({ ...NxWorkspace.dependencyFields, imports: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) }));
-const decodePublished = Schema.decodeUnknownOption(Schema.Struct({ outDir: Schema.String, emitDeclarationOnly: Schema.optionalKey(Schema.Literal(false)) }));
+const PackageManifest = Schema.fromJsonString(Schema.Struct({ ...NxWorkspace.dependencyFields, exports: Schema.optionalKey(Schema.Unknown), imports: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) }));
+const decodePublished = Schema.decodeUnknownOption(Schema.Struct({ compiler: Schema.String, outDir: Schema.String, emitDeclarationOnly: Schema.optionalKey(Schema.Literal(false)) }));
 const decodeTypescriptOptions = Schema.decodeUnknownEffect(Schema.UndefinedOr(Schema.Struct(Struct.Record(['compiler', 'oxlintConfig', 'stylelintConfig'], Schema.optionalKey(Schema.String)))));
 
 const hashedDependencies = (targets: readonly TargetConfiguration[]) => new Set(targets.flatMap(({ inputs = [] }) => inputs.flatMap((input) => (Predicate.isString(input) || !('externalDependencies' in input) ? [] : input.externalDependencies))));
-
-const mergeWorkspace = (left: WorkspaceProjectConfig, right: WorkspaceProjectConfig): WorkspaceProjectConfig => {
-    const concat = <A>(first: A | readonly A[] | undefined, second: A | readonly A[] | undefined): A[] | undefined => (first === undefined && second === undefined ? undefined : [...Array.ensure(first ?? []), ...Array.ensure(second ?? [])]);
-    return { ...left, ...right, entry: concat(left.entry, right.entry), ignoreDependencies: concat(left.ignoreDependencies, right.ignoreDependencies), project: concat(left.project, right.project) };
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -44,11 +40,8 @@ const configuration = Effect.gen(function* () {
     const workspaceRoot = dirname(import.meta.dirname);
     const [packageFile] = NxWorkspace.MANIFESTS;
     const nxConfig = readNxJsonFromDisk(workspaceRoot);
-    const [chromeManifests = [], claudeManifests = [], generators = [], hostingConfigs = [], packageManifests = [], vitestConfigs = [], sourceFiles = []] = yield* Effect.promise(() =>
-        multiGlobWithWorkspaceContext(
-            workspaceRoot,
-            [ExtensionManifest.file, PluginLayout.manifest, CodegenModule.file, 'hosting.config.ts', packageFile, 'vitest.config.ts', '*.{ts,tsx,mts,cts}'].map((suffix) => `**/${suffix}`),
-        ),
+    const [chromeManifests = [], claudeManifests = [], generators = [], packageManifests = [], vitestConfigs = [], sourceFiles = [], declarations = []] = yield* Effect.promise(() =>
+        multiGlobWithWorkspaceContext(workspaceRoot, [`**/${ExtensionManifest.file}`, `**/${PluginLayout.manifest}`, `**/${CodegenModule.file}`, `**/${packageFile}`, '**/vitest.config.ts', '**/*.{ts,tsx,mts,cts}', DECLARATIONS]),
     );
     const workspaces = new Map(packageManifests.map(dirname).map((root) => [root, root]));
     const workspaceOf = (root: string) => findProjectForPath(root, workspaces) ?? '.';
@@ -59,27 +52,13 @@ const configuration = Effect.gen(function* () {
     const claudeEntries = yield* Effect.forEach(
         claudeManifests,
         Effect.fnUntraced(function* (manifest) {
-            const directory = join(workspaceRoot, manifest, relative(PluginLayout.manifest, '.'));
-            const owner = workspaceOf(NxWorkspace.relativize(workspaceRoot, directory));
-            const entries = yield* modVite.readEntries(directory);
-            return [owner, { entry: entries.map((source) => NxWorkspace.relativize(join(workspaceRoot, owner), join(directory, source))) }] as const;
+            const directory = join(manifest, relative(PluginLayout.manifest, '.'));
+            const entries = yield* modVite.readEntries(join(workspaceRoot, directory));
+            return entries.map((source) => join(directory, source));
         }),
         { concurrency: 'unbounded' },
     );
-    const chromeEntries = yield* Effect.filterMapEffect(
-        chromeManifests,
-        (file) => {
-            const owner = workspaceOf(dirname(file));
-            return Effect.map(extensionVite.entries(join(workspaceRoot, dirname(file))), (sources) =>
-                Result.fromOption(sources, Function.constVoid).pipe(Result.map((found): readonly [string, WorkspaceProjectConfig] => [owner, { entry: found.map((source) => NxWorkspace.relativize(join(workspaceRoot, owner), source)) }])),
-            );
-        },
-        { concurrency: 'unbounded' },
-    );
-    const hostingEntries = hostingConfigs
-        .map(dirname)
-        .filter((root) => workspaces.has(root))
-        .map((root) => [root, { entry: 'server/main.ts' }] as const);
+    const chromeEntries = yield* Effect.forEach(chromeManifests, (file) => Effect.map(extensionVite.entries(join(workspaceRoot, dirname(file))), (sources) => Option.getOrElse(sources, Array.empty<string>).map((source) => NxWorkspace.relativize(workspaceRoot, source))), { concurrency: 'unbounded' });
 
     // --- [DEPENDENCIES]
 
@@ -90,57 +69,46 @@ const configuration = Effect.gen(function* () {
         const argv = Array.isArray(value) ? value : [];
         const parts = Predicate.isObject(value) ? Record.values(value) : argv;
         const [binary, first] = argv;
-        return binary === 'node'
-            ? (Predicate.isString(first) && !first.startsWith('-') ? [first] : argv).filter((word): word is string => Predicate.isString(word) && SCRIPT.test(word)).map((word) => NxWorkspace.relativize(workspaceRoot, resolve(cwd, word)))
-            : parts.flatMap((part) => scriptPaths(part, cwd));
+        return binary === 'node' ? (Predicate.isString(first) && !first.startsWith('-') ? [first] : argv).filter((word): word is string => Predicate.isString(word) && SCRIPT.test(word)).map((word) => NxWorkspace.relativize(workspaceRoot, resolve(cwd, word))) : parts.flatMap((part) => scriptPaths(part, cwd));
     };
     const scripts = projects.flatMap(({ data }) => Record.values(data.targets ?? {}).flatMap(({ options }) => scriptPaths(options)));
-    const moduleEntries = Array.dedupe([...generators, ...scripts]).map((file) => {
-        const owner = workspaceOf(file);
-        return [owner, { entry: NxWorkspace.relativize(owner, file) }] as const;
-    });
     const importedPackages = (files: readonly string[]) =>
-        Effect.forEach(files, (file) => NxWorkspace.readOptional(resolve(workspaceRoot, file)), { concurrency: 'unbounded' }).pipe(
-            Effect.map((texts) => new Set(Array.getSomes(texts).flatMap((text) => ts.preProcessFile(text).importedFiles.flatMap(({ fileName }) => Array.fromNullishOr(PACKAGE.exec(fileName)?.groups?.['name']))))),
-        );
+        Effect.forEach(files, (file) => NxWorkspace.readOptional(resolve(workspaceRoot, file)), { concurrency: 'unbounded' }).pipe(Effect.map((texts) => new Set(Array.getSomes(texts).flatMap((text) => ts.preProcessFile(text).importedFiles.map(({ fileName }) => getPackageNameFromImportPath(fileName))))));
     const sources = Array.groupBy(sourceFiles, workspaceOf);
-    const declarationMatches = matchGlobPaths([DECLARATIONS], sourceFiles);
-    const declarationEntries = Array.dedupe(sourceFiles.filter((_, index) => declarationMatches[index] === true).map(workspaceOf)).map((root) => [root, { entry: DECLARATIONS }] as const);
     const generatorEntries = projects.flatMap(({ data }) => {
         const folders = (data.targets?.['codegen']?.inputs ?? []).filter(Predicate.isString).map((input) => input.replace('{workspaceRoot}/', ''));
-        const entry = folders.filter((folder) => folder.endsWith('/**/*') && matchGlobPaths([folder], sources[data.root] ?? []).includes(true)).map((folder) => `${NxWorkspace.relativize(data.root, folder)}.ts`);
-        return Array.isReadonlyArrayNonEmpty(entry) ? [[data.root, { entry }] as const] : [];
+        return folders.filter((folder) => folder.endsWith('/**/*') && matchGlobPaths([folder], sources[data.root] ?? []).includes(true)).map((folder) => `${folder}.ts`);
     });
     const manifests = Record.fromEntries(yield* Effect.forEach(packageManifests, (file) => Effect.map(NxWorkspace.decodeFile(PackageManifest, file, { root: workspaceRoot }), (manifest) => [dirname(file), manifest] as const), { concurrency: 'unbounded' }));
     const dependencyIgnores = yield* Effect.filterMapEffect(
         Record.toEntries(Array.groupBy(projects, ({ data }) => workspaceOf(data.root))),
-        ([workspace, nodes]) => {
-            const [typescriptProjects, otherProjects] = Array.partition(nodes, (node) => (node.data.metadata?.technologies?.includes('typescript') === true ? Result.succeed(node) : Result.fail(node)));
+        Effect.fnUntraced(function* ([workspace, nodes]) {
+            const [typescriptProjects, otherProjects] = Array.partition(
+                nodes,
+                Filter.fromPredicate(({ data }) => data.metadata?.technologies?.includes('typescript') === true),
+            );
             const toolPackages = hashedDependencies(otherProjects.flatMap(({ data }) => Record.values(data.targets ?? {}))).union(new Set(workspace === '.' ? Array.fromNullishOr(compiler) : []));
             const commands = typescriptProjects.flatMap(({ data }) => Array.fromNullishOr(data.targets?.['codegen'])).filter(({ metadata }) => metadata?.['binaries'] !== undefined);
             const outDirs = typescriptProjects.flatMap(({ data }) => Record.values(data.targets ?? {}).flatMap(({ options }) => Option.toArray(decodePublished(options)).map(({ outDir }) => join(workspaceRoot, outDir))));
             const [published = [], tools = [], peers = []] = (['dependencies', 'devDependencies', 'peerDependencies'] as const).map((section) => Record.keys(manifests[workspace]?.[section] ?? {}));
-            return Effect.all({
-                declarationImports: Effect.flatMap(
-                    Effect.forEach(outDirs, (folder) => fs.glob(DECLARATIONS, { root: folder }).pipe(Effect.map(Array.map((file) => join(folder, file))))),
-                    (declarations) => importedPackages(declarations.flat()),
-                ),
-                sourceImports: importedPackages(sources[workspace] ?? []),
-            }).pipe(
-                Effect.map(({ declarationImports, sourceImports }) => {
-                    const read = declarationImports
-                        .union(toolPackages)
-                        .intersection(new Set([...published, ...tools]))
-                        .union(hashedDependencies(commands).intersection(new Set(tools.filter((name) => !name.startsWith('@types/')))));
-                    return Result.liftPredicate([...read.difference(sourceImports).difference(new Set([...peers, ...BUILTIN_IGNORED]))], Array.isArrayNonEmpty, Function.constVoid).pipe(Result.map((ignoreDependencies) => [workspace, { ignoreDependencies }] as const));
-                }),
-            );
-        },
+            const eligible = new Set([...published, ...tools]).difference(new Set([...peers, ...BUILTIN_IGNORED]));
+            const files = yield* Effect.forEach(eligible.size === 0 ? [] : outDirs, (folder) => fs.glob(DECLARATIONS, { root: folder }).pipe(Effect.map(Array.map((file) => join(folder, file)))));
+            const generated = hashedDependencies(commands).intersection(new Set(tools.filter((name) => !name.startsWith('@types/'))));
+            const candidates = (yield* importedPackages(files.flat())).union(toolPackages).union(generated).intersection(eligible);
+            const imported = yield* importedPackages(candidates.size === 0 ? [] : (sources[workspace] ?? []));
+            return Result.liftPredicate([...candidates.difference(imported)], Array.isArrayNonEmpty, Function.constVoid).pipe(Result.map((ignoreDependencies) => [workspace, { ignoreDependencies }] as const));
+        }),
         { concurrency: 'unbounded' },
     );
 
     // --- [CONFIGURATION]
 
+    const exported = matchGlobPaths(
+        Record.toEntries(manifests).flatMap(([root, manifest]) => NxWorkspace.exportTargets(manifest.exports).map((file) => join(root, file))),
+        declarations,
+    );
+    const { '.': rootFiles = [], ...entries } = Array.groupBy([...claudeEntries.flat(), ...chromeEntries.flat(), ...generators, ...scripts, ...declarations.filter((_, index) => exported[index] !== true), ...generatorEntries], workspaceOf);
+    const { '.': rootTools, ...dependencies } = Record.fromEntries(dependencyIgnores);
     return {
         cycles: { dynamicImports: true },
         include: ['binaries', 'catalogReferences', 'cycles', 'dependencies', 'duplicates', 'enumMembers', 'exports', 'files', 'namespaceMembers', 'subpaths', 'types', 'unlisted', 'unresolved'],
@@ -164,21 +132,16 @@ const configuration = Effect.gen(function* () {
         stylelint: { config: Array.fromNullishOr(stylelintConfig) },
         wrangler: { entry: ['**/cloudflare.config.ts', '**/*.{worker,workerd}.ts', '**/*.entry.ts'] },
 
-        workspaces: Record.union(
-            {
-                '.': {
-                    entry: vitestConfigs.filter((file) => !workspaces.has(dirname(file))),
-                    ignoreDependencies: ['@adobe-uxp-types/uxp', '@rasm/extendscript', 'dprint', 'dprint-plugin-malva', 'dprint-plugin-markup', 'oxfmt', ...(nxConfig.conformance === undefined ? [] : ['@nx/conformance'])],
-                    nx: { config: ['nx.json', ...Array.fromNullishOr(nxConfig.extends), packageFile] },
-                    project: [],
-                },
+        workspaces: {
+            '.': {
+                entry: Array.dedupe([...rootFiles, ...vitestConfigs.filter((file) => !workspaces.has(dirname(file)))]),
+                ignoreDependencies: ['@adobe-uxp-types/uxp', '@rasm/extendscript', 'dprint', 'dprint-plugin-malva', 'dprint-plugin-markup', 'oxfmt', ...(nxConfig.conformance === undefined ? [] : ['@nx/conformance']), ...(rootTools?.ignoreDependencies ?? [])],
+                nx: { config: ['nx.json', ...Array.fromNullishOr(nxConfig.extends), packageFile] },
+                project: [],
             },
-            Record.map(
-                Array.groupBy([...claudeEntries, ...chromeEntries, ...hostingEntries, ...generatorEntries, ...declarationEntries, ...dependencyIgnores, ...moduleEntries], ([root]) => root),
-                (rows) => Array.reduce(rows, {}, (workspace: WorkspaceProjectConfig, [, additions]) => mergeWorkspace(workspace, additions)),
-            ),
-            mergeWorkspace,
-        ),
+            ...dependencies,
+            ...Record.map(entries, (files, root) => ({ ...dependencies[root], entry: Array.dedupe(files.map((file) => NxWorkspace.relativize(root, file))) })),
+        },
     } satisfies KnipConfiguration;
 }).pipe(Effect.provide(layer));
 

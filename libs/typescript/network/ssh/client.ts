@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import { hash } from 'node:crypto';
 import process from 'node:process';
 import { runProcess } from '@rasm/process/run';
@@ -18,7 +19,7 @@ const PERSIST = '300';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Endpoint = Pick<Destination, 'name' | 'host' | 'port' | 'user' | 'identity' | 'trust'>;
+type Endpoint = Extract<Destination['route'], { readonly _tag: 'Jump' }>['hops'][number];
 type Directives = Record.ReadonlyRecord<string, string | string[]>;
 type Rendered = readonly [directives: Directives, files: Record.ReadonlyRecord<string, string>, repeated?: readonly Directives[]];
 
@@ -36,31 +37,21 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
         yield* folder === undefined ? Effect.addFinalizer(() => terminate) : Effect.void;
 
         const open = Effect.fnUntraced(function* (destination: Destination) {
-            const { name } = destination;
-            const home = path.join(root, name);
-            const stateFolder = path.join(home, hash('sha256', Array.flatten(render(destination, '', '').files).join('\0')).slice(0, 8));
-            const { config, controlPath, files, hops, preferred, routeDirectives } = render(destination, `${stateFolder}${path.sep}`, `${home}${path.sep}`);
+            const { name, route } = destination;
+            const { hops, preferred, directives } = yield* Match.valueTags(route, {
+                Direct: (direct) => Effect.succeed({ preferred: direct.preferred, hops: [], directives: {} }),
+                Jump: (jump) => Effect.succeed({ hops: jump.hops, preferred: [], directives: { ProxyJump: jump.hops.map((hop) => hop.name).join(',') } }),
+                ProxyCommand: ({ command }) => Effect.map(Effect.fromResult(CommandLine.join(command)), (line) => ({ hops: [], preferred: [], directives: { ProxyCommand: line.toLowerCase() === 'none' ? `'${line}'` : line.replaceAll('%', '%%') } })),
+            });
             const names = [name, ...hops.map((hop) => hop.name)];
-            yield* Effect.fromResult(
-                Result.all([
-                    routeDirectives,
-                    Result.liftPredicate(
-                        names,
-                        (all) => new Set(all.map((each) => each.toLowerCase())).size === all.length,
-                        () => new Cause.IllegalArgumentError(`endpoints: duplicate host name in ${names.join(', ')}`),
-                    ),
-                    Result.liftPredicate(
-                        new TextEncoder().encode(controlPath).length,
-                        (bytes) => bytes <= MAX_CONTROL_PATH,
-                        (bytes) => new Cause.IllegalArgumentError(`control path: ${bytes} bytes exceeds ${MAX_CONTROL_PATH}-byte limit`),
-                    ),
-                    Result.liftPredicate(
-                        config,
-                        (file) => (hops.length === 0 && destination.config.length === 0) || Result.getOrUndefined(CommandLine.quote(file)) === file,
-                        (file) => new Cause.IllegalArgumentError(`config path: ${file} requires quoting for ProxyJump`),
-                    ),
-                ]),
-            );
+            yield* new Set(names.map((each) => each.toLowerCase())).size === names.length ? Effect.void : new Cause.IllegalArgumentError(`endpoints: duplicate host name in ${names.join(', ')}`);
+            const home = path.join(root, name);
+            const render = configuration(destination, hops, directives);
+            const stateFolder = path.join(home, hash('sha256', Array.flatten(render('', '').files).join('\0')).slice(0, 8));
+            const { config, controlPath, files } = render(`${stateFolder}${path.sep}`, `${home}${path.sep}`);
+            const bytes = Buffer.byteLength(controlPath);
+            yield* bytes <= MAX_CONTROL_PATH ? Effect.void : new Cause.IllegalArgumentError(`control path: ${bytes} bytes exceeds ${MAX_CONTROL_PATH}-byte limit`);
+            yield* (hops.length === 0 && destination.config.length === 0) || Result.getOrUndefined(CommandLine.quote(config)) === config ? Effect.void : new Cause.IllegalArgumentError(`config path: ${config} requires quoting for ProxyJump`);
             yield* fs.makeDirectory(stateFolder, { recursive: true, mode: 0o700 });
             yield* Effect.forEach(
                 files,
@@ -89,7 +80,7 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
         const connections = yield* Cache.makeWith(open, { capacity: Infinity, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
         return {
             connect: Effect.fn('SshClient.connect')(function* (...[target, overrides]: readonly [target: string, overrides?: Partial<typeof Destination.Encoded>] | readonly [target: typeof Destination.Encoded | Destination]) {
-                const destination = yield* Schema.is(Destination)(target) ? Effect.succeed(target) : Schema.decodeEffect(Destination)(Predicate.isString(target) ? { ...parseTarget(target), ...overrides } : target);
+                const destination = yield* isDestination(target) ? Effect.succeed(target) : decodeDestination(Predicate.isString(target) ? { ...parseTarget(target), ...overrides } : target);
                 return yield* Cache.get(connections, destination);
             }),
         };
@@ -101,69 +92,60 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isDestination = Schema.is(Destination);
+const decodeDestination = Schema.decodeEffect(Destination);
 const parseTarget = (target: string): typeof Destination.Encoded => {
     const { user, host = '', port } = { ...(/^ssh:\/\/(?:(?<user>[^@]*)@)?\[?(?<host>[^\/\[\]]+?)\]?(?::(?<port>\d+))?\/?$/v.exec(target) ?? /^(?:(?<user>.*)@)?(?<host>[^@]*)$/v.exec(target))?.groups };
     return { name: host.replaceAll(':', '_'), ...(host.includes(':') && { host }), ...(user !== undefined && { user }), ...(port !== undefined && { port: Number(port) }), config: ['~/.ssh/config', '/etc/ssh/ssh_config'] };
 };
 
-const resolveRoute = Match.type<Destination['route']>().pipe(
-    Match.withReturnType<{ readonly hops: readonly Endpoint[]; readonly preferred: Extract<Destination['route'], { readonly _tag: 'Direct' }>['preferred']; readonly routeDirectives: Result.Result<Directives, CommandLine.CommandLineError> }>(),
-    Match.tagsExhaustive({
-        Direct: ({ preferred }) => ({ hops: [], preferred, routeDirectives: Result.succeed({}) }),
-        Jump: ({ hops }) => ({ hops, preferred: [], routeDirectives: Result.succeed({ ProxyJump: hops.map(({ name }) => name).join(',') }) }),
-        ProxyCommand: ({ command }) => ({ hops: [], preferred: [], routeDirectives: Result.map(CommandLine.join(command), (line) => ({ ProxyCommand: line.toLowerCase() === 'none' ? `'${line}'` : line.replaceAll('%', '%%') })) }),
-    }),
-);
-
-const render = (destination: Destination, state: string, home: string) => {
+const configuration = (destination: Destination, hops: readonly Endpoint[], route: Directives) => (state: string, home: string) => {
     const { persist, keepalive, timeout, compression, config: configFiles } = destination;
-    const route = resolveRoute(destination.route);
     const controlPath = `${state}control`;
     const strict = { GlobalKnownHostsFile: 'none', StrictHostKeyChecking: 'yes', UpdateHostKeys: 'no' };
-    const endpoints = Array.map(Array.make<[Endpoint, ...Endpoint[]]>(destination, ...route.hops), ({ name, host, port, user, identity, trust }) => {
-        const identityDirectives = Option.map(identity, (identityCase) => {
-            const file = `${state}${name}`;
-            return Match.value(identityCase).pipe(
-                Match.withReturnType<Rendered>(),
-                Match.tagsExhaustive({
-                    File: ({ paths: [first, ...others], certificate }) => [{ IdentityFile: first, ...Record.getSomes({ CertificateFile: certificate }), IdentitiesOnly: 'yes', IdentityAgent: 'none' }, {}, others.map((path) => ({ IdentityFile: path }))],
-                    PrivateKey: ({ key, certificate }) => [
-                        { IdentityFile: `${file}.key`, ...Record.getSomes({ CertificateFile: Option.as(certificate, `${file}-cert.pub`) }), IdentitiesOnly: 'yes', IdentityAgent: 'none' },
-                        { [`${file}.key`]: `${Redacted.value(key).trimEnd()}\n`, ...Record.getSomes({ [`${file}-cert.pub`]: Option.map(certificate, (sshCertificate) => `${sshCertificate.toString()}\n`) }) },
-                    ],
-                    Agent: ({ socket, key, forwarded }) => [
-                        { IdentityFile: Option.isSome(key) ? `${file}.pub` : 'none', ...Record.getSomes({ IdentityAgent: socket, IdentitiesOnly: Option.as(key, 'yes') }), ...(forwarded && { ForwardAgent: [Option.getOrElse(socket, () => 'yes')] }) },
-                        Record.getSomes({ [`${file}.pub`]: Option.map(key, (publicKey) => `${publicKey.toString()}\n`) }),
-                    ],
-                    None: () => [{ IdentityFile: 'none', IdentityAgent: 'none' }, {}],
-                }),
-            );
+    const empty = (): Rendered => [{}, {}];
+    const endpoints = Array.map(Array.make<[Endpoint, ...Endpoint[]]>(destination, ...hops), ({ name, host, port, user, identity, trust }) => {
+        const file = `${state}${name}`;
+        const known = `${file}.known`;
+        const pinHostKeys = (marker: string, keys: readonly SshKey[]): Rendered => [{ ...strict, HostKeyAlias: name, UserKnownHostsFile: [known] }, { [known]: keys.map((key) => `${marker}${name} ${key.toString()}\n`).join('') }];
+        const [credentials, identities, repeated = []] = Option.match(identity, {
+            onNone: empty,
+            onSome: (identityCase) =>
+                Match.value(identityCase).pipe(
+                    Match.withReturnType<Rendered>(),
+                    Match.tagsExhaustive({
+                        File: ({ paths: [first, ...others], certificate }) => [{ IdentityFile: first, ...Record.getSomes({ CertificateFile: certificate }), IdentitiesOnly: 'yes', IdentityAgent: 'none' }, {}, others.map((path) => ({ IdentityFile: path }))],
+                        PrivateKey: ({ key, certificate }) => [
+                            { IdentityFile: `${file}.key`, ...Record.getSomes({ CertificateFile: Option.as(certificate, `${file}-cert.pub`) }), IdentitiesOnly: 'yes', IdentityAgent: 'none' },
+                            { [`${file}.key`]: `${Redacted.value(key).trimEnd()}\n`, ...Record.getSomes({ [`${file}-cert.pub`]: Option.map(certificate, (sshCertificate) => `${sshCertificate.toString()}\n`) }) },
+                        ],
+                        Agent: ({ socket, key, forwarded }) => [
+                            { IdentityFile: Option.isSome(key) ? `${file}.pub` : 'none', ...Record.getSomes({ IdentityAgent: socket, IdentitiesOnly: Option.as(key, 'yes') }), ...(forwarded && { ForwardAgent: [Option.getOrElse(socket, () => 'yes')] }) },
+                            Record.getSomes({ [`${file}.pub`]: Option.map(key, (publicKey) => `${publicKey.toString()}\n`) }),
+                        ],
+                        None: () => [{ IdentityFile: 'none', IdentityAgent: 'none' }, {}],
+                    }),
+                ),
         });
-        const trustDirectives = Option.map(trust, (trustCase) => {
-            const file = `${state}${name}.known`;
-            const pinHostKeys = (marker: string, keys: readonly SshKey[]): Rendered => [{ ...strict, HostKeyAlias: name, UserKnownHostsFile: [file] }, { [file]: keys.map((key) => `${marker}${name} ${key.toString()}\n`).join('') }];
-            return Match.value(trustCase).pipe(
-                Match.withReturnType<Rendered>(),
-                Match.tagsExhaustive({
-                    HostKeys: ({ keys }) => pinHostKeys('', keys),
-                    CertAuthority: ({ keys }) => pinHostKeys('@cert-authority ', keys),
-                    KnownHosts: ({ files }) => [{ ...strict, UserKnownHostsFile: [...files] }, {}],
-                    AcceptNew: ({ knownHosts }) => [{ ...strict, StrictHostKeyChecking: 'accept-new', ...Option.match(knownHosts, { onNone: () => ({ HostKeyAlias: name, UserKnownHostsFile: [`${home}tofu_hosts`] }), onSome: (knownHostsFile) => ({ UserKnownHostsFile: [knownHostsFile] }) }) }, {}],
-                }),
-            );
+        const [policy, hosts] = Option.match(trust, {
+            onNone: empty,
+            onSome: (trustCase) =>
+                Match.value(trustCase).pipe(
+                    Match.withReturnType<Rendered>(),
+                    Match.tagsExhaustive({
+                        HostKeys: ({ keys }) => pinHostKeys('', keys),
+                        CertAuthority: ({ keys }) => pinHostKeys('@cert-authority ', keys),
+                        KnownHosts: ({ files }) => [{ ...strict, UserKnownHostsFile: [...files] }, {}],
+                        AcceptNew: ({ knownHosts }) => [{ ...strict, StrictHostKeyChecking: 'accept-new', ...Option.match(knownHosts, { onNone: () => ({ HostKeyAlias: name, UserKnownHostsFile: [`${home}tofu_hosts`] }), onSome: (knownHostsFile) => ({ UserKnownHostsFile: [knownHostsFile] }) }) }, {}],
+                    }),
+                ),
         });
-        const renderedDirectives = Array.getSomes([identityDirectives, trustDirectives]);
-        return {
-            files: renderedDirectives.flatMap(([, files]) => Record.toEntries(files)),
-            blocks: Array.make<[Directives, ...Directives[]]>(
-                Record.fromEntries([{ Host: name, ...Record.getSomes({ HostName: Option.map(host, Host.formatHost), User: user, Port: Option.map(port, String) }) }, ...renderedDirectives.map(([directives]) => directives)].flatMap((directives: Directives) => Record.toEntries(directives))),
-                ...renderedDirectives.flatMap((rendered) => rendered[2] ?? []),
-            ),
-        };
+        const endpoint = { Host: name, ...Record.getSomes({ HostName: Option.map(host, Host.formatHost), User: user, Port: Option.map(port, String) }), ...credentials, ...policy };
+        return { files: Record.toEntries({ ...identities, ...hosts }), blocks: Array.make<[Directives, ...Directives[]]>(endpoint, ...repeated) };
     });
     const [[main, ...repeated], ...hopBlocks] = Array.map(endpoints, ({ blocks }) => blocks);
     const text = [
-        { ...main, ...Result.getOrElse(route.routeDirectives, () => ({})), ControlMaster: 'auto', ControlPath: [controlPath], ...Record.getSomes({ ControlPersist: Option.map(persist, (duration) => `${Duration.toSeconds(duration)}`) }) },
+        { ...main, ...route, ControlMaster: 'auto', ControlPath: [controlPath], ...Record.getSomes({ ControlPersist: Option.map(persist, (duration) => `${Duration.toSeconds(duration)}`) }) },
         ...repeated,
         ...hopBlocks.flat(),
         {
@@ -182,7 +164,7 @@ const render = (destination: Destination, state: string, home: string) => {
         .reduce((document, block) => document.append(block), new SSHConfig())
         .toString();
     const config = `${state}config`;
-    return { ...route, config, controlPath, files: [...endpoints.flatMap(({ files }) => files), [config, text] as const] };
+    return { config, controlPath, files: [...endpoints.flatMap(({ files }) => files), [config, text] as const] };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

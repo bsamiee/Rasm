@@ -1,4 +1,5 @@
-import { Duration, Effect, FiberHandle, Function, MutableRef, Option, Record, Schema, Stream, UndefinedOr } from 'effect';
+import { Point } from '@rasm/web-interaction/point';
+import { Duration, Effect, FiberHandle, MutableRef, Option, Record, Schema, Stream, UndefinedOr } from 'effect';
 import { Mount } from 'effect/ui';
 import { HtmlMount, HtmlSubscription } from 'effect/ui/html';
 import { attach } from '#/attach';
@@ -53,11 +54,11 @@ const stream = attach<typeof Args.Type, never>(
             Option.map(since, (start) => wander(now, start));
             const { x, y, proximity, presence } = Record.map(MutableRef.get(values), (value) => value.sample(now));
             const isSettled = Option.isNone(since) && [x, y, proximity, presence].every(({ settled }) => settled);
-            const next = isSettled ? stop : Function.constVoid;
+
             Object.entries({ x: x.value, y: y.value, proximity: proximity.value, presence: presence.value, 'velocity-x': x.velocity, 'velocity-y': y.velocity }).forEach(([name, value]) => {
                 node.style.setProperty(`--pointer-${name}`, `${value}`);
             });
-            next();
+            (isSettled ? stop : undefined)?.();
         };
         const retarget = (now: number, target: Partial<Readonly<Record<'x' | 'y' | 'proximity' | 'presence', number>>>) => {
             MutableRef.update(
@@ -93,9 +94,10 @@ const stream = attach<typeof Args.Type, never>(
         };
         const moveTo = (clientX: number, clientY: number) => {
             const now = frames.now();
-            const { left, top, width, height } = node.getBoundingClientRect();
+            const box = node.getBoundingClientRect();
+            const { width, height } = box;
             const { range = Math.hypot(width, height) / 2, wander: wanders } = latest();
-            const place = { x: (2 * (clientX - left)) / width - 1, y: (2 * (clientY - top)) / height - 1 };
+            const place = Point.normalized({ x: clientX, y: clientY }, box);
             const { presence } = MutableRef.get(values);
             const isEntering = wanders === undefined && presence.sample(now).value === 0;
             MutableRef.update(pace, (previousTransition) => (Option.isNone(MutableRef.get(drawing)) ? MotionToken.transition(node, 'spatial') : previousTransition));
@@ -103,11 +105,11 @@ const stream = attach<typeof Args.Type, never>(
             retarget(now, { ...place, proximity: Math.max(0, 1 - Math.hypot(place.x * width, place.y * height) / (2 * range)), presence: 1 });
             scheduleWander();
         };
-        const move = ({ clientX, clientY, currentTarget, pointerType, buttons }: PointerEvent) => {
+        const move = ({ clientX, clientY, pointerType, buttons }: PointerEvent) => {
             const { during = 'any' } = latest();
             const hover = pointerType !== 'touch';
             const press = buttons > 0;
-            if (currentTarget === region() && { hover, press, any: hover || press }[during] && MotionToken.hasTravel(node)) {
+            if ({ hover, press, any: hover || press }[during] && MotionToken.hasTravel(node)) {
                 moveTo(clientX, clientY);
             }
         };
@@ -136,14 +138,22 @@ const stream = attach<typeof Args.Type, never>(
         );
         node.ownerDocument.defaultView?.addEventListener('blur', fade, { signal });
         draw(frames.now());
+        const listen = (area: HTMLElement, previous?: AbortController) => {
+            previous?.abort();
+            const controller = new AbortController();
+            const options = { signal: AbortSignal.any([signal, controller.signal]) };
+            area.addEventListener('pointerdown', move, options);
+            area.addEventListener('pointermove', move, options);
+            area.addEventListener('pointerup', lift, options);
+            area.addEventListener('pointerleave', fade, options);
+            area.addEventListener('focusin', focus, options);
+            area.addEventListener('focusout', blur, options);
+            return { area, controller };
+        };
+        const binding = MutableRef.make(listen(region()));
         return () => {
             const area = region();
-            area.addEventListener('pointerdown', move, { signal });
-            area.addEventListener('pointermove', move, { signal });
-            area.addEventListener('pointerup', lift, { signal });
-            area.addEventListener('pointerleave', fade, { signal });
-            area.addEventListener('focusin', focus, { signal });
-            area.addEventListener('focusout', blur, { signal });
+            MutableRef.update(binding, (previous) => (previous.area === area ? previous : listen(area, previous.controller)));
         };
     }),
 );

@@ -34,7 +34,7 @@ const openTrack = Effect.fnUntraced(function* <T extends InputTrack>(file: File,
 });
 
 const timedMedia = {
-    video: Effect.fnUntraced(function* (file: File, { poster }: { readonly poster: Option.Option<number> }) {
+    video: Effect.fnUntraced(function* (file: File) {
         const { input, track, start, fields, read, unreadable } = yield* openTrack(file, (opened) => opened.getPrimaryVideoTrack());
         const { rate, colorSpace, ...trackFields } = yield* Effect.all(
             {
@@ -49,16 +49,18 @@ const timedMedia = {
             },
             { concurrency: 'unbounded' },
         );
-        const readFrame = Effect.fnUntraced(function* (fraction: number) {
-            const sink = new CanvasSink(track, { alpha: yield* read(() => track.canBeTransparent()) });
-            const { canvas } = yield* Effect.filterOrFail(
-                read(() => sink.getCanvas(start + fraction * (Duration.toSeconds(fields.duration) - start))),
-                Predicate.isNotNull,
-                () => unreadable(),
-            );
-            return yield* DecodedImage.decode(canvas, file.name);
-        });
-        const still = (yield* read(() => track.canDecode())) ? yield* Effect.transposeOption(Option.map(poster, readFrame)) : Option.none();
+        const still = Effect.fnUntraced(
+            function* (fraction: number) {
+                const sink = new CanvasSink(track, { alpha: yield* read(() => track.canBeTransparent()) });
+                const { canvas } = yield* Effect.filterOrFail(
+                    read(() => sink.getCanvas(start + fraction * (Duration.toSeconds(fields.duration) - start))),
+                    Predicate.isNotNull,
+                    () => unreadable(),
+                );
+                return yield* DecodedImage.decode(canvas, file.name);
+            },
+            Effect.when(read(() => track.canDecode())),
+        );
         return { fields: { ...fields, ...trackFields, ...(rate.underlyingFrameRate !== null && { frameRate: rate.underlyingFrameRate }) }, colorSpace, still };
     }),
     audio: Effect.fnUntraced(function* (file: File, { peakCount }: { readonly peakCount: number }) {
@@ -84,7 +86,7 @@ const timedMedia = {
             Effect.when(read(() => track.canDecode())),
         );
         const cover = images.find(({ kind }) => kind === 'coverFront') ?? images[0];
-        const still = yield* cover === undefined ? Effect.succeedNone : Effect.option(DecodedImage.decode(new Blob([new Uint8Array(cover.data)], { type: cover.mimeType }), file.name));
+        const still = () => (cover === undefined ? Effect.succeedNone : Effect.option(DecodedImage.decode(new Blob([new Uint8Array(cover.data)], { type: cover.mimeType }), file.name)));
         return { fields: { ...fields, peaks: Option.getOrElse(peaks, () => new Uint8Array()) }, still };
     }),
 };

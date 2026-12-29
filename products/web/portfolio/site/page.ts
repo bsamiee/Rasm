@@ -5,7 +5,7 @@ import { Localized } from '@rasm/web-ui/localized';
 import { AppShell } from '@rasm/web-ui/navigation/app-shell';
 import { OverlayDialog } from '@rasm/web-ui/overlays/dialog';
 import { OverlayTooltip } from '@rasm/web-ui/overlays/tooltip';
-import { Array, Effect, Match, Option, Record, Schema, Stream, UndefinedOr } from 'effect';
+import { Array, Effect, Filter, Option, Record, Schema, Stream, UndefinedOr } from 'effect';
 import { Command, Component, Head, Renderer, Router, Subscription, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlHead } from 'effect/ui/html';
 import { Button, DialogTrigger } from 'effect/ui/kit';
@@ -34,7 +34,7 @@ const focusOpener = HtmlCommand.Focus.make({ ref: OpenerRef, options: { preventS
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const { project, composition, picture } = SiteRoute.routes.Work.search;
+const { project, picture } = SiteRoute.routes.Work.search;
 
 const PageProps = Schema.Struct({ origin: Schema.String, published: Portfolio.Document, route: SiteRoute, session: Session.State });
 
@@ -57,13 +57,11 @@ const PageMessage = UiSchema.TaggedEnum({
     PickedEntry: { href: Schema.String },
     RestedEntry: position,
     LeftEntry: position,
-    SelectedComposition: { project: Portfolio.Entry.fields.id, composition },
-    OpenedContactSheet: { project: Portfolio.Entry.fields.id, composition },
-    OpenedPicture: { project, composition, slot: Schema.Int },
+    ...SiteRoute.navigation,
+    OpenedPicture: { ...SiteRoute.navigation.OpenedPicture, project },
     OpenedHero: {},
     OpenedEditor: {},
     RetriedEditor: {},
-    ClosedLayer: {},
     Published: { published: Portfolio.Document },
     Previewed: { preview: Portfolio.Document },
     ReturnedToPublished: {},
@@ -76,8 +74,8 @@ const activeDocument = (model: typeof PageModel.Type, props: typeof PageProps.Ty
 const searched = SiteRoute.match({ Work: ({ search }) => search, NotFound: (): (typeof work)['search'] => ({}) });
 
 const select = (selections: (typeof PageModel.Type)['selections'], route: typeof SiteRoute.Type) => {
-    const { project: entry, composition: compositionId } = searched(route);
-    return entry === undefined ? selections : { ...Record.remove(selections, entry), ...(compositionId !== undefined && { [entry]: compositionId }) };
+    const { project: entry, composition } = searched(route);
+    return entry === undefined ? selections : { ...Record.remove(selections, entry), ...(composition !== undefined && { [entry]: composition }) };
 };
 
 const layerOf = (route: typeof SiteRoute.Type) => {
@@ -96,31 +94,24 @@ const showLayer = (model: typeof PageModel.Type, route: typeof SiteRoute.Type) =
 
 const closeLayer = ({ pushed }: typeof PageModel.Type) => (pushed ? Router.Back.make() : Router.patchSearch(SiteRoute, work, { edit: undefined, overview: undefined, picture: undefined })).pipe(Command.asNoop);
 
-const committed = <A>(read: () => A) =>
-    Effect.map(
-        Renderer.Refs.use(({ lookup }) => lookup(RootRef)),
-        read,
-    );
+const openLayer = (search: Router.SearchPatch<typeof work>) => Router.patchSearch(SiteRoute, work, search, { history: 'push' }).pipe(Command.asNoop);
+const replaceRoute = (route: typeof SiteRoute.Type) => Router.replace(SiteRoute, route, { scroll: false }).pipe(Command.asNoop);
+const linkedProject = (hash: string) => Option.filter(SiteRoute.fromFragment(hash), (linked) => searched(linked).project !== undefined);
 
-const followedSections = Subscription.make(
-    'followedSections',
-    Stream.unwrap(
-        Router.Router.useSync(({ changes }) =>
-            changes.pipe(
-                Stream.map(({ url, hash }) =>
-                    Option.filter(SiteRoute.parse(url), (route) => hash.length > 1 && (searched(route).project !== undefined || !Option.exists(SiteRoute.fromFragment(hash), (linked) => searched(linked).project !== undefined))).pipe(Option.map((route) => PageMessage.FollowedSection({ route, section: hash.slice(1) }))),
-                ),
-                Stream.filter(Option.isSome),
-                Stream.map(({ value }) => value),
-            ),
-        ),
+const committed = <A>(read: () => A) => Renderer.Refs.use(({ lookup }) => Effect.map(lookup(RootRef), read));
+
+const followedSection = Filter.fromPredicateOption(({ url, hash }: Router.Location) =>
+    SiteRoute.parse(url).pipe(
+        Option.filter((route) => hash.length > 1 && (searched(route).project !== undefined || Option.isNone(linkedProject(hash)))),
+        Option.map((route) => PageMessage.FollowedSection({ route, section: hash.slice(1) })),
     ),
 );
+const followedSections = Subscription.make('followedSections', Stream.unwrap(Router.Router.useSync(({ changes }) => Stream.filterMap(changes, followedSection))));
 
 const Arrive = Command.make('SitePage.Arrive', { args: { route: SiteRoute } }, ({ route }) =>
     committed(() => {
         const [visit] = performance.getEntriesByType('navigation');
-        const moved = Option.filter(SiteRoute.fromFragment(location.hash), (linked) => searched(linked).project !== undefined);
+        const moved = linkedProject(location.hash);
         return PageMessage.Arrived({ route: Option.getOrElse(moved, () => route), landing: Option.isSome(moved) || (visit instanceof PerformanceNavigationTiming && visit.type === 'navigate') });
     }),
 );
@@ -141,18 +132,15 @@ const Rest = Command.make('SitePage.Rest', { args: position }, ({ current, visib
     }),
 );
 
-const pictured = Match.type<typeof Placement.Type>().pipe(
-    Match.when({ kind: 'image' }, ({ asset }) => Option.some(asset)),
-    Match.when({ kind: 'video' }, ({ poster }) => Option.fromUndefinedOr(poster)),
-    Match.orElse(() => Option.none<typeof Asset.cases.image.Type>()),
-);
-const card = (placement: typeof Placement.Type) =>
-    Option.map(pictured(placement), (image) => {
+const card = (placement: typeof Placement.Type) => {
+    const poster = placement.kind === 'video' ? placement.poster : undefined;
+    return Option.map(Option.fromUndefinedOr(placement.kind === 'image' ? placement.asset : poster), (image) => {
         const sizes = [...(image.renditions ?? []), image].toSorted((a, b) => a.width - b.width);
         const cardSize = sizes.find((size) => size.width >= LARGE_CARD_WIDTH) ?? image;
         const { width } = cardSize;
         return { href: Asset.href(image, cardSize === image ? undefined : width), width, height: Math.round((width * image.height) / image.width), alt: Placement.describe(placement) };
     });
+};
 
 const describe = (portfolio: Portfolio, route: typeof SiteRoute.Type, origin: string) => {
     const site = portfolio.name ?? Labels.siteName;
@@ -198,22 +186,21 @@ const SitePage = Html.component({ name: 'SitePage', props: PageProps, model: Pag
     update: {
         Arrived: ($, { route, landing }) => {
             const { project: entry, edit } = searched(route);
-            return $.evolve(showLayer($.model, route)).run(...(landing && entry !== undefined ? [Router.replace(SiteRoute, route, { scroll: false }).pipe(Command.asNoop), Reach.make({ section: SiteRoute.anchor(entry) })] : []), ...(edit === undefined ? [] : [focusOpener]));
+            return $.evolve(showLayer($.model, route)).run(...(landing && entry !== undefined ? [replaceRoute(route), Reach.make({ section: SiteRoute.anchor(entry) })] : []), ...(edit === undefined ? [] : [focusOpener]));
         },
         Navigated: ($, { route }) => $.evolve({ route, selections: (selections) => select(selections, route), ...showLayer($.model, route) }),
         FollowedSection: ($, { route, section }) => {
             const { project: entry } = searched(route);
-            return $.run(Router.replace(SiteRoute, route, { scroll: false }).pipe(Command.asNoop), Reach.make({ section, focus: entry !== undefined && section === SiteRoute.anchor(entry) ? SiteRoute.heading(entry) : section }));
+            return $.run(replaceRoute(route), Reach.make({ section, focus: entry !== undefined && section === SiteRoute.anchor(entry) ? SiteRoute.heading(entry) : section }));
         },
         PickedEntry: ($, { href }) => $.run(Router.Retry.make({ attempt: { _tag: 'Navigate', href, replace: false, scroll: false } }).pipe(Command.asNoop)),
         RestedEntry: ($, entries) => $.run(Rest.make(entries)),
-        LeftEntry: ($, { current, visibleId }) =>
-            $.model.pushed || layerOf($.model.route).open || searched($.model.route).project !== current ? $.model : $.run(Router.replace(SiteRoute, SiteRoute.Work({ search: { project: visibleId, composition: UndefinedOr.map(visibleId, (id) => $.model.selections[id]) } }), { scroll: false }).pipe(Command.asNoop)),
-        SelectedComposition: ($, { project: entry, composition: compositionId }) => $.run(Router.patchSearch(SiteRoute, work, { project: entry, composition: compositionId, overview: undefined }, { history: layerOf($.model.route).overviewed === null ? 'push' : 'replace' }).pipe(Command.asNoop)),
-        OpenedContactSheet: ($, { project: entry, composition: compositionId }) => $.evolve({ pushed: true }).run(Router.patchSearch(SiteRoute, work, { project: entry, composition: compositionId, overview: 'true' }, { history: 'push' }).pipe(Command.asNoop)),
-        OpenedPicture: ($, { slot, ...search }) => $.evolve({ pushed: true }).run(Router.patchSearch(SiteRoute, work, { ...search, picture: SiteRoute.slots[slot] }, { history: 'push' }).pipe(Command.asNoop)),
-        OpenedHero: ($) => $.evolve({ pushed: true }).run(Router.patchSearch(SiteRoute, work, { picture: 'hero' }, { history: 'push' }).pipe(Command.asNoop)),
-        OpenedEditor: ($) => $.evolve({ pushed: true }).run(focusOpener, Router.patchSearch(SiteRoute, work, { edit: 'true' }, { history: 'push' }).pipe(Command.asNoop)),
+        LeftEntry: ($, { current, visibleId }) => ($.model.pushed || layerOf($.model.route).open || searched($.model.route).project !== current ? $.model : $.run(replaceRoute(SiteRoute.Work({ search: { project: visibleId, composition: UndefinedOr.map(visibleId, (id) => $.model.selections[id]) } })))),
+        SelectedComposition: ($, { project: entry, composition }) => $.run(Router.patchSearch(SiteRoute, work, { project: entry, composition, overview: undefined }, { history: layerOf($.model.route).overviewed === null ? 'push' : 'replace' }).pipe(Command.asNoop)),
+        OpenedContactSheet: ($, { project: entry, composition }) => $.evolve({ pushed: true }).run(openLayer({ project: entry, composition, overview: 'true' })),
+        OpenedPicture: ($, { project: entry, composition, slot }) => $.evolve({ pushed: true }).run(openLayer({ project: entry, composition, picture: SiteRoute.slots[slot] })),
+        OpenedHero: ($) => $.evolve({ pushed: true }).run(openLayer({ picture: 'hero' })),
+        OpenedEditor: ($) => $.evolve({ pushed: true }).run(focusOpener, openLayer({ edit: 'true' })),
         RetriedEditor: ($) => $.evolve({ editor: { loaded: true, attempt: $.model.editor.attempt + 1 } }),
         ClosedLayer: ($) => $.evolve({ pushed: false }).run(closeLayer($.model)),
         Published: ($, { published }) => $.evolve({ revised: published, preview: null }),
@@ -330,7 +317,7 @@ const SitePage = Html.component({ name: 'SitePage', props: PageProps, model: Pag
                                         EntrySection(h, {
                                             key: entry.id,
                                             props: { entry, selected: model.selections[entry.id], overview: model.overviewed === entry.id ? sheet : 'idle', slot: active === entry.id ? slotOf(model.picture) : undefined },
-                                            onEmit: { SelectedComposition: PageMessage.SelectedComposition, OpenedContactSheet: PageMessage.OpenedContactSheet, OpenedPicture: PageMessage.OpenedPicture, ClosedLayer: () => PageMessage.ClosedLayer() },
+                                            onEmit: (event) => event,
                                             fallback: () =>
                                                 h.section
                                                     .class('entry-section')

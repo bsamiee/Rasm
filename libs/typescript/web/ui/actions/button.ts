@@ -2,7 +2,7 @@ import { translate } from '@rasm/intl/translate';
 import { Hold } from '@rasm/web-interaction/pointer/hold';
 import { isVirtualPress } from '@rasm/web-interaction/pointer/virtual-press';
 import { type AppHotkeyBinding, formatForAria } from '@tanstack/hotkeys';
-import { Cause, Clock, Duration, Effect, MutableRef, Option, Predicate, Queue, Schema, SchemaGetter, Stream } from 'effect';
+import { Array, Cause, Clock, Duration, Effect, MutableRef, Option, Predicate, Queue, Schema, SchemaGetter, Stream } from 'effect';
 import { AsyncResult, Atom, type AtomRegistry } from 'effect/reactivity';
 import { Mount, UiAtom, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -92,18 +92,11 @@ const start = (id: string, run: Run, locale: Intl.Locale | undefined) => {
 
 const ReadingTimer = Mount.make('ActionReadingTimer', { args: { characters: Schema.Int } }, (_node: HTMLElement, { characters }) => Effect.sleep(Duration.sum(readingTime.minimum, Duration.times(readingTime.perCharacter, characters))));
 
-const formatResult = (result: Result, { succeeded, failed }: { readonly succeeded: string; readonly failed: string }): Option.Option<string> =>
+const formatResult = (result: Result, { succeeded, failed }: { readonly succeeded: string; readonly failed: string }, expiredAt = -Infinity) =>
     AsyncResult.match(result, {
-        onInitial: () => Option.none(),
-        onSuccess: ({ value }) => Option.some(Predicate.isString(value) ? value : succeeded),
-        onFailure: ({ cause }) =>
-            Cause.hasInterruptsOnly(cause)
-                ? Option.none()
-                : cause.pipe(
-                      Cause.findErrorOption,
-                      Option.getOrElse(() => failed),
-                      Option.some,
-                  ),
+        onInitial: () => undefined,
+        onSuccess: ({ value, timestamp }) => (timestamp > expiredAt ? { name: 'success', text: Predicate.isString(value) ? value : succeeded, timestamp } : undefined),
+        onFailure: ({ cause }) => (Cause.hasInterruptsOnly(cause) ? undefined : { name: 'failure', text: Option.getOrElse(Cause.findErrorOption(cause), () => failed), timestamp: undefined }),
     });
 
 const OutcomeMessage = UiSchema.TaggedEnum({ Settled: {}, Expired: { timestamp: Schema.Finite } });
@@ -118,18 +111,12 @@ const Outcome = Html.component({
 }).make({
     init: ({ props: { result } }) => ({ expiredAt: AsyncResult.isSuccess(result) ? result.timestamp : 0 }),
     onPropsChange: ({ result, announces = false }, previous) => (announces && previous.result.waiting && !result.waiting ? OutcomeMessage.Settled() : undefined),
-    update: { Settled: ($) => $.run(...Option.toArray(formatResult($.props.result, texts($.reads.locale))).map((text) => Announcer.say({ text, urgent: AsyncResult.isFailure($.props.result) }))), Expired: ($, { timestamp }) => $.set({ expiredAt: timestamp }) },
+    update: { Settled: ($) => $.run(...Array.fromNullishOr(formatResult($.props.result, texts($.reads.locale))).map(({ text }) => Announcer.say({ text, urgent: AsyncResult.isFailure($.props.result) }))), Expired: ($, { timestamp }) => $.set({ expiredAt: timestamp }) },
     view: (h, { expiredAt }) => {
         const { result, releasedAt = 0 } = h.props;
         const labels = texts(h.reads.locale);
-        const resultText = formatResult(result, labels);
-        const states: readonly Option.Option<{ readonly name: 'waiting' | 'failure' | 'success' | 'hint'; readonly text?: string; readonly timestamp?: number }>[] = [
-            result.waiting ? Option.some({ name: 'waiting' }) : Option.none(),
-            AsyncResult.isFailure(result) ? Option.map(resultText, (text) => ({ name: 'failure', text })) : Option.none(),
-            AsyncResult.isSuccess(result) && result.timestamp > expiredAt ? Option.map(resultText, (text) => ({ name: 'success', text, timestamp: result.timestamp })) : Option.none(),
-            releasedAt > expiredAt ? Option.some({ name: 'hint', text: labels.hold, timestamp: releasedAt }) : Option.none(),
-        ];
-        const state = Option.getOrUndefined(Option.firstSomeOf(states));
+        const hint = releasedAt > expiredAt ? { name: 'hint', text: labels.hold, timestamp: releasedAt } : undefined;
+        const state = result.waiting ? { name: 'waiting', text: undefined, timestamp: undefined } : (formatResult(result, labels, expiredAt) ?? hint);
         const drawText = (text: string, timestamp: number | undefined) => {
             const element = h.span.key(`${timestamp ?? text}`).attr('data-presence', 'added');
             return (timestamp === undefined ? element : element.onMount(ReadingTimer({ characters: text.length }).pipe(Mount.map(() => OutcomeMessage.Expired({ timestamp }))))).children(text);
@@ -144,8 +131,6 @@ const PressEvent = UiSchema.TaggedEnum({ Confirmed: {}, Skipped: {}, Released: {
 
 const PressOptions = Schema.Struct({ hold: Schema.optionalKey(Schema.Duration), disabled: Schema.Boolean, waiting: Schema.Boolean });
 
-const toHoldOptions = ({ hold, disabled }: (typeof PressOptions)['Type']): (typeof Hold.Args)['Type'] => ({ delay: hold, disabled: disabled || hold === undefined });
-
 const Presses = Mount.makeStream('ActionPresses', { args: PressOptions }, (node: HTMLElement, args, changes) =>
     Stream.callback<typeof PressEvent.Type>(
         Effect.fnUntraced(function* (queue) {
@@ -158,26 +143,18 @@ const Presses = Mount.makeStream('ActionPresses', { args: PressOptions }, (node:
                 const incomplete = MutableRef.getAndSet(isPressed, false) ? PressEvent.Released({ timestamp: clock.currentTimeMillisUnsafe() }) : PressEvent.Skipped();
                 return MutableRef.get(options).hold === undefined ? PressEvent.Confirmed() : incomplete;
             };
-            const update = (next: (typeof PressOptions)['Type']) => {
+            const toHoldOptions = ({ hold, disabled }: typeof PressOptions.Type) => ({ delay: hold, disabled: disabled || hold === undefined });
+            const update = (next: typeof PressOptions.Type) => {
                 MutableRef.set(options, next);
                 control.toggleAttribute('data-busy', next.waiting);
                 control.ariaBusy = next.waiting ? 'true' : null;
                 return toHoldOptions(next);
             };
-            control.addEventListener(
-                'pointerdown',
-                (event) => {
-                    MutableRef.set(isPressed, !isVirtualPress(event));
-                },
-                { capture: true, signal },
-            );
-            control.addEventListener(
-                'keydown',
-                ({ key }) => {
-                    MutableRef.set(isPressed, key === ' ');
-                },
-                { capture: true, signal },
-            );
+            const press = (event: KeyboardEvent | PointerEvent) => {
+                MutableRef.set(isPressed, 'key' in event ? event.key === ' ' : !isVirtualPress(event));
+            };
+            control.addEventListener('pointerdown', press, { capture: true, signal });
+            control.addEventListener('keydown', press, { capture: true, signal });
             control.addEventListener(
                 'click',
                 () => {
@@ -188,8 +165,9 @@ const Presses = Mount.makeStream('ActionPresses', { args: PressOptions }, (node:
             yield* Hold.stream(control, toHoldOptions(args), Stream.map(changes, update)).pipe(
                 Stream.runForEach((event) =>
                     Effect.sync(() => {
-                        MutableRef.update(isPressed, (current) => current && event._tag !== 'Held' && event._tag !== 'Cancelled');
-                        Queue.offerAllUnsafe(queue, event._tag === 'Held' ? [PressEvent.Confirmed()] : []);
+                        const confirmed = Hold.Event.guards.Held(event);
+                        MutableRef.update(isPressed, (current) => current && !confirmed && !Hold.Event.guards.Cancelled(event));
+                        Queue.offerAllUnsafe(queue, confirmed ? [PressEvent.Confirmed()] : []);
                     }),
                 ),
                 Effect.forkScoped({ startImmediately: true }),

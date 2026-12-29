@@ -94,16 +94,16 @@ const findForwards = ({ body, parameters }: Definition) => {
 
 const isMismatch = (lexer: Lexer, syntax: string, value: readonly ComponentValue[]): boolean => Value.significant(value).length > 0 && Value.mismatches(lexer, syntax, value) && lexer.matchProperty('all', Value.text(value)).error !== null;
 
-const findResultParameter = ({ node, body, parameters, results }: Definition): string | undefined => {
-    const [result, ...others] = results;
-    const name = result?.parent === node && others.length === 0 ? findForwardTarget(Value.of(result))?.name : undefined;
-    return name !== undefined && parameters.has(name) && !body.some((decl) => Nodes.property(decl) === name) ? name : undefined;
-};
+const signatureOf = Function.memoize(({ name, node, body, results: [result, ...others], signature: { parameters } }: Definition) => {
+    const source = result?.parent === node && others.length === 0 ? findForwardTarget(Value.of(result))?.name : undefined;
+    const forwarded = source === undefined || body.some((decl) => Nodes.property(decl) === source) ? [] : parameters.flatMap((parameter, index) => (parameter.colon === null && parameter.getName() === source ? [{ index, parameter }] : []));
+    return { name, forwarded, minimum: parameters.findLastIndex(({ colon }) => colon === null) + 1, maximum: parameters.length };
+});
 
-const collectCalls = ({ name, signature, body, parameters, locals }: Definition) => {
+const collectCalls = Function.memoize(({ name, signature, body, parameters, locals }: Definition) => {
     const defaults = signature.parameters.flatMap(({ defaultValue }) => Value.within(parseListOfComponentValues(defaultValue))).filter(isFunctionNode);
     return [...defaults.map((call) => ({ caller: name, callee: call.getName(), scope: parameters })), ...body.flatMap((decl) => Value.of(decl).calls).map((call) => ({ caller: name, callee: call.getName(), scope: locals }))];
-};
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -143,7 +143,6 @@ const customProperties = [
     defineRule('no-redundant-references', {
         fixable: true,
         messages: { repeatedFallback: (name: string) => `Fallback repeats the lookup of "${name}", keep one var()`, localForward: (name: string, target: string) => `Local custom property "${name}" forwards "${target}", read the source directly` },
-        options: {},
         check: ({ sheet, lexer, report }) => [
             ...sheet.calls('var').flatMap(({ value, call }) =>
                 Option.toArray(fallbackTemplates(value, call, lexer)).map(({ message, bindings, edits }) => {
@@ -197,7 +196,7 @@ const customProperties = [
         options: { ignoreCustomProperties: Patterns, ignoreCustomMedia: Patterns, ignoreFunctions: Patterns },
         check: ({ lexer, sheet, sheets, options, report }) => {
             const definitions = sheets.flatMap(({ functions }) => functions);
-            const overloads = Map.groupBy(definitions, ({ name }) => name);
+            const overloads = Map.groupBy(definitions.map(signatureOf), Struct.get('name'));
             const functions = new Map<Node, Definition>(definitions.map((definition) => [definition.node, definition]));
             const media = Map.groupBy(sheets.flatMap(Stylesheet.customMedia), ({ name }) => name);
 
@@ -228,22 +227,27 @@ const customProperties = [
                         (parsed) => parsed !== false,
                         () => report('functionArguments', value.on(call), name),
                     );
-                    const ranges = candidates.map((definition) => ({ definition, minimum: definition.signature.parameters.findLastIndex(({ colon }) => colon === null) + 1, maximum: definition.signature.parameters.length }));
-                    const expected = Array.dedupe(ranges.map(({ minimum, maximum }) => (minimum === maximum ? `${minimum}` : `${minimum}..${maximum}`))).join(' or ');
                     const arityMatches = yield* Result.liftPredicate(
-                        ranges.filter((range) => Number.between(args.length, range)),
+                        candidates.filter((range) => Number.between(args.length, range)),
                         Array.isReadonlyArrayNonEmpty,
-                        () => report('functionArity', value.on(call), name, args.length, expected),
+                        () => report('functionArity', value.on(call), name, args.length, Array.dedupe(candidates.map(({ minimum, maximum }) => (minimum === maximum ? `${minimum}` : `${minimum}..${maximum}`))).join(' or ')),
                     );
-                    const typeMismatches = arityMatches.flatMap(({ definition }) => Array.zip(args, definition.signature.parameters).filter(([argument, parameter]) => parameter.colon === null && parameter.getName() === findResultParameter(definition) && isMismatch(lexer, parameter.getParameterType(), argument)));
+                    const typeMismatches = arityMatches.flatMap(({ forwarded }) =>
+                        forwarded.flatMap(({ index, parameter }) =>
+                            Array.fromNullishOr(args[index])
+                                .filter((argument) => isMismatch(lexer, parameter.getParameterType(), argument))
+                                .map((argument) => [argument, parameter] as const),
+                        ),
+                    );
                     const [first, ...others] = Array.dedupeWith(typeMismatches, ([, left], [, right]) => left.getName() === right.getName() && left.getParameterType() === right.getParameterType());
                     return yield* first === undefined || typeMismatches.length < arityMatches.length ? Result.void : Result.fail(others.length > 0 ? report('functionSignature', value.on(call), name) : report('functionArgumentType', value.on(first[0]), name, first[1].getName(), first[1].getParameterType()));
                 });
-                return options.ignoreFunctions(name) ? [] : Option.toArray(Result.getFailure(refusal));
+                return Option.toArray(Result.getFailure(refusal));
             };
             const checkCalls = (value: Value, nodes: readonly ComponentValue[]) =>
                 Value.within(nodes, Value.isCall('url'))
                     .filter(Value.isCustomCall)
+                    .filter((call) => !options.ignoreFunctions(call.getName()))
                     .flatMap((call) => checkCall(value, call));
 
             // --- [DEFINITIONS]
@@ -267,7 +271,8 @@ const customProperties = [
                     return isCertain && !options.ignoreCustomMedia(name) ? [[name, last] as const] : [];
                 }),
             );
-            const readAliases = (name: string): readonly string[] => Value.features(effectiveDefinitions.get(name)?.queries ?? []).flatMap((feature) => (isMediaFeatureBoolean(feature.feature) ? [feature.getName()] : []));
+            const aliases = new Map<string, readonly string[]>();
+            const readAliases = (name: string) => aliases.getOrInsertComputed(name, () => Value.features(effectiveDefinitions.get(name)?.queries ?? []).flatMap((feature) => (isMediaFeatureBoolean(feature.feature) ? [feature.getName()] : [])));
             const cycles = [...effectiveDefinitions.values()].filter(({ node, name }) => node.parent === sheet.root && collectReachable(readAliases, [name]).has(name));
 
             const referencingValues = sheet.declarations.filter(({ value }) => value.includes('--') || value.includes('\\')).map(Value.of);

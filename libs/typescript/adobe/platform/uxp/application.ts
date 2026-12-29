@@ -17,9 +17,7 @@ interface Operations<R> {
     readonly events?: Stream.Stream<typeof UxpPeer.Event.Type, Error, R>;
     readonly suppressDialogs?: Effect.Effect<unknown, Error, R | Scope.Scope>;
 }
-type Services<Implementation> = {
-    [K in keyof Implementation]: Implementation[K] extends (...args: never[]) => Effect.Effect<unknown, unknown, infer R> ? R : Implementation[K] extends Effect.Effect<unknown, unknown, infer R> ? R : Implementation[K] extends Stream.Stream<unknown, unknown, infer R> ? R : never;
-}[keyof Implementation];
+type Services<Operation> = Operation extends (...args: never[]) => infer Work ? Effect.Services<Work> : Effect.Services<Operation> | Stream.Services<Operation>;
 
 class UxpApplication extends Context.Service<
     UxpApplication,
@@ -66,7 +64,11 @@ class UxpApplication extends Context.Service<
             return yield* Option.match(MutableRef.get(outcome), { onNone: () => Effect.andThen(stepExit, ObjectModelError.refused(label)()), onSome: (exit) => Effect.flatMap(exit, (value) => Effect.as(stepExit, value)) });
         });
 
-    static layer<const Implementation extends Operations<unknown>>(operations: Implementation & Readonly<Record<Exclude<keyof Implementation, keyof Operations<unknown>>, never>>): Layer.Layer<UxpApplication, never, Exclude<Services<Implementation>, Scope.Scope> | Platform>;
+    static host<I, S, E, R, const Implementation extends Operations<unknown>>(application: Implementation & Context.Key<I, S> & { readonly make: Effect.Effect<S, E, R> }) {
+        return UxpApplication.layer<Implementation>(application).pipe(Layer.provideMerge(Layer.effect(application, application.make)));
+    }
+
+    static layer<const Implementation extends Operations<unknown>>(operations: Implementation): Layer.Layer<UxpApplication, never, Exclude<Services<Implementation[keyof Implementation & keyof Operations<unknown>]>, Scope.Scope> | Platform>;
     static layer<R>({ bundle, execute, render, events = Stream.empty, suppressDialogs = Effect.void }: Operations<R>): Layer.Layer<UxpApplication, never, R | Platform> {
         return Effect.gen(function* () {
             const [services, lock] = yield* Effect.all([Effect.context<R | Platform>(), TxReentrantLock.make()]);

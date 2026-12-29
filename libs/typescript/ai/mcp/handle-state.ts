@@ -30,10 +30,21 @@ class HandleState extends Data.Class<
 > {
     static readonly Running = Running;
     static readonly Stored = Stored;
-    static readonly empty = new HandleState({ values: Context.empty(), undecoded: {}, dropped: 0, deferred: [], notices: [], blocks: [], calls: 0, used: 0, inProgress: 0, running: [] });
-    static readonly #storedFields = ['values', 'undecoded', ...Struct.keys(Struct.omit(Stored.fields, ['state']))] as const;
+    static readonly describe = (job: typeof Running.Type) => Struct.pick(job, Struct.keys(Running.fields));
+    static readonly #shared = Struct.keys(Struct.omit(Stored.fields, ['state', 'running']));
+    static readonly #storedFields = ['values', 'undecoded', 'running', ...HandleState.#shared] as const;
+    static readonly empty = HandleState.restore(Schema.decodeSync(Stored)({}), 0, 0);
 
     static readonly storesAlike = (before: HandleState, next: HandleState) => HandleState.#storedFields.every((field) => before[field] === next[field]);
+
+    static restore(stored: typeof Stored.Type, last: number, limit: number) {
+        const state = new HandleState({ ...Struct.pick(stored, HandleState.#shared), values: Context.empty(), undecoded: stored.state, deferred: [], blocks: [], inProgress: 0, running: [] });
+        return stored.running.reduce((current, call, index) => current.finish(call, Exit.interrupt(), { sequence: last + index + 1, limit }), state);
+    }
+
+    store(values: Schema.JsonObject): typeof Stored.Type {
+        return { ...Struct.pick(this, HandleState.#shared), state: { ...this.undecoded, ...values }, running: this.running.map(HandleState.describe) };
+    }
 
     with(change: Partial<ConstructorParameters<typeof HandleState>[0]>) {
         return new HandleState({ ...this, ...change });
@@ -51,28 +62,26 @@ class HandleState extends Data.Class<
     }
 
     settle(): HandleState {
-        return this.deferred.reduce<HandleState>((next, step) => step(next), this.with({ deferred: [] }));
-    }
-
-    without(ended: number): HandleState {
-        return this.with({ running: this.running.filter(({ call }) => call !== ended) });
+        return Array.isReadonlyArrayEmpty(this.deferred) ? this : this.deferred.reduce<HandleState>((next, step) => step(next), this.with({ deferred: [] }));
     }
 
     finish({ call, tool }: typeof Running.Type, exit: Exit.Exit<Outcome, Failure>, delivery: { readonly sequence: number; readonly limit: number }): HandleState {
-        const { fields, blocks } = Exit.match(exit, {
+        const running = this.running.filter((job) => job.call !== call);
+        const report = (fields: Schema.JsonObject, blocks: readonly McpSchema.ContentBlock[] = []) => this.with({ running, blocks: [...this.blocks, ...blocks] }).deliver(Option.some({ notice: { event: { finished: { call, tool, ...fields } } } }), delivery);
+        return Exit.match(exit, {
             onSuccess: (outcome) =>
                 Match.value(outcome).pipe(
-                    Match.when(isInputRequired, () => ({ fields: { inputRequired: true }, blocks: [] })),
+                    Match.when(isInputRequired, () => report({ inputRequired: true })),
                     Match.orElse(({ content, isError, structuredContent }) => {
                         const [text, media] = Array.partition(content, (block) => (block.type === 'text' ? Result.succeed(block.text) : Result.fail(block)));
-                        return { fields: { ...(isError === true && { isError: true }), ...(isJsonObject(structuredContent) ? { result: structuredContent } : Record.getSomes({ text: Option.liftPredicate(text, Array.isReadonlyArrayNonEmpty) })) }, blocks: media };
+                        return report({ ...(isError === true && { isError: true }), ...(isJsonObject(structuredContent) ? { result: structuredContent } : Record.getSomes({ text: Option.liftPredicate(text, Array.isReadonlyArrayNonEmpty) })) }, media);
                     }),
                 ),
-            onFailure: (cause) => ({ fields: Cause.hasInterruptsOnly(cause) ? { interrupted: true } : { isError: true, text: Cause.prettyErrors(cause).map((error) => Formatter.format(error)) }, blocks: [] }),
+            onFailure: (cause) => {
+                const fields = Cause.hasInterruptsOnly(cause) ? { interrupted: true } : { isError: true, text: Cause.prettyErrors(cause).map((error) => Formatter.format(error)) };
+                return Option.exists(Cause.findErrorOption(cause), Cause.isNoSuchElementError) ? this.with({ running }) : report(fields);
+            },
         });
-        return this.without(call)
-            .with({ blocks: [...this.blocks, ...blocks] })
-            .deliver(Option.some({ notice: { event: { finished: { call, tool, ...fields } } } }), delivery);
     }
 }
 

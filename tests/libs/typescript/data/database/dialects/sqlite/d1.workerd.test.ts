@@ -51,7 +51,9 @@ const seeded = Effect.andThen(Database.make({ tables: [people] }).reconcile(), p
 layer(D1.layer({ db: DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.promise(reset)))), { buildPerTest: true, excludeTestServices: true })('D1', (it) => {
     relationalCases.register(it, { fault, unique: 'UNIQUE', reference: 'FOREIGN KEY', isolated: 1 });
 
-    it.effect.prop('keeps each value under its column and settles in one reconcile through any releases', reconciliationCases.releases.arbitraries, reconciliationCases.releases.run(Function.identity), { arbitrary: { runs: 12, concurrency: 1 } });
+    const { name, arbitraries, run } = reconciliationCases.releases;
+
+    it.effect.prop(name, arbitraries, run, { arbitrary: { runs: 12, concurrency: 1 } });
 
     it.effect(
         'renames a table and its column keeping rows',

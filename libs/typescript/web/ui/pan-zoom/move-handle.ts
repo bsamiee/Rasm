@@ -1,13 +1,13 @@
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { CoordinateSpace } from '@rasm/web-interaction/coordinate-space';
-import { arrowDirection } from '@rasm/web-interaction/keyboard/arrow-direction';
 import { Move } from '@rasm/web-interaction/pointer/move';
 import { SynchronousStream } from '@rasm/web-interaction/synchronous-stream';
-import { Array, Effect, Filter, MutableRef, Number, Option, Record, Schema, Stream, Struct } from 'effect';
+import { Array, Effect, Filter, MutableRef, Number, Option, Schema, Stream, Struct } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { PanZoomArea } from '#/pan-zoom/area';
+import { arrowKeys } from '#/pan-zoom/arrow-keys';
 import { Snapping } from '#/pan-zoom/snapping';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -40,19 +40,15 @@ const Handle = Mount.makeStream('MoveHandle', { args: { move: Move.Args, ...Stru
     const pointer = MutableRef.make(Option.none<Point>());
     const viewport = node.closest('[data-pan-zoom-area]');
     const plane = new CoordinateSpace(node.closest<HTMLElement>('[data-pan-zoom-plane]') ?? node.ownerDocument.body);
-    const toPlane = (client: DOMPointInit, matrix = plane.fromClient()) => {
-        const { x, y } = matrix.transformPoint(client);
-        return Point.of(x, y);
-    };
     const autoPanVelocity = ({ x, y }: Point) => {
         const { margin, speed } = MutableRef.get(latest).autoPan;
         const { left, right, top, bottom } = viewport?.getBoundingClientRect() ?? new DOMRect();
         const depth = (distance: number) => Number.clamp((margin - distance) / margin, { minimum: 0, maximum: 1 });
         return viewport === null || margin === 0 ? Point.zero : Point.scale(Point.of(depth(right - x) - depth(x - left), depth(bottom - y) - depth(y - top)), speed);
     };
-    const readDrag = (client: Point) => {
-        const matrix = plane.fromClient();
-        return Message.Dragged({ pointer: toPlane(client, matrix), scale: 1 / Math.hypot(matrix.a, matrix.b), autoPanVelocity: autoPanVelocity(client) });
+    const readDrag = (client: Point, matrix = plane.fromClient()) => {
+        const { x, y } = matrix.transformPoint(client);
+        return Message.Dragged({ pointer: Point.of(x, y), scale: 1 / Math.hypot(matrix.a, matrix.b), autoPanVelocity: autoPanVelocity(client) });
     };
     const active = Move.Event.isAnyOf(['Started', 'Moved']);
     const moves = changes.pipe(
@@ -62,35 +58,19 @@ const Handle = Mount.makeStream('MoveHandle', { args: { move: Move.Args, ...Stru
         (args) => Move.stream(node, initial.move, args),
         Stream.map((event) => {
             MutableRef.set(pointer, active(event) ? Option.some(Point.of(event.x, event.y)) : Option.none());
-            return Move.Event.matchOrElse(event, { Started: (client) => Message.Started({ pointer: toPlane(client) }), Moved: readDrag, Ended: () => Message.Ended(), Cancelled: () => Message.Cancelled() }, () => undefined);
+            return Move.Event.matchOrElse(event, { Started: (client) => Message.Started({ pointer: plane.toLocal(client) }), Moved: readDrag, Ended: () => Message.Ended(), Cancelled: () => Message.Cancelled() }, () => undefined);
         }),
         Stream.filter((message) => message !== undefined),
     );
-    const keys = SynchronousStream.listen<typeof Message.Type>((send) =>
-        Effect.map(Effect.abortSignal, (signal) => {
-            node.addEventListener(
-                'keydown',
-                (event) => {
-                    const { step, largeStep, move } = MutableRef.get(latest);
-                    Record.get(arrowDirection, event.key).pipe(
-                        Option.filter(() => move.disabled !== true && !event.ctrlKey && !event.metaKey && !event.altKey),
-                        Option.map((direction) => {
-                            event.preventDefault();
-                            const delta = toPlane({ ...Point.scale(direction, event.shiftKey ? largeStep : step), w: 0 });
-                            return Message.PressedArrow({ direction, delta });
-                        }),
-                        Option.map(send),
-                    );
-                },
-                { signal },
-            );
-        }),
-    );
+    const keys = arrowKeys(node, (direction, { shiftKey }) => {
+        const { step, largeStep, move } = MutableRef.get(latest);
+        return move.disabled === true ? undefined : Message.PressedArrow({ direction, delta: plane.toLocal({ ...Point.scale(direction, shiftKey ? largeStep : step), w: 0 }) });
+    });
     const panning = Stream.filterMap(
         plane.changes,
-        Filter.fromPredicateOption(() => Option.map(MutableRef.get(pointer), readDrag)),
+        Filter.fromPredicateOption((matrix: DOMMatrixReadOnly) => Option.map(MutableRef.get(pointer), (client) => readDrag(client, matrix))),
     );
-    return SynchronousStream.merge<typeof Message.Type>([SynchronousStream.unwrap(keys), moves, panning]);
+    return SynchronousStream.merge<typeof Message.Type>([keys, moves, panning]);
 });
 
 const MoveHandle = Object.assign(

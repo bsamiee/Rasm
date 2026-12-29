@@ -11,8 +11,6 @@ import '@rasm/web-ui/styles/ui.css';
 
 const button = (name: string | RegExp) => page.getByRole('button', { name, exact: true });
 
-const press = (name: string) => Effect.promise(() => button(name).click());
-
 const outcomes = (name: string) => () => [...document.querySelectorAll('button')].find((element) => element.querySelector('.part-label')?.textContent === name)?.querySelector('.part-outcome')?.textContent;
 
 const readAnnouncements = (live: string) => () => [...document.querySelectorAll(`[aria-live='${live}'] > *`)].map(({ textContent }) => textContent);
@@ -22,11 +20,11 @@ const readAnnouncements = (live: string) => () => [...document.querySelectorAll(
 it.live(
     'sends its message, tells its state, and answers why it is off without sending',
     Effect.fnUntraced(function* () {
-        const { container, expectStatus } = yield* openCase(ButtonCases.english);
-        yield* press('Save');
-        yield* press('Bold');
+        const { container, expectStatus, pressButton } = yield* openCase(ButtonCases.english);
+        yield* pressButton('Save');
+        yield* pressButton('Bold');
         yield* expectStatus('Done', 'saved bold');
-        yield* press('Close');
+        yield* pressButton('Close');
         yield* Effect.promise(() => button('Send').click({ force: true }));
         yield* expectStatus('Done', 'saved bold closed');
         yield* Effect.promise(() => expect.element(button('Bold')).toHaveAttribute('aria-pressed', 'true'));
@@ -40,9 +38,9 @@ it.live(
 it.live(
     'runs an effect once however often it is pressed, shows it wherever the action is drawn, and says how it ended',
     Effect.fnUntraced(function* () {
-        yield* openCase(ButtonCases.english);
+        const { pressButton } = yield* openCase(ButtonCases.english);
         const { width } = button('Upload').element().getBoundingClientRect();
-        yield* press('Upload');
+        yield* pressButton('Upload');
         yield* Effect.promise(() => expect.element(button('Upload')).toHaveAttribute('aria-busy', 'true'));
 
         expect(Math.abs(button('Upload').element().getBoundingClientRect().width - width)).toBeLessThan(1);
@@ -59,7 +57,7 @@ it.live(
         expect(readAnnouncements('polite')()).toHaveLength(1);
 
         yield* Effect.promise(() => expect.poll(outcomes('Upload'), { timeout: 4000 }).toBe(''));
-        yield* press('Publish');
+        yield* pressButton('Publish');
         yield* Effect.promise(() => expect.poll(outcomes('Publish')).toBe(' The server is away'));
         yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Publish The server is away', exact: true })).toBeVisible());
         yield* Effect.promise(() => expect.poll(readAnnouncements('assertive')).toStrictEqual(['The server is away']));

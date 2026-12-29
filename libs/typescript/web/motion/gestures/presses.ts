@@ -1,3 +1,4 @@
+import { Point } from '@rasm/web-interaction/point';
 import { Array, Duration, Effect, FiberSet, flow, identity, MutableHashMap, MutableRef, Number, Option, Random, Record, Schedule, Schema, Stream } from 'effect';
 import { Mount } from 'effect/ui';
 import { HtmlMount } from 'effect/ui/html';
@@ -85,8 +86,11 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
                 }
             };
             const toLocalPoints = (points: Array.NonEmptyReadonlyArray<Press['position']>) => {
-                const { left, top, width, height } = node.getBoundingClientRect();
-                return Array.map(points, ([x, y]) => [(2 * (x - left)) / width - 1, (2 * (y - top)) / height - 1] as const);
+                const box = node.getBoundingClientRect();
+                return Array.map(points, ([x, y]) => {
+                    const point = Point.normalized({ x, y }, box);
+                    return [point.x, point.y] as const;
+                });
             };
             const region = () => {
                 const { area } = MutableRef.get(latest);

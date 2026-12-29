@@ -53,9 +53,12 @@ class Page {
 
     // --- [GEOMETRY]
 
+    boundary(box: PageBox): Box {
+        return Box.fromTuple(this.#load().getBounds(box));
+    }
+
     get boundaries(): Record<PageBox, Box> {
-        const page = this.#load();
-        return Record.fromIterableWith(Boundary.literals, (boundary) => [boundary, Box.fromTuple(page.getBounds(boundary))]);
+        return Record.fromIterableWith(Boundary.literals, (box) => [box, this.boundary(box)]);
     }
 
     get declaredBoundaries(): ReadonlySet<PageBox> {
@@ -109,17 +112,16 @@ class Page {
                 (category, reference) => {
                     const resource = Predicate.isNumber(reference) ? pdf.newIndirect(reference) : reference;
                     const resources = PdfObject.dictionary(PdfObject.dictionary(owner, 'Resources'), category);
-                    const entries = PdfObject.entries(resources);
-                    return Option.getOrElse(Iterable.findFirst(entries, ([, value]) => PdfObject.isSame(value, resource)).pipe(Option.map(([key]) => key)), () => {
-                        const used = new Set(entries.map(([key]) => key));
-                        const name = Option.getOrThrow(
-                            Iterable.findFirst(
-                                Iterable.makeBy((suffix) => `${category}${suffix}`),
-                                (key) => !used.has(key),
-                            ),
-                        );
-                        resources.put(name, resource);
-                        return name;
+                    const entries = new Map(PdfObject.entries(resources));
+                    const existing = Iterable.findFirst(entries, ([, value]) => PdfObject.isSame(value, resource));
+                    return Option.match(existing, {
+                        onSome: ([name]) => name,
+                        onNone: () => {
+                            const candidates = Iterable.makeBy((suffix) => `${category}${suffix}`);
+                            const name = Option.getOrThrow(Iterable.findFirst(candidates, (candidate) => !entries.has(candidate)));
+                            resources.put(name, resource);
+                            return name;
+                        },
                     });
                 },
                 pdf,

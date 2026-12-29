@@ -82,15 +82,12 @@ const upgradeExecutor = executor(
             },
             { capacity: Infinity },
         );
+        const dependencyPins = (dependencies: Record.ReadonlyRecord<string, string>) => Record.toEntries(dependencies).flatMap(([name, spec]) => Option.toArray(exact(name, spec)));
         const isPublished = (dependencies: Record.ReadonlyRecord<string, string>, visited: HashSet.HashSet<readonly [string, string]>): Effect.Effect<boolean, Cause.UnknownError | Schema.SchemaError> =>
             Effect.forEach(
-                Record.toEntries(dependencies).flatMap(([name, spec]) =>
-                    exact(name, spec).pipe(
-                        Option.map(({ registry, version }) => [registry, SemVer.format(version)] as const),
-                        Option.filter((version) => !HashSet.has(visited, version)),
-                        Option.toArray,
-                    ),
-                ),
+                dependencyPins(dependencies)
+                    .map(({ registry, version }) => [registry, SemVer.format(version)] as const)
+                    .filter((release) => !HashSet.has(visited, release)),
                 Effect.fnUntraced(function* (release) {
                     const [registry, version] = release;
                     const { time } = yield* Cache.get(releases, registry);
@@ -148,8 +145,12 @@ const upgradeExecutor = executor(
             );
             const moves = movesByPin.flat();
             const direct = new Map(moves.map(([pin, head]) => [pin.token, `${pin.aliasPrefix}${SemVer.format(head.version)}`] as const));
-            const newManifests = yield* Effect.forEach(moves, ([{ registry }, { version }]) => Cache.get(manifests, [registry, SemVer.format(version)] as const), { concurrency: 'unbounded' });
-            const exactDependencies = newManifests.flatMap(({ dependencies = {} }) => Record.toEntries(dependencies).flatMap(([name, spec]) => Option.toArray(exact(name, spec))));
+            const movedReleases = Array.dedupe(moves.map(([{ registry }, { version }]) => [registry, SemVer.format(version)] as const));
+            const newManifests = yield* Effect.forEach(movedReleases, (release) => Cache.get(manifests, release), { concurrency: 'unbounded' });
+            const dependenciesByName = Map.groupBy(
+                newManifests.flatMap(({ dependencies = {} }) => dependencyPins(dependencies)),
+                Struct.get('registry'),
+            );
             const patchMoves = rows
                 .flatMap(({ kind, key }) => (kind === 'patch' ? Option.toArray(scalar(key)) : []))
                 .flatMap((name) => {
@@ -157,7 +158,7 @@ const upgradeExecutor = executor(
                     const packageName = name.slice(0, at);
                     const before = at > 0 ? Result.getSuccess(SemVer.parse(name.slice(at + 1))) : Option.none<SemVer.SemVer>();
                     return Option.toArray(before).flatMap((current) => {
-                        const candidates = exactDependencies.filter(({ registry, version }) => registry === packageName && SemVer.Order(version, current) > 0 && version.major === current.major && (current.major > 0 || version.minor === current.minor));
+                        const candidates = (dependenciesByName.get(packageName) ?? []).filter(({ version }) => SemVer.Order(version, current) > 0 && version.major === current.major && (current.major > 0 || version.minor === current.minor));
                         return Array.match(candidates, { onEmpty: () => [], onNonEmpty: (list) => [[name, Array.max(list, Order.mapInput(SemVer.Order, Struct.get('version')))] as const] });
                     });
                 });
@@ -234,18 +235,19 @@ const upgradeExecutor = executor(
             );
             return { moves, outside: Array.dedupe(edits.filter(Struct.get('outside')).map(({ file }) => posix.dirname(file))), failures };
         });
+        const registries = Array.dedupe(exactPins.map(Struct.get('registry')));
+        const groups = Record.values(aligned).map((globs) => {
+            const matches = (name: string) => globs.some((glob) => posix.matchesGlob(name, glob));
+            return { members: registries.filter(matches), matches };
+        });
         const versionsFrom = (base: string) =>
             UndefinedOr.match(supported, {
                 onUndefined: () => Effect.succeed(Record.empty<string, readonly string[]>()),
                 onDefined: (source) =>
                     Effect.map(SupportedVersions.read(source, join(base, 'package.json')), ({ versions }) => {
-                        const alignedVersions = exactPins.flatMap(({ registry }) =>
-                            Record.values(aligned)
-                                .filter((globs) => globs.some((glob) => posix.matchesGlob(registry, glob)))
-                                .flatMap((globs) => Record.toEntries(versions).filter(([name]) => globs.some((glob) => posix.matchesGlob(name, glob))))
-                                .map(([, limits]) => [registry, limits] as const),
-                        );
-                        return Record.union(Record.fromEntries(alignedVersions), versions, (_, own) => own);
+                        const entries = Record.toEntries(versions);
+                        const inherited = groups.flatMap(({ members, matches }) => Array.fromNullishOr(entries.findLast(([name]) => matches(name))).flatMap(([, limits]) => members.map((name) => [name, limits] as const)));
+                        return { ...Record.fromEntries(inherited), ...versions };
                     }),
             });
         const components = yield* versionsFrom(root);

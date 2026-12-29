@@ -3,9 +3,10 @@ import { FeedbackProgress } from '@rasm/web-ui/feedback/progress';
 import { InputChoice } from '@rasm/web-ui/input/choice';
 import { InputSelect } from '@rasm/web-ui/input/select';
 import type { Localized } from '@rasm/web-ui/localized';
-import { Array, ByteSize, Option, Record, Result, String, Struct } from 'effect';
+import { Array, ByteSize, HashMap, Option, Result, String, Struct } from 'effect';
 import { Mime } from 'effect/http';
-import { Button, FileDrop, type FileDropRejectReason } from 'effect/ui/kit';
+import { Button, FileDrop } from 'effect/ui/kit';
+import { EditorMessage } from '#/editor/message';
 import { EditorState } from '#/editor/state';
 import { Asset } from '#/model/asset';
 import { Labels } from '#/model/labels';
@@ -27,47 +28,31 @@ const uploadProgress = EditorState.UploadStatus.match({
     Failed: ({ message }) => ({ value: 0, text: message, tone: 'danger' as const }),
 });
 
-const UploadQueue = <Msg>(
-    h: Localized<Msg>,
-    options: {
-        readonly assets: typeof Asset.Library.Service;
-        readonly entries: Portfolio['entries'];
-        readonly destination: typeof EditorState.UploadDestination.Type;
-        readonly files: readonly (typeof EditorState.UploadItem.Type)[];
-        readonly notices: readonly string[];
-        readonly selectedId: string | null;
-        readonly onDestination: (target: typeof EditorState.UploadDestination.Type) => Msg;
-        readonly onSelectFile: (id: typeof Asset.Id.Type | null) => Msg;
-        readonly onFileDestination: (id: typeof Asset.Id.Type, target: typeof EditorState.UploadDestination.Type) => Msg;
-        readonly onPicked: (files: readonly File[]) => Msg;
-        readonly onRejected: (reason: FileDropRejectReason, files: readonly File[]) => Msg;
-        readonly onStartAll: Msg;
-        readonly onRetry: (id: typeof Asset.Id.Type) => Msg;
-        readonly onRemove: (id: typeof Asset.Id.Type) => Msg;
-        readonly onClearDone: Msg;
-        readonly onAddToEntry: (entryId: (typeof Portfolio.Entry)['Type']['id'], assetId: typeof Asset.Id.Type) => Msg;
-    },
+const UploadQueue = (
+    h: Localized<typeof EditorMessage.Type>,
+    options: { readonly assets: typeof Asset.Library.Service; readonly entries: Portfolio['entries']; readonly destination: typeof EditorState.UploadDestination.Type; readonly files: readonly (typeof EditorState.UploadItem.Type)[]; readonly notices: readonly string[]; readonly selectedId: string | null },
 ) => {
-    const { assets, entries, destination, files, notices, selectedId, onDestination, onSelectFile, onFileDestination, onPicked, onRejected, onStartAll, onRetry, onRemove, onClearDone, onAddToEntry } = options;
-    const targets: readonly { readonly id: string; readonly value: typeof EditorState.UploadDestination.Type; readonly label: string }[] = [
+    const { assets, entries, destination, files, notices, selectedId } = options;
+    const targets: readonly { readonly value: typeof EditorState.UploadDestination.Type; readonly label: string }[] = [
         { value: EditorState.UploadDestination.cases.Library.make({}), label: 'Library' },
         { value: EditorState.UploadDestination.cases.Hero.make({}), label: 'Hero (one file)' },
         ...entries.map((entry) => ({ value: EditorState.UploadDestination.cases.Entry.make({ id: entry.id }), label: Labels.joinDetails([Portfolio.Entry.label(entry), String.capitalize(entry.kind)]) })),
-    ].map((option) => ({ ...option, id: EditorState.destinationKey(option.value) }));
+    ];
     const DestinationInput = targets.length > 3 ? InputSelect : InputChoice;
-    const byId = Record.fromIterableWith(targets, (option) => [option.id, option]);
-    const labelOf = (target: typeof EditorState.UploadDestination.Type) => Option.match(Record.get(byId, EditorState.destinationKey(target)), { onNone: () => 'Removed entry', onSome: Struct.get('label') });
+    const labels = HashMap.fromIterable(targets.map(({ value, label }) => [value, label] as const));
+    const labelOf = (target: typeof EditorState.UploadDestination.Type) => Option.getOrElse(HashMap.get(labels, target), () => 'Removed entry');
     const queuedCount = Array.countBy(files, ({ status }) => EditorState.UploadStatus.guards.Queued(status));
     const entriesById = new Map(entries.map((entry) => [entry.id, entry]));
-    const documents = Array.filterMap(files, ({ status, destination: target }) => {
-        const asset = EditorState.UploadStatus.guards.Done(status) ? assets[status.assetId] : undefined;
+    const documents = Array.filterMap(files, ({ id, status, destination: target }) => {
+        const asset = EditorState.UploadStatus.guards.Done(status) ? assets[id] : undefined;
         const entry = target._tag === 'Entry' ? entriesById.get(target.id) : undefined;
-        return Asset.guards.pdf(asset) && entry !== undefined ? Result.succeed({ id: `${entry.id}-${asset.id}`, label: Labels.joinDetails([asset.name, Portfolio.Entry.label(entry)]), message: onAddToEntry(entry.id, asset.id) }) : Result.failVoid;
+        return asset?.kind === 'pdf' && entry !== undefined ? Result.succeed({ id: `${entry.id}-${asset.id}`, label: Labels.joinDetails([asset.name, Portfolio.Entry.label(entry)]), message: EditorMessage.OpenedPicker({ entryId: entry.id, assetId: asset.id }) }) : Result.failVoid;
     });
     const selectedFile = files.find((item) => item.id === selectedId);
     return [
-        DestinationInput(h, { key: 'upload-destination', label: 'Destination for new files', value: destination, options: targets, onCommit: onDestination }),
-        Array.isReadonlyArrayNonEmpty(files) && ActionMenu(h, { key: 'file-destinations-menu', label: 'File destinations', trigger: h.button.class('button', 'button-outline').children('File destinations'), actions: files.map(({ id, file }) => ({ id, label: file.name, message: onSelectFile(id) })) }),
+        DestinationInput(h, { key: 'upload-destination', label: 'Destination for new files', value: destination, options: targets, onCommit: (target) => EditorMessage.SetUploadDestination({ destination: target }) }),
+        Array.isReadonlyArrayNonEmpty(files) &&
+            ActionMenu(h, { key: 'file-destinations-menu', label: 'File destinations', trigger: h.button.class('button', 'button-outline').children('File destinations'), actions: files.map(({ id, file }) => ({ id, label: file.name, message: EditorMessage.SelectedUploadItem({ id }) })) }),
         selectedFile === undefined
             ? undefined
             : h.div(
@@ -78,7 +63,7 @@ const UploadQueue = <Msg>(
                             label: 'File destination',
                             value: selectedFile.destination,
                             options: targets.map((option) => ({ ...option, disabled: option.value._tag === 'Hero' && selectedFile.destination._tag !== 'Hero' && EditorState.isPendingHero(files, selectedFile.id) })),
-                            onCommit: (target) => onFileDestination(selectedFile.id, target),
+                            onCommit: (target) => EditorMessage.SetFileDestination({ id: selectedFile.id, destination: target }),
                         })
                       : h.p.class('hint').children(Labels.joinDetails(['Destination', labelOf(selectedFile.destination), EditorState.UploadStatus.guards.Done(selectedFile.status) ? 'Uploaded' : 'Locked after processing starts'])),
               ),
@@ -90,7 +75,7 @@ const UploadQueue = <Msg>(
                 FileDrop(h, {
                     key: 'portfolio-file-drop',
                     props: { accept: [...Asset.acceptedTypes], multiple: true, maxSize: Asset.maxSize },
-                    onEmit: { Picked: ({ files: picked }) => onPicked(picked), Rejected: ({ reason, files: rejectedFiles }) => onRejected(reason, rejectedFiles) },
+                    onEmit: { Picked: ({ files: picked }) => EditorMessage.PickedUploadFiles({ files: picked }), Rejected: ({ reason, files: rejectedFiles }) => EditorMessage.RejectedUploadFiles({ reason, names: rejectedFiles.map(Struct.get('name')) }) },
                     view: (drop) =>
                         drop
                             .root(h.div.class('file-drop').attrs({ 'data-stack': 'xs', 'data-surface': 'panel' }))
@@ -100,11 +85,15 @@ const UploadQueue = <Msg>(
                     ? h.div.attr('data-stack', 'xs').children(
                           h.div.attr('data-row', '').children(
                               queuedCount > 0
-                                  ? Button(h, { onPress: onStartAll })
+                                  ? Button(h, { onPress: EditorMessage.StartedUploads({ retry: null }) })
                                         .class('button')
                                         .children(`Upload ${Labels.format.count(queuedCount, { one: 'file', other: 'files' })}`)
                                   : undefined,
-                              files.some(({ status }) => EditorState.UploadStatus.guards.Done(status)) ? Button(h, { onPress: onClearDone }).class('button', 'button-ghost').children('Done') : undefined,
+                              files.some(({ status }) => EditorState.UploadStatus.guards.Done(status))
+                                  ? Button(h, { onPress: EditorMessage.RemovedUploads({ id: null }) })
+                                        .class('button', 'button-ghost')
+                                        .children('Done')
+                                  : undefined,
                           ),
                           h.ul.class('upload-list').children(
                               files.map((item) =>
@@ -117,12 +106,12 @@ const UploadQueue = <Msg>(
                                           h.div.class('upload-progress').children(FeedbackProgress(h, { label: `${item.file.name} upload progress`, labels: 'value', maximum: 100, ...uploadProgress(item.status) })),
                                           h.div.attr('data-row', '').children(
                                               EditorState.UploadStatus.guards.Failed(item.status)
-                                                  ? Button(h, { onPress: onRetry(item.id) })
+                                                  ? Button(h, { onPress: EditorMessage.StartedUploads({ retry: item.id }) })
                                                         .class('button', 'button-outline')
                                                         .children('Retry')
                                                   : undefined,
-                                              EditorState.UploadStatus.isAnyOf(['Queued', 'Failed', 'Done'])(item.status)
-                                                  ? Button(h, { onPress: onRemove(item.id) })
+                                              EditorState.canRemove(item.status)
+                                                  ? Button(h, { onPress: EditorMessage.RemovedUploads({ id: item.id }) })
                                                         .class('button', 'button-ghost')
                                                         .children('Remove')
                                                   : undefined,

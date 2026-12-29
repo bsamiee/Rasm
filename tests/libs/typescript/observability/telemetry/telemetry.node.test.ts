@@ -1,5 +1,4 @@
 import process from 'node:process';
-import { layerNodeHttp } from '@effect/platform-node/NodeHttpClient';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { LogFile } from '@rasm/telemetry/logs/file';
@@ -8,18 +7,11 @@ import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
 import { Array, Cause, ConfigProvider, Effect, Fiber, FileSystem, Function, Latch, Layer, Logger, Metric, Queue, Record, References, Schema, Stream, Struct, Tracer, TxDeferred } from 'effect';
 import { HttpTraceContext } from 'effect/http';
 import { ChildProcess } from 'effect/process';
-import { collector } from '#/collector';
+import { collector, withEnvironment, withOwnMetrics } from '#/collector';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const ingest = { resource: { serviceName: 'ingest' } } as const;
-
-const withEnvironment = (env: Readonly<Record<string, string>>) => Layer.provide([layerNodeHttp, ConfigProvider.layer(ConfigProvider.fromEnv({ env }))]);
-
-const withOwnMetrics = Effect.provideServiceEffect(
-    Metric.MetricRegistry,
-    Effect.sync(() => new Map()),
-);
 
 const bodies = (path: string) =>
     FileSystem.FileSystem.use((fs) => fs.readFileString(path)).pipe(
@@ -42,8 +34,8 @@ it.effect(
 it.effect(
     'sends a log, its span and the figures of its process, all naming one instance',
     Effect.fnUntraced(function* () {
-        const { address, received } = yield* collector;
-        yield* Effect.logInfo('stored').pipe(Effect.withSpan('store'), Effect.provide(NodeTelemetry.layerNoDeps({ ...ingest, loggers: [] }).pipe(withEnvironment({ OTEL_EXPORTER_OTLP_ENDPOINT: address, OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json' }))));
+        const { endpoint, received } = yield* collector;
+        yield* Effect.logInfo('stored').pipe(Effect.withSpan('store'), Effect.provide(NodeTelemetry.layerNoDeps({ ...ingest, loggers: [] }).pipe(withEnvironment({ ...endpoint, OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json' }))));
         const { logs, spans, metrics, resources } = yield* received;
         assert.deepStrictEqual({ logs: logs.map(({ body }) => body.stringValue), spans: spans.map(Struct.get('name')), figures: Array.dedupe(metrics.map(Struct.get('name'))).toSorted() }, { logs: ['stored'], spans: ['store'], figures: ['process.cpu.time', 'process.memory.usage'] });
         const instances = resources.map((attributes) => attributes.get('service.instance.id')?.['stringValue']);
@@ -56,10 +48,10 @@ it.effect(
 it.effect(
     'sends logs through given exporters in place of the environment’s',
     Effect.fnUntraced(function* () {
-        const { address, requests } = yield* collector;
+        const { endpoint, requests } = yield* collector;
         const messages = yield* Queue.unbounded<unknown>();
         const exporters = Logger.layer([Logger.make(({ message }) => Queue.offerUnsafe(messages, message))], { mergeWithExisting: true });
-        yield* Effect.logInfo('stored').pipe(Effect.provide(NodeTelemetry.layerNoDeps({ ...ingest, loggers: [], exporters }).pipe(withEnvironment({ OTEL_EXPORTER_OTLP_ENDPOINT: address }))));
+        yield* Effect.logInfo('stored').pipe(Effect.provide(NodeTelemetry.layerNoDeps({ ...ingest, loggers: [], exporters }).pipe(withEnvironment(endpoint))));
         assert.deepStrictEqual(yield* Queue.clear(messages), [['stored']]);
         assert.deepStrictEqual(yield* Queue.clear(requests), []);
     }),
@@ -89,11 +81,11 @@ it.effect.each([
 ])(
     'writes $expected when $when',
     Effect.fnUntraced(function* ({ exporter, target, whileExported, expected }) {
-        const { address } = yield* collector;
+        const { endpoint } = yield* collector;
         const fs = yield* FileSystem.FileSystem;
         const folder = yield* fs.makeTempDirectoryScoped();
         const options = NodeTelemetry.environment({ ...ingest, file: { path: `${folder}/ingest.log`, whileExported }, metrics: Layer.empty });
-        const settings = ConfigProvider.layer(ConfigProvider.fromUnknown({ OTEL_EXPORTER_OTLP_ENDPOINT: address, OTEL_LOGS_EXPORTER: exporter, ...(target !== undefined && { log: { target } }) }));
+        const settings = ConfigProvider.layer(ConfigProvider.fromUnknown({ ...endpoint, OTEL_LOGS_EXPORTER: exporter, ...(target !== undefined && { log: { target } }) }));
         yield* Effect.logInfo('stored').pipe(Effect.provide(NodeTelemetry.layerConfig(options).pipe(Layer.provide(settings))));
         assert.deepStrictEqual(yield* fs.readDirectory(folder), expected);
     }, Effect.provide(layer)),
@@ -122,10 +114,10 @@ it.live.each([
 ])(
     'keeps the last records of a process that ends by $ending, its crash reaching the collector',
     Effect.fnUntraced(function* ({ ending, status, expectedLines, reports }) {
-        const { address, received } = yield* collector;
+        const { endpoint, received } = yield* collector;
         const fs = yield* FileSystem.FileSystem;
         const folder = yield* fs.makeTempDirectoryScoped();
-        const env = { OTEL_EXPORTER_OTLP_ENDPOINT: address, OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json', OTEL_BLRP_SCHEDULE_DELAY: '3600000', OTEL_METRICS_EXPORTER: 'none' };
+        const env = { ...endpoint, OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json', OTEL_BLRP_SCHEDULE_DELAY: '3600000', OTEL_METRICS_EXPORTER: 'none' };
         const program = `
             import { runMain } from '@effect/platform-node/NodeRuntime';
             import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';

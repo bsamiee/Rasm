@@ -10,6 +10,7 @@
     },
     "exports": {
         "./built-app": "./built-app.ts",
+        "./fake-control-master": "./fake-control-master.ts",
         "./playwright/app-test": "./playwright/app-test.ts",
         "./playwright/chrome-extension": "./playwright/chrome-extension.ts",
         "./playwright/config": "./playwright/config.ts",
@@ -19,7 +20,10 @@
         "./playwright/wait-for-paint": "./playwright/wait-for-paint.ts",
         "./provide-scoped": "./provide-scoped.ts",
         "./sample-font": "./sample-font.ts",
-        "./fake-control-master": "./fake-control-master.ts",
+        "./server/container": "./server/container.ts",
+        "./server/start-app": "./server/start-app.ts",
+        "./server/start-workerd": "./server/start-workerd.ts",
+        "./server/web-handler": "./server/web-handler.ts",
         "./temporary-folder": "./temporary-folder.ts",
         "./vitest/config": "./vitest/config.ts",
         "./web/act-when-drawn": "./web/act-when-drawn.ts",
@@ -36,9 +40,7 @@
         "./web/pixels-of": "./web/pixels-of.ts",
         "./web/press-while-changing": "./web/press-while-changing.ts",
         "./web/scan-accessibility": "./web/scan-accessibility.ts",
-        "./server/start-app": "./server/start-app.ts",
         "./web/start-bucket": "./web/start-bucket.ts",
-        "./server/start-workerd": "./server/start-workerd.ts",
         "./web/validate-html": "./web/validate-html.ts",
         "./package.json": "./package.json"
     },
@@ -60,6 +62,7 @@
         "effect": "catalog:",
         "html-validate": "catalog:",
         "miniflare": "catalog:",
+        "testcontainers": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
     },

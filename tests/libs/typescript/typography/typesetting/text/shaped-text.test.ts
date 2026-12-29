@@ -1,12 +1,12 @@
-import { assert, it } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
 import { TypesettingError } from '@rasm/typesetting/errors';
-import { FontLoader } from '@rasm/typesetting/font/loader';
 import { Span } from '@rasm/typesetting/text/span';
 import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
-import { Array, Effect, Option, Result, Schema } from 'effect';
+import { Array, Effect, Option, Result, Schema, Struct } from 'effect';
+import { fonts } from '#/fonts';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -20,6 +20,7 @@ const OS2_WORDS = new Map([
     [10, 500],
     [12, 375],
 ]);
+const OS2 = Array.makeBy(39, (word) => OS2_WORDS.get(word) ?? 0);
 const FONT = sampleFont({
     glyphs: [
         { name: 'A', unicode: 0x41, advance: 625, right: 500, top: 750 },
@@ -30,20 +31,21 @@ const FONT = sampleFont({
         { name: 'acutecomb', unicode: 0x03_01, advance: 0, left: 125, bottom: 625, right: 375, top: 750 },
         { name: 'dotbelowcomb', unicode: 0x03_23, advance: 0, left: 125, bottom: -250, right: 250, top: -125 },
     ],
-    tables: { kern: [0, 1, 0, 20, 1, 1, 6, 0, 0, 1, 2, -250], 'OS/2': Array.makeBy(39, (word) => OS2_WORDS.get(word) ?? 0) },
+    tables: { kern: [0, 1, 0, 20, 1, 1, 6, 0, 0, 1, 2, -250], 'OS/2': OS2 },
 });
+const FACE = fonts.open(FONT);
 const SUPERIORS = sampleFont({
     glyphs: [
         { name: 'a', unicode: 0x61, advance: 500, right: 375, top: 500 },
         { name: 'a.superior', unicode: 0xe0_00, advance: 250, right: 200, bottom: 500, top: 750 },
     ],
-    tables: { GSUB: [1, 0, 10, 30, 44, 1, 'DFLT', 8, 4, 0, 0, 0xff_ff, 1, 0, 1, 'sups', 8, 0, 1, 0, 1, 4, 1, 0, 1, 8, 1, 6, 1, 1, 1, 1], 'OS/2': Array.makeBy(39, (word) => OS2_WORDS.get(word) ?? 0) },
+    tables: { GSUB: [1, 0, 10, 30, 44, 1, 'DFLT', 8, 4, 0, 0, 0xff_ff, 1, 0, 1, 'sups', 8, 0, 1, 0, 1, 4, 1, 0, 1, 8, 1, 6, 1, 1, 1, 1], 'OS/2': OS2 },
 });
 const rectangle = ([left, bottom, right, top]: readonly [number, number, number, number]) => [Point.of(left, bottom), Point.of(right, bottom), Point.of(right, top), Point.of(left, top), Point.of(left, bottom)];
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(FontLoader.layer, { excludeTestServices: true })('ShapedText', (methods) => {
+fonts.suite('ShapedText', (methods) => {
     methods.effect.each([
         {
             text: 'AB',
@@ -75,12 +77,8 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('ShapedText', (methods
     ])(
         'places $text at size 20 under $kerning kerning and options $options as hb-shape positions the kern table pair A B of -250 units',
         Effect.fnUntraced(function* ({ text, options, kerning, glyphs }) {
-            const face = yield* FontLoader.use((loader) => loader.open(FONT));
-            const shaped = face.at({ size: 20, kerning: { _tag: kerning } }).shape(text, options);
-            assert.deepStrictEqual(
-                shaped.glyphs.map(({ glyph, cluster, xAdvance, xOffset }) => ({ glyph, cluster, xAdvance, xOffset })),
-                glyphs,
-            );
+            const shaped = (yield* FACE).at({ size: 20, kerning: { _tag: kerning } }).shape(text, options);
+            assert.deepStrictEqual(shaped.glyphs.map(Struct.pick(['glyph', 'cluster', 'xAdvance', 'xOffset'])), glyphs);
         }),
     );
 
@@ -88,8 +86,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('ShapedText', (methods
         'advances glyph A by its 625-unit advance width scaled to any font size',
         { size: Schema.Finite.check(Schema.isBetween({ minimum: 2 ** -4, maximum: 2 ** 12 })) },
         Effect.fnUntraced(function* ({ size }) {
-            const face = yield* FontLoader.use((loader) => loader.open(FONT));
-            assert.strictEqual(face.at({ size }).shape('A').advance(), 0.625 * size);
+            assert.strictEqual((yield* FACE).at({ size }).shape('A').advance(), 0.625 * size);
         }),
     );
 
@@ -101,8 +98,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('ShapedText', (methods
     ] as const)(
         'reads direction $direction for $text with no stated direction as UAX #9 resolves its paragraph level',
         Effect.fnUntraced(function* ({ text, direction }) {
-            const face = yield* FontLoader.use((loader) => loader.open(FONT));
-            assert.strictEqual(face.at().shape(text).direction, direction);
+            assert.strictEqual((yield* FACE).at().shape(text).direction, direction);
         }),
     );
 
@@ -113,8 +109,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('ShapedText', (methods
     ])(
         'reports each code point of $text the face maps to .notdef once: $missing',
         Effect.fnUntraced(function* ({ text, missing }) {
-            const face = yield* FontLoader.use((loader) => loader.open(FONT));
-            assert.deepStrictEqual(face.at().shape(text).missing(), missing);
+            assert.deepStrictEqual((yield* FACE).at().shape(text).missing(), missing);
         }),
     );
 
@@ -162,12 +157,8 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('ShapedText', (methods
     ])(
         'spaces $text at size 20 by letter-spacing $tracking em after each typographic character unit outside cursive joins and word-spacing $wordSpacing em after each word separator',
         Effect.fnUntraced(function* ({ text, tracking, wordSpacing, glyphs }) {
-            const face = yield* FontLoader.use((loader) => loader.open(FONT));
-            const shaped = face.at({ size: 20, kerning: { _tag: 'None' }, tracking, wordSpacing }).shape(text);
-            assert.deepStrictEqual(
-                shaped.glyphs.map(({ xAdvance, xOffset }) => ({ xAdvance, xOffset })),
-                glyphs,
-            );
+            const shaped = (yield* FACE).at({ size: 20, kerning: { _tag: 'None' }, tracking, wordSpacing }).shape(text);
+            assert.deepStrictEqual(shaped.glyphs.map(Struct.pick(['xAdvance', 'xOffset'])), glyphs);
         }),
     );
 
@@ -207,20 +198,15 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('ShapedText', (methods
     ])(
         'adds 4 units after the character ending at offset $offset of AB set $direction, nothing before its start',
         Effect.fnUntraced(function* ({ direction, offset, glyphs }) {
-            const face = yield* FontLoader.use((loader) => loader.open(FONT));
-            const shaped = face.at({ size: 20, kerning: { _tag: 'None' } }).shape('AB', { direction });
-            assert.deepStrictEqual(
-                shaped.space([[offset, 4]]).glyphs.map(({ glyph, xAdvance, xOffset }) => ({ glyph, xAdvance, xOffset })),
-                glyphs,
-            );
+            const shaped = (yield* FACE).at({ size: 20, kerning: { _tag: 'None' } }).shape('AB', { direction });
+            assert.deepStrictEqual(shaped.space([[offset, 4]]).glyphs.map(Struct.pick(['glyph', 'xAdvance', 'xOffset'])), glyphs);
         }),
     );
 
     methods.effect(
         'writes decimal digits in the CLDR arab numbering system alongside unchanged letters',
         Effect.fnUntraced(function* () {
-            const face = yield* FontLoader.use((loader) => loader.open(FONT));
-            const shaped = face.at({ numberingSystem: 'arab' }).shape('A20B6');
+            const shaped = (yield* FACE).at({ numberingSystem: 'arab' }).shape('A20B6');
             assert.strictEqual(shaped.text, 'A\u0662\u0660B\u0666');
         }),
     );
@@ -253,8 +239,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('ShapedText', (methods
     ])(
         'sets Aa in $caps without smcp or c2sc in the face, synthesized as capitals scaled by 0.75 under font-synthesis-small-caps $smallCaps',
         Effect.fnUntraced(function* ({ caps, smallCaps, glyphs }) {
-            const face = yield* FontLoader.use((loader) => loader.open(FONT));
-            const shaped = face.at({ size: 20, caps, smallCapScale: 0.75, synthesis: { smallCaps } }).shape('Aa');
+            const shaped = (yield* FACE).at({ size: 20, caps, smallCapScale: 0.75, synthesis: { smallCaps } }).shape('Aa');
             assert.deepStrictEqual(
                 shaped.glyphs.map(({ glyph, xAdvance, scale }) => ({ glyph, xAdvance, scale: [scale.x, scale.y] })),
                 glyphs,
@@ -269,8 +254,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('ShapedText', (methods
     ])(
         'sets a in $position position without sups or subs in the face from the OS/2 script size and offset under font-synthesis-position $synthesized',
         Effect.fnUntraced(function* ({ position, synthesized, glyph }) {
-            const face = yield* FontLoader.use((loader) => loader.open(FONT));
-            const shaped = face.at({ size: 20, position, synthesis: { position: synthesized } }).shape('a');
+            const shaped = (yield* FACE).at({ size: 20, position, synthesis: { position: synthesized } }).shape('a');
             assert.deepStrictEqual(
                 shaped.glyphs.map(({ glyph: id, xAdvance, yOffset, scale }) => ({ glyph: id, xAdvance, yOffset, scale: [scale.x, scale.y] })),
                 [glyph],
@@ -281,8 +265,8 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('ShapedText', (methods
     methods.effect(
         'moves a mark below its base down and a mark above it up by the mark offset, both along x',
         Effect.fnUntraced(function* (context) {
-            const face = yield* FontLoader.use((loader) => loader.open(FONT));
             const text = 'a\u0323\u0301';
+            const face = yield* FACE;
             const original = face.at({ size: 20 }).shape(text).glyphs;
             const shifted = face.at({ size: 20, marks: { x: 0.125, y: 0.25 } }).shape(text).glyphs;
 
@@ -301,8 +285,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('ShapedText', (methods
     ] as const)(
         'measures the stated kerning between the two letters of $text under $kerning kerning at size 20 as $shift',
         Effect.fnUntraced(function* ({ text, kerning, shift }) {
-            const face = yield* FontLoader.use((loader) => loader.open(FONT));
-            const between = face.at({ size: 20, kerning: { _tag: kerning } }).kerning(text);
+            const between = (yield* FACE).at({ size: 20, kerning: { _tag: kerning } }).kerning(text);
             assert.strictEqual(between(Span.between(0, 1), Span.between(1, 2)), shift);
         }),
     );
@@ -314,8 +297,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('ShapedText', (methods
     ])(
         'bounds the ink of $text at size 20 by each glyph extent at its pen and offset',
         Effect.fnUntraced(function* ({ text, extents }) {
-            const face = yield* FontLoader.use((loader) => loader.open(FONT));
-            assert.deepStrictEqual(face.at({ size: 20 }).shape(text).extents(), extents);
+            assert.deepStrictEqual((yield* FACE).at({ size: 20 }).shape(text).extents(), extents);
         }),
     );
 
@@ -327,8 +309,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('ShapedText', (methods
     ])(
         'reports a break at cluster $cluster of $text unsafe: $unsafe, as HarfBuzz flags the glyph a kern pair joins',
         Effect.fnUntraced(function* ({ text, cluster, unsafe }) {
-            const face = yield* FontLoader.use((loader) => loader.open(FONT));
-            assert.strictEqual(face.at().shape(text).isUnsafeToBreak(cluster), unsafe);
+            assert.strictEqual((yield* FACE).at().shape(text).isUnsafeToBreak(cluster), unsafe);
         }),
     );
 
@@ -339,23 +320,15 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('ShapedText', (methods
     ] as const)(
         'sets a lone mark as glyphs $glyphs under the flags $flags, on a dotted circle where the text begins there',
         Effect.fnUntraced(function* ({ flags, glyphs }) {
-            const face = yield* FontLoader.use((loader) =>
-                loader.open(
-                    sampleFont({
-                        glyphs: [
-                            { name: 'acutecomb', unicode: 0x03_01, advance: 0, left: 125, bottom: 625, right: 375, top: 750 },
-                            { name: 'dottedcircle', unicode: 0x25_cc, advance: 500, right: 500, top: 500 },
-                        ],
-                    }),
-                ),
+            const face = yield* fonts.open(
+                sampleFont({
+                    glyphs: [
+                        { name: 'acutecomb', unicode: 0x03_01, advance: 0, left: 125, bottom: 625, right: 375, top: 750 },
+                        { name: 'dottedcircle', unicode: 0x25_cc, advance: 500, right: 500, top: 500 },
+                    ],
+                }),
             );
-            assert.deepStrictEqual(
-                face
-                    .at()
-                    .shape('\u{301}', { flags })
-                    .glyphs.map(({ glyph }) => glyph),
-                [...glyphs],
-            );
+            assert.deepStrictEqual(face.at().shape('\u{301}', { flags }).glyphs.map(Struct.get('glyph')), [...glyphs]);
         }),
     );
 
@@ -366,8 +339,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('ShapedText', (methods
     ] as const)(
         'draws glyph $glyph in em units as its moveto, its linetos, and the lineto back to the start HarfBuzz adds on close, and nothing past the last glyph',
         Effect.fnUntraced(function* ({ glyph, bounds }) {
-            const face = yield* FontLoader.use((loader) => loader.open(FONT));
-            assert.deepStrictEqual(face.at().outline(glyph), Path.fromPolygons(bounds.map(rectangle)));
+            assert.deepStrictEqual((yield* FACE).at().outline(glyph), Path.fromPolygons(bounds.map(rectangle)));
         }),
     );
 
@@ -392,34 +364,29 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('ShapedText', (methods
     ] as const)(
         'places each glyph outline of $text at its pen, offset, and scale: the kerned B, the synthesized small capital, the synthesized superscript',
         Effect.fnUntraced(function* ({ text, character, bounds }) {
-            const face = yield* FontLoader.use((loader) => loader.open(FONT));
-            assert.deepStrictEqual(face.at(character).shape(text).drawing.outline(), Path.fromPolygons(bounds.map(rectangle)));
+            assert.deepStrictEqual((yield* FACE).at(character).shape(text).drawing.outline(), Path.fromPolygons(bounds.map(rectangle)));
         }),
     );
 
     methods.effect(
         'cuts a shaped text at an offset HarfBuzz marks safe into the glyphs and advance each side has when shaped alone',
         Effect.fnUntraced(function* () {
-            const font = (yield* FontLoader.use((loader) => loader.open(FONT))).at({ size: 20 });
+            const font = (yield* FACE).at({ size: 20 });
             const shaped = font.shape('BAAB');
             const before = shaped.slice(Span.between(0, 2));
             const after = shaped.slice(Span.between(2, 4));
             assert.deepStrictEqual([before.advance(), after.advance()], [font.shape('BA').advance(), font.shape('AB').advance()]);
-            assert.deepStrictEqual(
-                after.glyphs.map(({ glyph, cluster }) => ({ glyph, cluster })),
-                [
-                    { glyph: 1, cluster: 2 },
-                    { glyph: 2, cluster: 3 },
-                ],
-            );
+            assert.deepStrictEqual(after.glyphs.map(Struct.pick(['glyph', 'cluster'])), [
+                { glyph: 1, cluster: 2 },
+                { glyph: 2, cluster: 3 },
+            ]);
         }),
     );
 
     methods.effect.each([{ tracking: 0 }, { tracking: 0.125 }])(
         'sets the superiors a font holds at full size and on the baseline, tracked by $tracking em or not',
         Effect.fnUntraced(function* ({ tracking }) {
-            const face = yield* FontLoader.use((loader) => loader.open(SUPERIORS));
-            const { glyphs } = face.at({ size: 20, position: 'super', tracking }).shape('a');
+            const { glyphs } = (yield* fonts.open(SUPERIORS)).at({ size: 20, position: 'super', tracking }).shape('a');
             assert.deepStrictEqual(
                 glyphs.map(({ glyph, xAdvance, yOffset, scale }) => ({ glyph, xAdvance, yOffset, scale: [scale.x, scale.y] })),
                 [{ glyph: 2, xAdvance: 5 + tracking * 20, yOffset: 0, scale: [1, 1] }],
@@ -430,7 +397,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('ShapedText', (methods
     methods.effect(
         'takes a feature in the syntax of hb-shape beside a record, and refuses text that is no feature',
         Effect.fnUntraced(function* () {
-            const font = (yield* FontLoader.use((loader) => loader.open(FONT))).at({ size: 20 });
+            const font = (yield* FACE).at({ size: 20 });
             assert.strictEqual(font.shape('AB', { features: ['-kern'] }).advance(), font.shape('AB', { features: [{ tag: 'kern', value: 0 }] }).advance());
             assert.strictEqual(font.shape('ABAB', { features: ['kern[2:4]=0'] }).advance(), font.shape('AB').advance() + font.shape('AB', { features: ['-kern'] }).advance());
             const result = Result.try(() => font.shape('AB', { features: ['kern=?'] }));

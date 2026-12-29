@@ -32,8 +32,10 @@ class Program {
 
     readonly source: SourceCode;
     #references?: ReadonlyMap<ESTree.Node, Reference>;
+    #globals?: readonly Named[];
     #variables?: ReadonlyMap<ESTree.Node, Variable>;
     #methods?: ReadonlyMap<string | undefined, readonly Method[]>;
+    readonly #calls = new Map<string, Map<string, readonly ESTree.Node[]>>();
     #effects?: ReturnType<typeof readEffects>;
 
     constructor(source: SourceCode) {
@@ -94,18 +96,21 @@ class Program {
     }
 
     isGlobal(node: Node, ...names: readonly string[]): boolean {
-        const isNamed = (identifier: Node, globals: readonly string[]): boolean => identifier?.type === 'Identifier' && globals.includes(identifier.name) && (this.variable(identifier)?.defs.length ?? 0) === 0;
-        return isNamed(node, names) || (node?.type === 'MemberExpression' && names.includes(Node.key(node) ?? '') && isNamed(node.object, [...HOSTS]));
+        const identifier = node?.type === 'MemberExpression' ? node.object : node;
+        return identifier?.type === 'Identifier' && (node === identifier ? names.includes(identifier.name) : HOSTS.has(identifier.name) && names.includes(Node.key(node) ?? '')) && (this.variable(identifier)?.defs.length ?? 0) === 0;
     }
 
     globals(names: ReadonlySet<string>): readonly Named[] {
-        const resolve = (entry: Named): readonly Named[] => (HOSTS.has(entry.name) && !names.has(entry.name) ? this.accesses(entry.node).flatMap(resolve) : [entry]);
-        return this.#referenced
+        this.#globals ??= this.#referenced
             .values()
             .filter(({ resolved }) => (resolved?.defs.length ?? 0) === 0)
-            .flatMap(({ identifier }) => resolve({ node: identifier, name: identifier.name }))
-            .filter(({ name }) => names.has(name))
+            .map(({ identifier }) => ({ node: identifier, name: identifier.name }))
             .toArray();
+        const resolve = (entry: Named): readonly Named[] => (HOSTS.has(entry.name) && !names.has(entry.name) ? this.accesses(entry.node).flatMap(resolve) : [entry]);
+        return this.#globals
+            .filter(({ name }) => names.has(name) || HOSTS.has(name))
+            .flatMap(resolve)
+            .filter(({ name }) => names.has(name));
     }
 
     methods(...names: readonly string[]): readonly Method[] {
@@ -214,9 +219,12 @@ class Program {
     isSame(left: ESTree.Node, right: ESTree.Node): boolean {
         const value = this.value(left);
         const other = value === undefined ? undefined : this.value(right);
-        const ours = this.source.getTokens(left);
-        const theirs = this.source.getTokens(right);
-        return (value !== undefined && other !== undefined && Object.is(value.value, other.value)) || (ours.length === theirs.length && ours.every((token, position) => theirs[position]?.type === token.type && theirs[position].value === token.value));
+        const sameTokens = () => {
+            const ours = this.source.getTokens(left);
+            const theirs = this.source.getTokens(right);
+            return ours.length === theirs.length && ours.every((token, position) => theirs[position]?.type === token.type && theirs[position].value === token.value);
+        };
+        return (value !== undefined && other !== undefined && Object.is(value.value, other.value)) || sameTokens();
     }
 
     fields(input: Node): readonly (Field | undefined)[] {
@@ -239,8 +247,8 @@ class Program {
                     }),
                 Identifier: () => (this.definition(node)?.node.type === 'ImportNamespaceSpecifier' ? [undefined, { node: expression, value: expression, isAccessor: false }] : [undefined]),
             });
-            const target = this.origin(first, 'unescaped');
-            const isPlain = Node.isCallable(target) || Node.as(target, 'ObjectExpression')?.properties.every((property) => property.type === 'Property' && property.kind === 'init' && ![undefined, '__proto__'].includes(this.key(property))) === true;
+            const target = method === 'assign' || method === 'fromEntries' ? this.origin(first, 'unescaped') : undefined;
+            const isPlain = method === 'assign' && (Node.isCallable(target) || Node.as(target, 'ObjectExpression')?.properties.every((property) => property.type === 'Property' && property.kind === 'init' && ![undefined, '__proto__'].includes(this.key(property))) === true);
             const pairs = method === 'fromEntries' && rest.length === 0 ? Node.as(target, 'ArrayExpression')?.elements : undefined;
             const pairFields = pairs?.map((entry) => {
                 const pair = this.literal(entry, 'ArrayExpression');
@@ -248,7 +256,7 @@ class Program {
                 const keyValue = this.value(key);
                 return pair === undefined || keyValue === undefined || value === null || value === undefined || value.type === 'SpreadElement' || others.length > 0 ? undefined : { key: String(keyValue.value), node: pair, value, isAccessor: false };
             });
-            const assignedFields = method === 'assign' && isPlain ? [first, ...rest].flatMap(copyFields) : undefined;
+            const assignedFields = isPlain ? [first, ...rest].flatMap(copyFields) : undefined;
             return read ?? assignedFields ?? pairFields ?? (method === 'freeze' && rest.length === 0 ? again(first) : [undefined]);
         })(input);
     }
@@ -412,7 +420,8 @@ class Program {
     }
 
     calls(module: string, name: string): readonly ESTree.Node[] {
-        return (this.effects.modules.get(module) ?? []).flatMap(([node, member]) => (member.name === name ? [this.application(node)?.node ?? node] : []));
+        const calls = this.#calls.getOrInsertComputed(module, () => new Map());
+        return calls.getOrInsertComputed(name, () => (this.effects.modules.get(module) ?? []).flatMap(([node, member]) => (member.name === name ? [this.application(node)?.node ?? node] : [])));
     }
 
     #apply(node: ESTree.Node, operation: ESTree.Node, subject?: ESTree.Node, rest: readonly ESTree.Node[] = []): Step {

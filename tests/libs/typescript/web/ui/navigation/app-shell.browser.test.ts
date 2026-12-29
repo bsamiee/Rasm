@@ -1,6 +1,7 @@
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/ui.css';
 import { assert, expect, it } from '@effect/vitest';
+import { actWhenDrawn } from '@rasm/testing/web/act-when-drawn';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
@@ -32,22 +33,9 @@ const Album = Html.component({ name: 'Album', model: Schema.Struct({ page: Page,
 const openShell = (state: keyof typeof AppShellCases, width = 900, height = 700) => openCase(AppShellCases[state], { width, height, tag: 'div' });
 
 const openShellThen = Effect.fnUntraced(function* <A>(state: keyof typeof AppShellCases, act: () => A) {
-    const { promise, resolve } = Promise.withResolvers<A>();
-    const observer = yield* Effect.acquireRelease(
-        Effect.sync(
-            () =>
-                new MutationObserver(() => {
-                    (document.querySelector('[data-app-shell]') === null ? [] : [act]).forEach((first) => {
-                        observer.disconnect();
-                        resolve(first());
-                    });
-                }),
-        ),
-        (watching) => Effect.sync(() => watching.disconnect()),
-    );
-    observer.observe(document.body, { childList: true, subtree: true });
+    const { answer } = yield* actWhenDrawn('[data-app-shell]', act);
     yield* openShell(state, 400, 500);
-    return yield* Effect.promise(() => promise);
+    return yield* answer;
 });
 
 const sheets = page.getByRole('navigation', { name: 'Sheets', includeHidden: true });

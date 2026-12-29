@@ -28,14 +28,19 @@ const strokes = Effect.acquireRelease(
     ),
 );
 
+const actions = <R>(context: Context.Context<R>) => {
+    const provide = Effect.provideContext(context);
+    return { provide, fork: <A, E, Services>(operation: Effect.Effect<A, E, Services>) => provide(Effect.forkChild(operation, { startImmediately: true })) };
+};
+
 const TestApp = {
     headless: Effect.fnUntraced(function* <Model, Msg, Events, Props, R>(start: Effect.Effect<OpenTuiPlay.OpenTuiPlay<Model, Msg, Events, Props>, Play.StepError, R>, options: Parameters<typeof TuiHost.layerHeadless>[0] = {}) {
         const context = yield* TuiHost.layerHeadless({ ...STAGE, ...options }).pipe(Layer.provideMerge(TestOpenTuiEvents.layer), Layer.provideMerge(TestHost.layer()), Layer.build, Effect.orDie);
-        const provide = Effect.provideContext(context);
-        const root = yield* provide(start);
-        const overlay = yield* provide(OpenTuiPlay.make(TuiOverlay.Root, {}));
+        const app = actions(context);
+        const root = yield* app.provide(start);
+        const overlay = yield* app.provide(OpenTuiPlay.make(TuiOverlay.Root, {}));
         const parse = yield* strokes;
-        return { root, overlay, provide, events: Context.get(context, TestOpenTuiEvents.TestOpenTuiEvents), press: (keys: string) => Effect.forEach(parse(keys), ({ name, ...modifiers }) => root.pressKey(name, modifiers), { discard: true }) };
+        return { root, overlay, ...app, events: Context.get(context, TestOpenTuiEvents.TestOpenTuiEvents), press: (keys: string) => Effect.forEach(parse(keys), ({ name, ...modifiers }) => root.pressKey(name, modifiers), { discard: true }) };
     }),
 
     rendered: Effect.fnUntraced(function* <Name extends string, Props, Model, Msg, Events, R, V extends View.Elements, L, RP = never>(
@@ -50,7 +55,7 @@ const TestApp = {
         const clipboard: Parameters<typeof TestOpenTuiEvents.makeClipboard>[0] & {} = new Map();
         const events = MutableRef.make(Chunk.empty<Events>());
         const context = yield* Layer.build(TuiHost.layerRenderer(setup.renderer, { clipboard: () => TestOpenTuiEvents.makeClipboard(clipboard), ...options, theme: Result.getOrThrow(TuiTheme.of(theme)) })).pipe(Effect.orDie);
-        const provide = Effect.provideContext(context);
+        const app = actions(context);
         const parse = yield* strokes;
         const settle = Effect.promise(() => setup.flush());
         const act = (step: () => unknown) => Effect.promise(() => Promise.try(step)).pipe(Effect.andThen(settle));
@@ -61,7 +66,7 @@ const TestApp = {
                 .map((row) => row.trimEnd()),
         );
         const find = (text: string) => Effect.map(rows, (currentRows) => currentRows.flatMap((row, y) => Array.filter([{ x: row.indexOf(text), y }], ({ x }) => x >= 0)));
-        const root = yield* provide(
+        const root = yield* app.provide(
             Renderer.mount(component, props, setup.renderer.root, {
                 onEmit: (event) => {
                     MutableRef.update(events, Chunk.append(event));
@@ -72,7 +77,7 @@ const TestApp = {
         return {
             root,
             setup,
-            provide,
+            ...app,
             act,
             rows,
             find,

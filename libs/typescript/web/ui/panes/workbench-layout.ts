@@ -1,4 +1,4 @@
-import { Array, Number, Order, Record, Schema, Struct } from 'effect';
+import { Array, Option, Order, Record, Schema, Struct } from 'effect';
 import { SplitTree } from '#/panes/split-tree';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -33,33 +33,27 @@ const insertTab = ({ tabs, history }: Group, tab: Tab, before?: string): Group =
     return normalizeGroup({ tabs: others.toSpliced(index === -1 ? others.length : index, 0, tab), history: [...history, tab.id], forward: [] });
 };
 
-const removeTab = (group: Group, tab: string): Group => {
-    const { tabs, history, forward } = group;
-    const index = tabs.findIndex(({ id }) => id === tab);
-    const others = tabs.filter(({ id }) => id !== tab);
-    const next = history.at(-1) === tab ? others.slice(Number.min(index, others.length - 1)).slice(0, 1) : [];
-    return index === -1 ? group : normalizeGroup({ tabs: others, history: [...history, ...next.map(Struct.get('id'))], forward });
+const removeTab = ({ tabs, history, forward }: Group, index: number): Group => {
+    const id = tabs[index]?.id;
+    const others = tabs.toSpliced(index, 1);
+    const next = history.at(-1) === id ? (others[index] ?? others.at(-1)) : undefined;
+    return normalizeGroup({ tabs: others, history: next === undefined ? history : [...history, next.id], forward });
 };
 
 class WorkbenchLayout extends Schema.Class<WorkbenchLayout, { readonly WorkbenchLayout: unique symbol }>('WorkbenchLayout')({ tree: SplitTree, groups: Schema.Record(Schema.String, Group), active: Schema.NullOr(Schema.String), closedTabs: Schema.Array(Closed) }) {
     static readonly fromSizes = (sizes: Readonly<Record<string, number>>, fixedPanes: readonly string[] = []): WorkbenchLayout => {
         const panes = Struct.keys(sizes);
         const tabbedPanes = panes.filter((pane) => !fixedPanes.includes(pane));
-        return WorkbenchLayout.make({ tree: SplitTree.fromSizes(Record.toEntries(sizes)), groups: Record.fromIterableWith(tabbedPanes, (pane) => [pane, { tabs: [], history: [], forward: [] }]), active: tabbedPanes[0] ?? panes[0] ?? null, closedTabs: [] });
+        return WorkbenchLayout.make({ tree: SplitTree.fromSizes(Record.toEntries(sizes)), groups: Struct.Record(tabbedPanes, { tabs: [], history: [], forward: [] }), active: tabbedPanes[0] ?? panes[0] ?? null, closedTabs: [] });
     };
 
     static readonly restore = (previous: WorkbenchLayout, current: WorkbenchLayout): WorkbenchLayout => {
         const [firstPane] = Struct.keys(previous.groups);
         const owners = new Map(Record.toEntries(previous.groups).flatMap(([owner, group]) => group.tabs.map(({ id }) => [id, owner] as const)));
-        const tabs = Record.toEntries(current.groups).flatMap(([pane, group]) => group.tabs.map((tab) => ({ tab, pane, isSelected: group.history.at(-1) === tab.id })));
-        const tabOwners = tabs.flatMap(({ tab, pane, isSelected }) => {
-            const currentPane = pane in previous.groups ? pane : firstPane;
-            return Array.fromNullishOr(owners.get(tab.id) ?? currentPane).map((owner) => ({ tab, owner, isSelected }));
-        });
-        const indicesIn = (owner: string) => new Map(previous.groups[owner]?.tabs.map(({ id }, index) => [id, index]));
-        const byOwner = Map.groupBy(tabOwners, Struct.get('owner'));
-        const groups = Record.map(previous.groups, ({ history, forward }, owner) => {
-            const indices = indicesIn(owner);
+        const assignments = Record.toEntries(current.groups).flatMap(([pane, { tabs, history }]) => tabs.map((tab) => ({ tab, owner: owners.get(tab.id) ?? (pane in previous.groups ? pane : firstPane), isSelected: history.at(-1) === tab.id })));
+        const byOwner = Map.groupBy(assignments, Struct.get('owner'));
+        const groups = Record.map(previous.groups, ({ tabs, history, forward }, owner) => {
+            const indices = new Map(tabs.map(({ id }, index) => [id, index]));
             const paneTabs = byOwner.get(owner) ?? [];
             const previousIndices = paneTabs.flatMap(({ tab }) => Array.fromNullishOr(indices.get(tab.id)));
             const isInOrder = previousIndices.every((index, position) => index > (previousIndices[position - 1] ?? -1));
@@ -94,8 +88,16 @@ class WorkbenchLayout extends Schema.Class<WorkbenchLayout, { readonly Workbench
         return Record.values(this.groups).flatMap(Struct.get('tabs'));
     }
 
+    #locate(id: string) {
+        return Array.findFirst(Record.toEntries(this.groups), ([pane, group]) => Array.findFirst(group.tabs, (tab, index) => (tab.id === id ? Option.some({ pane, group, tab, index }) : Option.none())));
+    }
+
+    #target(pane?: string) {
+        return Array.findFirst([pane, this.active, ...Struct.keys(this.groups)], (name) => (name === null || name === undefined ? Option.none() : Option.map(Record.get(this.groups, name), (group) => ({ pane: name, group }))));
+    }
+
     owner(tab: string): string | undefined {
-        return Struct.keys(this.groups).find((pane) => this.groups[pane]?.tabs.some(({ id }) => id === tab));
+        return Option.getOrUndefined(Option.map(this.#locate(tab), Struct.get('pane')));
     }
 
     selected(pane: string | null = this.active): Tab | undefined {
@@ -168,65 +170,59 @@ class WorkbenchLayout extends Schema.Class<WorkbenchLayout, { readonly Workbench
     // --- [TABS]
 
     open(document: string, { pane, kind = 'regular', side }: { readonly pane?: string; readonly kind?: Tab['kind']; readonly side?: typeof SplitTree.Side.Type } = {}): WorkbenchLayout {
-        const target = [...Array.fromNullishOr(pane), ...Array.fromNullishOr(this.active), ...Struct.keys(this.groups)].find((name) => name in this.groups);
-        const group = target === undefined ? undefined : this.groups[target];
-        const openTab = side === undefined ? [...(group?.tabs ?? []), ...this.tabs].find((tab) => tab.document === document) : undefined;
-        const tab: Tab = { id: uniqueName(document, (id) => this.owner(id) !== undefined), document, kind };
-        const insert = (name: string, current: Group) => {
-            const preview = kind === 'preview' ? current.tabs.find((other) => other.kind === 'preview') : undefined;
-            const layout = this.#withGroup(name, insertTab(preview === undefined ? current : removeTab(current, preview.id), tab)).reveal(name);
-            return side === undefined ? layout : layout.moveTab(tab.id, { referencePane: name, side });
-        };
-        const layout = target === undefined || group === undefined ? this : insert(target, group);
-        return openTab === undefined ? layout : this.selectTab(openTab.id);
+        return Option.match(this.#target(pane), {
+            onNone: () => this,
+            onSome: ({ pane: name, group }) => {
+                const existing = (tab: Tab) => tab.document === document;
+                const opened = side === undefined ? (group.tabs.find(existing) ?? this.tabs.find(existing)) : undefined;
+                const insert = () => {
+                    const tab = { id: uniqueName(document, (id) => this.owner(id) !== undefined), document, kind };
+                    const preview = kind === 'preview' ? group.tabs.findIndex((other) => other.kind === 'preview') : -1;
+                    const layout = this.#withGroup(name, insertTab(preview === -1 ? group : removeTab(group, preview), tab)).reveal(name);
+                    return side === undefined ? layout : layout.moveTab(tab.id, { referencePane: name, side });
+                };
+                return opened === undefined ? insert() : this.selectTab(opened.id);
+            },
+        });
     }
 
-    selectTab(tab: string): WorkbenchLayout {
-        const pane = this.owner(tab);
-        const group = pane === undefined ? undefined : this.groups[pane];
-        const isSelected = group?.history.at(-1) === tab;
-        return pane === undefined || group === undefined ? this : this.#withGroup(pane, isSelected ? group : { ...group, history: [...group.history, tab], forward: [] }).reveal(pane);
+    selectTab(id: string): WorkbenchLayout {
+        return Option.match(this.#locate(id), { onNone: () => this, onSome: ({ pane, group }) => (group.history.at(-1) === id ? this : this.#withGroup(pane, { ...group, history: [...group.history, id], forward: [] })).reveal(pane) });
     }
 
     closeTab(id: string, { limit = 10 }: { readonly limit?: number } = {}): WorkbenchLayout {
-        const pane = this.owner(id);
-        const group = pane === undefined ? undefined : this.groups[pane];
-        const index = group?.tabs.findIndex((tab) => tab.id === id) ?? -1;
-        const tab = group?.tabs[index];
-        const canClose = tab !== undefined && tab.kind !== 'pinned';
-        return pane === undefined || group === undefined || !canClose ? this : this.#with({ groups: { ...this.groups, [pane]: removeTab(group, id) }, closedTabs: Array.take([{ tab, pane, index }, ...this.closedTabs], limit) }).#normalize();
+        return Option.match(
+            Option.filter(this.#locate(id), ({ tab }) => tab.kind !== 'pinned'),
+            { onNone: () => this, onSome: ({ group, ...closed }) => this.#with({ groups: { ...this.groups, [closed.pane]: removeTab(group, closed.index) }, closedTabs: Array.take([closed, ...this.closedTabs], limit) }).#normalize() },
+        );
     }
 
     reopenTab(): WorkbenchLayout {
         const [latest, ...closedTabs] = this.closedTabs;
-        const pane = [...Array.fromNullishOr(latest?.pane), ...Array.fromNullishOr(this.active), ...Struct.keys(this.groups)].find((name) => name in this.groups);
-        const group = pane === undefined ? undefined : this.groups[pane];
-        const canReopen = latest !== undefined && this.owner(latest.tab.id) === undefined;
-        const next = pane === latest?.pane ? group?.tabs[latest?.index ?? -1]?.id : undefined;
-        return !canReopen || pane === undefined || group === undefined ? this.#with({ closedTabs }) : this.#with({ groups: { ...this.groups, [pane]: insertTab(group, latest.tab, next) }, closedTabs }).reveal(pane);
+        const layout = this.#with({ closedTabs });
+        return latest === undefined || this.owner(latest.tab.id) !== undefined ? layout : Option.match(this.#target(latest.pane), { onNone: () => layout, onSome: ({ pane, group }) => layout.#withGroup(pane, insertTab(group, latest.tab, pane === latest.pane ? group.tabs[latest.index]?.id : undefined)).reveal(pane) });
     }
 
     setTabKind(id: string, kind: Tab['kind']): WorkbenchLayout {
-        const pane = this.owner(id);
-        const group = pane === undefined ? undefined : this.groups[pane];
-        return pane === undefined || group === undefined ? this : this.#withGroup(pane, normalizeGroup({ ...group, tabs: group.tabs.map((tab) => (tab.id === id ? { ...tab, kind } : tab)) }));
+        return Option.match(this.#locate(id), { onNone: () => this, onSome: ({ pane, group, index, tab }) => this.#withGroup(pane, normalizeGroup({ ...group, tabs: group.tabs.with(index, { ...tab, kind }) })) });
     }
 
     moveTab(id: string, destination: { readonly pane: string; readonly before?: string } | { readonly referencePane: string; readonly side: typeof SplitTree.Side.Type }): WorkbenchLayout {
-        const isSplit = 'referencePane' in destination;
-        const source = this.owner(id);
-        const sourceGroup = source === undefined ? undefined : this.groups[source];
-        const tab = sourceGroup?.tabs.find((other) => other.id === id);
-        const target = isSplit ? uniqueName(destination.referencePane, (name) => this.tree.panes.includes(name)) : destination.pane;
-        const targetGroup = isSplit ? { tabs: [], history: [], forward: [] } : this.groups[target];
-        const tree = isSplit ? this.tree.insert(target, destination) : this.tree;
-        const isOnlyTab = isSplit && source === destination.referencePane && sourceGroup?.tabs.length === 1;
-        const move = (from: string, fromGroup: Group, toGroup: Group, movedTab: Tab) => ({ ...this.groups, [from]: removeTab(fromGroup, id), [target]: insertTab(from === target ? fromGroup : toGroup, movedTab, isSplit ? undefined : destination.before) });
-        return source === undefined || sourceGroup === undefined || targetGroup === undefined || tab === undefined || isOnlyTab
-            ? this
-            : this.#with({ tree, groups: move(source, sourceGroup, targetGroup, tab), active: target })
-                  .#normalize()
-                  .reveal(target);
+        return Option.match(this.#locate(id), {
+            onNone: () => this,
+            onSome: ({ pane, group, tab, index }) => {
+                const isSplit = 'referencePane' in destination;
+                const target = isSplit ? uniqueName(destination.referencePane, (name) => this.tree.panes.includes(name)) : destination.pane;
+                const targetGroup = isSplit ? { tabs: [], history: [], forward: [] } : this.groups[target];
+                const tree = isSplit ? this.tree.insert(target, destination) : this.tree;
+                const blocked = isSplit && (tree === this.tree || (pane === destination.referencePane && group.tabs.length === 1));
+                return blocked || targetGroup === undefined
+                    ? this
+                    : this.#with({ tree, groups: { ...this.groups, [pane]: removeTab(group, index), [target]: insertTab(targetGroup, tab, isSplit ? undefined : destination.before) }, active: target })
+                          .#normalize()
+                          .reveal(target);
+            },
+        });
     }
 
     navigate(offset: 1 | -1, pane: string | null = this.active): WorkbenchLayout {
@@ -238,7 +234,16 @@ class WorkbenchLayout extends Schema.Class<WorkbenchLayout, { readonly Workbench
     }
 
     filterDocuments(predicate: (document: string) => boolean): WorkbenchLayout {
-        const groups = Record.map(this.groups, (group) => Array.reduce(group.tabs, group, (remaining, { id, document }) => (predicate(document) ? remaining : removeTab(remaining, id))));
+        const groups = Record.map(this.groups, (group) =>
+            Array.reduce(group.tabs, group, (remaining, tab) =>
+                predicate(tab.document)
+                    ? remaining
+                    : removeTab(
+                          remaining,
+                          remaining.tabs.findIndex(({ id }) => id === tab.id),
+                      ),
+            ),
+        );
         return this.#with({ groups, closedTabs: this.closedTabs.filter(({ tab }) => predicate(tab.document)) }).#normalize();
     }
 }

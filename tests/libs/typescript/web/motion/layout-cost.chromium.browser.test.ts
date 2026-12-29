@@ -1,12 +1,7 @@
-import '@rasm/web-motion/styles/motion.css';
 import { assert, expect, it } from '@effect/vitest';
 import { animationsOf } from '@rasm/testing/web/animations-of';
-import { attachElement } from '@rasm/testing/web/attach-element';
 import { countLayouts } from '@rasm/testing/web/count-layouts';
-import { MotionScheme } from '@rasm/web-motion/scheme';
-import { Transition } from '@rasm/web-motion/transition';
 import { Array, Effect } from 'effect';
-import { BrowserCase } from 'effect/ui/html/testing';
 import type { Case } from 'effect/ui/testing';
 import { page, userEvent } from 'vitest/browser';
 import { ArrangementCases } from '#/arrangement.cases';
@@ -14,6 +9,7 @@ import { DisclosureCases } from '#/disclosure.cases';
 import { EmphasisCases } from '#/emphasis.cases';
 import { LayoutTransitionCases } from '#/layout-transition.cases';
 import { MarqueeCases } from '#/marquee.cases';
+import { motion } from '#/mount.browser';
 import { PresenceCases } from '#/presence.cases';
 import { TextTransitionCases } from '#/text/transition.cases';
 
@@ -40,9 +36,7 @@ const cases: readonly { readonly move: string; readonly state: Case.Case<Case.An
 it.effect.each(cases)(
     'lays out no frame of $move',
     Effect.fnUntraced(function* ({ state, press }) {
-        yield* attachElement('style', { textContent: MotionScheme.of({ transition: Transition.bezier('10 minutes', [0.4, 0, 0.6, 1]) }).toCss() });
-        const container = yield* attachElement('main');
-        yield* BrowserCase.mount(state, container);
+        const container = yield* motion.measured(state);
         const moves = animationsOf(container);
         yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: press, exact: true })));
         yield* Effect.promise(() => expect.poll(() => container.getAnimations({ subtree: true }).length).toBeGreaterThan(0));

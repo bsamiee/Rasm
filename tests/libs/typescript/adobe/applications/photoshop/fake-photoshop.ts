@@ -2,7 +2,7 @@ import { layer } from '@effect/vitest';
 import { Photoshop } from '@rasm/photoshop/application';
 import { fakeRequire } from '@rasm/testing-adobe/fake-require';
 import { fakeUxpHost } from '@rasm/testing-adobe/fake-uxp-host';
-import { Array, Context, Deferred, Effect, Layer, MutableRef, Option, Record, Schema, UndefinedOr } from 'effect';
+import { Array, Context, Deferred, Effect, type Layer, MutableRef, Option, Record, Schema, UndefinedOr } from 'effect';
 import type { constants } from 'photoshop';
 import type { ActionDescriptor, HistoryStateInfo, ResumeHistorySuspensionOptions } from 'photoshop/dom/CoreModules';
 import type { imaging } from 'photoshop/dom/ImagingModule';
@@ -290,8 +290,7 @@ class FakePhotoshop extends Context.Service<FakePhotoshop>()('@rasm/test-photosh
         };
     }),
 }) {
-    static readonly host: Layer.Layer<FakePhotoshop> = Layer.effect(this, this.make);
-    static readonly layer: Layer.Layer<Photoshop | FakePhotoshop, Layer.Error<typeof Photoshop.layer>> = Photoshop.layer.pipe(Layer.provideMerge(Layer.merge(this.host, fakeUxpHost)));
+    static readonly layer: Layer.Layer<Photoshop | FakePhotoshop, Layer.Error<typeof Photoshop.layer>> = fakeUxpHost.application(this, Photoshop.layer);
     static readonly suite = layer(this.layer, { buildPerTest: true });
 }
 

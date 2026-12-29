@@ -5,7 +5,7 @@ import { scrollContainers } from '@rasm/web-interaction/scroll/containers';
 import { Array, Duration, Effect, MutableRef, Option, Queue, Record, Scheduler, Schema, Stream } from 'effect';
 import { Mount, Router, UiSchema, View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
-import { Progress, VirtualKeyboard } from 'effect/ui/kit';
+import { ListNavigation, Progress, VirtualKeyboard } from 'effect/ui/kit';
 import { Icon } from '#/display/icon';
 import type { Localized } from '#/localized';
 import { Part } from '#/part';
@@ -83,117 +83,106 @@ const followLayout = (node: HTMLElement) =>
         Effect.sync,
     );
 
-const followKeyboard = (node: HTMLElement) =>
-    VirtualKeyboard.watch(node).pipe(
-        Stream.tap((band) =>
-            Effect.sync(() => {
-                node.style.setProperty('--keyboard-inset', `${band?.inset ?? 0}px`);
-            }),
-        ),
-        Stream.drain,
+const followScroll = (node: HTMLElement, signal: AbortSignal) => {
+    const start = scrollerOf(node)?.scrollTop ?? 0;
+    const last = MutableRef.make({ top: start, turn: start, isDown: false });
+    const follow = (scroller: Element) => {
+        const top = Math.max(0, scroller.scrollTop);
+        const { turn, isDown } = MutableRef.updateAndGet(last, (previous) => {
+            const isDescending = top === previous.top ? previous.isDown : top > previous.top;
+            return { top, isDown: isDescending, turn: isDescending === previous.isDown ? previous.turn : previous.top };
+        });
+        landmarksOf(node).forEach((landmark) => {
+            landmark.toggleAttribute('data-away', isDown && (Object.hasOwn(landmark.dataset, 'away') || top - turn > landmark.offsetHeight));
+        });
+    };
+    node.ownerDocument.addEventListener(
+        'scroll',
+        ({ target }) => {
+            const scroller = target instanceof Document ? target.scrollingElement : target;
+            Option.map(
+                Option.liftPredicate(scroller, (element): element is Element => element instanceof Element && element.contains(node)),
+                follow,
+            );
+        },
+        { capture: true, passive: true, signal },
     );
+};
 
-const followScroll = (node: HTMLElement) =>
-    Effect.map(Effect.abortSignal, (signal) => {
-        const start = scrollerOf(node)?.scrollTop ?? 0;
-        const last = MutableRef.make({ top: start, turn: start, isDown: false });
-        const follow = (scroller: Element) => {
-            const top = Math.max(0, scroller.scrollTop);
-            const { turn, isDown } = MutableRef.updateAndGet(last, (previous) => {
-                const isDescending = top === previous.top ? previous.isDown : top > previous.top;
-                return { top, isDown: isDescending, turn: isDescending === previous.isDown ? previous.turn : previous.top };
-            });
-            landmarksOf(node).forEach((landmark) => {
-                landmark.toggleAttribute('data-away', isDown && (Object.hasOwn(landmark.dataset, 'away') || top - turn > landmark.offsetHeight));
-            });
-        };
-        node.ownerDocument.addEventListener(
-            'scroll',
-            ({ target }) => {
-                const scroller = target instanceof Document ? target.scrollingElement : target;
-                Option.map(
-                    Option.liftPredicate(scroller, (element): element is Element => element instanceof Element && element.contains(node)),
-                    follow,
-                );
-            },
-            { capture: true, passive: true, signal },
-        );
-    });
-
-const followFocus = (node: HTMLElement) => {
-    const lastFocused = new Map<HTMLElement, HTMLElement>();
+const followFocus = (node: HTMLElement, signal: AbortSignal) => {
+    const lastFocused = new WeakMap<HTMLElement, HTMLElement>();
     const move = (offset: 1 | -1) => {
         const landmarks = landmarksOf(node);
         const current = landmarks.findIndex((landmark) => landmark.contains(node.ownerDocument.activeElement));
-        const start = current === -1 && offset === -1 ? 0 : current;
-        const next = landmarks[(start + offset + landmarks.length) % landmarks.length];
+        const next = landmarks[ListNavigation.step(current, landmarks.length - 1, offset)];
         const previous = next === undefined ? undefined : lastFocused.get(next);
         (previous?.checkVisibility() === true && next?.contains(previous) === true ? previous : next)?.focus();
     };
-    return Effect.flatMap(Effect.abortSignal, (signal) => {
-        node.addEventListener(
-            'focusin',
-            ({ target }) => {
-                Option.gen(function* () {
-                    const element = yield* Option.liftPredicate(target, (value) => value instanceof HTMLElement);
-                    const landmark = yield* Array.findFirst(landmarksOf(node), (region) => region.contains(element));
-                    return lastFocused.set(landmark, element);
-                });
-            },
-            { signal },
-        );
-        return Effect.map(Shortcuts.listen({ next: { hotkey: 'F6' }, previous: { hotkey: 'Shift+F6' } }, { accepts: () => isForeground(node) }), (presses) => Stream.drain(Stream.tap(presses, ({ id }) => Effect.sync(() => move(id === 'next' ? 1 : -1)))));
-    });
-};
-
-const followPresses = Effect.fnUntraced(function* (node: HTMLElement) {
-    const signal = yield* Effect.abortSignal;
-    const router = yield* Effect.serviceOption(Router.Router);
-    const hrefs = yield* Queue.unbounded<string>();
     node.addEventListener(
-        'click',
-        (event) => {
-            const { target, button, metaKey, ctrlKey, shiftKey, altKey, defaultPrevented } = event;
-            const isPlain = button === 0 && !(metaKey || ctrlKey || shiftKey || altKey || defaultPrevented);
-            const link = isPlain && target instanceof Element ? target.closest('a') : null;
-            const isRouted = node.matches('[data-path="own"]') && Option.isSome(router) && link?.origin === location.origin && !link.hasAttribute('download') && !link.relList.contains('external') && ['', '_self'].includes(link.target);
-            const href = link?.getAttribute('href') ?? '';
-            const region = href.startsWith('#') && (isRouted || link?.matches('[data-skip-link]') === true) ? node.ownerDocument.getElementById(href.slice(1)) : null;
-            (isRouted || region !== null ? event : undefined)?.preventDefault();
-            region?.scrollIntoView({ block: 'start' });
-            region?.focus({ preventScroll: true });
-            Queue.offerAllUnsafe(hrefs, isRouted && region === null ? [href] : []);
+        'focusin',
+        ({ target }) => {
+            Option.gen(function* () {
+                const element = yield* Option.liftPredicate(target, (value) => value instanceof HTMLElement);
+                const landmark = yield* Array.findFirst(landmarksOf(node), (region) => region.contains(element));
+                return lastFocused.set(landmark, element);
+            });
         },
         { signal },
     );
-    return Stream.fromQueue(hrefs).pipe(
-        Stream.mapEffect((href) => Option.match(router, { onNone: () => Effect.void, onSome: ({ navigate }) => navigate(href) })),
-        Stream.drain,
-    );
-});
-
-const followLoading = (delay: Duration.Duration) =>
-    Effect.serviceOption(Router.Router).pipe(
-        Effect.map(
-            Option.match({
-                onNone: () => Stream.empty,
-                onSome: ({ changes, settled }) =>
-                    Stream.zipLatestWith(changes, settled, ({ seq }, { location: { seq: settledSeq } }) => seq > settledSeq).pipe(
-                        Stream.changes,
-                        Stream.switchMap((loading) => (loading ? Stream.fromEffect(Effect.as(Effect.sleep(delay), loading)) : Stream.succeed(loading))),
-                        Stream.map((loading) => Message.ChangedLoading({ loading })),
-                    ),
-            }),
-        ),
-        Stream.unwrap,
-    );
+    return Shortcuts.listen({ next: { hotkey: 'F6' }, previous: { hotkey: 'Shift+F6' } }, { accepts: () => isForeground(node), act: (id) => move(id === 'next' ? 1 : -1) });
+};
 
 const Follow = Mount.makeStream('AppShellFollow', { args: { loadingDelay: Props.fields.loadingDelay } }, (node: HTMLElement, _args, changes) =>
-    Effect.all([followFocus(node), followPresses(node), followLayout(node), followScroll(node)]).pipe(
-        Effect.map(([focusMoves, navigations]) => Stream.mergeAll([focusMoves, navigations, followKeyboard(node), Stream.switchMap(changes, ({ loadingDelay }) => followLoading(loadingDelay))], { concurrency: 'unbounded' })),
-        Effect.provideService(Scheduler.PreventSchedulerYield, true),
-        Stream.unwrap,
-    ),
+    Effect.gen(function* () {
+        const signal = yield* Effect.abortSignal;
+        const focusMoves = yield* followFocus(node, signal);
+        const router = yield* Effect.serviceOption(Router.Router);
+        const hrefs = yield* Queue.unbounded<string>();
+        node.addEventListener(
+            'click',
+            (event) => {
+                const { target, button, metaKey, ctrlKey, shiftKey, altKey, defaultPrevented } = event;
+                const isPlain = button === 0 && !(metaKey || ctrlKey || shiftKey || altKey || defaultPrevented);
+                const link = isPlain && target instanceof Element ? target.closest('a') : null;
+                const isRouted = node.matches('[data-path="own"]') && Option.isSome(router) && link?.origin === location.origin && !link.hasAttribute('download') && !link.relList.contains('external') && ['', '_self'].includes(link.target);
+                const href = link?.getAttribute('href') ?? '';
+                const region = href.startsWith('#') && (isRouted || link?.matches('[data-skip-link]') === true) ? node.ownerDocument.getElementById(href.slice(1)) : null;
+                (isRouted || region !== null ? event : undefined)?.preventDefault();
+                region?.scrollIntoView({ block: 'start' });
+                region?.focus({ preventScroll: true });
+                Queue.offerAllUnsafe(hrefs, isRouted && region === null ? [href] : []);
+            },
+            { signal },
+        );
+        yield* followLayout(node);
+        followScroll(node, signal);
+        const routes = Option.match(router, {
+            onNone: () => Stream.empty,
+            onSome: (service) => {
+                const navigations = Stream.fromQueue(hrefs).pipe(
+                    Stream.mapEffect((href) => service.navigate(href)),
+                    Stream.drain,
+                );
+                const loadingChanges = Stream.switchMap(changes, ({ loadingDelay }) =>
+                    Stream.zipLatestWith(service.changes, service.settled, ({ seq }, { location: { seq: settledSeq } }) => seq > settledSeq).pipe(
+                        Stream.changes,
+                        Stream.switchMap((active) => (active ? Stream.fromEffect(Effect.as(Effect.sleep(loadingDelay), active)) : Stream.succeed(active))),
+                        Stream.map((loading) => Message.ChangedLoading({ loading })),
+                    ),
+                );
+                return Stream.merge(navigations, loadingChanges);
+            },
+        });
+        const keyboard = VirtualKeyboard.watch(node).pipe(
+            Stream.tap((band) =>
+                Effect.sync(() => {
+                    node.style.setProperty('--keyboard-inset', `${band?.inset ?? 0}px`);
+                }),
+            ),
+            Stream.drain,
+        );
+        return Stream.mergeAll([Stream.drain(focusMoves), keyboard, routes], { concurrency: 'unbounded' });
+    }).pipe(Effect.provideService(Scheduler.PreventSchedulerYield, true), Stream.unwrap),
 );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -212,7 +201,7 @@ const Frame = Part(
             ChangedLoading: ($, { loading }) => $.evolve({ loading }),
             ChangedForm: ($, { name }) => {
                 const sidebar = $.props.sidebars[name];
-                const change = (current: Record.ReadonlyRecord<string, typeof Form.Type>) => (sidebar === undefined ? current : { ...current, [name]: sidebar.forms[(sidebar.forms.indexOf(formOf(sidebar, current[name])) + 1) % sidebar.forms.length] ?? sidebar.forms[0] });
+                const change = (current: Record.ReadonlyRecord<string, typeof Form.Type>) => (sidebar === undefined ? current : { ...current, [name]: sidebar.forms[ListNavigation.step(sidebar.forms.indexOf(formOf(sidebar, current[name])), sidebar.forms.length - 1, 1)] ?? sidebar.forms[0] });
                 return $.set($.model).run(forms.set(change));
             },
         },

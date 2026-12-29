@@ -21,7 +21,7 @@ const IngestRpcs = RpcGroup.make(
             ladder: Ladder,
             concurrency: Schema.optional(Schema.Union([count, Schema.Literal('unbounded')])),
             peakCount: Schema.optional(count),
-            poster: Schema.optional(Schema.Union([blob, Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))])),
+            poster: Schema.optional(Schema.Union([blob, Rendition.Fraction])),
             metadata: Schema.optional(Schema.Literals([...MediaConversion.fields.metadata.schema.literals, 'skip'])),
         },
         success: Schema.Struct({ asset: MediaAsset, file, encoded: Schema.Array(Schema.Struct({ rendition: Rendition, blob })) }),

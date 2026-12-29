@@ -26,13 +26,7 @@ class Variable extends Data.Class<{ readonly values: readonly Parameter[]; reado
     }
 
     read(): Parameter {
-        const [first = Parameter.unset] = this.values;
-        return this.values.length === 1
-            ? first
-            : Parameter.unknown(
-                  this.values.values().flatMap(({ origins }) => origins),
-                  this.values.some(({ list }) => list),
-              );
+        return this.values.length === 1 ? (this.values[0] ?? Parameter.unset) : Parameter.unresolved(this.values);
     }
 
     write(value: Parameter, exported: boolean, readonly = this.readonly, integer = this.integer): Variable {
@@ -224,15 +218,7 @@ class Scope extends Pipeable.Class {
 
     declare(
         name: string,
-        {
-            visibility,
-            inherit,
-            exported,
-            readonly,
-            integer,
-            naked,
-            assign,
-        }: {
+        declaration: {
             readonly visibility: 'local' | 'global' | 'visible';
             readonly inherit: boolean;
             readonly exported: boolean | undefined;
@@ -242,6 +228,7 @@ class Scope extends Pipeable.Class {
             readonly assign: (current: Parameter, integer: Variable['integer']) => Parameter;
         },
     ) {
+        const { visibility, inherit, exported, readonly, integer, naked, assign } = declaration;
         const { variables, frames } = this.#state;
         const global = visibility === 'global' ? frames.findIndex(({ saved }) => HashMap.has(saved, name)) : -1;
         const frame = frames.at(-1);
@@ -307,6 +294,12 @@ class Scope extends Pipeable.Class {
         return this.hasFailed ? this : this.#with({ errors: [...this.errors, { origin, certain }] });
     }
 
+    withErrors(errors: State['errors']): Scope {
+        const stop = errors.findIndex(Struct.get('certain'));
+        const pending = stop === -1 ? errors : errors.slice(0, stop + 1);
+        return this.hasFailed || pending.length === 0 ? this : this.#with({ errors: [...this.errors, ...pending] });
+    }
+
     recover(): Scope {
         return this.errors.length === 0 ? this : this.#with({ errors: [] });
     }
@@ -322,7 +315,7 @@ class Scope extends Pipeable.Class {
         return this.#with({
             functions: HashMap.setMany(
                 this.#state.functions,
-                names.map((name) => [name, callees] as const),
+                names.values().map((name) => [name, callees] as const),
             ),
         });
     }
@@ -346,7 +339,7 @@ class Scope extends Pipeable.Class {
         return this.#with({
             variables: HashMap.setMany(
                 this.#state.variables,
-                names.map((name) => [name, before.#variable(name)] as const),
+                names.values().map((name) => [name, before.#variable(name)] as const),
             ),
         });
     }

@@ -15,17 +15,7 @@ import { describe, expect } from 'vitest';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const it = test
-    .extend('graph', { scope: 'file' }, ({ fileWorkspace, xcode, swiftpm, plist }) =>
-        fileWorkspace
-            .write({
-                ...xcode,
-                ...swiftpm({ 'packages/signer/Package.swift': 'let package = Package(name: "Signer", products: [.executable(name: "signer-cli", targets: ["Signer"])], targets: [.executableTarget(name: "Signer", exclude: ["Info.plist", "Signer.entitlements"])])\n' }),
-                'packages/signer/Sources/Signer/main.swift': 'print("signer")\n',
-                'packages/signer/Sources/Signer/Info.plist': plist({ CFBundleShortVersionString: '1.0.0' }),
-                'packages/signer/Sources/Signer/Signer.entitlements': plist({}),
-            })
-            .graph(swiftPlugin, { outputPath: 'dist' }),
-    )
+    .extend('graph', { scope: 'file' }, ({ fileWorkspace, signed }) => fileWorkspace.write(signed).graph(swiftPlugin, { outputPath: 'dist' }))
     .extend('planned', { scope: 'file' }, async ({ xcode, scheme }, { onCleanup }) => {
         const workspace = new Workspace();
         onCleanup(() => workspace[Symbol.dispose]());

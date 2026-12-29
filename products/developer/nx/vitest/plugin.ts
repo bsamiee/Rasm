@@ -113,7 +113,6 @@ const plugin = Plugin({
                                   const setupSources = Array.dedupe([...setup, ...setupImports.files.map(relativize), ...setupImports.manifests.map(relativize)]).filter(NxWorkspace.isWorkspacePath);
                                   const loaded = Array.dedupe([...(byOwner.get(undefined) ?? []), ...(byOwner.get(root) ?? []), ...group.flatMap(Struct.get('loaded')).filter(NxWorkspace.isWorkspacePath)]);
                                   const benches = projects.map(Struct.get('bench'));
-                                  const tests = projects.map(Struct.get('test'));
                                   const output = UndefinedOr.map(options.outputPath, (template) => resolveOutput(template, root));
                                   const { host, platforms, implicitDependencies, ...sections } = readProjectSettings(root);
                                   const dependencies = NxWorkspace.dependencyNames(sections);
@@ -133,11 +132,10 @@ const plugin = Plugin({
                                       .filter(NxWorkspace.isContained);
                                   const step = (projectNames: readonly string[], outputFolder = output) => ({ config: file, projects: projectNames, ...(outputFolder !== undefined && { attachmentsDir: posix.join(outputFolder, 'attachments') }) });
                                   const pools = Record.collect(
-                                      Array.groupBy(group, ({ providers }): string => (providers.length > 0 ? 'browser' : 'node')),
-                                      (pool, poolProjects) => {
-                                          const names = new Set(poolProjects.map(Struct.get('name')));
-                                          const run = tests.filter((patterns) => names.has(patterns.name) && patterns.included.length > 0 && (patterns.files.length > 0 || (benchPatterns.length === 0 && benchExecutor === undefined)));
-                                          return { pool, poolProjects, projectNames: Array.dedupe(run.map(Struct.get('name'))), files: new Set(run.flatMap(Struct.get('files'))) };
+                                      Array.groupBy(projects, ({ project }): string => (project.providers.length > 0 ? 'browser' : 'node')),
+                                      (pool, entries) => {
+                                          const run = entries.map(Struct.get('test')).filter((patterns) => patterns.included.length > 0 && (patterns.files.length > 0 || (benchPatterns.length === 0 && benchExecutor === undefined)));
+                                          return { pool, poolProjects: Array.map(entries, Struct.get('project')), projectNames: Array.dedupe(run.map(Struct.get('name'))), files: new Set(run.flatMap(Struct.get('files'))) };
                                       },
                                   ).filter(({ projectNames }) => projectNames.length > 0);
                                   const dependsOn = [...configInput.dependsOn, ...(implicitDependencies.length > 0 ? [{ projects: implicitDependencies, target: targetName('build') }] : [])];

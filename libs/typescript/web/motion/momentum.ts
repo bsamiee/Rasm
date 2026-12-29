@@ -1,4 +1,5 @@
-import { Array, Duration, Effect, Number, Schema } from 'effect';
+import type { Point } from '@rasm/web-interaction/point';
+import { Array, Duration, Effect, Number, Record, Schema } from 'effect';
 import { memo, progress } from 'motion-utils';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -16,6 +17,13 @@ class Momentum extends Schema.Class<Momentum, { readonly brand: unique symbol }>
     targetDistance: Schema.optionalKey(Schema.Finite),
 }) {
     static readonly Options = Schema.Struct({ exponent: Schema.optionalKey(Exponent), deceleration: Schema.optionalKey(Positive), maximumDuration: Schema.optionalKey(Schema.Duration) });
+
+    static project(offset: Point, velocity: Point, { destination, minimumDuration = Duration.zero, ...options }: typeof Momentum.Options.Type & { readonly destination: (landing: Point) => Point; readonly minimumDuration?: Duration.Duration }) {
+        const landing = Record.map(offset, (value, axis) => value + Momentum.make({ ...options, velocity: velocity[axis] }).distance);
+        const target = destination(landing);
+        const axes = Record.map(offset, (value, axis) => Momentum.make({ ...options, velocity: velocity[axis], minimumDuration, targetDistance: target[axis] - value }));
+        return { target, axes, duration: Duration.max(axes.x.duration, axes.y.duration) };
+    }
 
     get duration(): Duration.Duration {
         const { velocity, deceleration, targetDistance = velocity } = this;

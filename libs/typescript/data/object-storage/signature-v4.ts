@@ -46,7 +46,7 @@ class SignatureV4 extends Data.Class<{
                 headers = {},
                 implied = {},
             }: Partial<Record.ReadonlyRecord<'headers' | 'implied', Record.ReadonlyRecord<string, string>>> & { readonly query?: Record.ReadonlyRecord<string, UrlParams.Coercible> } = PresignedUrl.Request.match(target, {
-                GetObject: () => ({ query: ObjectInfo.headers({ ...attributes, metadata: {} }, { attribute: 'response-', metadata: '' }) }),
+                GetObject: () => ({ query: ObjectInfo.responseHeaders(attributes) }),
                 DeleteObject: () => ({}),
                 PutObject: () => ({ headers: { ...attributeHeaders, ...createOnlyHeader }, implied: contentLength }),
                 CreateMultipartUpload: () => ({ query: { uploads: '' }, headers: attributeHeaders }),

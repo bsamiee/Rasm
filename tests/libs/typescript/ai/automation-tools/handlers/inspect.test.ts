@@ -189,57 +189,53 @@ it.effect('reads again after an event of the target, and names the event that ch
 );
 
 it.effect('waits past a sequence that moved over an identical tree, and past the start of the application', () =>
-    withSupervisor((settle) =>
-        Effect.gen(function* () {
-            const { reads, wait, happen } = yield* watched({ sequence: 0, elements: canvas() });
-            yield* Ref.set(reads, { sequence: 2, elements: canvas() });
-            const waiting = yield* wait(20_000);
-            yield* settle;
-            assertUndefined(waiting.pollUnsafe());
-            yield* Ref.set(reads, { sequence: 4, elements: canvas(control(2, 'ready', { text: 'Ready' })) });
-            yield* happen(3, { _tag: 'started', name: installation.name, url: installation.url });
-            yield* settle;
-            assertUndefined(waiting.pollUnsafe());
-            yield* happen(4, { _tag: 'opened', container: 1, kind: 'window', title: 'Canvas', buttons: [], text: [] });
-            const { value } = yield* Fiber.join(waiting);
-            assert.strictEqual((yield* decodeTree(value)).tree.sequence, 4);
-            assert.deepStrictEqual(value['event'], { _tag: 'opened', container: 1, kind: 'window', title: 'Canvas', buttons: [] });
-        }),
-    ),
+    withSupervisor(function* (settle) {
+        const { reads, wait, happen } = yield* watched({ sequence: 0, elements: canvas() });
+        yield* Ref.set(reads, { sequence: 2, elements: canvas() });
+        const waiting = yield* wait(20_000);
+        yield* settle;
+        assertUndefined(waiting.pollUnsafe());
+        yield* Ref.set(reads, { sequence: 4, elements: canvas(control(2, 'ready', { text: 'Ready' })) });
+        yield* happen(3, { _tag: 'started', name: installation.name, url: installation.url });
+        yield* settle;
+        assertUndefined(waiting.pollUnsafe());
+        yield* happen(4, { _tag: 'opened', container: 1, kind: 'window', title: 'Canvas', buttons: [], text: [] });
+        const { value } = yield* Fiber.join(waiting);
+        assert.strictEqual((yield* decodeTree(value)).tree.sequence, 4);
+        assert.deepStrictEqual(value['event'], { _tag: 'opened', container: 1, kind: 'window', title: 'Canvas', buttons: [] });
+    }),
 );
 
 it.effect.each(['unanswered', 'unresponsive', 'circuitOpen'] as const)('coalesces events during a read refused as %s and retries once for the newest event', (reason) =>
-    withSupervisor((settle) =>
-        Effect.gen(function* () {
-            const [attempts, entered, release] = yield* Effect.all([Ref.make(0), Deferred.make<void>(), Deferred.make<void>()]);
-            const read = Effect.gen(function* () {
-                const attempt = yield* Ref.updateAndGet(attempts, Number.increment);
-                yield* attempt === 3 ? Effect.andThen(Deferred.succeed(entered, undefined), Deferred.await(release)) : Effect.void;
-                return yield* Match.value(attempt).pipe(
-                    Match.when(1, () => Effect.succeed({ sequence: 1, elements: canvas() })),
-                    Match.whenOr(2, 3, () => AutomationError.of({ _tag: reason }, 'interface')),
-                    Match.orElse(() => Effect.succeed({ sequence: 5, elements: canvas(control(2, 'done', { text: 'Done' })) })),
-                );
-            });
-            const { call, publish } = yield* open({ read: (scope) => (scope._tag === 'application' ? read : Effect.succeed({ sequence: 0, elements: [] })) });
-            const happen = (sequence: number, change: InstanceEvent['change']) => publish(InstanceEvent.make({ instance: instance.instance, sequence, at: DateTime.makeUnsafe(sequence * 1000), change }));
-            const focused = { _tag: 'focused', control: 2, kind: 'action' } as const;
-            yield* call('applications', opening);
-            const waiting = yield* Effect.forkChild(call('inspect', { wait: 20_000 }));
-            yield* settle;
-            yield* happen(2, { _tag: 'hidden', hidden: false });
-            yield* Deferred.await(entered);
-            yield* happen(3, { _tag: 'hidden', hidden: true });
-            yield* happen(5, focused);
-            yield* happen(4, { _tag: 'hidden', hidden: false });
-            yield* settle;
-            yield* Deferred.succeed(release, undefined);
-            const { value } = yield* Fiber.join(waiting);
-            assert.strictEqual((yield* decodeTree(value)).tree.sequence, 5);
-            assert.deepStrictEqual(value['event'], focused);
-            assert.strictEqual(yield* Ref.get(attempts), 4);
-        }),
-    ),
+    withSupervisor(function* (settle) {
+        const [attempts, entered, release] = yield* Effect.all([Ref.make(0), Deferred.make<void>(), Deferred.make<void>()]);
+        const read = Effect.gen(function* () {
+            const attempt = yield* Ref.updateAndGet(attempts, Number.increment);
+            yield* attempt === 3 ? Effect.andThen(Deferred.succeed(entered, undefined), Deferred.await(release)) : Effect.void;
+            return yield* Match.value(attempt).pipe(
+                Match.when(1, () => Effect.succeed({ sequence: 1, elements: canvas() })),
+                Match.whenOr(2, 3, () => AutomationError.of({ _tag: reason }, 'interface')),
+                Match.orElse(() => Effect.succeed({ sequence: 5, elements: canvas(control(2, 'done', { text: 'Done' })) })),
+            );
+        });
+        const { call, publish } = yield* open({ read: (scope) => (scope._tag === 'application' ? read : Effect.succeed({ sequence: 0, elements: [] })) });
+        const happen = (sequence: number, change: InstanceEvent['change']) => publish(InstanceEvent.make({ instance: instance.instance, sequence, at: DateTime.makeUnsafe(sequence * 1000), change }));
+        const focused = { _tag: 'focused', control: 2, kind: 'action' } as const;
+        yield* call('applications', opening);
+        const waiting = yield* Effect.forkChild(call('inspect', { wait: 20_000 }));
+        yield* settle;
+        yield* happen(2, { _tag: 'hidden', hidden: false });
+        yield* Deferred.await(entered);
+        yield* happen(3, { _tag: 'hidden', hidden: true });
+        yield* happen(5, focused);
+        yield* happen(4, { _tag: 'hidden', hidden: false });
+        yield* settle;
+        yield* Deferred.succeed(release, undefined);
+        const { value } = yield* Fiber.join(waiting);
+        assert.strictEqual((yield* decodeTree(value)).tree.sequence, 5);
+        assert.deepStrictEqual(value['event'], focused);
+        assert.strictEqual(yield* Ref.get(attempts), 4);
+    }),
 );
 
 // --- [REMEMBERED]

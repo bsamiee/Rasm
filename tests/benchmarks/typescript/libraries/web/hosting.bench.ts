@@ -24,26 +24,24 @@ describe('@rasm/web-hosting', () => {
             const { props } = SitePageCases.storedPlacements;
             const published = yield* Effect.fromNullishOr(Effect.isEffect(props) ? undefined : props);
             const { entries } = published.published.portfolio;
-            yield* Effect.promise(() =>
-                Workload.measure(bench, [[entries.length, published]], (workload) => [
-                    workload('HtmlRenderer.render entries', {
-                        work: (page) =>
-                            run(
-                                HtmlRenderer.render(SitePage, page).pipe(
-                                    Effect.provide(Layer.merge(AtomRegistry.layer, Router.static({ routes: SiteRoute, url: SiteRoute.print(page.route) }))),
-                                    Effect.flatMap((response) => Effect.promise(() => HttpServerResponse.toWeb(response).text())),
-                                    Effect.scoped,
-                                ),
+            yield* Workload.effect(bench, [[entries.length, published]], (workload) => [
+                workload('HtmlRenderer.render entries', {
+                    work: (page) =>
+                        run(
+                            HtmlRenderer.render(SitePage, page).pipe(
+                                Effect.provide(Layer.merge(AtomRegistry.layer, Router.static({ routes: SiteRoute, url: SiteRoute.print(page.route) }))),
+                                Effect.flatMap((response) => Effect.promise(() => HttpServerResponse.toWeb(response).text())),
+                                Effect.scoped,
                             ),
-                        verify: (html) => {
-                            assert.deepStrictEqual(
-                                entries.flatMap(({ title }) => (title === undefined || html.includes(`>${title}<`) ? [] : [title])),
-                                [],
-                            );
-                            assert.notInclude(html, '<!--app-html-->');
-                        },
-                    }),
-                ]),
-            );
+                        ),
+                    verify: (html) => {
+                        assert.deepStrictEqual(
+                            entries.flatMap(({ title }) => (title === undefined || html.includes(`>${title}<`) ? [] : [title])),
+                            [],
+                        );
+                        assert.notInclude(html, '<!--app-html-->');
+                    },
+                }),
+            ]);
         }).pipe(Effect.scoped, Effect.runPromise));
 });

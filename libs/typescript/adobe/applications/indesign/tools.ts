@@ -35,7 +35,7 @@ class InDesignTools extends Toolkit.make(
     Tool.make('read', {
         description: 'Reads an object view with named fields, or collection members with named fields. With no fields, a viewed object reads its collections, another object every field, and a member none. slice cuts members and style runs of text',
         parameters: Schema.Struct({ target: Specifier.FromString, fields: Schema.String.pipe(Schema.NonEmptyArray, Schema.OptionFromOptionalKey), slice }),
-        success: Schema.Union([InDesignInspection.cases.Object, InDesignInspection.cases.Items]),
+        success: InDesignInspection,
         failure: Failure,
     }).annotate(Tool.Readonly, true),
     Tool.make('change', { description: 'Writes object fields in one undo step. One refused field rolls back the step, and the failure names each refused field by path', parameters: Schema.Struct({ target: Specifier.FromString, values: Values }), success: WriteResult, failure: Failure }),
@@ -66,13 +66,13 @@ class InDesignTools extends Toolkit.make(
     }),
     Tool.make('adjust_text', {
         description: 'Adds kerning, tracking, baseline shift, or mark offsets in one undo step. Text defaults refuse kerning',
-        parameters: Schema.Struct({ target: Schema.String.annotate({ description: 'Text or text container specifier, / for text defaults' }), adjustment: InDesignText.Adjustment.check(Schema.isMinProperties(1)) }),
+        parameters: Schema.Struct({ target: Specifier.FromString.annotate({ description: 'Text or text container specifier, / for text defaults' }), adjustment: InDesignText.Adjustment.check(Schema.isMinProperties(1)) }),
         success: WriteResult,
         failure: Failure,
     }),
     Tool.make('proofread', {
         description: 'Lists the grammar issues of a text or text container, after it applies the given corrections in one undo step. A correction names an issue as listed, and takes its first suggestion when suggestion is absent',
-        parameters: Schema.Struct({ target: Specifier.FromString, corrections: Schema.Array(InDesignText.GrammarIssue.mapFields((issue) => ({ ...Struct.omit(issue, ['suggestions']), suggestion: Schema.optionalKey(Schema.Natural) }))).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }),
+        parameters: Schema.Struct({ target: Specifier.FromString, corrections: Schema.Array(InDesignText.Correction).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }),
         success: Schema.Struct({ issues: Schema.Array(InDesignText.GrammarIssue) }),
         failure: Failure,
     }),
@@ -87,7 +87,7 @@ class InDesignTools extends Toolkit.make(
         InDesign.useSync((indesign) => {
             const provide = Effect.provideService(InDesign, indesign);
             return {
-                read: ({ target, fields, slice: { offset, limit } }) => provide(InDesignInspection.read(target, { fields: Option.getOrUndefined(fields), offset, limit })),
+                read: ({ target, fields, slice: range }) => provide(InDesignInspection.read(target, { fields: Option.getOrUndefined(fields), ...range })),
                 change: flow(change, provide),
                 call: flow(call, provide),
                 find_change: flow(handleFindChange, provide),
@@ -123,57 +123,28 @@ const call = Effect.fn('InDesignTools.call')(function* (request: Tool.Parameters
     const target = yield* InDesign.resolve(request.target);
     const object = new InDesignObject({ object: target });
     const before = yield* object.reference;
-    const { fields } = yield* InDesign.declaration(before.type);
-    const { method } = request;
-    const { receiver, kind } = yield* Option.match(request.collection, {
-        onNone: () => Effect.succeed({ receiver: target, kind: before.type }),
-        onSome: (field) =>
-            Effect.try({ try: (): unknown => Reflect.get(target, field), catch: ObjectModelError.refused(`${before.specifier} ${field}`) }).pipe(
-                Effect.filterOrFail(InDesign.is.Collection, () => SearchError.from({ _tag: 'Missing' }, `collection of ${before.specifier}`, { query: field, candidates: Record.keys(Record.filter(fields, ({ collection }) => Option.isSome(collection))) })()),
-                Effect.map((collection) => ({ receiver: collection, kind: collection.constructorName })),
-            ),
-    });
-    const { methods } = yield* InDesign.declaration(kind);
-    const refusal = ObjectModelError.refused(`${kind} ${method}`);
-    const callable = yield* Effect.try({ try: (): unknown => Reflect.get(receiver, method), catch: refusal }).pipe(Effect.filterOrFail(Predicate.isFunction, () => SearchError.from({ _tag: 'Missing' }, `method of ${kind}`, { query: method, candidates: Record.keys(methods) })()));
-    const parameters = Option.getOrElse(Record.get(methods, method), Array.empty<readonly string[]>);
-    const callArguments = yield* Effect.forEach(request.arguments, (value, index) => Effect.flatMap(resolveValue(value), (native) => object.decode(native, Option.getOrElse(Array.get(parameters, index), Array.empty<string>))));
-    const properties = yield* resolveOptional(request.properties);
-    const writeReturned = flow(
-        Array.ensure<unknown>,
-        Array.findFirst(InDesign.is.Object),
-        Effect.fromOption(() => ObjectModelError.invalid(`${kind} ${method} returned no object for properties`)()),
-        Effect.flatMap((returned) => new InDesignObject({ object: returned }).write(properties ?? {})),
-    );
-    const label = `Call ${[...Option.toArray(request.collection), method].join(' ')} of ${request.target.leaf}`;
+    const args = yield* Effect.forEach(request.arguments, resolveValue);
+    const work = yield* object.prepareCall(request.method, args, { collection: Option.getOrUndefined(request.collection), properties: yield* resolveOptional(request.properties) });
+    const label = `Call ${[...Option.toArray(request.collection), request.method].join(' ')} of ${request.target.leaf}`;
     return yield* InDesign.commit(
         label,
-        Effect.try({ try: (): unknown => Reflect.apply(callable, receiver, callArguments), catch: refusal }).pipe(
-            Effect.tap((returned) => (properties === undefined ? Effect.void : writeReturned(returned))),
-            Effect.flatMap((returned) => Fields.read(InDesignTools.tools.call.successSchema, label, () => ({ ...before, result: Option.fromUndefinedOr(returned), valid: target.isValid }))),
-        ),
+        Effect.flatMap(work, (returned) => Fields.read(InDesignTools.tools.call.successSchema, label, () => ({ ...before, result: Option.fromUndefinedOr(returned), valid: target.isValid }))),
     );
 });
 const handleFindChange = Effect.fn('InDesignTools.find_change')(function* (request: Tool.Parameters<typeof InDesignTools.tools.find_change>) {
-    const {
-        mode,
-        slice: { offset, limit = Number.POSITIVE_INFINITY },
-    } = request;
     const query = yield* Effect.all(Record.map(Struct.pick(request, ['find', 'change', 'options']), resolveOptional));
     const scopes = yield* request.scope.pipe(Option.map(InDesign.resolveAll), Effect.transposeOption);
-    const { matchCount, changeCount, matches } = yield* findChange(mode, { ...query, targets: Option.getOrUndefined(scopes) });
-    return { count: { matches: matchCount, changes: changeCount }, matches: matches.slice(offset, offset + limit) };
+    const { matchCount, changeCount, matches } = yield* findChange(request.mode, { ...query, ...request.slice, targets: Option.getOrUndefined(scopes) });
+    return { count: { matches: matchCount, changes: changeCount }, matches };
 });
 const adjustText = Effect.fn('InDesignTools.adjust_text')(function* ({ target, adjustment }: Tool.Parameters<typeof InDesignTools.tools.adjust_text>) {
-    const [{ app }, specifier] = yield* Effect.all([InDesign, Specifier.parse(target)]);
-    const text = yield* specifier.isRoot ? Effect.succeed(new InDesignText({ text: app.textDefaults })) : Effect.flatMap(InDesign.resolve(specifier), InDesignText.of);
+    const text = yield* target.isRoot ? InDesign.useSync(({ app }) => new InDesignText({ text: app.textDefaults })) : Effect.flatMap(InDesign.resolve(target), InDesignText.of);
     const fieldPaths = yield* text.adjust(adjustment);
     return InDesignTools.tools.adjust_text.successSchema.make({ ...(yield* new InDesignObject({ object: text.text }).reference), written: fieldPaths });
 });
 const proofread = Effect.fn('InDesignTools.proofread')(function* ({ target, corrections }: Tool.Parameters<typeof InDesignTools.tools.proofread>) {
     const text = yield* Effect.flatMap(InDesign.resolve(target), InDesignText.of);
-    yield* text.correct(corrections).pipe(Effect.when(Effect.succeed(Array.isReadonlyArrayNonEmpty(corrections))));
-    return { issues: yield* text.grammar() };
+    return { issues: yield* text.grammar(corrections) };
 });
 const preflight = Effect.fn('InDesignTools.preflight')(function* ({ document, profile }: Tool.Parameters<typeof InDesignTools.tools.preflight>) {
     const target = yield* document.pipe(Option.map(InDesign.document), Effect.transposeOption);

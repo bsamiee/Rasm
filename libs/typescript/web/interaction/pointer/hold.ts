@@ -37,11 +37,6 @@ const isDown = Press.$is('Down');
 
 const isSamePointer = (press: Press, { pointerId }: PointerEvent): press is Extract<Press, { readonly _tag: 'Down' }> & { readonly down: PointerEvent } => isDown(press) && press.down instanceof PointerEvent && press.down.pointerId === pointerId;
 
-const placeOf = (node: HTMLElement, { clientX, clientY }: PointerEvent): Point => {
-    const { x, y } = new CoordinateSpace(node).fromClient().transformPoint({ x: clientX, y: clientY });
-    return { x, y };
-};
-
 const begin = (down: PointerEvent | KeyboardEvent, local: Point, { delay = wait }: typeof Args.Type) => ({ state: Press.Down({ down, local, count: 0 }), emit: [Event.Started({ pointerType: down instanceof PointerEvent ? down.pointerType : '', local })], after: delay });
 
 const end = (press: Press) => (isDown(press) ? { state: idle, emit: [Event.Cancelled()] } : undefined);
@@ -49,8 +44,6 @@ const end = (press: Press) => (isDown(press) ? { state: idle, emit: [Event.Cance
 const cancel = (press: Press, event: PointerEvent) => (isSamePointer(press, event) ? end(press) : undefined);
 
 const hold = (press: Press, { every }: typeof Args.Type) => (isDown(press) && (press.count === 0 || every !== undefined) ? { state: Press.Down({ ...press, count: press.count + 1 }), emit: [Event.Held({ count: press.count + 1 })], after: every } : undefined);
-
-const follow = (press: Press, event: MouseEvent) => (Press.$is('Released')(press) && Move.followsRelease(press.last, event) ? { state: press, consume: true } : undefined);
 
 const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stream<typeof Args.Type>): Stream.Stream<typeof Event.Type> => {
     const isTarget = (event: globalThis.Event) => event.composedPath()[0] === node;
@@ -61,7 +54,7 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stre
                 [
                     node,
                     {
-                        pointerdown: (_, event, now) => (now.disabled !== true && event.button === (now.button ?? 0) && event.isPrimary && !isVirtualPress(event) && (now.pointerTypes?.includes(event.pointerType) ?? true) ? begin(event, placeOf(node, event), now) : undefined),
+                        pointerdown: (_, event, now) => (event.isPrimary && !isVirtualPress(event) && Move.canStart(node, event, now) && (now.pointerTypes?.includes(event.pointerType) ?? true) ? begin(event, new CoordinateSpace(node).toLocal({ x: event.clientX, y: event.clientY }), now) : undefined),
                         pointerleave: (press, event) => (isTarget(event) ? cancel(press, event) : undefined),
                         keydown: (press, event, now) => (now.disabled !== true && (now.button ?? 0) === 0 && event.key === ' ' && !event.repeat && isTarget(event) && !isDown(press) ? begin(event, { x: node.clientWidth / 2, y: node.clientHeight / 2 }, now) : undefined),
                         focusout: (press) => (isDown(press) && press.down instanceof KeyboardEvent ? end(press) : undefined),
@@ -79,9 +72,9 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stre
                         pointerup: (press, event) => (isSamePointer(press, event) ? { state: press.count > 0 ? Press.Released({ last: event }) : idle, emit: [Event.Ended()] } : undefined),
                         keyup: (press, { key }) => (key === ' ' && isDown(press) && press.down instanceof KeyboardEvent ? { state: idle, emit: [Event.Ended()], consume: press.count > 0 } : undefined),
                         mousedown: (press, { button }) => (isDown(press) && button !== 0 && press.down instanceof PointerEvent && press.down.button === button ? { state: press, consume: true } : undefined),
-                        click: follow,
-                        auxclick: follow,
-                        contextmenu: (press, event) => (isDown(press) ? { state: press, consume: true } : follow(press, event)),
+                        click: Move.afterRelease,
+                        auxclick: Move.afterRelease,
+                        contextmenu: (press, event) => (isDown(press) ? { state: press, consume: true } : Move.afterRelease(press, event)),
                         visibilitychange: end,
                         fullscreenchange: end,
                     },

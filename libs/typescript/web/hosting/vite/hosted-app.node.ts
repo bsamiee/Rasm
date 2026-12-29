@@ -5,7 +5,7 @@ import { cloudflare, type PluginConfig, type WorkerConfig } from '@cloudflare/vi
 import { exactRegex } from '@rolldown/pluginutils';
 import { Array, Formatter, Hash, Option, Record, Result, Struct } from 'effect';
 import { CorePaths } from 'miniflare';
-import type { Plugin, PluginOption, ResolvedConfig } from 'vite';
+import { normalizePath, type Plugin, type PluginOption, type ResolvedConfig } from 'vite';
 import { App } from '#/app';
 import { HostingError } from '#/errors';
 import { ReservedNames } from '#/reserved-names';
@@ -100,7 +100,7 @@ const workerServer = <const E extends App['env']>(app: App<E>, server: string, {
             config: ({ root = '.' }, { command }) => {
                 Object.assign(state, { development: command === 'serve', page: existsSync(resolve(root, 'index.html')) });
             },
-            configEnvironment: (name) => (name === (vite?.viteEnvironment?.name ?? 'ssr') ? { optimizeDeps: { entries: [server], include: objects } } : undefined),
+            configEnvironment: (name) => (name === (vite?.viteEnvironment?.name ?? 'ssr') ? { optimizeDeps: { entries: [normalizePath(server)], include: objects } } : undefined),
             hotUpdate({ server: development, modules }) {
                 return this.environment.config.consumer === 'server' && modules.length > 0 ? development.restart().then(() => []) : undefined;
             },

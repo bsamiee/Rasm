@@ -2,63 +2,16 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
 import { workspaceRoot } from '@nx/devkit';
-import { Formatter, Option, Record, Struct } from 'effect';
+import { msbuildReport } from '@rasm/testing-nx/msbuild-report';
+import { Formatter, Option, Record } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const TYPED = { 'tsconfig.json': '{ "files": [], "references": [{ "path": "./tsconfig.node.json" }] }\n', 'tsconfig.node.json': '{ "extends": "./tsconfig.base.json", "include": ["libs"] }\n', 'tsconfig.base.json': '{ "compilerOptions": { "composite": true, "module": "preserve" } }\n' };
 const REPOSITORY = { 'package.json': '{ "name": "repository", "private": true, "type": "module", "workspaces": ["apps/*", "libs/*"] }\n' };
 
-const [BEFORE_HEADERS = '', AFTER_HEADERS = ''] = Formatter.formatJson({
-    nodes: [
-        {
-            file: 'apps/App/App.csproj',
-            name: 'App',
-            projectType: 'library',
-            language: 'C#',
-            platform: 'AnyCPU',
-            targetExt: '.dll',
-            artifacts: '.artifacts/dotnet',
-            evaluated: { configuration: 'Debug', outputs: [], documents: [], packed: '', platforms: [] },
-            ...Struct.Record(['test', 'packable', 'publishable', 'portable'], false),
-            ...Struct.Record(['testHost', 'benchHost', 'version', 'releases'], null),
-            ...Struct.Record(['testResults', 'assets', 'artifactsName'], ''),
-            ...Struct.Record(
-                [
-                    'benchmarks',
-                    'declared',
-                    'references',
-                    'imports',
-                    'testInputs',
-                    'supplied',
-                    'assemblies',
-                    'bases',
-                    'packages',
-                    'locks',
-                    'restored',
-                    'platforms',
-                    'implicit',
-                    'nativeAssets',
-                    'nativeContent',
-                    'boundLibraries',
-                    'nativeRuntimes',
-                    'testPackages',
-                    'environment',
-                    'runtime',
-                    'externalPaths',
-                    'checks',
-                    'workloads',
-                ],
-                [],
-            ),
-            inputs: ['@headers@'],
-            lookups: Struct.Record(['missing', 'present', 'variables'], []),
-        },
-    ],
-    solutions: {},
-    failures: [],
-}).split('"@headers@"');
-const dotnet = `case "$1" in --version) echo 10.0.100; exit ;; esac\ncd "$2" || exit\nprintf '%s' '${BEFORE_HEADERS}'\nfind native -name '*.h' | grep -q . && printf '"native/**/*.h"'\nprintf '%s' '${AFTER_HEADERS}'`;
+const report = (...inputs: readonly string[]) => msbuildReport({ 'apps/App/App.csproj': { assets: '', inputs } });
+const dotnet = `case "$1" in --version) echo 10.0.100; exit ;; esac\ncd "$2" || exit\nfind native -name '*.h' | grep -q . && printf '%s' '${report('native/**/*.h')}' || printf '%s' '${report()}'`;
 
 const uvMember = (name: string, dependencies = '') => `[project]\nname = "${name}"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n${dependencies}`;
 const uvLock = (root: string, ...members: readonly (readonly [name: string, source: string, dependency?: string])[]) =>

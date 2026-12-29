@@ -1,5 +1,5 @@
 import { SshReader, SshWriter } from '@peculiar/ssh';
-import { type Array, Bytes, Data, Effect, Match, Predicate } from 'effect';
+import { type Array, Bytes, Chunk, Data, Effect, Match, Predicate, SynchronizedRef } from 'effect';
 import { SshError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -13,15 +13,24 @@ class Wire<E> extends Data.Class<{ readonly subject: string; readonly maximum: n
         return writer.toUint8Array();
     };
 
-    readonly next = Effect.fnUntraced({ self: this }, function* (this: Wire<E>, buffer: Uint8Array) {
-        const header = yield* gather(this.pull, 4, buffer);
-        const length = new SshReader(header).readUint32();
-        yield* length > this.maximum ? SshError.of({ _tag: 'Protocol', detail: `message length ${length}` }, this.subject) : Effect.void;
-        const packet = yield* gather(this.pull, 4 + length, header);
-        return [packet.subarray(4, 4 + length), packet.subarray(4 + length)] as const;
-    });
+    readonly #rest = SynchronizedRef.makeUnsafe<Uint8Array>(new Uint8Array());
 
-    readonly read = <A>(frame: Uint8Array, decode: (reader: SshReader) => A) => Effect.try({ try: () => decode(new SshReader(frame)), catch: SshError.from({ _tag: 'Protocol', detail: `malformed message ${frame.subarray(0, 8).toHex()}` }, this.subject) });
+    readonly #next = SynchronizedRef.modifyEffect(
+        this.#rest,
+        Effect.fnUntraced({ self: this }, function* (this: Wire<E>, buffer: Uint8Array) {
+            const header = yield* gather(this.pull, 4, buffer);
+            const length = new SshReader(header).readUint32();
+            yield* length > this.maximum ? SshError.of({ _tag: 'Protocol', detail: `message length ${length}` }, this.subject) : Effect.void;
+            const packet = yield* gather(this.pull, 4 + length, header);
+            return [packet.subarray(4, 4 + length), packet.subarray(4 + length)] as const;
+        }),
+    );
+
+    readonly read = <A>(decode: (reader: SshReader, malformed: (cause: unknown) => SshError) => A) =>
+        Effect.flatMap(this.#next, (frame) => {
+            const malformed = (cause: unknown) => SshError.of({ _tag: 'Protocol', detail: `malformed message ${frame.subarray(0, 8).toHex()}` }, this.subject, cause);
+            return Effect.try({ try: () => decode(new SshReader(frame), malformed), catch: malformed });
+        });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -36,17 +45,14 @@ const write: (field: Field, writer: SshWriter) => void = Match.fn((field: Field,
     Match.orElse((group, _field, writer) => writer.writeMpInt(Wire.pack(group))),
 );
 
-const gather = <E>(pull: Effect.Effect<Array.NonEmptyReadonlyArray<Uint8Array>, E>, neededLength: number, initial: Uint8Array): Effect.Effect<Uint8Array, E> => {
-    const collect = (chunks: readonly Uint8Array[], total: number): Effect.Effect<Uint8Array, E> =>
-        total >= neededLength
-            ? Effect.succeed(chunks.length > 1 ? Bytes.concat(chunks) : (chunks[0] ?? initial))
-            : Effect.flatMap(pull, (incoming) =>
-                  collect(
-                      [...chunks, ...incoming],
-                      incoming.reduce((sum, { length }) => sum + length, total),
-                  ),
-              );
-    return collect(initial.length === 0 ? [] : [initial], initial.length);
+const gather = <E>(pull: Effect.Effect<Array.NonEmptyReadonlyArray<Uint8Array>, E>, needed: number, buffer: Uint8Array): Effect.Effect<Uint8Array, E> => {
+    const collect = (parts: Chunk.Chunk<Uint8Array>, remaining: number): Effect.Effect<Uint8Array, E> =>
+        Effect.flatMap(pull, (incoming) => {
+            const next = Chunk.appendAll(parts, Chunk.fromArrayUnsafe(incoming));
+            const left = incoming.reduce((count, bytes) => count - bytes.length, remaining);
+            return left > 0 ? collect(next, left) : Effect.succeed(next.length === 1 ? incoming[0] : Bytes.concat(Chunk.toReadonlyArray(next)));
+        });
+    return buffer.length >= needed ? Effect.succeed(buffer) : collect(buffer.length === 0 ? Chunk.empty() : Chunk.of(buffer), needed - buffer.length);
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

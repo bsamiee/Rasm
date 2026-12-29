@@ -55,27 +55,25 @@ describe('@rasm/extendscript', () => {
             });
             const services = yield* Effect.context();
             const run = Effect.runPromiseWith(services);
-            yield* Effect.promise(async () => {
-                await Workload.measure(bench, inputs, (workload) => [
-                    workload('ExtendScript.compile pages', {
-                        work: ({ declaration }) => run(engine.compile(`${declaration}\nreturn ${SUMMARY}`)),
-                        verify: (script, { expected }) => {
-                            assert.deepStrictEqual(script.source.line(script.source.text.slice(0, script.source.text.indexOf('Proof-0')).split('\n').length), Option.some(2));
-                            assert.lengthOf(parseEs3(script.source.text), 1);
-                            assert.deepStrictEqual<unknown>(Effect.runSyncWith(services)(script.decode(Schema.Json)(runInNewContext(script.source.text))), Option.some(expected));
-                        },
-                        digest: ({ source }) => [source.text],
-                    }),
-                ]);
-                await Workload.measure(bench, [[1, fileURLToPath(import.meta.resolve('@rasm/extendscript/script-runtime.es5'))]], (workload) => [
-                    workload('bundleScript runtime entries', {
-                        work: (entry) => run(bundleScript([entry], 'runtime')),
-                        verify: (code) => {
-                            assert.isNotEmpty(parseEs3(code));
-                            assert.deepStrictEqual(decodeJson(runInNewContext(`${code}\nruntime.ScriptRuntime.reply(function () { return [40, 'Encre spéciale']; });`)), { _tag: 'Value', value: [40, 'Encre spéciale'] });
-                        },
-                    }),
-                ]);
-            });
+            yield* Workload.effect(bench, inputs, (workload) => [
+                workload('ExtendScript.compile pages', {
+                    work: ({ declaration }) => run(engine.compile(`${declaration}\nreturn ${SUMMARY}`)),
+                    verify: (script, { expected }) => {
+                        assert.deepStrictEqual(script.source.line(script.source.text.slice(0, script.source.text.indexOf('Proof-0')).split('\n').length), Option.some(2));
+                        assert.lengthOf(parseEs3(script.source.text), 1);
+                        assert.deepStrictEqual<unknown>(Effect.runSyncWith(services)(script.decode(Schema.Json)(runInNewContext(script.source.text))), Option.some(expected));
+                    },
+                    digest: ({ source }) => [source.text],
+                }),
+            ]);
+            yield* Workload.effect(bench, [[1, fileURLToPath(import.meta.resolve('@rasm/extendscript/script-runtime.es5'))]], (workload) => [
+                workload('bundleScript runtime entries', {
+                    work: (entry) => run(bundleScript([entry], 'runtime')),
+                    verify: (code) => {
+                        assert.isNotEmpty(parseEs3(code));
+                        assert.deepStrictEqual(decodeJson(runInNewContext(`${code}\nruntime.ScriptRuntime.reply(function () { return [40, 'Encre spéciale']; });`)), { _tag: 'Value', value: [40, 'Encre spéciale'] });
+                    },
+                }),
+            ]);
         }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise));
 });

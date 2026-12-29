@@ -2,7 +2,7 @@ import { availableParallelism, cpus } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { arch, platform } from 'node:process';
 import padjust from '@stdlib/stats-padjust';
-import { Array, Console, DateTime, Effect, FileSystem, Match, Number, Option, Record, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Console, DateTime, Effect, FileSystem, Number, Option, Record, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { BenchmarkError } from '#/errors';
 import { Sample } from '#/sample';
 import { Suite } from '#/suite';
@@ -31,18 +31,22 @@ class Comparison extends Schema.Class<Comparison, { readonly brand: unique symbo
     static readonly Json = Schema.fromJsonString(Comparison, { space: 4 });
 
     static readonly between = (base: Suite, head: Suite, thresholds: Thresholds = new Thresholds({})): Comparison => {
-        const baseCases = judgedCases(base);
-        const headCases = judgedCases(head);
-        const reportedCases = casesByName(head);
-        const shared = Record.collect(Record.intersection(baseCases, reportedCases, matchMetrics), (benchmark, { pairs, conflicts }) => ({ benchmark, pairs: Record.toEntries(pairs), conflicts }));
-        const readings = shared.flatMap(({ benchmark, pairs }) => pairs.flatMap(([metric, pair]) => readMetric(metric, pair, thresholds).map((reading) => ({ benchmark, metric, ...reading }))));
-        const tested = readings.flatMap((reading) => Array.fromNullishOr(reading.test).map(({ pValue }) => ({ reading, pValue })));
-        const adjusted = new Map(Array.zip(tested.map(Struct.get('reading')), Array.match(tested, { onEmpty: () => [], onNonEmpty: (family) => padjust(Array.map(family, Struct.get('pValue')), 'bh') })));
+        const { baseCases, reportedCases, shared, metrics } = matchSuites(base, head, thresholds);
+        const readings = metrics.flatMap((entry) => readMetric(entry, thresholds));
+        const tested = Array.flatMapNullishOr(readings, ({ test }) => test);
+        const adjusted = new Map(Array.zip(tested, Array.match(tested, { onEmpty: () => [], onNonEmpty: (family) => padjust(Array.map(family, Struct.get('pValue')), 'bh') })));
         return new Comparison({
             head,
             base,
-            rows: readings.map((reading) => verdict(reading, adjusted.get(reading), thresholds.alpha / tested.length, thresholds.alpha)),
-            added: missingNames(headCases, baseCases),
+            rows: readings.map((reading) =>
+                verdict(
+                    reading,
+                    UndefinedOr.map(reading.test, (test) => adjusted.get(test)),
+                    thresholds.alpha / tested.length,
+                    thresholds.alpha,
+                ),
+            ),
+            added: missingNames(judgedCases(reportedCases), baseCases),
             dropped: missingNames(baseCases, reportedCases),
             incompatible: [...describeDifferences(base, head, ['suite', 'ecosystem']), ...hostDifferences(base, head), ...shared.flatMap(({ benchmark, conflicts }) => conflicts.map((conflict) => `${benchmark}: ${conflict}`))],
         });
@@ -85,11 +89,12 @@ class Comparison extends Schema.Class<Comparison, { readonly brand: unique symbo
                 const newer = measureRound(`head-${pair}`, head);
                 return pair % 2 === 0 ? Effect.all([older, newer]) : Effect.map(Effect.all([newer, older]), ([right, left]) => [left, right] as const);
             };
-            const isBroken = (pair: readonly Suite[]) => pair.some((round) => mergeRounds('', [round]).faults.length > 0);
+            const isBroken = (pair: readonly Suite[]) => pair.some((round) => faultsOf(round).length > 0);
             const first = yield* measurePair(0);
-            const tests = Comparison.between(...first, thresholds).rows.filter(({ pValue }) => pValue !== undefined);
-            const sampled = tests.filter(({ regime }) => regime === 'sampled').map(Struct.get('rounds'));
-            const pairs = isBroken(first) ? 1 : thresholds.pairs({ timing: tests.length - sampled.length, sampled: sampled.length, observations: Number.ReducerMin.combineAll(sampled) });
+            const { metrics } = matchSuites(...first, thresholds);
+            const sampled = metrics.filter(({ regime }) => regime === 'sampled').map(Struct.get('rounds'));
+            const timing = metrics.filter(({ regime }) => regime === 'timing').flatMap(Struct.get('statistics')).length;
+            const pairs = isBroken(first) ? 1 : thresholds.pairs({ timing, sampled: sampled.length, observations: Number.ReducerMin.combineAll(sampled) });
             const rest = yield* Stream.range(1, pairs - 1).pipe(Stream.mapEffect(measurePair), Stream.takeUntil(isBroken), Stream.runCollect);
             const [before, after] = Array.unzip(Array.make(first, ...rest));
             return { prior: mergeRounds('base', before), latest: mergeRounds('head', after) };
@@ -127,9 +132,9 @@ const failOnFindings = <A>(messages: readonly string[], reason: (findings: Array
 // --- [MATCHING]
 
 const casesByName = ({ benchmarks }: Suite) => Record.fromIterableBy(benchmarks, Struct.get('name'));
-const judgedCases = (suite: Suite) =>
+const judgedCases = (cases: ReturnType<typeof casesByName>) =>
     Record.filter(
-        Record.map(casesByName(suite), (entry) => ({ ...entry, metrics: Record.filter(entry.metrics, (series, metric) => Suite.regime(metric, series) !== 'context') })),
+        Record.map(cases, (entry) => ({ ...entry, metrics: Record.filter(entry.metrics, (series, metric) => Suite.regime(metric, series) !== 'context') })),
         ({ metrics }) => !Record.isEmptyReadonlyRecord(metrics),
     );
 
@@ -144,10 +149,28 @@ const matchMetrics = (left: Case, right: Case) => {
         Record.intersection(left.metrics, right.metrics, (base, head): Pair => ({ base, head })),
         (pair, metric) => Array.match(describeDifferences(pair.base, pair.head, ['unit', 'polarity', 'budget', 'sampling']), { onEmpty: () => Result.succeed(pair), onNonEmpty: (differences) => Result.fail(`${metric} ${differences.join(', ')}`) }),
     );
-    return left.digest === right.digest ? { pairs, conflicts: Record.values(conflicts) } : { pairs: {}, conflicts: ['workload digest differs'] };
+    return left.digest === right.digest ? { pairs, conflicts: Record.values(conflicts) } : { pairs: Record.empty<string, Pair>(), conflicts: ['workload digest differs'] };
 };
 
-const hostDifferences = (left: Suite, right: Suite): readonly string[] => describeDifferences(left.host, right.host, ['platform', 'arch', 'gpu', 'cpuCores', 'toolchain', ...(Record.values(judgedCases(left)).some(({ metrics }) => 'instructions' in metrics) ? (['isaFeatures'] as const) : [])]);
+const matchSuites = (base: Suite, head: Suite, { minDeltaRatio, tailRatio, tailSamples }: Thresholds) => {
+    const baseCases = judgedCases(casesByName(base));
+    const reportedCases = casesByName(head);
+    const shared = Record.collect(Record.intersection(baseCases, reportedCases, matchMetrics), (benchmark, matched) => ({ benchmark, ...matched }));
+    const metrics = shared.flatMap(({ benchmark, pairs }) =>
+        Record.collect(pairs, (metric, pair) => {
+            const regime = Suite.regime(metric, pair.base);
+            const tail = regime === 'timing' && tailRatio > 0 && [...pair.base.rounds, ...pair.head.rounds].every(({ length }) => length >= tailSamples);
+            const statistics = [['median', minDeltaRatio], ...(tail ? [['p90', tailRatio] as const] : [])] as const;
+            return { benchmark, metric, pair, regime, statistics, rounds: Number.min(pair.base.rounds.length, pair.head.rounds.length) } as const;
+        }),
+    );
+    return { baseCases, reportedCases, shared, metrics };
+};
+
+const hostDifferences = (left: Suite, right: Suite): readonly string[] => {
+    const count = left.benchmarks.some(({ metrics: { instructions } }) => instructions !== undefined && Suite.regime('instructions', instructions) !== 'context');
+    return describeDifferences(left.host, right.host, ['platform', 'arch', 'gpu', 'cpuCores', 'toolchain', ...(count ? (['isaFeatures'] as const) : [])]);
+};
 
 const listSeries = ({ benchmarks }: Suite) => benchmarks.flatMap(({ name, metrics }) => Record.collect(metrics, (metric, series) => ({ title: `${name} [${metric}]`, ...series })));
 
@@ -159,19 +182,25 @@ const combine = (left: Case, right: Case): Case => {
     return { ...left, metrics: Record.map(pairs, ({ base, head }) => ({ ...base, rounds: Array.appendAll(base.rounds, head.rounds) })), ...(error !== undefined && { error }) };
 };
 
+const faultsOf = (suite: Suite, hostChanges: readonly string[] = []) => [
+    ...(suite.benchmarks.length === 0 ? ['no benchmark entries'] : []),
+    ...hostChanges.map((change) => `host changed between rounds, ${change}`),
+    ...suite.benchmarks.flatMap(({ name, metrics, error = Record.isEmptyReadonlyRecord(metrics) ? 'benchmark recorded no metrics' : undefined }) => Array.fromNullishOr(error).map((text) => `${name}: ${text}`)),
+    ...listSeries(suite)
+        .filter(({ sampling }) => sampling === 'exact')
+        .flatMap(({ title, rounds }) => {
+            const values = new Set(rounds.flat());
+            return values.size > 1 ? [`${title}: exact count changed between rounds, ${[...values].join(', ')}`] : [];
+        }),
+];
+
 const mergeRounds = (side: string, rounds: Array.NonEmptyReadonlyArray<Suite>): { readonly suite: Suite; readonly faults: readonly string[] } => {
     const [first] = rounds;
     const cases = Record.values(Array.groupBy(rounds.flatMap(Struct.get('benchmarks')), Struct.get('name')));
     const benchmarks = cases.map((entries) => ({ ...(entries.length < rounds.length && { error: `measured in ${entries.length} of ${rounds.length} rounds` }), ...entries.reduce(combine) }));
     const placements = rounds.flatMap(({ host }) => Array.fromNullishOr(host.pCoreRatio));
     const suite = new Suite({ ...first, host: { ...first.host, ...(Array.isReadonlyArrayNonEmpty(placements) && { pCoreRatio: Array.min(placements, Number.Order) }) }, benchmarks });
-    const exact = listSeries(suite).flatMap(({ title, sampling, rounds: roundValues }) => (sampling === 'exact' ? [{ title, values: new Set(roundValues.flat()) }] : []));
-    const faults = [
-        ...(benchmarks.length === 0 ? ['no benchmark entries'] : []),
-        ...Array.dedupe(rounds.flatMap((round) => hostDifferences(first, round))).map((change) => `host changed between rounds, ${change}`),
-        ...benchmarks.flatMap(({ name, metrics, error = Record.isEmptyReadonlyRecord(metrics) ? 'benchmark recorded no metrics' : undefined }) => Array.fromNullishOr(error).map((text) => `${name}: ${text}`)),
-        ...exact.filter(({ values }) => values.size > 1).map(({ title, values }) => `${title}: exact count changed between rounds, ${[...values].join(', ')}`),
-    ];
+    const faults = faultsOf(suite, Array.dedupe(rounds.slice(1).flatMap((round) => hostDifferences(first, round))));
     return { suite, faults: faults.map((fault) => `${side} ${fault}`) };
 };
 
@@ -179,23 +208,27 @@ const mergeRounds = (side: string, rounds: Array.NonEmptyReadonlyArray<Suite>): 
 
 const relativeChange = (base: number, head: number) => (base === 0 ? Math.sign(head) : (head - base) / Math.abs(base));
 
-const readTiming = (statistic: 'median' | 'p90', pair: Pair, allowed: number, { alpha, minPairs, noiseFloorNs }: Thresholds): Reading => {
-    const summarize = Array.map((round: readonly number[]) => Sample.of(round)[statistic]);
-    const older = summarize(pair.base.rounds);
-    const newer = summarize(pair.head.rounds);
-    const valid = older.length === newer.length && Array.zip(older, newer).every(([base, head]) => (base > 0 && head > 0) || (base === 0 && head === 0));
-    const { shift, lower, upper, pValue, resolution } = Sample.of(valid ? Array.zipWith(older, newer, (base, head) => (base === head ? 0 : Math.log(head / base))) : []).signedRank(alpha);
-    const base = Sample.of(older).median;
-    return {
-        regime: 'timing',
-        statistic,
-        valid,
-        base,
-        head: Sample.of(newer).median,
-        deltaRatio: Math.expm1(shift),
-        tolerance: Number.max(allowed, pair.base.unit === 'ns' ? noiseFloorNs / base : 0),
-        test: { lower: Math.expm1(lower), upper: Math.expm1(upper), pValue, resolution: older.length < minPairs ? 1 : resolution },
-    };
+const readTiming = ({ pair, statistics }: ReturnType<typeof matchSuites>['metrics'][number], { alpha, minPairs, noiseFloorNs }: Thresholds): readonly Reading[] => {
+    const before = pair.base.rounds.map(Sample.of);
+    const after = pair.head.rounds.map(Sample.of);
+    return statistics.map(([statistic, tolerance]): Reading => {
+        const older = before.map(Struct.get(statistic));
+        const newer = after.map(Struct.get(statistic));
+        const paired = Array.zip(older, newer);
+        const valid = older.length === newer.length && paired.every(([base, head]) => (base > 0 && head > 0) || (base === 0 && head === 0));
+        const { shift, lower, upper, pValue, resolution } = Sample.of(valid ? paired.map(([base, head]) => (base === head ? 0 : Math.log(head / base))) : []).signedRank(alpha);
+        const base = Sample.of(older).median;
+        return {
+            regime: 'timing',
+            statistic,
+            valid,
+            base,
+            head: Sample.of(newer).median,
+            deltaRatio: Math.expm1(shift),
+            tolerance: Number.max(tolerance, pair.base.unit === 'ns' ? noiseFloorNs / base : 0),
+            test: { lower: Math.expm1(lower), upper: Math.expm1(upper), pValue, resolution: older.length < minPairs ? 1 : resolution },
+        };
+    });
 };
 
 const readSampled = (pair: Pair, allowed: number, { alpha, allocToleranceBytes }: Thresholds): Reading => {
@@ -213,23 +246,23 @@ const readCount = (count: Pick<Reading, 'regime' | 'statistic'>, probability: nu
     return { ...count, valid: true, base, head, deltaRatio: relativeChange(base, head), tolerance: allowed };
 };
 
-const readMetric = (metric: string, pair: Pair, thresholds: Thresholds) => {
-    const { base, head } = pair;
-    const { tailRatio, tailSamples, minDeltaRatio, instructionMinDeltaRatio = minDeltaRatio, allocTolerance } = thresholds;
-    const tailed = tailRatio > 0 && [...base.rounds, ...head.rounds].every(({ length }) => length >= tailSamples);
+const readMetric = (entry: ReturnType<typeof matchSuites>['metrics'][number], thresholds: Thresholds) => {
+    const { pair, regime, benchmark, metric, rounds } = entry;
+    const { base } = pair;
+    const { instructionMinDeltaRatio = thresholds.minDeltaRatio, allocTolerance } = thresholds;
     const allowed = (tolerance: number) => (base.budget === 'instructions' ? instructionMinDeltaRatio : tolerance);
-    const readings = Match.value(Suite.regime(metric, base)).pipe(
-        Match.withReturnType<readonly Reading[]>(),
-        Match.when('timing', () => [readTiming('median', pair, minDeltaRatio, thresholds), ...(tailed ? [readTiming('p90', pair, tailRatio, thresholds)] : [])]),
-        Match.when('sampled', () => [readSampled(pair, allowed(allocTolerance), thresholds)]),
-        Match.when('exact', (regime) => [readCount({ regime, statistic: 'median' }, 0.5, pair, allowed(0))]),
-        Match.when('zero-tolerance', (regime) => [readCount({ regime, statistic: 'worst' }, base.polarity === 'lower' ? 1 : 0, pair, 0)]),
-        Match.orElse(() => []),
-    );
-    return readings.map((reading) => ({ ...reading, ...Struct.pick(base, ['unit', 'polarity']), rounds: Number.min(base.rounds.length, head.rounds.length) }));
+    const read = {
+        context: () => [],
+        timing: () => readTiming(entry, thresholds),
+        sampled: () => [readSampled(pair, allowed(allocTolerance), thresholds)],
+        exact: () => [readCount({ regime: 'exact', statistic: 'median' }, 0.5, pair, allowed(0))],
+        'zero-tolerance': () => [readCount({ regime: 'zero-tolerance', statistic: 'worst' }, base.polarity === 'lower' ? 1 : 0, pair, 0)],
+    };
+    const readings = read[regime]();
+    return readings.map((reading) => ({ benchmark, metric, ...reading, ...Struct.pick(base, ['unit', 'polarity']), rounds }));
 };
 
-const verdict = ({ valid, test, polarity, ...row }: Pick<typeof Row.Type, 'benchmark' | 'metric'> & ReturnType<typeof readMetric>[number], qValue: number | undefined, limit: number, alpha: number): typeof Row.Type => {
+const verdict = ({ valid, test, polarity, ...row }: ReturnType<typeof readMetric>[number], qValue: number | undefined, limit: number, alpha: number): typeof Row.Type => {
     const { base, deltaRatio, rounds } = row;
     const { resolution = 0, ...tested } = test ?? {};
     const lower = test?.lower ?? deltaRatio;
@@ -244,7 +277,7 @@ const verdict = ({ valid, test, polarity, ...row }: Pick<typeof Row.Type, 'bench
         ['improved', isMoved],
         ['undecided', worst > tolerance],
     ] as const;
-    const status = Array.findFirst(outcomes, ([, holds]) => holds).pipe(Option.match({ onNone: () => 'unchanged' as const, onSome: ([outcome]) => outcome }));
+    const status = outcomes.find(([, holds]) => holds)?.[0] ?? 'unchanged';
     const narrowing = worse > tolerance ? (worse - best) / worse : (worst - worse) / (tolerance - worse);
     const roundsNeeded = Number.max(rounds + 1, Math.ceil(rounds * narrowing ** 2));
     return { ...row, ...tested, tolerance, status, ...(qValue !== undefined && { qValue }), ...(status === 'undecided' && globalThis.Number.isFinite(roundsNeeded) && { roundsNeeded }) };

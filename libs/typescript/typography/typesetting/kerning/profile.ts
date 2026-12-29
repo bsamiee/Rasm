@@ -1,6 +1,8 @@
 import { StyleTag } from '@rasm/harfbuzz/types';
 import { Transform } from '@rasm/vector/primitives/transform';
-import { Array, Data, Function, Number, Record, Result, Struct } from 'effect';
+import { Array, Cache, Data, Duration, Effect, Exit, Function, Number, Record, Result, Struct } from 'effect';
+import type { FontInstance } from '#/font/instance';
+import type { CharacterStyle } from '#/style/character';
 import type { ShapedText } from '#/text/shaped-text';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -10,8 +12,16 @@ const SIDES = { left: { extreme: Number.ReducerMin, inward: 1 }, right: { extrem
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Side = 'left' | 'right';
+type Subject = Pick<FontInstance, 'character' | 'synthesis'> & { readonly script: string };
 
 class KerningProfile extends Data.Class<{ readonly left: ReadonlyMap<number, number>; readonly right: ReadonlyMap<number, number>; readonly advance: number; readonly bandsPerEm: number }> {
+    static readonly analyze = <A, E>(measure: (font: FontInstance, script: string) => Effect.Effect<A, E>) => {
+        const faces = new WeakMap<FontInstance['face'], Cache.Cache<Subject, A, E>>();
+        return Effect.fnUntraced(function* ({ face, character, synthesis, script }: Subject & Pick<FontInstance, 'face'> & Extract<CharacterStyle['kerning'], { readonly _tag: 'Optical' }>) {
+            const cache = faces.get(face) ?? faces.getOrInsert(face, yield* Cache.makeWith((key: Subject) => measure(face.at(key.character, key.synthesis), key.script), { capacity: Infinity, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) }));
+            return yield* Cache.get(cache, { character, synthesis, script });
+        });
+    };
     static readonly of = (shaped: ShapedText, { bandsPerEm = shaped.font.face.unitsPerEm, scale = 1 }: { readonly bandsPerEm?: number; readonly scale?: number } = {}) => {
         const bandsPerUnit = (scale * bandsPerEm) / shaped.size;
         const inked = Map.groupBy(
@@ -37,10 +47,11 @@ class KerningProfile extends Data.Class<{ readonly left: ReadonlyMap<number, num
         );
         return new KerningProfile({ ...Record.map(SIDES, ({ extreme }, side) => new Map(inked.entries().map(([band, crossings]) => [band, extreme.combineAll(crossings.values().map(Struct.get(side)))] as const))), advance: (shaped.advance() / shaped.size) * scale, bandsPerEm });
     };
-    static readonly measureGaps = (left: KerningProfile, right: KerningProfile, { following, rise }: { readonly following: Side; readonly rise: number }): ReadonlyMap<number, number> => {
-        const [leftRise, rightRise] = following === 'left' ? ([rise, 0] as const) : ([0, rise] as const);
-        return new Map(Array.filterMap(left.right, ([band, edge]) => Result.map(Result.fromNullishOr(right.left.get(band + leftRise - rightRise), Function.constVoid), (facing) => [band + leftRise, left.advance + facing - edge] as const)));
-    };
+    static readonly minimumGap = (left: KerningProfile, right: KerningProfile, offset = 0) =>
+        left.right.entries().reduce((minimum, [band, edge]) => {
+            const facing = right.left.get(band + offset);
+            return facing === undefined ? minimum : Math.min(minimum, left.advance + facing - edge);
+        }, Infinity);
 
     bound(side: Side, { slant, top, bottom }: { readonly slant: number; readonly top: number; readonly bottom: number }) {
         const { extreme, inward } = SIDES[side];

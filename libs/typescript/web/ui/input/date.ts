@@ -190,6 +190,15 @@ const DatePickerModel = Schema.Struct({
 
 const listDays = (start: DateTime.Utc, end: DateTime.Utc) => Array.makeBy(Math.round(Duration.toDays(DateTime.distance(start, end))), (index) => DateTime.add(start, { days: index }));
 
+const calendarDays = (month: DateTime.Utc, calendar: string, firstNight: DateTime.Utc | null) => {
+    const start = Temporal.Instant.fromEpochMilliseconds(month.epochMilliseconds).toZonedDateTimeISO('UTC').withCalendar(calendar).with({ day: 1 });
+    const earliest = DateTime.makeUnsafe(start.subtract({ weeks: 1 }).epochMilliseconds);
+    const latest = DateTime.makeUnsafe(start.add({ months: 1, weeks: 1 }).epochMilliseconds);
+    return listDays(DateTime.min(earliest, firstNight ?? earliest), DateTime.max(latest, firstNight ?? latest));
+};
+
+const emptySelection = { open: false, drafts: [null, null], invalidInputs: [], partialDates: null, firstNight: null } as const;
+
 const findRejection = ({ nights, minimum, maximum, unavailable = Function.constFalse }: typeof DatePickerProps.Type, selectedDays: readonly DateTime.Utc[], locale: Intl.Locale): string | undefined => {
     const labels = texts(locale);
     const describeDay = (day: DateTime.Utc) => Format.of(locale).date(day, { ...numericDate, calendar: resolveCalendar(locale) });
@@ -216,7 +225,7 @@ const readDraft = (props: typeof DatePickerProps.Type, { drafts, partialDates }:
 };
 
 const DatePicker = Html.component({ name: 'InputDate', props: DatePickerProps, model: DatePickerModel, message: Messages, events: Events, reads: Localized.reads, restore: false }).make({
-    init: () => ({ open: false, month: epoch, today: epoch, drafts: [null, null], invalidInputs: [], partialDates: null, firstNight: null }),
+    init: () => ({ ...emptySelection, month: epoch, today: epoch }),
     update: {
         Typed: ($, { index, text }) => $.evolve({ drafts: $.model.drafts.with(index, text), invalidInputs: $.model.invalidInputs.filter((invalidIndex) => invalidIndex !== index) }),
         CommittedText: ($, { index }) =>
@@ -236,7 +245,7 @@ const DatePicker = Html.component({ name: 'InputDate', props: DatePickerProps, m
         RequestedClose: ($) => $.evolve({ open: false }),
         RequestedMonth: ($, { month }) => $.evolve({ month }),
         ChangedFirstNight: ($, { firstNight }) => $.evolve({ firstNight }),
-        Picked: ($, { days }) => $.evolve({ open: false, drafts: [null, null], invalidInputs: [], partialDates: null, firstNight: null }).emit(Events.Picked({ days })),
+        Picked: ($, { days }) => $.evolve(emptySelection).emit(Events.Picked({ days })),
     },
     parts: (p, { open, month, today, drafts, invalidInputs, partialDates, firstNight }) => {
         const { days, range, nights, minimum, maximum, unavailable = Function.constFalse, disabled, readOnly } = p.props;
@@ -244,13 +253,12 @@ const DatePicker = Html.component({ name: 'InputDate', props: DatePickerProps, m
         const { locale = labels.locale } = p.reads;
         const calendar = resolveCalendar(locale);
         const dates = partialDates ?? Array.makeBy(range ? 2 : 1, (index) => days[index] ?? null);
-        const earliestDay = DateTime.add(DateTime.removeTime(month), { days: -75 });
-        const latestDay = DateTime.add(earliestDay, { days: 150 });
-        const nearbyDays = open ? listDays(DateTime.min(earliestDay, firstNight ?? earliestDay), DateTime.max(latestDay, firstNight ?? latestDay)) : [];
+        const nearbyDays = open && p.props.unavailable !== undefined ? calendarDays(month, calendar, firstNight) : [];
         const takenDays = nearbyDays.filter((day) => unavailable(day) !== false);
-        const unavailableDays = firstNight === null ? takenDays : nearbyDays.filter((day) => takenDays.some((night) => DateTime.Equivalence(night, day) || (DateTime.isGreaterThanOrEqualTo(night, DateTime.min(firstNight, day)) && DateTime.isLessThan(night, DateTime.max(firstNight, day)))));
+        const before = firstNight === null ? undefined : takenDays.findLast((day) => DateTime.isLessThan(day, firstNight));
+        const after = firstNight === null ? undefined : takenDays.find((day) => DateTime.isGreaterThanOrEqualTo(day, firstNight));
+        const unavailableDays = firstNight === null ? takenDays : nearbyDays.filter((day) => (before !== undefined && DateTime.isLessThanOrEqualTo(day, before)) || (after !== undefined && DateTime.isGreaterThanOrEqualTo(day, after)));
         const calendarProps = { month, today, min: minimum, max: maximum, unavailable: unavailableDays, locale: locale.toString(), calendar, disabled, readOnly } as const;
-        const isCheckoutDay = (anchor: DateTime.Utc, day: DateTime.Utc) => unavailable(day) !== false && DateTime.isGreaterThan(day, anchor) && listDays(anchor, day).every((night) => unavailable(night) === false);
         const input = p.part('input', (b, index: number) => {
             const day = dates[index] ?? null;
             const formattedDate = day === null ? '' : Format.of(locale).date(day, { ...numericDate, calendar });
@@ -266,8 +274,9 @@ const DatePicker = Html.component({ name: 'InputDate', props: DatePickerProps, m
         });
         const selectDays = p.part('button', (b, selectedDays: readonly DateTime.Utc[]) => b.attr('type', 'button').on('click', () => Messages.Picked({ days: selectedDays })));
         const buildParts = (popover: Component.Headless.Parts<typeof Popover>, { months, weekdays, dayNumber, root, previous, next, weekday }: Component.Headless.Parts<typeof Calendar>, anchor: DateTime.Utc | null) => {
+            const checkout = anchor !== null && nights ? takenDays.find((day) => DateTime.isGreaterThanOrEqualTo(day, anchor)) : undefined;
             const selectNight = p.part('button', (b, date: DateTime.Utc) => {
-                const isCheckout = anchor !== null && nights && isCheckoutDay(anchor, date);
+                const isCheckout = anchor !== null && checkout !== undefined && DateTime.Equivalence(checkout, date) && DateTime.isGreaterThan(date, anchor) && (maximum === undefined || DateTime.isLessThanOrEqualTo(date, maximum));
                 const stayStart = nights && anchor === null && unavailable(date) === false ? Messages.ChangedFirstNight({ firstNight: date }) : undefined;
                 return b
                     .attrs(isCheckout ? { 'data-checkout': '', 'aria-disabled': undefined } : {})

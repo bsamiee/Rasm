@@ -54,34 +54,42 @@ const serveApp = Function.flow(
         Effect.gen(function* () {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
             const root = assetsRoot(path, options.assetsRoot);
+            const filesystem = Layer.merge(Layer.succeed(FileSystem.FileSystem, fs), Layer.succeed(Path.Path, path));
+            const sqlite = ({ variable }: { readonly variable: string }) =>
+                Effect.map(
+                    Effect.promise(() => import('@rasm/database/dialects/sqlite/node')),
+                    ({ SqliteNode }) => SqliteNode.layerConfig(Config.all({ filename: Config.NonEmptyString(variable) })).pipe(Layer.provide(filesystem)),
+                );
+            const withDatabase = <A, E>(layer: Layer.Layer<A, E, SqlClient.SqlClient | Digest.Digest>) =>
+                Function.flow(
+                    sqlite,
+                    Effect.map((database) => Layer.provide(layer, [database, Digest.layerWebCrypto])),
+                );
             return {
-                bindings: (variable: string) => {
-                    const sqlite = Effect.map(
-                        Effect.promise(() => import('@rasm/database/dialects/sqlite/node')),
-                        ({ SqliteNode }) => SqliteNode.layerConfig(Config.all({ filename: Config.NonEmptyString(variable) })).pipe(Layer.provide([Layer.succeed(FileSystem.FileSystem, fs), Layer.succeed(Path.Path, path)])),
-                    );
-                    const withDatabase = <A, E>(layer: Layer.Layer<A, E, SqlClient.SqlClient | Digest.Digest>) => Effect.map(sqlite, (database) => Layer.provide(layer, [database, Digest.layerWebCrypto]));
-                    return {
-                        Sqlite: () => sqlite,
-                        Bucket: () =>
-                            Effect.map(Effect.all([Effect.promise(() => import('@rasm/object-storage/providers/s3')), Effect.promise(() => import('@rasm/object-storage/signature-v4'))]), ([{ S3 }, { SignatureV4 }]) => S3.layerConfig(Config.all({ bucket: Config.NonEmptyString(variable), ...SignatureV4.environment }))),
-                        Postgres: () => Config.Redacted(variable),
-                        Kv: () => withDatabase(KeyValueStore.layerSql()),
-                        Queue: () => withDatabase(queue),
-                        Workflow: () => withDatabase(cluster),
-                        DurableObject: () => withDatabase(queue.pipe(Layer.merge(cluster))),
-                        RateLimit: ({ limit, period }: Parameters<typeof App.Binding.RateLimit>[0]) =>
-                            RateLimiter.make.pipe(
-                                Effect.provide(RateLimiter.layerStoreMemory),
-                                Effect.map(
-                                    (limiter) => (key: string) =>
-                                        limiter.consume({ key, limit, window: Duration.seconds(period), onExceeded: 'fail' }).pipe(
-                                            Effect.mapError((error) => HostingError.of(error.reason._tag === 'RateLimitExceeded' ? { _tag: 'RateLimited', retryAfter: error.reason.retryAfter } : { _tag: 'Unavailable' }, variable, error)),
-                                            Effect.asVoid,
-                                        ),
-                                ),
-                            ),
-                    };
+                bindings: {
+                    Sqlite: sqlite,
+                    Bucket: ({ variable }: { readonly variable: string }) =>
+                        Effect.map(
+                            Effect.promise(() => Promise.all([import('@rasm/object-storage/providers/s3'), import('@rasm/object-storage/signature-v4')])),
+                            ([{ S3 }, { SignatureV4 }]) => S3.layerConfig(Config.all({ bucket: Config.NonEmptyString(variable), ...SignatureV4.environment })),
+                        ),
+                    Postgres: ({ variable }: { readonly variable: string }) => Config.Redacted(variable),
+                    Kv: withDatabase(KeyValueStore.layerSql()),
+                    Queue: withDatabase(queue),
+                    Workflow: withDatabase(cluster),
+                    DurableObject: withDatabase(Layer.merge(queue, cluster)),
+                    RateLimit: ({ variable, limit, period }: Parameters<typeof App.Binding.RateLimit>[0] & { readonly variable: string }) =>
+                        RateLimiter.make.pipe(
+                            Effect.provide(RateLimiter.layerStoreMemory),
+                            Effect.map((limiter) => {
+                                const window = Duration.seconds(period);
+                                return (key: string) =>
+                                    limiter.consume({ key, limit, window, onExceeded: 'fail' }).pipe(
+                                        Effect.mapError((error) => HostingError.of(error.reason._tag === 'RateLimitExceeded' ? { _tag: 'RateLimited', retryAfter: error.reason.retryAfter } : { _tag: 'Unavailable' }, variable, error)),
+                                        Effect.asVoid,
+                                    );
+                            }),
+                        ),
                 },
                 services: HtmlRenderer.layer(
                     (template: string) => Effect.fromOption(path.resolveWithin(root, String.replace(/^\/+/v, '')(template.endsWith('/') ? `${template}index.html` : template))).pipe(Effect.flatMap(fs.readFileString), Effect.mapError(HostingError.from({ _tag: 'Unavailable' }, template))),

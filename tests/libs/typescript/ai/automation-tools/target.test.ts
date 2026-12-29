@@ -80,15 +80,13 @@ it.effect('keeps the earlier target where watching its replacement fails, and cl
 );
 
 it.effect('clears a restored target whose process is gone, and reports it gone', () =>
-    withSupervisor((settle) =>
-        Effect.gen(function* () {
-            const { run } = yield* (yield* reopened)({ running: [] });
-            yield* settle;
-            const { value, notices } = yield* run(currentTarget);
-            assertNone(value);
-            assert.deepStrictEqual(notices, [[{ application: 'Sketchbook', instance: instance.instance, change: { _tag: 'gone' } }]]);
-        }),
-    ),
+    withSupervisor(function* (settle) {
+        const { run } = yield* (yield* reopened)({ running: [] });
+        yield* settle;
+        const { value, notices } = yield* run(currentTarget);
+        assertNone(value);
+        assert.deepStrictEqual(notices, [[{ application: 'Sketchbook', instance: instance.instance, change: { _tag: 'gone' } }]]);
+    }),
 );
 
 // --- [WATCHES]
@@ -112,56 +110,50 @@ it.effect.each([
     { earlier: 'passive', begin: () => Target.use(({ find }) => find('Sketchbook')) },
     { earlier: 'released', begin: (watched: Effect.Effect<unknown>) => using(instance.instance).pipe(Effect.andThen(watched), Effect.scoped) },
 ] as const)('leaves a target watched actively where the server applies an earlier request late ($earlier), beside a process that never answers', ({ earlier, begin }) =>
-    withSupervisor((settle) =>
-        Effect.gen(function* () {
-            const [applied, requestStarted, late] = yield* Effect.all([SubscriptionRef.make<readonly string[]>([]), Deferred.make<void>(), Deferred.make<void>()]);
-            const apply = (id: Instance['instance'], mode: string) =>
-                id === instance.instance ? Effect.andThen(mode === earlier ? Effect.andThen(Deferred.succeed(requestStarted, undefined), Deferred.await(late)) : Effect.void, SubscriptionRef.update(applied, Array.append(mode))).pipe(Effect.uninterruptible) : Effect.never;
-            const { run, list } = yield* open({ client: { watch: ({ instance: id, mode }) => Effect.as(apply(id, mode), instance), release: ({ instance: id }) => apply(id, 'released') } });
-            yield* list([instance, runs(installation, '321@654', { windows: [] })]);
-            yield* run(Effect.asVoid<unknown, Error, Handle | Target>(begin(SubscriptionRef.changes(applied).pipe(Stream.filter(Array.isReadonlyArrayNonEmpty), Stream.runHead))));
-            yield* Deferred.await(requestStarted);
-            const targeting = yield* Effect.forkChild(run(target));
-            yield* settle;
-            yield* Deferred.succeed(late, undefined);
-            yield* Fiber.join(targeting);
-            yield* settle;
-            assertSome(Array.last(yield* SubscriptionRef.get(applied)), 'active');
-        }),
-    ),
+    withSupervisor(function* (settle) {
+        const [applied, requestStarted, late] = yield* Effect.all([SubscriptionRef.make<readonly string[]>([]), Deferred.make<void>(), Deferred.make<void>()]);
+        const apply = (id: Instance['instance'], mode: string) =>
+            id === instance.instance ? Effect.andThen(mode === earlier ? Effect.andThen(Deferred.succeed(requestStarted, undefined), Deferred.await(late)) : Effect.void, SubscriptionRef.update(applied, Array.append(mode))).pipe(Effect.uninterruptible) : Effect.never;
+        const { run, list } = yield* open({ client: { watch: ({ instance: id, mode }) => Effect.as(apply(id, mode), instance), release: ({ instance: id }) => apply(id, 'released') } });
+        yield* list([instance, runs(installation, '321@654', { windows: [] })]);
+        yield* run(Effect.asVoid<unknown, Error, Handle | Target>(begin(SubscriptionRef.changes(applied).pipe(Stream.filter(Array.isReadonlyArrayNonEmpty), Stream.runHead))));
+        yield* Deferred.await(requestStarted);
+        const targeting = yield* Effect.forkChild(run(target));
+        yield* settle;
+        yield* Deferred.succeed(late, undefined);
+        yield* Fiber.join(targeting);
+        yield* settle;
+        assertSome(Array.last(yield* SubscriptionRef.get(applied)), 'active');
+    }),
 );
 
 it.effect('asks nothing more of a process that ended while its watch was unanswered, and reports no failure of that watch', () =>
-    withSupervisor((settle) =>
-        Effect.gen(function* () {
-            const requests = yield* Ref.make<readonly string[]>([]);
-            const reply = yield* Deferred.make<typeof instance, AutomationError>();
-            const { run, list } = yield* open({ client: { watch: ({ mode }) => Effect.andThen(Ref.update(requests, Array.append(mode)), Deferred.await(reply)) } });
-            yield* run(Target.use(({ find }) => find('Sketchbook')));
-            yield* settle;
-            yield* run(Effect.scoped(Effect.andThen(using(instance.instance), settle)));
-            yield* list([]);
-            yield* settle;
-            yield* Deferred.fail(reply, AutomationError.of({ _tag: 'absent' }, 'process'));
-            yield* settle;
-            const { notices } = yield* run(Effect.void);
-            assert.deepStrictEqual([yield* Ref.get(requests), notices], [['passive'], []]);
-        }),
-    ),
+    withSupervisor(function* (settle) {
+        const requests = yield* Ref.make<readonly string[]>([]);
+        const reply = yield* Deferred.make<typeof instance, AutomationError>();
+        const { run, list } = yield* open({ client: { watch: ({ mode }) => Effect.andThen(Ref.update(requests, Array.append(mode)), Deferred.await(reply)) } });
+        yield* run(Target.use(({ find }) => find('Sketchbook')));
+        yield* settle;
+        yield* run(Effect.scoped(Effect.andThen(using(instance.instance), settle)));
+        yield* list([]);
+        yield* settle;
+        yield* Deferred.fail(reply, AutomationError.of({ _tag: 'absent' }, 'process'));
+        yield* settle;
+        const { notices } = yield* run(Effect.void);
+        assert.deepStrictEqual([yield* Ref.get(requests), notices], [['passive'], []]);
+    }),
 );
 
 it.effect('asks for no further watch as a watched application changes', () =>
-    withSupervisor((settle) =>
-        Effect.gen(function* () {
-            const { run, list, watches } = yield* open();
-            yield* run(target);
-            yield* settle;
-            const watchesBefore = yield* SubscriptionRef.get(watches);
-            yield* list([Instance.Watched.make(Struct.assign(instance, { state: Instance.State.cases.running.make({ active: true, status: { _tag: 'responding' }, windows: [] }) }))]);
-            yield* settle;
-            assert.deepStrictEqual(yield* SubscriptionRef.get(watches), watchesBefore);
-        }),
-    ),
+    withSupervisor(function* (settle) {
+        const { run, list, watches } = yield* open();
+        yield* run(target);
+        yield* settle;
+        const watchesBefore = yield* SubscriptionRef.get(watches);
+        yield* list([Instance.Watched.make(Struct.assign(instance, { state: Instance.State.cases.running.make({ active: true, status: { _tag: 'responding' }, windows: [] }) }))]);
+        yield* settle;
+        assert.deepStrictEqual(yield* SubscriptionRef.get(watches), watchesBefore);
+    }),
 );
 
 it.effect('watches an instance a call holds, and releases it once that call ends', () =>
@@ -176,26 +168,24 @@ it.effect('watches an instance a call holds, and releases it once that call ends
 );
 
 it.effect('watches a target itself after the watch of its attachment failed, and reports that failure', () =>
-    withSupervisor((settle) =>
-        Effect.gen(function* () {
-            const refusal = AutomationError.of({ _tag: 'unanswered' }, 'watch');
-            const replies = yield* Ref.make([Effect.fail(refusal)]);
-            const { run } = yield* (yield* reopened)({
-                running: [unwatched],
-                client: {
-                    watch: () =>
-                        replies.pipe(
-                            Ref.modify(([reply = Effect.succeed(instance), ...rest]) => [reply, rest]),
-                            Effect.flatten,
-                        ),
-                },
-            });
-            yield* settle;
-            const { value, notices } = yield* run(current);
-            assert.deepStrictEqual(value.watched, instance);
-            assert.deepStrictEqual(notices, [{ application: installation.name, instance: instance.instance, change: { _tag: 'unwatched', failure: refusal.message } }]);
-        }),
-    ),
+    withSupervisor(function* (settle) {
+        const refusal = AutomationError.of({ _tag: 'unanswered' }, 'watch');
+        const replies = yield* Ref.make([Effect.fail(refusal)]);
+        const { run } = yield* (yield* reopened)({
+            running: [unwatched],
+            client: {
+                watch: () =>
+                    replies.pipe(
+                        Ref.modify(([reply = Effect.succeed(instance), ...rest]) => [reply, rest]),
+                        Effect.flatten,
+                    ),
+            },
+        });
+        yield* settle;
+        const { value, notices } = yield* run(current);
+        assert.deepStrictEqual(value.watched, instance);
+        assert.deepStrictEqual(notices, [{ application: installation.name, instance: instance.instance, change: { _tag: 'unwatched', failure: refusal.message } }]);
+    }),
 );
 
 it.effect('waits for the first watch of a restored target, and fails where the process exits before it', () =>

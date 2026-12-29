@@ -1,3 +1,4 @@
+import { assert } from '@effect/vitest';
 import type { CDPSession } from '@vitest/browser-playwright';
 import { Effect } from 'effect';
 import { cdp } from 'vitest/browser';
@@ -9,7 +10,7 @@ const countLayouts = <E, R>(work: Effect.Effect<unknown, E, R>): Effect.Effect<n
         const session: CDPSession = cdp();
         const count = Effect.map(
             Effect.promise(() => session.send('Performance.getMetrics')),
-            ({ metrics }) => metrics.find(({ name }) => name === 'LayoutCount')?.value ?? Number.NaN,
+            ({ metrics }) => metrics.find(({ name }) => name === 'LayoutCount')?.value ?? assert.fail('Missing LayoutCount metric'),
         );
         yield* Effect.promise(() => session.send('Performance.enable'));
         const before = yield* count;

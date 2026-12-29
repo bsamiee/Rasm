@@ -41,10 +41,9 @@ const readAnimatedProperties = (parts: readonly ComponentValue[]) => {
 const animations = [
     defineRule('no-discrete-starting-style', {
         messages: { rejected: (property: string) => `The transition of "${property}" lacks allow-discrete, so the element shows or hides at once and this @starting-style never plays` },
-        options: {},
         check: ({ sheet, report }) =>
             sheet.at('starting-style').flatMap((atRule) => {
-                const [owner] = Nodes.rules(atRule);
+                const owner = Nodes.owner(atRule);
                 const targets = owner === undefined ? (atRule.nodes ?? []).filter(Nodes.isRule) : [owner];
                 const element = new Set(targets.flatMap((rule) => sheet.related(rule).element));
                 return Stylesheet.transitions([...element].flatMap(Nodes.declarations))
@@ -61,10 +60,9 @@ const animations = [
             mark: (property: string) => `Animating "${property}" of a shape lays its <svg> out again in every frame. Animate its opacity, colors, clip-path or stroke-dashoffset, or move the whole <svg>`,
             every: 'This transition animates every property that changes, layout included. Name the properties it animates',
         },
-        options: {},
         check: ({ sheet, report }) => {
             const transitions = sheet.transitions.flatMap(({ value, tokens }) => {
-                const [owner] = Nodes.rules(value.node);
+                const owner = Nodes.owner(value.node);
                 return readAnimatedProperties(tokens).map(({ part, property }) => ({ site: value.on(part), property, isShape: owner !== undefined && isMark(sheet, owner) }));
             });
             const shapes = new Set(sheet.declared('animation', 'animation-name').flatMap((decl) => (Nodes.isRule(decl.parent) && isMark(sheet, decl.parent) ? sheet.frames(decl) : [])));

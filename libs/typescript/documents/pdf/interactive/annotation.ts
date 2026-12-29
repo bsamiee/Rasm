@@ -39,6 +39,8 @@ const FLAGS = {
     LockedContents: ({ IS_LOCKED_CONTENTS }) => IS_LOCKED_CONTENTS,
 } satisfies Record<string, (statics: typeof PDFAnnotation) => number>;
 const JUSTIFICATION = { Left: 0, Center: 1, Right: 2 } as const;
+const BY_QUADDING = new Map<number, keyof typeof JUSTIFICATION>(Struct.keys(JUSTIFICATION).map((key) => [JUSTIFICATION[key], key]));
+const BY_INTENT = new Map<ReturnType<PDFAnnotation['getIntent']>, keyof typeof INTENTS>(Struct.keys(INTENTS).map((key) => [INTENTS[key].engine, key]));
 const IMAGES = { None: ({ REDACT_IMAGE_NONE }) => REDACT_IMAGE_NONE, Remove: ({ REDACT_IMAGE_REMOVE }) => REDACT_IMAGE_REMOVE, Pixels: ({ REDACT_IMAGE_PIXELS }) => REDACT_IMAGE_PIXELS, UnlessInvisible: ({ REDACT_IMAGE_UNLESS_INVISIBLE }) => REDACT_IMAGE_UNLESS_INVISIBLE } satisfies Record<
     string,
     (statics: typeof PDFPage) => number
@@ -116,15 +118,7 @@ const FIELDS = {
     popup: field(Box, { read: (annotation) => (annotation.getObject().get('Popup').isNull() ? Option.none() : Option.some(Box.fromTuple(annotation.getPopup()))), write: (annotation, value) => annotation.setPopup(value.toTuple()) }),
     open: field(Schema.Boolean, { read: (annotation) => Option.some(annotation.getIsOpen()), write: (annotation, value) => annotation.setIsOpen(value) }),
     icon: field(Schema.NonEmptyString, { read: (annotation) => text(annotation.getIcon()), write: (annotation, value) => annotation.setIcon(value) }),
-    intent: field(Schema.Literals(Struct.keys(INTENTS)), {
-        read: (annotation) =>
-            pipe(
-                Option.fromNullOr(annotation.getIntent()),
-                Option.flatMap((name) => Record.findFirst(INTENTS, ({ engine }) => engine === name)),
-                Option.map(([intent]) => intent),
-            ),
-        write: (annotation, value) => annotation.setIntent(INTENTS[value].engine),
-    }),
+    intent: field(Schema.Literals(Struct.keys(INTENTS)), { read: (annotation) => Option.fromUndefinedOr(BY_INTENT.get(annotation.getIntent())), write: (annotation, value) => annotation.setIntent(INTENTS[value].engine) }),
     endings: field(Schema.Struct({ start: Ending, end: Ending }), { read: (annotation) => Option.some(annotation.getLineEndingStyles()), write: (annotation, { start, end }) => annotation.setLineEndingStyles(start, end) }),
     border: field(Schema.Struct({ width: Box.Extent, style: Schema.Literals(Struct.keys(BORDERS)), dashes: Schema.Array(Box.Extent) }), {
         read: (annotation) => Option.some({ width: annotation.getBorderWidth(), style: annotation.getBorderStyle(), dashes: annotation.getBorderDashPattern() }),
@@ -148,14 +142,7 @@ const FIELDS = {
         },
         write: (annotation, { font, size, color: value }) => annotation.setDefaultAppearance(font, size, value === undefined ? [] : [...value]),
     }),
-    justification: field(Schema.Literals(Struct.keys(JUSTIFICATION)), {
-        read: (annotation) =>
-            Option.map(
-                Record.findFirst(JUSTIFICATION, (code) => code === annotation.getQuadding()),
-                ([justification]) => justification,
-            ),
-        write: (annotation, value) => annotation.setQuadding(JUSTIFICATION[value]),
-    }),
+    justification: field(Schema.Literals(Struct.keys(JUSTIFICATION)), { read: (annotation) => Option.fromUndefinedOr(BY_QUADDING.get(annotation.getQuadding())), write: (annotation, value) => annotation.setQuadding(JUSTIFICATION[value]) }),
     callout: field(Schema.Struct({ line: CalloutLine, style: Ending }), {
         read: (annotation, _, { transform }) =>
             PdfObject.present(annotation.getObject().get('CL')).pipe(
@@ -217,7 +204,7 @@ const CASES = {
 } satisfies Record<Exclude<PDFAnnotationType, 'Widget' | 'Link' | 'Popup'>, Schema.Struct.Fields>;
 
 const Variants = Schema.TaggedUnion(CASES);
-const SHAPES: Partial<Record<PDFAnnotationType, Schema.Struct.Fields>> = CASES;
+const KEYS: Partial<Record<PDFAnnotationType, readonly (keyof Values)[]>> = Record.fromIterableWith(Struct.keys(CASES), (type) => [type, Struct.keys(ACCESS).filter((key) => Object.hasOwn(CASES[type], key))]);
 
 const Annotation = Object.assign(Variants, {
     StampContent,
@@ -306,8 +293,7 @@ const readAnnotations = Effect.fnUntraced(function* (page: Page) {
     const read = yield* page.use((loaded, _, library) =>
         loaded.getAnnotations().map((handle) => {
             const _tag = handle.getType();
-            const shape = SHAPES[_tag] ?? {};
-            const keys = Struct.keys(ACCESS).filter((key) => Object.hasOwn(shape, key));
+            const keys = KEYS[_tag] ?? [];
             return { handle, value: { _tag, ...Record.getSomes(Record.fromIterableWith(keys, (key): readonly [string, Option.Option<unknown>] => [key, ACCESS[key].read(handle, library, page)])) } };
         }),
     );

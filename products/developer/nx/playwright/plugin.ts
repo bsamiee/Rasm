@@ -2,7 +2,7 @@ import { join, posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Number, Option, Order, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Function, Number, Option, Order, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -49,44 +49,34 @@ const plugin = Plugin({
                           const env = { PLAYWRIGHT_OUTPUT_DIR: relativeFolder };
                           return { env, testFlags: [`--output=${posix.join(relativeFolder, 'test-results')}`], testEnv: { ...env, ...Record.fromIterableWith(evaluated.routes, (name) => [`PLAYWRIGHT_${name.toUpperCase()}_OUTPUT_DIR`, posix.join(relativeFolder, name)]) } };
                       });
-                      const testSuites = suites.filter(Struct.get('test'));
-                      const packSuites = suites.filter(Struct.get('pack'));
-                      const vitestFolders = Array.match(testSuites, { onEmpty: Array.empty<string>, onNonEmpty: () => (NxWorkspace.dependencyNames(sections).includes('vitest') ? NxWorkspace.ancestorsOrSelf(home) : [home]) });
+                      const vitestFolders = Array.match(suites.filter(Struct.get('test')), { onEmpty: Array.empty<string>, onNonEmpty: () => (NxWorkspace.dependencyNames(sections).includes('vitest') ? NxWorkspace.ancestorsOrSelf(home) : [home]) });
                       const vitest = Array.findFirst(vitestFolders, (dir) => Plugin.hasConfig(join(workspaceRoot, dir), 'vitest'));
-                      const rows = [
-                          {
-                              verb: 'test',
-                              merge: Option.isSome(vitest),
-                              reachable: testSuites,
+                      const selections = {
+                          test: {
                               projects: evaluated.testProjects,
+                              merge: Option.isSome(vitest),
                               flags: output?.testFlags ?? [],
                               variables: output?.testEnv,
-                              outputs: [...(output === undefined ? testSuites.map(Struct.get('outputDir')) : evaluated.folders), ...evaluated.reports],
+                              outputs: (directories: readonly string[]) => [...(output === undefined ? directories : evaluated.folders), ...evaluated.reports],
                               description: `Runs every Playwright project a run without --project selects and ${targetName('pack')} does not run, with the projects each depends on and its teardown, after builds of dependencies and once each reused webServer task is ready`,
                           },
-                          {
-                              verb: 'pack',
-                              merge: false,
-                              reachable: packSuites,
+                          pack: {
                               projects: evaluated.packProjects,
+                              merge: false,
                               flags: evaluated.stdoutReporters.length > 0 ? [`--reporter=${evaluated.stdoutReporters.join(',')}`] : [],
                               variables: output?.env,
-                              outputs: packSuites.map(Struct.get('outputDir')),
+                              outputs: Function.identity<readonly string[]>,
                               description: `Writes files of Playwright projects ${evaluated.packProjects.join(', ')} into their outputDir, which playwright test empties first, with the projects each depends on and its teardown, reporting through the config reporters that write no files, else the Playwright default reporter`,
                           },
-                      ]
-                          .values()
-                          .filter(({ reachable }) => reachable.length > 0)
-                          .map(({ reachable, projects, ...row }) => ({
-                              ...row,
-                              servers: [...evaluated.servers, ...reachable.flatMap(Struct.get('servers'))],
-                              run: (...extraFlags: readonly string[]) => ['playwright', 'test', '--forbid-only', '--workers={args.workers}', ...projects.map((name) => `--project=${name}`), ...row.flags, ...extraFlags],
-                              outsideTestDirs: reachable.flatMap(({ testDir }) => (NxWorkspace.isContained(testDir) && !isUnder(testDir, home) ? NxWorkspace.filesIn(testDir) : [])),
-                              files: new Set(reachable.flatMap(Struct.get('files'))),
-                              weight: Number.clamp(Number.sumAll(reachable.map(Struct.get('workers'))), { minimum: 1, maximum: Number.min(evaluated.workers, context.parallel) }),
-                          }))
-                          .toArray();
-                      const targets = rows.map(({ verb, merge, run, variables, outputs, description, files, weight, servers, outsideTestDirs }) => {
+                      };
+                      const rows = Record.collect(selections, (verb, selection) => {
+                          const reachable = suites.filter((suite) => suite[verb]);
+                          return { verb, ...selection, reachable, servers: [...evaluated.servers, ...reachable.flatMap(Struct.get('servers'))], files: new Set(reachable.flatMap(Struct.get('files'))) };
+                      }).filter(({ reachable }) => reachable.length > 0);
+                      const targets = rows.map(({ verb, projects, reachable, files, servers, merge, flags, variables, outputs, description }) => {
+                          const run = (...extraFlags: readonly string[]) => ['playwright', 'test', '--forbid-only', '--workers={args.workers}', ...projects.map((name) => `--project=${name}`), ...flags, ...extraFlags];
+                          const outsideTestDirs = reachable.flatMap(({ testDir }) => (NxWorkspace.isContained(testDir) && !isUnder(testDir, home) ? NxWorkspace.filesIn(testDir) : []));
+                          const weight = Number.clamp(Number.sumAll(reachable.map(Struct.get('workers'))), { minimum: 1, maximum: Number.min(evaluated.workers, context.parallel) });
                           const tasks = servers.flatMap((server) => (Predicate.isObject(server) ? [server] : []));
                           const dependsOn = [...config.dependsOn, `^${targetName('build')}`, ...Record.collect(Array.groupBy(tasks, Struct.get('target')), (target, group) => ({ projects: Array.dedupe(group.map(Struct.get('project'))).toSorted(Order.String), target, waitFor: 'ready' as const }))];
                           const envInputs = [...Array.difference(evaluated.environment, ['CI', 'GITHUB_ACTIONS']), ...(servers.length > 0 ? ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy', 'NODE_EXTRA_CA_CERTS'] : [])].map((name) => ({ env: name }));
@@ -104,7 +94,11 @@ const plugin = Plugin({
                                   cache: true,
                                   ...(servers.length > 0 && tasks.length === 0 && { parallelism: false }),
                                   inputs: ['default', ...browserInputs, ...outsideTestDirs, ...config.inputs, ...envInputs, ...rows.flatMap((other) => (other.verb === verb ? [] : [...other.files.difference(files)])).map((testFile) => NxWorkspace.exclusion(home, escapeGlob(testFile)))],
-                                  outputs: Array.dedupe(outputs.filter(NxWorkspace.isContained).map((path) => NxWorkspace.fileset(path))),
+                                  outputs: Array.dedupe(
+                                      outputs(reachable.map(Struct.get('outputDir')))
+                                          .filter(NxWorkspace.isContained)
+                                          .map((path) => NxWorkspace.fileset(path)),
+                                  ),
                                   metadata: { description, help: Plugin.help(`${commands().exec} playwright test --help`, '--project', '<name>') },
                               },
                           };

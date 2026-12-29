@@ -1,24 +1,21 @@
-import { readFileSync } from 'node:fs';
-import { assert, it } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
 import { Line } from '@rasm/typesetting/composition/line';
-import type { FontFace } from '@rasm/typesetting/font/face';
-import { FontLoader } from '@rasm/typesetting/font/loader';
 import { Paragraph } from '@rasm/typesetting/paragraph';
 import { ParagraphStyle } from '@rasm/typesetting/style/paragraph';
 import { Array, Effect, Schema } from 'effect';
+import { fonts } from '#/fonts';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const INTER_BYTES = readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')));
-const INTER = FontLoader.use(({ open }) => open(INTER_BYTES));
+const INTER = fonts.open(fonts.inter);
 const PROSE = 'Typography is the art and technique of arranging type to make written language legible, readable, and appealing when displayed.';
 
-const makeParagraph = (text: string, face: FontFace, options: Omit<Parameters<typeof Paragraph.of>[1], 'families'> = {}) => Paragraph.of(text, { families: [[face]], character: { size: 16, language: 'en' }, ...options });
+const makeParagraph = (text: string, options: Omit<Parameters<typeof Paragraph.of>[1], 'families'>, source = INTER) => Effect.flatMap(source, (face) => Paragraph.of(text, { families: [[face]], character: { size: 16, language: 'en' }, ...options }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(FontLoader.layer, { excludeTestServices: true })('Paragraph', (methods) => {
+fonts.suite('Paragraph', (methods) => {
     methods.effect.each([
         { collapse: 'collapse' as const, source: 'a   b\nc', expected: 'a b c' },
         { collapse: 'collapse' as const, source: '漢\n字', expected: '漢字' },
@@ -30,8 +27,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('Paragraph', (methods)
     ] as const)(
         'applies whiteSpace.collapse $collapse on "$source"',
         Effect.fnUntraced(function* ({ collapse, source, expected }) {
-            const inter = yield* INTER;
-            const paragraph = yield* makeParagraph(source, inter, { paragraph: { whiteSpace: { collapse, wrap: 'wrap' } } });
+            const paragraph = yield* makeParagraph(source, { paragraph: { whiteSpace: { collapse, wrap: 'wrap' } } });
             assert.strictEqual(paragraph.text, expected);
         }),
     );
@@ -39,20 +35,18 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('Paragraph', (methods)
     methods.effect(
         'fits each line greedily or minimizes paragraph-wide badness across competing breakpoints',
         Effect.fnUntraced(function* () {
-            const face = yield* FontLoader.use((loader) =>
-                loader.open(
-                    sampleFont({
-                        family: 'BreakProbe',
-                        glyphs: [
-                            { name: 'A', unicode: 0x41, advance: 500, right: 400, top: 700 },
-                            { name: 'space', unicode: 0x20, advance: 500, right: 0, top: 0 },
-                        ],
-                    }),
-                ),
+            const face = fonts.open(
+                sampleFont({
+                    family: 'BreakProbe',
+                    glyphs: [
+                        { name: 'A', unicode: 0x41, advance: 500, right: 400, top: 700 },
+                        { name: 'space', unicode: 0x20, advance: 500, right: 0, top: 0 },
+                    ],
+                }),
             );
             const text = 'AAA AA AA AAAAA';
             const breaks = ParagraphStyle.Breaking.cases;
-            const layouts = yield* Effect.forEach([breaks.FirstFit.make({}), breaks.TotalFit.make({})], (breaking) => makeParagraph(text, face, { paragraph: { breaking } }).pipe(Effect.map((paragraph) => paragraph.compose(48).map((line) => line.runs.map(({ span }) => span.slice(text)).join('')))));
+            const layouts = yield* Effect.forEach([breaks.FirstFit.make({}), breaks.TotalFit.make({})], (breaking) => makeParagraph(text, { paragraph: { breaking } }, face).pipe(Effect.map((paragraph) => paragraph.compose(48).map((line) => line.runs.map(({ span }) => span.slice(text)).join('')))));
             assert.deepStrictEqual(layouts, [
                 ['AAA AA', 'AA', 'AAAAA'],
                 ['AAA', 'AA AA', 'AAAAA'],
@@ -64,8 +58,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('Paragraph', (methods)
         'keeps a nowrap paragraph together at a measure that wraps its words onto separate lines',
         Effect.fnUntraced(function* () {
             const text = 'alpha beta gamma delta';
-            const inter = yield* INTER;
-            const paragraphs = yield* Effect.forEach(['nowrap', 'wrap'] as const, (wrap) => makeParagraph(text, inter, { paragraph: { whiteSpace: { collapse: 'collapse', wrap }, breaking: { _tag: 'FirstFit' } } }));
+            const paragraphs = yield* Effect.forEach(['nowrap', 'wrap'] as const, (wrap) => makeParagraph(text, { paragraph: { whiteSpace: { collapse: 'collapse', wrap }, breaking: { _tag: 'FirstFit' } } }));
             assert.deepStrictEqual(
                 paragraphs.map((paragraph) => paragraph.compose(60).map(({ runs }) => runs.map(({ span }) => span.slice(text)).join(''))),
                 [[text], ['alpha', 'beta', 'gamma', 'delta']],
@@ -76,7 +69,6 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('Paragraph', (methods)
     methods.effect(
         'aligns the decimal point of a tabbed figure on its character stop and ends the line at the end stop',
         Effect.fnUntraced(function* () {
-            const inter = yield* INTER;
             const text = 'Item\t12.50\tEnd';
             const point = text.indexOf('.');
             const character = text.charAt(point);
@@ -84,7 +76,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('Paragraph', (methods)
                 { position: 120, alignment: { _tag: 'Character', character }, leader: character },
                 { position: 220, alignment: { _tag: 'End' } },
             ] as const;
-            const tabbed = yield* makeParagraph(text, inter, { paragraph: { whiteSpace: { collapse: 'preserve', wrap: 'wrap' }, tabs: { size: { _tag: 'Spaces', count: 4 }, stops } } });
+            const tabbed = yield* makeParagraph(text, { paragraph: { whiteSpace: { collapse: 'preserve', wrap: 'wrap' }, tabs: { size: { _tag: 'Spaces', count: 4 }, stops } } });
             const [line] = tabbed.compose(260);
             const decimal = yield* Effect.fromNullishOr(
                 line
@@ -101,8 +93,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('Paragraph', (methods)
     methods.effect(
         'indents the lines an initial letter sinks into and no line after them',
         Effect.fnUntraced(function* () {
-            const inter = yield* INTER;
-            const dropCap = yield* makeParagraph(PROSE, inter, { paragraph: { initialLetter: { size: 3, sink: 3 } } });
+            const dropCap = yield* makeParagraph(PROSE, { paragraph: { initialLetter: { size: 3, sink: 3 } } });
             const [, second, third, fourth] = dropCap.compose(200);
 
             assert.isAbove(yield* Effect.fromNullishOr(second?.offset), 0);
@@ -117,8 +108,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('Paragraph', (methods)
     ] as const)(
         'hangs an opening quote past the start edge only under $marginAlignment._tag margin alignment',
         Effect.fnUntraced(function* ({ marginAlignment, hangs }) {
-            const inter = yield* INTER;
-            const quoted = yield* makeParagraph('"Typography," said the printer.', inter, { paragraph: { marginAlignment } });
+            const quoted = yield* makeParagraph('"Typography," said the printer.', { paragraph: { marginAlignment } });
             const [line] = quoted.compose(400);
 
             assert.strictEqual(line.hang.start > 0, hangs);
@@ -131,9 +121,8 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('Paragraph', (methods)
     ])(
         'tests hyphenation with the minimum word length set to the word length plus $extra',
         Effect.fnUntraced(function* ({ extra, hyphenates }) {
-            const inter = yield* INTER;
             const text = 'internationalization';
-            const limited = yield* makeParagraph(text, inter, { paragraph: { hyphens: 'auto', hyphenateLimitChars: { word: text.length + extra } } });
+            const limited = yield* makeParagraph(text, { paragraph: { hyphens: 'auto', hyphenateLimitChars: { word: text.length + extra } } });
 
             assert.strictEqual(
                 limited.segmentation.breaks.some((point) => point._tag === 'Hyphenation'),
@@ -145,8 +134,8 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('Paragraph', (methods)
     methods.effect(
         'fills a justified line of prose to its measure',
         Effect.fnUntraced(function* () {
-            const flex = yield* FontLoader.use((loader) => loader.open(readFileSync(new URL(import.meta.resolve('@fontsource-variable/google-sans-flex/files/google-sans-flex-latin-full-normal.woff2')))));
-            const justified = yield* makeParagraph(PROSE, flex, { paragraph: { alignment: { _tag: 'Justified', last: 'start', single: 'justified' }, spacing: { word: { min: 0.75, desired: 1, max: 1.5 }, letter: { min: -0.02, desired: 0, max: 0.05 }, glyph: { min: 0.9, desired: 1, max: 1.1 } } } });
+            const flex = fonts.open(fonts.googleSansFlex);
+            const justified = yield* makeParagraph(PROSE, { paragraph: { alignment: { _tag: 'Justified', last: 'start', single: 'justified' }, spacing: { word: { min: 0.75, desired: 1, max: 1.5 }, letter: { min: -0.02, desired: 0, max: 0.05 }, glyph: { min: 0.9, desired: 1, max: 1.1 } } } }, flex);
             const [first] = justified.compose(200);
 
             assert.closeTo(first.advance(), 200, 1e-6);
@@ -156,23 +145,21 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('Paragraph', (methods)
     methods.effect.each(['Tatweel', 'Stretched'] as const)(
         'elongates Arabic letters with %s kashida to fill a justified line',
         Effect.fnUntraced(function* (kashida) {
-            const arabic = yield* FontLoader.use((loader) =>
-                loader.open(
-                    sampleFont({
-                        family: 'ArabicProbe',
-                        glyphs: [
-                            { name: 'space', unicode: 0x20, advance: 250, right: 0, top: 0 },
-                            { name: 'alef', unicode: 0x06_27, advance: 400, right: 300, top: 700 },
-                            { name: 'beh', unicode: 0x06_28, advance: 600, right: 500, top: 500 },
-                            { name: 'seen', unicode: 0x06_33, advance: 700, right: 600, top: 500 },
-                            { name: 'tatweel', unicode: 0x06_40, advance: 200, right: 200, top: 150 },
-                            { name: 'lam', unicode: 0x06_44, advance: 500, right: 400, top: 700 },
-                            { name: 'meem', unicode: 0x06_45, advance: 600, right: 500, top: 500 },
-                        ],
-                    }),
-                ),
+            const arabic = fonts.open(
+                sampleFont({
+                    family: 'ArabicProbe',
+                    glyphs: [
+                        { name: 'space', unicode: 0x20, advance: 250, right: 0, top: 0 },
+                        { name: 'alef', unicode: 0x06_27, advance: 400, right: 300, top: 700 },
+                        { name: 'beh', unicode: 0x06_28, advance: 600, right: 500, top: 500 },
+                        { name: 'seen', unicode: 0x06_33, advance: 700, right: 600, top: 500 },
+                        { name: 'tatweel', unicode: 0x06_40, advance: 200, right: 200, top: 150 },
+                        { name: 'lam', unicode: 0x06_44, advance: 500, right: 400, top: 700 },
+                        { name: 'meem', unicode: 0x06_45, advance: 600, right: 500, top: 500 },
+                    ],
+                }),
             );
-            const paragraph = yield* makeParagraph('سلام بسلام', arabic, { paragraph: { direction: 'RTL', alignment: { _tag: 'Justified', last: 'justified', single: 'justified' }, kashida: { _tag: kashida, lower: 1, upper: 6 } }, character: { size: 20, language: 'ar' } });
+            const paragraph = yield* makeParagraph('سلام بسلام', { paragraph: { direction: 'RTL', alignment: { _tag: 'Justified', last: 'justified', single: 'justified' }, kashida: { _tag: kashida, lower: 1, upper: 6 } }, character: { size: 20, language: 'ar' } }, arabic);
             const measure = paragraph.measure(Infinity).width + 32;
             const [line] = paragraph.compose(measure);
 
@@ -184,9 +171,8 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('Paragraph', (methods)
     methods.effect(
         'spaces French punctuation by an eighth of an em before each of its two marks and English not at all',
         Effect.fnUntraced(function* () {
-            const inter = yield* INTER;
             const typography = { size: 20, autospace: { spacing: { _tag: 'Spaced', contexts: ['punctuation'], existing: 'insert' }, size: 0.125 } } as const;
-            const advance = (language: string) => Effect.map(makeParagraph('bonjour; monde!', inter, { character: { ...typography, language } }), (paragraph) => paragraph.compose(400)[0].advance());
+            const advance = (language: string) => Effect.map(makeParagraph('bonjour; monde!', { character: { ...typography, language } }), (paragraph) => paragraph.compose(400)[0].advance());
             const [french, english] = yield* Effect.all([advance('fr'), advance('en')]);
 
             assert.closeTo(french - english, 2 * typography.autospace.size * typography.size, 1e-6);
@@ -200,7 +186,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('Paragraph', (methods)
     ] as const)(
         'measures at every width the lines and height it then composes under $style',
         Effect.fnUntraced(function* ({ paragraph: style, ...fixture }) {
-            const paragraph = yield* makeParagraph('text' in fixture ? fixture.text : PROSE, yield* INTER, { paragraph: style });
+            const paragraph = yield* makeParagraph('text' in fixture ? fixture.text : PROSE, { paragraph: style });
             assert.deepStrictEqual(
                 Array.makeBy(12, (step) => paragraph.measure(140 + step * 37)).map(({ lines }) => lines),
                 Array.makeBy(12, (step) => paragraph.compose(140 + step * 37).length),
@@ -212,7 +198,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('Paragraph', (methods)
         'keeps an unmeasured label on one line whatever its indents',
         { start: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1000 })), end: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1000 })) },
         Effect.fnUntraced(function* ({ start, end }) {
-            const paragraph = yield* makeParagraph('A label of six short words', yield* INTER, { paragraph: { indent: { start, end } } });
+            const paragraph = yield* makeParagraph('A label of six short words', { paragraph: { indent: { start, end } } });
             assert.lengthOf(paragraph.compose(), 1);
         }),
     );
@@ -224,7 +210,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('Paragraph', (methods)
     ])(
         'ends the last of 2 allowed lines of $cut with "$ending" at the last character that still fits its measure',
         Effect.fnUntraced(function* ({ text, options, ending }) {
-            const paragraph = yield* makeParagraph(text, yield* INTER, { paragraph: { whiteSpace: { collapse: 'preserve' } } });
+            const paragraph = yield* makeParagraph(text, { paragraph: { whiteSpace: { collapse: 'preserve' } } });
             const lines = paragraph.compose(300, { limit: { lines: 2, ...options } });
             const last = Array.lastNonEmpty(lines);
             const lineText = last.runs.flatMap(Line.Run.$match({ Shaped: ({ shaped }) => [shaped.span.slice(shaped.text)], Inline: () => [] })).join('');
@@ -237,16 +223,14 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('Paragraph', (methods)
     methods.effect(
         'writes the ellipsis as three periods in a face without the character',
         Effect.fnUntraced(function* () {
-            const face = yield* FontLoader.use((loader) =>
-                loader.open(
-                    sampleFont({
-                        glyphs: [
-                            { name: 'A', unicode: 0x41, advance: 500, right: 400, top: 700 },
-                            { name: 'space', unicode: 0x20, advance: 250, right: 0, top: 0 },
-                            { name: 'period', unicode: 0x2e, advance: 250, right: 100, top: 100 },
-                        ],
-                    }),
-                ),
+            const face = yield* fonts.open(
+                sampleFont({
+                    glyphs: [
+                        { name: 'A', unicode: 0x41, advance: 500, right: 400, top: 700 },
+                        { name: 'space', unicode: 0x20, advance: 250, right: 0, top: 0 },
+                        { name: 'period', unicode: 0x2e, advance: 250, right: 100, top: 100 },
+                    ],
+                }),
             );
             const paragraph = yield* Paragraph.of('AAA AAA AAA', { families: [[face]], character: { size: 10 } });
             const [line] = paragraph.compose(24, { limit: { lines: 1 } });
@@ -282,7 +266,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('Paragraph', (methods)
     methods.effect(
         'refuses vertical lines, which it cannot set, in place of answering horizontal ones',
         Effect.fnUntraced(function* () {
-            const error = yield* Effect.flip(makeParagraph('縦書き', yield* INTER, { paragraph: { writingMode: 'vertical-rl' } }));
+            const error = yield* Effect.flip(makeParagraph('縦書き', { paragraph: { writingMode: 'vertical-rl' } }));
             assert.strictEqual(error._tag === 'TypesettingError' ? error.reason._tag : error._tag, 'Unsupported');
         }),
     );

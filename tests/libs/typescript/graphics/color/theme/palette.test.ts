@@ -18,7 +18,7 @@ const FORMATS = [
     { codec: AdobeSwatches(), step: 2 ** -23, toStored: inInk, allows: Function.constTrue },
     { codec: AdobeSwatches({ format: 'aco' }), step: 1 / 20_000, toStored: inInk, allows: Function.constTrue },
     { codec: Dtcg(), step: 1e-9, toStored: Function.identity<Color>, allows: (name: string) => name !== '' && !/^\$|[.\{\}]/v.test(name) },
-];
+].map(({ codec, ...format }) => ({ ...format, encode: Schema.encodeUnknownResult(codec), decode: Schema.decodeUnknownResult(codec) }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -52,9 +52,10 @@ describe(Palette, () => {
             const { coords, ...plain } = Color.of(spaces.REC_2020, rgb).to(ColorSpace.get(space));
             const [first, second, third] = coords.map((coord, axis) => (axis === plain.space.hueIndex && coord !== null ? coord + 360 * turns : coord));
             const color = Color.of(plain.space, [first ?? null, second ?? null, third ?? null]);
-            FORMATS.forEach(({ codec, step, toStored, allows }) => {
-                const decoded = Result.flatMap(Schema.encodeUnknownResult(codec)(Palette.make({ swatches: [Palette.Swatch.make({ name, value: { _tag: 'Color', color } })] })), Schema.decodeUnknownResult(codec));
-                const [basis, unit] = color.space === spaces.Lab ? ([spaces.Lab, 100] as const) : ([spaces.sRGB, 1] as const);
+            const palette = Palette.make({ swatches: [Palette.Swatch.make({ name, value: { _tag: 'Color', color } })] });
+            const [basis, unit] = color.space === spaces.Lab ? ([spaces.Lab, 100] as const) : ([spaces.sRGB, 1] as const);
+            FORMATS.forEach(({ encode, decode, step, toStored, allows }) => {
+                const decoded = Result.flatMap(encode(palette), decode);
                 const roundTrip = Result.match(decoded, { onFailure: () => [], onSuccess: ({ swatches }) => swatches.map((swatch) => [swatch.name, swatch.value._tag === 'Color' ? deviations(swatch.value.color.to(basis).coords, toStored(color).to(basis).coords, step * unit) : swatch.value]) });
                 assert.deepStrictEqual(roundTrip, allows(name) ? [[name, []]] : []);
             });

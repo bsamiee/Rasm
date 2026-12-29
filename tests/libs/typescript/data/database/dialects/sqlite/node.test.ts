@@ -6,7 +6,7 @@ import { Database } from '@rasm/database/database';
 import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
 import { DatabaseError } from '@rasm/database/errors';
 import { Table } from '@rasm/database/schema/table';
-import { Array, Effect, FileSystem, Function, Layer, Predicate, Schema, Struct } from 'effect';
+import { Array, Effect, FileSystem, Layer, Predicate, Schema, Struct } from 'effect';
 import { SqlClient, SqlError } from 'effect/sql';
 import { reconciliationCases } from '#/reconciliation-cases';
 import { relationalCases } from '#/relational-cases';
@@ -34,7 +34,6 @@ const sqlite = {
     check: 275,
     unique: 2067,
     reference: 787,
-    command: Function.identity,
     isolated: 4,
 };
 const settingsRow = { id: 'a', flag: 1, body: '{"plan":"pro"}' };

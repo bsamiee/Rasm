@@ -160,41 +160,39 @@ const statements = defineRules(import.meta.url, {
         type: 'suggestion',
         description: 'Report a function called where it is written',
         messages: { invoked: { fix: 'The function runs where it is written, bind its steps in the enclosing body' } },
-        check: {
-            Program: (_, program) =>
-                program.source.scopeManager.scopes.map(({ block, set, type }) => {
-                    const callable = type === 'function' && Node.isCallable(block) && !block.async && !block.generator ? block : undefined;
-                    const node = callable && Node.call(Node.outer(callable));
-                    const body = callable?.body ?? undefined;
-                    const last = Node.as(body, 'BlockStatement')?.body.at(-1);
-                    const isNamed = callable?.type === 'FunctionExpression' && program.reads(callable.id).length > 0;
-                    const readsCall =
-                        callable?.type === 'FunctionExpression' &&
-                        ((set.get('arguments')?.references.length ?? 0) > 0 ||
-                            program.has(
-                                body ?? callable,
-                                (local) => local.type === 'ThisExpression' || (local.type === 'MetaProperty' && local.meta.name === 'new'),
-                                (child) => Node.isOwn(child) || child.type === 'ArrowFunctionExpression',
-                            ));
-                    const declarator = Node.owner(node, 'VariableDeclarator', 'init');
-                    const statement = Node.as(node?.parent, 'ExpressionStatement', 'ReturnStatement') ?? (Node.as(declarator?.parent, 'VariableDeclaration')?.declarations.length === 1 ? declarator?.parent : undefined);
-                    const owner = statement?.parent?.type === 'ExportNamedDeclaration' ? statement.parent.parent : statement?.parent;
-                    const $value = node?.arguments.length === 0 && callable?.params.length === 0 ? Node.returnValue(callable) : undefined;
-                    return (
-                        node !== undefined &&
-                        !node.optional &&
-                        body !== undefined &&
-                        !isNamed &&
-                        !readsCall &&
-                        ($value !== undefined || Node.is('BlockStatement', 'Program', 'StaticBlock')(owner)) &&
-                        !program.has(
-                            body,
-                            (local) => (local.type === 'ReturnStatement' && local !== last && body.type === 'BlockStatement') || (local.type === 'VariableDeclaration' && (local.kind === 'using' || local.kind === 'await using')) || (local.type === 'CallExpression' && program.isGlobal(local.callee, 'eval')),
-                            Node.isOwn,
-                        ) && { node, messageId: 'invoked', to: $value && Template.of('$value').write(program, node, { $value }) }
-                    );
-                }),
-        },
+        program: (program) =>
+            program.source.scopeManager.scopes.map(({ block, set, type }) => {
+                const callable = type === 'function' && Node.isCallable(block) && !block.async && !block.generator ? block : undefined;
+                const node = callable && Node.call(Node.outer(callable));
+                const body = callable?.body ?? undefined;
+                const last = Node.as(body, 'BlockStatement')?.body.at(-1);
+                const isNamed = callable?.type === 'FunctionExpression' && program.reads(callable.id).length > 0;
+                const readsCall =
+                    callable?.type === 'FunctionExpression' &&
+                    ((set.get('arguments')?.references.length ?? 0) > 0 ||
+                        program.has(
+                            body ?? callable,
+                            (local) => local.type === 'ThisExpression' || (local.type === 'MetaProperty' && local.meta.name === 'new'),
+                            (child) => Node.isOwn(child) || child.type === 'ArrowFunctionExpression',
+                        ));
+                const declarator = Node.owner(node, 'VariableDeclarator', 'init');
+                const statement = Node.as(node?.parent, 'ExpressionStatement', 'ReturnStatement') ?? (Node.as(declarator?.parent, 'VariableDeclaration')?.declarations.length === 1 ? declarator?.parent : undefined);
+                const owner = statement?.parent?.type === 'ExportNamedDeclaration' ? statement.parent.parent : statement?.parent;
+                const $value = node?.arguments.length === 0 && callable?.params.length === 0 ? Node.returnValue(callable) : undefined;
+                return (
+                    node !== undefined &&
+                    !node.optional &&
+                    body !== undefined &&
+                    !isNamed &&
+                    !readsCall &&
+                    ($value !== undefined || Node.is('BlockStatement', 'Program', 'StaticBlock')(owner)) &&
+                    !program.has(
+                        body,
+                        (local) => (local.type === 'ReturnStatement' && local !== last && body.type === 'BlockStatement') || (local.type === 'VariableDeclaration' && (local.kind === 'using' || local.kind === 'await using')) || (local.type === 'CallExpression' && program.isGlobal(local.callee, 'eval')),
+                        Node.isOwn,
+                    ) && { node, messageId: 'invoked', to: $value && Template.of('$value').write(program, node, { $value }) }
+                );
+            }),
     },
     'no-imperative': {
         type: 'suggestion',

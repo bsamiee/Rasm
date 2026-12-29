@@ -31,10 +31,10 @@ class RecentTabs extends Schema.Class<RecentTabs, { readonly brand: unique symbo
     }
 
     step<T extends Pick<chrome.tabs.Tab, 'id' | 'lastAccessed'>>(tabs: readonly T[], hostTabId: number, delta: number): Option.Option<T> {
-        const orderedTabs = this.order(tabs, hostTabId);
-        const offset = delta > 0 && orderedTabs[0]?.id !== hostTabId ? 1 : 0;
-        return Option.fromUndefinedOr(orderedTabs.at((delta - offset) % orderedTabs.length));
+        return Option.fromUndefinedOr(RecentTabs.cycle(this.order(tabs, hostTabId), delta, ({ id }) => id === hostTabId));
     }
+
+    static readonly cycle = <A>(ordered: readonly A[], delta: number, isHost: (item: A) => boolean) => Array.match(ordered, { onEmpty: () => undefined, onNonEmpty: (items) => items.at((delta - (delta > 0 && !isHost(items[0]) ? 1 : 0)) % items.length) });
 
     static readonly activate = ({ id = browser.tabs.TAB_ID_NONE, windowId }: Pick<chrome.tabs.Tab, 'id' | 'windowId'>) => Promise.all([browser.tabs.update(id, { active: true }), browser.windows.update(windowId, { focused: true })]);
 

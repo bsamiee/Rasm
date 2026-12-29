@@ -10,8 +10,6 @@ import { FloatingPanelCases } from '#/overlays/floating-panel.cases';
 
 const button = (name: string) => page.getByRole('button', { name, exact: true });
 
-const press = (name: string) => Effect.promise(() => button(name).click());
-
 const panel = page.getByRole('dialog', { name: 'Layers' });
 
 const expectOpen = () => Effect.promise(() => expect.element(panel).toBeVisible());
@@ -32,15 +30,15 @@ const expectPosition = (x: number, y: number) =>
 it.live(
     'stays open beside a page in use, folds to its summary, and gives the focus back to its button',
     Effect.fnUntraced(function* () {
-        const { keyboard, expectFocus } = yield* openCase(FloatingPanelCases.page);
-        yield* press('Open layers');
+        const { keyboard, expectFocus, pressButton } = yield* openCase(FloatingPanelCases.page);
+        yield* pressButton('Open layers');
         yield* expectOpen();
         yield* Effect.promise(() => page.getByRole('status', { name: 'Count' }).click());
         yield* expectOpen();
-        yield* press('Collapse');
+        yield* pressButton('Collapse');
         yield* Effect.promise(() => expect.element(page.getByText('Four layers')).toBeVisible());
-        yield* press('Collapse');
-        yield* press('Pressed 0');
+        yield* pressButton('Collapse');
+        yield* pressButton('Pressed 0');
         yield* Effect.promise(() => expect.element(button('Pressed 1')).toBeVisible());
         yield* keyboard('{Escape}');
         yield* Effect.promise(() => expect.element(panel).not.toBeInTheDocument());
@@ -51,8 +49,8 @@ it.live(
 it.live(
     'moves by its header and by keys as far as the window goes, and keeps its place when it opens again',
     Effect.fnUntraced(function* () {
-        const { keyboard, pointer, coordsIn } = yield* openCase(FloatingPanelCases.page);
-        yield* press('Open layers');
+        const { keyboard, pointer, coordsIn, pressButton } = yield* openCase(FloatingPanelCases.page);
+        yield* pressButton('Open layers');
         yield* expectOpen();
         yield* expectPosition(0, 0);
         const locate = coordsIn(page.getByRole('heading', { name: 'Layers' }));
@@ -68,8 +66,8 @@ it.live(
         const line = document.querySelector('.part-Panel-header')?.getBoundingClientRect().height ?? 0;
         yield* keyboard('{ArrowDown}');
         yield* expectPosition(0, Math.round(line));
-        yield* press('Close');
-        yield* press('Open layers');
+        yield* pressButton('Close');
+        yield* pressButton('Open layers');
         yield* expectPosition(0, Math.round(line));
     }),
 );
@@ -77,7 +75,7 @@ it.live(
 it.live(
     'goes on in a window of its own with its language and its looks, and comes back when that window closes',
     Effect.fnUntraced(function* () {
-        const { expectStatus } = yield* openCase(FloatingPanelCases.persian);
+        const { expectStatus, pressButton } = yield* openCase(FloatingPanelCases.persian);
         const panelWindow = MutableRef.make<Window | null>(null);
         const iframe = document.createElement('iframe');
         yield* Effect.acquireRelease(
@@ -96,8 +94,8 @@ it.live(
                     Reflect.deleteProperty(globalThis, 'documentPictureInPicture');
                 }),
         );
-        yield* press('Open layers');
-        yield* press('باز کردن در پنجرهٔ جدا');
+        yield* pressButton('Open layers');
+        yield* pressButton('باز کردن در پنجرهٔ جدا');
         const findButton = () => MutableRef.get(panelWindow)?.document.querySelector<HTMLElement>('main button');
         yield* Effect.promise(() => expect.poll(() => findButton()?.textContent).toBe('Pressed 0'));
         findButton()?.click();
@@ -120,7 +118,7 @@ it.live(
         expect(findButton()?.closest('main')?.lang).toBe('fa');
         expect(getComputedStyle(findButton()?.ownerDocument.documentElement ?? document.body).getPropertyValue('--radius-popup')).toBe(getComputedStyle(document.documentElement).getPropertyValue('--radius-popup'));
 
-        yield* press('باز کردن در پنجرهٔ جدا');
+        yield* pressButton('باز کردن در پنجرهٔ جدا');
         yield* Effect.promise(() => expect.element(button('Pressed 2')).toBeVisible());
     }),
 );

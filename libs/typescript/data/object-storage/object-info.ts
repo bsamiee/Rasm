@@ -18,6 +18,8 @@ class ObjectInfo extends Schema.Opaque<ObjectInfo>()(Attributes.pipe(Schema.fiel
         ...Record.mapKeys(metadata, (name) => `${prefix.metadata}${name}`),
     });
 
+    static readonly responseHeaders = (attributes: typeof Attributes.Type) => ObjectInfo.headers(Struct.omit(attributes, ['metadata']), { attribute: 'response-', metadata: '' });
+
     static readonly checkPreconditions = <R>(info: Effect.Effect<Pick<typeof ObjectInfo.Encoded, 'etag'>, Failure, R>, { ifMatch, ifNoneMatch }: { readonly ifMatch?: string | undefined; readonly ifNoneMatch?: '*' | undefined }): Effect.Effect<void, Failure, R> =>
         info.pipe(
             Effect.asSome,

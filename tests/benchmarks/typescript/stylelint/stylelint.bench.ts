@@ -25,25 +25,23 @@ describe('stylelint-taraz', () => {
                     Effect.flatMap((files) => Effect.forEach(files, (file) => Effect.map(fs.readFileString(file), (code) => ({ file, code, references: files })))),
                 ),
             );
-            yield* Effect.promise(() =>
-                Workload.measure(
-                    bench,
-                    packages.map((sheets) => [sheets.length, sheets] as const),
-                    (workload) => [
-                        workload('stylelint.lint preset with package references sheets', {
-                            work: async (input) => {
-                                const reports = await Promise.all(input.map(({ file, code, references }) => stylelint.lint({ code, codeFilename: file, config: { ...taraz, referenceFiles: [{ files: references }] } })));
-                                return reports.flatMap(Struct.get('results'));
-                            },
-                            verify: (results, input) =>
-                                assert.deepStrictEqual(
-                                    results.map(({ source, ignored = false, invalidOptionWarnings, parseErrors }) => ({ source, ignored, invalidOptionWarnings, parseErrors })),
-                                    input.map(({ file }) => ({ source: file, ignored: false, invalidOptionWarnings: [], parseErrors: [] })),
-                                ),
-                            digest: (results) => results.map(({ source = '', warnings }) => [relative(dirname(corpus), source), warnings.map(({ rule, line, column, text }) => [rule, line, column, text])]),
-                        }),
-                    ],
-                ),
+            yield* Workload.effect(
+                bench,
+                packages.map((sheets) => [sheets.length, sheets] as const),
+                (workload) => [
+                    workload('stylelint.lint preset with package references sheets', {
+                        work: async (input) => {
+                            const reports = await Promise.all(input.map(({ file, code, references }) => stylelint.lint({ code, codeFilename: file, config: { ...taraz, referenceFiles: [{ files: references }] } })));
+                            return reports.flatMap(Struct.get('results'));
+                        },
+                        verify: (results, input) =>
+                            assert.deepStrictEqual(
+                                results.map(({ source, ignored = false, invalidOptionWarnings, parseErrors }) => ({ source, ignored, invalidOptionWarnings, parseErrors })),
+                                input.map(({ file }) => ({ source: file, ignored: false, invalidOptionWarnings: [], parseErrors: [] })),
+                            ),
+                        digest: (results) => results.map(({ source = '', warnings }) => [relative(dirname(corpus), source), warnings.map(({ rule, line, column, text }) => [rule, line, column, text])]),
+                    }),
+                ],
             );
         }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise));
 });

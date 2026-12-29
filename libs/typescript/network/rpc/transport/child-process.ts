@@ -15,7 +15,7 @@ const brokenPipe = PlatformError.systemError({ _tag: 'WriteZero', module: 'Child
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type ProtocolOptions = NonNullable<Parameters<typeof makeSocketProtocol>[1]>;
+type ProtocolOptions = Parameters<typeof makeSocketProtocol>[1];
 
 class ChildProcessTransport<E, R> extends Data.Class<{
     readonly spawn: Effect.Effect<Pick<ChildProcessSpawner.ChildProcessHandle, 'stdin' | 'stdout'> & Partial<Pick<ChildProcessSpawner.ChildProcessHandle, 'stderr' | 'exitCode'>>, E, R | Scope.Scope>;
@@ -32,10 +32,7 @@ class ChildProcessTransport<E, R> extends Data.Class<{
     );
 
     make(): Effect.Effect<Socket.Socket, never, Exclude<R, Scope.Scope>> {
-        return openProcess(this).pipe(
-            Socket.fromTransformStream,
-            Effect.map((socket) => mapErrors(socket, (error) => ('cause' in error.reason && Socket.isSocketError(error.reason.cause) ? error.reason.cause : error))),
-        );
+        return this.#socket();
     }
 
     layer(): Layer.Layer<Socket.Socket, never, Exclude<R, Scope.Scope>> {
@@ -43,23 +40,32 @@ class ChildProcessTransport<E, R> extends Data.Class<{
     }
 
     makeProtocol({ retryPolicy = restartPolicy, ...options }: ProtocolOptions = {}): Effect.Effect<RpcClient.Protocol['Service'], never, RpcSerialization.RpcSerialization | Scope.Scope | Exclude<R, Scope.Scope>> {
-        return Effect.gen({ self: this }, function* () {
-            const [{ reader, writer }, hasOutput] = yield* Effect.all([this.make(), Ref.make(false)]);
-            const observedReader = hasOutput.pipe(
-                Ref.set(false),
-                Effect.andThen(reader),
-                Effect.map(({ pull, upgrade }) => ({ upgrade, pull: Effect.tap(pull, (frames) => Ref.update(hasOutput, (hadOutput) => hadOutput || frames.some((frame) => frame.length > 0))) })),
-            );
-            const { protocol } = yield* makeSocketProtocol(
-                mapErrors(Socket.make({ reader: observedReader, writer }), (error) => (Ref.getUnsafe(hasOutput) || error.reason._tag === 'SocketWriteError' ? error : openError(error))),
-                { ...options, retryPolicy },
-            );
-            return protocol;
-        });
+        return Ref.make(false).pipe(
+            Effect.flatMap((hasOutput) => this.#socket(hasOutput)),
+            Effect.flatMap((socket) => makeSocketProtocol(socket, { ...options, retryPolicy })),
+            Effect.map(({ protocol }) => protocol),
+        );
     }
 
     layerProtocol(options?: ProtocolOptions): Layer.Layer<RpcClient.Protocol, never, RpcSerialization.RpcSerialization | Exclude<R, Scope.Scope>> {
         return Layer.effect(RpcClient.Protocol, this.makeProtocol(options));
+    }
+
+    #socket(hasOutput?: Ref.Ref<boolean>): Effect.Effect<Socket.Socket, never, Exclude<R, Scope.Scope>> {
+        const tracksOutput = hasOutput !== undefined;
+        const unwrap = Effect.mapError((failure: Socket.SocketError) => {
+            const error = 'cause' in failure.reason && Socket.isSocketError(failure.reason.cause) ? failure.reason.cause : failure;
+            return tracksOutput && !Ref.getUnsafe(hasOutput) && error.reason._tag !== 'SocketWriteError' ? openError(error) : error;
+        });
+        return openProcess(this).pipe(
+            Socket.fromTransformStream,
+            Effect.map(({ reader, writer }) =>
+                Socket.make({
+                    reader: Effect.map(tracksOutput ? Effect.andThen(Ref.set(hasOutput, false), reader) : reader, ({ pull, upgrade }) => ({ upgrade, pull: tracksOutput ? Effect.tap(unwrap(pull), (frames) => Ref.update(hasOutput, (seen) => seen || frames.some((frame) => frame.length > 0))) : unwrap(pull) })),
+                    writer: Effect.map(writer, ({ write, writeAll }) => ({ write: flow(write, unwrap), writeAll: flow(writeAll, unwrap) })),
+                }),
+            ),
+        );
     }
 }
 
@@ -73,12 +79,7 @@ const openProcess = Effect.fnUntraced(function* <E, R>({ spawn, onStderr = () =>
     const { stdin, stdout, stderr = Stream.empty, exitCode = Effect.succeed(ChildProcessSpawner.ExitCode(0)) } = yield* Effect.mapError(spawn, openError);
     const tail = yield* Ref.make(new Uint8Array());
     const stderrFiber = yield* stderr.pipe(
-        Stream.tap((chunk) =>
-            Ref.update(tail, (previousBytes) => {
-                const joinedBytes = Bytes.concat([previousBytes, chunk]);
-                return joinedBytes.slice(Math.max(0, joinedBytes.length - limit));
-            }),
-        ),
+        Stream.tap((chunk) => Ref.update(tail, (previous) => (limit === 0 ? previous : Bytes.concat([previous, chunk]).slice(-limit)))),
         Stream.runForEach((chunk) => Effect.suspend(() => onStderr(chunk)).pipe(Effect.ignoreCause({ log: 'Unhandled', message: 'ChildProcessTransport onStderr failed' }))),
         Effect.ignoreCause,
         Effect.forkScoped({ startImmediately: true }),
@@ -107,9 +108,6 @@ const openProcess = Effect.fnUntraced(function* <E, R>({ spawn, onStderr = () =>
     const closeOnExit = exitCode.pipe(Effect.matchEffect({ onFailure: ({ message }) => closeWithStderr(message), onSuccess: (code) => (code === 0 ? closeError(1000) : closeWithStderr(`exit code ${code}`)) }), Effect.tapError(refuseInput));
     return { writable, readable: yield* stdout.pipe(Stream.concat(Stream.fromEffect(closeOnExit)), Stream.toReadableStreamEffect()) };
 });
-
-const mapErrors = ({ reader, writer }: Socket.Socket, map: (error: Socket.SocketError) => Socket.SocketError) =>
-    Socket.make({ reader: Effect.map(reader, ({ pull, upgrade }) => ({ upgrade, pull: Effect.mapError(pull, map) })), writer: Effect.map(writer, ({ write, writeAll }) => ({ write: flow(write, Effect.mapError(map)), writeAll: flow(writeAll, Effect.mapError(map)) })) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

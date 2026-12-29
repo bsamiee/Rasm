@@ -122,4 +122,4 @@ class SqlDialect<out Capability extends keyof Capabilities = never> extends Cont
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { SqlDialect };
+export { type Plan, SqlDialect };

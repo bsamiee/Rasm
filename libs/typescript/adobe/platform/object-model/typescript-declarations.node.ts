@@ -5,7 +5,7 @@ import { isSea } from 'node:sea';
 import { getTouchingPropertyName, isParameterDeclaration, isPropertyAccessExpression, isSetAccessorDeclaration } from '@typescript/native/ast';
 import { createFileSystemLayer, createFileSystemWithLib, serverFS } from '@typescript/native/fs';
 import { API, type Checker, type Diagnostic, DiagnosticCategory, ModuleKind, ModuleResolutionKind, type Project, SymbolFlags, type Symbol, type Type, TypeFlags, TypeFormatFlags } from '@typescript/native/sync';
-import { Array, Context, Effect, Filter, Function, Layer, Option, Predicate, Record, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Context, Effect, Filter, Function, Layer, Option, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { Declaration } from '#/declaration';
 import { DeclarationCatalog } from '#/declaration-catalog';
 import type { ObjectModel } from '#/model';
@@ -45,14 +45,14 @@ const readDeclarations = ({ checker, program }: Project, root: string, enumerati
         Filter.fromPredicate((symbol) => has(symbol, SymbolFlags.Enum) || (has(symbol, SymbolFlags.Variable) && Option.exists(base, (type) => checker.isTypeAssignableTo(checker.getTypeOfSymbol(symbol), type)))),
     );
     const constructors = new Set(
-        Record.values(others)
-            .filter((symbol) => has(symbol, SymbolFlags.Interface) && has(symbol, SymbolFlags.Variable))
-            .map((symbol) => [symbol.name, checker.getTypeOfSymbol(symbol).getSymbol()?.name])
-            .flatMap(([name, constructor]) => (constructor === name ? [] : [constructor])),
+        Record.values(others).flatMap((symbol) => {
+            const constructor = has(symbol, SymbolFlags.Interface) && has(symbol, SymbolFlags.Variable) ? checker.getTypeOfSymbol(symbol).getSymbol()?.name : undefined;
+            return constructor === undefined || constructor === symbol.name ? [] : [constructor];
+        }),
     );
-    const classes = Record.filter(others, (symbol) => {
-        const type = has(symbol, SymbolFlags.Class | SymbolFlags.Interface | SymbolFlags.TypeAlias) && !constructors.has(symbol.name) ? checker.getDeclaredTypeOfSymbol(symbol) : undefined;
-        return type !== undefined && Array.isReadonlyArrayNonEmpty(type.getProperties()) && !(type.getBaseTypes() ?? []).some((parent) => Record.has(enumerations, parent.getSymbol()?.name ?? ''));
+    const classes = Record.filterMap(others, (symbol) => {
+        const instance = has(symbol, SymbolFlags.Class | SymbolFlags.Interface | SymbolFlags.TypeAlias) && !constructors.has(symbol.name) ? checker.getDeclaredTypeOfSymbol(symbol) : undefined;
+        return instance !== undefined && Array.isReadonlyArrayNonEmpty(instance.getProperties()) && !(instance.getBaseTypes() ?? []).some((parent) => Record.has(enumerations, parent.getSymbol()?.name ?? '')) ? Result.succeed({ symbol, instance }) : Result.failVoid;
     });
 
     // --- [READS]
@@ -61,6 +61,7 @@ const readDeclarations = ({ checker, program }: Project, root: string, enumerati
         const stringKeyed = symbols.filter(({ name }) => !name.startsWith('__@'));
         return Array.isReadonlyArrayNonEmpty(stringKeyed) ? Array.zip(stringKeyed, checker.getTypeOfSymbol(stringKeyed)) : [];
     };
+    const instanceMembers = Function.memoize((instance: Type) => memberTypes(instance.getProperties()));
     const enumerators = (symbol: Symbol) =>
         has(symbol, SymbolFlags.Namespace)
             ? checker.getExportsOfModule(symbol)
@@ -105,10 +106,9 @@ const readDeclarations = ({ checker, program }: Project, root: string, enumerati
 
     return {
         ownerOf,
-        classes: Record.map(classes, (symbol) => () => {
-            const instance = checker.getDeclaredTypeOfSymbol(symbol);
+        classes: Record.map(classes, ({ symbol, instance }) => () => {
             const constructor = has(symbol, SymbolFlags.Class | SymbolFlags.Variable) ? checker.getTypeOfSymbol(symbol) : undefined;
-            const members = [...(constructor?.id === instance.id ? [] : memberTypes(instance.getProperties()).map((member) => [...member, false] as const)), ...memberTypes((constructor?.getProperties() ?? []).filter(({ name }) => name !== 'prototype')).map((member) => [...member, true] as const)].map(
+            const members = [...(constructor?.id === instance.id ? [] : instanceMembers(instance).map((member) => [...member, false] as const)), ...memberTypes((constructor?.getProperties() ?? []).filter(({ name }) => name !== 'prototype')).map((member) => [...member, true] as const)].map(
                 ([member, type, isStatic]) => ({ member, type, signatures: has(member, SymbolFlags.Method) ? type.getCallSignatures() : [], memberFields: { ...annotate(member), version: versionOf(member), static: isStatic } }),
             );
             return Declaration.cases.Class.make({
@@ -139,9 +139,9 @@ const readDeclarations = ({ checker, program }: Project, root: string, enumerati
             return Declaration.cases.Enumeration.make({ ...describe(symbol), version: versionOf(symbol), members: values });
         }),
         model: (): typeof ObjectModel.Type => {
-            const members = Record.map(classes, (symbol) =>
+            const members = Record.map(classes, ({ instance }) =>
                 Array.partition(
-                    memberTypes(checker.getDeclaredTypeOfSymbol(symbol).getProperties()),
+                    instanceMembers(instance),
                     Filter.fromPredicate(([member]) => has(member, SymbolFlags.Method)),
                 ),
             );

@@ -1,11 +1,9 @@
 import { Script, ScriptWithExtensions } from '@rasm/icu/icu4x';
-import { Array, Cache, Duration, Effect, Exit, Filter, Function, Iterable, Number, Option, Order, Record, Result, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Filter, Function, Iterable, Number, Option, Order, Record, Result, Struct, UndefinedOr } from 'effect';
 import { TypesettingError } from '#/errors';
 import { CharacterSets } from '#/font/character-sets';
-import type { FontFace } from '#/font/face';
 import type { FontInstance } from '#/font/instance';
 import { KerningProfile } from '#/kerning/profile';
-import type { CharacterStyle } from '#/style/character';
 import { BidiLevels } from '#/text/bidi-levels';
 import { TextDirection } from '#/text/direction';
 import { Span } from '#/text/span';
@@ -25,7 +23,6 @@ const EXTENSIONS = new ScriptWithExtensions().asBorrowed;
 
 type Zone = readonly [low: number, high: number];
 type Unit = { readonly text: string; readonly profile: KerningProfile; readonly scale: number };
-type Context = Pick<FontInstance, 'character' | 'synthesis'> & { readonly script: string };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -50,7 +47,7 @@ const base = (text: string) => text.normalize('NFD').codePointAt(0) ?? 0;
 const bearing = (sides: ReadonlyMap<number, number>, { text, scale }: Unit) => (LETTER.test(text) ? Option.zipWith(Option.fromUndefinedOr(sides.get(base(text))), Option.fromUndefinedOr(sides.get(base(reference(text)))), (side, model) => ({ shift: scale * (side - model), model })) : Option.some({ shift: 0, model: 0 }));
 const sweep = (sides: ReadonlyMap<number, readonly Record.ReadonlyRecord<'left' | 'right' | 'offset', number>[]>, partners: ReadonlyMap<number, number>, partner: 'left' | 'right') =>
     new Map(sides.entries().map(([side, rows]) => [side, Math.sumPrecise(rows.map((row) => row.offset - (partners.get(row[partner]) ?? 0))) / rows.length] as const));
-const analyze = Effect.fnUntraced(function* (font: FontInstance, script: string) {
+const measureFont = Effect.fnUntraced(function* (font: FontInstance, script: string) {
     const { face, character: style } = font;
     yield* REFERENCES.every((letter) => face.covers(letter)) ? Effect.void : TypesettingError.of({ _tag: 'Unsupported' }, `optical kerning references of ${face.name()}`);
     const heights = Record.map(CASES, ({ metric, ink }) => Option.orElse(font.metrics[metric], () => font.height(ink)));
@@ -145,7 +142,7 @@ const analyze = Effect.fnUntraced(function* (font: FontInstance, script: string)
         const { scale, error } = fitAt(depth);
         return { depth, scale, residual: Math.sqrt(error) };
     });
-    const floor = Number.ReducerMin.combineAll([0, ...kerned.map(({ left, right, metricsKerning }) => Number.ReducerMin.combineAll(KerningProfile.measureGaps(left.profile, right.profile, { following: 'right', rise: 0 }).values()) + metricsKerning)]);
+    const floor = kerned.reduce((minimum, { left, right, metricsKerning }) => Math.min(minimum, KerningProfile.minimumGap(left.profile, right.profile) + metricsKerning), 0);
     return {
         xHeight,
         language,
@@ -160,7 +157,7 @@ const analyze = Effect.fnUntraced(function* (font: FontInstance, script: string)
                     Option.flatMap(({ left, right }) =>
                         Option.flatMap(measure(left, right), ({ kind, offset }) =>
                             Option.map(sides[kind](left, right), (sidebearings) => {
-                                const kerning = Number.clamp(solved.scale * (sidebearings - offset(solved.depth)), { minimum: floor - Number.ReducerMin.combineAll(KerningProfile.measureGaps(pair.left, pair.right, { following: pair.side, rise: 0 }).values()), maximum: 0 });
+                                const kerning = Number.clamp(solved.scale * (sidebearings - offset(solved.depth)), { minimum: floor - KerningProfile.minimumGap(pair.left, pair.right), maximum: 0 });
                                 return { kerning: Math.abs(kerning) < solved.residual ? 0 : kerning, rise: 0 };
                             }),
                         ),
@@ -169,10 +166,10 @@ const analyze = Effect.fnUntraced(function* (font: FontInstance, script: string)
         },
     };
 });
-
-const ANALYSES = Function.memoize((face: FontFace) => Effect.runSync(Cache.makeWith(({ character, synthesis, script }: Context) => analyze(face.at(character, synthesis), script), { capacity: Infinity, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) })));
-const solve = Effect.fnUntraced(function* ({ face, prior, ...subject }: Context & Extract<CharacterStyle['kerning'], { readonly _tag: 'Optical' }> & { readonly face: FontFace }) {
-    const { xHeight, language, pairs, own, kern } = yield* Cache.get(ANALYSES(face), Struct.pick(subject, ['character', 'synthesis', 'script']));
+const analyze = KerningProfile.analyze(measureFont);
+const solve = Effect.fnUntraced(function* (subject: Parameters<typeof analyze>[0]) {
+    const { face, prior } = subject;
+    const { xHeight, language, pairs, own, kern } = yield* analyze(subject);
     const scaledPrior = Option.map(prior, (fit) => ({ ...fit, depth: fit.depth * xHeight }));
     const solved = yield* Effect.fromOption(
         Option.orElse(own, () => scaledPrior),

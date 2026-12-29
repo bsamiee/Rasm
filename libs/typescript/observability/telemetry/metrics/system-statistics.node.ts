@@ -24,28 +24,23 @@ class SystemStatistics extends Context.Service<
     }
 >()('@rasm/telemetry/metrics/system-statistics.node/SystemStatistics') {
     static readonly fromProc = (root = '/proc'): SystemStatistics['Service'] => {
-        const read = <A>(path: string, method: string, run: (path: string) => A) =>
-            Effect.try({ try: () => run(`${root}/${path}`), catch: systemError({ module: SystemStatistics.key, method, pathOrDescriptor: `${root}/${path}` }) }).pipe(Effect.asSome, Effect.catchReasons('PlatformError', { NotFound: () => Effect.succeedNone, PermissionDenied: () => Effect.succeedNone }));
-        const lines = (path: string, method: string) => read(path, method, (file) => readFileSync(file, 'utf-8')).pipe(Effect.map(Option.map(String.linesIterator)));
-        const fields = <S extends Schema.ConstraintDecoder<unknown>>(path: string, method: string, schema: S) =>
-            lines(path, method).pipe(
-                Effect.map(
-                    Option.flatMap(
-                        flow(
-                            Iterable.map((line) => line.trim().split(/:?\s+/v, 2)),
-                            Iterable.filter(Predicate.isTupleOf(2)),
-                            Record.fromEntries,
-                            Schema.decodeUnknownOption(schema),
-                        ),
-                    ),
-                ),
-                Effect.map(Option.getOrUndefined),
-            );
+        const read = <A>(path: string, method: keyof SystemStatistics['Service'], run: (path: string) => A) => {
+            const file = `${root}/${path}`;
+            return Effect.try({ try: () => run(file), catch: systemError({ module: SystemStatistics.key, method, pathOrDescriptor: file }) }).pipe(Effect.catchReasons('PlatformError', { NotFound: () => Effect.undefined, PermissionDenied: () => Effect.undefined }));
+        };
+        const lines = (file: string) => String.linesIterator(readFileSync(file, 'utf-8'));
+        const properties = flow(
+            lines,
+            Iterable.map((line) => line.trim().split(/:?\s+/v, 2)),
+            Iterable.filter(Predicate.isTupleOf(2)),
+            Record.fromEntries,
+        );
+        const fields = <S extends Schema.ConstraintDecoder<unknown>>(path: string, method: keyof SystemStatistics['Service'], schema: S) => read(path, method, flow(properties, Schema.decodeUnknownOption(schema), Option.getOrUndefined));
         return {
-            interfaces: lines('net/dev', 'interfaces').pipe(Effect.map(Option.match({ onNone: Array.empty, onSome: network }))),
+            interfaces: Effect.map(read('net/dev', 'interfaces', flow(lines, network)), (interfaces) => interfaces ?? []),
             memory: Effect.zipWith(fields('vmstat', 'memory', Paging), fields('meminfo', 'memory', Memory), (paging, info) => ({ paging, ...UndefinedOr.map(info, ({ MemAvailable }) => ({ available: ByteSize.kibibytes(MemAvailable) })) })),
             process: Effect.all([fields('self/status', 'process', Status), fields('self/io', 'process', Disk), read('self/fd', 'process', (folder) => readdirSync(folder).length - 1)]).pipe(
-                Effect.map(([status, disk, descriptors]) => ({ ...UndefinedOr.map(status?.Threads, (threads) => ({ threads })), ...UndefinedOr.map(status?.VmSize, (size) => ({ virtual: ByteSize.kibibytes(size) })), descriptors: Option.getOrUndefined(descriptors), disk })),
+                Effect.map(([status, disk, descriptors]) => ({ ...UndefinedOr.map(status?.Threads, (threads) => ({ threads })), ...UndefinedOr.map(status?.VmSize, (size) => ({ virtual: ByteSize.kibibytes(size) })), descriptors, disk })),
             ),
         };
     };

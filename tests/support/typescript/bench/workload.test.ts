@@ -26,7 +26,7 @@ const measuredBy =
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe(Workload, { timeout: 120_000 }, () => {
+describe('Workload', { timeout: 120_000 }, () => {
     it('charges an empty workload no allocation of its own', async (context) => {
         await Workload.measure(measuredBy(context), [[1, undefined]], (workload) => [workload('empty', { work: identity, verify: (output) => assert.isUndefined(output) })]);
 

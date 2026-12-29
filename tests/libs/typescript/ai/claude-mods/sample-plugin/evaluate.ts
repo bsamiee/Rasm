@@ -20,4 +20,4 @@ const evaluate =
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { evaluate };
+export { Call, evaluate };

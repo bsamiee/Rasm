@@ -59,6 +59,7 @@ const versionActions = <O, E, A>({
 }) => {
     const decodeOptions = Schema.decodeUnknownSync(options);
     const decode = Schema.isSchema(manifestReader) ? ({ file, text }: Edit) => NxWorkspace.decode<typeof manifestReader, unknown>(manifestReader, file)(text) : manifestReader;
+    const open = (release: Release<O, A>, file?: string) => Effect.map(release.read(file), (source) => ({ ...release, ...source }));
     const parsed = new Map<string, Manifest<A>>();
     const parse = (edit: Edit): Effect.Effect<Manifest<A>, NxError, NxRuntime['Services']> => {
         const cached = parsed.get(edit.file);
@@ -116,31 +117,25 @@ const versionActions = <O, E, A>({
                     },
                 };
             }
-            #open(tree: Tree, file?: string) {
-                const release = this.#release(tree);
-                return Effect.map(release.read(file), (source) => ({ ...release, ...source }));
-            }
             #edit(tree: Tree, change: (release: Manifest<A> & Release<O, A>) => Effect.Effect<readonly Edit[], Error | readonly Error[], NxRuntime['Services']>) {
-                return NxRuntime(
-                    Effect.map(
-                        Effect.forEach(this.manifestsToUpdate, ({ manifestPath }) => Effect.flatMap(this.#open(tree, manifestPath), change)),
-                        (edits) => commit(tree, edits.flat()),
-                    ),
-                );
+                const release = this.#release(tree);
+                const edits = Effect.forEach(this.manifestsToUpdate, ({ manifestPath }) => Effect.flatMap(open(release, manifestPath), change));
+                return NxRuntime(Effect.map(edits, (groups) => commit(tree, groups.flat())));
             }
 
             // --- [LIFECYCLE]
 
             override init(tree: Tree) {
-                const [first = '.'] = this.validManifestFilenames;
-                const locate = (folder: string) => this.validManifestFilenames.map((name) => join(folder, relative(first, '.'), name)).find((file) => tree.exists(file)) ?? folder;
-                return Effect.promise(() => super.init(tree)).pipe(
+                const locate = Effect.sync(() => {
+                    const [first = '.'] = this.validManifestFilenames;
+                    const filenames = this.validManifestFilenames.map((name) => join(relative(first, '.'), name));
+                    this.manifestsToUpdate = this.manifestsToUpdate.map((manifest) => ({ ...manifest, manifestPath: filenames.map((name) => join(manifest.manifestPath, name)).find((file) => tree.exists(file)) ?? manifest.manifestPath }));
+                });
+                return Effect.runPromise(
                     Effect.andThen(
-                        Effect.sync(() => {
-                            this.manifestsToUpdate = this.manifestsToUpdate.map((manifest) => ({ ...manifest, manifestPath: locate(manifest.manifestPath) }));
-                        }),
+                        Effect.promise(() => super.init(tree)),
+                        locate,
                     ),
-                    Effect.runPromise,
                 );
             }
             override validate(tree: Tree) {
@@ -150,7 +145,7 @@ const versionActions = <O, E, A>({
             // --- [VERSION]
 
             override readCurrentVersionFromSourceManifest(tree: Tree) {
-                return readVersion === undefined ? Promise.resolve(null) : NxRuntime(Effect.flatMap(this.#open(tree), (release) => Effect.map(settle(readVersion(release)), (version) => (Predicate.isString(version) ? { currentVersion: version, manifestPath: release.file } : version))));
+                return readVersion === undefined ? Promise.resolve(null) : NxRuntime(Effect.flatMap(open(this.#release(tree)), (release) => Effect.map(settle(readVersion(release)), (version) => (Predicate.isString(version) ? { currentVersion: version, manifestPath: release.file } : version))));
             }
             override readCurrentVersionFromRegistry(tree: Tree, metadata: Record<string, unknown> = {}) {
                 return NxRuntime(

@@ -13,8 +13,8 @@ class Desk extends Context.Service<Desk>()('@rasm/test-claude-mods/session/engin
         const file = path.join(home, 'color');
         yield* fs.writeFileString(file, 'cobalt');
         const answers = { 'name red': Deferred.await(isSecondDone).pipe(Effect.as({ text: ['red'] })), 'name blue': Deferred.succeed(isSecondDone, undefined).pipe(Effect.as({ text: ['blue'] })), 'Choose a color.': Effect.succeed({ text: ['blue ', 'and ', 'green'] }) };
-        const { url } = yield* serveModel(({ unanswered }) => Object.entries(answers).find(([request]) => unanswered.includes(request))?.[1] ?? Effect.succeed({ text: ['noted'] }));
-        return { file, session: yield* PluginSession.make({ plugin: 'sample-plugin', home, env: { ANTHROPIC_BASE_URL: url } }) };
+        const { env } = yield* serveModel(({ unanswered }) => Object.entries(answers).find(([request]) => unanswered.includes(request))?.[1]);
+        return { file, session: yield* PluginSession.make({ plugin: 'sample-plugin', home, env }) };
     }),
 }) {}
 
@@ -90,7 +90,6 @@ layer(Layer.effect(Desk, Desk.make).pipe(Layer.provideMerge(nodeServices)), { ex
             const note = path.join(session.folder, 'note');
             yield* session.evaluate('Processes.later', note);
             yield* session.end;
-            yield* session.exitStatus;
 
             expect(yield* fs.readFileString(note)).toBe('done');
         }),

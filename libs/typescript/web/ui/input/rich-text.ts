@@ -1,5 +1,5 @@
 import { translate } from '@rasm/intl/translate';
-import { Array, Effect, MutableRef, Option, Predicate, Queue, Record, Schema, Stream, Struct } from 'effect';
+import { Array, Effect, MutableRef, Option, Predicate, Queue, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html, Markdown } from 'effect/ui/html';
 import { Toolbar } from 'effect/ui/kit';
@@ -10,7 +10,7 @@ import { inputRules, textblockTypeInputRule, undoInputRule, wrappingInputRule } 
 import { keymap } from 'prosemirror-keymap';
 import type { Mark, Node } from 'prosemirror-model';
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from 'prosemirror-schema-list';
-import { type Command, EditorState, Plugin } from 'prosemirror-state';
+import { type Command, EditorState, type Transaction } from 'prosemirror-state';
 import { Decoration, DecorationSet, EditorView } from 'prosemirror-view';
 import { Icon } from '#/display/icon';
 import { InputField } from '#/input/field';
@@ -19,8 +19,6 @@ import type { Localized } from '#/localized';
 import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
-
-const icons = { bold: Bold, italic: Italic, underline: Underline, strikethrough: Strikethrough, code: Code, heading: Heading, bullets: List, numbers: ListOrdered, quote: Quote, clear: RemoveFormatting };
 
 const texts = translate(
     'en',
@@ -33,11 +31,74 @@ const texts = translate(
 
 const { nodes, marks } = RichTextDocument.schema;
 
-const markFormats = { bold: marks.Strong.create(), italic: marks.Emphasis.create(), strikethrough: marks.Strikethrough.create(), code: marks.InlineCode.create(), underline: marks.InlineIsland.create() };
+// --- [FORMATS] -------------------------------------------------------------------------
+
+const markButton = (icon: typeof Bold, shortcut: string, mark: Mark) => ({ icon, shortcut, mark, run: toggleMark(mark.type, mark.attrs, { removeWhenPresent: false, includeWhitespace: true }) });
+
+const inline = {
+    bold: markButton(Bold, 'Mod-b', marks.Strong.create()),
+    italic: markButton(Italic, 'Mod-i', marks.Emphasis.create()),
+    underline: markButton(Underline, 'Mod-u', marks.InlineIsland.create()),
+    strikethrough: markButton(Strikethrough, 'Mod-Shift-x', marks.Strikethrough.create()),
+    code: markButton(Code, 'Mod-e', marks.InlineCode.create()),
+};
+
+const ancestor = ({ selection: { $from } }: EditorState, accepts: (node: Node) => boolean) => Array.findLast(Array.range(0, $from.depth), (depth) => accepts($from.node(depth)));
+
+const blockButton = (icon: typeof Heading, type: Node['type'], apply: Command, remove: Command, shortcut?: string) => {
+    const active = (state: EditorState) => Option.isSome(ancestor(state, (node) => node.type === type));
+    const run: Command = (state, dispatch, view) => (active(state) ? remove : apply)(state, dispatch, view);
+    return { icon, shortcut, active, run };
+};
+
+const listButton = (icon: typeof List, shortcut: string, isOrdered: boolean) => {
+    const wrap = wrapInList(nodes.List, { isOrdered });
+    const unwrap = liftListItem(nodes.ListItem);
+    const matches = (node: Node) => node.type === nodes.List && node.attrs['isOrdered'] === isOrdered;
+    const run: Command = (state, dispatch, view) =>
+        Option.match(
+            ancestor(state, (node) => node.type === nodes.List),
+            {
+                onNone: () => wrap(state, dispatch, view),
+                onSome: (depth) => {
+                    const { $from } = state.selection;
+                    const change = () => {
+                        dispatch?.(state.tr.setNodeMarkup($from.before(depth), null, { isOrdered, startNumber: null }));
+                        return true;
+                    };
+                    return matches($from.node(depth)) ? unwrap(state, dispatch, view) : change();
+                },
+            },
+        );
+    return { icon, shortcut, run, active: (state: EditorState) => Option.isSome(ancestor(state, matches)) };
+};
+
+const blocks = { heading: blockButton(Heading, nodes.Heading, setBlockType(nodes.Heading), setBlockType(nodes.Paragraph)), bullets: listButton(List, 'Mod-Shift-8', false), numbers: listButton(ListOrdered, 'Mod-Shift-7', true), quote: blockButton(Quote, nodes.Blockquote, wrapIn(nodes.Blockquote), lift, 'Mod-Shift-9') };
+
+const clear: Command = (state, dispatch) => {
+    const { from, to } = state.selection;
+    dispatch?.(Record.values(inline).reduce((transaction, { mark }) => transaction.removeMark(from, to, mark).removeStoredMark(mark), state.tr));
+    return true;
+};
+
+const buttons = { ...inline, ...blocks, clear: { icon: RemoveFormatting, shortcut: 'Mod-\\', run: clear } };
+
+const textNodes = (children: readonly Node[]): readonly Node[] => children.flatMap((child) => (child.isText ? [child] : textNodes(child.children)));
+
+const getActiveFormats = (state: EditorState) => {
+    const {
+        doc,
+        storedMarks,
+        selection: { empty, from, to, $from },
+    } = state;
+    const selected = empty ? [storedMarks ?? $from.marks()] : textNodes(doc.slice(from, to).content.content).map(Struct.get('marks'));
+    const active = Struct.keys(inline).filter((key) => selected.length > 0 && selected.every((set) => inline[key].mark.isInSet(set)));
+    return [...active, ...Struct.keys(blocks).filter((key) => blocks[key].active(state))];
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Format = Schema.Literals(Struct.keys(icons));
+const Format = Schema.Literals(Struct.keys(buttons));
 
 const Event = UiSchema.TaggedEnum({ Updated: { value: Markdown.Document }, Committed: { value: Markdown.Document }, ChangedFormats: { formats: Schema.Array(Format) } });
 
@@ -48,88 +109,20 @@ interface InputRichText<Msg, R = never> extends InputField<Markdown.Document, Ms
     readonly formats?: readonly (typeof Format.Type)[] | undefined;
 }
 
-// --- [FORMATS] -------------------------------------------------------------------------
-
-const isListOf = (isOrdered: boolean) => (node: Node) => node.type === nodes.List && node.attrs['isOrdered'] === isOrdered;
-
-const blockFormats = { heading: (node: Node) => node.type === nodes.Heading, bullets: isListOf(false), numbers: isListOf(true), quote: (node: Node) => node.type === nodes.Blockquote };
-
-const findAncestorDepth = ({ selection: { $from } }: EditorState, isMatch: (node: Node) => boolean) => Array.findLast(Array.range(0, $from.depth), (depth) => isMatch($from.node(depth)));
-
-const listTextNodes = (doc: Node, from: number, to: number) => {
-    const textNodes: Node[] = [];
-    doc.nodesBetween(from, to, (node) => {
-        (node.isText ? textNodes : undefined)?.push(node);
-    });
-    return textNodes;
-};
-
-const hasMark = ({ doc, storedMarks, selection: { empty, from, to, $from } }: EditorState, mark: Mark): boolean => (empty ? mark.isInSet(storedMarks ?? $from.marks()) : Array.match(listTextNodes(doc, from, to), { onEmpty: () => false, onNonEmpty: (textNodes) => textNodes.every((node) => mark.isInSet(node.marks)) }));
-
-const getActiveFormats = (state: EditorState): readonly (typeof Format.Type)[] => [...Struct.keys(markFormats).filter((format) => hasMark(state, markFormats[format])), ...Struct.keys(blockFormats).filter((format) => Option.isSome(findAncestorDepth(state, blockFormats[format])))];
-
-const clearFormatting: Command = (state, dispatch) => {
-    const { from, to } = state.selection;
-    dispatch?.(Record.values(markFormats).reduce((transaction, mark) => transaction.removeMark(from, to, mark).removeStoredMark(mark), state.tr));
-    return true;
-};
-
-const toggleList =
-    (isOrdered: boolean): Command =>
-    (state, dispatch, view) =>
-        Option.match(
-            findAncestorDepth(state, (node) => node.type === nodes.List),
-            {
-                onNone: () => wrapInList(nodes.List, { isOrdered })(state, dispatch, view),
-                onSome: (depth) => {
-                    const { $from } = state.selection;
-                    const changeKind: Command = (_, apply) => {
-                        apply?.(state.tr.setNodeMarkup($from.before(depth), null, { isOrdered, startNumber: null }));
-                        return true;
-                    };
-                    return (isListOf(isOrdered)($from.node(depth)) ? liftListItem(nodes.ListItem) : changeKind)(state, dispatch, view);
-                },
-            },
-        );
-
-const toggleBlock =
-    (format: 'heading' | 'quote', apply: Command, remove: Command): Command =>
-    (state, dispatch, view) =>
-        (Option.isSome(findAncestorDepth(state, blockFormats[format])) ? remove : apply)(state, dispatch, view);
-
-const commands: Record.ReadonlyRecord<typeof Format.Type, Command> = {
-    ...Record.map(markFormats, ({ type, attrs }) => toggleMark(type, attrs, { removeWhenPresent: false, includeWhitespace: true })),
-    heading: toggleBlock('heading', setBlockType(nodes.Heading), setBlockType(nodes.Paragraph)),
-    quote: toggleBlock('quote', wrapIn(nodes.Blockquote), lift),
-    bullets: toggleList(false),
-    numbers: toggleList(true),
-    clear: clearFormatting,
-};
-
-const insertHardBreak: Command = (state, dispatch) => {
-    dispatch?.(state.tr.replaceSelectionWith(nodes.HardBreak.create()).scrollIntoView());
-    return true;
-};
-
 // --- [PLUGINS] -------------------------------------------------------------------------
 
 const keymapPlugin = keymap({
-    'Mod-b': commands.bold,
-    'Mod-i': commands.italic,
-    'Mod-u': commands.underline,
-    'Mod-Shift-x': commands.strikethrough,
-    'Mod-e': commands.code,
-    'Mod-Shift-7': commands.numbers,
-    'Mod-Shift-8': commands.bullets,
-    'Mod-Shift-9': commands.quote,
-    'Mod-\\': commands.clear,
+    ...Record.fromEntries(Record.values(buttons).flatMap(({ shortcut, run }) => (shortcut === undefined ? [] : [[shortcut, run] as const]))),
     'Mod-z': undo,
     'Mod-y': redo,
     'Mod-Shift-z': redo,
     'Mod-[': liftListItem(nodes.ListItem),
     'Mod-]': sinkListItem(nodes.ListItem),
     Enter: splitListItem(nodes.ListItem),
-    'Shift-Enter': insertHardBreak,
+    'Shift-Enter': (state, dispatch) => {
+        dispatch?.(state.tr.replaceSelectionWith(nodes.HardBreak.create()).scrollIntoView());
+        return true;
+    },
     Backspace: undoInputRule,
 });
 
@@ -142,28 +135,6 @@ const markdownInputRules = inputRules({
         wrappingInputRule(/^(?<startNumber>\d+)\.\s$/v, nodes.List, ({ groups: { startNumber } = {} }: RegExpMatchArray) => ({ isOrdered: true, startNumber: Number(startNumber) })),
     ],
 });
-
-const pasteLinkPlugin = new Plugin({
-    props: {
-        handlePaste: ({ state, dispatch }, { clipboardData }) => {
-            const { empty, from, to } = state.selection;
-            const url = clipboardData?.getData('text/plain').trim() ?? '';
-            const isLink = !empty && /^(?:https?:\/\/|mailto:)\S+$/v.test(url) && Markdown.isAllowedUrl(url);
-            (isLink ? dispatch : undefined)?.(state.tr.addMark(from, to, marks.Link.create({ url })));
-            return isLink;
-        },
-    },
-});
-
-const createPlaceholderPlugin = (readPlaceholder: () => string | undefined) =>
-    new Plugin({
-        props: {
-            decorations: ({ doc }) => {
-                const placeholder = readPlaceholder();
-                return RichTextDocument.isEmpty(doc) && placeholder !== undefined ? DecorationSet.create(doc, [Decoration.node(0, doc.content.size, { 'data-placeholder': placeholder })]) : null;
-            },
-        },
-    });
 
 // --- [EDITOR] --------------------------------------------------------------------------
 
@@ -182,7 +153,6 @@ const Editor = Mount.makeStream('InputRichText.Editor', { args: Args }, (node: H
             const currentArgs = MutableRef.make(initialArgs);
             const reportedValues = MutableRef.make<readonly Markdown.Document[]>([initialArgs.value]);
             const committedValue = MutableRef.make(initialArgs.value);
-            const isApplyingArgs = MutableRef.make(false);
             const offer = (event: typeof Event.Type) => {
                 Queue.offerUnsafe(queue, event);
             };
@@ -197,20 +167,35 @@ const Editor = Mount.makeStream('InputRichText.Editor', { args: Args }, (node: H
                 offer(Event.Updated({ value }));
                 Queue.flushUnsafe(queue);
             };
+            const apply = (transaction: Transaction) => {
+                const state = view.state.apply(transaction);
+                view.updateState(state);
+                offer(Event.ChangedFormats({ formats: getActiveFormats(state) }));
+                return state.doc;
+            };
             const view: EditorView = yield* Effect.acquireRelease(
                 Effect.sync(
                     () =>
                         new EditorView(
                             { mount: node },
                             {
-                                state: EditorState.create({ doc: RichTextDocument.fromMarkdown(initialArgs.value), plugins: [history(), markdownInputRules, pasteLinkPlugin, createPlaceholderPlugin(() => MutableRef.get(currentArgs).placeholder), keymapPlugin, keymap(baseKeymap)] }),
+                                state: EditorState.create({ doc: RichTextDocument.fromMarkdown(initialArgs.value), plugins: [history(), markdownInputRules, keymapPlugin, keymap(baseKeymap)] }),
                                 editable: () => MutableRef.get(currentArgs).isEditable,
                                 handleDOMEvents: { blur: commit },
+                                handlePaste: ({ state, dispatch }, { clipboardData }) => {
+                                    const { empty, from, to } = state.selection;
+                                    const url = clipboardData?.getData('text/plain').trim() ?? '';
+                                    const isLink = !empty && /^(?:https?:\/\/|mailto:)\S+$/v.test(url) && Markdown.isAllowedUrl(url);
+                                    (isLink ? dispatch : undefined)?.(state.tr.addMark(from, to, marks.Link.create({ url })));
+                                    return isLink;
+                                },
+                                decorations: ({ doc }) => {
+                                    const { placeholder } = MutableRef.get(currentArgs);
+                                    return RichTextDocument.isEmpty(doc) && placeholder !== undefined ? DecorationSet.create(doc, [Decoration.node(0, doc.content.size, { 'data-placeholder': placeholder })]) : null;
+                                },
                                 dispatchTransaction: (transaction) => {
-                                    const state = view.state.apply(transaction);
-                                    view.updateState(state);
-                                    offer(Event.ChangedFormats({ formats: getActiveFormats(state) }));
-                                    (transaction.docChanged && !MutableRef.get(isApplyingArgs) ? report : undefined)?.(state.doc);
+                                    const doc = apply(transaction);
+                                    (transaction.docChanged ? report : undefined)?.(doc);
                                 },
                             },
                         ),
@@ -221,9 +206,7 @@ const Editor = Mount.makeStream('InputRichText.Editor', { args: Args }, (node: H
                 const transaction = createReplacement(view.state, RichTextDocument.fromMarkdown(value));
                 MutableRef.set(reportedValues, [value]);
                 MutableRef.set(committedValue, value);
-                MutableRef.set(isApplyingArgs, true);
-                (transaction === undefined ? undefined : view)?.dispatch(transaction ?? view.state.tr);
-                MutableRef.set(isApplyingArgs, false);
+                UndefinedOr.map(transaction, apply);
             };
             const applyArgs = (args: typeof Args.Type) => {
                 const { formatRequest, isEditable, placeholder } = MutableRef.getAndSet(currentArgs, args);
@@ -233,7 +216,7 @@ const Editor = Mount.makeStream('InputRichText.Editor', { args: Args }, (node: H
                 (reportedIndex === -1 ? replaceValue : undefined)?.(args.value);
                 (isEditable === args.isEditable && placeholder === args.placeholder ? undefined : view)?.setProps({});
                 const requestedFormat = args.formatRequest === null || args.formatRequest.id === formatRequest?.id || view.composing ? undefined : args.formatRequest.format;
-                (requestedFormat === undefined ? undefined : commands[requestedFormat])?.(view.state, view.dispatch, view);
+                (requestedFormat === undefined ? undefined : buttons[requestedFormat].run)?.(view.state, view.dispatch, view);
                 (requestedFormat === undefined ? undefined : view)?.focus();
             };
             yield* changes.pipe(
@@ -248,12 +231,12 @@ const RichText = Html.component({
     name: 'InputRichText',
     props: Schema.Struct({ value: Markdown.Document, placeholder: Schema.optional(Schema.String), formats: Schema.Array(Format), isEditable: Schema.Boolean }),
     model: Schema.Struct({ activeFormats: Schema.Array(Format), formatRequest: Args.fields.formatRequest }),
-    message: UiSchema.TaggedEnum({ ReceivedEvent: { event: Event }, PressedFormat: { format: Format } }),
+    message: Schema.Union([Event, Schema.TaggedStruct('PressedFormat', { format: Format })]),
     events: Event,
     restore: false,
 }).make({
     init: () => ({ activeFormats: [], formatRequest: null }),
-    update: { ReceivedEvent: ($, { event }) => (event._tag === 'ChangedFormats' ? $.evolve({ activeFormats: event.formats }) : $.emit(event)), PressedFormat: ($, { format }) => $.evolve({ formatRequest: { format, id: ($.model.formatRequest?.id ?? 0) + 1 } }) },
+    update: { Updated: ($, event) => $.emit(event), Committed: ($, event) => $.emit(event), ChangedFormats: ($, { formats }) => $.evolve({ activeFormats: formats }), PressedFormat: ($, { format }) => $.evolve({ formatRequest: { format, id: ($.model.formatRequest?.id ?? 0) + 1 } }) },
     parts: (p, { activeFormats, formatRequest }) => {
         const { value, placeholder, formats, isEditable } = p.props;
         return p.child(Toolbar, {
@@ -269,7 +252,7 @@ const RichText = Html.component({
                             .on('mousedown', () => undefined, { preventDefault: 'always' })
                             .on('click', { _tag: 'PressedFormat' as const, format }),
                     ),
-                editor: p.part('div', (b) => b.onMount(Editor({ value, isEditable, formatRequest, placeholder }).pipe(Mount.map((event) => ({ _tag: 'ReceivedEvent' as const, event }))))),
+                editor: p.part('div', (b) => b.onMount(Editor({ value, isEditable, formatRequest, placeholder }))),
             }),
         });
     },
@@ -296,7 +279,7 @@ const InputRichText = Object.assign(
                                     formats.map((format) =>
                                         toolbarButton({ element: formatButton(format)(Part(h.button.key(format), 'button', { size: 'xs', variant: 'ghost', shape: 'square' })), value: format })
                                             .attrs({ 'aria-label': labels[format], title: labels[format], ...(format !== 'clear' && { 'aria-pressed': `${activeFormats.includes(format)}`, 'data-pressed': activeFormats.includes(format) ? '' : undefined }) })
-                                            .children(Icon(h, icons[format])),
+                                            .children(Icon(h, buttons[format].icon)),
                                     ),
                                 ),
                             editor(

@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Buffer } from 'node:buffer';
-import { type Client, type DeserializerConfig, type Deserializer, ErrorAction, MockClient, type RuleAction, RuleConditionError, type RuleRegistry, SchemaRegistryClient, SerdeType, SerializationError, type Serializer, type SerializerConfig } from '@confluentinc/schemaregistry';
-import { type Array, type Config, Context, Duration, Effect, Layer, Option, Predicate, Record, Redacted, Result, Schedule, Schema, type SchemaAST } from 'effect';
+import { type Client, type Deserializer, type DeserializerConfig, ErrorAction, MockClient, type RuleAction, RuleConditionError, type RuleRegistry, SchemaRegistryClient, SerdeType, SerializationError, type Serializer, type SerializerConfig } from '@confluentinc/schemaregistry';
+import { type Array, type Config, Context, Duration, Effect, Layer, Option, Predicate, Record, Redacted, Schedule, Schema, type SchemaAST } from 'effect';
 import { HttpBody, HttpClient, type HttpClientError, HttpClientRequest, type HttpClientResponse, HttpServerResponse } from 'effect/http';
 import { authorize } from '#/authorize';
 import { SchemaRegistryError } from '#/errors';
@@ -111,22 +111,7 @@ const openRegistry = Effect.fnUntraced(function* (connect: () => Client, address
 
         codec: Effect.fnUntraced(function* <A, RD, RE>(format: SchemaFormat<A, RD, RE>, { serdeType = SerdeType.VALUE, wireFormat = new ConfluentWireFormat(), parseOptions, ruleConfig, ...options }: CodecOptions = {}) {
             const { info } = format;
-            const settings = {
-                useSchemaId: -1,
-                ...format.config,
-                ...options,
-                ruleConfig: exposeSecrets({ ...config, ...ruleConfig }),
-                schemaIdSerializer: (topic, _serdeType, payload, schemaId, headers: Record<string, unknown> = {}) => {
-                    const encodedMessage = Result.getOrThrow(wireFormat.encode(topic, payload, schemaId, { serdeType, schemaType: schemaId.schemaType }));
-                    Object.assign(headers, encodedMessage.headers);
-                    return encodedMessage.payload;
-                },
-                schemaIdDeserializer: (topic, _serdeType, message, schemaId, headers: Readonly<Record<string, unknown>> = {}) => {
-                    const { payload, ...identity } = Result.getOrThrow(wireFormat.decode(topic, message, { serdeType, schemaType: schemaId.schemaType, headers }));
-                    Object.assign(schemaId, identity);
-                    return message.byteLength - payload.byteLength;
-                },
-            } satisfies SerializerConfig & DeserializerConfig;
+            const settings = { useSchemaId: -1, ...format.config, ...options, ruleConfig: exposeSecrets({ ...config, ...ruleConfig }), ...wireFormat.serde } satisfies SerializerConfig & DeserializerConfig;
             const requireRules = Effect.fnUntraced(function* (schemaId: ReturnType<Serializer['getSchemaId']>, subject: Promise<string>, wire: string | undefined) {
                 const [resolved, name] = yield* Effect.promise(() => Promise.all([schemaId, subject]));
                 const [{ id = -1 }] = resolved;

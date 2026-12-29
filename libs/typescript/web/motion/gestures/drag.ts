@@ -1,4 +1,5 @@
 import { CoordinateSpace } from '@rasm/web-interaction/coordinate-space';
+import { Point } from '@rasm/web-interaction/point';
 import { Duration, Effect, Equal, MutableRef, Record, Schema } from 'effect';
 import { Mount } from 'effect/ui';
 import { distance2D, type PanInfo } from 'motion-dom';
@@ -14,23 +15,24 @@ import { MotionToken } from '#/token';
 
 const FLIGHT = 'drag';
 
+const properties = { x: '--drag-x', y: '--drag-y' } as const;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Bounds = Schema.TaggedUnion({ Box: RubberBand.Bounds.fields, Within: { selector: Schema.String } });
 
-const Args = Schema.Struct({ ...Pan.fields, velocityWindow: Schema.optionalKey(Schema.Duration), offset: Schema.optionalKey(Pan.Point), bounds: Schema.optionalKey(Bounds), rubberBand: Schema.optionalKey(RubberBand), momentum: Schema.optionalKey(Momentum.Options), snap: Schema.optionalKey(Snap.Places) });
+const Args = Schema.Struct({ ...Pan.fields, velocityWindow: Schema.optionalKey(Schema.Duration), offset: Schema.optionalKey(Point), bounds: Schema.optionalKey(Bounds), rubberBand: Schema.optionalKey(RubberBand), momentum: Schema.optionalKey(Momentum.Options), snap: Schema.optionalKey(Snap.Places) });
 
-const Event = Schema.TaggedUnion({ Started: { grip: Pan.Point }, Released: { offset: Pan.Point, velocity: Pan.Point, target: Pan.Point, heading: Schema.Finite }, Settled: { offset: Pan.Point }, Cancelled: {} });
+const Event = Schema.TaggedUnion({ Started: { grip: Point }, Released: { offset: Point, velocity: Point, target: Point, heading: Schema.Finite }, Settled: { offset: Point }, Cancelled: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const boxOf = (element: HTMLElement, space: CoordinateSpace): DOMRect => {
-    const { p1, p2, p3, p4 } = DOMQuad.fromRect(new DOMRect(-element.clientLeft, -element.clientTop, element.offsetWidth, element.offsetHeight));
     const toSpace = space.fromClient().multiply(new CoordinateSpace(element).fromClient().inverse());
-    return new DOMQuad(toSpace.transformPoint(p1), toSpace.transformPoint(p2), toSpace.transformPoint(p3), toSpace.transformPoint(p4)).getBounds();
+    return CoordinateSpace.bounds({ x: -element.clientLeft, y: -element.clientTop, width: element.offsetWidth, height: element.offsetHeight }, toSpace);
 };
 
-const boundsOf = (elementBox: DOMRect, frame: DOMRect, offset: typeof Pan.Point.Type, bounds: typeof Bounds.Type) => {
+const boundsOf = (elementBox: DOMRect, frame: DOMRect, offset: Point, bounds: typeof Bounds.Type) => {
     const extent = { x: frame.width, y: frame.height };
     const spare = { x: frame.width - elementBox.width, y: frame.height - elementBox.height };
     const limits = Bounds.match(bounds, {
@@ -46,14 +48,11 @@ const boundsOf = (elementBox: DOMRect, frame: DOMRect, offset: typeof Pan.Point.
 
 const stream = attach<typeof Args.Type, typeof Event.Type>(
     Effect.fnUntraced(function* ({ node, latest, emit }) {
-        const goal = MutableRef.make<typeof Pan.Point.Type>(latest().offset ?? { x: 0, y: 0 });
-        const place = ({ x, y }: typeof Pan.Point.Type) => {
-            node.style.setProperty('--drag-x', `${x}px`);
-            node.style.setProperty('--drag-y', `${y}px`);
-        };
+        const goal = MutableRef.make<Point>(latest().offset ?? { x: 0, y: 0 });
+        const place = (offset: Point) => Record.toEntries(properties).forEach(([axis, name]) => node.style.setProperty(name, `${offset[axis]}px`));
         const stopAnimation = () => {
             const style = getComputedStyle(node);
-            const readOffset = () => Record.map({ x: '--drag-x', y: '--drag-y' }, (name) => Number.parseFloat(style.getPropertyValue(name) || '0'));
+            const readOffset = () => Record.map(properties, (name) => Number.parseFloat(style.getPropertyValue(name) || '0'));
             const flights = node.getAnimations().filter(({ id }) => id === FLIGHT);
             const rewind = flights.reduce((interval, { currentTime }) => Math.min(interval, Number(currentTime)), Duration.toMillis(latest().velocityWindow ?? 8));
             const offset = readOffset();
@@ -65,10 +64,14 @@ const stream = attach<typeof Args.Type, typeof Event.Type>(
             place(offset);
             return { offset, velocity: Record.map(offset, (value, axis) => velocityPerSecond(value - previousOffset[axis], rewind)) };
         };
-        const animate = ({ x, y }: Readonly<Record<keyof typeof Pan.Point.Type, readonly number[]>>, timing: KeyframeAnimationOptions) => node.animate({ '--drag-x': x.map((value) => `${value}px`), '--drag-y': y.map((value) => `${value}px`) }, { ...timing, id: FLIGHT });
-        const animateOffset = (path: Readonly<Record<keyof typeof Pan.Point.Type, readonly number[]>>, timing: KeyframeAnimationOptions) => {
+        const animate = (path: Readonly<Record<keyof Point, readonly number[]>>, timing: KeyframeAnimationOptions) =>
+            node.animate(
+                Record.mapEntries(properties, (name, axis) => [name, path[axis].map((value) => `${value}px`)]),
+                { ...timing, id: FLIGHT },
+            );
+        const animateOffset = (...args: Parameters<typeof animate>) => {
             const offset = MutableRef.get(goal);
-            animate(path, timing).addEventListener('finish', () => emit(Event.cases.Settled.make({ offset })));
+            animate(...args).addEventListener('finish', () => emit(Event.cases.Settled.make({ offset })));
             place(offset);
         };
         const animateToTarget = () => {
@@ -91,13 +94,12 @@ const stream = attach<typeof Args.Type, typeof Event.Type>(
             const elementBox = boxOf(node, space);
             const frame = boxOf((Bounds.guards.Within(bounds) ? node.closest<HTMLElement>(bounds.selector) : node.parentElement) ?? node, space);
             const { extent, limits } = boundsOf(elementBox, frame, currentOffset, bounds);
-            const pointer = Pan.toLocal(space, { x: clientX, y: clientY });
-            const grip = { x: (2 * (pointer.x - elementBox.x)) / elementBox.width - 1, y: (2 * (pointer.y - elementBox.y)) / elementBox.height - 1 };
-            const slack = MutableRef.make<typeof Pan.Point.Type>({ x: 0, y: 0 });
+            const grip = Point.normalized(space.toLocal({ x: clientX, y: clientY }), elementBox);
+            const slack = MutableRef.make<Point>({ x: 0, y: 0 });
             const startPull = Record.map(currentOffset, (value, axis) => rubberBand.invert(value, limits[axis], extent[axis]));
-            const resist = (offset: typeof Pan.Point.Type) => Record.map(startPull, (pull, axis) => rubberBand.clamp(pull + offset[axis] - MutableRef.get(slack)[axis], limits[axis], extent[axis]));
+            const resist = (offset: Point) => Record.map(startPull, (pull, axis) => rubberBand.clamp(pull + offset[axis] - MutableRef.get(slack)[axis], limits[axis], extent[axis]));
             return {
-                onStart: (offset: typeof Pan.Point.Type) => {
+                onStart: (offset: Point) => {
                     MutableRef.set(slack, offset);
                     emit(Event.cases.Started.make({ grip }));
                 },
@@ -107,23 +109,17 @@ const stream = attach<typeof Args.Type, typeof Event.Type>(
                     const travelFactor = Number(MotionToken.hasTravel(node));
                     const offset = Record.map(resistedOffset, ({ value }) => value);
                     const velocity = Record.map(resistedOffset, ({ derivative }, axis) => travelFactor * derivative * pan.velocity[axis]);
-                    const landing = Record.map(offset, (value, axis) => value + Momentum.make({ ...momentum, velocity: velocity[axis] }).distance);
-                    const target = Snap.resolvePoint(snap, landing, limits);
-                    const minimumDuration = Duration.millis(MotionToken.timing(node, 'spatial').duration);
-                    const momentumByAxis = Record.map(target, (value, axis) => Momentum.make({ ...momentum, velocity: velocity[axis], minimumDuration, targetDistance: value - offset[axis] }));
-                    const duration = Duration.max(momentumByAxis.x.duration, momentumByAxis.y.duration);
+                    const { target, axes, duration } = Momentum.project(offset, velocity, { ...momentum, minimumDuration: Duration.millis(MotionToken.timing(node, 'spatial').duration), destination: (landing) => Snap.resolvePoint(snap, landing, limits) });
                     const heading = Math.cos(Math.atan2(pan.velocity.y, pan.velocity.x) - Math.atan2(pan.offset.y, pan.offset.x));
                     emit(Event.cases.Released.make({ offset, velocity, target, heading }));
                     MutableRef.set(goal, target);
                     animateOffset(
-                        Record.map(momentumByAxis, (axisMomentum, axis) => axisMomentum.offsets(duration).map((distance) => offset[axis] + distance)),
+                        Record.map(axes, (axisMomentum, axis) => axisMomentum.offsets(duration).map((distance) => offset[axis] + distance)),
                         { duration: Duration.toMillis(duration) },
                     );
                 },
                 onCancel: (hasMoved: boolean) => {
-                    if (hasMoved) {
-                        emit(Event.cases.Cancelled.make({}));
-                    }
+                    (hasMoved ? emit : undefined)?.(Event.cases.Cancelled.make({}));
                     animateToTarget();
                 },
             };

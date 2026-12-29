@@ -1,10 +1,10 @@
-import { existsSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { rmSync } from 'node:fs';
+import { dirname } from 'node:path';
 import type { CreateNodes, ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-vitest';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, Record } from 'effect';
+import { Record } from 'effect';
 import { expect } from 'vitest';
 import { test } from '#/vitest-workspace';
 
@@ -17,10 +17,6 @@ const targets = ({ nodes }: ProjectGraph) => Record.map(nodes, ({ data }) => dat
 const ROOT = { 'package.json': '{ "name": "repo", "type": "module", "workspaces": ["libs/*", "packages/*"] }' };
 const LIB = { ...ROOT, 'libs/lib/package.json': '{ "name": "lib", "type": "module" }' };
 
-const it = test.extend('counter', ({ scratch }) => {
-    const file = join(scratch('vitest-config-'), 'loads');
-    return { source: `import { appendFileSync } from 'node:fs';\n\nappendFileSync(${Formatter.formatJson(file)}, '+');\n\n`, loads: () => (existsSync(file) ? readFileSync(file, 'utf-8').length : 0) };
-});
 const planned = (workspace: Workspace, graph: ProjectGraph, project: string) => workspace.planned({ graph, project, target: 'test' }).then(({ files }) => files);
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -52,7 +48,7 @@ test.for([
     expect(warm).toStrictEqual(cold);
 });
 
-it('reuses the targets of a root config while unrelated member manifests and notes change', async ({ workspace, counter }) => {
+test('reuses the targets of a root config while unrelated member manifests and notes change', async ({ workspace, counter }) => {
     await workspace.write({ ...LIB, 'vitest.config.ts': `${counter.source}export default { test: { projects: ['packages/*'] } };\n`, 'packages/a/package.json': '{ "name": "a", "type": "module" }' }).graph(plugin);
     const first = counter.loads();
 
@@ -61,9 +57,10 @@ it('reuses the targets of a root config while unrelated member manifests and not
     expect([first > 0, counter.loads(), graph.nodes['a']?.data.targets?.['test']?.options]).toStrictEqual([true, first, { config: 'vitest.config.ts', projects: ['a'] }]);
 });
 
-it('loads a config again after a source of a linked workspace package it imports changes', async ({ workspace, counter }) => {
-    workspace.write({ ...LIB, 'libs/helper/package.json': '{ "name": "helper", "type": "module", "exports": "./index.js" }', 'libs/helper/index.js': "export const include = ['*.test.ts'];\n", 'libs/lib/vitest.config.ts': `import { include } from 'helper';\n${counter.source}export default { test: { include } };\n` });
-    symlinkSync(join(workspace.root, 'libs/helper'), join(workspace.root, 'node_modules/helper'), 'dir');
+test('loads a config again after a source of a linked workspace package it imports changes', async ({ workspace, counter }) => {
+    workspace
+        .write({ ...LIB, 'libs/helper/package.json': '{ "name": "helper", "type": "module", "exports": "./index.js" }', 'libs/helper/index.js': "export const include = ['*.test.ts'];\n", 'libs/lib/vitest.config.ts': `import { include } from 'helper';\n${counter.source}export default { test: { include } };\n` })
+        .install({ root: 'libs/helper' });
     await workspace.graph(plugin);
     const first = counter.loads();
 
@@ -72,7 +69,7 @@ it('loads a config again after a source of a linked workspace package it imports
     expect([first, counter.loads()]).toStrictEqual([1, 2]);
 });
 
-it('loads the config again when a benchmark file comes or goes, and not when one changes', async ({ workspace, counter }) => {
+test('loads the config again when a benchmark file comes or goes, and not when one changes', async ({ workspace, counter }) => {
     await workspace.write({ ...LIB, 'libs/lib/vitest.config.ts': `${counter.source}export default {};\n` }).graph(plugin);
     const step = async (files: Parameters<Workspace['write']>[0]) => {
         const before = counter.loads();
@@ -148,6 +145,7 @@ test.for([
     },
     {
         owner: 'a project loading modules of a linked workspace package',
+        packages: [{ root: 'libs/helper' }],
         project: 'lib',
         files: {
             'libs/helper/package.json': '{ "name": "helper", "type": "module", "exports": { "./settings": "./settings.js" } }',
@@ -159,9 +157,8 @@ test.for([
         loaded: 'libs/helper/include.js',
         unused: 'libs/helper/unused.js',
     },
-])('hashes for $owner the module it loads from another folder, and no other file there', async ({ project, files, loaded, unused }, { workspace }) => {
-    workspace.write({ ...LIB, ...files });
-    symlinkSync(join(workspace.root, 'libs/helper'), join(workspace.root, 'node_modules/helper'), 'dir');
+])('hashes for $owner the module it loads from another folder, and no other file there', async ({ project, files, loaded, unused, packages = [] }, { workspace }) => {
+    workspace.write({ ...LIB, ...files }).install(...packages);
     const hashed = await planned(workspace, await workspace.graph(plugin), project);
 
     expect([hashed.includes(loaded), hashed.includes(unused)]).toStrictEqual([true, false]);

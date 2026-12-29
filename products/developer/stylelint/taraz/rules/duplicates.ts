@@ -28,8 +28,6 @@ type Point = { readonly index: BigDecimal.BigDecimal; readonly value: BigDecimal
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const groupByKeys = <A>(items: readonly A[], ...[key, ...inner]: readonly ((item: A) => unknown)[]): readonly Array.NonEmptyReadonlyArray<A>[] => (key === undefined ? [items].filter(Array.isReadonlyArrayNonEmpty) : [...Map.groupBy(items, key).values()].flatMap((group) => groupByKeys(group, ...inner)));
-
 // --- [NO_DUPLICATE_RULE_BODIES]
 
 const createValueKey = (nodes: Value['nodes'], slots?: ReadonlyMap<number, number>) =>
@@ -147,7 +145,6 @@ const duplicates = [
             repeatedPrefix: (selector: string) => `This block starts with the declarations of "${selector}". Share that prefix and keep the overrides after it`,
             repeatedFunction: (name: string) => `This function repeats the implementation of "${name}". Share the computation while preserving argument bindings`,
         },
-        options: {},
         check: ({ sheet, report }) => {
             const adjacent = sheet.rules.toReversed().flatMap((rule) => {
                 const prior = rule.prev();
@@ -171,8 +168,8 @@ const duplicates = [
                     const isWritten = prior.raws.selector === undefined && rule.raws.selector === undefined;
                     return report(isWhole ? 'repeated' : 'repeatedPrefix', { ...Selector.of(rule).at(), fix: isWritten ? fix : undefined }, prior.selector);
                 });
-            const implementations = groupByKeys(sheet.functions, ({ name }) => name).flatMap(([definition, ...others]) => (others.length === 0 ? [{ ...definition, key: createFunctionKey(definition) }] : []));
-            const repeatedFunctions = groupByKeys(
+            const implementations = Stylesheet.groups(sheet.functions, ({ name }) => name).flatMap(([definition, ...others]) => (others.length === 0 ? [{ ...definition, key: createFunctionKey(definition) }] : []));
+            const repeatedFunctions = Stylesheet.groups(
                 implementations.filter(({ key }) => key !== undefined),
                 ({ node }) => node.parent,
                 ({ key }) => Hash.hash(key),
@@ -201,7 +198,7 @@ const duplicates = [
                     return { node, property, condition: others.length === 0 && Value.isCall('media', 'style', 'supports')(test) ? `${test.getName().toLowerCase()}(${Value.canonical(test.value)})` : Value.canonical(nodes) };
                 })
                 .filter(({ condition }) => condition !== '');
-            return groupByKeys(
+            return Stylesheet.groups(
                 conditionUses,
                 ({ node }) => node.parent,
                 ({ condition }) => condition,
@@ -227,7 +224,7 @@ const duplicates = [
                 const shape = Predicate.isString(variant) && !Selector.nodes(ast).some(Selector.isPseudo(...INTERACTIVE)) ? readShape(rule) : undefined;
                 return shape === undefined ? [] : [{ family, rule, variant, shape }];
             });
-            const variants = groupByKeys(
+            const variants = Stylesheet.groups(
                 namedVariants,
                 ({ rule }) => rule.parent,
                 ({ family }) => family,
@@ -243,7 +240,7 @@ const duplicates = [
                 const position = isSubject && selectorParser.isPseudo(node) ? COUNTERS.get(Selector.pseudoName(node)) : undefined;
                 return Predicate.isNumber(variant) ? Nodes.declarations(rule).map((decl) => ({ family, rule, variant, position, decl, point: readPoint(variant, Value.of(decl)) })) : [];
             });
-            const indexedRules = groupByKeys(
+            const indexedRules = Stylesheet.groups(
                 assignments.filter(({ decl, point }) => point !== undefined || isNumeric(Value.of(decl))),
                 ({ rule }) => rule.parent,
                 ({ family }) => family,

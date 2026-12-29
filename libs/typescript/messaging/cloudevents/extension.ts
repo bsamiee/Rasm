@@ -29,17 +29,16 @@ class Extension<S extends Fields = Fields> extends Data.Class<{ readonly schema:
 
     readonly #names = Struct.keys(this.schema.fields);
     readonly #malformed = CloudEventError.from({ _tag: 'Malformed' }, this.#names.join(','));
+    readonly #decode = Schema.decodeResult(this.schema);
+    readonly #encode = Schema.encodeResult(this.schema);
 
     read(event: CloudEvent): Result.Result<Option.Option<S['Type']>, CloudEventError> {
-        return this.#names.some((name) => Record.has(event.extensions, name)) ? Result.mapBoth(Schema.decodeResult(this.schema)(event.extensions), { onSuccess: Option.some, onFailure: this.#malformed }) : Result.succeedNone;
+        return this.#names.some((name) => Record.has(event.extensions, name)) ? Result.mapBoth(this.#decode(event.extensions), { onSuccess: Option.some, onFailure: this.#malformed }) : Result.succeedNone;
     }
 
     write(values: S['Type']): <T>(event: CloudEvent<T>) => Result.Result<CloudEvent<T>, CloudEventError> {
-        return (event) =>
-            Schema.encodeUnknownResult(this.schema)(values).pipe(
-                Result.mapError(this.#malformed),
-                Result.flatMap((attributes) => event.with({ extensions: { ...Struct.omit(event.extensions, this.#names), ...attributes } })),
-            );
+        const encoded = Result.mapError(this.#encode(values), this.#malformed);
+        return (event) => Result.flatMap(encoded, (attributes) => event.with({ extensions: { ...Struct.omit(event.extensions, this.#names), ...attributes } }));
     }
 
     omit<T>(event: CloudEvent<T>): Result.Result<CloudEvent<T>, CloudEventError> {

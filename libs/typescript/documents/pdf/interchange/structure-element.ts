@@ -82,19 +82,14 @@ class StructureElement extends Schema.Opaque<StructureElement>()(
 
     static readonly write = Effect.fn('StructureElement.write')(function* (document: PdfDocument, roots: Array.NonEmptyReadonlyArray<StructureElement>) {
         const elements = StructureElement.elementsOf(roots);
-        yield* Effect.forEach(Array.dedupe(elements.flatMap(({ kids }) => kids.filter(Node.isAnyOf(['Content', 'Object'])).map(Struct.get('page')))), (index) => Effect.scoped(document.page(index)), { discard: true });
+        const leaves = elements.flatMap(({ kids }) => kids.filter(Node.isAnyOf(['Content', 'Object'])));
+        yield* document.requirePages(leaves.map(Struct.get('page')));
         const names = elements.map(({ name, namespace, role }) => ({ name, namespace: Option.getOrUndefined(namespace), role, standard: decodeRoleName(name) }));
         const mappings = Map.groupBy(Array.dedupe(names.flatMap(({ name, namespace, role, standard }) => (Option.isSome(standard) ? [] : Option.toArray(role).map((target) => ({ name, namespace, target }))))), ({ namespace }) => namespace);
         yield* Option.firstSomeOf([
             Array.findFirst(names, ({ name, role, standard }) => Option.isSome(standard) && Option.exists(role, (target) => target !== name)).pipe(Option.map(({ name }) => `structure role ${name}`)),
             Array.findFirst(mappings.values(), (group) => findRepeated(group, Struct.get('name'))).pipe(Option.map(({ name }) => `structure role ${name}`)),
-            Array.findFirst(
-                Map.groupBy(
-                    elements.flatMap(({ kids }) => kids.filter(Node.guards.Content)),
-                    ({ page, stream }) => Option.getOrElse(stream, () => `page ${page}`),
-                ).values(),
-                (group) => findRepeated(group, Struct.get('mcid')),
-            ).pipe(Option.map(({ mcid, page }) => `structure marked content ${mcid} on page ${page + 1}`)),
+            Array.findFirst(Map.groupBy(leaves.filter(Node.guards.Content), ({ page, stream }) => Option.getOrElse(stream, () => `page ${page}`)).values(), (group) => findRepeated(group, Struct.get('mcid'))).pipe(Option.map(({ mcid, page }) => `structure marked content ${mcid} on page ${page + 1}`)),
             findRepeated(Array.getSomes(elements.map(Struct.get('id'))), Function.identity).pipe(Option.map((id) => `structure element id ${id}`)),
         ]).pipe(
             Option.map((subject) => Effect.fail(PdfError.of({ _tag: 'Invalid' }, subject))),
@@ -107,11 +102,9 @@ class StructureElement extends Schema.Opaque<StructureElement>()(
             const namespaces = new Map(Array.dedupe(Array.getSomes(elements.map(Struct.get('namespace')))).map((uri) => [uri, pdf.addObject({ Type: 'Namespace', NS: pdf.newString(uri), ...Record.getSomes({ RoleMapNS: roles(uri) }) })] as const));
             const trees = roots.map((root) => writeElement(pdf, { parent: structure, namespaces }, root));
             const objects = trees.flat();
-            const holders = Map.groupBy(
-                objects.flatMap(({ element: { kids }, object }) => kids.filter(Node.guards.Content).map(({ page, mcid, stream }) => ({ holder: Option.getOrElse(stream, () => pdf.findPage(page).asIndirect()), mcid, object }))),
-                ({ holder }) => holder,
-            );
-            const owned = objects.flatMap(({ element: { kids }, object }) => kids.filter(Node.guards.Object).map((kid) => ({ owner: kid.object, object })));
+            const attached = objects.flatMap(({ element: { kids }, object }) => kids.filter(Node.isAnyOf(['Content', 'Object'])).map((kid) => ({ kid, object })));
+            const [marked, owned] = Array.partition(attached, ({ kid, object }) => (Node.guards.Content(kid) ? Result.succeed({ holder: Option.getOrElse(kid.stream, () => pdf.findPage(kid.page).asIndirect()), mcid: kid.mcid, object }) : Result.fail({ owner: kid.object, object })));
+            const holders = Map.groupBy(marked, Struct.get('holder'));
             const ids = Array.sortWith(
                 objects.flatMap(({ element: { id }, object }) => Option.toArray(id).map((text) => ({ text, object }))),
                 Struct.get('text'),
@@ -168,7 +161,7 @@ const findRepeated = <A>(items: Iterable<A>, key: (item: A) => string | number):
 
 const withVisited = (object: PDFObject, visited: HashSet.HashSet<number>): HashSet.HashSet<number> => (object.isIndirect() ? HashSet.add(visited, object.asIndirect()) : visited);
 
-const relocateNode = (node: StructureNode, place: { readonly page: (index: number) => Option.Option<number>; readonly object: (number: number) => number }): readonly StructureNode[] =>
+const relocateNode = (node: StructureNode, place: Parameters<typeof StructureElement.relocate>[1]): readonly StructureNode[] =>
     Node.match(node, {
         Element: (element) => {
             const kids = element.kids.flatMap((kid) => relocateNode(kid, place));
@@ -182,8 +175,12 @@ const relocateNode = (node: StructureNode, place: { readonly page: (index: numbe
 
 const findPageIndex = (tree: Tree, reference: PDFObject): Option.Option<number> => Option.fromUndefinedOr(tree.pages.get(reference.asIndirect()));
 
-const readValue = (object: PDFObject, visited: HashSet.HashSet<number>): StructureValue =>
-    Match.value(object).pipe(
+const readValue = (object: PDFObject, visited: HashSet.HashSet<number>): StructureValue => {
+    const descend = (container: PDFObject) => {
+        const ancestors = withVisited(container, visited);
+        return (item: PDFObject) => readValue(item, ancestors);
+    };
+    return Match.value(object).pipe(
         Match.withReturnType<StructureValue>(),
         Match.when(
             (candidate: PDFObject) => candidate.isIndirect() && HashSet.has(visited, candidate.asIndirect()),
@@ -195,14 +192,15 @@ const readValue = (object: PDFObject, visited: HashSet.HashSet<number>): Structu
         ),
         Match.when(
             (candidate: PDFObject) => candidate.isArray(),
-            (array) => PdfObject.elements(array).map((item) => readValue(item, withVisited(array, visited))),
+            (array) => PdfObject.elements(array).map(descend(array)),
         ),
         Match.when(
             (candidate: PDFObject) => candidate.isDictionary(),
-            (dictionary) => Dictionary.make({ entries: Record.fromEntries(PdfObject.entries(dictionary).map(([key, item]) => [key, readValue(item, withVisited(dictionary, visited))])) }),
+            (dictionary) => Dictionary.make({ entries: Record.map(Record.fromEntries(PdfObject.entries(dictionary)), descend(dictionary)) }),
         ),
-        Match.orElse((scalar) => decodeScalar(scalar.asJS({})).pipe(Option.getOrNull)),
+        Match.orElse((scalar) => Option.getOrNull(decodeScalar(scalar.asJS({})))),
     );
+};
 
 const readRoots = (pdf: PDFDocument, indices: readonly number[], structure: PDFObject): readonly Result.Result<StructureElement, PdfError>[] => {
     const parents = new Map(PdfObject.numberTree(structure.get('ParentTree')));
@@ -256,36 +254,24 @@ const references = {
     MCR: (tree, parent, reference) => {
         const number = reference.isInteger() ? reference : reference.get('MCID');
         const mcid = number.asNumber();
-        return Option.firstSomeOf([findPageIndex(tree, reference.get('Pg')), parent.page, Option.map(Option.fromUndefinedOr(tree.marks.get(parent.object.asIndirect())?.find((mark) => mark.mcid === mcid)), (mark) => mark.page)]).pipe(
-            Option.flatMap((index) =>
-                number.isInteger()
-                    ? decodeContent({
-                          _tag: 'Content',
-                          page: index,
-                          mcid,
-                          stream: Option.map(
-                              Option.liftPredicate(reference.get('Stm'), (stream) => stream.isIndirect()),
-                              (stream) => stream.asIndirect(),
-                          ),
-                      })
-                    : Option.none(),
-            ),
+        const page = Option.orElse(findPageIndex(tree, reference.get('Pg')), () => Option.orElse(parent.page, () => Option.fromUndefinedOr(tree.marks.get(parent.object.asIndirect())?.find((mark) => mark.mcid === mcid)?.page)));
+        const stream = reference.get('Stm');
+        return Option.flatMap(page, (index) => (number.isInteger() ? decodeContent({ _tag: 'Content', page: index, mcid, stream: stream.isIndirect() ? Option.some(stream.asIndirect()) : Option.none() }) : Option.none())).pipe(
             Result.fromOption(() => PdfError.of({ _tag: 'Malformed' }, `structure marked content ${mcid}`)),
         );
     },
     OBJR: (tree, parent, reference) => {
         const object = reference.get('Obj').asIndirect();
-        return Option.firstSomeOf([findPageIndex(tree, reference.get('Pg')), Option.fromUndefinedOr(tree.annotations.get(object)), parent.page]).pipe(
-            Option.flatMap((index) => (object > 0 ? Option.some(Referenced.make({ page: index, object })) : Option.none())),
-            Result.fromOption(() => PdfError.of({ _tag: 'Malformed' }, `structure object ${object}`)),
-        );
+        const page = Option.firstSomeOf([findPageIndex(tree, reference.get('Pg')), Option.fromUndefinedOr(tree.annotations.get(object)), parent.page]);
+        return Option.map(object > 0 ? page : Option.none<number>(), (index) => Referenced.make({ page: index, object })).pipe(Result.fromOption(() => PdfError.of({ _tag: 'Malformed' }, `structure object ${object}`)));
     },
 } as const satisfies Record<typeof Reference.Type, (tree: Tree, parent: Parent, reference: PDFObject) => Result.Result<StructureNode, PdfError>>;
 
 const readAttribute = (dictionary: PDFObject): Result.Result<typeof Attribute.Type, PdfError> => {
     const owner = PdfObject.name(dictionary.get('O'));
+    const visited = withVisited(dictionary, HashSet.empty());
     return Option.flatMap(owner, decodeOwner).pipe(
-        Option.map((decoded) => Attribute.make({ owner: decoded, values: Record.fromEntries(PdfObject.entries(dictionary).flatMap(([key, item]) => (key === 'O' ? [] : [[key, readValue(item, withVisited(dictionary, HashSet.empty()))] as const]))) })),
+        Option.map((decoded) => Attribute.make({ owner: decoded, values: Record.fromEntries(PdfObject.entries(dictionary).flatMap(([key, item]) => (key === 'O' ? [] : [[key, readValue(item, visited)] as const]))) })),
         Result.fromOption(() => PdfError.of({ _tag: 'Malformed' }, ['structure attribute owner', ...Option.toArray(owner)].join(' '))),
     );
 };

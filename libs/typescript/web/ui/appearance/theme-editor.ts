@@ -152,11 +152,10 @@ const ListFonts = Command.make('ThemeEditor.ListFonts', {}, () =>
     Effect.tryPromise({ try: () => globalThis.queryLocalFonts?.() ?? Promise.resolve([]), catch: () => Message.FontsRefused() }).pipe(Effect.match({ onFailure: Function.identity, onSuccess: (faces) => Message.FontsListed({ families: Array.dedupe(faces.map(({ family }) => family)) }) })),
 );
 
-const measureFonts = Effect.fnUntraced(function* ({ ownerDocument }: HTMLElement, theme: Option.Option<Theme>) {
-    const families = theme.pipe(
-        Option.map(({ fonts }) => Array.dedupe(Record.values(fonts).flatMap((stack) => stack.families)).filter((family) => !Theme.genericFamilies.has(family))),
-        Option.getOrElse((): readonly string[] => []),
-    );
+const paintPreview = Effect.fnUntraced(function* ({ ownerDocument, id }: HTMLElement, sheet: CSSStyleSheet, { theme }: { readonly theme: Option.Option<Theme> }) {
+    const css = Option.flatMap(theme, (value) => Result.getSuccess(value.toCss({ selector: `#${CSS.escape(id)}`, declarations: 'unregistered' })));
+    sheet.replaceSync(Option.getOrElse(css, () => ''));
+    const families = Array.dedupe(Option.toArray(theme).flatMap(({ fonts }) => Record.values(fonts).flatMap((stack) => stack.families))).filter((family) => !Theme.genericFamilies.has(family));
     yield* Effect.forEach(families, (family) => Effect.ignore(Effect.tryPromise({ try: () => ownerDocument.fonts.load(`1em ${CSS.escape(family)}`), catch: (cause) => new Cause.UnknownError(cause) })), { concurrency: 'unbounded', discard: true });
     const canvas = ownerDocument.createElement('canvas').getContext('2d');
     const widthOf = (stack: string) => (canvas === null ? Number.NaN : Object.assign(canvas, { font: `72px ${stack}` }).measureText('mmwwiill 0123 سلام').width);
@@ -164,39 +163,26 @@ const measureFonts = Effect.fnUntraced(function* ({ ownerDocument }: HTMLElement
     return Message.FontsMeasured({ missing, canList: 'queryLocalFonts' in globalThis });
 });
 
-const updateSheet = (node: HTMLElement, theme: Option.Option<Theme>, sheet: CSSStyleSheet) =>
-    Effect.sync(() => {
-        const css = Option.flatMap(theme, (value) => Result.getSuccess(value.toCss({ selector: `#${CSS.escape(node.id)}`, declarations: 'unregistered' })));
-        sheet.replaceSync(Option.getOrElse(css, () => ''));
-    });
-
-const Preview = Mount.makeStream('ThemeEditor.Preview', { args: { documents: Schema.Array(ThemeDocument), id: Schema.String, site: Schema.JsonObject } }, (node: HTMLElement, initial, changes) =>
+const Preview = Mount.makeStream('ThemeEditor.Preview', { args: { theme: Schema.Option(Theme) } }, (node: HTMLElement, initial, changes) =>
     Stream.unwrap(
-        Effect.map(
-            Effect.acquireRelease(
+        Effect.gen(function* () {
+            const sheet = new CSSStyleSheet();
+            const { ownerDocument } = node;
+            yield* Effect.addFinalizer(() =>
                 Effect.sync(() => {
-                    const sheet = new CSSStyleSheet();
-                    node.ownerDocument.adoptedStyleSheets.push(sheet);
-                    return sheet;
+                    ownerDocument.adoptedStyleSheets = ownerDocument.adoptedStyleSheets.filter((current) => current !== sheet);
                 }),
-                (sheet) =>
-                    Effect.sync(() => {
-                        Object.assign(node.ownerDocument, { adoptedStyleSheets: node.ownerDocument.adoptedStyleSheets.filter((styleSheet) => styleSheet !== sheet) });
-                    }),
-            ),
-            (sheet) =>
-                Stream.concat(Stream.make(initial), changes).pipe(
-                    Stream.buffer({ capacity: 1, strategy: 'sliding' }),
-                    Stream.map(({ documents, id, site }) => resolveTheme(documents, id, site)),
-                    Stream.tap((theme) => updateSheet(node, theme, sheet)),
-                    Stream.mapEffect((theme) => measureFonts(node, theme)),
-                    Stream.changes,
-                ),
-        ),
+            );
+            ownerDocument.adoptedStyleSheets = [...ownerDocument.adoptedStyleSheets, sheet];
+            return changes.pipe(
+                Stream.prepend([initial]),
+                Stream.buffer({ capacity: 1, strategy: 'sliding' }),
+                Stream.mapEffect((args) => paintPreview(node, sheet, args)),
+                Stream.changes,
+            );
+        }),
     ),
 );
-
-const resolveTheme = (documents: readonly ThemeDocument[], id: string, site: Schema.JsonObject) => Option.flatMap(Option.fromUndefinedOr(ThemeDocument.resolveAll(documents, site, [id]).get(id)), Result.getSuccess);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -218,8 +204,8 @@ const ThemeEditor = Html.component({
             return $.evolve({ history: (history) => UndoHistory.commit(history, ThemeDocument.make({ ...document, ...(parent !== '' && { parent }) })) });
         },
         EditCommitted: ($) => $.evolve({ history: (history) => UndoHistory.replace(history, history.present) }),
-        Undone: ($) => $.evolve({ history: (history) => UndoHistory.undo(history) }),
-        Redone: ($) => $.evolve({ history: (history) => UndoHistory.redo(history) }),
+        Undone: ($) => $.evolve({ history: UndoHistory.undo }),
+        Redone: ($) => $.evolve({ history: UndoHistory.redo }),
         Discarded: ($) => $.evolve({ history: (history) => UndoHistory.commit(history, $.props.value) }),
         SaveRequested: ($) => $.set($.model).emit(Events.Submitted({ document: $.model.history.present })),
         FontsMeasured: ($, { missing, canList }) => $.evolve({ missing, listing: (listing) => (canList && listing === 'unavailable' ? 'offered' : listing) }),
@@ -231,7 +217,7 @@ const ThemeEditor = Html.component({
         const { value, site = {}, fonts = [] } = h.props;
         const text = texts(h.reads.locale);
         const documents = [...h.props.documents.filter(({ id }) => id !== present.id), present];
-        const theme = resolveTheme(documents, present.id, site);
+        const theme = Option.flatMap(Option.fromUndefinedOr(ThemeDocument.resolveAll(documents, site, [present.id]).get(present.id)), Result.getSuccess);
         const format = Format.of(h.reads.locale ?? text.locale);
         const resolved = Option.getOrUndefined(theme);
         const describeField = (path: readonly string[], label: string) => ({
@@ -307,7 +293,7 @@ const ThemeEditor = Html.component({
                 Option.isNone(theme) ? h.p.attr('role', 'alert').children(text.unresolvable) : undefined,
                 h.section
                     .attrs({ id: h.id('preview'), 'aria-label': text.preview })
-                    .onMount(Preview({ documents, id: present.id, site }))
+                    .onMount(Preview({ theme }))
                     .children(h.slots.preview),
                 Part(h.div, 'stack', { axis: 'inline' }).children(
                     Part(h.button.attr('type', 'button').disabled(!Array.isReadonlyArrayNonEmpty(past)).on('click', Message.Undone()), 'button').children(text.undo),

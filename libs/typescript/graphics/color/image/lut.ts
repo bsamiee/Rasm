@@ -1,5 +1,5 @@
 import { type LutTable, apply, table, verify } from 'color-space/lut';
-import type { ColorSpace, PlainColorObject, RGBColorSpace } from 'colorjs.io/fn';
+import type { ColorSpace, RGBColorSpace } from 'colorjs.io/fn';
 import { Array, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
@@ -76,14 +76,11 @@ class Lut extends Schema.Class<Lut, { readonly brand: unique symbol }>('Lut')({
             return Lut.make({ input, output, lattice, ...(title !== undefined && { title }) });
         });
 
-    apply(input: Color): Color;
-    apply(input: Bitmap): Bitmap;
-    apply(input: Color | Bitmap): Color | Bitmap {
-        const sample = (plain: PlainColorObject): PlainColorObject => {
-            const [r = 0, g = 0, b = 0] = apply(this.lattice, Color.convert(plain.coords, plain.space, this.input));
-            return { space: this.output, coords: [r, g, b], alpha: plain.alpha };
-        };
-        return Bitmap.is(input) ? input.map(this.output, sample) : Color.fromPlain(sample(input.toPlain()));
+    apply<A extends Color | Bitmap>(input: A) {
+        return Bitmap.transform((coords, space) => {
+            const [r = 0, g = 0, b = 0] = apply(this.lattice, Color.convert(coords, space, this.input));
+            return [r, g, b];
+        }, this.output)(input);
     }
 
     toCube({ title = this.title ?? `${this.input.id} to ${this.output.id}` }: { readonly title?: string | undefined } = {}): string {

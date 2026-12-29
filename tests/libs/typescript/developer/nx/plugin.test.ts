@@ -125,10 +125,7 @@ describe('declarations', () => {
 
 describe('executor inputs', () => {
     it('hashes the executor import closure for the runner but excludes it for the shell target', async ({ workspace }) => {
-        const graph = await workspace
-            .write(provider)
-            .install(...['runner', 'shared', 'deep'].map((tool) => pathToFileURL(join(workspace.root, 'tools', tool, 'package.json')).href))
-            .graph(executing('@acme/runner:run'));
+        const graph = await workspace.write(provider).install({ root: 'tools/runner' }, { root: 'tools/shared' }, { root: 'tools/deep' }).graph(executing('@acme/runner:run'));
 
         const targets = ['check', 'nx-release-publish', 'shell'];
         const paths = await Array.fromAsync(targets, async (target) => {
@@ -141,14 +138,14 @@ describe('executor inputs', () => {
     });
 
     it.for([
-        { case: 'linked from outside the workspace', base: {}, executor: `${manifest.name}:clean`, installed: [fileURLToPath(import.meta.resolve('@rasm/nx/package.json'))] },
+        { case: 'linked from outside the workspace', base: {}, executor: `${manifest.name}:clean`, installed: [import.meta.resolve('@rasm/nx/package.json')] },
         { case: 'installed in node_modules with a project.json', base: { 'node_modules/@acme/runner/package.json': '{ "name": "@acme/runner", "version": "1.0.0" }', 'node_modules/@acme/runner/project.json': '{}' }, executor: '@acme/runner:run', installed: [], externalDependencies: ['@acme/runner'] },
-        { case: 'held by no workspace member', base: { 'package.json': '{ "name": "repo", "private": true, "workspaces": ["app"] }' }, executor: '@acme/runner:run', installed: ['tools/runner/package.json'] },
+        { case: 'held by no workspace member', base: { 'package.json': '{ "name": "repo", "private": true, "workspaces": ["app"] }' }, executor: '@acme/runner:run', installed: [{ root: 'tools/runner' }] },
         { case: 'available in the host process but absent from the workspace', base: {}, executor: `${manifest.name}:clean`, installed: [] },
     ])('targets keep their stated inputs and hash a versioned executor package $case', async ({ base, executor, installed, externalDependencies = [] }, { workspace }) => {
         const graph = await workspace
             .write({ ...provider, ...base })
-            .install(...installed.map((manifestPath) => pathToFileURL(resolve(workspace.root, manifestPath)).href))
+            .install(...installed)
             .graph(executing(executor));
 
         const inputs = ['default', { externalDependencies }];

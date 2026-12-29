@@ -75,11 +75,9 @@ class ProtocolBinding<out Value = unknown, in Content extends CloudEvent | reado
     #representation(message: Message) {
         const contentType = contentTypeOf(message);
         const essence = MIMEType.parse(contentType ?? '')?.essence ?? '';
-        const mode: 'Binary' | 'Structured' | 'Batched' | 'Unknown' = Option.match(Option.fromNullOr(STRUCTURED.exec(essence)), {
-            onNone: () => (Iterable.some(this.#attributes(message.headers), ([name]) => name === 'specversion') ? 'Binary' : 'Unknown'),
-            onSome: ({ groups }) => (groups?.['batched'] === undefined ? 'Structured' : 'Batched'),
-        });
-        return { mode, contentType, decoder: Record.get(this.#decoders, essence) };
+        const structured = STRUCTURED.exec(essence);
+        const mode: 'Structured' | 'Batched' = structured?.groups?.['batched'] === undefined ? 'Structured' : 'Batched';
+        return structured === null ? this.#binary(message, contentType) : { contentType, mode, decode: Option.getOrUndefined(Record.get(this.#decoders, essence)) };
     }
 
     contentMode(message: Message) {
@@ -87,14 +85,14 @@ class ProtocolBinding<out Value = unknown, in Content extends CloudEvent | reado
     }
 
     accepts(message: Message): boolean {
-        const { mode, decoder } = this.#representation(message);
-        return mode === 'Binary' || Option.isSome(decoder);
+        return this.#representation(message).decode !== undefined;
     }
 
     encode(content: Content, format?: EventFormat): Result.Result<{ readonly headers: Record.ReadonlyRecord<string, Value | string>; readonly contentType: Option.Option<string>; readonly body: Option.Option<Uint8Array>; readonly key: Option.Option<string> }, CloudEventError> {
         const events: CloudEvent | readonly CloudEvent[] = content;
-        const key = Predicate.isIterable(events) ? Option.none() : this.key(events);
-        return format === undefined && !Predicate.isIterable(events)
+        const batch = Predicate.isIterable(events);
+        const key = batch ? Option.none() : this.key(events);
+        return format === undefined && !batch
             ? Result.map(events.body(), (body) => {
                   const contentType = Option.orElse(Option.map(body, Struct.get('contentType')), () => Option.fromUndefinedOr(events.datacontenttype));
                   const attributes = { ...Struct.omit(events.attributes(), ['datacontenttype']), ...(this.contentType === 'Attribute' && Record.getSomes({ datacontenttype: contentType })) };
@@ -104,27 +102,26 @@ class ProtocolBinding<out Value = unknown, in Content extends CloudEvent | reado
             : Result.map((format ?? this.formats[0]).encode(events), ({ contentType, body }) => ({ headers: { ...(this.contentType !== 'Property' && { 'content-type': contentType }) }, contentType: Option.some(contentType), body: Option.some(Predicate.isString(body) ? encoder.encode(body) : body), key }));
     }
 
-    decode(message: Message): Result.Result<readonly CloudEvent[], CloudEventError> {
-        const { mode, contentType, decoder } = this.#representation(message);
-        return mode === 'Binary'
-            ? Result.map(this.#decodeBinary(message, contentType), Array.of)
-            : decoder.pipe(
-                  Result.fromOption(() => CloudEventError.of({ _tag: 'UnsupportedMediaType', received: Option.fromUndefinedOr(contentType), expected: Record.keys(this.#decoders) }, 'content-type')),
-                  Result.flatMap((decode) => decode(message.body ?? '')),
-              );
+    decode(message: Message, fallback?: EventFormat): Result.Result<readonly CloudEvent[], CloudEventError> {
+        const { contentType, decode } = this.#representation(message);
+        const body = message.body ?? '';
+        return decode?.(body) ?? (fallback === undefined ? Result.fail(CloudEventError.of({ _tag: 'UnsupportedMediaType', received: Option.fromUndefinedOr(contentType), expected: Record.keys(this.#decoders) }, 'content-type')) : Result.map(fallback.decode(body), Array.of));
     }
 
-    #attributes(headers: Record.ReadonlyRecord<string, unknown>) {
-        return Iterable.filterMap(Record.toEntries(headers), ([header, value]) => {
-            const name = this.normalize(header);
-            const prefix = this.prefixes.find((candidate) => name.startsWith(candidate));
-            return value === undefined || prefix === undefined || name.toLowerCase() === 'content-type' ? Result.failVoid : Result.succeed([name.slice(prefix.length), value] as const);
-        });
+    #binary({ headers, body }: Message, contentType: string | undefined) {
+        const attributes = Record.fromEntries(
+            Iterable.filterMap(Record.toEntries(headers), ([header, value]) => {
+                const name = this.normalize(header);
+                const prefix = this.prefixes.find((candidate) => name.startsWith(candidate));
+                return value === undefined || prefix === undefined || name.toLowerCase() === 'content-type' ? Result.failVoid : Result.succeed([name.slice(prefix.length), value] as const);
+            }),
+        );
+        return Record.has(attributes, 'specversion') ? { contentType, mode: 'Binary' as const, decode: () => Result.map(this.#decodeBinary(attributes, body, contentType), Array.of) } : { contentType, mode: 'Unknown' as const, decode: undefined };
     }
 
-    #decodeBinary({ headers, body }: Message, contentType: string | undefined) {
+    #decodeBinary(rawAttributes: Message['headers'], body: Message['body'], contentType: string | undefined) {
         return Result.gen(this, function* () {
-            const attributes = yield* Result.all(Record.map(Record.fromEntries(this.#attributes(headers)), (raw, name): Result.Result<unknown, CloudEventError> => this.valueEncoding.decode(raw, name)));
+            const attributes = yield* Result.all(Record.map(rawAttributes, this.valueEncoding.decode));
             const { datacontenttype = contentType } = attributes;
             yield* contentType === undefined || contentType === datacontenttype ? Result.succeed(contentType) : Result.fail(CloudEventError.of({ _tag: 'Malformed' }, `${this.prefixes[0]}datacontenttype`));
             const content = Option.fromNullishOr(body).pipe(Option.filter(({ length }) => length > 0));

@@ -28,12 +28,12 @@ const buildPackages = Effect.fnUntraced(function* (root: string, attributes: rea
     return yield* Array.match(attributes, { onEmpty: () => Effect.succeed(Record.empty<string, string>()), onNonEmpty: build }).pipe(
         Effect.map(Record.map(Effect.succeed)),
         Effect.catch((error) =>
-            Effect.forEach(attributes, (attribute) =>
-                (attributes.length === 1 ? Effect.fail(error) : build([attribute]).pipe(Effect.flatMap((packages) => Effect.fromNullishOr(packages[attribute])))).pipe(
-                    Effect.exit,
-                    Effect.map((exit) => [attribute, exit] as const),
-                ),
-            ).pipe(Effect.map(Record.fromEntries)),
+            Effect.all(
+                Record.fromIterableWith(attributes, (attribute) => {
+                    const retried = attributes.length === 1 ? Effect.fail(error) : build([attribute]).pipe(Effect.flatMap((packages) => Effect.fromNullishOr(packages[attribute])));
+                    return [attribute, Effect.exit(retried)] as const;
+                }),
+            ),
         ),
     );
 });
@@ -47,15 +47,7 @@ const codegenExecutor = executor.batch(
     (tasks, { root, parallel, projectGraph, taskGraph }) =>
         Effect.gen(function* () {
             const slots = Semaphore.makeUnsafe(parallel);
-            const loaded = yield* Effect.forEach(
-                tasks,
-                ({ id, project, options: { generators } }) =>
-                    CodegenModule.load(root, generators).pipe(
-                        Effect.exit,
-                        Effect.map((producers) => ({ id, project, producers })),
-                    ),
-                { concurrency: 'unbounded' },
-            );
+            const loaded = yield* Effect.forEach(tasks, ({ id, project, options: { generators } }) => Effect.map(Effect.exit(CodegenModule.load(root, generators)), (producers) => ({ id, project, producers })), { concurrency: 'unbounded' });
             const packages = yield* buildPackages(root, Array.dedupe(loaded.flatMap(({ producers }) => Exit.match(producers, { onFailure: Array.empty<string>, onSuccess: (producerMap) => CodegenModule.sources(producerMap).flatMap((source) => ('package' in source ? [attributeOf(source)] : [])) }))));
             const generate = Effect.fnUntraced(function* ({ project, producers }: (typeof loaded)[number]) {
                 const fs = yield* FileSystem.FileSystem;
@@ -73,14 +65,8 @@ const codegenExecutor = executor.batch(
                     ),
                     Match.orElse(({ project: name }) => Effect.map(node(name), ({ data }) => join(root, data.root))),
                 );
-                const installed = yield* Effect.cached(
-                    Effect.suspend(() =>
-                        Effect.filter(
-                            NxWorkspace.ancestorsOrSelf(home).map((folder) => join(folder, 'node_modules')),
-                            (folder) => fs.exists(join(root, folder)),
-                        ),
-                    ),
-                );
+                const modules = NxWorkspace.ancestorsOrSelf(home).map((folder) => join(folder, 'node_modules'));
+                const installed = yield* Effect.cached(Effect.filter(modules, (folder) => fs.exists(join(root, folder))));
                 const prepare = Effect.fnUntraced(function* (destination: string, tree?: string) {
                     const workspace = join(yield* Effect.flatMap(fs.makeTempDirectoryScoped(), fs.realPath), 'workspace');
                     const stage = join(workspace, home);
@@ -95,64 +81,48 @@ const codegenExecutor = executor.batch(
                     );
                     return { stage, path: join(workspace, destination) };
                 });
-                const placements = yield* Effect.forEach(
-                    Record.toEntries(yield* producers),
-                    ([output, producer]) =>
-                        Effect.gen(function* () {
-                            const destination = interpolate(CodegenModule.template(output), { projectRoot: home, projectName: project.name });
-                            const artifact = yield* 'source' in producer
-                                ? Effect.flatMap(locate(producer.source), (tree) =>
-                                      Array.match(producer.commands, {
-                                          onEmpty: () => Effect.succeed(join(tree, output)),
-                                          onNonEmpty: Effect.fnUntraced(function* (commands) {
-                                              const { stage, path } = yield* prepare(destination, tree);
-                                              yield* Effect.forEach(commands, (command) => ExecutorCommand.run(ExecutorCommand.make({ command }), { root: stage, __unparsed__: [] }), { discard: true });
-                                              return path;
-                                          }),
-                                      }),
-                                  )
-                                : Effect.gen(function* () {
-                                      const located = yield* Effect.all(Record.map(producer.sources, locate));
-                                      const { stage, path } = yield* prepare(destination);
-                                      const contents = yield* producer.make(located, stage);
-                                      const files = Predicate.isString(contents) || contents instanceof Uint8Array ? { '.': contents } : (contents ?? {});
-                                      yield* Effect.forEach(
-                                          Record.toEntries<string, string | Uint8Array>(files),
-                                          ([name, content]) => {
-                                              const file = join(path, name);
-                                              return Effect.andThen(fs.makeDirectory(dirname(file), { recursive: true }), Predicate.isString(content) ? fs.writeFileString(file, content) : fs.writeFile(file, content));
-                                          },
-                                          { concurrency: 'unbounded', discard: true },
-                                      );
-                                      return path;
-                                  });
-                            return [artifact, resolve(root, destination)] as const;
-                        }).pipe(slots.withPermit),
-                    { concurrency: 'unbounded' },
-                );
+                const outputs = Record.toEntries(yield* producers);
+                const produce = Effect.fnUntraced(function* ([output, producer]: (typeof outputs)[number]) {
+                    const destination = interpolate(CodegenModule.template(output), { projectRoot: home, projectName: project.name });
+                    const artifact = yield* 'source' in producer
+                        ? Effect.flatMap(locate(producer.source), (tree) =>
+                              producer.commands.length === 0
+                                  ? Effect.succeed(join(tree, output))
+                                  : Effect.flatMap(prepare(destination, tree), ({ stage, path }) =>
+                                        Effect.as(
+                                            Effect.forEach(producer.commands, (command) => ExecutorCommand.run(ExecutorCommand.make({ command }), { root: stage, __unparsed__: [] }), { discard: true }),
+                                            path,
+                                        ),
+                                    ),
+                          )
+                        : Effect.gen(function* () {
+                              const located = yield* Effect.all(Record.map(producer.sources, locate));
+                              const { stage, path } = yield* prepare(destination);
+                              const contents = yield* producer.make(located, stage);
+                              const files = Predicate.isString(contents) || contents instanceof Uint8Array ? { '.': contents } : (contents ?? {});
+                              yield* Effect.forEach(
+                                  Record.toEntries<string, string | Uint8Array>(files),
+                                  ([name, content]) => {
+                                      const file = join(path, name);
+                                      return Effect.andThen(fs.makeDirectory(dirname(file), { recursive: true }), Predicate.isString(content) ? fs.writeFileString(file, content) : fs.writeFile(file, content));
+                                  },
+                                  { concurrency: 'unbounded', discard: true },
+                              );
+                              return path;
+                          });
+                    return [artifact, resolve(root, destination)] as const;
+                }, slots.withPermit);
+                const placements = yield* Effect.forEach(outputs, produce, { concurrency: 'unbounded' });
                 yield* install(placements);
             }, Effect.scoped);
-            const attempts = new Map<string, Effect.Effect<readonly BatchExecutorTaskResult[], never, Effect.Services<ReturnType<typeof generate>>>>();
-            yield* Effect.forEach(
-                loaded,
-                (task) =>
-                    Effect.suspend(() =>
-                        Effect.forEach(
-                            (taskGraph?.dependencies[task.id] ?? []).flatMap(({ id }) => Array.fromNullishOr(attempts.get(id))),
-                            Function.identity,
-                            { concurrency: 'unbounded' },
-                        ),
-                    ).pipe(
-                        Effect.flatMap((earlier) =>
-                            earlier.every((results) => results.some(({ result }) => result.success))
-                                ? Effect.matchCause(generate(task), { onSuccess: () => [{ task: task.id, result: { success: true, terminalOutput: '' } }], onFailure: (cause) => [{ task: task.id, result: { success: false, terminalOutput: Cause.pretty(cause) } }] })
-                                : Effect.succeed([]),
-                        ),
-                        Effect.cached,
-                        Effect.map((attempt) => attempts.set(task.id, attempt)),
-                    ),
-                { discard: true },
-            );
+            const attempt = Effect.fnUntraced(function* (task: (typeof loaded)[number]): Effect.fn.Return<readonly BatchExecutorTaskResult[], never, Effect.Services<ReturnType<typeof generate>>> {
+                const dependencies = Array.flatMapNullishOr(taskGraph?.dependencies[task.id] ?? [], ({ id }) => attempts.get(id));
+                const earlier = yield* Effect.all(dependencies, { concurrency: 'unbounded' });
+                return yield* earlier.every(([entry]) => entry?.result.success === true)
+                    ? Effect.matchCause(generate(task), { onSuccess: () => [{ task: task.id, result: { success: true, terminalOutput: '' } }], onFailure: (cause) => [{ task: task.id, result: { success: false, terminalOutput: Cause.pretty(cause) } }] })
+                    : Effect.succeed([]);
+            });
+            const attempts: ReadonlyMap<string, ReturnType<typeof attempt>> = new Map(yield* Effect.forEach(loaded, (task) => Effect.map(Effect.cached(attempt(task)), (run) => [task.id, run] as const)));
             return Stream.fromIterable(attempts.values()).pipe(Stream.mapEffect(Function.identity, { concurrency: 'unbounded', unordered: true }), Stream.flattenIterable);
         }).pipe(Stream.unwrap),
 );

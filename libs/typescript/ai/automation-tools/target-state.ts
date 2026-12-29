@@ -1,6 +1,6 @@
 import { Instance } from '@rasm/macos-automation/application/instance';
 import type { Instances } from '@rasm/macos-automation/application/instances';
-import { Array, Context, Effect, Equal, HashMap, HashSet, Option, Result, Schema, Struct } from 'effect';
+import { Array, Context, Effect, Equal, Function, HashMap, HashSet, Option, Result, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -37,8 +37,10 @@ class TargetState extends Schema.Class<TargetState, { readonly brand: unique sym
         return Option.match(this.selected, { onNone: () => this.bundleByInstance, onSome: ({ instance, bundle }) => HashMap.set(this.bundleByInstance, instance, bundle) });
     }
 
+    static readonly #leased = Function.memoize(({ target, opening, leases }: TargetState) => HashSet.fromIterable([...Option.toArray(target), ...Array.fromNullishOr(opening.candidate), ...leases].map(Struct.get('instance'))));
+
     get leased() {
-        return HashSet.fromIterable([...Option.toArray(this.target), ...Array.fromNullishOr(this.opening.candidate), ...this.leases].map(({ instance }) => instance));
+        return TargetState.#leased(this);
     }
 
     isTarget(instance: Id) {
@@ -46,8 +48,8 @@ class TargetState extends Schema.Class<TargetState, { readonly brand: unique sym
     }
 
     isAttached({ instance, url }: { readonly instance: Id; readonly url?: URL | undefined }) {
-        const bundle = Option.firstSomeOf([Option.fromUndefinedOr(url?.href), HashMap.get(this.bundleByInstance, instance), HashMap.get(this.departed, instance)]);
-        return HashSet.has(this.leased, instance) || Option.exists(bundle, (href) => HashSet.has(this.attached, href));
+        const bundle = url?.href ?? Option.getOrUndefined(HashMap.get(this.bundleByInstance, instance)) ?? Option.getOrUndefined(HashMap.get(this.departed, instance));
+        return HashSet.has(this.leased, instance) || (bundle !== undefined && HashSet.has(this.attached, bundle));
     }
 
     hasLease(tag: TargetState['leases'][number]['_tag'], instance: Id) {

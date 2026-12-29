@@ -26,18 +26,6 @@ const DECORATIVE_ALT = Alt.cases.Decorative.make({});
 const INPUT_BASE = { type: 'text', autocomplete: 'off', spellcheck: 'false' } as const;
 const HIDDEN = { 'aria-hidden': 'true' } as const;
 
-const ACTIONS = {
-    open: { hotkey: 'Enter', label: (tab) => (tab === undefined ? 'action_restore' : 'action_switch') },
-    split: { hotkey: 'Alt+Enter', label: () => 'action_split' },
-    unsplit: { hotkey: 'Alt+Enter', label: () => 'action_unsplit' },
-    copy: { hotkey: 'Mod+C', label: () => 'action_copy_url' },
-    mute: { hotkey: { default: 'Control+M', alternates: ['Control+Alt+M'] }, label: (tab) => (tab?.muted === true ? 'action_unmute' : 'action_mute') },
-    pin: { hotkey: { default: 'Control+P', alternates: ['Control+Alt+P'] }, label: (tab) => (tab?.pinned === true ? 'action_unpin' : 'action_pin') },
-    duplicate: { hotkey: { default: 'Control+D', alternates: ['Control+Alt+D'] }, label: () => 'action_duplicate' },
-    discard: { hotkey: { default: 'Control+S', alternates: ['Control+Alt+S'] }, label: () => 'action_sleep' },
-    close: { hotkey: { default: 'Control+Shift+Backspace', mac: 'Control+W', alternates: ['Control+W', 'Control+Alt+W', 'Control+Alt+Shift+Backspace'] }, label: () => 'action_close' },
-} as const satisfies Record<typeof SwitcherEntry.Action.Type, { readonly hotkey: unknown; readonly label: (tab: SwitcherEntry['tab']) => keyof typeof messages }>;
-
 const PAGERS = { prev: { label: 'previous_tabs', direction: -1 }, next: { label: 'next_tabs', direction: 1 } } as const satisfies Record<string, { readonly label: keyof typeof messages; readonly direction: number }>;
 
 const SHEET_HOTKEY = { default: 'Mod+K', alternates: ['Mod+Alt+K'] } as const;
@@ -49,12 +37,12 @@ const Card = Html.ref('Card', 'div');
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Opening = Schema.Struct({ ...Struct.omit(Message.ToSwitcher.cases.Init.fields, ['_tag']), ...Struct.Record(['isOverlay', 'isIncognito', 'isRtl'], Schema.Boolean), width: Schema.Finite, hostTabId: Schema.Int, list: SwitcherEntry.List });
+const Search = Schema.Struct({ list: SwitcherEntry.List, query: Schema.String });
 
 const Model = Schema.Struct({
     ...Struct.Record(['isReady', 'isFocused', 'isCopyRefused'], Schema.Boolean),
-    list: SwitcherEntry.List,
+    search: Search,
     session: SwitcherSession.State,
-    query: Schema.String,
     activeKey: Schema.optional(Schema.String),
     startIndex: Schema.Int,
     stripWidth: Schema.Finite,
@@ -141,45 +129,47 @@ const subscribeToTabs = (hostTabId: number, recent: RecentTabs) =>
         ),
     );
 
-const answerCopy = (deps: string) =>
-    Subscription.make('copy', deps, (url) =>
-        Stream.callback<never>(() =>
-            Effect.map(Effect.abortSignal, (signal) =>
-                ['beforecopy', 'copy'].forEach((name) =>
-                    document.addEventListener(
-                        name,
-                        (event) => {
-                            const { activeElement } = document;
-                            const hasSelection = activeElement instanceof HTMLInputElement && activeElement.selectionStart !== activeElement.selectionEnd;
-                            (hasSelection ? undefined : event)?.preventDefault();
-                            (hasSelection || !(event instanceof ClipboardEvent) ? undefined : event.clipboardData)?.setData('text/plain', url);
-                        },
-                        { signal },
-                    ),
-                ),
-            ),
-        ),
-    );
+const answerCopy = (url: string) =>
+    Subscription.direct<string, never>('copy', [], url, (_context, { enter }) => {
+        const controller = new AbortController();
+        const copy = (event: Event) =>
+            enter((address) => {
+                const { activeElement } = document;
+                const handled = activeElement instanceof HTMLInputElement && activeElement.selectionStart !== activeElement.selectionEnd ? undefined : event;
+                handled?.preventDefault();
+                (handled instanceof ClipboardEvent ? handled.clipboardData : undefined)?.setData('text/plain', address);
+            });
+        ['beforecopy', 'copy'].forEach((name) => document.addEventListener(name, copy, { signal: controller.signal }));
+        return () => controller.abort();
+    });
 
 const requestPreviews = (urls: readonly string[]) => Subscription.make('previews', urls, () => Stream.fromEffectDrain(SwitcherPort.use(({ send }) => send(Message.FromSwitcher.cases.Previews.make({ urls })))));
 
 // --- [STRIP]
 
-const computeLayout = ({ activeKey, startIndex, stripWidth }: Pick<typeof Model.Type, 'activeKey' | 'startIndex' | 'stripWidth'>, results: ReturnType<typeof SwitcherEntry.search>) => {
+const resultsOf = Function.memoize(({ list, query }: typeof Search.Type) => SwitcherEntry.search(list, query));
+
+const computeLayout = Function.memoize(({ search, activeKey, startIndex, stripWidth }: Pick<typeof Model.Type, 'search' | 'activeKey' | 'startIndex' | 'stripWidth'>) => {
+    const results = resultsOf(search);
     const getSplitViewId = (index: number) => results[index]?.item.tab?.splitViewId;
     const activeIndex = Number.max(
         0,
         results.findIndex(({ item }) => item.key === activeKey),
     );
-    return { activeIndex, ...CollectionHero.computeLayout(STRIP, { count: results.length, activeIndex, availableSize: stripWidth - STRIP_PADDING, startIndex, isPair: (previous, next) => getSplitViewId(previous) !== undefined && getSplitViewId(previous) === getSplitViewId(next) }) };
-};
+    return {
+        activeIndex,
+        results,
+        selectedEntry: results[activeIndex]?.item,
+        ...CollectionHero.computeLayout(STRIP, { count: results.length, activeIndex, availableSize: stripWidth - STRIP_PADDING, startIndex, isPair: (previous, next) => getSplitViewId(previous) !== undefined && getSplitViewId(previous) === getSplitViewId(next) }),
+    };
+});
 
 const reveal = (isOverlay: boolean, key: string | undefined) => (isOverlay ? [] : Array.fromNullishOr(key)).map((visibleKey) => HtmlCommand.ScrollIntoView.make({ ref: Card.at(visibleKey), options: { block: 'nearest', inline: 'nearest' } }).pipe(Command.asNoop));
 
 // --- [KEYBOARD]
 
 const commands = {
-    ...Record.map(Struct.pick(ACTIONS, ['mute', 'pin', 'duplicate', 'discard', 'close']), ({ hotkey }, action) => ({ hotkey, message: Msg.Ran({ action }) })),
+    ...Record.map(Struct.pick(SwitcherEntry.hotkeys, ['mute', 'pin', 'duplicate', 'discard', 'close']), (hotkey, action) => ({ hotkey, message: Msg.Ran({ action }) })),
     ...Record.fromEntries((['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const).map((digit) => [digit, { hotkey: { default: `Mod+${digit}`, alternates: [`Mod+Alt+${digit}`] }, message: Msg.Jumped({ ordinal: globalThis.Number(digit) }) }] as const)),
 } as const;
 
@@ -243,18 +233,11 @@ const { Holding, Latched } = SwitcherSession.State.cases;
 
 const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model, message: Msg }).make({
     init: ($) => {
-        const { isOverlay, width, isHeld, hostTabId, delta, recent, list } = $.props;
-        const selected = recent.step(
-            list.open.flatMap(({ tab }) => Array.fromNullishOr(tab)),
-            hostTabId,
-            delta,
-        );
-        const activeKey = selected.pipe(
-            Option.map(({ id }) => SwitcherEntry.keyOf(id)),
-            Option.getOrUndefined,
-        );
-        const { activeIndex, capacity } = computeLayout({ activeKey, startIndex: 0, stripWidth: width }, SwitcherEntry.search(list, ''));
-        return $.set({ isReady: false, isFocused: false, isCopyRefused: false, list, session: isHeld ? Holding.make({}) : Latched.make({ query: '', isModifierHeld: false }), query: '', actions: Option.none(), previews: {}, activeKey, startIndex: activeIndex - Math.floor(capacity / 2), stripWidth: width }).run(
+        const { isOverlay, width, isHeld, hostTabId, delta, list } = $.props;
+        const search = { list, query: '' };
+        const activeKey = RecentTabs.cycle(list.open, delta, ({ tab }) => tab?.id === hostTabId)?.key;
+        const { activeIndex, capacity } = computeLayout({ search, activeKey, startIndex: 0, stripWidth: width });
+        return $.set({ isReady: false, isFocused: false, isCopyRefused: false, search, session: isHeld ? Holding.make({}) : Latched.make({ query: '', isModifierHeld: false }), actions: Option.none(), previews: {}, activeKey, startIndex: activeIndex - Math.floor(capacity / 2), stripWidth: width }).run(
             reportPaint,
             ...(isHeld ? [] : [focusQuery]),
             ...reveal(isOverlay, activeKey),
@@ -262,16 +245,20 @@ const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model
     },
     head: ({ props }) => [HtmlHead.style(props.css, { key: 'theme' }), ...(props.isIncognito ? [HtmlHead.htmlData('data-incognito', '')] : [])],
     subscriptions: ({ model, props }) => {
-        const { list, query, session, previews } = model;
+        const {
+            search: { query },
+            session,
+            previews,
+        } = model;
         const isSessionStepping = isStepping(session);
         const isSheetOpen = Option.isSome(model.actions);
         const isQueryEmpty = query === '';
         const isModifierHeld = SwitcherSession.isHeld(session);
         const inlineKeys = props.isRtl ? createStepKeys('ArrowRight', 'ArrowLeft') : createStepKeys('ArrowLeft', 'ArrowRight');
         const keys = HtmlKeyboard.shortcuts([...stripKeys, ...(isSessionStepping ? closeKeys : []), ...(isSessionStepping || isQueryEmpty ? allowAlt(inlineKeys) : [])]);
-        const results = SwitcherEntry.search(list, query);
-        const activeUrl = results.find(({ item }) => item.key === model.activeKey)?.item.url ?? '';
-        const visibleResults = props.isOverlay ? computeLayout(model, results).items.flatMap(({ index }) => Array.fromNullishOr(results[index])) : results;
+        const { results, selectedEntry, items } = computeLayout(model);
+        const activeUrl = selectedEntry?.url ?? '';
+        const visibleResults = props.isOverlay ? items.flatMap(({ index }) => Array.fromNullishOr(results[index])) : results;
         const missingUrls = Array.dedupe(visibleResults.map(({ item }) => item.url)).filter((url) => url !== '' && !(url in previews));
         return [
             portMessages,
@@ -283,71 +270,62 @@ const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model
             HtmlSubscription.onDocument('keydown', isSheetOpen ? sheetKeys : keys, { capture: true, preventDefault: true }),
             Shortcuts({ sheet: { hotkey: SHEET_HOTKEY } }, () => Msg.ActionsToggled()),
             !isSheetOpen && Shortcuts(commands, (id) => commands[id].message),
-            Subscription.make(
-                'keyup',
-                Stream.suspend(() =>
-                    Stream.fromEventListener<KeyboardEvent>(document, 'keyup', { capture: true }).pipe(
-                        Stream.filter(({ altKey, ctrlKey, metaKey }) => !(altKey || ctrlKey || metaKey)),
-                        Stream.map(() => Msg.Released()),
-                    ),
-                ),
-            ),
-            isModifierHeld && SwitcherSession.modifierRelease(() => Msg.Released()),
+            SwitcherSession.modifierRelease(() => Msg.Released()),
             isModifierHeld && !isSheetOpen && SwitcherSession.letters((text) => Msg.Typed({ text })),
         ];
     },
     update: ($, message) => {
         const { model } = $;
         const { isOverlay, hostTabId } = $.props;
-        const results = SwitcherEntry.search(model.list, model.query);
-        const entries = results.map(({ item }) => item);
-        const { activeIndex, capacity } = computeLayout(model, results);
-        const findEntry = (key: string | undefined) => entries.find((entry) => entry.key === key);
-        const selectedEntry = findEntry(model.activeKey);
+        const { list, query } = model.search;
+        const { results, activeIndex, capacity, selectedEntry } = computeLayout(model);
         const leave = () => $.evolve({ session: SwitcherSession.initial, actions: Option.none() }).run(...leaveCommands);
-        const perform = (entry: SwitcherEntry, action: typeof SwitcherEntry.Action.Type) => Perform.make({ entry, action, ...Record.getSomes({ host: Array.findFirst(model.list.open, ({ tab }) => tab?.id === hostTabId) }) });
+        const perform = (entry: SwitcherEntry, action: typeof SwitcherEntry.Action.Type) => Perform.make({ entry, action, ...Record.getSomes({ host: Array.findFirst(list.open, ({ tab }) => tab?.id === hostTabId) }) });
         const commit = (entry: SwitcherEntry | undefined) => (entry === undefined ? leave() : $.evolve({ session: SwitcherSession.initial }).run(perform(entry, 'open'), ...leaveCommands));
         const updateList = (patch: Partial<typeof Model.Type>, preferredKey = model.activeKey, ...followUps: readonly (typeof focusQuery)[]) => {
             const next = { ...model, ...patch };
-            const nextResults = next.list === model.list && next.query === model.query ? results : SwitcherEntry.search(next.list, next.query);
-            const selected = patch.query === undefined ? nextResults.find(({ item }) => item.key === preferredKey) : nextResults[0];
+            const nextResults = resultsOf(next.search);
+            const selected = nextResults.find(({ item }) => item.key === preferredKey);
             const activeKey = (selected ?? nextResults[Number.min(activeIndex, nextResults.length - 1)])?.item.key;
-            return $.set({ ...next, activeKey, startIndex: computeLayout({ ...next, activeKey }, nextResults).startIndex }).run(...followUps, ...reveal(isOverlay, activeKey));
+            return $.set({ ...next, activeKey, startIndex: computeLayout({ ...next, activeKey }).startIndex }).run(...followUps, ...reveal(isOverlay, activeKey));
         };
-        const search = (query: string, ...followUps: readonly (typeof focusQuery)[]) => updateList({ query, session: SwitcherSession.transition(model.session, SwitcherSession.Event.Queried({ query })) }, undefined, ...followUps);
-        const step = (delta: number, isInvocation: boolean) => updateList({ isCopyRefused: false, session: isInvocation && isOverlay ? SwitcherSession.transition(model.session, SwitcherSession.Event.Invoked()) : model.session }, entries.at((activeIndex + delta) % entries.length)?.key);
+        const search = (text: string, ...followUps: readonly (typeof focusQuery)[]) => {
+            const next = text === query ? model.search : { list, query: text };
+            return updateList({ search: next, session: SwitcherSession.transition(model.session, SwitcherSession.Event.Queried({ query: text })) }, resultsOf(next)[0]?.item.key, ...followUps);
+        };
+        const step = (delta: number, isInvocation: boolean) => updateList({ isCopyRefused: false, session: isInvocation && isOverlay ? SwitcherSession.transition(model.session, SwitcherSession.Event.Invoked()) : model.session }, results.at((activeIndex + delta) % results.length)?.item.key);
         const runAction = (entry: SwitcherEntry, action: typeof SwitcherEntry.Action.Type) => (action === 'open' ? commit(entry) : $.evolve({ actions: Option.none() }).run(perform(entry, action), focusQuery));
         const runOnSelected = (action: typeof SwitcherEntry.Action.Type) => (selectedEntry === undefined ? $.evolve({ actions: Option.none() }) : runAction(selectedEntry, action));
         const release = () => (isStepping(model.session) ? commit(selectedEntry) : $.evolve({ session: SwitcherSession.transition(model.session, SwitcherSession.Event.Released()) }));
-        const changeActions = (query: Option.Option<string>) => {
-            const isOpen = Option.isSome(query);
-            const session = isOpen && !SwitcherSession.State.guards.Latched(model.session) ? SwitcherSession.transition(model.session, SwitcherSession.Event.Queried({ query: model.query })) : model.session;
-            return $.evolve({ actions: query, session }).run(...(isOpen === Option.isSome(model.actions) ? [] : [isOpen ? focusActions : focusQuery]));
+        const changeActions = (actions: Option.Option<string>) => {
+            const isOpen = Option.isSome(actions);
+            const session = isOpen && !SwitcherSession.State.guards.Latched(model.session) ? SwitcherSession.transition(model.session, SwitcherSession.Event.Queried({ query })) : model.session;
+            return $.evolve({ actions, session }).run(...(isOpen === Option.isSome(model.actions) ? [] : [isOpen ? focusActions : focusQuery]));
         };
         return Msg.match(message, {
             Received: ({ message: portMessage }) => Message.ToSwitcher.match(portMessage, { Init: () => model, Step: ({ delta }) => step(delta, true), Released: release, Previews: ({ previews }) => $.evolve({ previews: { ...model.previews, ...previews } }) }),
-            Listed: ({ list }) => updateList({ list }),
+            Listed: ({ list: updated }) => updateList({ search: { list: updated, query } }),
             Replaced: (change) => {
                 const removedKey = SwitcherEntry.keyOf(change.removed);
                 const addedKey = SwitcherEntry.keyOf(change.added);
-                const openEntries = model.list.open.map((entry) => (entry.key === removedKey && entry.tab !== undefined ? { ...entry, key: addedKey, tab: { ...entry.tab, id: change.added } } : entry));
-                return updateList({ list: { ...model.list, open: openEntries } }, selectedEntry?.key === removedKey ? addedKey : undefined);
+                const open = list.open.map((entry) => (entry.key === removedKey && entry.tab !== undefined ? { ...entry, key: addedKey, tab: { ...entry.tab, id: change.added } } : entry));
+                return updateList({ search: { list: { ...list, open }, query } }, selectedEntry?.key === removedKey ? addedKey : undefined);
             },
             CopyRefused: () => $.evolve({ isCopyRefused: true }),
             Painted: () => $.evolve({ isReady: true }).run(Send.make({ message: Message.FromSwitcher.cases.Painted.make({}) })),
             Measured: ({ width }) => updateList({ stripWidth: width }),
             Stepped: ({ delta, isInvocation }) => step(delta, isInvocation),
-            Paged: ({ direction }) => updateList({}, entries[Number.clamp(activeIndex + direction * capacity, { minimum: 0, maximum: entries.length - 1 })]?.key),
+            Paged: ({ direction }) => updateList({}, results[Number.clamp(activeIndex + direction * capacity, { minimum: 0, maximum: results.length - 1 })]?.item.key),
             Pointed: ({ key }) => updateList({}, key),
             Released: () => (SwitcherSession.isHeld(model.session) ? release() : model),
-            Queried: ({ query }) => search(query),
-            Typed: ({ text }) => search(`${model.query}${text}`, focusQuery),
-            Committed: ({ key }) => commit(key === undefined ? selectedEntry : findEntry(key)),
-            Jumped: ({ ordinal }) => (entries[ordinal - 1] === undefined ? model : commit(entries[ordinal - 1])),
+            Queried: ({ query: text }) => search(text),
+            Typed: ({ text }) => search(query + text, focusQuery),
+            Committed: ({ key }) => commit(key === undefined ? selectedEntry : results.find(({ item }) => item.key === key)?.item),
+            Jumped: ({ ordinal }) => Option.match(Array.get(results, ordinal - 1), { onNone: () => model, onSome: ({ item }) => commit(item) }),
             Cancelled: ({ isBlur }) => (isBlur && model.isFocused ? model : leave()),
             Focused: () => $.evolve({ isFocused: true }).run(Option.isSome(model.actions) ? focusActions : focusQuery),
             Blurred: () => $.evolve({ isFocused: false }).run(HtmlCommand.waitForPaint(() => Msg.Cancelled({ isBlur: true }))),
-            ActionsChanged: ({ query }) => changeActions(query),
+            ActionsChanged: ({ query: text }) => changeActions(text),
             ActionsToggled: () => changeActions(Option.isSome(model.actions) ? Option.none() : Option.some('')),
             Ran: ({ action }) => runOnSelected(action),
             SplitToggled: () => (selectedEntry?.tab === undefined ? model : runOnSelected(selectedEntry.tab.splitViewId === undefined ? 'split' : 'unsplit')),
@@ -355,10 +333,13 @@ const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model
     },
     view: (h, model) => {
         const { isOverlay, isRtl, hostTabId } = h.props;
-        const { list, query, previews, actions } = model;
-        const results = SwitcherEntry.search(list, query);
-        const layout = computeLayout(model, results);
-        const selectedEntry = results[layout.activeIndex]?.item;
+        const {
+            search: { list, query },
+            previews,
+            actions,
+        } = model;
+        const layout = computeLayout(model);
+        const { results, selectedEntry } = layout;
         const mirror = (position: number) => (isRtl ? -position : position);
 
         const drawPager = (edge: keyof typeof PAGERS, count: number) => {
@@ -395,7 +376,7 @@ const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model
                 ? h.span
                       .class('tab-tag')
                       .attr('role', 'status')
-                      .children(getMessage('copy_refused', formatForDisplay(ACTIONS.copy.hotkey)))
+                      .children(getMessage('copy_refused', formatForDisplay(SwitcherEntry.hotkeys.copy)))
                 : undefined,
             tab?.isInOtherWindow === true ? h.span.class('tab-tag').children(getMessage('other_window')) : undefined,
             tab !== undefined && tab.copies > 1 ? h.span.class('tab-tag').children(`×${tab.copies}`) : undefined,
@@ -431,8 +412,9 @@ const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model
                     items: Array.fromNullishOr(selectedEntry).flatMap((selected) =>
                         SwitcherEntry.actions(
                             selected,
+                            getMessage,
                             list.open.find((entry) => entry.tab?.id === hostTabId),
-                        ).map((value) => ({ value, label: getMessage(ACTIONS[value].label(tab)) })),
+                        ),
                     ),
                 },
                 onEmit: {
@@ -456,8 +438,8 @@ const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model
                             combobox.items.map(({ value, label }) =>
                                 combobox
                                     .item({ element: h.div.class('action-item'), value })
-                                    .attr('aria-keyshortcuts', formatForAria(ACTIONS[value].hotkey) ?? undefined)
-                                    .children(h.span.children(label), h.kbd.class('action-kbd').children(formatForDisplay(ACTIONS[value].hotkey))),
+                                    .attr('aria-keyshortcuts', formatForAria(SwitcherEntry.hotkeys[value]) ?? undefined)
+                                    .children(h.span.children(label), h.kbd.class('action-kbd').children(formatForDisplay(SwitcherEntry.hotkeys[value]))),
                             ),
                         ),
                     ),

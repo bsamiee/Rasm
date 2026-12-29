@@ -1,13 +1,7 @@
 import { Array, Duration, Equal, Number, Option, Schema, type Stream } from 'effect';
 import { Mount } from 'effect/ui';
+import { Box } from '#/box';
 import { track } from '#/track';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const sides = [
-    { low: 'left', high: 'right' },
-    { low: 'top', high: 'bottom' },
-] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -40,13 +34,14 @@ const distanceBetween = (one: PointerEvent, other: PointerEvent): number => Math
 const pixel = ({ clientX, clientY }: PointerEvent): DOMRect => new DOMRect(clientX, clientY, 1, 1);
 
 const isBetween = (position: DOMRect, one: DOMRect, other: DOMRect): boolean =>
-    sides.every(({ low, high }) => {
+    Box.Axis.literals.every((axis) => {
+        const [low, high] = Box.sides[axis];
         const ends = [Number.max(one[low], other[low]), Number.min(one[high], other[high])] as const;
         return position[high] >= Number.min(...ends) && position[low] <= Number.max(...ends);
     });
 
 const leadsTo = (from: DOMRect, position: DOMRect, box: DOMRect): boolean => {
-    const limits = sides.flatMap(({ low, high }) => [
+    const limits = Object.values(Box.sides).flatMap(([low, high]) => [
         { slope: from[high] - position[low], start: box[high] - from[high] },
         { slope: position[high] - from[low], start: from[low] - box[low] },
     ]);

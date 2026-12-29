@@ -89,7 +89,7 @@ class AnalysisContext extends Data.Class<{
             saved: HashMap.empty(),
             substitute,
             pending: undefined,
-            lastSubstitution: Parameter.of('0'),
+            lastSubstitution: ControlFlow.success,
             persistent: false,
             invocations,
             loopedCommands,
@@ -114,6 +114,10 @@ class AnalysisContext extends Data.Class<{
 
     with(change: Partial<ConstructorParameters<typeof AnalysisContext>[0]>): AnalysisContext {
         return Struct.keys(change).every((key) => this[key] === change[key]) ? this : new AnalysisContext({ ...this, ...change });
+    }
+
+    withStatus(status: Parameter, scope = this.scope): AnalysisContext {
+        return this.with({ scope: scope.withStatus(status) });
     }
 
     inherit({ files, positions }: AnalysisContext): AnalysisContext {
@@ -221,7 +225,7 @@ class AnalysisContext extends Data.Class<{
         const scopes = this.scope.split(names);
         return Effect.as(
             Option.isNone(this.placement.loop) ? Effect.void : Ref.update(this.loopedCommands, Number.sum(scopes.length)),
-            scopes.map((scope) => this.with({ scope, lastSubstitution: Parameter.of('0') })),
+            scopes.map((scope) => this.with({ scope, lastSubstitution: ControlFlow.success })),
         );
     }
 

@@ -4,6 +4,7 @@ import { Annotations } from '@rasm/mcp/annotations';
 import { Handle } from '@rasm/mcp/handle';
 import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
+import { webHandler } from '@rasm/testing/server/web-handler';
 import { Array, Cause, Context, Deferred, Duration, Effect, Fiber, Formatter, Layer, Logger, Option, Predicate, Queue, Record, Ref, Schema, Sink, Stdio, Stream, Struct } from 'effect';
 import { McpProtocol, McpSchema, McpServer, Tool, Toolkit } from 'effect/ai';
 import { HttpRouter, HttpServer, HttpServerResponse } from 'effect/http';
@@ -80,7 +81,7 @@ const begin = Effect.fnUntraced(function* (client: Effect.Success<ReturnType<typ
     const result = yield* client.callTool({ name: 'test_value', arguments: { value: 'started' } });
     const [line, value] = SampleServer.lines(result);
     assert.deepStrictEqual([result.isError, value], [false, 'started']);
-    return yield* Effect.fromOption(SampleServer.readHandle(line));
+    return yield* SampleServer.readHandle(line);
 });
 
 const noticeSession = Effect.fnUntraced(function* (notices: number) {
@@ -112,7 +113,7 @@ const noticeSession = Effect.fnUntraced(function* (notices: number) {
             const result = yield* client.callTool({ name: 'select', arguments: { value } });
             const [line, selected] = SampleServer.lines(result);
             assert.deepStrictEqual([result.isError, selected], [false, value]);
-            return yield* Effect.fromOption(SampleServer.readHandle(line));
+            return yield* SampleServer.readHandle(line);
         }),
         read: (handle: string) => client.callTool({ name: 'read_selection', arguments: { handle } }),
     };
@@ -122,52 +123,48 @@ const noticeSession = Effect.fnUntraced(function* (notices: number) {
 
 describe('detached calls', () => {
     it.effect('returns early at the configured answer deadline even without an end signal', () =>
-        SampleServer.withSupervisor(
-            Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
-                const job = yield* jobs();
-                const { client } = yield* SampleServer.connect(job.registrations, { answerWithin: Duration.seconds(2) });
-                const handle = yield* begin(client);
-                const running = yield* Effect.forkChild(client.callTool({ name: 'work', arguments: { handle } }));
-                yield* Deferred.await(job.started);
-                yield* settle;
-                yield* TestClock.adjust('1999 millis');
-                yield* settle;
-                assert.isUndefined(running.pollUnsafe());
-                yield* TestClock.adjust('1 millis');
-                yield* settle;
-                const detached = running.pollUnsafe();
-                assert.isDefined(detached, 'the configured deadline passed while the handler remained blocked');
-                const early = yield* yield* Effect.fromNullishOr(detached);
-                const notices = yield* Schema.decodeEffect(Schema.Json.pipe(Schema.fromJsonString, Schema.Array))(SampleServer.lines(early));
-                assert.deepStrictEqual([early.isError === true, notices], [false, [{ early: { call: 2, tool: 'work' } }]]);
-                yield* Deferred.succeed(job.done, 'done');
-            }),
-        ),
+        SampleServer.withSupervisor(function* (settle) {
+            const job = yield* jobs();
+            const { client } = yield* SampleServer.connect(job.registrations, { answerWithin: Duration.seconds(2) });
+            const handle = yield* begin(client);
+            const running = yield* Effect.forkChild(client.callTool({ name: 'work', arguments: { handle } }));
+            yield* Deferred.await(job.started);
+            yield* settle;
+            yield* TestClock.adjust('1999 millis');
+            yield* settle;
+            assert.isUndefined(running.pollUnsafe());
+            yield* TestClock.adjust('1 millis');
+            yield* settle;
+            const detached = running.pollUnsafe();
+            assert.isDefined(detached, 'the configured deadline passed while the handler remained blocked');
+            const early = yield* yield* Effect.fromNullishOr(detached);
+            const notices = yield* Schema.decodeEffect(Schema.Json.pipe(Schema.fromJsonString, Schema.Array))(SampleServer.lines(early));
+            assert.deepStrictEqual([early.isError === true, notices], [false, [{ early: { call: 2, tool: 'work' } }]]);
+            yield* Deferred.succeed(job.done, 'done');
+        }),
     );
 
     it.effect('returns early with the end signal, lists the outstanding call and later delivers its completed result once', () =>
-        SampleServer.withSupervisor(
-            Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
-                const job = yield* jobs();
-                const { client } = yield* SampleServer.connect(job.registrations);
-                const handle = yield* begin(client);
-                const call = yield* Effect.forkChild(client.callTool({ name: 'work', arguments: { handle } }));
-                yield* Deferred.await(job.started);
-                yield* Queue.offer(job.ended, 'window changed');
-                const early = yield* Fiber.join(call);
-                assert.deepStrictEqual([early.isError === true, yield* Schema.decodeUnknownEffect(SampleServer.Early)(SampleServer.lines(early)[0])], [false, { early: { call: 2, tool: 'work', reason: 'window changed' } }]);
-                const pending = yield* client.callTool({ name: 'test_value', arguments: { handle, value: 'checking' } });
-                assert.deepStrictEqual([yield* Schema.decodeUnknownEffect(Pending)(SampleServer.lines(pending)[0]), SampleServer.lines(pending)[1]], [{ running: [{ call: 2, tool: 'work' }] }, 'checking']);
-                const waiter = yield* Effect.forkChild(client.callTool({ name: 'await_work', arguments: { handle } }));
-                yield* Deferred.await(job.waiting);
-                yield* settle;
-                assert.isUndefined(waiter.pollUnsafe());
-                yield* Deferred.succeed(job.done, 'calculated answer');
-                const waited = yield* Fiber.join(waiter);
-                assert.deepStrictEqual([yield* Schema.decodeUnknownEffect(SampleServer.Finished)(SampleServer.lines(waited)[0]), SampleServer.lines(waited)[1]], [{ notices: [{ finished: { call: 2, tool: 'work', text: ['calculated answer'] } }] }, 'ready']);
-                assert.deepStrictEqual(SampleServer.lines(yield* client.callTool({ name: 'test_value', arguments: { handle, value: 'later' } })), ['later']);
-            }),
-        ),
+        SampleServer.withSupervisor(function* (settle) {
+            const job = yield* jobs();
+            const { client } = yield* SampleServer.connect(job.registrations);
+            const handle = yield* begin(client);
+            const call = yield* Effect.forkChild(client.callTool({ name: 'work', arguments: { handle } }));
+            yield* Deferred.await(job.started);
+            yield* Queue.offer(job.ended, 'window changed');
+            const early = yield* Fiber.join(call);
+            assert.deepStrictEqual([early.isError === true, yield* Schema.decodeUnknownEffect(SampleServer.Early)(SampleServer.lines(early)[0])], [false, { early: { call: 2, tool: 'work', reason: 'window changed' } }]);
+            const pending = yield* client.callTool({ name: 'test_value', arguments: { handle, value: 'checking' } });
+            assert.deepStrictEqual([yield* Schema.decodeUnknownEffect(Pending)(SampleServer.lines(pending)[0]), SampleServer.lines(pending)[1]], [{ running: [{ call: 2, tool: 'work' }] }, 'checking']);
+            const waiter = yield* Effect.forkChild(client.callTool({ name: 'await_work', arguments: { handle } }));
+            yield* Deferred.await(job.waiting);
+            yield* settle;
+            assert.isUndefined(waiter.pollUnsafe());
+            yield* Deferred.succeed(job.done, 'calculated answer');
+            const waited = yield* Fiber.join(waiter);
+            assert.deepStrictEqual([yield* Schema.decodeUnknownEffect(SampleServer.Finished)(SampleServer.lines(waited)[0]), SampleServer.lines(waited)[1]], [{ notices: [{ finished: { call: 2, tool: 'work', text: ['calculated answer'] } }] }, 'ready']);
+            assert.deepStrictEqual(SampleServer.lines(yield* client.callTool({ name: 'test_value', arguments: { handle, value: 'later' } })), ['later']);
+        }),
     );
 });
 
@@ -341,17 +338,15 @@ describe('keep-alive progress', () => {
 
 describe('visibility of registrations', () => {
     it.effect.each(Registrations)('announces $changed at each change of visibility of a registered $registered, the first included, and stays silent while it holds', ({ changed, registrations }) =>
-        SampleServer.withSupervisor(
-            Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
-                const visibility = yield* Ref.make(true);
-                const { client, server } = yield* SampleServer.connect(registrations(Context.make(Annotations.Visibility, Ref.get(visibility))));
-                const heard = Effect.andThen(settle, Queue.clear(client.notifications)).pipe(Effect.map((notifications) => Array.map(notifications, Struct.get('method'))));
-                yield* heard;
-                const announced = yield* Effect.forEach([false, false, true, true], (visible) => Ref.set(visibility, visible).pipe(Effect.andThen(server.notifyListChanged), Effect.andThen(heard)));
-                const announcement = `notifications/${changed}/list_changed`;
-                assert.deepStrictEqual(announced, [[announcement], [], [announcement], []]);
-            }),
-        ),
+        SampleServer.withSupervisor(function* (settle) {
+            const visibility = yield* Ref.make(true);
+            const { client, server } = yield* SampleServer.connect(registrations(Context.make(Annotations.Visibility, Ref.get(visibility))));
+            const heard = Effect.andThen(settle, Queue.clear(client.notifications)).pipe(Effect.map((notifications) => Array.map(notifications, Struct.get('method'))));
+            yield* heard;
+            const announced = yield* Effect.forEach([false, false, true, true], (visible) => Ref.set(visibility, visible).pipe(Effect.andThen(server.notifyListChanged), Effect.andThen(heard)));
+            const announcement = `notifications/${changed}/list_changed`;
+            assert.deepStrictEqual(announced, [[announcement], [], [announcement], []]);
+        }),
     );
 });
 
@@ -377,8 +372,7 @@ describe('endpoint whose application fails to start', () => {
         Effect.fnUntraced(function* () {
             const logged = yield* Queue.unbounded<string>();
             const failure = Cause.fail(new Cause.IllegalArgumentError('sample failed to open'));
-            const { handler, dispose } = HttpRouter.toWebHandler(Server.layerUnavailable(failure).pipe(Layer.provide([HttpServer.layerServices, Logger.layer([Logger.map(Logger.formatSimple, (line) => Queue.offerUnsafe(logged, line))])])), { disableLogger: true });
-            yield* Effect.addFinalizer(() => Effect.promise(dispose));
+            const handler = yield* webHandler(Server.layerUnavailable(failure).pipe(Layer.provide([HttpServer.layerServices, Logger.layer([Logger.map(Logger.formatSimple, (line) => Queue.offerUnsafe(logged, line))])])));
             const send = (method: string, body?: string) => Effect.promise(() => handler(new Request('http://localhost/mcp', { method, headers: { 'content-type': 'application/json' }, ...(body !== undefined && { body }) })));
             const readRefusal = (body: string) =>
                 send('POST', body).pipe(
@@ -404,8 +398,7 @@ describe('endpoint beside other routes', () => {
         Effect.fnUntraced(function* () {
             const address = yield* Effect.fromResult(Host.hostPortFromString('192.0.2.10:7000'));
             const routes = Layer.merge(Server.layerHttp({ name: 'beside', version: '1.0.0', path: '/agents', address, registrations: Layer.empty }), HttpRouter.add('GET', '/health', HttpServerResponse.text('up')));
-            const { handler, dispose } = HttpRouter.toWebHandler(routes.pipe(Layer.provide([HttpServer.layerServices, layerAead, layerSecureRandom])), { disableLogger: true });
-            yield* Effect.addFinalizer(() => Effect.promise(dispose));
+            const handler = yield* webHandler(routes.pipe(Layer.provide([HttpServer.layerServices, layerAead, layerSecureRandom])));
             const status = (request: Request) =>
                 Effect.map(
                     Effect.promise(() => handler(request)),
@@ -427,8 +420,7 @@ describe('endpoint bound to the standard port of a scheme', () => {
         'answers at $address the Host and Origin a browser writes for $origin, and no other host',
         Effect.fnUntraced(function* ({ address, origin }) {
             const bound = yield* Effect.fromResult(Host.hostPortFromString(address));
-            const { handler, dispose } = HttpRouter.toWebHandler(Server.layerHttp({ name: 'bound', version: '1.0.0', address: bound, registrations: Layer.empty }).pipe(Layer.provide([HttpServer.layerServices, layerAead, layerSecureRandom])), { disableLogger: true });
-            yield* Effect.addFinalizer(() => Effect.promise(dispose));
+            const handler = yield* webHandler(Server.layerHttp({ name: 'bound', version: '1.0.0', address: bound, registrations: Layer.empty }).pipe(Layer.provide([HttpServer.layerServices, layerAead, layerSecureRandom])));
             const body = yield* encodeJson(INITIALIZE);
             const status = (from: URL) =>
                 Effect.map(
@@ -463,7 +455,8 @@ describe('server over standard streams', () => {
             assert.strictEqual(result.instructions, 'Read one line at a time');
             yield* Queue.offer(input, '{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
             const [line, text] = SampleServer.lines((yield* Effect.flatMap(request({ jsonrpc: '2.0', id: 'call', method: 'tools/call', params: { name: 'toggled', arguments: {} } }), readAnswer)).result);
-            assert.deepStrictEqual([Option.isSome(SampleServer.readHandle(line)), text], [true, 'ok']);
+            assert.isString(yield* SampleServer.readHandle(line));
+            assert.strictEqual(text, 'ok');
         }),
     );
 });

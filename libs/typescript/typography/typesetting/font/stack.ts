@@ -1,6 +1,6 @@
 import { StyleTag } from '@rasm/harfbuzz/types';
 import { CodePointSetData } from '@rasm/icu/icu4x';
-import { Array, Data, Function, Match, Number, Option, Order, type Record } from 'effect';
+import { Array, Data, Function, Iterable, Match, Number, Option, type Record } from 'effect';
 import type { FontFace } from '#/font/face';
 import type { FontInstance } from '#/font/instance';
 import { CharacterStyle } from '#/style/character';
@@ -58,11 +58,16 @@ class FontStack extends Data.Class<{ readonly families: Array.NonEmptyReadonlyAr
         });
         const { weight, width } = style;
         const widths = width <= THRESHOLDS.width ? [down(width), up(width)] : [up(width), down(width)];
-        const lighter = weight < THRESHOLDS.weight.min ? [down(weight), up(weight)] : [up(weight), down(weight)];
-        const weights = Number.between(weight, { minimum: THRESHOLDS.weight.min, maximum: THRESHOLDS.weight.max }) ? [up(weight, THRESHOLDS.weight.max), down(weight), up(THRESHOLDS.weight.max)] : lighter;
+        const weights = Match.value(weight).pipe(
+            Match.when(Number.isLessThan(THRESHOLDS.weight.min), () => [down(weight), up(weight)]),
+            Match.when(Number.isGreaterThan(THRESHOLDS.weight.max), () => [up(weight), down(weight)]),
+            Match.orElse(() => [up(weight, THRESHOLDS.weight.max), down(weight), up(THRESHOLDS.weight.max)]),
+        );
+        const widthStages = widths.map(dimension('width'));
+        const weightStages = weights.map(dimension('weight'));
         return Array.map(this.families, (faces) => {
-            const sloped = narrow(narrow(Array.map(faces, describe), widths.map(dimension('width'))).descriptors, stages);
-            const { face, weight: range } = Array.headNonEmpty(narrow(sloped.descriptors, weights.map(dimension('weight'))).descriptors);
+            const sloped = narrow(narrow(Array.map(faces, describe), widthStages).descriptors, stages);
+            const { face, weight: range } = Array.headNonEmpty(narrow(sloped.descriptors, weightStages).descriptors);
             return face.at(style, { bold: style.synthesis.weight === 'auto' && weight >= THRESHOLDS.bold && range.max < THRESHOLDS.bold, slant: !sloped.sloped && SHEARS[style.synthesis.style].some((tag) => tag === style.slope._tag) ? shear : 0 });
         });
     }
@@ -104,7 +109,7 @@ const dimension =
 const slanted =
     (key: 'italic' | 'oblique', sign: number, side: Option.Option<number> = Option.none()) =>
     (search: Search, sloped = true): Stage => ({ read: (descriptor) => Option.map(Option.exists(side, (direction) => descriptor.lean * direction < 0) ? Option.none() : descriptor[key], (range) => (sign > 0 ? range : mirrored(range))), search, sloped });
-const describe = (face: FontFace): Descriptor => {
+const describe = Function.memoize((face: FontFace): Descriptor => {
     const axis = (tag: string) => Array.findFirst(face.axes, (entry) => entry.tag === tag);
     const lean = -face.metrics.italicAngle;
     const italic = face.italic > 0 || lean > 0;
@@ -119,23 +124,20 @@ const describe = (face: FontFace): Descriptor => {
         ),
         lean,
     };
-};
+});
 const narrow = (descriptors: Array.NonEmptyReadonlyArray<Descriptor>, stages: readonly Stage[]) => {
     const narrowed = Array.findFirst(stages, ({ read, search: { from, up: rising, bound, open }, sloped }) => {
-        const reached = descriptors.flatMap((descriptor) =>
-            Option.toArray(read(descriptor)).flatMap(({ min, max }) => {
-                const value = rising ? Math.max(from, min) : Math.min(from, max);
-                return (!open || value !== bound) && Number.between(value, { minimum: Math.max(rising ? from : bound, min), maximum: Math.min(rising ? bound : from, max) }) ? [value] : [];
-            }),
+        const reached = Map.groupBy(
+            descriptors.flatMap((descriptor) =>
+                Option.toArray(read(descriptor)).flatMap(({ min, max }) => {
+                    const value = rising ? Math.max(from, min) : Math.min(from, max);
+                    return (!open || value !== bound) && (rising ? value <= Math.min(bound, max) : value >= Math.max(bound, min)) ? [{ descriptor, value }] : [];
+                }),
+            ),
+            ({ value }) => value,
         );
-        return Array.match(reached, {
-            onEmpty: Option.none,
-            onNonEmpty: (values) => {
-                const nearest = Array.min(values, rising ? Order.Number : Order.flip(Order.Number));
-                const matches = descriptors.filter((descriptor) => Option.exists(read(descriptor), ({ min, max }) => Number.between(nearest, { minimum: min, maximum: max })));
-                return Option.map(Option.liftPredicate(matches, Array.isArrayNonEmpty), (remaining) => ({ descriptors: remaining, sloped }));
-            },
-        });
+        const nearest = (rising ? Number.ReducerMin : Number.ReducerMax).combineAll(reached.keys());
+        return Option.map(Option.liftPredicate(reached.get(nearest) ?? [], Array.isArrayNonEmpty), (group) => ({ descriptors: Array.map(group, ({ descriptor }) => descriptor), sloped }));
     });
     return Option.getOrElse(narrowed, () => ({ descriptors, sloped: true }));
 };
@@ -152,8 +154,8 @@ const resolve = (fonts: Array.NonEmptyReadonlyArray<FontInstance>, emoji: Charac
         ];
         return Array.findFirst(tiers, (covers) => Array.findFirst(fonts, ({ face }) => covers(face)));
     };
-    const prefixes = Array.tailNonEmpty(Array.scan(grapheme, '', (text, character) => text + character));
-    const prefix = Array.findFirst(prefixes.toReversed(), (unit) => Option.map(covering(unit), (font): Piece => ({ length: unit.length, font: Option.some(font) })));
+    const prefixes = Iterable.unfold(grapheme, (unit) => (unit.length === 0 ? Option.none() : Option.some([unit, unit.replace(/.$/sv, '')] as const)));
+    const prefix = Array.findFirst(prefixes, (unit) => Option.map(covering(unit), (font): Piece => ({ length: unit.length, font: Option.some(font) })));
     const covered = Option.match(prefix, { onNone: () => 0, onSome: ({ length }) => length });
     return [...Option.toArray(prefix), ...Array.fromIterable(grapheme.slice(covered)).map((unit) => ({ length: unit.length, font: covering(unit) }))];
 };

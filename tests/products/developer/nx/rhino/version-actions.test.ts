@@ -1,6 +1,5 @@
 import { posix } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
-import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import plugin from '@rasm/nx-rhino';
 import RhinoVersionActions from '@rasm/nx-rhino/version-actions';
 import { Workspace } from '@rasm/testing-nx/workspace';
@@ -11,26 +10,20 @@ import { rhinoPlugIn } from '#/rhino-plug-in';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { it } = Workspace;
-const GRAPH = { nodes: { Arches: { name: 'Arches', type: 'app', data: { root: 'apps/Arches', release: { version: { versionActionsOptions: { manifests: ['Arches.csproj'] } } } } } }, dependencies: {} } satisfies ProjectGraph;
-const MANIFEST = posix.join(GRAPH.nodes.Arches.data.root, ...GRAPH.nodes.Arches.data.release.version.versionActionsOptions.manifests);
+const MANIFEST = 'Arches.csproj';
+const PROJECT = { name: 'Arches', type: 'app', data: { root: 'apps/Arches', release: { version: { versionActionsOptions: { manifests: [MANIFEST] } } } } } satisfies ProjectGraph['nodes'][string];
 const LISTED = Formatter.formatJson(['0.9.0', '0.10.0', '0.10.1-rc.1'].map((version) => ({ version, distributions: [{ filename: `arches-${version}-rh9_0-mac.yak` }] })));
 
-const actionsOf = async (text: string, graph: ProjectGraph = GRAPH) => {
-    const tree = createTreeWithEmptyWorkspace();
-    tree.write(MANIFEST, text);
-    return { tree, actions: await Workspace.versionActions(RhinoVersionActions, { tree, graph, project: 'Arches' }) };
-};
+const actionsOf = Workspace.manifest(RhinoVersionActions, PROJECT, MANIFEST);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('Version in the project file', () => {
     it('rewrites the Version element alone, keeping a byte order mark, and reads it back', async () => {
         const stating = (version: string) => `\uFEFF${rhinoPlugIn({ Version: version })}`;
-        const { tree, actions } = await actionsOf(stating('0.2.0-alpha.2'));
+        const { file, update } = await actionsOf(stating('0.2.0-alpha.2'));
 
-        await actions.updateProjectVersion(tree, '0.3.0');
-
-        expect([tree.read(MANIFEST, 'utf-8'), await actions.readCurrentVersionFromSourceManifest(tree)]).toStrictEqual([stating('0.3.0'), { currentVersion: '0.3.0', manifestPath: MANIFEST }]);
+        await expect(update('0.3.0')).resolves.toStrictEqual([stating('0.3.0'), { currentVersion: '0.3.0', manifestPath: file }]);
     });
 });
 
@@ -58,7 +51,7 @@ describe('Yak registry', () => {
 
     it('asks the yakSource of the plugin, without its trailing slashes', async ({ workspace }) => {
         const requested = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(LISTED));
-        const graph = await workspace.write({ [MANIFEST]: rhinoPlugIn({ Version: '0.1.0' }) }).graph(plugin, { yakSource: 'https://yak.example.test/rhino///' });
+        const graph = await workspace.write({ [posix.join(PROJECT.data.root, MANIFEST)]: rhinoPlugIn({ Version: '0.1.0' }) }).graph(plugin, { yakSource: 'https://yak.example.test/rhino///' });
         const { tree, actions } = await actionsOf(rhinoPlugIn({ Version: '0.1.0' }), graph);
 
         await actions.readCurrentVersionFromRegistry(tree, {});

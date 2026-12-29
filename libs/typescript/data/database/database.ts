@@ -5,11 +5,9 @@ import type { DatabaseError } from '#/errors';
 import { Reconciliation } from '#/schema/reconciliation';
 import type { Table } from '#/schema/table';
 import type { TableDefinition } from '#/schema/table-definition';
-import { SqlDialect } from '#/sql-dialect';
+import { type Plan, SqlDialect } from '#/sql-dialect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-type Plan = Effect.Success<ReturnType<SqlDialect['Service']['plan']>>;
 
 class Database extends Data.Class<{ readonly tables: Array.NonEmptyReadonlyArray<Pick<Table, 'define'>>; readonly retired: readonly string[]; readonly readerRole: Option.Option<string>; readonly timeouts: Option.Option<{ readonly lock: Duration.Duration; readonly transaction: Duration.Duration }> }> {
     static readonly make = ({ tables, retired = [], readerRole, timeouts }: Pick<Database, 'tables'> & { readonly retired?: readonly string[] | undefined; readonly readerRole?: string | undefined; readonly timeouts?: { readonly lock: Duration.Input; readonly transaction: Duration.Input } | undefined }) =>

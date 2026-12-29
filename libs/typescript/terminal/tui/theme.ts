@@ -6,17 +6,13 @@ import type { AdaptiveColor } from '@rasm/color/theme/adaptive';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { ColorTerminal } from '@rasm/color/theme/terminal';
 import { Format } from '@rasm/intl/format';
-import { Array, Data, Effect, Layer, Match, Number, Option, Predicate, Record, Ref, Result, Schema, ScopedRef, Struct, UndefinedOr } from 'effect';
+import { Array, Data, Effect, Iterable, Layer, Match, Option, Predicate, Record, Ref, Result, Schema, ScopedRef, Struct, UndefinedOr } from 'effect';
 import { TerminalCapabilities } from 'effect/cli';
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { Component, UiAtom } from 'effect/ui';
 import { TuiError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
-
-const CELL = { width: 6, height: 13 } as const;
-
-const TITLE = { flank: 2 } as const;
 
 const DEFAULTS = {
     measure: 75,
@@ -68,7 +64,7 @@ class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readon
     static readonly of = ({
         depth,
         colors,
-        aspect = CELL.height / CELL.width,
+        aspect = 13 / 6,
         mode,
         canvas,
         measure = DEFAULTS.measure,
@@ -250,15 +246,15 @@ class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readon
         return measureEditText(text, { widthMethod: this.widthMethod });
     }
 
-    #cut(text: string, cells: number): string {
+    #truncate(text: string, cells: number): string {
         const { more } = this.glyphs;
-        const parts = Array.fromIterable(graphemes.segment(text)).map(({ segment }) => segment);
-        const fitting = Array.scan(parts, this.cells(more), (end, part) => end + this.cells(part)).filter((end) => end <= cells);
-        return this.cells(text) <= cells ? text : `${parts.slice(0, Math.max(0, fitting.length - 1)).join('')}${more}`;
+        const widths = Iterable.scan(graphemes.segment(text), { width: this.cells(more), index: 0 }, ({ width }, { segment, index }) => ({ width: width + this.cells(segment), index }));
+        return Iterable.findFirst(widths, ({ width }) => width > cells).pipe(Option.match({ onNone: () => text, onSome: ({ index }) => `${text.slice(0, index)}${more}` }));
     }
 
     box({ focused = false, border = 'separator-strong', title, bottomTitle, maxWidth = Infinity }: Pick<OpenTui.TagStyleMap['box'], 'title' | 'bottomTitle'> & { readonly maxWidth?: number | undefined; readonly focused?: boolean | undefined; readonly border?: Role | RGBA | undefined } = {}): OpenTui.TagStyleMap['box'] {
-        const captions = Record.map({ title, bottomTitle }, (text) => UndefinedOr.map(text, (whole) => this.#cut(whole, maxWidth - 2 * TITLE.flank)));
+        const clearance = 4;
+        const captions = Record.map({ title, bottomTitle }, (text) => UndefinedOr.map(text, (whole) => (this.cells(whole) + clearance <= maxWidth ? whole : this.#truncate(whole, maxWidth - clearance))));
         const { cue, rest, caption } = focused ? ({ cue: 'accent-border', rest: border, caption: 'neutral-text' } as const) : ({ cue: border, rest: 'separator-strong', caption: 'secondary' } as const);
         return {
             ...this.paint({ backgroundColor: this.ground, borderColor: cue, focusedBorderColor: 'accent-border', titleColor: caption }),
@@ -266,7 +262,10 @@ class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readon
             borderStyle: cue !== rest && !this.#distinct(cue, rest) ? 'heavy' : this.border,
             ...captions,
             ...(maxWidth < Infinity && { maxWidth }),
-            minWidth: Math.min(maxWidth, Number.ReducerMax.combineAll([0, ...Record.values(captions).flatMap((text) => Array.fromNullishOr(text).map((whole) => this.cells(whole) + 2 * TITLE.flank))])),
+            minWidth: Math.min(
+                maxWidth,
+                Record.values(captions).reduce((width, text) => (text === undefined ? width : Math.max(width, this.cells(text) + clearance)), 0),
+            ),
         };
     }
 

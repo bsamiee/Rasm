@@ -2,7 +2,7 @@ import { layer } from '@effect/vitest';
 import { Illustrator } from '@rasm/illustrator/application';
 import { fakeRequire } from '@rasm/testing-adobe/fake-require';
 import { fakeUxpHost } from '@rasm/testing-adobe/fake-uxp-host';
-import { Context, Effect, Layer } from 'effect';
+import { Context, Effect, type Layer } from 'effect';
 import { vi } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -62,7 +62,7 @@ class FakeIllustrator extends Context.Service<FakeIllustrator>()('@rasm/test-ill
         return { app, documents };
     }),
 }) {
-    static readonly layer: Layer.Layer<Illustrator | FakeIllustrator, Layer.Error<typeof Illustrator.layer>> = Illustrator.layer.pipe(Layer.provideMerge(Layer.merge(Layer.effect(this, this.make), fakeUxpHost)));
+    static readonly layer: Layer.Layer<Illustrator | FakeIllustrator, Layer.Error<typeof Illustrator.layer>> = fakeUxpHost.application(this, Illustrator.layer);
     static readonly suite = layer(this.layer, { buildPerTest: true });
 }
 

@@ -47,21 +47,19 @@ describe('resources of the server', () => {
     );
 
     it.effect('notifies the URI of each read template entry whose value changed, never one whose value held', () =>
-        SampleServer.withSupervisor(
-            Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
-                const { probe, client } = yield* SampleServer.connect();
-                yield* Effect.forEach([URIS.alpha, URIS.beta, URIS.opal], (uri) => Effect.andThen(client.subscribe({ uri }), client.readResource({ uri })), { discard: true });
-                yield* settle;
-                const changed = Effect.map(Queue.clear(client.notifications), Array.filterMap(updatedUri));
-                assert.deepStrictEqual(yield* changed, []);
-                yield* SubscriptionRef.set(probe.versions, { alpha: 3 });
-                yield* settle;
-                assert.deepStrictEqual(yield* changed, [URIS.alpha]);
-                yield* SubscriptionRef.set(probe.versions, { alpha: 3, opal: 8 });
-                yield* settle;
-                assert.deepStrictEqual(yield* changed, [URIS.opal]);
-            }),
-        ),
+        SampleServer.withSupervisor(function* (settle) {
+            const { probe, client } = yield* SampleServer.connect();
+            yield* Effect.forEach([URIS.alpha, URIS.beta, URIS.opal], (uri) => Effect.andThen(client.subscribe({ uri }), client.readResource({ uri })), { discard: true });
+            yield* settle;
+            const changed = Effect.map(Queue.clear(client.notifications), Array.filterMap(updatedUri));
+            assert.deepStrictEqual(yield* changed, []);
+            yield* SubscriptionRef.set(probe.versions, { alpha: 3 });
+            yield* settle;
+            assert.deepStrictEqual(yield* changed, [URIS.alpha]);
+            yield* SubscriptionRef.set(probe.versions, { alpha: 3, opal: 8 });
+            yield* settle;
+            assert.deepStrictEqual(yield* changed, [URIS.opal]);
+        }),
     );
 });
 
@@ -130,34 +128,32 @@ describe('resource and prompt contracts', () => {
     );
 
     it.effect('evicts a template entry when its content disappears and tracks it again only after a new read', () =>
-        SampleServer.withSupervisor(
-            Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
-                const [present, reads] = yield* Effect.all([SubscriptionRef.make(true), Ref.make(0)]);
-                const registrations = Server.resource`sample/${McpSchema.param('id', Schema.String)}`({
-                    name: 'sample',
-                    schema: Schema.String,
-                    changes: SubscriptionRef.changes(present),
-                    content: (_, id) =>
-                        Ref.update(reads, Number.increment).pipe(
-                            Effect.andThen(SubscriptionRef.get(present)),
-                            Effect.flatMap((exists) => (exists ? Effect.succeed(id) : Effect.fail(new Cause.NoSuchElementError()))),
-                        ),
-                });
-                const { client } = yield* SampleServer.connect(registrations);
-                const uri = 'test://sample/one';
-                yield* client.subscribe({ uri });
-                const initial = yield* client.readResource({ uri });
-                assert.deepStrictEqual(initial.contents, [{ uri, text: 'one' }]);
-                yield* settle;
-                yield* SubscriptionRef.set(present, false);
-                assert.deepStrictEqual(yield* updated(client, uri), [uri]);
-                const readCount = yield* Ref.get(reads);
-                yield* SubscriptionRef.set(present, true);
-                yield* settle;
-                assert.strictEqual(yield* Ref.get(reads), readCount);
-                assert.deepStrictEqual((yield* client.readResource({ uri })).contents, [{ uri, text: 'one' }]);
-                assert.strictEqual(yield* Ref.get(reads), readCount + 1);
-            }),
-        ),
+        SampleServer.withSupervisor(function* (settle) {
+            const [present, reads] = yield* Effect.all([SubscriptionRef.make(true), Ref.make(0)]);
+            const registrations = Server.resource`sample/${McpSchema.param('id', Schema.String)}`({
+                name: 'sample',
+                schema: Schema.String,
+                changes: SubscriptionRef.changes(present),
+                content: (_, id) =>
+                    Ref.update(reads, Number.increment).pipe(
+                        Effect.andThen(SubscriptionRef.get(present)),
+                        Effect.flatMap((exists) => (exists ? Effect.succeed(id) : Effect.fail(new Cause.NoSuchElementError()))),
+                    ),
+            });
+            const { client } = yield* SampleServer.connect(registrations);
+            const uri = 'test://sample/one';
+            yield* client.subscribe({ uri });
+            const initial = yield* client.readResource({ uri });
+            assert.deepStrictEqual(initial.contents, [{ uri, text: 'one' }]);
+            yield* settle;
+            yield* SubscriptionRef.set(present, false);
+            assert.deepStrictEqual(yield* updated(client, uri), [uri]);
+            const readCount = yield* Ref.get(reads);
+            yield* SubscriptionRef.set(present, true);
+            yield* settle;
+            assert.strictEqual(yield* Ref.get(reads), readCount);
+            assert.deepStrictEqual((yield* client.readResource({ uri })).contents, [{ uri, text: 'one' }]);
+            assert.strictEqual(yield* Ref.get(reads), readCount + 1);
+        }),
     );
 });

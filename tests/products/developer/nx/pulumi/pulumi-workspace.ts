@@ -1,5 +1,3 @@
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { DependencyType, type ProjectGraph } from '@nx/devkit';
 import pulumi from '@rasm/nx-pulumi';
 import { Workspace } from '@rasm/testing-nx/workspace';
@@ -49,7 +47,7 @@ const test = Workspace.it
         workspace: fileWorkspace,
         graph: await fileWorkspace
             .write(STACKS)
-            .install(...['shared', 'source', 'wrapper', 'typed'].map((name) => pathToFileURL(join(fileWorkspace.root, `packages/${name}/package.json`)).href))
+            .install(...['shared', 'source', 'wrapper', 'typed'].map((name) => ({ root: `packages/${name}` })))
             .graph(pulumi),
     }))
     .extend('released', () => (graph: ProjectGraph, versions: Record.ReadonlyRecord<string, string>): ProjectGraph => ({

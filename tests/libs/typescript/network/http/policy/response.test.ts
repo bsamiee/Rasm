@@ -2,6 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { assertDefined } from '@effect/vitest/utils';
 import { OriginPolicy } from '@rasm/http/policy/origin';
 import { ResponsePolicy } from '@rasm/http/policy/response';
+import { webHandler } from '@rasm/testing/server/web-handler';
 import { Config, ConfigProvider, Duration, Effect, Layer, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { HttpEffect, HttpRouter, HttpServerResponse } from 'effect/http';
@@ -75,8 +76,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const settings = ConfigProvider.fromUnknown({ responses: { frameOptions: 'SAMEORIGIN', strictTransportSecurity: { maxAge: '2 days', preload: 'true' } } });
         const routes = Layer.mergeAll(ResponsePolicy.layerConfig(Config.schema(ResponsePolicy, 'responses')), OriginPolicy.layer({ trustedOrigins: [] }), HttpRouter.add('POST', '/', HttpServerResponse.empty()));
-        const { handler, dispose } = HttpRouter.toWebHandler(Layer.provide(routes, ConfigProvider.layer(settings)), { disableLogger: true });
-        yield* Effect.addFinalizer(() => Effect.promise(dispose));
+        const handler = yield* webHandler(Layer.provide(routes, ConfigProvider.layer(settings)));
         const { status, headers } = yield* Effect.promise(() => handler(new Request('https://app.example/', { method: 'POST', headers: { origin: 'https://evil.example' } })));
         assert.deepStrictEqual([status, headers.get('x-frame-options'), headers.get('strict-transport-security')], [403, 'SAMEORIGIN', 'max-age=172800; preload']);
     }),

@@ -64,7 +64,7 @@ Series identities come from names, and renaming any level starts a new series:
 - `describe` takes the package specifier (`'@rasm/vector'`)
 - `it` names one operation family (`'drawing opened from SVG path data'`)
 - Workload names take `<receiver>.<member> <unit>` with the Rasm member, never the dependency it calls (`'Region.unionAll disks'`)
-- `Workload.measure` appends each input's size to the name (`Region.unionAll disks 1000`)
+- `Workload.measure` and `Workload.effect` append each input's size to the name (`Region.unionAll disks 1000`)
 
 Code members take one spelling across projects:
 
@@ -214,21 +214,19 @@ describe('@rasm/vector', () => {
 });
 ```
 
-Effect services build once per `it`, and each call runs against the built context. `Store` and `fixture` stand for the file's service and generator:
+Use `Workload.effect` to share the service context across calls within one `it`. `Store` and `fixture` stand for the service and input generator.
 
 ```ts
 it('store writes across row counts', ({ bench }) =>
     Effect.gen(function* () {
         const run = Effect.runPromiseWith(yield* Layer.build(Store.layer));
         const inputs = [100, 1000].map((count) => [count, fixture(count)] as const);
-        yield* Effect.promise(() =>
-            Workload.measure(bench, inputs, (workload) => [
-                workload('store.put rows', {
-                    work: (rows) => run(Store.use((store) => store.put(rows))),
-                    verify: (written, rows) => assert.strictEqual(written, rows.length),
-                }),
-            ]),
-        );
+        yield* Workload.effect(bench, inputs, (workload) => [
+            workload('store.put rows', {
+                work: (rows) => run(Store.use((store) => store.put(rows))),
+                verify: (written, rows) => assert.strictEqual(written, rows.length),
+            }),
+        ]);
     }).pipe(Effect.scoped, Effect.runPromise),
 );
 ```

@@ -2,7 +2,7 @@ import { layer } from '@effect/vitest';
 import { AfterEffects } from '@rasm/aftereffects/application';
 import { fakeRequire } from '@rasm/testing-adobe/fake-require';
 import { fakeUxpHost } from '@rasm/testing-adobe/fake-uxp-host';
-import { Context, Effect, FiberSet, Layer, Option, Struct } from 'effect';
+import { Context, Effect, FiberSet, type Layer, Option, Struct } from 'effect';
 import { vi } from 'vitest';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -207,7 +207,7 @@ class FakeAfterEffects extends Context.Service<FakeAfterEffects>()('@rasm/test-a
         return { app, comp, other, folder, footage, renderQueue };
     }),
 }) {
-    static readonly layer: Layer.Layer<AfterEffects | FakeAfterEffects, Layer.Error<typeof AfterEffects.layer>> = AfterEffects.layer.pipe(Layer.provideMerge(Layer.merge(Layer.effect(this, this.make), fakeUxpHost)));
+    static readonly layer: Layer.Layer<AfterEffects | FakeAfterEffects, Layer.Error<typeof AfterEffects.layer>> = fakeUxpHost.application(this, AfterEffects.layer);
     static readonly suite = layer(this.layer, { buildPerTest: true, excludeTestServices: true });
 }
 

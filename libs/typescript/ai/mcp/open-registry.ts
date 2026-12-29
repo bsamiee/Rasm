@@ -123,7 +123,7 @@ const openRegistry = Effect.fnUntraced(function* ({ instructions, ...options }: 
         }),
     );
     const service = {
-        implementation: McpSchema.Implementation.make({ ...Struct.pick(options, ['name', 'version', 'title', 'description', 'websiteUrl', 'icons']) }),
+        implementation: McpSchema.Implementation.make(Struct.pick(options, Struct.keys(McpSchema.Implementation.fields))),
         uri: (path: string) => `${state.scheme}://${path}`,
         instructions: Effect.suspend(() => Effect.filter([...server.tools, ...server.resources, ...server.resourceTemplates, ...server.prompts], ({ annotations }) => Effect.orElseSucceed(Context.get(annotations, Annotations.Visibility), () => false))).pipe(
             Effect.map((visible) => Array.dedupe([...Array.fromNullishOr(instructions), ...visible.flatMap(({ annotations }) => Context.get(annotations, Annotations.Instructions))]).join('\n')),
@@ -145,13 +145,15 @@ const openRegistry = Effect.fnUntraced(function* ({ instructions, ...options }: 
         persist: Effect.fnUntraced(function* <A, RD, RE>(reference: Context.Reference<A>, schema: Schema.Codec<A, unknown, RD, RE>) {
             const { key } = reference;
             const codec = Schema.toCodecJson(schema);
+            const decode = Schema.decodeEffect(codec);
+            const encode = Schema.encodeEffect(codec);
             const [context, refs] = yield* Effect.all([Effect.context<RD | RE>(), TxSubscriptionRef.get(live)]);
             yield* Ref.update(
                 persisted,
-                Record.set(key, (values: Context.Context<never>) => values.pipe(Context.get(reference), Schema.encodeEffect(codec), Effect.provideContext(context), Effect.orDie)),
+                Record.set(key, (values: Context.Context<never>) => values.pipe(Context.get(reference), encode, Effect.provideContext(context), Effect.orDie)),
             );
             const restore = Effect.fnUntraced(function* (ref: TxSubscriptionRef.TxSubscriptionRef<HandleState>, json: Schema.Json) {
-                const value = yield* Schema.decodeEffect(codec)(json).pipe(
+                const value = yield* decode(json).pipe(
                     Effect.provideContext(context),
                     Effect.tapError((error) => Effect.logWarning('stored value unreadable, default kept', Cause.fail(error)).pipe(Effect.annotateLogs({ key }))),
                     Effect.option,

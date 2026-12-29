@@ -64,32 +64,34 @@ class TuiHost extends Context.Service<TuiHost, { readonly renderer: CliRenderer;
             Effect.gen(function* () {
                 const registry = yield* AtomRegistry.AtomRegistry;
                 const engine = yield* Effect.sync(() => keymap(renderer));
-                const updateTyping = Effect.sync(() => registry.set(Keyboard.isTyping, renderer.currentFocusedEditor !== null));
-                yield* Effect.acquireRelease(
-                    Effect.sync(() => registerBaseLayoutFallback(engine)),
-                    (detach) => Effect.sync(detach),
-                );
-                yield* updateTyping;
+                const listeners = yield* Effect.acquireDisposable(Effect.sync(() => new DisposableStack()));
+                listeners.defer(registerBaseLayoutFallback(engine));
+                const updateTyping = () => registry.set(Keyboard.isTyping, renderer.currentFocusedEditor !== null);
+                const listen = <A>(events: readonly CliRenderEvents[], handle: (payload: A) => void) =>
+                    events.forEach((event) => {
+                        renderer.on(event, handle);
+                        listeners.defer(() => {
+                            renderer.off(event, handle);
+                        });
+                    });
+                listen([CliRenderEvents.FOCUSED_EDITOR], updateTyping);
+                updateTyping();
                 const { refresh, setTheme } = yield* TuiTheme.attach(renderer, theme);
-                const on = <A>(events: readonly CliRenderEvents[], handle: (payload: A) => Effect.Effect<void>) =>
-                    Effect.forEach(
-                        events,
-                        (event) =>
-                            Stream.callback<Effect.Effect<void>>((queue) => {
-                                const report = (payload: A) => {
-                                    Queue.offerUnsafe(queue, handle(payload));
-                                };
-                                return Effect.acquireRelease(
-                                    Effect.sync(() => renderer.on(event, report)),
-                                    () => Effect.sync(() => renderer.off(event, report)),
-                                );
-                            }).pipe(Stream.runForEach(Function.identity), Effect.forkScoped({ startImmediately: true })),
-                        { discard: true },
-                    );
-                yield* on([CliRenderEvents.FOCUSED_EDITOR], () => updateTyping);
-                yield* on([CliRenderEvents.THEME_MODE, CliRenderEvents.PALETTE, CliRenderEvents.CAPABILITIES], () => refresh);
-                yield* on([CliRenderEvents.RENDER_ERROR, CliRenderEvents.HANDLER_ERROR], ({ error }: { readonly error: unknown }) => Effect.logError(error));
-                yield* on([CliRenderEvents.FRAME_DROPPED], (frame: CliRendererFrameDroppedEvent) => Effect.logWarning('frame dropped').pipe(Effect.annotateLogs({ ...frame })));
+                const updates = yield* Queue.unbounded<void>();
+                const report = yield* FiberSet.makeRuntime();
+                listen([CliRenderEvents.THEME_MODE, CliRenderEvents.PALETTE, CliRenderEvents.CAPABILITIES], () => {
+                    Queue.offerUnsafe(updates, undefined);
+                });
+                listen([CliRenderEvents.RENDER_ERROR, CliRenderEvents.HANDLER_ERROR], ({ error }: { readonly error: unknown }) => {
+                    report(Effect.logError(error));
+                });
+                listen([CliRenderEvents.FRAME_DROPPED], (frame: CliRendererFrameDroppedEvent) => {
+                    report(Effect.logWarning('frame dropped').pipe(Effect.annotateLogs({ ...frame })));
+                });
+                yield* Stream.fromQueue(updates).pipe(
+                    Stream.runForEach(() => refresh),
+                    Effect.forkScoped({ startImmediately: true }),
+                );
                 return Layer.merge(Layer.effectDiscard(Renderer.mount(TuiOverlay.Root, {}, renderer.root)), copySelection(renderer)).pipe(
                     Layer.provideMerge(serviceLayers(engine, options, { size: { width: renderer.width, height: renderer.height }, focused: () => renderer.currentFocusedRenderable })),
                     Layer.provideMerge(Layer.succeed(TuiHost, { renderer, setTheme })),

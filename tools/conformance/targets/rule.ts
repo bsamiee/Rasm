@@ -24,23 +24,23 @@ const rule = createConformanceRule({
     description: 'Validates executor options, explicit task dependencies, commands no executor runs, and caching of continuous tasks and release publishing.',
     implementation: ({ tree, projectGraph }) => {
         const executorContext: ExecutorContext = { root: tree.root, cwd: tree.root, isVerbose: false, projectGraph, projectsConfigurations: readProjectsConfigurationFromProjectGraph(projectGraph), nxJsonConfiguration: readNxJson(tree) ?? {} };
-        const targets = Record.values(projectGraph.nodes).flatMap(({ name, data }) => Record.collect(data.targets ?? {}, (target, configuration) => ({ name, target, configuration, id: createTaskId(name, target, undefined) })));
+        const targets = Record.values(projectGraph.nodes).flatMap(NxWorkspace.targets);
         const targetNames = Array.dedupe(targets.map(Struct.get('target')));
         const violations: ConformanceViolation[] = [
             ...targets
                 .filter(({ configuration }) => configuration.executor !== undefined || configuration.command !== undefined)
-                .flatMap(({ name, target, configuration }) =>
-                    Array.filterMap([undefined, ...Record.keys(configuration.configurations ?? {})], (configurationName) =>
-                        Result.try((): unknown => readTargetOptions({ project: name, target, configuration: configurationName ?? '' }, executorContext)).pipe(
+                .flatMap(({ variants }) =>
+                    Array.filterMap(variants, ({ project, target, configuration }) =>
+                        Result.try((): unknown => readTargetOptions({ project, target, configuration: configuration ?? '' }, executorContext)).pipe(
                             Result.flip,
-                            Result.map((cause) => ({ sourceProject: name, message: `${createTaskId(name, target, configurationName)} ${Error.isError(cause) ? cause.message : Formatter.format(cause)}` })),
+                            Result.map((cause) => ({ sourceProject: project, message: `${createTaskId(project, target, configuration)} ${Error.isError(cause) ? cause.message : Formatter.format(cause)}` })),
                         ),
                     ),
                 ),
-            ...targets.flatMap(({ name, id, configuration: { defaultConfiguration, configurations = {} } }) =>
+            ...targets.flatMap(({ node: { name }, id, configuration: { defaultConfiguration, configurations = {} } }) =>
                 defaultConfiguration === undefined || Record.has(configurations, defaultConfiguration) ? [] : [{ sourceProject: name, message: `${id} defaultConfiguration ${Formatter.formatJson(defaultConfiguration)} is not defined in configurations${suggest(defaultConfiguration, Record.keys(configurations))}` }],
             ),
-            ...targets.flatMap(({ name, id, configuration }) =>
+            ...targets.flatMap(({ node: { name }, id, configuration }) =>
                 (configuration.dependsOn ?? []).flatMap((entry) => {
                     const dependency = expandDependencyConfigSyntaxSugar(entry, projectGraph, name);
                     const isResolved = dependency.projects === undefined || normalizeDependencyConfigDefinition(dependency, name, projectGraph, targetNames).some((selected) => selected.projects.some((project) => Record.has(projectGraph.nodes[project]?.data.targets ?? {}, selected.target)));
@@ -49,11 +49,11 @@ const rule = createConformanceRule({
             ),
             ...targets
                 .filter(({ configuration }) => configuration.executor === 'nx:noop' && [configuration, configuration.options, ...Record.values<string, unknown>(configuration.configurations ?? {})].some(Predicate.or(Predicate.hasProperty('command'), Predicate.hasProperty('commands'))))
-                .map(({ name, id }) => ({ sourceProject: name, message: `${id} runs nx:noop and states commands it never runs, give them an executor or drop them` })),
-            ...targets.filter(({ configuration }) => configuration.continuous === true && configuration.cache === true).map(({ name, id }) => ({ sourceProject: name, message: `${id} sets both continuous: true and cache: true, drop cache on a continuous target` })),
+                .map(({ node: { name }, id }) => ({ sourceProject: name, message: `${id} runs nx:noop and states commands it never runs, give them an executor or drop them` })),
+            ...targets.filter(({ configuration }) => configuration.continuous === true && configuration.cache === true).map(({ node: { name }, id }) => ({ sourceProject: name, message: `${id} sets both continuous: true and cache: true, drop cache on a continuous target` })),
             ...targets
                 .filter(({ target, configuration }) => configuration.cache === true && (target === 'nx-release-publish' || (configuration.executor !== undefined && RELEASE_PUBLISH_EXECUTORS.has(configuration.executor))))
-                .map(({ name, id }) => ({ sourceProject: name, message: `${id} is cached, drop cache on a release publish target` })),
+                .map(({ node: { name }, id }) => ({ sourceProject: name, message: `${id} is cached, drop cache on a release publish target` })),
         ];
         return Promise.resolve({ severity: 'high', details: { violations } });
     },

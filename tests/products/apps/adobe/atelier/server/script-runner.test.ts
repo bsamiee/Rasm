@@ -142,7 +142,7 @@ class Mac extends Context.Service<Mac>()('@rasm/test-atelier/server/script-runne
                     pictures: UxpApplication.layer({ bundle, render: () => Effect.void }),
                 };
                 const plugin = Layer.succeed(UxpPlugin, { id, host: { app }, requiredPermissions: {} });
-                yield* UxpLink.layer({ url }).pipe(Layer.provide([Layer.provide(contracts[serves], fakeUxpHost), plugin, dial]), Layer.build);
+                yield* UxpLink.layer({ url }).pipe(Layer.provide([Layer.provide(contracts[serves], fakeUxpHost.platform), plugin, dial]), Layer.build);
                 return yield* links.waitFor((peer) => !previous.includes(peer) && peer.identity.plugin === id && UxpPeer.runsIn(application)(peer.identity));
             }),
             quit: ({ watched }: Pick<typeof INSTALLED.acrobat, 'watched'>) => Queue.offer(pushes, AutomationRpcs.Event.cases.instances.make({ read: Result.succeed(Record.values(INSTALLED).flatMap((each) => (each.watched.instance === watched.instance ? [] : [each.watched]))) })),

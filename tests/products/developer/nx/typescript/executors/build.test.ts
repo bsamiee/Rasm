@@ -1,6 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import plugin from '@rasm/nx-typescript';
 import { buildExecutor } from '@rasm/nx-typescript/executors/build/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
@@ -78,7 +77,7 @@ it('gives each project of a batch its own result, and publishes only those witho
             'libs/next/package.json': '{ "name": "next", "version": "1.0.0", "type": "module" }',
             'libs/next/index.ts': "import { value } from 'lib/index';\n\nexport const next: number = value;\n",
         })
-        .install(pathToFileURL(join(workspace.root, 'libs/lib/package.json')).href)
+        .install({ root: 'libs/lib' })
         .graph(plugin);
 
     const results = await workspace.batch(buildExecutor, { graph, projects: ['lib', 'next'], target: 'build' });
@@ -96,7 +95,7 @@ it('checks a dependent against the declarations its dependency wrote, not the so
             'libs/next/package.json': '{ "name": "next", "version": "1.0.0", "type": "module", "nx": { "implicitDependencies": ["lib"] } }',
             'libs/next/index.ts': "import { value } from 'lib/index';\n\nexport const next: string = value;\n",
         })
-        .install(pathToFileURL(join(workspace.root, 'libs/lib/package.json')).href)
+        .install({ root: 'libs/lib' })
         .graph(plugin);
 
     await expect(workspace.batch(buildExecutor, { graph, projects: ['next'], target: 'build' })).resolves.toMatchObject({ 'next:build': { success: true, terminalOutput: '' } });

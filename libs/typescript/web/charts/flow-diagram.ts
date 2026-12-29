@@ -1,11 +1,11 @@
-import { createMarkWithScaleValues } from '@tanstack/charts/mark/scale-values';
-import type { ChartMark, ChartMarkStateContext, ChartPoint, SceneNode } from '@tanstack/charts/types';
+import type { ChartMark } from '@tanstack/charts/types';
 import { greatest, pairs, range, rollup, sum } from 'd3-array';
 import { path } from 'd3-path';
 import { type SankeyLink, type SankeyNode, sankey, sankeyJustify } from 'd3-sankey';
 import { area, curveBumpX } from 'd3-shape';
 import { Array, Function, Graph, Iterable, Number, Option, Order, Record } from 'effect';
 import { placeLabels } from '#/labels';
+import { diagram } from '#/scene/diagram';
 import { fitText } from '#/scene/fit-text';
 import { measureLabel } from '#/scene/measure-label';
 import type { ChartTheme } from '#/theme';
@@ -152,183 +152,163 @@ const flowDiagram = <Row extends object>(
     const nodes = keys.map((key) => ({ kind: 'node' as const, key, value: Number.max(sent.get(key)?.total ?? 0, arrived.get(key)?.total ?? 0) }));
     const related = relatedTo(network, indexes);
 
-    return createMarkWithScaleValues<FlowPart<Row>, string, number, never, never>(({ markIndex }) => {
-        const id = `flow-${markIndex}`;
-        return {
-            id,
-            channels: {},
-            seriesFromColor: true,
-            resolveLayout: ({ chart, layout }) => {
-                const mirrored = layout.typography?.direction === 'rtl';
-                const mirrorX = (x: number) => (mirrored ? 2 * chart.x + chart.width - x : x);
-                const arranged = (stops: readonly Stop[], links: readonly (Band<Row> & { readonly source: string; readonly target: string })[], aligned: typeof align, extent: { readonly left: number; readonly right: number; readonly bottom: number }, padding: number) =>
-                    stops.length === 0
-                        ? { nodes: [], links: [] }
-                        : sankey<Stop, Band<Row>>()
-                              .nodeId(({ key }) => key)
-                              .nodeAlign(aligned)
-                              .nodeSort(nodeSort)
-                              .linkSort(linkSort)
-                              .nodeWidth(nodeWidth)
-                              .nodePadding(padding)
-                              .iterations(iterations)
-                              .extent([
-                                  [chart.x + extent.left, chart.y],
-                                  [chart.x + chart.width - extent.right, chart.y + chart.height - extent.bottom],
-                              ])({ nodes: stops.map((stop) => ({ ...stop })), links: links.map((link) => ({ ...link, value: link.part.value })) });
-                const own = nodes.map(({ key, value: total }) => ({ key, fixedValue: total }));
-                const onward = [...forward];
-                const first = arranged(
-                    own,
-                    onward.map((part) => ({ part, source: part.source, target: part.target })),
-                    align,
-                    { left: 0, right: 0, bottom: 0 },
-                    0,
-                ).nodes;
-                const last = Number.ReducerMax.combineAll([0, ...first.map(({ depth = 0 }) => depth)]);
-                const layers = new Map(first.map((node) => [node.key, Number.clamp(Math.floor(align(node, last + 1)), { minimum: 0, maximum: last })]));
-                const routes = onward.map((part) => {
-                    const from = layers.get(part.source) ?? 0;
-                    const to = layers.get(part.target) ?? 0;
-                    const skipped = range(from + 1, to).map((layer) => ({ key: `${part.key}@${layer}`, layer }));
-                    return { part, skipped, keys: [part.source, ...skipped.map(({ key }) => key), part.target] };
+    return diagram<FlowPart<Row>>({
+        name: 'flow',
+        className: 'ts-chart__link ts-chart__rect ts-chart__text',
+        groups: keys,
+        related: (focus, datum) => related(focus)(datum),
+        dimmedOpacity: theme.dimmedOpacity,
+        layout: ({ chart, layout }, mirrored) => {
+            const mirrorX = (x: number) => (mirrored ? 2 * chart.x + chart.width - x : x);
+            const arranged = (stops: readonly Stop[], links: readonly (Band<Row> & { readonly source: string; readonly target: string })[], aligned: typeof align, extent: { readonly left: number; readonly right: number; readonly bottom: number }, padding: number) =>
+                stops.length === 0
+                    ? { nodes: [], links: [] }
+                    : sankey<Stop, Band<Row>>()
+                          .nodeId(({ key }) => key)
+                          .nodeAlign(aligned)
+                          .nodeSort(nodeSort)
+                          .linkSort(linkSort)
+                          .nodeWidth(nodeWidth)
+                          .nodePadding(padding)
+                          .iterations(iterations)
+                          .extent([
+                              [chart.x + extent.left, chart.y],
+                              [chart.x + chart.width - extent.right, chart.y + chart.height - extent.bottom],
+                          ])({ nodes: stops.map((stop) => ({ ...stop })), links: links.map((link) => ({ ...link, value: link.part.value })) });
+            const own = nodes.map(({ key, value: total }) => ({ key, fixedValue: total }));
+            const onward = [...forward];
+            const first = arranged(
+                own,
+                onward.map((part) => ({ part, source: part.source, target: part.target })),
+                align,
+                { left: 0, right: 0, bottom: 0 },
+                0,
+            ).nodes;
+            const last = Number.ReducerMax.combineAll([0, ...first.map(({ depth = 0 }) => depth)]);
+            const layers = new Map(first.map((node) => [node.key, Number.clamp(Math.floor(align(node, last + 1)), { minimum: 0, maximum: last })]));
+            const routes = onward.map((part) => {
+                const from = layers.get(part.source) ?? 0;
+                const to = layers.get(part.target) ?? 0;
+                const skipped = range(from + 1, to).map((layer) => ({ key: `${part.key}@${layer}`, layer }));
+                return { part, skipped, keys: [part.source, ...skipped.map(({ key }) => key), part.target] };
+            });
+            const passing = routes.flatMap(({ part, skipped }) => skipped.map(({ key, layer }) => ({ key, layer, fixedValue: part.value })));
+            const passed = new Map(passing.map(({ key, layer }) => [key, layer]));
+            const layerOf = (key: string) => layers.get(key) ?? passed.get(key) ?? 0;
+            const columns = [...Map.groupBy([...own, ...passing], ({ key }) => layerOf(key)).values()];
+            const longest = Number.ReducerMax.combineAll([2, ...columns.map(({ length }) => length)]);
+            const padding = Number.min(nodePadding, chart.height / 2 / (longest - 1 + returned.length));
+            const turned = Number.sumAll(returned.map((part) => part.value));
+            const scale = Number.ReducerMin.combineAll(columns.map((column) => (chart.height - padding * (column.length - 1 + returned.length)) / (Number.sumAll(column.map(({ fixedValue }) => fixedValue)) + turned)));
+            const [reach, loops] = Array.mapAccum(
+                Array.sortWith(returned, (part) => [layerOf(part.source) - layerOf(part.target), part.value] as const, Order.Tuple([Number.Order, Number.Order])),
+                0,
+                (used, part: Band<Row>['part']) => {
+                    const width = part.value * scale;
+                    return [used + padding + width, { part, width, out: used + padding + width / 2 }] as const;
+                },
+            );
+            const reaches = (side: 'source' | 'target') =>
+                Array.mapAccum(loops, Record.empty<string, number>(), (used, { part, width }) => {
+                    const column = String(layerOf(part[side]));
+                    const inner = used[column] ?? 0;
+                    return [{ ...used, [column]: inner + padding + width }, inner + padding + width / 2] as const;
                 });
-                const passing = routes.flatMap(({ part, skipped }) => skipped.map(({ key, layer }) => ({ key, layer, fixedValue: part.value })));
-                const passed = new Map(passing.map(({ key, layer }) => [key, layer]));
-                const layerOf = (key: string) => layers.get(key) ?? passed.get(key) ?? 0;
-                const columns = [...Map.groupBy([...own, ...passing], ({ key }) => layerOf(key)).values()];
-                const longest = Number.ReducerMax.combineAll([2, ...columns.map(({ length }) => length)]);
-                const padding = Number.min(nodePadding, chart.height / 2 / (longest - 1 + returned.length));
-                const turned = Number.sumAll(returned.map((part) => part.value));
-                const scale = Number.ReducerMin.combineAll(columns.map((column) => (chart.height - padding * (column.length - 1 + returned.length)) / (Number.sumAll(column.map(({ fixedValue }) => fixedValue)) + turned)));
-                const [reach, loops] = Array.mapAccum(
-                    Array.sortWith(returned, (part) => [layerOf(part.source) - layerOf(part.target), part.value] as const, Order.Tuple([Number.Order, Number.Order])),
-                    0,
-                    (used, part: Band<Row>['part']) => {
-                        const width = part.value * scale;
-                        return [used + padding + width, { part, width, out: used + padding + width / 2 }] as const;
-                    },
-                );
-                const reaches = (side: 'source' | 'target') =>
-                    Array.mapAccum(loops, Record.empty<string, number>(), (used, { part, width }) => {
-                        const column = String(layerOf(part[side]));
-                        const inner = used[column] ?? 0;
-                        return [{ ...used, [column]: inner + padding + width }, inner + padding + width / 2] as const;
-                    });
-                const [rightward, after] = reaches('source');
-                const [leftward, before] = reaches('target');
-                const share = (chart.width - nodeWidth) / (last + 2);
-                const left = Number.min(leftward['0'] ?? 0, share);
-                const right = Number.min(rightward[String(last)] ?? 0, share);
-                const pitch = (chart.width - left - right - nodeWidth) / (last || 1);
-                const flow = arranged(
-                    [...own, ...passing.map(({ key, fixedValue }) => ({ key, fixedValue }))],
-                    routes.flatMap(({ part, keys: through }) => pairs(through, (from, to) => ({ part, source: from, target: to }))),
-                    ({ key }) => layerOf(key),
-                    { left, right, bottom: reach },
-                    padding,
-                );
-                const boxes = new Map(
-                    flow.nodes.map(({ key, y0 = 0, y1 = 0 }) => {
-                        const layer = layerOf(key);
-                        const x0 = chart.x + left + layer * pitch;
-                        return [key, { layer, x0, x1: x0 + nodeWidth, y0, y1 }] as const;
-                    }),
-                );
-                const stops = own.flatMap(({ key, fixedValue }) => Array.fromNullishOr(boxes.get(key)).map((box) => ({ key, fixedValue, ...box })));
-                const floor = chart.y + chart.height - reach;
-                const forwards = mirrored ? -1 : 1;
+            const [rightward, after] = reaches('source');
+            const [leftward, before] = reaches('target');
+            const share = (chart.width - nodeWidth) / (last + 2);
+            const left = Number.min(leftward['0'] ?? 0, share);
+            const right = Number.min(rightward[String(last)] ?? 0, share);
+            const pitch = (chart.width - left - right - nodeWidth) / (last || 1);
+            const flow = arranged(
+                [...own, ...passing.map(({ key, fixedValue }) => ({ key, fixedValue }))],
+                routes.flatMap(({ part, keys: through }) => pairs(through, (from, to) => ({ part, source: from, target: to }))),
+                ({ key }) => layerOf(key),
+                { left, right, bottom: reach },
+                padding,
+            );
+            const boxes = new Map(
+                flow.nodes.map(({ key, y0 = 0, y1 = 0 }) => {
+                    const layer = layerOf(key);
+                    const x0 = chart.x + left + layer * pitch;
+                    return [key, { layer, x0, x1: x0 + nodeWidth, y0, y1 }] as const;
+                }),
+            );
+            const stops = own.flatMap(({ key, fixedValue }) => Array.fromNullishOr(boxes.get(key)).map((box) => ({ key, fixedValue, ...box })));
+            const floor = chart.y + chart.height - reach;
+            const forwards = mirrored ? -1 : 1;
 
-                const attached = (side: 'source' | 'target'): readonly Place[] =>
-                    Array.mapAccum(loops, Record.empty<string, number>(), (used, { part, width }) => {
-                        const key = part[side];
-                        const { x0 = 0, x1 = 0, y1 = 0 } = boxes.get(key) ?? {};
-                        const inner = used[key] ?? 0;
-                        return [{ ...used, [key]: inner + width }, [mirrorX(side === 'source' ? x1 : x0), y1 - inner - width / 2] as const] as const;
-                    })[1];
+            const attached = (side: 'source' | 'target'): readonly Place[] =>
+                Array.mapAccum(loops, Record.empty<string, number>(), (used, { part, width }) => {
+                    const key = part[side];
+                    const { x0 = 0, x1 = 0, y1 = 0 } = boxes.get(key) ?? {};
+                    const inner = used[key] ?? 0;
+                    return [{ ...used, [key]: inner + width }, [mirrorX(side === 'source' ? x1 : x0), y1 - inner - width / 2] as const] as const;
+                })[1];
 
-                const origins = attached('source');
-                const destinations = attached('target');
-                const bands = [
-                    ...Object.values(Array.groupBy(flow.links, ({ part }) => part.key)).map((hops) => {
-                        const [{ part, width = 0 }] = hops;
-                        const legs = Array.sortWith(
-                            hops.map(({ target: end, y0 = 0, y1 = 0 }) => ({ layer: typeof end === 'object' ? layerOf(end.key) : 0, y0, y1 })),
-                            ({ layer }) => layer,
-                            Number.Order,
-                        );
-                        const stations = legs.flatMap(({ layer, y0, y1 }): readonly Place[] => [
-                            [mirrorX(chart.x + left + (layer - 1) * pitch + nodeWidth), y0],
-                            [mirrorX(chart.x + left + layer * pitch), y1],
-                        ]);
-                        return { part, ...middleOf(stations), draw: (paint: string) => ({ kind: 'area' as const, ...bandOf(stations, width), style: { fill: paint, fillOpacity } }) };
-                    }),
-                    ...loops.map(({ part, width, out }, index) => {
-                        const from = origins[index] ?? [0, 0];
-                        const to = destinations[index] ?? [0, 0];
-                        const loop = loopOf(from, to, floor + out, [Number.min(after[index] ?? 0, mirrorX(chart.x + chart.width) * forwards - from[0] * forwards - width / 2), Number.min(before[index] ?? 0, to[0] * forwards - mirrorX(chart.x) * forwards - width / 2)], forwards);
-                        return { part, x: middleOf([from, to]).x, y: floor + out, draw: (paint: string) => ({ kind: 'polyline' as const, ...loop, style: { fill: 'none', stroke: paint, strokeOpacity: fillOpacity, strokeWidth: width, lineCap: 'butt' as const } }) };
-                    }),
-                ];
+            const origins = attached('source');
+            const destinations = attached('target');
+            const bands = [
+                ...Object.values(Array.groupBy(flow.links, ({ part }) => part.key)).map((hops) => {
+                    const [{ part, width = 0 }] = hops;
+                    const legs = Array.sortWith(
+                        hops.map(({ target: end, y0 = 0, y1 = 0 }) => ({ layer: typeof end === 'object' ? layerOf(end.key) : 0, y0, y1 })),
+                        ({ layer }) => layer,
+                        Number.Order,
+                    );
+                    const stations = legs.flatMap(({ layer, y0, y1 }): readonly Place[] => [
+                        [mirrorX(chart.x + left + (layer - 1) * pitch + nodeWidth), y0],
+                        [mirrorX(chart.x + left + layer * pitch), y1],
+                    ]);
+                    return { part, ...middleOf(stations), draw: (paint: string) => ({ kind: 'area' as const, ...bandOf(stations, width), style: { fill: paint, fillOpacity } }) };
+                }),
+                ...loops.map(({ part, width, out }, index) => {
+                    const from = origins[index] ?? [0, 0];
+                    const to = destinations[index] ?? [0, 0];
+                    const loop = loopOf(from, to, floor + out, [Number.min(after[index] ?? 0, mirrorX(chart.x + chart.width) * forwards - from[0] * forwards - width / 2), Number.min(before[index] ?? 0, to[0] * forwards - mirrorX(chart.x) * forwards - width / 2)], forwards);
+                    return { part, x: middleOf([from, to]).x, y: floor + out, draw: (paint: string) => ({ kind: 'polyline' as const, ...loop, style: { fill: 'none', stroke: paint, strokeOpacity: fillOpacity, strokeWidth: width, lineCap: 'butt' as const } }) };
+                }),
+            ];
 
-                const vertical = (positions: readonly { readonly key: string; readonly y: number; readonly column: string | number }[]) =>
-                    new Map([...Map.groupBy(positions, ({ column }) => column).values()].flatMap((column) => Array.sortWith(column, ({ y }) => y, Number.Order).map(({ key }, index, sorted) => [key, { ArrowUp: sorted[index - 1]?.key, ArrowDown: sorted[index + 1]?.key }] as const)));
-                const neighbors = vertical([...stops.map(({ key, layer, y0, y1 }) => ({ key, column: layer, y: (y0 + y1) / 2 })), ...bands.map(({ part, y }) => ({ key: part.key, column: part.source, y }))]);
-                const stepsOf = (part: FlowPart<Row>) => {
-                    const [back, on] = part.kind === 'node' ? [arrived.get(part.key)?.largest, sent.get(part.key)?.largest] : [part.source, part.target];
-                    const adjacent = neighbors.get(part.key);
-                    return { ArrowLeft: mirrored ? on : back, ArrowRight: mirrored ? back : on, ArrowUp: adjacent?.ArrowUp, ArrowDown: adjacent?.ArrowDown };
-                };
+            const vertical = (positions: readonly { readonly key: string; readonly y: number; readonly column: string | number }[]) =>
+                new Map([...Map.groupBy(positions, ({ column }) => column).values()].flatMap((column) => Array.sortWith(column, ({ y }) => y, Number.Order).map(({ key }, index, sorted) => [key, { ArrowUp: sorted[index - 1]?.key, ArrowDown: sorted[index + 1]?.key }] as const)));
+            const neighbors = vertical([...stops.map(({ key, layer, y0, y1 }) => ({ key, column: layer, y: (y0 + y1) / 2 })), ...bands.map(({ part, y }) => ({ key: part.key, column: part.source, y }))]);
+            const stepsOf = (part: FlowPart<Row>) => {
+                const [back, on] = part.kind === 'node' ? [arrived.get(part.key)?.largest, sent.get(part.key)?.largest] : [part.source, part.target];
+                const adjacent = neighbors.get(part.key);
+                return { ArrowLeft: mirrored ? on : back, ArrowRight: mirrored ? back : on, ArrowUp: adjacent?.ArrowUp, ArrowDown: adjacent?.ArrowDown };
+            };
 
-                const names = Object.values(Array.groupBy(stops, ({ layer }) => String(layer))).flatMap((column) => {
-                    const [{ layer, x0, x1 }] = column;
-                    const next = [...boxes.values()].find((box) => box.layer === (layer === last ? layer - 1 : layer + 1));
-                    const gap = layer === last ? x0 - (next?.x1 ?? chart.x) : (next?.x0 ?? chart.x + chart.width) - x1;
-                    const width = gap / (layer >= last - 1 && last > 0 ? 2 : 1) - fontSize;
-                    const leading = layer === last && last > 0;
-                    const x = mirrorX(leading ? x0 - fontSize / 2 : x1 + fontSize / 2);
-                    const columnLabels = column.map(({ key, y0, y1, fixedValue }) => ({ key, text: fitText(name(key), { width, measure: (text) => measureLabel(layout, { x: 0, y: 0, text, fontSize }).width }).text, position: (y0 + y1) / 2, size: fontSize, weight: fixedValue })).filter(({ text }) => text !== '');
-                    return placeLabels(columnLabels, { start: chart.y, end: chart.y + chart.height, gap: fontSize / 4 }).map(({ key, text, position }) => ({
-                        key,
-                        label: { kind: 'label' as const, x, y: position, text, anchor: leading ? ('end' as const) : ('start' as const), baseline: 'middle' as const, fontSize, style: { fill: theme.foreground, stroke: theme.background, strokeWidth: fontSize / 4, lineJoin: 'round' as const } },
-                    }));
+            const names = Object.values(Array.groupBy(stops, ({ layer }) => String(layer))).flatMap((column) => {
+                const [{ layer, x0, x1 }] = column;
+                const next = [...boxes.values()].find((box) => box.layer === (layer === last ? layer - 1 : layer + 1));
+                const gap = layer === last ? x0 - (next?.x1 ?? chart.x) : (next?.x0 ?? chart.x + chart.width) - x1;
+                const width = gap / (layer >= last - 1 && last > 0 ? 2 : 1) - fontSize;
+                const leading = layer === last && last > 0;
+                const x = mirrorX(leading ? x0 - fontSize / 2 : x1 + fontSize / 2);
+                const columnLabels = column.map(({ key, y0, y1, fixedValue }) => ({ key, text: fitText(name(key), { width, measure: (text) => measureLabel(layout, { x: 0, y: 0, text, fontSize }).width }).text, position: (y0 + y1) / 2, size: fontSize, weight: fixedValue })).filter(({ text }) => text !== '');
+                return placeLabels(columnLabels, { start: chart.y, end: chart.y + chart.height, gap: fontSize / 4 }).map(({ key, text, position }) => ({
+                    key,
+                    label: { kind: 'label' as const, x, y: position, text, anchor: leading ? ('end' as const) : ('start' as const), baseline: 'middle' as const, fontSize, style: { fill: theme.foreground, stroke: theme.background, strokeWidth: fontSize / 4, lineJoin: 'round' as const } },
+                }));
+            });
+
+            return (pointOf) => {
+                const links = bands.map(({ part, x, y, draw }, index) => {
+                    const point = pointOf({ datum: part, datumIndex: index, key: part.key, group: part.source, steps: stepsOf(part), xValue: [part.source, part.target].map(name).join(mirrored ? ' ← ' : ' → '), yValue: part.value, x, y });
+                    return { point, node: { ...draw(point.color), key: point.key, interaction: { point } } };
                 });
-
-                return {
-                    channels: { color: { scale: 'color', values: keys } },
-                    states: { data: [], definitions: [{ when: ({ datum, focus }: ChartMarkStateContext<FlowPart<Row>>) => !related(focus.primary.datum)(datum), style: { opacity: theme.dimmedOpacity } }] },
-                    render: ({ color }) => {
-                        const pointOf = (part: FlowPart<Row>, group: string, title: string, x: number, y: number, datumIndex: number): ChartPoint<FlowPart<Row>, string, number> & { readonly steps: Record.ReadonlyRecord<string, string | undefined> } => ({
-                            steps: Record.map(stepsOf(part), (key = part.key) => `${id}:${key}`),
-                            key: `${id}:${part.key}`,
-                            markId: id,
-                            group,
-                            groupLabel: group,
-                            datum: part,
-                            datumIndex,
-                            xValue: title,
-                            yValue: part.value,
-                            x,
-                            y,
-                            color: color(group),
-                        });
-                        const links = bands.map(({ part, x, y, draw }, index) => {
-                            const point = pointOf(part, part.source, [part.source, part.target].map(name).join(mirrored ? ' ← ' : ' → '), x, y, index);
-                            return { point, node: { ...draw(point.color), key: point.key, interaction: { point } } };
-                        });
-                        const bars = nodes.map((part, index) => {
-                            const { x0 = 0, x1 = 0, y0 = 0, y1 = 0 } = boxes.get(part.key) ?? {};
-                            const point = pointOf(part, part.key, name(part.key), mirrorX((x0 + x1) / 2), (y0 + y1) / 2, bands.length + index);
-                            return { point, node: { kind: 'rect' as const, key: point.key, x: Math.min(mirrorX(x0), mirrorX(x1)), y: y0, width: x1 - x0, height: y1 - y0, interaction: { point }, style: { fill: point.color } } };
-                        });
-                        const owners = new Map(bars.map(({ point }) => [point.datum.key, point]));
-                        const labels = names.map(({ key, label }): SceneNode => ({ ...label, key: `${id}:${key}:name`, ...Record.getSomes({ pointOwner: Option.fromUndefinedOr(owners.get(key)) }) }));
-                        const items = [...links, ...bars];
-                        return { points: items.map(({ point }) => point), nodes: [{ kind: 'group', key: id, className: 'ts-chart__link ts-chart__rect ts-chart__text', ariaHidden: true, children: [...items.map(({ node }) => node), ...labels] }] };
-                    },
-                };
-            },
-        };
+                const bars = nodes.map((part, index) => {
+                    const { x0 = 0, x1 = 0, y0 = 0, y1 = 0 } = boxes.get(part.key) ?? {};
+                    const point = pointOf({ datum: part, datumIndex: bands.length + index, key: part.key, group: part.key, steps: stepsOf(part), xValue: name(part.key), yValue: part.value, x: mirrorX((x0 + x1) / 2), y: (y0 + y1) / 2 });
+                    return { point, node: { kind: 'rect' as const, key: point.key, x: Math.min(mirrorX(x0), mirrorX(x1)), y: y0, width: x1 - x0, height: y1 - y0, interaction: { point }, style: { fill: point.color } } };
+                });
+                const owners = new Map(bars.map(({ point }) => [point.datum.key, point]));
+                const labels = names.flatMap(({ key, label }) => Array.fromNullishOr(owners.get(key)).map((pointOwner) => ({ ...label, key: `${pointOwner.key}:name`, pointOwner })));
+                const items = [...links, ...bars];
+                return { points: items.map(({ point }) => point), nodes: [...items.map(({ node }) => node), ...labels] };
+            };
+        },
     });
 };
 

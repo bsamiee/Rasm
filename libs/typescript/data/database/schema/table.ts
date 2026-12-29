@@ -1,6 +1,6 @@
 import { Array, Cause, Context, Data, Duration, Effect, Equal, Filter, Formatter, Function, HashMap, HashSet, Option, Predicate, Record, RequestResolver, Schema, SchemaGetter, Stream, Struct } from 'effect';
 import { Reactivity } from 'effect/reactivity';
-import { SqlClient, type SqlConnection, type SqlError, SqlResolver, SqlSchema, type Statement } from 'effect/sql';
+import { SqlClient, type SqlConnection, type SqlError, SqlResolver, SqlSchema } from 'effect/sql';
 import { Column } from '#/schema/column';
 import { TableDefinition } from '#/schema/table-definition';
 import { tableStatements } from '#/schema/table-statements';
@@ -56,7 +56,7 @@ class Table<const Shape extends Fields = Fields, Options = object> {
     readonly key: Array.NonEmptyReadonlyArray<string>;
     readonly #options: TableOptions<Shape>;
     #inferred: Record.ReadonlyRecord<keyof Shape & string, ReturnType<typeof Column.infer>> | undefined;
-    #queries: ReturnType<typeof compileQueries<Shape>> | undefined;
+    #queries: ReturnType<typeof compileQueries<Shape, Options>> | undefined;
     declare readonly '~options': Options;
     private constructor(name: string, schema: Schema.Struct<Shape>, options: TableOptions<Shape>) {
         this.name = name;
@@ -68,7 +68,7 @@ class Table<const Shape extends Fields = Fields, Options = object> {
         return (this.#inferred ??= Record.map<keyof Shape & string, Shape[keyof Shape & string], ReturnType<typeof Column.infer>>(this.schema.fields, Column.infer));
     }
     get #compiled() {
-        return (this.#queries ??= compileQueries(this.schema, this.define(), this.#options));
+        return (this.#queries ??= compileQueries<Shape, Options>(this.schema, this.define(), this.#options));
     }
     #traced<A, E, R>(operation: string, effect: Effect.Effect<A, E, R>) {
         return Effect.withSpan(effect, `Table.${operation}`, { attributes: { table: this.name } });
@@ -92,7 +92,7 @@ class Table<const Shape extends Fields = Fields, Options = object> {
         return this.#invalidateAfter('ensure', this.#compiled.ensure(rows));
     }
     update(where: Selection<Shape>, patch: Partial<InsertRow<Shape, Options>>) {
-        return this.#invalidateAfter('update', this.#compiled.update({ where, patch }));
+        return this.#invalidateAfter('update', this.#compiled.update(where, patch));
     }
     delete(where: Selection<Shape>) {
         return this.#invalidateAfter('delete', this.#compiled.delete(where));
@@ -107,7 +107,7 @@ class Table<const Shape extends Fields = Fields, Options = object> {
         return this.#traced('get', Effect.catchNoSuchElement(SqlResolver.request(key, this.resolver())));
     }
     select(where: Selection<Shape> = {}, options: SelectOptions<Shape> = {}) {
-        return this.#traced('select', this.#compiled.select({ where, ...options }));
+        return this.#traced('select', this.#compiled.select(where, options));
     }
     count(where: Selection<Shape> = {}) {
         return this.#traced('count', this.#compiled.count(where));
@@ -116,7 +116,7 @@ class Table<const Shape extends Fields = Fields, Options = object> {
         return this.#traced('exists', this.#compiled.exists(where));
     }
     stream(where: Selection<Shape> = {}, options: SelectOptions<Shape> = {}) {
-        return Stream.withSpan(this.#compiled.stream({ where, ...options }), 'Table.stream', { attributes: { table: this.name } });
+        return Stream.withSpan(this.#compiled.stream(where, options), 'Table.stream', { attributes: { table: this.name } });
     }
     watch(where: Selection<Shape> = {}, options: SelectOptions<Shape> = {}) {
         return Stream.unwrap(SqlClient.SqlClient.useSync((sql) => sql.reactive([this.name], this.select(where, options)))).pipe(Stream.withSpan('Table.watch', { attributes: { table: this.name } }));
@@ -128,15 +128,7 @@ class Table<const Shape extends Fields = Fields, Options = object> {
     // --- [STATEMENTS]
 
     get statement() {
-        const { statement } = this.#compiled;
-        return {
-            select: (where: Selection<Shape> = {}, options: SelectOptions<Shape> = {}) => statement.select({ where, ...options }),
-            count: (where: Selection<Shape> = {}) => statement.count(where),
-            exists: (where: Selection<Shape> = {}) => statement.exists(where),
-            insert: (rows: Array.NonEmptyReadonlyArray<InsertRow<Shape, Options>>) => statement.insert(rows),
-            update: (where: Selection<Shape>, patch: Partial<InsertRow<Shape, Options>>) => statement.update({ where, patch }),
-            delete: (where: Selection<Shape>) => statement.delete(where),
-        };
+        return this.#compiled.statement;
     }
 
     // --- [TENANCY]
@@ -209,15 +201,15 @@ class Table<const Shape extends Fields = Fields, Options = object> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeCount = Schema.decodeUnknownEffect(Schema.Tuple([Schema.Struct({ count: Schema.Union([Schema.Int, Schema.FiniteFromString]) })]));
-const compileQueries = <F extends Fields>(
+const compileQueries = <F extends Fields, O>(
     schema: Schema.Struct<F>,
     definition: TableDefinition,
     { defaults = {}, previousSchemas = {}, unreadable = 'fail' }: { readonly defaults?: Record.ReadonlyRecord<string, unknown>; readonly previousSchemas?: Record.ReadonlyRecord<string, readonly Schema.Decoder<unknown>[] | undefined>; readonly unreadable?: TableOptions['unreadable'] },
 ) => {
     const { name: table, key, columns } = definition;
-    const statements = new WeakMap<SqlClient.SqlClient, ReturnType<typeof tableStatements>>();
+    const clients = new WeakMap<SqlClient.SqlClient, ReturnType<typeof tableStatements>>();
     const writableColumns = columns.filter(({ generated }) => Option.isNone(generated));
-    const run = <A, E, R>(use: (queries: ReturnType<typeof tableStatements>) => Effect.Effect<A, E, R>) => Effect.flatMap(Effect.all([SqlDialect, SqlClient.SqlClient]), ([{ rows }, sql]) => use(statements.getOrInsertComputed(sql, () => tableStatements(definition, writableColumns, sql, rows))));
+    const statements = Effect.map(Effect.all([SqlDialect, SqlClient.SqlClient]), ([{ rows }, sql]) => clients.getOrInsertComputed(sql, () => tableStatements(definition, writableColumns, sql, rows)));
     const wires = Record.fromIterableWith(columns, (column) => [column.name, Schema.encodeTo(column.kind === 'blob' ? Schema.NullOr(Schema.Uint8ArrayFromHex) : Schema.NullOr(Scalar))(column.schema)]);
     const storedCodecs = Record.map(wires, Struct.get('from'));
     const writable = writableColumns.map(Struct.get('name'));
@@ -255,61 +247,74 @@ const compileQueries = <F extends Fields>(
         (upgrading, row) =>
             decodeRow(row).pipe(
                 Effect.map((current) => ({ row: current, upgraded: [] })),
-                Effect.catch(() => upgrading),
+                Effect.catch((error) => (documentNames.length > 0 ? upgrading : Effect.fail(error))),
                 Effect.mapError((failure) => ({ row, failure })),
             ),
     );
-    const read = (rows: readonly SqlConnection.Row[]) =>
-        decodeRows(rows).pipe(
-            Effect.map((current) => ({ rows: current, upgraded: [], unreadableRows: [] })),
-            Effect.catch(
-                Effect.fnUntraced(function* () {
-                    const [loaded, failures] = yield* Effect.partition(rows, (row) => load(row));
-                    yield* Effect.forEach(failures, ({ row, failure }) => (unreadable === 'fail' ? Effect.fail(failure) : Effect.annotateLogs(Effect.logInfo('row matches no declared schema', Cause.fail(failure)), { table, ...pickKey(row) })), { discard: true });
-                    return { rows: loaded.map(Struct.get('row')), upgraded: loaded.flatMap(Struct.get('upgraded')), unreadableRows: failures.map(Struct.get('row')) };
-                }),
-            ),
-        );
-    const repair = ({ upgraded, unreadableRows }: Effect.Success<ReturnType<typeof read>>) =>
-        Effect.all(
-            [
-                ...(Array.isReadonlyArrayNonEmpty(upgraded) ? [Effect.flatMap(encodeUpgraded(upgraded), (body) => run((queries) => queries.replace(documentNames, previousColumn, body)))] : []),
-                ...(unreadable === 'delete' && Array.isReadonlyArrayNonEmpty(unreadableRows) ? [Effect.flatMap(encodeKeys(unreadableRows), (body) => run((queries) => queries.deleteUnreadable(body)))] : []),
-            ],
-            { discard: true },
-        ).pipe(Effect.catchTag('SqlError', (error) => Effect.annotateLogs(Effect.logDebug('rows kept as they were stored', Cause.fail(error)), { table })));
+    const recover = Effect.fnUntraced(function* (rows: readonly SqlConnection.Row[]) {
+        const [loaded, failures] = yield* Effect.partition(rows, load);
+        yield* Effect.forEach(failures, ({ row, failure }) => (unreadable === 'fail' ? Effect.fail(failure) : Effect.annotateLogs(Effect.logInfo('row matches no declared schema', Cause.fail(failure)), { table, ...pickKey(row) })), { discard: true });
+        return { rows: loaded.map(Struct.get('row')), upgraded: loaded.flatMap(Struct.get('upgraded')), unreadableRows: failures.map(Struct.get('row')) };
+    });
+    const read =
+        <E, R>(after: (result: Effect.Success<ReturnType<typeof recover>>) => Effect.Effect<unknown, E, R>) =>
+        (rows: readonly SqlConnection.Row[]) =>
+            Effect.catch(decodeRows(rows), () => recover(rows).pipe(Effect.tap(after), Effect.map(Struct.get('rows'))));
+    const decodeOnly = read(() => Effect.void);
+    const loadRows = read(({ upgraded, unreadableRows }) =>
+        Effect.flatMap(statements, (queries) =>
+            Effect.gen(function* () {
+                yield* Array.isReadonlyArrayNonEmpty(upgraded) ? Effect.flatMap(encodeUpgraded(upgraded), (body) => queries.replace(documentNames, previousColumn, body)) : Effect.void;
+                yield* unreadable === 'delete' && Array.isReadonlyArrayNonEmpty(unreadableRows) ? Effect.flatMap(encodeKeys(unreadableRows), queries.deleteUnreadable) : Effect.void;
+            }),
+        ).pipe(Effect.catchTag('SqlError', (error) => Effect.annotateLogs(Effect.logDebug('rows kept as they were stored', Cause.fail(error)), { table }))),
+    );
     const write = SqlSchema.findAll({
         Request: Schema.Struct({ rows: Schema.fromJsonString(Batch.check(Schema.makeFilter((rows) => HashSet.size(HashSet.fromIterable(rows.map(pickKey))) === rows.length, { expected: 'rows with distinct keys' }))), keep: Schema.Array(Schema.String) }),
         Result: Schema.Struct({ key: Schema.Struct(Struct.pick<Fields, readonly string[]>(schema.fields, key)), inserted: Schema.BooleanFromBit }),
-        execute: ({ rows, keep }) => run((queries) => queries.upsert(rows, Array.difference(writable, [...key, ...keep]))),
+        execute: ({ rows, keep }) => Effect.flatMap(statements, (queries) => queries.upsert(rows, Array.difference(writable, [...key, ...keep]))),
     });
-    const compileStatement = <Req extends Schema.Constraint>(Requested: Req, build: (queries: ReturnType<typeof tableStatements>, request: Req['Encoded']) => Statement.Statement<SqlConnection.Row>) =>
+    const compile = <Req extends Schema.Constraint, A>(requested: Req, build: (queries: ReturnType<typeof tableStatements>, request: Req['Encoded']) => A) =>
         Function.flow(
-            Schema.encodeEffect(Requested),
-            Effect.flatMap((request) => run((queries) => Effect.succeed(build(queries, request)))),
+            Schema.encodeEffect(requested),
+            Effect.flatMap((request) => Effect.map(statements, (queries) => build(queries, request))),
         );
+    const selection = (where: Selection<F> = {}, options: SelectOptions<F> = {}) => ({ where, ...options });
+    const filter = (where: Selection<F> = {}) => where;
+    const writableDialect = SqlDialect.withCapabilities<'writes'>();
     const statement = {
-        select: compileStatement(Request, (queries, request) => queries.select(request)),
-        count: compileStatement(Selected, (queries, where) => queries.count(where)),
-        exists: compileStatement(Selected, (queries, where) => queries.exists(where)),
+        select: Function.flow(
+            selection,
+            compile(Request, (queries, request) => queries.select(request)),
+        ),
+        count: Function.flow(
+            filter,
+            compile(Selected, (queries, where) => queries.count(where)),
+        ),
+        exists: Function.flow(
+            filter,
+            compile(Selected, (queries, where) => queries.exists(where)),
+        ),
         insert: Function.flow(
-            withDefaults,
-            compileStatement(Batch, (queries, rows) => queries.insertion(rows)),
+            withDefaults<InsertRow<F, O>>,
+            compile(Batch, (queries, rows) => queries.insertion(rows)),
         ),
         update: Function.flow(
-            compileStatement(Schema.Struct({ where: Selected, patch: Schema.Struct(Record.map(writableWires, Schema.optionalKey)).check(Schema.isMinProperties(1)) }), (queries, { where, patch }) => queries.update(where, patch)),
-            Effect.tap(() => SqlDialect.withCapabilities<'writes'>()),
+            (where: Selection<F>, patch: Partial<InsertRow<F, O>>) => ({ where, patch }),
+            compile(Schema.Struct({ where: Selected, patch: Schema.Struct(Record.map(writableWires, Schema.optionalKey)).check(Schema.isMinProperties(1)) }), (queries, { where, patch }) => queries.update(where, patch)),
+            Effect.tap(() => writableDialect),
         ),
         delete: Function.flow(
-            compileStatement(Selected, (queries, where) => queries.delete(where)),
-            Effect.tap(() => SqlDialect.withCapabilities<'writes'>()),
+            Function.identity<Selection<F>>,
+            compile(Selected, (queries, where) => queries.delete(where)),
+            Effect.tap(() => writableDialect),
         ),
     };
     return {
         statement,
         tenant: definition.tenant,
-        insert: Function.flow(withDefaults, SqlSchema.findNonEmpty({ Request: Batch, Result: schema, execute: (rows) => run((queries) => queries.insert(rows)) }), Effect.catchTag('NoSuchElementError', Effect.die)),
-        ensure: Function.flow(withDefaults, SqlSchema.findNonEmpty({ Request: Schema.fromJsonString(Batch), Result: schema, execute: (body) => run((queries) => queries.ensure(body)) }), Effect.catchTag('NoSuchElementError', Effect.die)),
+        insert: Function.flow(withDefaults, SqlSchema.findNonEmpty({ Request: Batch, Result: schema, execute: (rows) => Effect.flatMap(statements, (queries) => queries.insert(rows)) }), Effect.catchTag('NoSuchElementError', Effect.die)),
+        ensure: Function.flow(withDefaults, SqlSchema.findNonEmpty({ Request: Schema.fromJsonString(Batch), Result: schema, execute: (body) => Effect.flatMap(statements, (queries) => queries.ensure(body)) }), Effect.catchTag('NoSuchElementError', Effect.die)),
         upsert: <Row extends object>(rows: Array.NonEmptyReadonlyArray<Row>, keep: readonly string[]) => {
             const rowsWithDefaults = withDefaults(rows);
             const byKey = HashMap.fromIterable(rowsWithDefaults.map((row) => [pickKey(row), row] as const));
@@ -318,16 +323,16 @@ const compileQueries = <F extends Fields>(
                 Array.map(({ key: rowKey, inserted }) => ({ row: HashMap.getUnsafe(byKey, rowKey), inserted })),
             );
         },
-        update: Function.flow(statement.update, Effect.flatten, Effect.flatMap(read), Effect.map(Struct.get('rows'))),
-        delete: Function.flow(statement.delete, Effect.flatten, Effect.flatMap(read), Effect.map(Struct.get('rows'))),
-        select: Function.flow(statement.select, Effect.flatten, Effect.flatMap(read), Effect.tap(repair), Effect.map(Struct.get('rows'))),
+        update: Function.flow(statement.update, Effect.flatten, Effect.flatMap(decodeOnly)),
+        delete: Function.flow(statement.delete, Effect.flatten, Effect.flatMap(decodeOnly)),
+        select: Function.flow(statement.select, Effect.flatten, Effect.flatMap(loadRows)),
         stream: Function.flow(
-            Schema.encodeEffect(Request),
-            Effect.flatMap((request) => run((queries) => Effect.succeed(queries.stream(request)))),
+            selection,
+            compile(Request, (queries, request) => queries.stream(request)),
             Stream.unwrap,
             Stream.chunks,
-            Stream.mapEffect(read),
-            Stream.flatMap(({ rows }) => Stream.fromIterable(rows)),
+            Stream.mapEffect(decodeOnly),
+            Stream.flattenIterable,
         ),
         count: Function.flow(
             statement.count,
@@ -336,13 +341,13 @@ const compileQueries = <F extends Fields>(
             Effect.map(([{ count }]) => count),
         ),
         exists: Function.flow(statement.exists, Effect.flatten, Effect.map(Array.isReadonlyArrayNonEmpty)),
-        resolver: SqlResolver.findById({ Id: Schema.Struct(Struct.pick(wires, key)), Result: Schema.toType(schema), ResultId: pickKey, execute: (keys) => run((queries) => queries.find(Formatter.formatJson(keys))).pipe(Effect.flatMap(read), Effect.tap(repair), Effect.map(Struct.get('rows'))) }).pipe((byId) =>
+        resolver: SqlResolver.findById({ Id: Schema.Struct(Struct.pick(wires, key)), Result: Schema.toType(schema), ResultId: pickKey, execute: (keys) => Effect.flatMap(statements, (queries) => queries.find(Formatter.formatJson(keys))).pipe(Effect.flatMap(loadRows)) }).pipe((byId) =>
             RequestResolver.grouped(byId, (entry) => [Context.get(entry.context, SqlClient.SqlClient), byId.batchKey(entry)]),
         ),
         search: SqlSchema.findAll({
             Request: Schema.Struct({ text: Schema.String, limit: Schema.Natural, where: Schema.optionalKey(Selected), marks: Schema.optionalKey(Schema.Struct({ open: Schema.String, close: Schema.String })) }),
             Result: Schema.Struct({ row: schema, rank: Schema.Finite, highlight: Schema.Record(Schema.String, Schema.NullOr(Schema.String)).pipe(Schema.fromJsonString, Schema.OptionFromNullOr) }),
-            execute: (request) => run((queries) => queries.search(request)),
+            execute: (request) => Effect.flatMap(statements, (queries) => queries.search(request)),
         }),
     };
 };

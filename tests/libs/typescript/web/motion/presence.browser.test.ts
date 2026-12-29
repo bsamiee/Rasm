@@ -1,18 +1,16 @@
-import '@rasm/web-motion/styles/motion.css';
 import { assert, expect, it } from '@effect/vitest';
 import { animationsOf } from '@rasm/testing/web/animations-of';
-import { attachElement } from '@rasm/testing/web/attach-element';
 import { MotionScheme } from '@rasm/web-motion/scheme';
 import { Transition } from '@rasm/web-motion/transition';
 import { Duration, Effect } from 'effect';
-import { BrowserCase } from 'effect/ui/html/testing';
 import { vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { motion } from '#/mount.browser';
 import { PresenceCases } from '#/presence.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const slow = Transition.bezier('10 minutes', [0.4, 0, 0.6, 1]);
+const { slow } = motion;
 
 const along = (progress: number) => slow.between(0, 1)(slow.timing().duration * progress).value;
 
@@ -21,13 +19,8 @@ const shown = (node: Element) => {
     return { opacity: Number.parseFloat(opacity), across: Number.parseFloat(translate) || 0 };
 };
 
-const open = Effect.fnUntraced(function* (state: (typeof PresenceCases)[keyof typeof PresenceCases], policy: string = 'system', transition: Transition = slow) {
-    yield* attachElement('style', { textContent: MotionScheme.of({ transition, stagger: Duration.millis(70) }).toCss() });
-    const container = yield* attachElement('main');
-    container.dataset['motion'] = policy;
-    yield* BrowserCase.mount(state, container);
-    return container;
-});
+const staggered = (transition: Transition) => motion.mount(MotionScheme.of({ transition, stagger: Duration.millis(70) }));
+const open = staggered(slow);
 
 const press = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name, exact: true })));
 
@@ -40,7 +33,7 @@ const settled = (count: string) => Effect.promise(() => expect.element(page.getB
 it.effect(
     'moves a closed item out while its neighbors stay the same elements, then drops it',
     Effect.fnUntraced(function* () {
-        const container = yield* open(PresenceCases.slide);
+        const container = yield* open(PresenceCases.slide, 'system');
         const [first, closing, last] = container.querySelectorAll('li');
         assert(first !== undefined && closing !== undefined);
         yield* press('Close Reading room');
@@ -59,7 +52,7 @@ it.effect(
 it.effect(
     'turns an item that returns during its exit back from where it is, in the same element',
     Effect.fnUntraced(function* () {
-        yield* open(PresenceCases.slide);
+        yield* open(PresenceCases.slide, 'system');
         const leaving = room('Reading room').element();
         yield* press('Close Reading room');
         const moves = animationsOf(leaving);
@@ -79,7 +72,7 @@ it.effect(
 it.effect(
     'draws the first items at rest and fades a later one in',
     Effect.fnUntraced(function* () {
-        const container = yield* open(PresenceCases.fade);
+        const container = yield* open(PresenceCases.fade, 'system');
         assert.deepStrictEqual(container.getAnimations({ subtree: true }), []);
         yield* press('Open a room');
         const added = room('Archive').element();
@@ -93,7 +86,7 @@ it.effect(
 it.effect(
     'starts each item a stagger after the one before it where its first items appear',
     Effect.fnUntraced(function* () {
-        const container = yield* open(PresenceCases.appear);
+        const container = yield* open(PresenceCases.appear, 'system');
         const delays = [...container.querySelectorAll('li')].map((item) => item.getAnimations()[0]?.effect?.getComputedTiming().delay);
 
         assert.deepStrictEqual(delays, [0, 70, 140]);
@@ -124,7 +117,7 @@ it.effect.each([
 ])(
     'starts a list from $origin',
     Effect.fnUntraced(function* ({ state, delays }) {
-        const container = yield* open(state);
+        const container = yield* open(state, 'system');
 
         assert.deepStrictEqual(waits(container), delays);
     }),
@@ -133,7 +126,7 @@ it.effect.each([
 it.effect(
     'starts the last of many items before the first has arrived',
     Effect.fnUntraced(function* () {
-        const delays = waits(yield* open(PresenceCases.long, 'system', Transition.bezier('390 millis', [0.4, 0, 0.6, 1])));
+        const delays = waits(yield* staggered(Transition.bezier('390 millis', [0.4, 0, 0.6, 1]))(PresenceCases.long, 'system'));
 
         delays.forEach((delay, place) => {
             assert.approximately(delay, 10 * place, 0.01);
@@ -145,7 +138,7 @@ it.effect(
 it.effect(
     'lets an item go at once, wherever it stands in a list that staggers',
     Effect.fnUntraced(function* () {
-        const container = yield* open(PresenceCases.appear);
+        const container = yield* open(PresenceCases.appear, 'system');
         yield* animationsOf(container).finish;
         const closing = room('Courtyard').element();
         yield* press('Close Courtyard');

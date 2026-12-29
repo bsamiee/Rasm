@@ -40,7 +40,7 @@ const plugin = Plugin({
         const packages = yield* Effect.forEach(reader.manifests, reader.read, { concurrency: 'unbounded' });
         const modules = packages.map((manifest) => {
             const targets = new Map(manifest.targets.map((target) => [target.name, { ...target, manifest: manifest.inputs, metal: posix.join(target.path, 'Metal') }] as const));
-            const targetsNamed = (names: readonly string[]) => names.flatMap((name) => Array.fromNullishOr(targets.get(name)));
+            const targetsNamed = (names: readonly string[]) => Array.flatMapNullishOr(names, (name) => targets.get(name));
             const products = new Map(manifest.products.map((product) => [product.name, targetsNamed(product.targets)] as const));
             return { ...Struct.pick(manifest, ['folder', 'localDependencies']), targets, targetsNamed, products };
         });
@@ -129,7 +129,7 @@ const plugin = Plugin({
                                             .map((pattern) => posix.join('{workspaceRoot}', pattern)),
                                     ],
                                     options: { config: configFile, ...(textures !== undefined && { textures }), groups: members.filter(({ units }) => units.length > 0).map(Struct.pick(['units', 'includes', 'pkgConfig', 'options'])), ...(cmake !== undefined && { cmake }) },
-                                    metadata: { description: 'Runs Metal static analysis and checks LLVM AIR for recursion, instruction limits and oversized values passed to or returned from out-of-line calls' },
+                                    metadata: { description: 'Runs Metal static analysis and checks LLVM AIR for recursion and oversized values passed to or returned from out-of-line calls' },
                                 },
                             },
                         ],

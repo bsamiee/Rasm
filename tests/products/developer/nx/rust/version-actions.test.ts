@@ -7,7 +7,7 @@ import rust from '@rasm/nx-rust';
 import RustVersionActions, { afterAllProjectsVersioned } from '@rasm/nx-rust/version-actions';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Arbitrary, Effect, Formatter, Record, Schema } from 'effect';
-import { describe, expect, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { test } from '#/cargo-workspace';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -83,7 +83,7 @@ describe('preserveMatchingDependencyRanges', () => {
         `${app.text}\n[dependencies]\nbare = { package = "kit", path = "../kit", version = "${bare}" }\nexact = { package = "kit", path = "../kit", version = "${exact}" }\noptional = { package = "kit", path = "../kit", version = "${optional}", optional = true }\n\n[dev-dependencies]\nshared.workspace = true\n`;
     const sharing = `${WORKSPACE}\n[workspace.dependencies]\nshared = { package = "kit", path = "crates/kit", version = "^1.0.0" }\n`;
 
-    test.for([
+    it.for([
         { scope: 'every table', preserved: true, changed: { exact: '1.5.0' } },
         { scope: 'the tables it lists', preserved: ['dependencies' as const, 'devDependencies' as const], changed: { exact: '1.5.0', optional: '1.5.0' } },
     ])('keeps each range of $scope that holds the new version, rewrites the rest, and refuses a version no kept range holds', async ({ preserved, changed }) => {
@@ -96,7 +96,7 @@ describe('preserveMatchingDependencyRanges', () => {
         await expect(actions.updateProjectDependencies(tree, GRAPH, { kit: '2.0.0' })).rejects.toThrow(/"2\.0\.0" is outside the current range "1\.0\.0"/v);
     });
 
-    test('still refuses an inherited range once the crate it names has moved its own version', async () => {
+    it('still refuses an inherited range once the crate it names has moved its own version', async () => {
         const tree = treeOf({ 'Cargo.toml': sharing, [app.path]: `${app.text}\n[dependencies]\nshared.workspace = true\n` });
         const [dependency, dependent] = await Promise.all([actionsOf(tree, kit.name, true), actionsOf(tree, app.name, true)]);
 
@@ -127,7 +127,7 @@ describe('package version', () => {
         { arbitrary: { seed: 42_008 } },
     );
 
-    test('reads the version a crate inherits from the workspace manifest, and refuses an independent release group for it', async () => {
+    it('reads the version a crate inherits from the workspace manifest, and refuses an independent release group for it', async () => {
         const inheriting = treeOf({ 'Cargo.toml': `${WORKSPACE}\n[workspace.package]\nversion = "3.2.1"\n`, [app.path]: '[package]\nname = "app"\nversion.workspace = true\n' });
         const actions = await actionsOf(inheriting, 'app');
 
@@ -144,7 +144,7 @@ describe('sparse index', () => {
     ];
     const index = rows.map((row) => `${Formatter.formatJson({ name: 'app', ...row })}\n`).join('');
 
-    test.for([
+    it.for([
         { name: 'a', path: '1/a' },
         { name: 'ab', path: '2/ab' },
         { name: 'Abc', path: '3/a/abc' },
@@ -158,7 +158,7 @@ describe('sparse index', () => {
         expect(requested.mock.calls.map(([input, init]) => new Request(input, init).url)).toStrictEqual([`https://index.crates.io/${path}`]);
     });
 
-    test.for([{ status: 404 }, { status: 410 }, { status: 451 }])('reads no version where the index answers $status', async ({ status }) => {
+    it.for([{ status: 404 }, { status: 410 }, { status: 451 }])('reads no version where the index answers $status', async ({ status }) => {
         const tree = treeOf({ [app.path]: app.text });
         vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status }));
         const actions = await actionsOf(tree, 'app');
@@ -166,7 +166,7 @@ describe('sparse index', () => {
         await expect(actions.readCurrentVersionFromRegistry(tree, {})).resolves.toStrictEqual({ currentVersion: null, logText: 'the sparse index of crates.io' });
     });
 
-    test('fails where the index answers 503, which says nothing of the version', async () => {
+    it('fails where the index answers 503, which says nothing of the version', async () => {
         const tree = treeOf({ [app.path]: app.text });
         vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 503 }));
         const actions = await actionsOf(tree, 'app');

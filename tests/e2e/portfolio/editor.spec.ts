@@ -1,17 +1,22 @@
 import { Buffer } from 'node:buffer';
-import { expect, type Page } from '@playwright/test';
+import { expect, type Page, type Request } from '@playwright/test';
 import { Color } from '@rasm/color/color';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { parseMetadata, writeMetadata } from '@uswriting/exiftool';
 import { Number, Result, Schema } from 'effect';
-import { it } from '#/test';
+import { publication } from '#/publication';
+import { identities, it } from '#/test';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const DESKTOP = { width: 1280, height: 900 } as const;
 const PHONE = { width: 390, height: 844 } as const;
 const ENGINES = { tag: '@engines' } as const;
-const UNREVISED = { 'if-match': '"0"' } as const;
+const {
+    section: { asset: section },
+    spare: { asset: spare },
+    drawings,
+} = publication.library;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -43,20 +48,30 @@ const isStored = (url: URL) => url.searchParams.has('X-Amz-Signature');
 const isPart = (part: string) => (url: URL) => isStored(url) && url.searchParams.get('partNumber') === part;
 const uploading = (owner: Page, name: string) => editing(owner).getByRole('progressbar', { name: `${name} upload progress` });
 
-const upload = async (owner: Page, files: readonly { readonly name: string; readonly mimeType: string; readonly buffer: Buffer }[]) => {
+const waitForUpload = (owner: Page) => owner.waitForRequest((request) => request.method() === 'POST' && new URL(request.url()).pathname === '/api/assets');
+
+const openFiles = async (owner: Page) => {
     await edit(owner);
     await editing(owner).getByRole('tab', { name: 'Files' }).click();
+};
+
+const photographs = async (owner: Page, names: readonly string[]) => {
+    const buffer = await owner.screenshot({ clip: { x: 0, y: 0, width: 160, height: 100 } });
+    return names.map((name) => ({ name, mimeType: 'image/png', buffer }));
+};
+
+const upload = async (owner: Page, files: readonly { readonly name: string; readonly mimeType: string; readonly buffer: Buffer }[]) => {
     await editing(owner)
         .getByText('Drop files here or choose files from device')
         .drop({ files: [...files] });
     await editing(owner)
-        .getByRole('button', { name: /^Upload \d+ files?$/v })
+        .getByRole('button', { name: files.length === 1 ? 'Upload 1 file' : /^Upload \d+ files?$/v, exact: true })
         .click();
 };
 
-const drawingSet = ({ files }: { readonly files: readonly { readonly asset: { readonly kind: string }; readonly bytes: Uint8Array }[] }) => {
-    const [sheet = Buffer.alloc(0)] = files.filter(({ asset }) => asset.kind === 'pdf').map(({ bytes }) => Buffer.from(bytes));
-    return { name: 'site-set.pdf', mimeType: 'application/pdf', buffer: Buffer.concat([sheet, Buffer.alloc(11 * 2 ** 20, '\n'), sheet.subarray(sheet.lastIndexOf('startxref'))]) };
+const drawingSet = () => {
+    const sheet = Buffer.from(drawings.bytes);
+    return { name: 'site-set.pdf', mimeType: drawings.asset.mime, buffer: Buffer.concat([sheet, Buffer.alloc(11 * 2 ** 20, '\n'), sheet.subarray(sheet.lastIndexOf('startxref'))]) };
 };
 
 const contrasts = async (owner: Page, targets: readonly string[]) => {
@@ -97,7 +112,7 @@ const contrasts = async (owner: Page, targets: readonly string[]) => {
 // --- [ACCESS]
 
 it('offers each identity its own action and opens the editor when the owner follows the visitor sign-in', async ({ page, owner, browser, app }) => {
-    await using context = await browser.newContext({ extraHTTPHeaders: app.headers.signedIn, baseURL: app.origin });
+    await using context = await browser.newContext({ extraHTTPHeaders: identities.signedIn, baseURL: app.origin });
     const signedIn = await context.newPage();
     await Promise.all([page, signedIn, owner].map((visitor) => visitor.goto('/')));
     await Promise.all(
@@ -115,11 +130,11 @@ it('offers each identity its own action and opens the editor when the owner foll
     await expect(editing(owner)).toBeVisible();
 });
 
-it('answers the draft only to the owner, and refuses the owner a write another site sends', async ({ request, app: { headers } }) => {
+it('answers the draft only to the owner, and refuses the owner a write another site sends', async ({ request }) => {
     const read = (identity: Record<string, string>) => request.get('/api/draft', { headers: identity }).then((response) => response.status());
-    const written = (fetchSite: Record<string, string>) => request.put('/api/draft', { headers: { ...headers.owner, 'if-match': '"1"', ...fetchSite }, data: {} }).then((response) => response.status());
+    const written = (site: string) => request.put('/api/draft', { headers: { ...identities.owner, 'if-match': '"1"', 'sec-fetch-site': site }, data: {} }).then((response) => response.status());
 
-    expect({ visitor: await read({}), signedIn: await read(headers.signedIn), owner: await read(headers.owner), crossSite: await written({ 'sec-fetch-site': 'cross-site' }), sameOrigin: await written(headers.sameOrigin) }).toStrictEqual({ visitor: 401, signedIn: 403, owner: 200, crossSite: 403, sameOrigin: 204 });
+    expect({ visitor: await read({}), signedIn: await read(identities.signedIn), owner: await read(identities.owner), crossSite: await written('cross-site'), sameOrigin: await written(identities.write['sec-fetch-site']) }).toStrictEqual({ visitor: 401, signedIn: 403, owner: 200, crossSite: 403, sameOrigin: 204 });
 });
 
 (
@@ -369,18 +384,12 @@ it('asks before it removes an entry with Keep focused and Save out of reach, the
 // --- [FILES]
 
 it('uploads a photograph dropped for an entry and shows it to visitors once published', ENGINES, async ({ page, owner }) => {
-    await edit(owner);
-    const photograph = await owner.screenshot({ clip: { x: 0, y: 0, width: 160, height: 100 } });
-    await editing(owner).getByRole('tab', { name: 'Files' }).click();
+    await openFiles(owner);
     await editing(owner).getByRole('combobox', { name: 'Destination for new files' }).click();
     await owner.getByRole('option', { name: 'Timber Joints · Study' }).click();
-    await editing(owner)
-        .getByText('Drop files here or choose files from device')
-        .drop({ files: { name: 'joint.png', mimeType: 'image/png', buffer: photograph } });
+    await upload(owner, await photographs(owner, ['joint.png']));
 
-    await editing(owner).getByRole('button', { name: 'Upload 1 file' }).click();
-
-    await expect(editing(owner).getByRole('progressbar', { name: 'joint.png upload progress' })).toHaveAttribute('aria-valuetext', 'Uploaded');
+    await expect(uploading(owner, 'joint.png')).toHaveAttribute('aria-valuetext', 'Uploaded');
     await editing(owner).getByRole('button', { name: 'Publish', exact: true }).click();
     await expect(editing(owner).getByText('Draft saved and published')).toBeVisible();
     await page.goto('/');
@@ -392,7 +401,7 @@ it('uploads a photograph dropped for an entry and shows it to visitors once publ
     expect(served).toMatch(/"name":"joint\.png"[^<]*"placeholder":\{"hash":"/v);
 });
 
-it('uploads photographs chosen from the device through one worker, each beside a smaller copy and without the place it was taken at', async ({ owner, request, app: { headers } }) => {
+it('uploads photographs chosen from the device through one worker, each beside a smaller copy and without the place it was taken at', async ({ owner }) => {
     await edit(owner);
     const picture = await owner.evaluate(async () => {
         const context = new OffscreenCanvas(1200, 800).getContext('2d');
@@ -406,10 +415,10 @@ it('uploads photographs chosen from the device through one worker, each beside a
     await editing(owner).getByRole('tab', { name: 'Files' }).click();
     const [chooser] = await Promise.all([owner.waitForEvent('filechooser'), editing(owner).getByRole('button', { name: 'Choose files' }).click()]);
     await chooser.setFiles(names.map((name) => ({ name, mimeType: 'image/jpeg', buffer: Buffer.from(tagged.data ?? new ArrayBuffer()) })));
-    const [begun] = await Promise.all([owner.waitForRequest((sent) => sent.method() === 'POST' && new URL(sent.url()).pathname === '/api/assets'), editing(owner).getByRole('button', { name: 'Upload 3 files' }).click()]);
+    const [begun] = await Promise.all([waitForUpload(owner), editing(owner).getByRole('button', { name: 'Upload 3 files' }).click()]);
     const { id, renditions } = decodeUpload(begun.postDataJSON());
-    await Promise.all(names.map((name) => expect(editing(owner).getByRole('progressbar', { name: `${name} upload progress` })).toHaveAttribute('aria-valuetext', 'Uploaded')));
-    const stored = await request.get(`/api/assets/${id}`, { headers: headers.owner });
+    await Promise.all(names.map((name) => expect(uploading(owner, name)).toHaveAttribute('aria-valuetext', 'Uploaded')));
+    const stored = await owner.request.get(`/api/assets/${id}`);
     const body = await stored.body();
     const tags = (file: Uint8Array<ArrayBuffer>) => parseMetadata(new File([file], 'site.jpg'), { args: ['-S', '-n', '-GPSLatitude', '-Copyright'] }).then(({ data }) => data);
     expect({ chosen: await tags(new Uint8Array(tagged.data ?? new ArrayBuffer())), stored: await tags(new Uint8Array(body)), smaller: renditions.every(({ width }) => width < 1200), workers: owner.workers().filter((worker) => worker.url().includes('runner.worker')).length }).toStrictEqual({
@@ -420,37 +429,30 @@ it('uploads photographs chosen from the device through one worker, each beside a
     });
 });
 
-it('sends a failed upload again as the same file, and leaves nothing of the first try to discard', async ({ owner, problems, request, app: { headers } }) => {
-    const stored = (url: URL) => url.searchParams.has('X-Amz-Signature');
-    const progress = editing(owner).getByRole('progressbar', { name: 'site.png upload progress' });
+it('sends a failed upload again as the same file, and leaves nothing of the first try to discard', async ({ owner, problems }) => {
+    const progress = uploading(owner, 'site.png');
     problems.expect(/^PUT .*X-Amz-Signature/v);
-    await edit(owner);
-    const photograph = await owner.screenshot({ clip: { x: 0, y: 0, width: 160, height: 100 } });
-    await editing(owner).getByRole('tab', { name: 'Files' }).click();
-    await editing(owner)
-        .getByText('Drop files here or choose files from device')
-        .drop({ files: { name: 'site.png', mimeType: 'image/png', buffer: photograph } });
-    await owner.route(stored, (route) => route.abort());
-    await editing(owner).getByRole('button', { name: 'Upload 1 file' }).click();
-    await expect(progress).toHaveAttribute('aria-valuetext', 'Upload could not reach storage. Retry', { timeout: 30_000 });
-    await owner.unroute(stored);
+    await openFiles(owner);
+    await owner.route(isStored, (route) => route.abort());
+    await upload(owner, await photographs(owner, ['site.png']));
+    await expect(progress).toHaveAttribute('aria-valuetext', 'Upload could not reach storage. Retry');
+    await owner.unroute(isStored);
 
     await editing(owner).getByRole('button', { name: 'Retry' }).click();
 
     await expect(progress).toHaveAttribute('aria-valuetext', 'Uploaded');
-    expect(await request.get('/api/assets/recovery', { headers: headers.owner }).then((response) => response.json())).toStrictEqual([]);
+    expect(await owner.request.get('/api/assets/recovery').then((response) => response.json())).toStrictEqual([]);
 });
 
 (
     [
-        { listed: 'the parts it holds', behavior: 'sends the part it lacks', sent: ['2'] },
-        { listed: 'nothing, as it dropped the upload', behavior: 'sends the whole file', sent: ['1', '2', '3'] },
+        { listed: 'the parts it holds', status: 200, behavior: 'sends the part it lacks', sent: ['2'] },
+        { listed: 'nothing, as it dropped the upload', status: 404, behavior: 'sends the whole file', sent: ['1', '2', '3'] },
     ] as const
-).forEach(({ listed, behavior, sent: expected }) =>
-    it(`goes on after a broken connection where the store lists ${listed}, and ${behavior}`, async ({ owner, problems, request, app: { content, headers } }) => {
-        const isHeld = listed === 'the parts it holds';
-        [/^PUT .*partNumber=2/v, ...(isHeld ? [] : [/^GET .*uploadId=.* 404/v])].forEach(problems.expect);
-        const file = drawingSet(content);
+).forEach(({ listed, status, behavior, sent: expected }) =>
+    it(`goes on after a broken connection where the store lists ${listed}, and ${behavior}`, async ({ owner, problems }) => {
+        [/^PUT .*partNumber=2/v, ...(status === 200 ? [] : [/^GET .*uploadId=.* 404/v])].forEach(problems.expect);
+        const file = drawingSet();
         const refused = isPart('2');
         const others = Promise.all(['1', '3'].map((part) => owner.waitForResponse((answer) => answer.request().method() === 'PUT' && isPart(part)(new URL(answer.url())))));
         await owner.route(refused, async (route) => {
@@ -464,7 +466,7 @@ it('sends a failed upload again as the same file, and leaves nothing of the firs
                 const parts = held.map((answer) => ({ part: new URL(answer.url()).searchParams.get('partNumber'), etag: answer.headers()['etag'], size: answer.request().postDataBuffer()?.length }));
                 await (route.request().method() === 'GET'
                     ? route.fulfill({
-                          status: isHeld ? 200 : 404,
+                          status,
                           contentType: 'application/xml',
                           headers: { 'access-control-allow-origin': '*' },
                           body: `<ListPartsResult><IsTruncated>false</IsTruncated>${parts.map(({ part, etag, size }) => `<Part><PartNumber>${part}</PartNumber><ETag>${etag}</ETag><Size>${size}</Size></Part>`).join('')}</ListPartsResult>`,
@@ -472,45 +474,47 @@ it('sends a failed upload again as the same file, and leaves nothing of the firs
                     : route.continue());
             },
         );
+        await openFiles(owner);
         await upload(owner, [file]);
-        await expect(uploading(owner, file.name)).toHaveAttribute('aria-valuetext', 'Upload could not reach storage. Retry', { timeout: 30_000 });
+        await expect(uploading(owner, file.name)).toHaveAttribute('aria-valuetext', 'Upload could not reach storage. Retry');
         await owner.unroute(refused);
-        const sent = new Set<string | null>();
-        owner.on('request', (part) => (part.method() === 'PUT' ? sent.add(new URL(part.url()).searchParams.get('partNumber')) : undefined));
-        const begun = owner.waitForRequest((started) => started.method() === 'POST' && new URL(started.url()).pathname === '/api/assets');
-
-        await editing(owner).getByRole('button', { name: 'Retry' }).click();
+        const sent = new Set<Request>();
+        owner.on('request', (part) => {
+            sent.add(part);
+        });
+        const [asset] = await Promise.all([waitForUpload(owner), editing(owner).getByRole('button', { name: 'Retry' }).click()]);
 
         await expect(uploading(owner, file.name)).toHaveAttribute('aria-valuetext', 'Uploaded');
-        const asset = await begun;
         const { id } = decodeAsset(asset.postDataJSON());
-        const stored = await request.get(`/api/assets/${id}`, { headers: headers.owner }).then((response) => response.body());
-        expect({ sent, whole: stored.equals(file.buffer) }).toStrictEqual({ sent: new Set(expected), whole: true });
-        expect(await request.get('/api/assets/recovery', { headers: headers.owner }).then((response) => response.json())).toStrictEqual([]);
+        const stored = await owner.request.get(`/api/assets/${id}`).then((response) => response.body());
+        const sentParts = [...sent].flatMap((part) => {
+            const url = new URL(part.url());
+            const number = url.searchParams.get('partNumber');
+            return part.method() === 'PUT' && isStored(url) && number !== null ? [number] : [];
+        });
+        expect({ sent: sentParts.toSorted(), whole: stored.equals(file.buffer) }).toStrictEqual({ sent: expected, whole: true });
+        expect(await owner.request.get('/api/assets/recovery').then((response) => response.json())).toStrictEqual([]);
     }),
 );
 
-it('sends a part the store refused once again by itself, and a picture of each sheet beside the set', async ({ owner, problems, request, app: { content, headers } }) => {
+it('sends a part the store refused once again by itself, and a picture of each sheet beside the set', async ({ owner, problems }) => {
     problems.expect(/^PUT .*partNumber=2/v);
-    const file = drawingSet(content);
+    const file = drawingSet();
     await owner.route(isPart('2'), (route) => route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' } }), { times: 1 });
-    const begun = owner.waitForRequest((started) => started.method() === 'POST' && new URL(started.url()).pathname === '/api/assets');
+    await openFiles(owner);
 
-    await upload(owner, [file]);
+    const [asset] = await Promise.all([waitForUpload(owner), upload(owner, [file])]);
 
-    await expect(uploading(owner, file.name)).toHaveAttribute('aria-valuetext', 'Uploaded', { timeout: 30_000 });
-    const asset = await begun;
+    await expect(uploading(owner, file.name)).toHaveAttribute('aria-valuetext', 'Uploaded');
     const { id, pages } = decodeSheets(asset.postDataJSON());
     expect(pages.map(({ renditions }) => renditions.map(({ width, mime }) => ({ width, mime })))).toStrictEqual([[1600, 480].map((width) => ({ width, mime: 'image/jpeg' }))]);
-    const pictures = await Promise.all(pages.flatMap(({ renditions }) => renditions.map(({ width }) => request.get(`/api/assets/${id}/${width}?sheet=1`, { headers: headers.owner }))));
-    const bodies = await Promise.all(pictures.map((picture) => picture.body()));
-    const stored = pictures.map((picture, index) => ({ mime: picture.headers()['content-type'], size: bodies[index]?.length }));
+    const pictures = await Promise.all(pages.flatMap(({ renditions }) => renditions.map(({ width }) => owner.request.get(`/api/assets/${id}/${width}?sheet=1`))));
+    const stored = await Promise.all(pictures.map((picture) => picture.body().then(({ length }) => ({ mime: picture.headers()['content-type'], size: length }))));
     expect(stored).toStrictEqual(pages.flatMap(({ renditions }) => renditions.map(({ mime, size }) => ({ mime, size }))));
 });
 
 it('uploads two files at a time, and says which ones wait', async ({ owner }) => {
-    await edit(owner);
-    const buffer = await owner.screenshot({ clip: { x: 0, y: 0, width: 160, height: 100 } });
+    await openFiles(owner);
     const names = ['north.png', 'east.png', 'south.png', 'west.png'];
     const opened = Promise.withResolvers<void>();
     await owner.route(isStored, async (route) => {
@@ -518,17 +522,15 @@ it('uploads two files at a time, and says which ones wait', async ({ owner }) =>
         await route.continue();
     });
 
-    await upload(
-        owner,
-        names.map((name) => ({ name, mimeType: 'image/png', buffer })),
-    );
+    await upload(owner, await photographs(owner, names));
 
     await expect.poll(() => Promise.all(names.map((name) => uploading(owner, name).getAttribute('aria-valuetext')))).toStrictEqual(['Uploading 0%', 'Uploading 0%', 'Waiting for other uploads', 'Waiting for other uploads']);
     opened.resolve();
-    await Promise.all(names.map((name) => expect(uploading(owner, name)).toHaveAttribute('aria-valuetext', 'Uploaded', { timeout: 30_000 })));
+    await Promise.all(names.map((name) => expect(uploading(owner, name)).toHaveAttribute('aria-valuetext', 'Uploaded')));
 });
 
-it('stores the film of a phone as MP4 under its name, and names the one this browser cannot play', async ({ owner, request, app: { headers } }) => {
+it('stores the film of a phone as MP4 under its name, and names the one this browser cannot play', async ({ owner }) => {
+    await openFiles(owner);
     await upload(owner, [
         {
             name: 'stair.mov',
@@ -548,32 +550,28 @@ it('stores the film of a phone as MP4 under its name, and names the one this bro
         },
     ]);
 
-    await expect(uploading(owner, 'stair.mov')).toHaveAttribute('aria-valuetext', 'Uploaded', { timeout: 30_000 });
+    await expect(uploading(owner, 'stair.mov')).toHaveAttribute('aria-valuetext', 'Uploaded');
     await expect(uploading(owner, 'court.mov')).toHaveAttribute('aria-valuetext', 'Browser cannot play court.mov. Remove it and add H.264 MP4 or VP9 WebM export');
-    const draft: unknown = await request.get('/api/draft', { headers: headers.owner }).then((response) => response.json());
+    const draft: unknown = await owner.request.get('/api/draft').then((response) => response.json());
     expect(Object.values(decodeFiles(draft).assets).filter(({ mime }) => mime.startsWith('video/'))).toStrictEqual([{ name: 'stair.mp4', mime: 'video/mp4' }]);
 });
 
-it('deletes a library file no work places, and refuses to delete a file the published page places', async ({ app: { content, headers }, request }) => {
-    const { placed, spare } = content.library;
-    const deleted = (id: string) => request.delete(`/api/assets/${id}`, { headers: { ...headers.owner, ...headers.sameOrigin } }).then((response) => response.status());
-    const read = (id: string) => request.get(`/api/assets/${id}`, { headers: headers.owner }).then((response) => response.status());
+it('deletes a library file no work places, and refuses to delete a file the published page places', async ({ deleteAsset, request }) => {
+    const read = (id: string) => request.get(`/api/assets/${id}`, { headers: identities.owner }).then((response) => response.status());
 
-    expect({ placed: await deleted(placed.id), spare: await deleted(spare.id), kept: await read(placed.id), gone: await read(spare.id) }).toStrictEqual({ placed: 409, spare: 204, kept: 200, gone: 404 });
+    expect({ placed: await deleteAsset(section.id), spare: await deleteAsset(spare.id), kept: await read(section.id), gone: await read(spare.id) }).toStrictEqual({ placed: 409, spare: 204, kept: 200, gone: 404 });
 });
 
-it('refuses to publish a draft whose file is gone, moves focus to the list of its places with the reason of each, and opens the entry of the line pressed', async ({ app: { content, headers }, owner, problems, request }) => {
-    const { spare } = content.library;
+it('refuses to publish a draft whose file is gone, moves focus to the list of its places with the reason of each, and opens the entry of the line pressed', async ({ owner, problems, deleteAsset }) => {
     problems.expect(/^PUT .*\/api\/published 409$/v);
     problems.expect(new RegExp(`^GET .*/api/assets/${spare.id} 404$`, 'v'));
-    await edit(owner);
-    await editing(owner).getByRole('tab', { name: 'Files' }).click();
+    await openFiles(owner);
     await editing(owner).getByRole('option', { name: spare.name }).click();
     await editing(owner).getByRole('button', { name: 'Add to entry' }).click();
     await owner.getByRole('menuitem', { name: 'Timber Joints' }).click();
     await editing(owner).getByRole('button', { name: 'Add 1 composition' }).click();
     await editing(owner).getByRole('button', { name: 'Back to entries' }).click();
-    expect(await request.delete(`/api/assets/${spare.id}`, { headers: { ...headers.owner, ...headers.sameOrigin } }).then((response) => response.status())).toBe(204);
+    expect(await deleteAsset(spare.id)).toBe(204);
 
     await editing(owner).getByRole('button', { name: 'Publish', exact: true }).click();
 
@@ -584,13 +582,12 @@ it('refuses to publish a draft whose file is gone, moves focus to the list of it
     await expect(editing(owner).getByRole('heading', { name: 'Timber Joints' })).toBeVisible();
 });
 
-it('lists an upload that never finished for recovery, and removes it once discarded', async ({ request, app: { content, headers } }) => {
+it('lists an upload that never finished for recovery, and removes it once discarded', async ({ request }) => {
     const abandoned = { id: 'd4e5f6a7-b8c9-4d0e-9f1a-3b4c5d6e7f80', name: 'abandoned.png' } as const;
-    const owned = { ...headers.owner, ...headers.sameOrigin };
-    const listed = (): Promise<unknown> => request.get('/api/assets/recovery', { headers: headers.owner }).then((response) => response.json());
-    const discarded = () => request.post(`/api/assets/${abandoned.id}/discard`, { headers: owned }).then((response) => response.status());
+    const listed = (): Promise<unknown> => request.get('/api/assets/recovery', { headers: identities.owner }).then((response) => response.json());
+    const discarded = () => request.post(`/api/assets/${abandoned.id}/discard`, { headers: identities.write }).then((response) => response.status());
 
-    expect({ begun: await request.post('/api/assets', { headers: owned, data: { ...content.library.placed, ...abandoned } }).then((response) => response.status()), before: await listed(), discarded: await discarded(), after: await listed(), again: await discarded() }).toStrictEqual({
+    expect({ begun: await request.post('/api/assets', { headers: identities.write, data: { ...section, ...abandoned } }).then((response) => response.status()), before: await listed(), discarded: await discarded(), after: await listed(), again: await discarded() }).toStrictEqual({
         begun: 200,
         before: [{ ...abandoned, status: 'incomplete' }],
         discarded: 204,
@@ -658,10 +655,10 @@ it.describe('first draft', () => {
         await expect(chapters(page)).toHaveText(['Harbour Library']);
     });
 
-    it('keeps edits when another tab saved a newer draft, and saves them over it on request', async ({ owner, request, problems, app: { headers } }) => {
+    it('keeps edits when another tab saved a newer draft, and saves them over it on request', async ({ owner, request, problems }) => {
         problems.expect(/^PUT .*\/api\/draft 412$/v);
         await create(owner, 'Harbour Library');
-        expect(await request.put('/api/draft', { headers: { ...headers.owner, ...headers.sameOrigin, ...UNREVISED }, data: { name: 'Second tab' } }).then((response) => response.status())).toBe(204);
+        expect(await request.put('/api/draft', { headers: { ...identities.write, 'if-match': '"0"' }, data: { name: 'Second tab' } }).then((response) => response.status())).toBe(204);
 
         await editing(owner).getByRole('button', { name: 'Save draft' }).click();
 
@@ -670,14 +667,14 @@ it.describe('first draft', () => {
         await editing(owner).getByRole('button', { name: 'Replace newer draft' }).click();
         await owner.getByRole('alertdialog').getByRole('button', { name: 'Replace newer draft' }).click();
         await expect(editing(owner).getByText('Draft saved. Published work unchanged')).toBeVisible();
-        const refreshed = await request.get('/api/draft', { headers: headers.owner });
+        const refreshed = await request.get('/api/draft', { headers: identities.owner });
         expect(refreshed.headers()['draft-etag']).toBe('"2"');
         const stored: unknown = await refreshed.json();
         expect(stored).toMatchObject({ portfolio: { entries: [{ title: 'Harbour Library' }] } });
         expect(stored).not.toHaveProperty('portfolio.name');
     });
 
-    it('gives back the edits of a tab that went without saving, over a newer draft as well, until they are saved or discarded', { tag: ['@engines', '@webkit'] }, async ({ owner, request, app: { headers } }) => {
+    it('gives back the edits of a tab that went without saving, over a newer draft as well, until they are saved or discarded', { tag: ['@engines', '@webkit'] }, async ({ owner, request }) => {
         const reopen = async (tab: Page) => {
             const next = await tab.context().newPage();
             await tab.close();
@@ -693,7 +690,7 @@ it.describe('first draft', () => {
         await expect(editing(restored).getByText('Unsaved edits restored from this device')).toBeVisible();
         await expect(editing(restored).getByRole('alert')).toBeHidden();
 
-        expect(await request.put('/api/draft', { headers: { ...headers.owner, ...headers.sameOrigin, ...UNREVISED }, data: { name: 'Second tab' } }).then((response) => response.status())).toBe(204);
+        expect(await request.put('/api/draft', { headers: { ...identities.write, 'if-match': '"0"' }, data: { name: 'Second tab' } }).then((response) => response.status())).toBe(204);
         const behind = await reopen(restored);
         await expect(title(behind)).toBeVisible();
         await expect(editing(behind).getByRole('alert')).toContainText('Draft revision 1 saved in another tab');

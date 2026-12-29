@@ -4,7 +4,7 @@ import { exactRegex, makeIdFiltersToMatchWithQuery } from '@rolldown/pluginutils
 import { Result } from 'effect';
 import { Features, transform } from 'lightningcss';
 import type { Plugin } from 'vite';
-import type { Theme } from '#/theme';
+import { Theme } from '#/theme';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -12,7 +12,7 @@ const stylesheet = `virtual:${manifest.name}/theme.css`;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const uiVite = (theme: Theme): Plugin => {
+const uiVite = (theme: Theme = Theme.of({})): Plugin => {
     const css = theme.toCss();
     return {
         name: `${manifest.name}/theme`,

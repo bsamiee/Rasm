@@ -67,8 +67,8 @@ describe('openCommandPalette', () => {
     it.effect(
         'tells who opened it which command ran, or none',
         Effect.fnUntraced(function* () {
-            const { root, overlay, provide, press } = yield* TestApp.headless(OpenTuiPlay.make(App, { populated: true }), STAGE);
-            const opened = provide(openCommandPalette({ title: 'Commands' }).pipe(Effect.forkChild({ startImmediately: true })));
+            const { root, overlay, fork, press } = yield* TestApp.headless(OpenTuiPlay.make(App, { populated: true }), STAGE);
+            const opened = fork(openCommandPalette({ title: 'Commands' }));
             const first = yield* opened;
             yield* overlay.type('ship');
             yield* press('return');

@@ -44,9 +44,7 @@ interface Policy<S extends Schema.Top, K> {
     readonly origin: string | undefined;
 }
 
-const CurrentAttempt = Context.Reference('@rasm/webhooks/sender/CurrentAttempt', {
-    defaultValue: () => HttpClient.makeWith((): Effect.Effect<HttpClientResponse.HttpClientResponse, HttpClientError.HttpClientError | SigningError> => Effect.die(new Cause.IllegalArgumentError('the client of a sender sends its deliveries alone')), Effect.succeed),
-});
+const CurrentAttempt = Context.Reference<HttpClient.HttpClient.With<HttpClientError.HttpClientError | SigningError>['execute']>('@rasm/webhooks/sender/CurrentAttempt', { defaultValue: () => () => Effect.die(new Cause.IllegalArgumentError('the client of a sender sends its deliveries alone')) });
 
 class Sender<S extends Schema.Top = Schema.Top, K = never, E = never, R = never> {
     static readonly metrics = new OperationMetrics({
@@ -57,9 +55,9 @@ class Sender<S extends Schema.Top = Schema.Top, K = never, E = never, R = never>
     });
 
     static readonly make = <Payload extends Schema.Top, Key>(policy: Policy<Payload, Key>) =>
-        new Sender<Payload, Key, HttpClientError.HttpClientError | SigningError>(
+        new Sender(
             policy,
-            HttpClient.makeWith((request: Effect.Effect<HttpClientRequest.HttpClientRequest>) => Effect.flatMap(Effect.all([CurrentAttempt, request]), ([attempt, outgoing]) => attempt.execute(outgoing)), Effect.succeed),
+            HttpClient.makeWith((request: Effect.Effect<HttpClientRequest.HttpClientRequest>) => CurrentAttempt.use((execute) => Effect.flatMap(request, execute)), Effect.succeed),
         );
 
     readonly #policy: Policy<S, K>;
@@ -101,27 +99,23 @@ class Sender<S extends Schema.Top = Schema.Top, K = never, E = never, R = never>
         outgoing: Outgoing<S['Type']>,
         { concurrency = 8 }: { readonly concurrency?: number | 'unbounded' | undefined } = {},
     ): Effect.Effect<{ readonly id: string; readonly outcomes: readonly { readonly subscriber: Sub; readonly outcome: Result.Result<HttpClientResponse.HttpClientResponse, E | CryptoError.CryptoError> }[] }, CryptoError.CryptoError | Schema.SchemaError, R | S['EncodingServices']> {
-        const type = this.#policy.endpoint.eventType?.(outgoing.event, Headers.fromInput(outgoing.headers));
+        const headers = Headers.fromInput(outgoing.headers);
+        const type = this.#policy.endpoint.eventType?.(outgoing.event, headers);
         const matchingSubscribers = subscribers.filter(({ eventTypes }) => eventTypes?.some((name) => name === type) ?? true);
-        return Effect.flatMap(this.#message(outgoing), (message) =>
-            Effect.forEach(
-                matchingSubscribers,
-                (subscriber) =>
-                    this.#deliver(subscriber, Effect.succeed(message)).pipe(
-                        Effect.result,
-                        Effect.map((outcome) => ({ subscriber, outcome })),
-                    ),
-                { concurrency },
-            ).pipe(Effect.map((outcomes) => ({ id: message.id, outcomes }))),
-        );
+        return Effect.flatMap(this.#message(outgoing, headers), (message) => {
+            const encoded = Effect.succeed(message);
+            const send = (subscriber: Sub) => Effect.map(Effect.result(this.#deliver(subscriber, encoded)), (outcome) => ({ subscriber, outcome }));
+            return Effect.map(Effect.forEach(matchingSubscribers, send, { concurrency }), (outcomes) => ({ id: message.id, outcomes }));
+        });
     }
 
     #signer({ secrets }: Destination<K>) {
         return secrets === undefined ? Effect.succeed(this.#policy.signer) : this.#policy.loadSigner(secrets);
     }
 
-    #message({ id, event, headers }: Outgoing<S['Type']>) {
-        return Effect.all({ id: id === undefined ? this.generateId() : Effect.succeed(id), content: this.#policy.endpoint.encode(event) }).pipe(Effect.map((message) => ({ id: message.id, body: message.content.body, headers: Headers.merge(Headers.fromInput(headers), Headers.fromInput(message.content.headers)) })));
+    #message(outgoing: Outgoing<S['Type']>, headers = Headers.fromInput(outgoing.headers)) {
+        const { id, event } = outgoing;
+        return Effect.zipWith(id === undefined ? this.generateId() : Effect.succeed(id), this.#policy.endpoint.encode(event), (messageId, content) => ({ id: messageId, body: content.body, headers: Headers.merge(headers, Headers.fromInput(content.headers)) }));
     }
 
     #post({ url, headers }: Destination<K>, message: Pick<Message, 'body' | 'headers'>) {
@@ -141,7 +135,7 @@ class Sender<S extends Schema.Top = Schema.Top, K = never, E = never, R = never>
     #exchange(request: HttpClientRequest.HttpClientRequest, { egress = this.#policy.egress, timeout = this.#policy.timeout }: Destination<K>, sign: (request: HttpClientRequest.HttpClientRequest) => Effect.Effect<HttpClientRequest.HttpClientRequest, SigningError>) {
         const { http } = this.#policy;
         const signing = HttpClient.makeWith((outgoing: Effect.Effect<HttpClientRequest.HttpClientRequest>) => outgoing.pipe(Effect.flatMap(sign), Effect.flatMap(http.execute)), Effect.succeed);
-        return Effect.provideService(this.#client.execute(request), CurrentAttempt, egress.client(signing).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk));
+        return Effect.provideService(this.#client.execute(request), CurrentAttempt, egress.client(signing).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk).execute);
     }
 
     // --- [AGREEMENT]

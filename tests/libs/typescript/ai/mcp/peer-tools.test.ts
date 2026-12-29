@@ -53,7 +53,7 @@ const connectPeer = Effect.fnUntraced(function* ({
     const { client } = yield* SampleServer.connect(proxy);
     yield* SampleServer.awaitListing(client, SampleServer.names(client), Array.contains('unique'));
     const [line] = SampleServer.lines(yield* client.callTool({ name: 'test_simple_text', arguments: {} }));
-    return { client, handle: yield* Effect.fromOption(SampleServer.readHandle(line)), calls, peers, connect, events };
+    return { client, handle: yield* SampleServer.readHandle(line), calls, peers, connect, events };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -109,45 +109,41 @@ describe('linked plugin', () => {
     );
 
     it.effect('delivers a peer event with its source and detail in the next handle response', () =>
-        SampleServer.withSupervisor(
-            Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
-                const { client, handle, events } = yield* connectPeer();
-                yield* Queue.offer(events, { name: 'sampled', target: Option.some('drawing'), detail: Option.some({ count: 4 }) });
-                yield* settle;
-                const result = yield* client.callTool({ name: 'test_value', arguments: { handle, value: 'next' } });
-                const [line, value] = SampleServer.lines(result);
-                assert.deepStrictEqual([yield* Schema.decodeUnknownEffect(Notice)(line), value], [{ notices: [{ upstream: 'ext in Host', event: 'sampled', target: 'drawing', detail: { count: 4 } }] }, 'next']);
-            }),
-        ),
+        SampleServer.withSupervisor(function* (settle) {
+            const { client, handle, events } = yield* connectPeer();
+            yield* Queue.offer(events, { name: 'sampled', target: Option.some('drawing'), detail: Option.some({ count: 4 }) });
+            yield* settle;
+            const result = yield* client.callTool({ name: 'test_value', arguments: { handle, value: 'next' } });
+            const [line, value] = SampleServer.lines(result);
+            assert.deepStrictEqual([yield* Schema.decodeUnknownEffect(Notice)(line), value], [{ notices: [{ upstream: 'ext in Host', event: 'sampled', target: 'drawing', detail: { count: 4 } }] }, 'next']);
+        }),
     );
 
     it.effect('chooses between peers with the same tool name using the given destination', () =>
-        SampleServer.withSupervisor(
-            Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
-                const options = yield* Ref.make<readonly string[]>([]);
-                const { client, handle, peers, connect, calls } = yield* connectPeer({
-                    route: (offers, args) =>
-                        Ref.set(
-                            options,
-                            offers.map(({ peer }) => peer),
-                        ).pipe(
-                            Effect.andThen(
-                                Effect.fromOption(
-                                    Array.findFirst(offers, ({ peer }) => peer === args['destination']),
-                                    () => McpSchema.InvalidParams.make({ message: `unique: no peer named so, serving in ${offers.map(({ peer }) => peer).join(', ')}` }),
-                                ),
+        SampleServer.withSupervisor(function* (settle) {
+            const options = yield* Ref.make<readonly string[]>([]);
+            const { client, handle, peers, connect, calls } = yield* connectPeer({
+                route: (offers, args) =>
+                    Ref.set(
+                        options,
+                        offers.map(({ peer }) => peer),
+                    ).pipe(
+                        Effect.andThen(
+                            Effect.fromOption(
+                                Array.findFirst(offers, ({ peer }) => peer === args['destination']),
+                                () => McpSchema.InvalidParams.make({ message: `unique: no peer named so, serving in ${offers.map(({ peer }) => peer).join(', ')}` }),
                             ),
                         ),
-                });
-                const own = yield* SubscriptionRef.get(peers);
-                yield* SubscriptionRef.set(peers, [...own, yield* connect('other', 'Second')]);
-                yield* settle;
-                const refusal = yield* client.callTool({ name: 'unique', arguments: { handle, destination: 'Ghost' } });
-                assert.deepStrictEqual([refusal.isError, SampleServer.lines(refusal), yield* Ref.get(calls)], [true, ['unique: no peer named so, serving in Host, Second'], []]);
-                const selected = yield* client.callTool({ name: 'unique', arguments: { handle, destination: 'Second' } });
-                assert.deepStrictEqual([selected.isError, SampleServer.lines(selected), yield* Ref.get(calls), (yield* Ref.get(options)).toSorted()], [false, ['other', 'first block', 'second block'], ['other'], ['Host', 'Second']]);
-            }),
-        ),
+                    ),
+            });
+            const own = yield* SubscriptionRef.get(peers);
+            yield* SubscriptionRef.set(peers, [...own, yield* connect('other', 'Second')]);
+            yield* settle;
+            const refusal = yield* client.callTool({ name: 'unique', arguments: { handle, destination: 'Ghost' } });
+            assert.deepStrictEqual([refusal.isError, SampleServer.lines(refusal), yield* Ref.get(calls)], [true, ['unique: no peer named so, serving in Host, Second'], []]);
+            const selected = yield* client.callTool({ name: 'unique', arguments: { handle, destination: 'Second' } });
+            assert.deepStrictEqual([selected.isError, SampleServer.lines(selected), yield* Ref.get(calls), (yield* Ref.get(options)).toSorted()], [false, ['other', 'first block', 'second block'], ['other'], ['Host', 'Second']]);
+        }),
     );
 
     it.live(

@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { Format } from '@rasm/intl/format';
-import { BigDecimal, ByteSize, DateTime, Duration, Option, Schema } from 'effect';
+import { BigDecimal, ByteSize, DateTime, Duration, Option, Schema, Struct } from 'effect';
 import { vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -105,12 +105,10 @@ it.prop(
     'shows the digits a format or a call asks for, as Intl alone does',
     {
         amount: Schema.Finite.check(Schema.isBetween({ minimum: -1e7, maximum: 1e7 })),
-        kind: Schema.Literals(['decimal', 'percent', 'money', 'compact']),
+        kind: Schema.Literals(Struct.keys(KINDS)),
         digits: Schema.Struct({
-            minimumFractionDigits: Schema.optionalKey(Schema.Literals([0, 1, 2, 3])),
-            maximumFractionDigits: Schema.optionalKey(Schema.Literals([0, 1, 2, 3])),
-            minimumSignificantDigits: Schema.optionalKey(Schema.Literals([1, 2, 3, 4])),
-            maximumSignificantDigits: Schema.optionalKey(Schema.Literals([1, 2, 3, 4])),
+            ...Struct.Record(['minimumFractionDigits', 'maximumFractionDigits'], Schema.optionalKey(Schema.Literals([0, 1, 2, 3]))),
+            ...Struct.Record(['minimumSignificantDigits', 'maximumSignificantDigits'], Schema.optionalKey(Schema.Literals([1, 2, 3, 4]))),
             roundingIncrement: Schema.optionalKey(Schema.Literals([1, 5, 25])),
             roundingPriority: Schema.optionalKey(Schema.Literals(['auto', 'morePrecision', 'lessPrecision'])),
         }).check(Schema.isMinProperties(1)),

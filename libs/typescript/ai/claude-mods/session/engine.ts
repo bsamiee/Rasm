@@ -1,5 +1,5 @@
 import type { AgentSpawnArgs, Args, ClassifyOptions, CommandSpec, EngineInterface, Frozen, HttpInit, ToolSpec, UiLogOptions } from 'claude-code';
-import { Array, Boolean, Cause, Config, ConfigProvider, Context, Effect, FiberSet, Formatter, flow, HashSet, Option, Predicate, PubSub, Record, Ref, Schema, Struct, SubscriptionRef } from 'effect';
+import { Array, Cause, Config, ConfigProvider, Context, Effect, FiberSet, Formatter, flow, HashSet, Option, Predicate, PubSub, Record, Ref, Schema, Struct, SubscriptionRef } from 'effect';
 import { ModError } from '#/errors';
 import type { makeCalls } from '#/host/make-calls';
 import { SessionState } from '#/host/session-state';
@@ -48,8 +48,8 @@ class Engine extends Context.Service<Engine>()('@rasm/claude-mods/session/engine
             },
             session: {
                 ...calls.session,
-                onCompact: addHandler(compactions, 'work after a compaction failed'),
-                onEnd: addHandler(endings, 'work at the end of the session failed'),
+                onCompact: compactions.subscribe,
+                onEnd: endings.subscribe,
                 waitUntil: <A, E, R>(work: Effect.Effect<A, E, R>, { label }: { readonly label: string }) =>
                     Effect.flatMap(FiberSet.runtimePromise(background)<R>(), (run) => {
                         const logged = Effect.catchCause(work, (cause) => Effect.andThen(Effect.logWarning(`${label} failed`, cause), Cause.hasInterruptsOnly(cause) ? Effect.void : log(`${label} failed: ${Cause.prettyErrors(cause).map(Struct.get('message')).join('; ')}`)));
@@ -66,17 +66,7 @@ class Engine extends Context.Service<Engine>()('@rasm/claude-mods/session/engine
             autoMemory: Effect.all(
                 { disabled: Effect.flatMap(calls.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY(), readFlag), safeMode: Effect.flatMap(calls.env.CLAUDE_CODE_SAFE_MODE(), readFlag), enabled: calls.settings.read({ key: 'autoMemoryEnabled' }), directory: calls.settings.read({ key: 'autoMemoryDirectory' }) },
                 { concurrency: 'unbounded' },
-            ).pipe(
-                Effect.map(({ disabled, safeMode, enabled, directory }) => ({
-                    isEnabled:
-                        !Option.contains(safeMode, true) &&
-                        disabled.pipe(
-                            Option.map(Boolean.not),
-                            Option.getOrElse(() => enabled !== false),
-                        ),
-                    directory: Option.liftPredicate(directory, Predicate.isString),
-                })),
-            ),
+            ).pipe(Effect.map(({ disabled, safeMode, enabled, directory }) => ({ isEnabled: !Option.contains(safeMode, true) && !Option.getOrElse(disabled, () => enabled === false), directory: Option.liftPredicate(directory, Predicate.isString) }))),
         };
     }),
 }) {
@@ -88,14 +78,6 @@ class Engine extends Context.Service<Engine>()('@rasm/claude-mods/session/engine
 const decodeLaunched = Schema.decodeUnknownEffect(Launched);
 const flag = Config.Boolean();
 const readFlag = (value: string | undefined) => Effect.option(flag.parse(ConfigProvider.fromUnknown(value)));
-
-const addHandler =
-    <A>(handlers: Ref.Ref<HashSet.HashSet<(fact: A) => Effect.Effect<void>>>, message: string) =>
-    <R>(run: (fact: A) => Effect.Effect<unknown, object, R>) =>
-        Effect.flatMap(Effect.context<R>(), (context) => {
-            const handler = (fact: A) => run(fact).pipe(Effect.ignore({ log: 'Warn', message }), Effect.provideContext(context));
-            return Effect.acquireRelease(Ref.update(handlers, HashSet.add(handler)), () => Ref.update(handlers, HashSet.remove(handler)));
-        });
 
 const registerAll = <Spec extends object>(specs: Record.ReadonlyRecord<string, Spec>, register: (spec: NoInfer<Spec> & { readonly name: string }) => Effect.Effect<string, ModError>) =>
     Effect.all(

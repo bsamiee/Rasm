@@ -16,21 +16,18 @@ const Key = Schema.NonEmptyArray(Schema.Literals(['a', 'b', '/'])).check(Schema.
 
 const nameOf = ObjectStorage.Entry.match({ Folder: Struct.get('prefix'), Object: ({ info }) => info.key });
 
-const observe = (prefix: string) =>
-    ObjectStorage.use((storage) =>
-        Stream.runCollect(storage.list({ prefix })).pipe(
-            Effect.flatMap(
-                Effect.forEach(({ key, etag }) =>
-                    storage.get(key).pipe(
-                        Effect.flatMap(({ bytes }) => bytes),
-                        Effect.map((body) => [key, { body, etag }] as const),
-                    ),
-                ),
-            ),
-            Effect.map(Record.fromEntries),
-            Effect.orDie,
+const observe = Effect.fnUntraced(function* (prefix: string) {
+    const storage = yield* ObjectStorage;
+    return yield* storage.list({ prefix }).pipe(
+        Stream.mapEffect(
+            Effect.fnUntraced(function* ({ key, etag }) {
+                const { bytes } = yield* storage.get(key);
+                return { key, etag, body: yield* bytes };
+            }),
         ),
+        Stream.runCollect,
     );
+}, Effect.orDie);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

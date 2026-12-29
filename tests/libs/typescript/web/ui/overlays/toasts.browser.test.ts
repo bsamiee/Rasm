@@ -31,8 +31,6 @@ const waitForAnimations = Effect.andThen(
     Effect.suspend(() => animationsOf(document.body).finish),
 );
 
-const click = (name: string) => Effect.promise(() => getButton(name).click());
-
 const swipe = Effect.fnUntraced(function* (name: string, offsets: Array.NonEmptyReadonlyArray<number>, pause: number) {
     const swipeArea = getToast(name).element().querySelector('.part-Toasts-swipe-area');
     assert.isNotNull(swipeArea);
@@ -100,13 +98,13 @@ it.live(
 it.live(
     'keeps the element of a toast that grows',
     Effect.fnUntraced(function* () {
-        yield* openCase(ToastsCases.page);
-        yield* click('rename');
+        const { pressButton } = yield* openCase(ToastsCases.page);
+        yield* pressButton('rename');
         yield* waitForToast('Sheet renamed');
         yield* waitForAnimations;
         const element = getToast('Sheet renamed').element();
         const { top, bottom } = element.getBoundingClientRect();
-        yield* click('explain');
+        yield* pressButton('explain');
         yield* Effect.promise(() => expect.element(page.getByText('title blocks', { exact: false }).first()).toBeVisible());
         yield* Effect.promise(() => expect.poll(() => Math.abs(element.getBoundingClientRect().bottom - bottom)).toBeLessThan(1));
         assert.strictEqual(getToast('Sheet renamed').element(), element);
@@ -120,8 +118,8 @@ it.live.each([
 ] as const)(
     'goes with a $way swipe to its own side and says so',
     Effect.fnUntraced(function* ({ offsets, pause }) {
-        yield* openCase(ToastsCases.page);
-        yield* click('remove');
+        const { pressButton } = yield* openCase(ToastsCases.page);
+        yield* pressButton('remove');
         yield* waitForToast('Sheet removed');
         yield* waitForAnimations;
         yield* swipe('Sheet removed', offsets, pause);
@@ -137,8 +135,8 @@ it.live.each([
 ] as const)(
     'comes back from $way',
     Effect.fnUntraced(function* ({ offsets, pause }) {
-        yield* openCase(ToastsCases.page);
-        yield* click('remove');
+        const { pressButton } = yield* openCase(ToastsCases.page);
+        yield* pressButton('remove');
         yield* waitForToast('Sheet removed');
         yield* waitForAnimations;
         const card = getToast('Sheet removed').element().querySelector('.part-ToastProvider-content');
@@ -153,8 +151,8 @@ it.live.each([
 it.live(
     'lets a mouse select its text',
     Effect.fnUntraced(function* () {
-        const { pointer, coordsIn } = yield* openCase(ToastsCases.page);
-        yield* click('export');
+        const { pointer, coordsIn, pressButton } = yield* openCase(ToastsCases.page);
+        yield* pressButton('export');
         yield* waitForToast('Export finished');
         yield* waitForAnimations;
         const text = page.getByText('Twelve sheets', { exact: false }).first();
@@ -168,8 +166,8 @@ it.live(
 it.live(
     'is entered by F6, left by Escape, and gives focus back',
     Effect.fnUntraced(function* () {
-        const { keyboard, expectFocus } = yield* openCase(ToastsCases.page);
-        yield* click('remove');
+        const { keyboard, expectFocus, pressButton } = yield* openCase(ToastsCases.page);
+        yield* pressButton('remove');
         yield* waitForToast('Sheet removed');
         yield* waitForAnimations;
         yield* keyboard('{F6}');
@@ -186,8 +184,8 @@ it.live(
 it.live.each([{ way: 'the pointer rests on it' }, { way: 'the keyboard is in it' }] as const)(
     'stays while $way, and goes after that',
     Effect.fnUntraced(function* ({ way }) {
-        const { keyboard, pointer, coordsIn } = yield* openCase(ToastsCases.page);
-        yield* click('copy');
+        const { keyboard, pointer, coordsIn, pressButton } = yield* openCase(ToastsCases.page);
+        yield* pressButton('copy');
         yield* waitForToast('Link copied');
         yield* way === 'the keyboard is in it' ? keyboard('{F6}') : Effect.promise(() => getToast('Link copied').hover());
         yield* Effect.promise(() => vi.waitUntil(() => document.querySelector('.part-Toasts[data-expanded]') !== null));
@@ -201,15 +199,15 @@ it.live.each([{ way: 'the pointer rests on it' }, { way: 'the keyboard is in it'
 it.live(
     'gives a sign when it is posted again, and a card of its own to an id that returns',
     Effect.fnUntraced(function* () {
-        yield* openCase(ToastsCases.page);
-        yield* click('rename');
+        const { pressButton } = yield* openCase(ToastsCases.page);
+        yield* pressButton('rename');
         yield* waitForToast('Sheet renamed');
         yield* waitForAnimations;
         const first = getToast('Sheet renamed').element();
-        yield* click('rename');
+        yield* pressButton('rename');
         yield* Effect.promise(() => vi.waitUntil(() => first.getAnimations({ subtree: true }).length > 0));
         yield* waitForAnimations;
-        yield* click('replace');
+        yield* pressButton('replace');
         yield* Effect.promise(() => vi.waitUntil(() => !first.isConnected));
         yield* waitForToast('Sheet renamed');
         assert.lengthOf(document.querySelectorAll('.part-ToastProvider-root'), 1);
@@ -219,8 +217,8 @@ it.live(
 it.live(
     'tells the outcome of running work in the toast that announced it',
     Effect.fnUntraced(function* () {
-        yield* openCase(ToastsCases.page);
-        yield* click('save');
+        const { pressButton } = yield* openCase(ToastsCases.page);
+        yield* pressButton('save');
         yield* waitForToast('Saving drawing');
         const element = getToast('Saving drawing').element();
         yield* waitForToast('Success: Drawing saved');

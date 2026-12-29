@@ -87,6 +87,7 @@ class AutomationRpcs extends RpcGroup.make(
         stream: true,
     }),
 ) {
+    static readonly Timeout = within.schema;
     static readonly Diagnostics = Diagnostics;
     static readonly LaunchEvent = LaunchEvent;
     static readonly LoginSession = LoginSession;

@@ -99,7 +99,11 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
     }
 
     get size(): Box['size'] {
-        return this.canvas().size;
+        return this.#naturalSize();
+    }
+
+    #naturalSize(dpi?: number): Box['size'] {
+        return Option.getOrElse(Length.natural({ width: this.width, height: this.height, viewBox: Option.some(this.viewBox) }, dpi), () => this.viewBox.size);
     }
 
     design(size: Box['size']): Option.Option<Transform> {
@@ -107,7 +111,7 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
     }
 
     canvas(dpi?: number): { readonly viewBox: Box; readonly size: Box['size'] } {
-        const size = Option.getOrElse(Length.natural({ width: this.width, height: this.height, viewBox: Option.some(this.viewBox) }, dpi), () => this.viewBox.size);
+        const size = this.#naturalSize(dpi);
         return { size, viewBox: Option.match(this.design(size), { onNone: () => this.viewBox, onSome: (matrix) => Box.make({ x: 0, y: 0, ...size }).transform(matrix) }) };
     }
 

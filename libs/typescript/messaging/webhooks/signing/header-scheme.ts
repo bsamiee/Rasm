@@ -1,6 +1,6 @@
 import { HttpError } from '@rasm/http/errors';
 import { bodyBytes } from '@rasm/http/message/body-bytes';
-import { Array, Bytes, Cause, Data, DateTime, Duration, Effect, Function, Option, Predicate, Record, Redacted, Result, Schema, SchemaTransformation, String } from 'effect';
+import { Array, Bytes, Cause, Data, DateTime, Duration, Effect, Function, Option, Record, Redacted, Result, Schema, SchemaTransformation, String } from 'effect';
 import { type CryptoError, Digest, Mac, SecureRandom, Signature } from 'effect/crypto';
 import { Base64, type EncodingError, Hex } from 'effect/encoding';
 import { Headers, HttpClientRequest, HttpServerRequest } from 'effect/http';
@@ -10,7 +10,8 @@ import type { SignatureScheme } from '#/signing/signature-scheme';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const encoder = new TextEncoder();
-const textEncoding: ByteEncoding = { encode: (bytes) => new TextDecoder().decode(bytes), decode: (text) => Result.succeed(encoder.encode(text)) };
+const decoder = new TextDecoder();
+const textEncoding: ByteEncoding = { encode: (bytes) => decoder.decode(bytes), decode: (text) => Result.succeed(encoder.encode(text)) };
 const KEY_PREFIXES = { shared: 'whsec_', private: 'whsk_', public: 'whpk_' } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -20,13 +21,6 @@ type Ed25519Key = Signature.PrivateKey<Signature.Ed25519> | Signature.PublicKey<
 interface ByteEncoding {
     readonly encode: (bytes: Uint8Array) => string;
     readonly decode: (text: string) => Result.Result<Uint8Array, EncodingError.EncodingError>;
-}
-interface ReceivedSignature {
-    readonly nonce: string | undefined;
-    readonly issued: Option.Option<DateTime.Utc>;
-    readonly content: Uint8Array;
-    readonly signatures: readonly { readonly label: string | undefined; readonly bytes: Uint8Array }[];
-    readonly credentialInUrl: boolean;
 }
 interface Layout {
     readonly signatureHeader: string;
@@ -63,7 +57,7 @@ class HeaderScheme<in K, out R> extends Data.Class<Layout & { readonly loadKey: 
             ...HeaderScheme.standard,
             content: { prefix: id },
             loadKey: Effect.fnUntraced(function* (secret: Secret | Ed25519Key) {
-                const standardKey = Redacted.isRedacted(secret) ? yield* decodeStandardKey(Redacted.value(secret)) : secret;
+                const standardKey = yield* decodeStandardKey(secret);
                 const [digest, signer] = yield* Effect.all([Digest.Digest, Signature.Signature]);
                 const ed25519 = Mac.isKey(standardKey) ? yield* SigningKey.invalidKeyError(`expected ${KEY_PREFIXES.private} private or ${KEY_PREFIXES.public} public key, received shared secret`) : standardKey;
                 const publicKey = Signature.isPrivateKey(ed25519) ? yield* signer.publicKeyOf(ed25519) : ed25519;
@@ -89,28 +83,20 @@ class HeaderScheme<in K, out R> extends Data.Class<Layout & { readonly loadKey: 
 
     static readonly firstOf = <Key, Services>(...choices: Array.NonEmptyReadonlyArray<{ readonly scheme: HeaderScheme<Key, Services>; readonly accepts?: ((secret: Key) => boolean) | undefined }>): SignatureScheme<Key, Services> => {
         const loadEach = <A>(secrets: Array.NonEmptyReadonlyArray<Key>, load: (scheme: HeaderScheme<Key, Services>, accepted: Array.NonEmptyReadonlyArray<Key>) => Effect.Effect<A, CryptoError.CryptoError, Services>) =>
-            Effect.forEach(choices, ({ scheme, accepts = Function.constTrue }) => Array.match(secrets.filter(accepts), { onEmpty: () => Effect.succeed([]), onNonEmpty: (accepted) => Effect.map(load(scheme, accepted), (operations) => [{ ...operations, signatureHeader: scheme.signatureHeader }]) })).pipe(
-                Effect.map(Array.flatten),
+            Effect.forEach(choices, ({ scheme, accepts = Function.constTrue }) => Array.match(secrets.filter(accepts), { onEmpty: () => Effect.succeedNone, onNonEmpty: (accepted) => Effect.map(load(scheme, accepted), (operations) => Option.some({ ...operations, signatureHeader: scheme.signatureHeader })) })).pipe(
+                Effect.map(Array.getSomes),
                 Effect.filterOrFail(Array.isArrayNonEmpty, () => SigningKey.invalidKeyError('no scheme takes any of the secrets')),
             );
         return {
             loadSigner: (secrets) =>
                 Effect.map(
                     loadEach(secrets, (scheme, accepted) => scheme.loadSigner(accepted)),
-                    (signers) => ({
-                        sign: (request, options) =>
-                            Effect.reduce(
-                                signers,
-                                () => request,
-                                (signed, { sign }) => sign(signed, options),
-                            ),
-                        verifyChallenge: signers.map(({ verifyChallenge }) => verifyChallenge).find(Predicate.isNotUndefined),
-                    }),
+                    (signers) => ({ sign: (request, options) => Effect.reduce(signers, Function.constant(request), (signed, { sign }) => sign(signed, options)), verifyChallenge: signers.find(({ verifyChallenge }) => verifyChallenge !== undefined)?.verifyChallenge }),
                 ),
             loadVerifier: (secrets) =>
                 Effect.map(
                     loadEach(secrets, (scheme, accepted) => scheme.loadVerifier(accepted)),
-                    (verifiers) => ({ verify: (request, options) => (verifiers.find(({ signatureHeader }) => request.headers[signatureHeader] !== undefined) ?? verifiers[0]).verify(request, options), answerChallenge: verifiers.map(({ answerChallenge }) => answerChallenge).find(Predicate.isNotUndefined) }),
+                    (verifiers) => ({ verify: (request, options) => (verifiers.find(({ signatureHeader }) => request.headers[signatureHeader] !== undefined) ?? verifiers[0]).verify(request, options), answerChallenge: verifiers.find(({ answerChallenge }) => answerChallenge !== undefined)?.answerChallenge }),
                 ),
         };
     };
@@ -150,11 +136,11 @@ class HeaderScheme<in K, out R> extends Data.Class<Layout & { readonly loadKey: 
                     });
                 }),
                 verifyChallenge: Array.isReadonlyArrayNonEmpty(answers)
-                    ? (challenge: string, answer: string) =>
-                          Effect.map(
-                              Effect.forEach(answers, (derive) => derive(challenge)),
-                              (expected) => expected.some((candidate) => Mac.timingSafeEqual(encoder.encode(answer), encoder.encode(candidate))),
-                          )
+                    ? Effect.fnUntraced(function* (challenge: string, answer: string) {
+                          const expected = yield* Effect.forEach(answers, (derive) => derive(challenge));
+                          const received = encoder.encode(answer);
+                          return expected.some((candidate) => Mac.timingSafeEqual(received, encoder.encode(candidate)));
+                      })
                     : undefined,
             };
         });
@@ -167,16 +153,14 @@ class HeaderScheme<in K, out R> extends Data.Class<Layout & { readonly loadKey: 
                 verify: Effect.fnUntraced({ self: this }, function* (request: HttpServerRequest.HttpServerRequest, { tolerance = Duration.minutes(5) }: { readonly tolerance?: Duration.Duration | undefined } = {}) {
                     const { signatureHeader } = this;
                     const body = new Uint8Array(yield* request.arrayBuffer);
-                    const { nonce, issued, content, signatures, credentialInUrl } = yield* Effect.fromResult(Option.match(Headers.get(request.headers, signatureHeader), { onSome: (header) => this.#read(request.headers, header, body), onNone: () => this.#readUrl(request, body) }));
+                    const { nonce, issued, content, signatures, credentialInUrl } = yield* this.#read(request, body);
                     const isSigner = Effect.fnUntraced(function* (key: SigningKey) {
                         const matches = yield* key.check(content);
-                        const keySignatures = signatures.filter(({ label }) => label === undefined || label === key.label.toLowerCase());
+                        const keyLabel = key.label.toLowerCase();
+                        const keySignatures = signatures.values().filter(({ label }) => label === undefined || label === keyLabel);
                         return Option.isSome(yield* Effect.findFirst(keySignatures, ({ bytes }) => matches(bytes)));
                     });
-                    yield* Effect.flatMap(
-                        Effect.findFirst(keys, isSigner),
-                        Effect.fromOption(() => HttpError.of({ _tag: 'Mismatch' }, signatureHeader)),
-                    );
+                    yield* Effect.fromOption(yield* Effect.findFirst(keys, isSigner), () => HttpError.of({ _tag: 'Mismatch' }, signatureHeader));
                     yield* HttpError.rejectStale(signatureHeader, tolerance, { issued });
                     return { parameters: { nonce }, unsignedId: this.id === undefined || this.id.signed === true ? undefined : request.headers[this.id.header], credentialInUrl };
                 }),
@@ -213,7 +197,21 @@ class HeaderScheme<in K, out R> extends Data.Class<Layout & { readonly loadKey: 
               });
     }
 
-    #read(headers: Headers.Headers, header: string, body: Uint8Array): Result.Result<ReceivedSignature, HttpError> {
+    #read(request: HttpServerRequest.HttpServerRequest, body: Uint8Array) {
+        const { headers } = request;
+        return Option.match(Headers.get(headers, this.signatureHeader), {
+            onNone: () =>
+                HttpServerRequest.toURL(request).pipe(
+                    Option.flatMapNullishOr(({ searchParams }) => (this.queryParam === undefined ? null : searchParams.get(this.queryParam))),
+                    Option.filter(String.isNonEmpty),
+                    Option.map((credential) => ({ nonce: undefined, issued: Option.none<DateTime.Utc>(), content: body, signatures: [{ label: undefined, bytes: encoder.encode(credential) }], credentialInUrl: true })),
+                    Effect.fromOption(() => HttpError.of({ _tag: 'Unsigned' }, this.signatureHeader)),
+                ),
+            onSome: (value) => Effect.fromResult(this.#readHeader(headers, value, body)),
+        });
+    }
+
+    #readHeader(headers: Headers.Headers, header: string, body: Uint8Array) {
         return Result.gen(this, function* () {
             const entries = this.#entries(header);
             const requireText = (subject: string, text: string | undefined) =>
@@ -232,15 +230,6 @@ class HeaderScheme<in K, out R> extends Data.Class<Layout & { readonly loadKey: 
             return { nonce, issued: Option.map(stamp, ({ time }) => time), content, signatures, credentialInUrl: false };
         });
     }
-
-    #readUrl(request: HttpServerRequest.HttpServerRequest, body: Uint8Array): Result.Result<ReceivedSignature, HttpError> {
-        return HttpServerRequest.toURL(request).pipe(
-            Option.flatMapNullishOr(({ searchParams }) => (this.queryParam === undefined ? null : searchParams.get(this.queryParam))),
-            Option.filter(String.isNonEmpty),
-            Option.map((credential) => ({ nonce: undefined, issued: Option.none(), content: body, signatures: [{ label: undefined, bytes: encoder.encode(credential) }], credentialInUrl: true })),
-            Result.fromOption(() => HttpError.of({ _tag: 'Unsigned' }, this.signatureHeader)),
-        );
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -249,18 +238,21 @@ const decodeEpochSeconds = Schema.decodeResult(Schema.FiniteFromString.pipe(Sche
 
 const decodeWith = (encoding: ByteEncoding, text: string) => Effect.mapError(Effect.fromResult(encoding.decode(text)), (cause) => SigningKey.invalidKeyError('key text is malformed', cause));
 
-const decodeStandardKey = (text: string): Effect.Effect<Mac.Key | Ed25519Key, CryptoError.CryptoError> => {
-    const [kind, prefix] = Option.getOrElse(
-        Record.findFirst(KEY_PREFIXES, (candidate) => text.startsWith(candidate)),
-        () => ['shared', ''] as const,
-    );
-    return Effect.flatMap(decodeWith(Base64, text.slice(prefix.length)), (bytes): Effect.Effect<Mac.Key | Ed25519Key, CryptoError.CryptoError> =>
-        ({ shared: () => Mac.key(Mac.hmacSha256, bytes), private: () => Signature.privateKey(Signature.ed25519, bytes), public: () => Signature.publicKey(Signature.ed25519, bytes) })[kind](),
-    );
-};
+const decodeStandardKey = (secret: Secret | Mac.Key | Ed25519Key): Effect.Effect<Mac.Key | Ed25519Key, CryptoError.CryptoError> =>
+    Redacted.isRedacted(secret)
+        ? Effect.gen(function* () {
+              const text = Redacted.value(secret);
+              const [kind, prefix] = Option.getOrElse(
+                  Record.findFirst(KEY_PREFIXES, (candidate) => text.startsWith(candidate)),
+                  Function.constant(['shared', ''] as const),
+              );
+              const bytes = yield* decodeWith(Base64, text.slice(prefix.length));
+              return yield* { shared: () => Mac.key(Mac.hmacSha256, bytes), private: () => Signature.privateKey(Signature.ed25519, bytes), public: () => Signature.publicKey(Signature.ed25519, bytes) }[kind]();
+          })
+        : Effect.succeed(secret);
 
 const loadStandardKey = Effect.fnUntraced(function* (secret: Secret | Mac.Key | Ed25519Key) {
-    const standardKey = Redacted.isRedacted(secret) ? yield* decodeStandardKey(Redacted.value(secret)) : secret;
+    const standardKey = yield* decodeStandardKey(secret);
     return yield* Mac.isKey(standardKey)
         ? SigningKey.macKey(Mac.hmacSha256, standardKey).pipe(
               Effect.flatMap((macKey) => SigningKey.mac('v1', macKey)),

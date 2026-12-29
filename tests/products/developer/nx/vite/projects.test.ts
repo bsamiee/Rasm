@@ -1,5 +1,3 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import process from 'node:process';
 import plugin from '@rasm/nx-vite';
 import { matchError } from '@rasm/testing-nx/match-error';
@@ -12,7 +10,7 @@ import { expect, vi } from 'vitest';
 
 const library = (options: UserConfig = {}) => Formatter.formatJson({ build: { lib: { entry: 'index.ts', name: 'lib' } }, ...options } satisfies UserConfig);
 
-const SETUP = { 'package.json': '{ "name": "repo", "type": "module", "workspaces": ["apps/*"] }', 'package-lock.json': '{}' };
+const install = (workspace: Workspace) => workspace.install(import.meta.resolve('vite/package.json')).write({ 'package.json': '{ "name": "repo", "type": "module", "workspaces": ["apps/*"] }', 'package-lock.json': '{}' });
 
 const CONFIGS = [
     { config: 'a server block and nothing to build', files: { 'vite.config.ts': 'export default { server: { port: 4300 } };\n' }, targets: ['serve'], type: 'lib' },
@@ -29,22 +27,17 @@ const CONFIGS = [
     { config: 'a library whose config refuses serve mode', files: { 'vite.config.ts': `export default ({ command }) => {\n    if (command === 'serve') {\n        throw new Error('builds only');\n    }\n    return ${library()};\n};\n` }, targets: ['build'], type: 'lib' },
 ];
 
-const it = Workspace.it.extend('configured', { scope: 'file' }, ({ fileWorkspace }) => {
-    const projects = Record.fromEntries(CONFIGS.flatMap(({ files }, index) => Record.toEntries<string, string>({ 'project.json': `{ "name": "web-${index}" }`, ...files }).map(([file, text]) => [`apps/web-${index}/${file}`, text] as const)));
-    return fileWorkspace
-        .install(import.meta.resolve('vite/package.json'))
-        .write({ ...SETUP, ...projects })
-        .graph(plugin);
-});
+const it = Workspace.it
+    .extend('installed', ({ workspace }) => install(workspace))
+    .extend('configured', { scope: 'file' }, ({ fileWorkspace }) => {
+        const projects = Record.fromEntries(CONFIGS.flatMap(({ files }, index) => Record.toEntries<string, string>({ 'project.json': `{ "name": "web-${index}" }`, ...files }).map(([file, text]) => [`apps/web-${index}/${file}`, text] as const)));
+        return install(fileWorkspace).write(projects).graph(plugin);
+    });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.beforeEach(({ workspace }) => {
-    workspace.install(import.meta.resolve('vite/package.json')).write(SETUP);
-});
-
-it('makes a project of a config beside a project.json or a package.json the workspaces list, and of no other', async ({ workspace }) => {
-    const graph = await workspace
+it('makes a project of a config beside a project.json or a package.json the workspaces list, and of no other', async ({ installed }) => {
+    const graph = await installed
         .write({
             'apps/listed/package.json': '{ "name": "listed", "type": "module" }',
             'apps/listed/vite.config.ts': `export default ${library()};\n`,
@@ -58,11 +51,11 @@ it('makes a project of a config beside a project.json or a package.json the work
     expect(Record.mapEntries(graph.nodes, ({ data }) => [data.root, 'build' in (data.targets ?? {})])).toStrictEqual({ 'apps/listed': true, 'tools/marked': true });
 });
 
-it('makes a project of an unlisted config once a project.json appears beside it', async ({ workspace }) => {
-    workspace.write({ 'tools/unlisted/package.json': '{ "name": "unlisted", "type": "module" }', 'tools/unlisted/vite.config.ts': `export default ${library()};\n` });
-    const before = await workspace.graph(plugin);
+it('makes a project of an unlisted config once a project.json appears beside it', async ({ installed }) => {
+    installed.write({ 'tools/unlisted/package.json': '{ "name": "unlisted", "type": "module" }', 'tools/unlisted/vite.config.ts': `export default ${library()};\n` });
+    const before = await installed.graph(plugin);
 
-    const after = await workspace.write({ 'tools/unlisted/project.json': '{ "name": "unlisted" }' }).graph(plugin, undefined, before);
+    const after = await installed.write({ 'tools/unlisted/project.json': '{ "name": "unlisted" }' }).graph(plugin, undefined, before);
 
     expect([before, after].map(({ nodes }) => 'build' in (nodes['unlisted']?.data.targets ?? {}))).toStrictEqual([false, true]);
 });
@@ -74,17 +67,17 @@ it.for(CONFIGS.map(({ config, targets, type }, index) => ({ project: `web-${inde
 it.for([
     { refused: 'a config that throws in build mode', config: "throw new Error('config refused');\n", reason: 'config refused' },
     { refused: 'a plugin whose api.nx states a key Nx is told nothing by', config: "export default { plugins: [{ name: 'emits', api: { nx: { output: ['.custom'] } } }] };\n", reason: '"output"' },
-])('refuses $refused, naming the config and the reason, in the error alone', async ({ config, reason }, { workspace }) => {
+])('refuses $refused, naming the config and the reason, in the error alone', async ({ config, reason }, { installed }) => {
     const printed = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
-    const graphed = workspace.write({ 'apps/web/package.json': '{ "name": "web", "type": "module" }', 'apps/web/vite.config.ts': config }).graph(plugin);
+    const graphed = installed.write({ 'apps/web/package.json': '{ "name": "web", "type": "module" }', 'apps/web/vite.config.ts': config }).graph(plugin);
 
     await expect(graphed).rejects.toSatisfy(matchError(new RegExp(String.raw`apps/web/vite\.config\.ts[\s\S]*${RegExp.escape(reason)}`, 'v')));
     expect(printed.mock.calls.filter(([chunk]) => chunk.toString().includes('vite.config.ts'))).toStrictEqual([]);
 });
 
-it('keeps the environment writes of one config from another config and from the inferring process', async ({ workspace }) => {
+it('keeps the environment writes of one config from another config and from the inferring process', async ({ installed }) => {
     const mode = process.env['NODE_ENV'];
-    const graph = await workspace
+    const graph = await installed
         .write({
             'apps/early/package.json': '{ "name": "early", "type": "module" }',
             'apps/early/index.html': '<!doctype html>\n',
@@ -98,30 +91,28 @@ it('keeps the environment writes of one config from another config and from the 
     expect([graph.nodes['late']?.data.targets?.['build']?.outputs, process.env['VITE_OUT'], process.env['NODE_ENV']]).toStrictEqual([['{workspaceRoot}/apps/late/dist'], undefined, mode]);
 });
 
-it('loads the config again only after an edit to a file it loads, reading the new value', async ({ workspace, scratch }) => {
-    const counter = join(scratch('vite-config-'), 'loads');
-    const loads = () => (existsSync(counter) ? readFileSync(counter, 'utf-8').length : 0);
-    const first = await workspace
+it('loads the config again only after an edit to a file it loads, reading the new value', async ({ installed, counter: { loads, source } }) => {
+    const first = await installed
         .write({
             'docs/guide.md': '# Guide\n',
             'tools/vite/base.ts': "export const outDir = 'dist';\n",
             'apps/web/package.json': '{ "name": "web", "type": "module" }',
             'apps/web/index.html': '<!doctype html>\n',
             'apps/web/main.ts': 'export {};\n',
-            'apps/web/vite.config.ts': `import { appendFileSync } from 'node:fs';\nimport { outDir } from '../../tools/vite/base.ts';\n\nappendFileSync(${Formatter.formatJson(counter)}, 'x');\n\nexport default { build: { outDir } };\n`,
+            'apps/web/vite.config.ts': `import { outDir } from '../../tools/vite/base.ts';\n${source}export default { build: { outDir } };\n`,
         })
         .graph(plugin);
 
-    const reused = await workspace.write({ 'docs/guide.md': '# Guide\n\nMore.\n', 'apps/web/main.ts': 'export const changed = 1;\n' }).graph(plugin, undefined, first);
+    const reused = await installed.write({ 'docs/guide.md': '# Guide\n\nMore.\n', 'apps/web/main.ts': 'export const changed = 1;\n' }).graph(plugin, undefined, first);
     const counted = loads();
-    const reloaded = await workspace.write({ 'tools/vite/base.ts': "export const outDir = 'out';\n" }).graph(plugin, undefined, reused);
+    const reloaded = await installed.write({ 'tools/vite/base.ts': "export const outDir = 'out';\n" }).graph(plugin, undefined, reused);
 
     expect([counted, loads()]).toStrictEqual([1, 2]);
     expect([first, reused, reloaded].map(({ nodes }) => nodes['web']?.data.targets?.['build']?.outputs)).toStrictEqual([['{workspaceRoot}/apps/web/dist'], ['{workspaceRoot}/apps/web/dist'], ['{workspaceRoot}/apps/web/out']]);
 });
 
-it('loads a config again whose first load met a module another load still evaluated', async ({ workspace }) => {
-    const graph = await workspace
+it('loads a config again whose first load met a module another load still evaluated', async ({ installed }) => {
+    const graph = await installed
         .write({
             'apps/web/package.json': '{ "name": "web", "type": "module" }',
             'apps/web/index.html': '<!doctype html>\n',

@@ -5,18 +5,7 @@ import { AsyncResult, Atom } from 'effect/reactivity';
 import { UiAtom } from 'effect/ui';
 import { UiError } from '#/errors';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const maxAge = Duration.days(400);
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface Outcome {
-    readonly name: string;
-    readonly failure: Option.Option<UiError>;
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [OPERATIONS] --------------------------------------------------------------------------
 
 const readCookies = (): Readonly<Record<string, string>> => Result.try(() => Cookies.parseHeader(document.cookie)).pipe(Result.getOrElse(Record.empty));
 
@@ -24,7 +13,7 @@ const writeCookie = (name: string, text: string) => {
     const toError = UiError.from({ _tag: 'Rejected' }, name);
     return Result.try({
         try: () => {
-            document.cookie = Cookies.serializeCookie(Cookies.makeCookieUnsafe(name, text, { path: '/', maxAge, sameSite: 'lax' }));
+            document.cookie = Cookies.serializeCookie(Cookies.makeCookieUnsafe(name, text, { path: '/', maxAge: Duration.days(400), sameSite: 'lax' }));
             return readCookies()[name];
         },
         catch: toError,
@@ -48,13 +37,18 @@ const notifyWindows = (name: string) =>
 const withLock =
     (name: string) =>
     <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-        'navigator' in globalThis && 'locks' in navigator ? Effect.flatMap(Effect.context<R>(), (context) => Effect.flatten(Effect.promise((signal) => navigator.locks.request(name, { signal }, () => Effect.runPromiseExit(Effect.provideContext(effect, context)))))) : effect;
+        'navigator' in globalThis && 'locks' in navigator ? Effect.flatMap(Effect.context<R>(), (context) => Effect.flatten(Effect.promise((signal) => navigator.locks.request(name, { signal }, () => Effect.runPromiseExitWith(context)(effect, { signal }))))) : effect;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const cookies = Atom.writable(readCookies, (context, current: Readonly<Record<string, string>>) => context.setSelf(current)).pipe(Atom.keepAlive);
 
 const unsaved = Atom.make<Readonly<Record<string, string>>>({}).pipe(Atom.keepAlive);
+
+interface Outcome {
+    readonly name: string;
+    readonly failure: Option.Option<UiError>;
+}
 
 const writeError: Atom.Writable<Option.Option<UiError>, Outcome> = Atom.writable(
     (): Option.Option<UiError> => Option.none(),
@@ -73,18 +67,21 @@ const makeCookiePreference = <A, I>(name: string, schema: Schema.Codec<A, I>, in
     const codec = schema.pipe(Schema.toCodecJson, Schema.fromJsonString);
     const decode = Schema.decodeUnknownOption(codec);
     const encode = Schema.encodeSync(codec);
-    const decodeCookie = (current: Readonly<Record<string, string>>) =>
-        Record.get(current, name).pipe(
-            Option.flatMap(decode),
-            Option.getOrElse(() => initial),
+    const read = (...sources: readonly Readonly<Record<string, string>>[]) =>
+        Option.getOrElse(
+            Option.flatMap(
+                Array.findFirst(sources, (values) => Record.get(values, name)),
+                decode,
+            ),
+            () => initial,
         );
     return {
         source: cookies,
         value: Atom.writable(
-            (get) => decodeCookie({ ...get(cookies), ...get(unsaved) }),
+            (get) => read(get(unsaved), get(cookies)),
             (context, update: (current: A) => A) => {
                 const sessionValues = context.get(unsaved);
-                const text = encode(update(decodeCookie({ ...context.get(cookies), ...readCookies(), ...sessionValues })));
+                const text = encode(update(read(sessionValues, readCookies(), context.get(cookies))));
                 const failure = writeCookie(name, text);
                 context.set(unsaved, Option.match(failure, { onNone: () => Record.remove(sessionValues, name), onSome: () => ({ ...sessionValues, [name]: text }) }));
                 context.set(cookies, { ...context.get(cookies), ...readCookies() });
@@ -97,7 +94,7 @@ const makeCookiePreference = <A, I>(name: string, schema: Schema.Codec<A, I>, in
 
 const makeStoredPreference = <A, I>(name: string, schema: Schema.Codec<A, I>, initial: A, store: Layer.Layer<KeyValueStore.KeyValueStore>) => {
     const runtime = Atom.runtime(store);
-    const schemaStore = Effect.map(KeyValueStore.KeyValueStore, KeyValueStore.toSchemaStore(schema));
+    const schemaStore = Effect.map(KeyValueStore.KeyValueStore, Function.memoize(KeyValueStore.toSchemaStore(schema)));
     const source = runtime.atom(Effect.flatMap(schemaStore, (entries) => entries.get(name))).pipe(Atom.keepAlive);
     const save = runtime
         .fn(
@@ -107,7 +104,7 @@ const makeStoredPreference = <A, I>(name: string, schema: Schema.Codec<A, I>, in
                     withLock(name),
                     Effect.mapError((cause) => UiError.of({ _tag: Schema.isSchemaError(cause) ? 'Unreadable' : 'Rejected' }, name, cause)),
                     Effect.result,
-                    Effect.tap((result) =>
+                    Effect.flatMap((result) =>
                         Effect.sync(() => {
                             get.set(writeError, { name, failure: Result.getFailure(result) });
                             get.refresh(source);
@@ -118,8 +115,9 @@ const makeStoredPreference = <A, I>(name: string, schema: Schema.Codec<A, I>, in
             { concurrent: true },
         )
         .pipe(Atom.keepAlive);
-    const storedValue = Atom.make((get) =>
-        AsyncResult.value(get(source)).pipe(
+    const storedValue = Atom.map(source, (result) =>
+        result.pipe(
+            AsyncResult.value,
             Option.flatten,
             Option.getOrElse(() => initial),
         ),
@@ -139,14 +137,14 @@ const Preference = {
     initial: (request: Pick<HttpServerRequest.HttpServerRequest, 'cookies'>) => Atom.initialValue(cookies, request.cookies),
     of: <const Name extends string, A, I>(name: Name, { schema, initial, store, sync = false }: { readonly schema: Schema.Codec<A, I>; readonly initial: NoInfer<A>; readonly store?: Layer.Layer<KeyValueStore.KeyValueStore>; readonly sync?: boolean }) => {
         const { source, value } = store === undefined ? makeCookiePreference(name, schema, initial) : makeStoredPreference(name, schema, initial, store);
-        const subscriptions = sync ? [syncWindows(name, source)] : [];
-        const preference = Atom.writable(
-            (get) => {
-                subscriptions.forEach((subscription) => get.mount(subscription));
-                return get(value);
-            },
-            (context, update: (current: A) => A) => context.set(value, update),
-        );
+        const subscription = sync ? syncWindows(name, source) : undefined;
+        const preference =
+            subscription === undefined
+                ? value
+                : Atom.transform(value, (get, atom) => {
+                      get.mount(subscription);
+                      return get(atom);
+                  });
         return UiAtom.share(preference, { name, schema });
     },
 } as const;

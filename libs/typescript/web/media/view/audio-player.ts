@@ -4,7 +4,7 @@ import { SynchronousStream } from '@rasm/web-interaction/synchronous-stream';
 import { Localized } from '@rasm/web-ui/localized';
 import { Array, Duration, Effect, Function, Number, Option, Schema, Stream, Struct } from 'effect';
 import { Command, Component, Mount, Renderer, UiSchema } from 'effect/ui';
-import { Html, HtmlMount } from 'effect/ui/html';
+import { Html } from 'effect/ui/html';
 import { DirectionProvider, Slider } from 'effect/ui/kit';
 import { MediaAsset } from '#/asset';
 import { LoadState } from '#/view/load-state';
@@ -36,15 +36,10 @@ const outline = Function.memoize((peaks: Uint8Array) => {
     return `M${[...edge(1), ...edge(-1).toReversed()].join('L')}Z`;
 });
 
-const awaitSeeked = (track: HTMLAudioElement) =>
-    Effect.callback<void>((resume, signal) => {
-        track.addEventListener('seeked', () => (track.seeking ? undefined : resume(Effect.void)), { signal });
-    });
-
 const Seek = Command.make('AudioSeek', { args: position, mode: 'switch' }, ({ time }) =>
     Renderer.Refs.use((refs) => refs.lookup(Track)).pipe(
         Effect.flatMap(Effect.fromOption),
-        Effect.flatMap((track) => Playback.seek(track, track.currentSrc, time).pipe(Effect.andThen(awaitSeeked(track)))),
+        Effect.flatMap((track) => Playback.seek(track, track.currentSrc, time)),
         Effect.as(Message.Arrived({ time })),
         Effect.orElseSucceed(() => Component.noop),
     ),
@@ -58,29 +53,29 @@ const WaveformDrag = Mount.makeStream('WaveformDrag', { args: { isDragging: Sche
 );
 
 const AudioPlayback = Mount.makeStream('AudioPlayback', { args: { active: Schema.Boolean } }, (node: HTMLAudioElement, _args, changes) =>
-    SynchronousStream.merge<typeof Message.Type | Component.Noop, never, never>([
-        HtmlMount.onScreen(node, {}).pipe(Stream.filter(Function.identity), Stream.take(1), Stream.as(Message.Revealed())),
+    SynchronousStream.merge<typeof Message.Type>([
+        Stream.as(LoadState.firstReveal(node), Message.Revealed()),
         Stream.sync(() => Message.Progressed({ time: node.currentTime })),
         Stream.map(Playback.stream(node), (event) => Message.Heard({ event })),
-        changes.pipe(
-            Stream.filter(({ active }) => !active),
-            Stream.tap(() => Effect.sync(() => node.pause())),
-            Stream.as(Component.noop),
-        ),
-        Stream.fromEventListener(node, 'error', { capture: true }).pipe(Stream.take(1), Stream.as(Message.FailedLoad())),
+        Stream.mapEffect(
+            Stream.filter(changes, ({ active }) => !active),
+            () => Effect.sync(() => node.pause()),
+        ).pipe(Stream.drain),
+        LoadState.failed(node),
     ]),
 );
 
 const AudioPlayer = Html.component({
     name: 'AudioPlayer',
     props: Schema.Struct({ id: Schema.optionalKey(Schema.NonEmptyString), audio: Schema.Struct(Struct.pick(MediaAsset.cases.audio.fields, ['duration', 'peaks'])), src: Schema.String, label: Schema.NonEmptyString, active: Schema.optionalKey(Schema.Boolean), step: stepSize, largeStep: stepSize }),
-    model: Schema.Struct({ ...LoadState.fields, revealed: Schema.Boolean, time: Schema.Finite, requested: Schema.Option(Schema.Struct({ ...position, isReleased: Schema.Boolean })) }),
+    model: Schema.Struct({ ...LoadState.fields, revealed: Schema.Boolean, time: Schema.Finite, requested: Schema.Option(Schema.Union([Message.cases.Dragged, Message.cases.Released])) }),
     message: Message,
     events: Playback,
     reads: Localized.reads,
 }).make({
     init: () => ({ ...LoadState.initial, revealed: false, time: 0, requested: Option.none() }),
     onPropsChange: LoadState.reload(Struct.get('src')),
+    subscriptions: ({ model }) => [LoadState.reconnected(model)],
     update: ($, message) =>
         Message.matchOrElse(
             message,
@@ -88,10 +83,10 @@ const AudioPlayer = Html.component({
                 Revealed: () => $.evolve({ revealed: true }),
                 Heard: ({ event }) => $.evolve(Playback.guards.Progressed(event) ? { time: event.time } : {}).emit(event),
                 Progressed: ({ time }) => $.evolve({ time }),
-                Dragged: ({ time }) => $.evolve({ requested: Option.some({ time, isReleased: false }) }),
-                Released: ({ time }) => $.evolve({ requested: Option.some({ time, isReleased: true }) }).run(Seek.make({ time })),
-                EndedDrag: () => $.evolve({ requested: Option.filter(({ isReleased }) => isReleased) }),
-                Arrived: ({ time }) => (Option.exists($.model.requested, (request) => request.isReleased && request.time === time) ? $.evolve({ time, requested: Option.none() }) : $.model),
+                Dragged: (request) => $.evolve({ requested: Option.some(request) }),
+                Released: (request) => $.evolve({ requested: Option.some(request) }).run(Seek.make({ time: request.time })),
+                EndedDrag: () => $.evolve({ requested: Option.filter(Message.guards.Released) }),
+                Arrived: ({ time }) => (Option.exists($.model.requested, (request) => Message.guards.Released(request) && request.time === time) ? $.evolve({ time, requested: Option.none() }) : $.model),
             },
             (loading) => $.evolve({ ...LoadState.next($.model, loading), ...(Message.guards.Reloaded(loading) && { requested: Option.none() }) }),
         ),
@@ -99,7 +94,7 @@ const AudioPlayer = Html.component({
         const { id, audio, src, label, active = true } = h.props;
         const text = localization(h.reads.locale);
         const total = Duration.toSeconds(audio.duration);
-        const time = Number.clamp(Option.match(model.requested, { onNone: () => model.time, onSome: Struct.get('time') }), { minimum: 0, maximum: total });
+        const time = Number.clamp(Option.getOrUndefined(model.requested)?.time ?? model.time, { minimum: 0, maximum: total });
         const { step = Number.min(1, total / 100), largeStep = step * 10 } = h.props;
         const waveform = () => {
             const d = outline(audio.peaks);

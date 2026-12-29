@@ -21,9 +21,10 @@ const authorize = Effect.fnUntraced(function* (credentials: Credentials) {
 });
 
 const issue = (request: HttpClientRequest.HttpClientRequest) =>
-    HttpClient.execute(request).pipe(
+    HttpClient.HttpClient.use((client) => HttpClient.withScope(client).execute(request)).pipe(
         Effect.flatMap(HttpClientResponse.filterStatusOk),
         Effect.flatMap(HttpClientResponse.schemaBodyJson(AccessToken)),
+        Effect.scoped,
         Effect.mapBoth({
             onSuccess: ({ access_token, expires_in }) => ({ sign: HttpClientRequest.bearerToken(access_token), lifetime: expires_in === undefined ? Duration.infinity : Duration.seconds(expires_in * 0.8) }),
             onFailure: (error) => (HttpClientError.isHttpClientError(error) && HttpClient.isTransientError(error) ? error : SchemaRegistryError.of({ _tag: HttpClientError.isHttpClientError(error) && error.reason._tag === 'StatusCodeError' ? 'AccessDenied' : 'Configuration' }, request.url, error)),

@@ -34,14 +34,14 @@ class Parameter extends Data.Class<{ readonly slots: Option.Option<Slots>; reado
 
     static collect(items: readonly Parameter[]): Parameter {
         const texts = Option.all(items.values().map(({ text }) => text));
-        return Option.match(texts, {
-            onNone: () =>
-                Parameter.unknown(
-                    items.values().flatMap(({ origins }) => origins),
-                    true,
-                ),
-            onSome: Parameter.fromItems,
-        });
+        return Option.match(texts, { onNone: () => Parameter.unresolved(items, true), onSome: Parameter.fromItems });
+    }
+
+    static unresolved(values: readonly Parameter[], list = values.some((value) => value.list)): Parameter {
+        return Parameter.unknown(
+            values.values().flatMap(({ origins }) => origins),
+            list,
+        );
     }
 
     // --- [READING]
@@ -92,7 +92,7 @@ class Parameter extends Data.Class<{ readonly slots: Option.Option<Slots>; reado
         return this.#written(
             slots,
             true,
-            entries.map(([, value]) => value),
+            entries.values().map(([, value]) => value),
         );
     }
 
@@ -113,8 +113,8 @@ class Parameter extends Data.Class<{ readonly slots: Option.Option<Slots>; reado
         return this.#with({ slots });
     }
 
-    #written(slots: Option.Option<Slots>, list: boolean, added: readonly Parameter[]): Parameter {
-        const origins = Option.isSome(slots) ? literal : added.reduce((all, value) => HashSet.union(all, value.origins), this.origins);
+    #written(slots: Option.Option<Slots>, list: boolean, added: Iterable<Parameter>): Parameter {
+        const origins = Option.isSome(slots) ? literal : Iterable.reduce(added, this.origins, (all, value) => HashSet.union(all, value.origins));
         return new Parameter({ slots, list, origins, spread: false });
     }
 

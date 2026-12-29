@@ -5,16 +5,18 @@ import { Point } from '@rasm/vector/primitives/point';
 import { Transform } from '@rasm/vector/primitives/transform';
 import { CoordinateSpace } from '@rasm/web-interaction/coordinate-space';
 import { arrowDirection } from '@rasm/web-interaction/keyboard/arrow-direction';
+import { SynchronousStream } from '@rasm/web-interaction/synchronous-stream';
 import { PanZoom } from '@rasm/web-motion/gestures/pan-zoom';
 import { Momentum } from '@rasm/web-motion/momentum';
 import { MotionPolicy } from '@rasm/web-motion/policy';
 import { RubberBand } from '@rasm/web-motion/rubber-band';
 import { Transition } from '@rasm/web-motion/transition';
 import { MotionValue } from '@rasm/web-motion/value';
-import { Array, Effect, Equal, MutableRef, Number, Option, Queue, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Equal, Function, MutableRef, Number, Option, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlKeyboard, HtmlMount, HtmlSubscription } from 'effect/ui/html';
 import { Localized } from '#/localized';
+import { arrowKeys } from '#/pan-zoom/arrow-keys';
 import { PanZoomTransform } from '#/pan-zoom/transform';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -247,32 +249,15 @@ const canPan = (delta: number, { minimum = -Infinity, maximum = Infinity }: type
 
 const canPanToward = ({ x, y }: Point, range: typeof RubberBand.Bounds.Type) => canPan(x, range.x) && canPan(y, range.y);
 
-const Viewport = Mount.makeStream('PanZoomArea', { args: { gesture: PanZoom.Args, isWheelZoom: Schema.Boolean, panRange: RubberBand.Bounds, ...Struct.pick(Options.fields, ['panStep', 'largePanStep']) } }, (node: HTMLElement, initial, changes) => {
+const Viewport = Mount.makeStream('PanZoomArea', { args: { gesture: PanZoom.Args, panRange: Schema.optionalKey(RubberBand.Bounds), ...Struct.pick(Options.fields, ['panStep', 'largePanStep']) } }, (node: HTMLElement, initial, changes) => {
     const latest = MutableRef.make(initial);
-    const toLocal = (clientX: number, clientY: number) => {
-        const { left, top } = node.getBoundingClientRect();
-        return Point.of(clientX - left, clientY - top);
-    };
-    const readArrow = (event: KeyboardEvent) => {
+    const keys = arrowKeys(node, (direction, { target, shiftKey }) => {
         const { panRange, panStep, largePanStep } = MutableRef.get(latest);
-        return Record.get(arrowDirection, event.key).pipe(
-            Option.map((direction) => Point.scale(direction, -1)),
-            Option.filter((direction) => event.target === node && !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.altKey && canPanToward(direction, panRange)),
-            Option.map((direction) => {
-                event.preventDefault();
-                return Message.Panned({ delta: Point.scale(direction, event.shiftKey ? largePanStep : panStep) });
-            }),
-        );
-    };
-    const readDoubleClick = ({ target, clientX, clientY }: MouseEvent) => (target instanceof Element && target.closest(interactive) === null && node.ownerDocument.getSelection()?.isCollapsed !== false ? Option.some(Message.DoubleClicked({ position: toLocal(clientX, clientY) })) : Option.none());
-    const zoomByWheel = (event: WheelEvent) => {
-        const { deltaX, deltaY, deltaMode, clientX, clientY } = event;
-        if (MutableRef.get(latest).isWheelZoom && !event.ctrlKey && !event.metaKey) {
-            event.preventDefault();
-            event.stopImmediatePropagation();
-            node.dispatchEvent(new WheelEvent('wheel', { deltaX, deltaY, deltaMode, clientX, clientY, ctrlKey: true, cancelable: true }));
-        }
-    };
+        const delta = Point.scale(direction, -(shiftKey ? largePanStep : panStep));
+        return target === node && panRange !== undefined && canPanToward(delta, panRange) ? Message.Panned({ delta }) : undefined;
+    });
+    const readDoubleClick = ({ target, clientX, clientY }: MouseEvent) =>
+        target instanceof Element && target.closest(interactive) === null && node.ownerDocument.getSelection()?.isCollapsed !== false ? Option.some(Message.DoubleClicked({ position: new CoordinateSpace(node).toLocal({ x: clientX, y: clientY }) })) : Option.none();
     const readFocus = ({ target }: FocusEvent) =>
         Option.gen(function* () {
             const element = yield* Option.liftPredicate(target, (focused): focused is HTMLElement => focused instanceof HTMLElement && focused.matches(':focus-visible'));
@@ -290,35 +275,16 @@ const Viewport = Mount.makeStream('PanZoomArea', { args: { gesture: PanZoom.Args
         (args) => PanZoom.stream(node, initial.gesture, args),
         Stream.map((event) => Message.Gestured({ event })),
     );
-    return Stream.callback<typeof Message.Type>(
-        Effect.fnUntraced(function* (queue) {
-            const signal = yield* Effect.abortSignal;
-            const send = (message: typeof Message.Type) => {
-                Queue.offerUnsafe(queue, message);
-            };
-            const subscribe = (stream: Stream.Stream<typeof Message.Type>) =>
-                Effect.forkScoped(
-                    Stream.runForEach(stream, (message) => Effect.sync(() => send(message))),
-                    { startImmediately: true },
-                );
-            node.addEventListener('wheel', zoomByWheel, { signal });
+    const events = SynchronousStream.listen<typeof Message.Type>((send) =>
+        Effect.map(Effect.abortSignal, (signal) => {
+            const dispatch = { onNone: Function.constVoid, onSome: send };
             node.addEventListener('pointerdown', () => send(Message.PressedPointer()), { signal });
-            const listen = <K extends keyof HTMLElementEventMap>(type: K, read: (event: HTMLElementEventMap[K]) => Option.Option<typeof Message.Type>) =>
-                node.addEventListener(
-                    type,
-                    (event) => {
-                        Option.map(read(event), send);
-                    },
-                    { signal },
-                );
-            listen('keydown', readArrow);
-            listen('dblclick', readDoubleClick);
-            listen('focusin', readFocus);
+            node.addEventListener('dblclick', (event) => Option.match(readDoubleClick(event), dispatch), { signal });
+            node.addEventListener('focusin', (event) => Option.match(readFocus(event), dispatch), { signal });
             send(Message.Resized({ size: { width: node.clientWidth, height: node.clientHeight } }));
-            yield* subscribe(Stream.map(HtmlMount.size(node), (size) => Message.Resized({ size })));
-            yield* subscribe(gestures);
         }),
     );
+    return SynchronousStream.merge<typeof Message.Type>([keys, SynchronousStream.unwrap(events), Stream.map(HtmlMount.size(node), (size) => Message.Resized({ size })), gestures]);
 });
 
 // --- [COMPONENT]
@@ -410,12 +376,12 @@ const PanZoomArea = Object.assign(
                                     rotate: isAllowed('rotate'),
                                     ignore: interactive,
                                     ...(touch === 'two' && { pointerTypes: ['mouse', 'pen'] as const }),
+                                    zoomByWheel: isAllowed('wheel') && wheel === 'zoom',
                                     ...(isAllowed('wheel') && wheel === 'pan' && { scroll: panRange }),
                                     ...(momentum !== undefined && { momentum }),
                                     ...(wheelSpeed !== undefined && { wheelSpeed }),
                                 },
-                                isWheelZoom: isAllowed('wheel') && wheel === 'zoom',
-                                panRange,
+                                ...(isAllowed('keyboard') && { panRange }),
                                 panStep,
                                 largePanStep,
                             }),

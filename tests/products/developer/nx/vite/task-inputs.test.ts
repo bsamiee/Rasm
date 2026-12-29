@@ -1,9 +1,7 @@
-import { symlinkSync } from 'node:fs';
-import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-vite';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Option, Record, Struct } from 'effect';
+import { Struct } from 'effect';
 import { expect, vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -32,9 +30,10 @@ const FILES = {
 };
 
 const it = Workspace.it.extend('hashedBuild', { scope: 'file' }, async ({ fileWorkspace }) => {
-    fileWorkspace.install(import.meta.resolve('vite/package.json')).write(FILES);
-    symlinkSync(join(fileWorkspace.root, 'libs/plugin'), join(fileWorkspace.root, 'node_modules/plugin'), 'dir');
-    const graph = await fileWorkspace.graph(plugin);
+    const graph = await fileWorkspace
+        .write(FILES)
+        .install(import.meta.resolve('vite/package.json'), { root: 'libs/plugin' })
+        .graph(plugin);
     return { workspace: fileWorkspace, graph, before: await hashed(fileWorkspace, graph) };
 });
 
@@ -48,8 +47,7 @@ it.for<{ readonly file: keyof typeof FILES | 'apps/web/.env.production.local'; r
     { file: 'tsconfig.shared.json', role: 'the include list of that tsconfig, which vite build never reads', text: '{ "extends": "./tsconfig.base.json", "compilerOptions": { "jsx": "react-jsx" }, "include": ["src"] }', changes: false },
     { file: 'apps/web/.env.production.local', role: 'a gitignored dotenv file of envDir', text: 'VITE_API=https://two.test\n', changes: true },
 ])('hashes the build apart after an edit to $role: $changes', async ({ file, text, changes }, { hashedBuild: { workspace, before } }) => {
-    const after = await hashed(workspace, await workspace.write({ [file]: text }).graph(plugin));
-    workspace.write({ [file]: Record.get<string, string>(FILES, file).pipe(Option.getOrNull) });
+    const after = await workspace.withEdit(file, text, async () => hashed(workspace, await workspace.graph(plugin)));
 
     expect(before !== after).toBe(changes);
 });
@@ -67,9 +65,7 @@ it('hashes the build of a root project apart after an edit to a module its confi
             'index.html': '<!doctype html>\n',
             'vite.config.ts': "import { named } from './libs/plugin/index.js';\n\nexport default { plugins: [{ name: named }] };\n",
         });
-    const before = await hashed(workspace, await workspace.graph(plugin));
-
-    const after = await hashed(workspace, await workspace.write({ 'libs/plugin/index.js': "export const named = 'plugin';\nexport const unused = 1;\n" }).graph(plugin));
+    const [before, after] = await workspace.hashes(plugin, { project: 'web', target: 'build' }, { 'libs/plugin/index.js': "export const named = 'plugin';\nexport const unused = 1;\n" });
 
     expect(after).not.toBe(before);
 });
@@ -108,9 +104,7 @@ it.for([
             'settings.json': '{ "engine": "27", "note": "" }',
             'apps/web/vite.config.ts': "export default { plugins: [{ name: 'reads', api: { nx: { inputs: [{ json: '{workspaceRoot}/settings.json', fields: ['engine'] }] } } }] };\n",
         });
-    const before = await hashed(workspace, await workspace.graph(plugin));
-
-    const after = await hashed(workspace, await workspace.write({ 'settings.json': settings }).graph(plugin));
+    const [before, after] = await workspace.hashes(plugin, { project: 'web', target: 'build' }, { 'settings.json': settings });
 
     expect(before !== after).toBe(changes);
 });

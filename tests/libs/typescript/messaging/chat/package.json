@@ -10,6 +10,7 @@
         "@effect/chat-whatsapp": "catalog:",
         "@effect/vitest": "catalog:",
         "@rasm/chat": "workspace:*",
+        "@rasm/testing": "workspace:*",
         "@rasm/webhooks": "workspace:*",
         "@types/node": "catalog:",
         "dfx": "catalog:",

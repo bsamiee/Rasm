@@ -23,9 +23,7 @@ interface Drawing {
 const toContent = ({ scrollLeft, scrollTop }: Element, space: CoordinateSpace): DOMMatrix => new DOMMatrix().translate(scrollLeft, scrollTop).multiply(space.fromClient());
 
 const boxOf = (element: Element, content: DOMMatrix): DOMRect => {
-    const { left, right, top, bottom } = element.getBoundingClientRect();
-    const corner = (x: number, y: number) => content.transformPoint({ x, y });
-    const hull = new DOMQuad(corner(left, top), corner(right, top), corner(right, bottom), corner(left, bottom)).getBounds();
+    const hull = CoordinateSpace.bounds(element.getBoundingClientRect(), content);
     const { offsetWidth, offsetHeight } = element instanceof HTMLElement ? element : { offsetWidth: hull.width, offsetHeight: hull.height };
     return new DOMRect(hull.x + (hull.width - offsetWidth) / 2, hull.y + (hull.height - offsetHeight) / 2, offsetWidth, offsetHeight);
 };

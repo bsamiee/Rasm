@@ -1,7 +1,7 @@
 import { RovingFocus } from '@rasm/web-interaction/focus/roving';
 import { Localized } from '@rasm/web-ui/localized';
 import { OverlayDialog } from '@rasm/web-ui/overlays/dialog';
-import { Array, Option, Schema } from 'effect';
+import { Option, Schema } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { CompositionGrid } from '#/media/composition-grid';
@@ -10,28 +10,20 @@ import { Portfolio } from '#/model/portfolio';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const ContactSheetProps = Schema.Struct({ open: Schema.Boolean, popupId: Schema.String, title: Schema.String, compositions: Portfolio.Composition.pipe(Schema.toType, Schema.Array), selected: Schema.Int });
+const ContactSheetProps = Schema.Struct({ open: Schema.Boolean, popupId: Schema.String, title: Schema.String, compositions: Portfolio.Composition.pipe(Schema.toType, Schema.Array), selected: Portfolio.Composition.fields.id });
 
-const ContactSheetMessage = UiSchema.TaggedEnum({ RequestedClose: {}, PickedComposition: { id: Schema.String } });
+const ContactSheetMessage = UiSchema.TaggedEnum({ RequestedClose: {}, MovedSlide: { id: Schema.String } });
 
-const ContactSheetEvents = UiSchema.TaggedEnum({ RequestedClose: {}, Selected: { slide: Schema.Int } });
+const picked = RovingFocus.Event.isAnyOf(['Picked', 'Toggled']);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const ContactSheet = Html.component({ name: 'ContactSheet', props: ContactSheetProps, model: Schema.Null, message: ContactSheetMessage, events: ContactSheetEvents, reads: Localized.reads }).make({
+const ContactSheet = Html.component({ name: 'ContactSheet', props: ContactSheetProps, model: Schema.Null, message: ContactSheetMessage, events: ContactSheetMessage, reads: Localized.reads }).make({
     init: () => null,
-    update: {
-        RequestedClose: ($, event) => $.emit(event),
-        PickedComposition: ($, picked) =>
-            $.emit(
-                ...Array.findFirstIndex($.props.compositions, ({ id }) => id === picked.id).pipe(
-                    Option.map((slide) => ContactSheetEvents.Selected({ slide })),
-                    Option.toArray,
-                ),
-            ),
-    },
+    update: ($, event) => $.emit(event),
     view: (h) => {
         const { props } = h;
+        const pick = (id: string) => (id === props.selected ? ContactSheetMessage.RequestedClose() : ContactSheetMessage.MovedSlide({ id }));
         return OverlayDialog(h, {
             key: 'contact-sheet-dialog',
             open: props.open,
@@ -43,17 +35,17 @@ const ContactSheet = Html.component({ name: 'ContactSheet', props: ContactSheetP
                 h.div
                     .class('contact-sheet-list')
                     .attrs({ 'data-scroll': '', role: 'listbox', 'aria-label': `Compositions in ${props.title}` })
-                    .onMount(RovingFocus({ current: props.compositions[props.selected]?.id, typeahead: true }).pipe(Mount.map((event) => (RovingFocus.Event.isAnyOf(['Picked', 'Toggled'])(event) ? ContactSheetMessage.PickedComposition({ id: event.id }) : Component.noop))))
+                    .onMount(RovingFocus({ current: props.selected, typeahead: true }).pipe(Mount.map((event) => (picked(event) ? pick(event.id) : Component.noop))))
                     .children(
                         props.compositions.map((composition, slide) => {
                             const ordinal = `Composition ${Labels.format.paddedNumber(slide + 1, props.compositions.length)}`;
                             const caption = Portfolio.Composition.caption(composition);
-                            const selected = slide === props.selected;
+                            const selected = composition.id === props.selected;
                             return h.div
                                 .key(composition.id)
                                 .class('contact-sheet-tile')
                                 .attrs({ role: 'option', 'aria-selected': `${selected}`, 'aria-label': Option.getOrElse(caption, () => ordinal), 'data-selected': selected ? '' : undefined, autofocus: selected ? '' : undefined, [RovingFocus.item]: composition.id })
-                                .on('click', ContactSheetMessage.PickedComposition({ id: composition.id }))
+                                .on('click', pick(composition.id))
                                 .children(
                                     CompositionGrid(h, { active: false, composition, presentation: 'thumbnail' }),
                                     h.div

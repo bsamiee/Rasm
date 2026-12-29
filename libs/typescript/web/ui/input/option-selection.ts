@@ -1,5 +1,5 @@
 import { translate } from '@rasm/intl/translate';
-import { Array, Effect, Equal, Formatter, MutableRef, Option, Predicate, Record, Stream } from 'effect';
+import { Array, Effect, Formatter, HashMap, MutableRef, Option, Predicate, Record } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { Mount, Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
@@ -50,24 +50,23 @@ function toRows(options: OptionList<unknown, unknown, unknown>): readonly Option
     return Predicate.isIterable(options) ? Array.map(options, (option) => ({ ...option, id: option.id ?? formatValue(option.value) })) : Record.toEntries(options).map(([value, label]) => ({ id: value, value, label }));
 }
 
-const FocusField = Mount.makeStream('OptionSelection.focusField', {}, (button: HTMLElement) =>
-    Stream.callback<never>(
-        Effect.fnUntraced(function* () {
-            const wasFocused = MutableRef.make(false);
-            const field = button.closest('.part-Field-root');
-            yield* Renderer.onFlush({
-                before: () => {
-                    MutableRef.set(wasFocused, button.ownerDocument.activeElement === button);
-                },
-            });
-            yield* Effect.addFinalizer(() =>
-                Effect.sync(() => {
-                    const control = MutableRef.get(wasFocused) ? field?.querySelector<HTMLElement>(':is(.part-Field-control, .part-Field-member):not([tabindex="-1"])') : undefined;
-                    control?.focus({ preventScroll: true });
-                }),
-            );
-        }),
-    ),
+const FocusField = Mount.make('OptionSelection.focusField', {}, (button: HTMLElement) =>
+    Effect.gen(function* () {
+        const wasFocused = MutableRef.make(false);
+        const field = button.closest('.part-Field-root');
+        yield* Renderer.onFlush({
+            before: () => {
+                MutableRef.set(wasFocused, button.ownerDocument.activeElement === button);
+            },
+        });
+        yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+                const control = MutableRef.get(wasFocused) ? field?.querySelector<HTMLElement>(':is(.part-Field-control, .part-Field-member):not([tabindex="-1"])') : undefined;
+                control?.focus({ preventScroll: true });
+            }),
+        );
+        return yield* Effect.never;
+    }).pipe(Effect.scoped),
 );
 
 const OptionSelection = <Value, Msg, R>(h: Localized<Msg>, input: OptionSelection<Value, Msg, R>) => {
@@ -80,8 +79,13 @@ const OptionSelection = <Value, Msg, R>(h: Localized<Msg>, input: OptionSelectio
     const result = AsyncResult.isAsyncResult(options) ? options : AsyncResult.success(options);
     const loaded = Option.map(AsyncResult.value(result), toRows<Value, Msg, R>);
     const loadedRows = Option.getOrElse(loaded, () => Array.empty<OptionRow<Value, Msg, R>>());
-    const knownRows = [...loadedRows, ...toRows<Value, Msg, R>(selectedOptions)];
-    const selectedRows: readonly OptionRow<Value, Msg, R>[] = values.map((value) => Array.findFirst(knownRows, (row) => Equal.equals(row.value, value)).pipe(Option.getOrElse(() => ({ id: formatValue(value), value, label: formatValue(value) }))));
+    const known = HashMap.fromIterable([...loadedRows, ...toRows<Value, Msg, R>(selectedOptions)].toReversed().map((row) => [row.value, row] as const));
+    const selectedRows: readonly OptionRow<Value, Msg, R>[] = values.map((value) =>
+        Option.getOrElse(HashMap.get(known, value), () => {
+            const id = formatValue(value);
+            return { id, value, label: id };
+        }),
+    );
     const selectedIds = new Set(selectedRows.map(({ id }) => id));
     const rows = values.length < limit ? loadedRows : loadedRows.map((row) => (selectedIds.has(row.id) || isDisabled(row) ? row : { ...row, disabled: text.limit(limit) }));
     const rowsById: ReadonlyMap<string, OptionRow<Value, Msg, R>> = new Map([...rows, ...selectedRows.filter((row) => row.label !== '')].map((row) => [row.id, row] as const));

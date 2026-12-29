@@ -19,31 +19,30 @@ class DarwinNotifications extends Context.Service<DarwinNotifications>()('@rasm/
         const module: string = DarwinNotifications.key;
         const call = Ffi.describeCall(module);
         const notAuthorizedError = (method: string, syscall: { readonly name: string }, name: string) => Ffi.statusError(notify_status, notify_status.NOTIFY_STATUS_NOT_AUTHORIZED, call(method, syscall, name));
+        const readSlot = Effect.fnUntraced(function* <A extends Int32Array | BigUint64Array>(called: ReturnType<typeof call>, Storage: new (length: number) => A, run: (slot: A) => number) {
+            const slot = new Storage(1);
+            yield* checkNotify(called, () => run(slot));
+            return slot;
+        });
         const acquireToken = (called: ReturnType<typeof call>, run: (token: Int32Array) => number) =>
             Effect.acquireRelease(
-                Effect.suspend(() => {
-                    const token = new Int32Array(1);
-                    return checkNotify(called, () => run(token)).pipe(Effect.map(() => token[0] ?? -1));
-                }),
-                (token) =>
-                    Effect.sync(() => {
-                        functions.notify_cancel(token);
-                    }),
+                Effect.map(readSlot(called, Int32Array, run), ([token = -1]) => token),
+                (token) => Effect.sync(() => functions.notify_cancel(token)),
             );
         const register = Effect.fnUntraced(function* (method: string, name: string) {
             const token = yield* acquireToken(call(method, functions.notify_register_check, name), (slot) => functions.notify_register_check(name, slot));
             return {
                 token,
                 state: (caller: string) =>
-                    Effect.suspend(() => {
-                        const current = new BigUint64Array(1);
-                        return checkNotify(call(caller, functions.notify_get_state, name), () => functions.notify_get_state(token, current)).pipe(Effect.map(() => current[0] ?? 0n));
-                    }),
+                    Effect.map(
+                        readSlot(call(caller, functions.notify_get_state, name), BigUint64Array, (slot) => functions.notify_get_state(token, slot)),
+                        ([value = 0n]) => value,
+                    ),
                 check: (caller: string) =>
-                    Effect.suspend(() => {
-                        const changed = new Int32Array(1);
-                        return checkNotify(call(caller, functions.notify_check, name), () => functions.notify_check(token, changed)).pipe(Effect.map(() => changed[0] !== 0));
-                    }),
+                    Effect.map(
+                        readSlot(call(caller, functions.notify_check, name), Int32Array, (slot) => functions.notify_check(token, slot)),
+                        ([changed]) => changed !== 0,
+                    ),
             };
         });
         return {

@@ -11,47 +11,41 @@ import { SiteRoute } from '#/site/route';
 const WorkIndex = <Msg>(
     h: Html.H<Msg>,
     options: {
-        readonly entries: readonly (typeof Portfolio.Entry)['Type'][];
-        readonly active: (typeof Portfolio.Entry)['Type']['id'] | undefined;
-        readonly href: (entry: (typeof Portfolio.Entry)['Type']) => string;
+        readonly entries: Portfolio['entries'];
+        readonly active: typeof Portfolio.Entry.fields.id.Type | undefined;
+        readonly href: (entry: typeof Portfolio.Entry.Type) => string;
         readonly workHref: string;
         readonly onPick: (href: string) => Msg;
-        readonly onRest: (id: (typeof Portfolio.Entry)['Type']['id'] | undefined) => Msg;
+        readonly onRest: (id: typeof Portfolio.Entry.fields.id.Type | undefined) => Msg;
     },
-) =>
-    h.nav.attr('aria-label', 'Work index').children(
-        h.div
-            .class('work-index')
-            .children(
-                h.a.class('eyebrow', 'hint').attr('href', options.workHref).children('Index'),
-                Array.match(options.entries, {
-                    onEmpty: () => h.a.class('quiet-link').attr('href', options.workHref).children('Selected work'),
-                    onNonEmpty: (entries) => NavigationList(h, { label: 'Projects', links: Array.map(entries, (entry) => ({ label: Portfolio.Entry.label(entry), href: options.href(entry) })), onCurrent: (section) => options.onRest(entries.find((entry) => SiteRoute.anchor(entry.id) === section)?.id) }),
-                }),
-            ),
-        Array.isReadonlyArrayNonEmpty(options.entries)
-            ? h.label.attrs({ 'data-row': 'between', 'data-surface': 'glass' }).children(
-                  h.span.class('eyebrow').children('Index'),
-                  Part(h.select, 'inputGroup')
-                      .value(options.active ?? '')
-                      .on('change', ({ value }) =>
-                          UndefinedOr.map(
-                              options.entries.find(({ id }) => id === value),
-                              (entry) => options.onPick(options.href(entry)),
-                          ),
-                      )
-                      .children(
-                          h.option.attrs({ disabled: '', value: '' }).children('Select'),
-                          options.entries.map((entry, index) =>
-                              h.option
-                                  .key(entry.id)
-                                  .attr('value', entry.id)
-                                  .children(`[${Labels.format.paddedNumber(index + 1, options.entries.length)}] ${Portfolio.Entry.label(entry)}`),
-                          ),
-                      ),
-              )
-            : undefined,
+) => {
+    const links = options.entries.map((entry) => ({ id: entry.id, label: Portfolio.Entry.label(entry), href: options.href(entry) }));
+    const index = h.div.class('work-index');
+    const heading = h.a.class('eyebrow', 'hint').attr('href', options.workHref).children('Index');
+    return h.nav.attr('aria-label', 'Work index').children(
+        Array.match(links, {
+            onEmpty: () => index.children(heading, h.a.class('quiet-link').attr('href', options.workHref).children('Selected work')),
+            onNonEmpty: (items) => [
+                index.children(heading, NavigationList(h, { label: 'Projects', links: items, onCurrent: (section) => options.onRest(items.find(({ id }) => SiteRoute.anchor(id) === section)?.id) })),
+                h.label.attrs({ 'data-row': 'between', 'data-surface': 'glass' }).children(
+                    h.span.class('eyebrow').children('Index'),
+                    Part(h.select, 'inputGroup')
+                        .value(options.active ?? '')
+                        .on('change', ({ value }) => UndefinedOr.map(items.find(({ id }) => id === value)?.href, options.onPick))
+                        .children(
+                            h.option.attrs({ disabled: '', value: '' }).children('Select'),
+                            items.map(({ id, label }, position) =>
+                                h.option
+                                    .key(id)
+                                    .attr('value', id)
+                                    .children(`[${Labels.format.paddedNumber(position + 1, items.length)}] ${label}`),
+                            ),
+                        ),
+                ),
+            ],
+        }),
     );
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

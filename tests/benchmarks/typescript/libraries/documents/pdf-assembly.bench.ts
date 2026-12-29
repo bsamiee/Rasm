@@ -36,50 +36,48 @@ describe('@rasm/pdf', () => {
                     return [pages, { pages, document, archived }] as const;
                 }),
             );
-            yield* Effect.promise(() =>
-                Workload.measure(bench, inputs, (workload) => [
-                    workload('Imposition.impose pages', {
-                        work: ({ document }) =>
-                            booklet.impose(document).pipe(
-                                Effect.flatMap((imposed) => imposed.bytes),
-                                Effect.scoped,
-                                run,
-                            ),
-                        verify: (output, { pages }) =>
-                            assert.deepStrictEqual(
-                                sourcePages(output),
-                                Array.makeBy(pages / 2, (side) => [side + 1, pages - side]),
-                            ),
-                        digest: sourcePages,
-                    }),
-                    workload('Document.assemble linearized pages', {
-                        work: ({ document }) =>
-                            PdfDocument.assemble([{ document }, { document }]).pipe(
-                                Effect.flatMap((assembled) => assembled.save({ linearize: true })),
-                                Effect.scoped,
-                                run,
-                            ),
-                        verify: (output, { pages }) => {
-                            assert.deepStrictEqual(
-                                sourcePages(output),
-                                Array.makeBy(2 * pages, (index) => [(index % pages) + 1]),
-                            );
-                            assert.match(LATIN1.decode(output.subarray(0, 1024)), /\/Linearized\s+1\b/v);
-                        },
-                        digest: sourcePages,
-                    }),
-                    workload('ConformanceReport.validate conforming pages', { work: ({ archived }) => run(ConformanceReport.validate(archived, '2b')), verify: (report) => assert.deepStrictEqual(named(report), { compliant: true, clauses: [] }), digest: named }),
-                    workload('ConformanceReport.validate pages without embedded fonts', {
-                        work: ({ document }) => run(ConformanceReport.validate(document, '2b')),
-                        verify: (report) => {
-                            const { compliant, clauses } = named(report);
-                            assert.isFalse(compliant);
-                            assert.include(clauses, '6.2.11.4.1');
-                        },
-                        digest: named,
-                    }),
-                ]),
-            );
+            yield* Workload.effect(bench, inputs, (workload) => [
+                workload('Imposition.impose pages', {
+                    work: ({ document }) =>
+                        booklet.impose(document).pipe(
+                            Effect.flatMap((imposed) => imposed.bytes),
+                            Effect.scoped,
+                            run,
+                        ),
+                    verify: (output, { pages }) =>
+                        assert.deepStrictEqual(
+                            sourcePages(output),
+                            Array.makeBy(pages / 2, (side) => [side + 1, pages - side]),
+                        ),
+                    digest: sourcePages,
+                }),
+                workload('Document.assemble linearized pages', {
+                    work: ({ document }) =>
+                        PdfDocument.assemble([{ document }, { document }]).pipe(
+                            Effect.flatMap((assembled) => assembled.save({ linearize: true })),
+                            Effect.scoped,
+                            run,
+                        ),
+                    verify: (output, { pages }) => {
+                        assert.deepStrictEqual(
+                            sourcePages(output),
+                            Array.makeBy(2 * pages, (index) => [(index % pages) + 1]),
+                        );
+                        assert.match(LATIN1.decode(output.subarray(0, 1024)), /\/Linearized\s+1\b/v);
+                    },
+                    digest: sourcePages,
+                }),
+                workload('ConformanceReport.validate conforming pages', { work: ({ archived }) => run(ConformanceReport.validate(archived, '2b')), verify: (report) => assert.deepStrictEqual(named(report), { compliant: true, clauses: [] }), digest: named }),
+                workload('ConformanceReport.validate pages without embedded fonts', {
+                    work: ({ document }) => run(ConformanceReport.validate(document, '2b')),
+                    verify: (report) => {
+                        const { compliant, clauses } = named(report);
+                        assert.isFalse(compliant);
+                        assert.include(clauses, '6.2.11.4.1');
+                    },
+                    digest: named,
+                }),
+            ]);
         }).pipe(Effect.scoped, Effect.runPromise),
     );
 });

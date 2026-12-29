@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { getOutputs } from '@nx/devkit/internal';
 import { runProcess } from '@rasm/process/run';
-import { Array, Console, Effect, FileSystem, Function, Glob, Option, Order, Path, Record, Result, Schema, String } from 'effect';
+import { Array, Console, Effect, FileSystem, Function, Glob, Option, Order, Path, Result, Schema, String } from 'effect';
 import { expandOutputs } from 'nx/src/native';
 import { executor } from '#/executor';
 import { ExecutorCommand } from '#/executor-command';
@@ -27,11 +27,12 @@ const cleanExecutor = executor(
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const activePatterns = cache ? [...patterns, ...cachePatterns] : patterns;
         yield* Effect.forEach(cache ? [...commands, ...cacheCommands] : commands, (entry) => ExecutorCommand.run(entry, { root, dryRun, __unparsed__ }), { discard: true });
-        const targetOutputs = Record.toEntries(project.data.targets ?? {})
-            .filter(([, { outputs }]) => outputs !== undefined && outputs.length > 0)
-            .map(([target, config]) => {
-                const declared = Array.dedupe([undefined, ...Record.keys(config.configurations ?? {})].flatMap((configuration) => getOutputs(projectGraph.nodes, { project: project.name, target, ...(configuration !== undefined && { configuration }) }, {})));
-                return { positive: declared.filter((o) => !o.startsWith('!')), negated: declared.filter((o) => o.startsWith('!')) };
+        const targetOutputs = NxWorkspace.targets(project)
+            .filter(({ configuration: { outputs } }) => outputs !== undefined && outputs.length > 0)
+            .map(({ variants }) => {
+                const declared = Array.dedupe(variants.flatMap((variant) => getOutputs(projectGraph.nodes, variant, {})));
+                const [positive, negated] = Array.partition(declared, (glob) => (glob.startsWith('!') ? Result.fail(glob) : Result.succeed(glob)));
+                return { positive, negated };
             });
         const covering = [...Array.dedupe(targetOutputs.flatMap(({ positive }) => positive)), ...activePatterns.filter((glob) => !glob.startsWith('!'))].map((glob) => Glob.make(`${glob}{,/**}`, { dot: true }));
         const gitFiles = Effect.map(runProcess(['git', 'ls-files', '-z'], { cwd: root }), ({ stdout }) => stdout.split('\0'));

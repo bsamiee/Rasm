@@ -41,16 +41,15 @@ class ShownImages extends Data.Class<{ readonly images: readonly Image[] }> {
             yield* handle.update(ShownImages.Current, (current) => current.with({ image, instance, windows, bounds, isWholeWindow, frame, width, height }));
             return { image };
         });
-        const place = Effect.fnUntraced(function* ({ png, ...image }: typeof Capture.Image.Type, index: number) {
-            yield* ShownImages.add(png);
-            const takesPixels = image.at === undefined || (index === last && (!isWholeWindow || Predicate.isTupleOf(source.numbers, 1)));
-            const reference = yield* takesPixels && Array.isReadonlyArrayNonEmpty(image.windows) ? keep(image, image.windows) : Effect.succeed({});
-            return { ...image, ...reference };
-        });
         return yield* Effect.forEach(images, (read, index) =>
-            Effect.fromResult(read).pipe(
-                Effect.flatMap((image) => place(image, index)),
-                Effect.result,
+            Effect.result(
+                Effect.gen(function* () {
+                    const { png, ...image } = yield* Effect.fromResult(read);
+                    yield* ShownImages.add(png);
+                    const takesPixels = image.at === undefined || (index === last && (!isWholeWindow || Predicate.isTupleOf(source.numbers, 1)));
+                    const reference = yield* takesPixels && Array.isReadonlyArrayNonEmpty(image.windows) ? keep(image, image.windows) : Effect.succeed({});
+                    return { ...image, ...reference };
+                }),
             ),
         );
     });
@@ -64,8 +63,10 @@ class ShownImages extends Data.Class<{ readonly images: readonly Image[] }> {
         const visible = new Set(Instance.windows(state).filter(Struct.get('onScreen')).map(Struct.get('number')));
         const preferMatching = (images: readonly Image[], test: (image: Image) => boolean) => Array.match(images.filter(test), { onEmpty: () => images, onNonEmpty: (preferred) => preferred });
         const candidates = this.images.filter((each) => each.instance === instance && Option.match(window, { onNone: () => true, onSome: (number) => each.windows.includes(number) }));
-        const newest = Record.values(Array.groupBy(candidates, ({ windows }) => `${Array.headNonEmpty(windows)}`)).map((group) => Option.getOrElse(Array.findLast(group, Struct.get('isWholeWindow')), () => Array.lastNonEmpty(group)));
-        const latest = Option.match(window, { onNone: () => preferMatching(newest, ({ windows }) => windows.some((number) => visible.has(number))), onSome: (windowNumber) => preferMatching(preferMatching(newest, Struct.get('isWholeWindow')), ({ windows }) => Array.headNonEmpty(windows) === windowNumber) });
+        const latest = () => {
+            const newest = Record.values(Array.groupBy(candidates, ({ windows }) => String(Array.headNonEmpty(windows)))).map((group) => group.findLast(Struct.get('isWholeWindow')) ?? Array.lastNonEmpty(group));
+            return Option.match(window, { onNone: () => preferMatching(newest, ({ windows }) => windows.some((number) => visible.has(number))), onSome: (windowNumber) => preferMatching(preferMatching(newest, Struct.get('isWholeWindow')), ({ windows }) => Array.headNonEmpty(windows) === windowNumber) });
+        };
         const current = Match.value(space).pipe(
             Match.when('screen', () => Result.succeed(Option.none<Image>())),
             Match.when(Predicate.isString, (id) =>
@@ -75,7 +76,7 @@ class ShownImages extends Data.Class<{ readonly images: readonly Image[] }> {
                 ).pipe(Result.map(Option.some)),
             ),
             Match.orElse(() =>
-                Result.transposeMapOption(Option.liftPredicate(latest, Array.isReadonlyArrayNonEmpty), (images) =>
+                Result.transposeMapOption(Option.liftPredicate(latest(), Array.isReadonlyArrayNonEmpty), (images) =>
                     Result.liftPredicate(images, Predicate.isTupleOf(1), (several) => McpSchema.InvalidParams.make({ message: `in required among images of windows ${CONJUNCTION.format(several.map(({ windows }) => `${Array.headNonEmpty(windows)}`))}` })).pipe(Result.map(Array.headNonEmpty)),
                 ),
             ),

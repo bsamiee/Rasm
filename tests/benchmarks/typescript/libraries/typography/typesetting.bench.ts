@@ -20,9 +20,11 @@ const WORD = /(?<initial>\P{White_Space})(?<rest>\P{White_Space}*\p{White_Space}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const compose = (paragraphs: readonly Paragraph[]) => paragraphs.map((paragraph) => paragraph.compose(MEASURE));
+
 const layout = (paragraphs: readonly (readonly Line[])[]) => paragraphs.map((lines) => lines.map((line) => [line.advance(), line.hang.start, line.hang.end, line.runs.length]));
 
-const assertComposed = (paragraphs: readonly (readonly Line[])[], texts: readonly string[]) => {
+const assertComposed = (paragraphs: readonly (readonly Line[])[], { texts }: { readonly texts: readonly string[] }) => {
     assert.deepStrictEqual(
         Array.zipWith(paragraphs, texts, (lines, text) => lines.flatMap(({ runs }) => runs.map(({ span }) => span.slice(text).replaceAll(WHITE_SPACE, ''))).join('')),
         texts.map((text) => text.replaceAll(WHITE_SPACE, '')),
@@ -95,17 +97,9 @@ describe('@rasm/typesetting', () => {
             }),
         );
         await Workload.measure(bench, inputs, (workload) => [
-            workload('Paragraph.of paragraphs', {
-                work: ({ texts }) => Effect.runPromise(buildParagraphs(texts, BREAKING.firstFit)),
-                verify: (paragraphs, { texts }) =>
-                    assertComposed(
-                        paragraphs.map((paragraph) => paragraph.compose(MEASURE)),
-                        texts,
-                    ),
-                digest: (paragraphs) => layout(paragraphs.map((paragraph) => paragraph.compose(MEASURE))),
-            }),
-            workload('paragraph.compose first-fit paragraphs', { work: ({ firstFit }) => firstFit.map((paragraph) => paragraph.compose(MEASURE)), verify: (paragraphs, { texts }) => assertComposed(paragraphs, texts), digest: layout }),
-            workload('paragraph.compose total-fit paragraphs', { work: ({ totalFit }) => totalFit.map((paragraph) => paragraph.compose(MEASURE)), verify: (paragraphs, { texts }) => assertComposed(paragraphs, texts), digest: layout }),
+            workload('Paragraph.of paragraphs', { work: ({ texts }) => Effect.runPromise(buildParagraphs(texts, BREAKING.firstFit)), verify: (paragraphs, input) => assertComposed(compose(paragraphs), input), digest: (paragraphs) => layout(compose(paragraphs)) }),
+            workload('paragraph.compose first-fit paragraphs', { work: ({ firstFit }) => compose(firstFit), verify: assertComposed, digest: layout }),
+            workload('paragraph.compose total-fit paragraphs', { work: ({ totalFit }) => compose(totalFit), verify: assertComposed, digest: layout }),
         ]);
     });
 
@@ -154,14 +148,15 @@ describe('@rasm/typesetting', () => {
     it('static WOFF2 subsets of a variable face', async ({ bench }) => {
         await using runtime = ManagedRuntime.make(FontLoader.layer);
         const [loader, inter] = await runtime.runPromise(Effect.all([FontLoader, FACES.inter]));
+        const unicodes = { _tag: 'Text', text: passage('latin', 300) } as const;
         await Workload.measure(
             bench,
-            [1, 9].map((count) => [count, Array.makeBy(count, (index) => 100 * (index + 1))] as const),
+            [1, 9].map((count) => [count, Array.makeBy(count, (index) => ({ unicodes, axes: { wght: { _tag: 'Pinned', value: 100 * (index + 1) } }, glyphIds: 'retain' }) as const)] as const),
             (workload) => [
                 workload('FontLoader.subset weights', {
-                    work: (weights) => Effect.runPromise(Effect.forEach(weights, (value) => loader.subset(inter, { unicodes: { _tag: 'Text', text: passage('latin', 300) }, axes: { wght: { _tag: 'Pinned', value } }, glyphIds: 'retain' }))),
-                    verify: (files, weights) => {
-                        assert.strictEqual(files.length, weights.length);
+                    work: (plans) => Effect.runPromise(Effect.forEach(plans, (plan) => loader.subset(inter, plan))),
+                    verify: (files, plans) => {
+                        assert.strictEqual(files.length, plans.length);
                         assert.isTrue(
                             files.every((file) => {
                                 const header = new DataView(file.buffer, file.byteOffset);

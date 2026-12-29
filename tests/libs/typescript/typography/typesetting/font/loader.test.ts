@@ -1,19 +1,12 @@
-import { readFileSync } from 'node:fs';
-import { assert, it } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { FontLoader } from '@rasm/typesetting/font/loader';
 import { Array, Effect, Option } from 'effect';
 import { woff2Decode } from 'woff-lib/decode';
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const INTER = readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')));
-const GOOGLE_SANS_FLEX = readFileSync(new URL(import.meta.resolve('@fontsource-variable/google-sans-flex/files/google-sans-flex-latin-full-normal.woff2')));
-const opened = (data: Uint8Array, selection?: Parameters<FontLoader['Service']['open']>[1]) => FontLoader.use((loader) => loader.open(data, selection));
+import { fonts } from '#/fonts';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(FontLoader.layer, { excludeTestServices: true })('FontLoader.open', (methods) => {
+fonts.suite('FontLoader.open', (methods) => {
     methods.effect.each([
         { label: 'installable', fsType: 0x00_00, expected: { permission: 'installable', subsetting: true, outlines: true } },
         { label: 'editable + no subsetting', fsType: 0x01_08, expected: { permission: 'editable', subsetting: false, outlines: true } },
@@ -22,7 +15,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('FontLoader.open', (me
     ] as const)(
         'decodes OS/2 fsType flags and typo metrics for $label',
         Effect.fnUntraced(function* ({ fsType, expected }) {
-            const face = yield* opened(sampleFont({ tables: { 'OS/2': Array.makeBy(39, (index) => ({ 4: fsType, 34: 760, 35: -240 })[index] ?? 0) } }));
+            const face = yield* fonts.open(sampleFont({ tables: { 'OS/2': Array.makeBy(39, (index) => ({ 4: fsType, 34: 760, 35: -240 })[index] ?? 0) } }));
             assert.deepStrictEqual({ embedding: face.embedding, typo: face.metrics.typo }, { embedding: Option.some(expected), typo: Option.some({ ascender: 0.76, descender: -0.24 }) });
         }),
     );
@@ -30,7 +23,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('FontLoader.open', (me
     methods.effect(
         'reads STAT axis values of formats 1 to 4 with their names, order, and flags, and the elided fallback name',
         Effect.fnUntraced(function* () {
-            const { styles } = yield* opened(
+            const { styles } = yield* fonts.open(
                 sampleFont({
                     names: { 1: 'TablesProbe', 2: 'Regular', 6: 'TablesProbe-Regular', 256: 'Weight', 257: 'Italic', 260: 'Regular', 261: 'Bold', 262: 'Roman', 263: 'Bold Italic', 264: 'Light', 299: 'Fallback' },
                     tables: { STAT: [1, 1, 8, 2, 0, 20, 5, 0, 36, 299, 'wght', 256, 0, 'ital', 257, 1, 10, 22, 42, 58, 78, 1, 0, 2, 260, 400, 0, 2, 0, 0, 261, 700, 0, 650, 0, 750, 0, 3, 1, 2, 262, 0, 0, 1, 0, 4, 2, 0, 263, 0, 700, 0, 1, 1, 0, 1, 0, 1, 264, 300, 0] },
@@ -56,7 +49,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('FontLoader.open', (me
     methods.effect(
         'lists the design and supported languages of the meta table',
         Effect.fnUntraced(function* () {
-            const { languages } = yield* opened(sampleFont({ tables: { meta: [0, 1, 0, 0, 0, 40, 0, 2, 'dlng', 0, 40, 0, 6, 'slng', 0, 46, 0, 10, 'en, fa', 'Latn, Arab'] } }));
+            const { languages } = yield* fonts.open(sampleFont({ tables: { meta: [0, 1, 0, 0, 0, 40, 0, 2, 'dlng', 0, 40, 0, 6, 'slng', 0, 46, 0, 10, 'en, fa', 'Latn, Arab'] } }));
             assert.deepStrictEqual(languages, { design: ['en', 'fa'], supported: ['Latn', 'Arab'] });
         }),
     );
@@ -64,7 +57,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('FontLoader.open', (me
     methods.effect(
         'decodes a Macintosh Japanese name record as Shift_JIS',
         Effect.fnUntraced(function* () {
-            const { fullName } = yield* opened(sampleFont({ tables: { name: [0, 1, 18, 1, 1, 11, 4, 2, 0, Uint8Array.of(0x82, 0xa0)] } }));
+            const { fullName } = yield* fonts.open(sampleFont({ tables: { name: [0, 1, 18, 1, 1, 11, 4, 2, 0, Uint8Array.of(0x82, 0xa0)] } }));
             assert.deepStrictEqual(fullName, Option.some('あ'));
         }),
     );
@@ -72,8 +65,8 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('FontLoader.open', (me
     methods.effect(
         'shortens a generated PostScript name past 127 characters to a hash ending in three periods (Adobe TN#5902)',
         Effect.fnUntraced(function* () {
-            const long = sampleFont({ source: yield* Effect.promise(() => woff2Decode(INTER)), names: { 1: 'InterLong', 2: 'Regular', 6: 'InterLong-Regular', 25: 'A'.repeat(120) } });
-            const name = Option.getOrThrow((yield* opened(long, { variations: { wght: 512.25 } })).postscriptName);
+            const long = sampleFont({ source: yield* Effect.promise(() => woff2Decode(fonts.inter)), names: { 1: 'InterLong', 2: 'Regular', 6: 'InterLong-Regular', 25: 'A'.repeat(120) } });
+            const name = Option.getOrThrow((yield* fonts.open(long, { variations: { wght: 512.25 } })).postscriptName);
             assert.deepStrictEqual({ length: name.length, ending: name.slice(-3) }, { length: 127, ending: '...' });
         }),
     );
@@ -81,8 +74,8 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('FontLoader.open', (me
     methods.effect(
         'names a face at coordinates by its axis values and opens the same coordinates again from that name',
         Effect.fnUntraced(function* () {
-            const medium = yield* opened(INTER, { variations: { wght: 412.25 } });
-            const reopened = yield* opened(INTER, { postscriptName: Option.getOrThrow(medium.postscriptName) });
+            const medium = yield* fonts.open(fonts.inter, { variations: { wght: 412.25 } });
+            const reopened = yield* fonts.open(fonts.inter, { postscriptName: Option.getOrThrow(medium.postscriptName) });
             assert.isTrue(Option.exists(medium.postscriptName, (name) => name.endsWith('_412.25wght')));
             assert.deepStrictEqual([medium.weight, reopened.weight], [412.25, 412.25]);
         }),
@@ -91,8 +84,8 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('FontLoader.open', (me
     methods.effect(
         'holds a face opened as a named instance at the weight of that instance under a style of another weight',
         Effect.fnUntraced(function* () {
-            const bold = yield* opened(INTER, { postscriptName: 'Inter-Bold' });
-            const inter = yield* opened(INTER);
+            const bold = yield* fonts.open(fonts.inter, { postscriptName: 'Inter-Bold' });
+            const inter = yield* fonts.open(fonts.inter);
             assert.deepStrictEqual(bold.coordinates({ weight: 400 }), { wght: 700 });
             assert.strictEqual(bold.at({ weight: 400 }).shape('Hamburg').advance(), inter.at({ weight: 700 }).shape('Hamburg').advance());
         }),
@@ -101,9 +94,9 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('FontLoader.open', (me
     methods.effect(
         'leaves the optical size of a face opened by name to the size it is set at, and pins it once a size is stated',
         Effect.fnUntraced(function* () {
-            const { postscriptName } = yield* Effect.fromOption(Array.findFirst((yield* opened(GOOGLE_SANS_FLEX)).namedInstances, ({ variations }) => variations['wght'] === 700));
+            const { postscriptName } = yield* Effect.fromOption(Array.findFirst((yield* fonts.open(fonts.googleSansFlex)).namedInstances, ({ variations }) => variations['wght'] === 700));
             const selection = { postscriptName: Option.getOrThrow(postscriptName) };
-            const [unsized, sized] = yield* Effect.all([opened(GOOGLE_SANS_FLEX, selection), opened(GOOGLE_SANS_FLEX, { ...selection, size: 12 })]);
+            const [unsized, sized] = yield* Effect.all([fonts.open(fonts.googleSansFlex, selection), fonts.open(fonts.googleSansFlex, { ...selection, size: 12 })]);
             assert.deepInclude(unsized.coordinates({ size: 60 }), { wght: 700, opsz: 60 });
             assert.deepInclude(sized.coordinates({ size: 60 }), { wght: 700, opsz: 12 });
         }),
@@ -112,7 +105,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('FontLoader.open', (me
     methods.effect(
         'answers equal bytes and selections with one face',
         Effect.fnUntraced(function* () {
-            const [first, second, light] = yield* Effect.all([opened(INTER), opened(Uint8Array.from(INTER)), opened(INTER, { variations: { wght: 300 } })]);
+            const [first, second, light] = yield* Effect.all([fonts.open(fonts.inter), fonts.open(Uint8Array.from(fonts.inter)), fonts.open(fonts.inter, { variations: { wght: 300 } })]);
             assert.strictEqual(first, second);
             assert.notStrictEqual<unknown>(first, light);
         }),
@@ -121,11 +114,11 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('FontLoader.open', (me
     methods.effect.each([
         { invalid: 'bytes of no font', data: Uint8Array.of(1, 2, 3, 4), selection: {}, tag: 'Unreadable' },
         { invalid: 'a STAT table ending inside its header', data: sampleFont({ tables: { STAT: [1, 1, 8] } }), selection: {}, tag: 'Unreadable' },
-        { invalid: 'an instance the font lacks', data: INTER, selection: { postscriptName: 'NoSuchInstance-Bold' }, tag: 'SearchError' },
+        { invalid: 'an instance the font lacks', data: fonts.inter, selection: { postscriptName: 'NoSuchInstance-Bold' }, tag: 'SearchError' },
     ] as const)(
         'refuses $invalid as $tag',
         Effect.fnUntraced(function* ({ data, selection, tag }) {
-            const failure = yield* Effect.flip(opened(data, selection));
+            const failure = yield* Effect.flip(fonts.open(data, selection));
             assert.strictEqual(failure._tag === 'TypesettingError' ? failure.reason._tag : failure._tag, tag);
         }),
     );
@@ -133,7 +126,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('FontLoader.open', (me
     methods.effect(
         'names a face opened as Inter-Bold and moved to weight 400 by where it stands',
         Effect.fnUntraced(function* () {
-            const [regular, unbolded] = yield* Effect.all([opened(INTER), opened(INTER, { postscriptName: 'Inter-Bold', variations: { wght: 400 } })]);
+            const [regular, unbolded] = yield* Effect.all([fonts.open(fonts.inter), fonts.open(fonts.inter, { postscriptName: 'Inter-Bold', variations: { wght: 400 } })]);
             assert.deepStrictEqual([unbolded.weight, unbolded.postscriptName, unbolded.style], [400, regular.postscriptName, regular.style]);
         }),
     );
@@ -141,7 +134,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('FontLoader.open', (me
     methods.effect(
         'sets a face without settings at the coordinates it was opened with',
         Effect.fnUntraced(function* () {
-            const [resting, narrow] = yield* Effect.all([opened(GOOGLE_SANS_FLEX), opened(GOOGLE_SANS_FLEX, { variations: { wdth: 60 } })]);
+            const [resting, narrow] = yield* Effect.all([fonts.open(fonts.googleSansFlex), fonts.open(fonts.googleSansFlex, { variations: { wdth: 60 } })]);
             const advances = [resting, narrow].map((face) => face.at().shape('Hamburg').advance());
             assert.deepStrictEqual(advances, [resting.at({ opticalSizing: 'none' }).shape('Hamburg').advance(), resting.at({ opticalSizing: 'none', width: 60 }).shape('Hamburg').advance()]);
         }),

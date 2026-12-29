@@ -1,7 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import plugin from '@rasm/nx-typescript';
 import { buildExecutor } from '@rasm/nx-typescript/executors/build/executor';
 import { runExecutor } from '@rasm/nx/executors/run/executor';
@@ -49,11 +48,7 @@ const PLUGINS = Record.fromEntries(
 );
 const ROOT = { 'package.json': '{ "name": "root", "type": "module", "workspaces": ["libs/*"] }', 'package-lock.json': '' };
 
-const layered = (workspace: Workspace) =>
-    workspace
-        .install(Workspace.typescript)
-        .write(LAYERED)
-        .install(...['preset', 'base', 'up'].map((name) => pathToFileURL(join(workspace.root, 'libs', name, 'package.json')).href));
+const layered = (workspace: Workspace) => workspace.install(Workspace.typescript).write(LAYERED).install({ root: 'libs/preset' }, { root: 'libs/base' }, { root: 'libs/up' });
 
 const MANIFEST_FIELDS = ['name', 'type', 'exports', 'imports', 'main', 'module', 'types', 'typings', 'typesVersions'];
 
@@ -93,21 +88,16 @@ it.for<{ readonly edit: string; readonly file: keyof typeof LAYERED; readonly te
     { edit: 'the description of an upstream manifest, which the manifest named input leaves out', file: 'libs/up/package.json', text: Formatter.formatJson({ ...UP, description: './edited.js' }), changes: false },
     { edit: 'the exports of an upstream manifest', file: 'libs/up/package.json', text: Formatter.formatJson({ ...UP, exports: './edited.js' }), changes: true },
 ])('hashes check of a dependent apart after an edit to $edit: $changes', async ({ file, text, changes }, { checked: { workspace, hashed, before } }) => {
-    workspace.write({ [file]: text });
-    const after = await hashed();
-    workspace.write({ [file]: LAYERED[file] });
+    const after = await workspace.withEdit(file, text, hashed);
 
     expect(after !== before).toBe(changes);
 });
 
 it('hashes check of a dependent apart after an edit to the description of an upstream manifest where nx.json declares no manifest named input', async ({ workspace }) => {
     layered(workspace);
-    const hashed = async () => workspace.hashed({ graph: await workspace.graph(plugin), project: 'lib', target: 'check--typescript' });
-    const before = await hashed();
+    const [before, after] = await workspace.hashes(plugin, { project: 'lib', target: 'check--typescript' }, { 'libs/up/package.json': Formatter.formatJson({ ...UP, description: './edited.js' }) });
 
-    workspace.write({ 'libs/up/package.json': Formatter.formatJson({ ...UP, description: './edited.js' }) });
-
-    await expect(hashed()).resolves.not.toBe(before);
+    expect(after).not.toBe(before);
 });
 
 it.for([
@@ -154,7 +144,7 @@ it.for([
             'libs/app/theme.config.ts': 'export default {};\n',
             '.config/stylelint.config.ts': "import { Stylelint } from '@test/stylelint-plugin';\n\nexport default { plugins: [...Stylelint.plugins], rules: {} };\n",
         })
-        .install(pathToFileURL(join(workspace.root, 'libs/stylelint-plugin/package.json')).href);
+        .install({ root: 'libs/stylelint-plugin' });
     const hashed = async () => workspace.hashed({ graph: await workspace.graph(plugin, { stylelintConfig: '.config/stylelint.config.ts' }), project: '@test/app', target: 'check--stylelint' });
     const first = await hashed();
 
