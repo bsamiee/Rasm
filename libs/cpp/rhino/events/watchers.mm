@@ -431,7 +431,7 @@ protected:
             std::ranges::for_each(made, send);
         };
         const auto* const wanted = interested(kind) ? &raise : nullptr;
-        std::ranges::for_each(borrowed(wanted), [this](const auto& held) { protect(held); });
+        std::ranges::for_each(borrowed(wanted), [this](const auto& held) { this->protect(held); });
     }
 
     auto vote(const CRhinoDoc& document, std::span<std::int32_t> layers, bool quiet) -> std::optional<int>;

@@ -2,6 +2,7 @@
 
 #import <Foundation/NSException.h>
 #import <Foundation/NSString.h>
+#include <boost/scope/scope_exit.hpp>
 #include <os/log.h>
 
 #include <algorithm>
@@ -142,9 +143,8 @@ auto answer(const rhino_rows& receiver, Geometry_rows<Row, Geometry> made) -> st
         std::vector<ON_Geometry*> slots;
         slots.reserve(made.geometry.size());
         std::ranges::for_each(made.geometry, [&slots](std::unique_ptr<Geometry>& owned) { slots.push_back(owned.release()); });
-        const auto sent = send(receiver, std::span<const Row>{made.rows}, std::span{slots});
-        std::ranges::for_each(slots, std::default_delete<ON_Geometry>{});
-        return sent;
+        const boost::scope::scope_exit kept{[&slots] { std::ranges::for_each(slots, std::default_delete<ON_Geometry>{}); }};
+        return send(receiver, std::span<const Row>{made.rows}, std::span{slots});
     });
 }
 
