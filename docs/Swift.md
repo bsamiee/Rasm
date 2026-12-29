@@ -30,7 +30,7 @@ Files of the Swift workspace and the change each owns:
 |  [20]   | `libs/swift/system/InterfaceDigestPlugin/`                | Build tool plugin writing each linked CMake library's interface digest      |
 |  [21]   | `libs/swift/graphics/PresetsPlugin/`                      | Swift presets and controls, and C++ limit tables for native plans           |
 |  [22]   | `tests/support/swift/{Fixtures,TestSupport}/`             | Test data, and Swift Testing traits with peers, clocks and view rendering   |
-|  [23]   | `tests/benchmarks/swift/{headless,metal}/Package.swift`   | Benchmark packages, each resolving into its own `Package.resolved`          |
+|  [23]   | `tests/benchmarks/swift/Package.swift`                    | All benchmark suites and their shared support target                       |
 |  [24]   | `libs/swift/macos/DarwinExports/Package.swift`            | Dynamic library package with its C header module and suites                 |
 |  [25]   | `products/developer/nx/swift/`                            | `@rasm/nx-swift` plugin, executors, version actions, sync generator         |
 |  [26]   | `.config/nx.json` `@rasm/nx-swift` options                | Output path and SwiftLint config                                            |
@@ -41,8 +41,8 @@ Layout rules:
 - Nx passes SwiftPM the compiler’s host triple with the manifest’s macOS version so linked dependencies and tools use the package deployment target
 - SwiftPM scratch goes to `$CACHE_DIR/swiftpm/<package path>/.build` for every package
 - Benchmark builds with traits write a sibling scratch, `.build-AllocationCounting` for counted runs
-- SwiftPM uses its shared `build-cache`. Xcode compilation caching is off. Each project keeps its incremental build state in DerivedData
-- Xcode writes to `$CACHE_DIR/xcode/<project>/{DerivedData,Products}`. Nx publishes outputs in `.artifacts/swift/<project>`
+- SwiftPM shares its `build-cache`. Xcode caches Swift compilation in `$(CCHROOT)/CompilationCache.noindex` with a limit of 5% of free space
+- Schemes share `$CACHE_DIR/xcode/<workspace>/DerivedData`. Products stay in `$CACHE_DIR/xcode/<project>/Products` and Nx publishes to `.artifacts/swift/<project>`
 - Nx puts `swift/SourcePackages` in the `UserDirectories` cache. On macOS an absolute `XDG_CACHE_HOME` overrides `~/Library/Caches`
 
 ## [02]-[TOOLCHAIN]
@@ -66,7 +66,7 @@ On macOS the default shell includes `apple`, a shell of its own with Swift, C++ 
 Xcode and SwiftPM ownership:
 - Select the newest Xcode, including betas, for its SDK and embedded SwiftPM. Match `swift-tools-version` to the SwiftPM that loads each manifest
 - Xcode loads the root manifest with its embedded SwiftPM, including when an external toolchain compiles the sources
-- Standalone SwiftPM loads the benchmark, support, and `DarwinExports` manifests with the selected toolchain bundle
+- Standalone SwiftPM loads the benchmark and `DarwinExports` manifests with the selected toolchain bundle
 - Each `Package.resolved` pins Swift packages, and no Nix input reaches them
 - Forge's `cpp` row reads `MACOSX_DEPLOYMENT_TARGET` from `Package.swift` for compilers, CMake, `metal`, and SwiftLint
 
@@ -106,11 +106,9 @@ Packages outside root:
 - `DarwinExportsVisionTests` links `Vision` and holds each case running recognition, and `DarwinExportsTests` holds every other case
 - Both suites declare their own fixtures, as `swift build` compiles a test target another suite depends on
 
-Benchmark manifests:
-- `tests/support/swift/BenchmarkSupport` shares measurement code across benchmark packages
-- `swift-headless-benchmarks` declares one `BenchmarkPlugin` executable per `suites` entry. All Metal workloads share `MetalBenchmarks`
-- Benchmark executables sit at `Benchmarks/<Suite>`
-- Benchmark manifests declare each remote package whose products a suite names
+Benchmark package:
+- `swift-benchmarks` compiles `BenchmarkSupport` from `Support/` once for all executables in `Benchmarks/<Suite>`
+- Each suite declares the products it imports. Only `MetalBenchmarks` requires a Metal host to run
 - Omitted target settings inherit package defaults. Insert them into an explicit list with `.defaults`
 - Explicit target settings without `.defaults` replace inherited settings, including with an empty list
 - Benchmarks stay outside the root package, as scheme `Rasm-Package` builds every executable target of the root package
@@ -210,8 +208,8 @@ Metal compilation:
 - A bundle can ship `default.mtl4archive` beside `default.metallib`. `PipelineLibrary` searches it before the renderer’s cache, except during shader validation or pipeline script capture
 - State the digest of a library loaded elsewhere in `PipelineLibrary(device:library:digest:)`, or none for one without a `layout_` function
 - SwiftPM tracks declared inputs to the whole build command. Compiler dependency files narrow recompilation within it to affected AIR objects
-- `MetalCompiler` uses the default concurrency of `Collection.concurrentMap` for shader compilation and AIR cache reads and writes
-- `MetalCompiler` shares `textures.pcm` and content-addressed AIR files across checkouts in the `metal-air` cache
+- SwiftPM can run one compiler command per library concurrently. Compare the source inputs of those commands for overlap. A header can reach several libraries without producing another AIR object
+- `MetalCompiler` shares `textures.pcm` and AIR files across checkouts in the `metal-air` cache. Its key includes the SDK path and build version. Project headers contribute their content digests
 - It tries `METAL_AIR_CACHE_DIR`, `CCHROOT`, `XDG_CACHE_HOME`, the user cache and the temporary directory in order
 - `MetalCompiler` applies `MTL_*` overrides after `metal.cfg`. Debug source recording reaches both AIR compilation and metallib linking
 - `MTL_OPTIMIZATION_LEVEL[target=*_Effects] = s` selects `-Os` for the Effects shaders
@@ -250,10 +248,9 @@ Inference rules:
 - `check` analyzes in the DerivedData of `build`, where `Logs/<configuration>.log` keeps the newest compiler invocation of each module for SwiftLint
 - Xcode prints compiler calls only during compilation. `-showBuildSettingsForIndex` omits package modules
 - `Rasm-Package:check` joins that analysis with SwiftLint for each module, including app libraries. Edits reach every dependent module
-- Analyze only sources the app target compiles itself (`RelayMain.swift`). Xcode copies and signs all embedded files for this analysis
-- Module checks take one slot each, as SwiftLint analyzes a module in one thread that caches gigabytes of syntax trees
-- SwiftLint merges compiler records after each successful run. Missing inputs prompt incremental analysis, then a full run in private DerivedData
-- Incomplete compiler records after the full run fail the check
+- App analysis covers its entry points, including `RelayMain.swift` and `RelayWidgetMain.swift`. The package owns analysis of their libraries
+- Nx retains compiler records even when compilation fails. Missing inputs prompt incremental analysis, then a rebuild in `DerivedData-analysis` if records are still missing
+- Module checks share the recovered log under a lock. A missing compiler invocation after recovery fails the check
 - `test` builds and runs its test products in one cached task, and `build-for-testing` builds them once for the suites with a host
 - Build tool plugins count as dependencies of the targets using them, with each file their sources name by a path in the package
 - Targets holding `.metal` sources hash the version of `metal`
@@ -278,7 +275,7 @@ Inference rules:
 - Packages needing a newer SwiftPM than the selected toolchain stay out of the graph with a warning
 
 Commands:
-- `hk check --all --glob '**/*.swift'` -> applies SwiftLint fixes, formats Swift files and reports remaining issues
+- `hk check <files...>` -> applies SwiftLint fixes, formats the edited files and reports remaining issues
 - `nx build Rasm-Package` -> compiles the library and tool targets of the root package
 - `nx test Rasm-Package` -> runs the root test plan, with optional `-c asan` or `-c tsan`
 - `nx test Rasm-Package -- '-only-testing:<Target>/<Suite>/<test>()'` -> runs one test
@@ -286,10 +283,12 @@ Commands:
 - `nx test-host DarwinExportsVisionTests` -> runs text and document recognition uncached
 - Runs of a test plan end after 600 seconds, as one blocked test holds its whole suite, and sanitizer runs end by the allowance of each test
 - Runs whose test process ends early start again with each test alone, which names the test, fails the check and keeps every other result
-- `nx check <container>` -> analyzes each scheme, then runs the `check` of each Swift module
+- `nx check <module>` -> uses the shared Xcode analysis and runs SwiftLint on the selected module
+- `nx check Rasm-Package` -> analyzes the package and all its Swift modules in one graph. A separate build first duplicates work
 - `nx build <App>` / `nx archive <App>` -> builds the launch configuration, or archives into `.artifacts/swift/<App>/archives/<scheme>/`
 - `nx install <App>` -> stages an app and symbols using intermediates in `.artifacts/swift/<App>/installation/<scheme>/<configuration>`
 - `nx install <App> -c debug` -> stages an unstripped Debug app
+- `nx build <benchmark target>` -> builds one suite in Release. Checking its package compiles every suite, including the shader-backed graph in `InterfaceBenchmarks`
 - `nx bench <benchmark target>` -> compares one suite with the merge base of HEAD. Use `docs/benchmarks/swift.md` for benchmark configurations
 - `nx upgrade Rasm-Package` -> moves catalog lower bounds to the newest tags, prereleases included, and runs `swift package update`
 - Its upgrade then relinks the workspace lock to the root lock and resolves through `xcodebuild`
@@ -420,9 +419,8 @@ Add a Metal suite:
 3. Add `<Target>MetalTests` to `testTargets` of `Rasm-Package-Metal.xctestplan`, then run `nx sync`
 
 Add a suite under `tests/benchmarks/swift/`:
-- For headless cases, create `headless/Benchmarks/<Suite>Benchmarks/` and add the executable and its products to `suites` in `headless/Package.swift`
-- For Metal cases, add a `Workload` row to the list of its family under `metal/Benchmarks/MetalBenchmarks/`. `MetalBenchmarks.swift` registers each list
-- List any additional module in `products` of `metal/Package.swift`
+- Create a suite under `Benchmarks/<Suite>Benchmarks/` and list its products in `suite` in `tests/benchmarks/swift/Package.swift`
+- For Metal cases, add a `Workload` to its family under `Benchmarks/MetalBenchmarks/`. `MetalBenchmarks.swift` registers each list
 - Name the production change and affected metric for each case in `docs/benchmarks/swift.md`
 
 ## [09]-[TRAPS]

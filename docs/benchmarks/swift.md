@@ -9,14 +9,15 @@ Swift suites under `tests/benchmarks/swift/` run `ordo-one/benchmark` through `B
 ## [02]-[LAYOUT]
 
 ```text
-tests/
-├── benchmarks/swift/
-│   ├── headless/Benchmarks/<Suite>/       # Suites that run without a Metal host
-│   └── metal/Benchmarks/MetalBenchmarks/  # Workloads on a Metal 4 device, one file per kind of picture
-└── support/swift/BenchmarkSupport/        # Benchmark cases, phases, and units
+tests/benchmarks/swift/
+├── Benchmarks/<Suite>/          # Suites that run without a Metal host
+├── Benchmarks/MetalBenchmarks/  # Workloads on a Metal 4 device, one file per kind of picture
+└── Support/                     # Benchmark cases, phases, and units
 ```
 
-- Benchmark manifests map trait `AllocationCounting` to the dependency's `MallocInterposer` trait and leave out `.defaults`
+- `nx build <Suite>` builds one executable with the Release flags used by `nx bench <Suite>`. Use `nx check swift-benchmarks` for the full package
+- `InterfaceBenchmarks` draws a graph on Canvas. Its grid needs the shader library even when the suite runs without a window
+- The manifest maps trait `AllocationCounting` to the dependency's `MallocInterposer` trait and leaves out `.defaults`
 - `Package.resolved` pins the packages of every trait, as `nx upgrade` resolves with all of them on
 - Recorded inputs sit in `Fixtures/` of their suite, beside the script that records them
 

@@ -2,12 +2,12 @@ internal import Benchmark
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct BenchmarkCase<Input: Sendable, Output>: Sendable {
-    public struct Reading: Sendable {
+package struct BenchmarkCase<Input: Sendable, Output>: Sendable {
+    package struct Reading: Sendable {
         let metric: BenchmarkMetric
         let value: @Sendable (Output) -> Int
 
-        public init(_ name: String, _ value: @escaping @Sendable (Output) -> Int) { (metric, self.value) = (.custom(name, useScalingFactor: false), value) }
+        package init(_ name: String, _ value: @escaping @Sendable (Output) -> Int) { (metric, self.value) = (.custom(name, useScalingFactor: false), value) }
     }
 
     private let name: String
@@ -17,7 +17,7 @@ public struct BenchmarkCase<Input: Sendable, Output>: Sendable {
     private let run: @Sendable (Input) async throws(any Error) -> Output
     private let check: @Sendable (Input, Output) async throws(any Error) -> Bool
 
-    public init(
+    package init(
         _ operation: String, _ regime: String, _ size: Int, _ unit: String, moves costs: Set<Measurement>, timedBy readings: [Reading] = [],
         input: @escaping @Sendable (Int) async throws(any Error) -> Input, run: @escaping @Sendable (Input) async throws(any Error) -> Output,
         check: @escaping @Sendable (Input, Output) async throws(any Error) -> Bool
@@ -27,7 +27,7 @@ public struct BenchmarkCase<Input: Sendable, Output>: Sendable {
         self.input = { try await input(size) }
     }
 
-    public func register(teardown: @escaping @Sendable (Input) async throws(any Error) -> Void = { _ in }) {
+    package func register(teardown: @escaping @Sendable (Input) async throws(any Error) -> Void = { _ in }) {
         let benchmark = Benchmark(
             name, configuration: Measurement.current.configuration(timedBy: readings.map(\.metric), moving: costs),
             closure: { (benchmark: Benchmark, input: Input) async throws(any Error) in

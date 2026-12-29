@@ -1,3 +1,4 @@
+internal import BenchmarkSupport
 internal import Containers
 internal import CoreGraphics
 internal import Darwin

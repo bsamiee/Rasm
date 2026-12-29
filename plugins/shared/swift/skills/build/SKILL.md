@@ -97,7 +97,8 @@ Experimental accessor features (`CoroutineAccessors`) change protocol witness la
 
 ```text
 COMPILATION_CACHE_CAS_PATH = $(CCHROOT)/CompilationCache.noindex
-COMPILATION_CACHE_ENABLE_CACHING = YES
+COMPILATION_CACHE_ENABLE_CACHING = NO
+SWIFT_ENABLE_COMPILE_CACHE = YES
 SWIFT_ENABLE_PREFIX_MAPPING = YES
 SWIFT_ENABLE_PROJECT_PREFIX_MAPPING = YES
 SWIFT_OTHER_PREFIX_MAPPINGS = $(WORKSPACE_DIR:dir:standardizepath:dir:standardizepath)=/^checkout
@@ -117,9 +118,9 @@ MTL_ENABLE_DEBUG_INFO[config=Debug] = INCLUDE_SOURCE
 - `PRODUCT_BUNDLE_IDENTIFIER = <prefix>.$(PRODUCT_NAME:rfc1034identifier:lower)` derives each app's identifier from its product name
 - SwiftPM gives package targets Debug `-Onone` and `-O0`, so the Debug optimization rows belong to the app xcconfig
 - `-derivedDataPath` moves Xcode's default compilation cache into that folder, and `$(CCHROOT)` keeps one per user and Xcode version
-- Caches prune at half of free disk until `COMPILATION_CACHE_LIMIT_SIZE` or `COMPILATION_CACHE_LIMIT_PERCENT` states another limit
+- Set `SWIFT_ENABLE_COMPILE_CACHE` independently when the selected toolchain supports Swift caching alone. Set `COMPILATION_CACHE_LIMIT_PERCENT` or `COMPILATION_CACHE_LIMIT_SIZE` to keep the cache below its default of half the free disk space
 - Test plans leave `codeCoverage` on, which instruments plain builds of their scheme too, so a plan nobody reads coverage from turns it off
-- Prefix mapping covers a target's own package and build folders, and `SWIFT_OTHER_PREFIX_MAPPINGS` maps the checkout, so checkouts share outputs
+- Prefix mapping covers a target's own package and build folders. Map additional roots with `SWIFT_OTHER_PREFIX_MAPPINGS` using stable paths. A temporary test home in a mapping changes the compiler arguments on every run
 - Workspace settings files turn no caching on
 - `CLANG_ANALYZER_OTHER_FLAGS = -analyzer-werror` fails `xcodebuild analyze` on a finding, which otherwise prints once and passes
 - Projects in the JSON `project.xcproj` format are formatted by `xcrun xcprojformatter` and read by `apple/xcode-project-format`
@@ -163,7 +164,7 @@ swift build --package-path <package> --trace-events-file <trace>.json --enable-t
 At tools version 6.5, `SourceModuleTarget` exposes `headerSearchPaths`, `publicHeadersDirectoryURL`, `swiftCompilationConditions` and `clangPreprocessorDefinitions` directly. SwiftPM deprecates casts to the concrete Swift and Clang target types at that version.
 
 - `context.tool(named:)` searches declared dependencies, then directories the host provides
-- Bound the total number of compilers across concurrent plugin commands. Each command counts as one build job regardless of the processes it starts
+- Each plugin command counts as one build job regardless of its child processes. Compare source paths and compiler options across commands to find duplicate work. Give each library ownership of its kernels and let consumers load that library
 - Read target metadata while planning commands. Read the build settings the host exports from the command’s environment
 
 ## [08]-[METAL]

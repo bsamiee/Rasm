@@ -1,5 +1,5 @@
 {
-  "originHash" : "d74e3fa4ebf6fe26d595c0dc02a627da7097513a6744b6cc830a8bcca28b1468",
+  "originHash" : "cb3a0482a09cc1dfc7634e82c878639b5b9563674eeaa497d9463e44b8d1da0c",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/ordo-one/benchmark",
       "state" : {
-        "revision" : "0e47177c05c24ee3d2a78dd57b28625369e03dad",
-        "version" : "1.44.1"
+        "revision" : "eb340b2f47c2776a208a1503c7855a6e21ed11ff",
+        "version" : "1.47.1"
       }
     },
     {

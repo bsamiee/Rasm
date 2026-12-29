@@ -1,3 +1,4 @@
+internal import BenchmarkSupport
 internal import Color
 internal import Containers
 internal import CoreGraphics

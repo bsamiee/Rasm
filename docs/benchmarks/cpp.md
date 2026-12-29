@@ -168,4 +168,4 @@ Each group names the production change that turns it red:
 - `render/channel_{read,write}`: channel transfer converting or copying per pixel in place of one span (`cpu_ns`, `alloc_bytes`)
 - `viewport/depth_scene_render`: depth scene rebuilding its meshes or buffers per frame (`wall_ns`, `cpu_ns`, `alloc_bytes`)
 
-Swift suites under `tests/benchmarks/swift/metal/` time color steps and warps, which Swift alone composes, and lightning.
+Swift cases in `tests/benchmarks/swift/Benchmarks/MetalBenchmarks/` time color steps and warps, which Swift alone composes, and lightning.

@@ -3,7 +3,7 @@ internal import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum Measurement: String, CaseIterable, Sendable {
+package enum Measurement: String, CaseIterable, Sendable {
     case instructions, counted, timed
 
     static let current: Self = {

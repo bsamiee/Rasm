@@ -228,7 +228,7 @@ Host prerequisites:
 - Metal tests and benchmarks run on Apple silicon alone as `metal` host projects
 - Cases running Vision recognition run as `vision` host projects
 - On Apple silicon, .NET Metal and AppKit suites and benchmarks build as macOS apps. Restore installs the workloads their host declares
-- Swift Metal test targets and `swift-metal-benchmarks` split from their headless packages into separate host projects
+- Swift Metal test targets and the `MetalBenchmarks` executable declare the host on their own Nx projects
 - Set `CYCLES_METAL_PROFILING=1` on `Darkroom.Installed.Tests:test-host` to assert Metal path-tracing dispatches, never in timing runs
 
 ### [06.1]-[BENCHMARKS]

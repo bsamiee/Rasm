@@ -1,8 +1,10 @@
+internal import BenchmarkSupport
 internal import ChartsLayout
 internal import Containers
 internal import Darwin
 internal import Effects
 internal import Fixtures
+internal import Imaging
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import ShadingLayout
