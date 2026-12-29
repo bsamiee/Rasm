@@ -104,13 +104,13 @@ MEANING("Velocity of a wind of so many meters a second that comes from a bearing
         "states it") static inline packed_float3
 shading_weather_wind_from(const float speed, const float bearing, const float north) {
     const float turned = bearing + north;
-    const packed_float3 velocity = {-speed * __builtin_sinf(turned), 0.0F, speed * __builtin_cosf(turned)};
+    const packed_float3 velocity = {-speed * PRECISE(sin)(turned), 0.0F, speed * PRECISE(cos)(turned)};
     return velocity;
 }
 
 static inline packed_float3 shading_weather_wind_at(const shading_weather_wind wind, const float height) {
     const float above = height > 0.0F ? height : 0.0F;
-    const float share = __builtin_logf(1.0F + above / wind.roughness) / __builtin_logf(1.0F + 10.0F / wind.roughness);
+    const float share = PRECISE(log)(1.0F + above / wind.roughness) / PRECISE(log)(1.0F + 10.0F / wind.roughness);
     const packed_float3 found = {share * wind.velocity.x, share * wind.velocity.y, share * wind.velocity.z};
     return found;
 }
@@ -171,19 +171,19 @@ static inline auto shading_weather_wind_aloft(const shading_weather_wind wind, c
 static inline shading_weather_drops shading_weather_drops_of(const shading_weather_precipitation fall, const shading_weather_form form) {
     const float trace = 0.05F;
     const float rate = fall.rate * (form == shading_weather_form_snow ? fall.frozen : 1.0F - fall.frozen);
-    const float level = __builtin_logf(rate > trace ? rate : trace);
+    const float level = PRECISE(log)(rate > trace ? rate : trace);
     const float share = rate < trace ? rate / trace : 1.0F;
-    const shading_weather_drops rain = {share * 8.0e6F, 4100.0F * __builtin_expf(-0.21F * level)};
-    const shading_weather_drops snow = {share * 3.8e6F * __builtin_expf(-0.87F * level), 2550.0F * __builtin_expf(-0.48F * level)};
+    const shading_weather_drops rain = {share * 8.0e6F, 4100.0F * PRECISE(exp)(-0.21F * level)};
+    const shading_weather_drops snow = {share * 3.8e6F * PRECISE(exp)(-0.87F * level), 2550.0F * PRECISE(exp)(-0.48F * level)};
     return form == shading_weather_form_snow ? snow : rain;
 }
 
 static inline float shading_weather_drop_count(const shading_weather_drops drops, const float least, const float most) {
-    return drops.crowding / drops.slope * (__builtin_expf(-drops.slope * least) - __builtin_expf(-drops.slope * most));
+    return drops.crowding / drops.slope * (PRECISE(exp)(-drops.slope * least) - PRECISE(exp)(-drops.slope * most));
 }
 
 static inline float shading_weather_flake_width(const float melted) {
-    const float grown = melted > 0.0F ? 49.19F * __builtin_expf(1.4437F * __builtin_logf(melted)) : 0.0F;
+    const float grown = melted > 0.0F ? 49.19F * PRECISE(exp)(1.4437F * PRECISE(log)(melted)) : 0.0F;
     return grown > melted ? grown : melted;
 }
 
@@ -191,9 +191,9 @@ static inline float shading_weather_flake_width(const float melted) {
 
 static inline float shading_weather_fall_speed(const shading_weather_form form, const float melted) {
     const float drizzle = 0.0005F;
-    const float rain = melted < drizzle ? 4000.0F * melted : 9.65F - 10.3F * __builtin_expf(-600.0F * melted);
+    const float rain = melted < drizzle ? 4000.0F * melted : 9.65F - 10.3F * PRECISE(exp)(-600.0F * melted);
     const float width = shading_weather_flake_width(melted);
-    const float snow = width > 0.0F ? 0.8F * __builtin_expf(0.16F * __builtin_logf(1000.0F * width)) : 0.0F;
+    const float snow = width > 0.0F ? 0.8F * PRECISE(exp)(0.16F * PRECISE(log)(1000.0F * width)) : 0.0F;
     return form == shading_weather_form_snow ? snow : rain;
 }
 
@@ -262,7 +262,7 @@ static inline float shading_weather_extinction(const shading_weather_precipitati
     const shading_weather_drops rain = shading_weather_drops_of(fall, shading_weather_form_rain);
     const shading_weather_drops snow = shading_weather_drops_of(fall, shading_weather_form_snow);
     const float dropped = 3.1415927F * rain.crowding / (rain.slope * rain.slope * rain.slope);
-    const float drifted = 1.9833e4F * snow.crowding * __builtin_expf(-3.8874F * __builtin_logf(snow.slope));
+    const float drifted = 1.9833e4F * snow.crowding * PRECISE(exp)(-3.8874F * PRECISE(log)(snow.slope));
     return fall.mist + dropped + drifted;
 }
 

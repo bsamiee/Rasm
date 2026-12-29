@@ -30,6 +30,8 @@ auto through(const imaging_video_standard& standard, imaging_video_wiring wiring
     imaging_video_path path{.standard = standard, .receiver = standard.carrier.system == imaging_video_color_system_ntsc ? imaging_video_receiver_comb : imaging_video_receiver_pal, .seed = 1U};
     path.links[0] = {.channel = {.wiring = wiring}, .copies = 1U};
     path.receiver.gamma = standard.gamma;
+    path.receiver.leveling = 0.0F;
+    path.receiver.color_gain = 0.0F;
     return path;
 }
 
