@@ -168,7 +168,7 @@ static inline auto box_interval(const float3 origin, const float3 direction, con
 
 template <typename Depth>
 [[gnu::always_inline]] static inline auto surface_distance(const shading_camera_view view, const Ray sight, const Depth depth, const uint2 pixel) -> float {
-    const float along = camera_pixel(view.camera, float4(sight.direction, 0.0F)).depth;
+    const float along = view_depth(view.camera.lens, camera_space(view.camera, float4(sight.direction, 0.0F)));
     return metal::is_null_texture(depth) ? INFINITY : view.depth(float4(depth.read(pixel)).x) / along;
 }
 

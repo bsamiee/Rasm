@@ -349,7 +349,8 @@ MEANING("Whether a lens can exist: it has pixels and a window, and its projectio
     const bool round = (lens.factor > 0.0F && lens.factor * half < 1.5707963F) || (lens.factor <= 0.0F && lens.factor * half >= -1.5707964F);
     const bool wide =
         lens.panini.x >= 0.0F && __builtin_isfinite(lens.panini.x) && lens.panini.y >= 0.0F && __builtin_isfinite(lens.panini.y) && shading_camera_panini_rise(lens, __builtin_cosf(half)) > 0.0F;
-    return STATIC_CAST(uint32_t, lens.kind) <= shading_camera_projection_panini && window && centered && (lens.kind != shading_camera_projection_fisheye || round) && (lens.kind != shading_camera_projection_panini || wide);
+    return STATIC_CAST(uint32_t, lens.kind) <= shading_camera_projection_panini && window && centered && (lens.kind != shading_camera_projection_fisheye || round)
+           && (lens.kind != shading_camera_projection_panini || wide);
 }
 
 MEANING("The same lens with a window in which this many pixels span an angle, centered on the axis") static inline shading_camera_lens shading_camera_spanning(
@@ -572,9 +573,13 @@ world_ray(const shading_camera_pose camera, const float2 pixel, const float2 ope
     return (transform(camera.view_to_world) * float4(view_point(camera.lens, pixel, depth), 1.0F)).xyz;
 }
 
-[[gnu::always_inline]] static inline auto camera_pixel(const shading_camera_pose camera, const float4 world) -> Projected {
+static inline auto camera_space(const shading_camera_pose camera, const float4 world) -> float3 {
     const metal::float4x4 placed = transform(camera.view_to_world);
-    const float3 view = (world.xyz - world.w * placed[3].xyz) * metal::float3x3(placed[0].xyz, placed[1].xyz, placed[2].xyz);
+    return (world.xyz - world.w * placed[3].xyz) * metal::float3x3(placed[0].xyz, placed[1].xyz, placed[2].xyz);
+}
+
+[[gnu::always_inline]] static inline auto camera_pixel(const shading_camera_pose camera, const float4 world) -> Projected {
+    const float3 view = camera_space(camera, world);
     const bool distant = world.w == 0.0F;
     return {present(image_point(camera.lens, view), !distant || camera.lens.kind != shading_camera_projection_orthographic), distant ? INFINITY : view_depth(camera.lens, view)};
 }
