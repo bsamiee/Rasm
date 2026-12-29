@@ -205,7 +205,7 @@ extension URL {
             let includeOptions = includes.map { "-I\($0.filePath)" }
             let definitions = clangModules.flatMap(\.preprocessorDefinitions).map { "-D\($0)" }
             let packageOptions = modules.compactMap { $0 as? SystemLibraryTarget }.flatMap(\.metalSearchOptions) + definitions
-            let options = configuration.flatMap { ["--config", $0.filePath] } + (includeOptions + packageOptions).uniqued(on: \.self)
+            let options = (includeOptions + packageOptions).uniqued(on: \.self)
             let byPath = KeyPathComparator(\URL.filePath, comparator: String.StandardComparator.lexical)
             let sources = kernels.sorted(using: byPath)
             let nativeInputs = inputs.flatMap(\.files)

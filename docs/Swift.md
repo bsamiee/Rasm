@@ -443,7 +443,7 @@ Cases that cost sessions time:
 - Wrong dialect in a compiled Clang target -> apply `cSettings` to C and Objective-C and `cxxSettings` to C++ and Objective-C++
 - Clang warning in a C-family target -> fix the source, as `disabledClangWarnings` holds groups that flag correct code alone
 - `argument unused during compilation: '-fmodules-cache-path'` on Objective-C++ -> keep `CLANG_DISABLE_CXX_MODULES = NO`
-- Metal flags in a response file or an input list -> set an `MTL_*` row or a `metal.cfg` line
+- Metal accepts only one `--config` -> pass the shared configuration there and the target’s `Metal/compile.cfg` as compiler arguments through `@file`
 - Metal settings on `Effects` ignored -> match its SwiftPM resource target with `[target=*_Effects]`
 - Settings needed by both SwiftPM and Xcode -> use the package or target Metal configuration. SwiftPM does not load the Xcode overrides
 - `MTL_ENABLE_DEBUG_INFO` outside `[config=Debug]` -> keep line tables Debug-scoped, as Release metallibs stay small and validate

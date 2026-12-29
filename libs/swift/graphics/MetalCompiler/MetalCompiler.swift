@@ -122,11 +122,12 @@ extension URL {
             (setting: "MTL_MATH_FP32_FUNCTIONS", flag: "-fmetal-math-fp32-functions", values: ["PRECISE", "FAST"])
         ].compactMap { option in environment[option.setting].flatMap { option.values.contains($0) ? "\(option.flag)=\($0.lowercased())" : nil } }
         let optimization = environment["MTL_OPTIMIZATION_LEVEL"] == "s" ? ["-Os"] : []
-        let common = portableOptions(options)
-        let base = common + math + optimization
+        let configurations = configuration.map(portablePath)
+        let common = configurations.prefix(1).flatMap { ["--config", $0] } + portableOptions(options)
+        let base = common + configurations.dropFirst().map { "@" + $0 } + math + optimization
         let compile = base + debug
         let link = common + recordSources
-        let settings = (configuration + module).map(portablePath)
+        let settings = configurations + module.map(portablePath)
         let shaderKeys = sources.map(portablePath)
         let identity = toolchain + search
         let library = environment["TARGET_NAME"].map { [$0] } ?? shaderKeys
@@ -240,9 +241,8 @@ extension URL {
             let path = index > 0 && ignored.contains(options[index - 1])
             return path || ignored.contains(where: argument.hasPrefix) ? nil : argument
         }
-        let configuration = flags.enumerated().compactMap { index, argument in index > 0 && flags[index - 1] == "--config" ? argument : nil }
         let sources = module.map { URL(filePath: $0) }
-        let dependencies = configuration + module.map(portablePath)
+        let dependencies = (configuration + module).map(portablePath)
         let name = "textures"
         let moduleCache = "Modules"
         func modules(in directory: String) -> [String] { ["-fmodules-validate-input-files-content", "-fmodules-cache-path=\(directory)"] }
@@ -298,7 +298,7 @@ extension URL {
     private func resolvedPath(_ path: String) -> String { URL(filePath: path, relativeTo: directory).absoluteURL.standardizedFileURL.filePath.string }
 
     private func portableOptions(_ arguments: [String]) -> [String] {
-        let pathFlags = Set(["--config", "-I", "-isystem", "-F"])
+        let pathFlags = Set(["-I", "-isystem", "-F"])
         return arguments.enumerated().map { index, argument in
             let followsPathFlag = index > 0 && pathFlags.contains(arguments[index - 1])
             return switch (followsPathFlag, argument) {
