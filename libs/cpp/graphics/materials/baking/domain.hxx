@@ -2,7 +2,6 @@
 
 #include <Metal/Metal.h>
 #include <objc/objc.h>
-#include <simd/simd.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -14,6 +13,7 @@
 #include <span>
 #include <vector>
 
+#include "data/parameters/vectors.h"
 #include "graphics/imaging/relief/erosion.h"
 #include "graphics/imaging/relief/heights.h"
 #include "graphics/imaging/relief/regions.h"

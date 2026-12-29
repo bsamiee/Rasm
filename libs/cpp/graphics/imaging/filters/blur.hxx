@@ -5,6 +5,12 @@
 #include "data/parameters/vectors.h"
 #include "graphics/shading/color/spaces.h"
 
+#ifdef __METAL_VERSION__
+#include <metal_stdlib>
+#else
+#include <cstdint>
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Blur_pass {

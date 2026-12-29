@@ -8,7 +8,6 @@
 #include <cavc/polylinecombine.hpp>
 #include <cavc/staticspatialindex.hpp>
 #include <glaze/core/meta.hpp>
-#include <simd/simd.h>
 
 #include <algorithm>
 #include <array>

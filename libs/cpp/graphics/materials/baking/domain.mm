@@ -1,7 +1,5 @@
 #include "domain.hxx"
 
-#include <simd/simd.h>
-
 #include <array>
 #include <bit>
 #include <cmath>
@@ -17,6 +15,7 @@
 #include <utility>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/parameters/vectors.h"
 #include "delivery.h"
 #include "graphics/materials/layouts/drawn.h"
 #include "graphics/materials/layouts/unit_list.h"

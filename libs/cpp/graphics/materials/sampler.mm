@@ -1,7 +1,5 @@
 #include "sampler.hxx"
 
-#include <simd/simd.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -24,6 +22,7 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
+#include "data/parameters/vectors.h"
 #include "graphics/materials/sampling/pages.hxx"
 #include "graphics/scheduling/transients.hxx"
 

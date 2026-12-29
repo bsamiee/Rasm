@@ -1,6 +1,5 @@
 #import <Metal/Metal.h>
 #include <objc/objc.h>
-#include <simd/simd.h>
 
 #include <algorithm>
 #include <array>
@@ -22,6 +21,7 @@
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
+#include "data/parameters/vectors.h"
 #include "errors.hxx"
 #include "plan.hxx"
 #include "queue.h"

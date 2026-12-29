@@ -3,7 +3,6 @@
 #import <Metal/MTLAllocation.h>
 #import <Metal/MTLPixelFormat.h>
 #include <glaze/core/meta.hpp>
-#include <simd/simd.h>
 
 #include <algorithm>
 #include <array>
@@ -16,6 +15,7 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
+#include "data/parameters/vectors.h"
 #include "graphics/materials/fields/reading.h"
 #include "graphics/materials/forming.h"
 #include "graphics/materials/layouts/units.h"
