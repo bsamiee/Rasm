@@ -49,7 +49,7 @@ TEST_CASE("Sheets with nothing to hide the sky, no size or no height at a texel 
         const auto sheet = image.plane(8U, 8U, [](std::size_t x, std::size_t y) static { return std::array{x == 3U && y == 4U ? std::numeric_limits<float>::quiet_NaN() : 0.25F, 0.0F, 0.0F, 1.0F}; });
         const imaging_relief_domain domain{.texel_size = {texel, texel}, .across = shading_texture_wrap_clamp, .down = shading_texture_wrap_periodic};
         const imaging_relief_sky_view settings{.radius = radius, .slices = slices, .steps = 8U};
-        const auto sky = image.pass("imaging_relief_sky_view", {sheet}, {image.uniform(settings), image.uniform(domain)});
+        const auto sky = image.pass("imaging_relief_sky_view", {sheet, nil, nil}, {image.uniform(settings), image.uniform(domain)});
         image.each_pixel(sky, [&](std::size_t x, std::size_t y, const auto& observed) {
             CAPTURE(texel, radius, slices, x, y);
             CHECK_THAT(observed, Catch::Matchers::RangeEquals(std::array{0.0, 0.0, 1.0, 1.0}, test::Tolerance{1e-5}));
