@@ -70,7 +70,8 @@ def formed($book; $record; $place; $node): . as $before | $book.fields[$record] 
             elif $member.kind == "part" then formed($book; $member.part; $at; $value)
             elif $member.kind == "picture" and $type == "string" then {picture: $value}
             elif $member.kind == "picture" and $book.records[$member.type].notes.slot == null then refused($at; "is \($value | tojson), no path of a picture")
-            elif $member.kind == "response" then {response: ((.response // {}) + ($value | if $type == "object" then . elif $type == "array" and all(.[]; type == "array") then {knots: .} else {knots: [[0, .]]} end | (.knots | values) |= answers($member; $at)))}
+            elif $member.kind == "response" or ($member.kind == "guide" and ($type | IN("number", "array"))) then
+                {response: ((.response // {}) + ($value | if $type == "object" then . elif $type == "array" and all(.[]; type == "array") then {knots: .} else {knots: [[0, .]]} end | (.knots | values) |= answers($member; $at)))}
             elif $member.kind == "field" and ($type | IN("object", "string")) then followed($member; $at; {field: $value})
             elif $type == "array" and $member.count == null and any($value[]; type == "object") then
                 if $value | length != $member.lanes then refused($at; "needs \($member.lanes) numbers, not \($value | length)") else null | member($name; $at; $value | with_entries(.key |= "[\(.)]")) end
