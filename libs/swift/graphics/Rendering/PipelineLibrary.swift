@@ -32,7 +32,7 @@ public actor PipelineLibrary {
     public init(device: any MTLDevice, bundle: ShaderBundle? = nil, capture: MTL4PipelineDataSetSerializerConfiguration = [], lookupArchives: [any MTL4Archive] = []) throws(RenderingError) {
         let bundle = bundle ?? .rendering
         let resources = bundle.resources
-        let library = try RenderingError.bridging(as: { error in .libraryNotFound(resources.bundleURL, error) }) { try device.makeDefaultLibrary(bundle: resources) }
+        let library = try RenderingError.bridging(as: { error in .libraryNotFound(resources.bundleURL, error) }, { try device.makeDefaultLibrary(bundle: resources) })
         let shipped =
             (capture.isEmpty || capture == .captureBinaries) && ProcessInfo.processInfo.environment["MTL_SHADER_VALIDATION"] != "1"
             ? resources.url(forResource: "default", withExtension: "mtl4archive") : nil
@@ -54,14 +54,16 @@ public actor PipelineLibrary {
             switch capture.isEmpty {
             case true: nil
             case false:
-                try RenderingError.bridging(as: { error in .creationFailed(.pipelineArchive, error) }) {
-                    let (kept, descriptor) = (MTL4PipelineDataSetSerializerDescriptor(), MTL4CompilerDescriptor())
-                    kept.configuration = capture
-                    let serializer = device.makePipelineDataSetSerializer(descriptor: kept)
-                    descriptor.label = "MetalPipeline.ArchivingCompiler"
-                    descriptor.pipelineDataSetSerializer = serializer
-                    return (try device.makeCompiler(descriptor: descriptor), serializer)
-                }
+                try RenderingError.bridging(
+                    as: { error in .creationFailed(.pipelineArchive, error) },
+                    {
+                        let (kept, descriptor) = (MTL4PipelineDataSetSerializerDescriptor(), MTL4CompilerDescriptor())
+                        kept.configuration = capture
+                        let serializer = device.makePipelineDataSetSerializer(descriptor: kept)
+                        descriptor.label = "MetalPipeline.ArchivingCompiler"
+                        descriptor.pipelineDataSetSerializer = serializer
+                        return (try device.makeCompiler(descriptor: descriptor), serializer)
+                    })
             }
         self.device = device
         self.library = library
@@ -102,7 +104,7 @@ public actor PipelineLibrary {
 
     private func serialize(to url: URL, _ write: (any MTL4PipelineDataSetSerializer) throws(any Error) -> Void) throws(RenderingError) {
         switch serializer {
-        case let serializer?: try RenderingError.bridging(as: { error in .archiveSerializationFailed(url, error) }) { try write(serializer) }
+        case let serializer?: try RenderingError.bridging(as: { error in .archiveSerializationFailed(url, error) }, { try write(serializer) })
         case nil: throw .unavailable(.pipelineSerializer)
         }
     }

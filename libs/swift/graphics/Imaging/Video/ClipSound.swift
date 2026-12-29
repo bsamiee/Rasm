@@ -56,12 +56,14 @@ extension ClipSound {
         let format: Format
 
         func samples(until end: CMTime) throws(RenderingError) -> ClipSamples {
-            try RenderingError.bridging(as: { _ in .unreadable(nil, as: "a mix of sounds") }) {
-                let settings = (pcm as [String: Any]).merging(format.settings) { _, stated in stated }
-                let output = AVAssetReaderAudioMixOutput(audioTracks: composition.tracks, audioSettings: settings)
-                output.audioMix = volumes
-                return try ClipSamples(output, of: composition, in: CMTimeRange(start: .zero, end: end))
-            }
+            try RenderingError.bridging(
+                as: { _ in .unreadable(nil, as: "a mix of sounds") },
+                {
+                    let settings = (pcm as [String: Any]).merging(format.settings) { _, stated in stated }
+                    let output = AVAssetReaderAudioMixOutput(audioTracks: composition.tracks, audioSettings: settings)
+                    output.audioMix = volumes
+                    return try ClipSamples(output, of: composition, in: CMTimeRange(start: .zero, end: end))
+                })
         }
     }
 

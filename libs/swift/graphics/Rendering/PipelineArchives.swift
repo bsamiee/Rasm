@@ -53,7 +53,7 @@ struct PipelineArchives: Sendable {
         let manager = FileManager.default
         defer { _ = try? manager.removeItem(at: staging) }
         try serialize(staging)
-        try RenderingError.bridging(as: { .archiveSerializationFailed(file, $0) }) { try manager.moveItem(at: staging, to: file) }
+        try RenderingError.bridging(as: { .archiveSerializationFailed(file, $0) }, { try manager.moveItem(at: staging, to: file) })
         let files = folder.entries.filter { $0.pathExtension == file.pathExtension && $0.lastPathComponent != file.lastPathComponent }
         let variants = folder.deletingLastPathComponent().entries.filter { $0.hasDirectoryPath && $0.lastPathComponent != folder.lastPathComponent }
         files.newestFirst.dropFirst(7).forEach { try? manager.removeItem(at: $0) }

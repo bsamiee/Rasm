@@ -704,7 +704,7 @@ extension ApplicationSession {
             let required = Set(visible.flatMap { lineage($0).map(\.ref) })
             let page =
                 switch controls[ref]?.kind {
-                case .collection? where refs.contains(ref): tree.filter({ $0.ref == container }) { required.contains($0.ref) }
+                case .collection? where refs.contains(ref): tree.filter({ $0.ref == container }, controls: { required.contains($0.ref) })
                 default: throw stale(ref)
                 }
             _ = try restate(read.elements.filter(\.hidesValue))

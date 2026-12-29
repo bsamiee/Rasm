@@ -212,6 +212,6 @@ extension MTLDevice {
     fileprivate func residencySet(label: String, capacity: Int) throws(RenderingError) -> any MTLResidencySet {
         let descriptor = MTLResidencySetDescriptor()
         (descriptor.label, descriptor.initialCapacity) = (label, capacity)
-        return try RenderingError.bridging(as: { error in .creationFailed(.residencySet, error) }) { try makeResidencySet(descriptor: descriptor) }
+        return try RenderingError.bridging(as: { error in .creationFailed(.residencySet, error) }, { try makeResidencySet(descriptor: descriptor) })
     }
 }

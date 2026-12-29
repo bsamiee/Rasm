@@ -118,9 +118,9 @@ extension Workload {
 
     @ListBuilder<Workload> static var surfaces: [Self] {
         let section = ViewportSection([ViewportPlane(origin: SIMD3(0, 0, -3.3), normal: SIMD3(0, 0, 1), across: SIMD3(1, 0, 0))].compactMap(\.self))
-        mesh("\(side * side)-boxes-hatched-where-cut", of: { stage throws(RenderingError) in try stage.boxes() }) { boxes, camera, stage, graph throws(RenderingError) in
-            try graph.encode(ViewportSurfaces.capped(boxes, cut: section, from: camera, into: stage.output, graph: &graph))
-        }
+        mesh(
+            "\(side * side)-boxes-hatched-where-cut", of: { stage throws(RenderingError) in try stage.boxes() },
+            { boxes, camera, stage, graph throws(RenderingError) in try graph.encode(ViewportSurfaces.capped(boxes, cut: section, from: camera, into: stage.output, graph: &graph)) })
         let layers: KeyValuePairs<String, viewport_layers> = ["xray": .xray, "glass": .glass]
         layers.map { name, layers in
             Self(ViewportMesh.self, "\(side * side)-boxes-as-\(name)") { stage in
@@ -131,10 +131,12 @@ extension Workload {
                 }
             }.shows(light: 0.1...2, detail: 0.1...3, changed: 0.05...1)
         }
-        mesh("512-tubes", of: { stage throws(RenderingError) in try stage.tubes(512) }) { tubes, camera, stage, graph throws(RenderingError) in
-            let drawn = try ViewportSurfaces(of: tubes, from: camera, width: stage.size.x, height: stage.size.y, graph: &graph)
-            try graph.encode(.plan(drawn.toned(.captured, into: stage.output)))
-        }
+        mesh(
+            "512-tubes", of: { stage throws(RenderingError) in try stage.tubes(512) },
+            { tubes, camera, stage, graph throws(RenderingError) in
+                let drawn = try ViewportSurfaces(of: tubes, from: camera, width: stage.size.x, height: stage.size.y, graph: &graph)
+                try graph.encode(.plan(drawn.toned(.captured, into: stage.output)))
+            })
         let segments = 4_096
         Self(ViewportLines.self, "\(segments)-segments-in-pencil") { stage in
             var random = SeededGenerator(seed: UInt64(segments))

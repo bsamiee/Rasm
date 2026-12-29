@@ -236,9 +236,8 @@ public final class ComputeEffectSession: Sendable {
         switch made.isFilled.load(ordering: .acquiring) {
         case true: ()
         case false:
-            try graph.prepare(made, onSubmission: { made.isFilled.store(true, ordering: .releasing) }) { graph throws(RenderingError) in
-                try EffectLibrary.encode(passes(made.held, &graph), into: &graph)
-            }
+            try graph.prepare(
+                made, onSubmission: { made.isFilled.store(true, ordering: .releasing) }, { graph throws(RenderingError) in try EffectLibrary.encode(passes(made.held, &graph), into: &graph) })
         }
         return made.held
     }

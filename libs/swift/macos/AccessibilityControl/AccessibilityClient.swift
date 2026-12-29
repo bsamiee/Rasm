@@ -221,19 +221,19 @@ public final class AccessibilityClient: Sendable {
             }
         let results = await Self.ordered(
             requests, maxConcurrent: maxConcurrent ?? policy.maxConcurrentRequests,
-            key: { pair in SnapshotKey(element: pair.element, request: pair.request, timeout: pair.element.requestTimeout(limitedTo: timeout)) }
-        ) { [self] (key: SnapshotKey) async throws(AccessibilityError) in
-            try requireOpen()
-            let now = ContinuousClock.now
-            let allowance =
-                switch deadline {
-                case let end? where end <= now: throw AccessibilityError.system(.timedOut)
-                case let end?: min(key.timeout, now.duration(to: end))
-                case nil: key.timeout
-                }
-            _ = try key.element.handle(in: self)
-            return try await worker(for: key.element.process).read(key.element, requesting: key.request, priority: priority, timeout: allowance, startingAt: now)
-        }
+            key: { pair in SnapshotKey(element: pair.element, request: pair.request, timeout: pair.element.requestTimeout(limitedTo: timeout)) },
+            { [self] (key: SnapshotKey) async throws(AccessibilityError) in
+                try requireOpen()
+                let now = ContinuousClock.now
+                let allowance =
+                    switch deadline {
+                    case let end? where end <= now: throw AccessibilityError.system(.timedOut)
+                    case let end?: min(key.timeout, now.duration(to: end))
+                    case nil: key.timeout
+                    }
+                _ = try key.element.handle(in: self)
+                return try await worker(for: key.element.process).read(key.element, requesting: key.request, priority: priority, timeout: allowance, startingAt: now)
+            })
         let snapshots = zip(requests, results).map { request, outcome in outcome.flatMap { deliver in deliver(request.element) } }
         let delivery = Result(catching: requireOpen)
         return snapshots.map { $0.flatMap { snapshot in delivery.map { snapshot } }.mapError { $0.located(file: file, line: line) } }

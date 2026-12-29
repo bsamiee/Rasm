@@ -251,8 +251,8 @@ package final class AXObserverSession: Sendable {
         private func retire(_ registrations: [(target: Target, generation: UUID)], on object: ObjectIdentifier, timeout: Duration?, startingAt start: ContinuousClock.Instant) async {
             defer { registrations.forEach { discard($0.target, generation: $0.generation) } }
             _ = try? await retirement.perform(
-                ignoringCircuit: true, call: .action, timeout: timeout, executor: queue, object: object, startingAt: start, preservingPartialReplies: true, mapping: { $0 }, observing: { $0 }
-            ) { [self] () throws(AccessibilityError) in registrations.forEach { _ = detach($0.target, generation: $0.generation) } }
+                ignoringCircuit: true, call: .action, timeout: timeout, executor: queue, object: object, startingAt: start, preservingPartialReplies: true, mapping: { $0 }, observing: { $0 },
+                operation: { [self] () throws(AccessibilityError) in registrations.forEach { _ = detach($0.target, generation: $0.generation) } })
         }
 
         func release(_ id: UUID, timeout: Duration?, completion: @escaping @Sendable () -> Void) {
@@ -380,8 +380,7 @@ package final class AXObserverSession: Sendable {
             do throws(AccessibilityError) {
                 return try await worker.perform(
                     call: .action, timeout: target.timeout, executor: observer.queue, object: ObjectIdentifier(target.element), owner: target.owner, preservingPartialReplies: true, mapping: { $0 },
-                    observing: { $0 }
-                ) { [id] () throws(AccessibilityError) in observer.change(names, adding: Set(additions), on: target.element, for: id) }
+                    observing: { $0 }, operation: { [id] () throws(AccessibilityError) in observer.change(names, adding: Set(additions), on: target.element, for: id) })
             } catch {
                 let status = SharedObserver.status(for: error)
                 return Dictionary(uniqueKeysWithValues: names.map { ($0, status) })

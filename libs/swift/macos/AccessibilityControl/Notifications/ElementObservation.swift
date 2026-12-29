@@ -43,7 +43,7 @@ package final class NotificationStream: AsyncSequence, Sendable {
     ) async throws(AccessibilityError) {
         let (events, delivery) = AsyncStream<ElementNotification<AXElementHandle>>.makeStream(bufferingPolicy: bufferingPolicy)
         cleanupTimeout = worker.policy.cleanupTimeout(for: timeout)
-        let session = try await worker.observe(on: element, owner: owner, timeout: timeout, runLoop: runLoop, ending: { _ in delivery.finish() }) { delivery.yield($0) }
+        let session = try await worker.observe(on: element, owner: owner, timeout: timeout, runLoop: runLoop, ending: { _ in delivery.finish() }, handler: { delivery.yield($0) })
         delivery.onTermination = { [weak session] termination in
             switch termination {
             case .cancelled: session?.invalidate(throwing: .cancelled)

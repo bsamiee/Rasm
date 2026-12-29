@@ -496,9 +496,7 @@ extension MaterialDesign {
             case .nothing, .stated: unsafe (value, count) = (nil, 0)
             case .text(let text): unsafe (value, count) = (UnsafeRawPointer(arena.text(text)), text.utf8.count)
             case .value(let stated):
-                let text = try RenderingError.bridging(as: { _ in .refused(RenderingError.Refusal(.unfit, at: place, stating: "\(place) was given a value no design can state")) }) {
-                    try JSONEncoder().encode(stated)
-                }
+                let text = try RenderingError.bridging(as: { _ in .refused(.init(.unfit, at: place, stating: "\(place) was given a value no design can state")) }, { try JSONEncoder().encode(stated) })
                 unsafe (value, count) = (UnsafeRawPointer(arena.copy(text)), text.count)
             case .numbers(let numbers): unsafe (value, count) = (UnsafeRawPointer(arena.copy(numbers)), numbers.count)
             case .design(let design): unsafe (value, count) = (unsafeBitCast(design.handle, to: UnsafeRawPointer.self), 1)

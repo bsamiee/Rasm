@@ -64,9 +64,9 @@ extension ServerConnection {
     @discardableResult public func setFrames(
         _ frames: [CGWindowID: CGRect], motion: FrameMotion = .instant, policy: FrameWritePolicy = .init(), in displays: [Display]? = nil
     ) async -> FrameWriteReport {
-        await submit(frames.keys.sorted(), motion: motion, policy: policy, displays: displays, clock: ContinuousClock(), onSettled: { _ in }) { window in
-            frames[window.id].map { FrameWriteRequest(window, to: $0) }
-        }
+        await submit(
+            frames.keys.sorted(), motion: motion, policy: policy, displays: displays, clock: ContinuousClock(), onSettled: { _ in },
+            request: { window in frames[window.id].map { FrameWriteRequest(window, to: $0) } })
     }
 
     private func submit(

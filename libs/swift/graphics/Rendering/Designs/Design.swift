@@ -35,15 +35,14 @@ public struct Design: Equatable, Sendable {
     }
 
     public init(_ text: String, relativeTo directory: URL? = nil, holding held: [String: FieldPicture] = [:]) throws(RenderingError) {
-        let content = try RenderingError.bridging(as: { error in .refused(.init(.malformed, stating: "The design is no JSON: \(error)")) }) {
-            try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
-        }
+        let content = try RenderingError.bridging(
+            as: { error in .refused(.init(.malformed, stating: "The design is no JSON: \(error)")) }, { try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)) })
         try RenderingError.require(content.entries != nil, .malformed, stating: "A design is one JSON object")
         self.init(content, relativeTo: directory, holding: held)
     }
 
     public init(contentsOf url: URL) throws(RenderingError) {
-        let text = try RenderingError.bridging(as: { _ in .unreadable(url, as: "a design") }) { try String(contentsOf: url, encoding: .utf8) }
+        let text = try RenderingError.bridging(as: { _ in .unreadable(url, as: "a design") }, { try String(contentsOf: url, encoding: .utf8) })
         try self.init(text, relativeTo: url.deletingLastPathComponent())
     }
 

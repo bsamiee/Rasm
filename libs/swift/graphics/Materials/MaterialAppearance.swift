@@ -76,7 +76,7 @@ extension MaterialLook {
     }
 
     static func listed(at file: URL) throws(RenderingError) -> [MaterialSearch.Origin: Self] {
-        let listing = try RenderingError.bridging(as: { error in .libraryNotFound(file, error) }) { try JSONDecoder().decode(Listing.self, from: Data(contentsOf: file)) }
+        let listing = try RenderingError.bridging(as: { error in .libraryNotFound(file, error) }, { try JSONDecoder().decode(Listing.self, from: Data(contentsOf: file)) })
         let presets: [(MaterialSearch.Origin, Listing.Row)] = listing.stages.flatMap { stage, rows in rows.map { name, row in (.look(stage: stage, preset: name), row) } }
         let chains: [(MaterialSearch.Origin, Listing.Row)] = listing.chains.map { name, row in (.chain(name), row) }
         let pictures = file.deletingPathExtension()

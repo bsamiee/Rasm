@@ -182,6 +182,7 @@ Owners in order: `ty`, `mypy`, Ruff, refurb plugin, review. Checkers divide by w
 
 Owners in order: compiler, swift-format, SwiftLint, `ast-grep`, review:
 - Compiler errors own blocking waits in async code (`noasync`), deprecated SDK members, and throwing tasks nothing reads
+- The compiler checks conformance ownership. Our Clang records need `@retroactive` for standard protocols because Clang imports carry no Swift package identity. The formatter's `AvoidRetroactiveConformances` rejects every use of the attribute
 - `swift-format` owns trailing commas through `multilineTrailingCommaBehavior`
 - `swift-format` prints a file default without its space (`defaultnonisolated`), so isolation sits on each type
 - `hk` runs `swiftlint lint` on changed files, and Nx `check` runs analyzer rules through `swiftlint analyze` over the build's compiler invocations
@@ -234,14 +235,14 @@ VS Code uses [SchemaStore’s clangd schema](https://json.schemastore.org/clangd
 - Standalone programs can require their own environment and type checks in hk
 - Nx `check` targets own diagnostics that need a project's type information, built dependencies, package archives or graph
 - Oxlint and Stylelint repair selected files. `nx check` covers project inputs, compiler diagnostics and the declarations that packages publish
-- SwiftLint disables linting while correcting. Its read-only step runs after SwiftLint corrections and Swift formatting
+- SwiftLint correction and Swift formatting skip lint-only rules. Both linters read the repaired files, and SwiftLint updates its cache
 
 Steps of `.config/hk.pkl` share one form:
 - Amend `hk:/Config.pkl` and import `hk:/Builtins.pkl`, which the installed `hk` serves
 - Evaluate the file with `pkl --external-module-reader hk='hk read'`
 - Leave `cache` off for a check that reads configuration, definitions, an environment or the Git index, as tools keep their own caches
 - Omit `cache_inputs`, which replaces the selected files in the key and hashes every match in the repository for each selection
-- Run `hk check --all` after a checker's configuration changes
+- After changing a checker configuration, run `hk check --check --all --glob '<affected files>'` for that checker once the edits settle
 - Declare `effect = "write"` for a check that writes a cache or folder, as `--sandbox` blocks writes of a `read` check
 - `java` compiles into a temporary folder it removes, and `pmd` reads types from those classes once the sources compile
 - `java` fails on any compiler output in place of `-Werror`, which stops class files after one warning and leaves `pmd` rules without types

@@ -104,8 +104,7 @@ extension ServerConnection {
                 case (true?, 1, let source?, false?) where spaces[source]?.isManaged == true || spaces[source]?.kind == .unmanaged: [destination]
                 default: throw .refused
                 }
-            }
-        ) { ids, backend in self.transport.moveToManagedSpace(self.sharedConnectionID, ids, destination, backend == .preferred) }
+            }, submit: { ids, backend in self.transport.moveToManagedSpace(self.sharedConnectionID, ids, destination, backend == .preferred) })
     }
 
     @discardableResult public func add(
@@ -126,8 +125,7 @@ extension ServerConnection {
                 case let current where current == [destination] || removals?.isDisjoint(with: current) == true || member.record.isSticky == false: current.union([destination])
                 default: throw .refused
                 }
-            }
-        ) { ids, backend in addSkyLightWindows(connection: self.sharedConnectionID, to: destination.rawValue, windows: ids.span, membership: .adding, backend: backend) }
+            }, submit: { ids, backend in addSkyLightWindows(connection: self.sharedConnectionID, to: destination.rawValue, windows: ids.span, membership: .adding, backend: backend) })
     }
 
     public func resolveSpaceMembership(of window: WindowRecord, accepting observed: Set<SpaceRecord.ID>) throws(WindowServerError) {

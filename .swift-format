@@ -8,7 +8,7 @@
     "rules": {
         "AlwaysUseLiteralForEmptyCollectionInit": true,
         "AlwaysUseLowerCamelCase": true,
-        "AvoidRetroactiveConformances": true,
+        "AvoidRetroactiveConformances": false,
         "DoNotUseSemicolons": true,
         "DontRepeatTypeInStaticProperties": true,
         "FileScopedDeclarationPrivacy": true,

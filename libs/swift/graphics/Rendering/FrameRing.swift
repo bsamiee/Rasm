@@ -140,7 +140,7 @@ public final class FrameRing: Sendable {
         }
         let descriptor = MTL4CommandQueueDescriptor()
         descriptor.label = configuration.label
-        commandQueue = try RenderingError.bridging(as: { error in .creationFailed(.commandQueue, error) }) { try device.makeMTL4CommandQueue(descriptor: descriptor) }
+        commandQueue = try RenderingError.bridging(as: { error in .creationFailed(.commandQueue, error) }, { try device.makeMTL4CommandQueue(descriptor: descriptor) })
         switch device.makeFence() {
         case let made?: fence = made
         case nil: throw .unavailable(.fence)

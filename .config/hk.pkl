@@ -388,17 +388,23 @@ local configured: Mapping<String, Step> = new {
       fix = writes("\(swiftlint) --fix {{files}}")
     }
 
+    ["swift-format-fix"] = new Step {
+      glob = "**/*.swift"
+      depends = List("swiftlint-fix", "ast-grep")
+      fix = writes("swift format format --in-place --parallel {{files}}")
+    }
+
     ["swiftlint"] = new Step {
       glob = "**/*.swift"
-      check = reads("\(swiftlint) {{files}}")
+      depends = "swift-format-fix"
+      check = writes("\(swiftlint) {{files}}")
       diagnostic_format = "gcc-paren"
     }
 
     ["swift-format"] = new Step {
       glob = "**/*.swift"
-      depends = List("swiftlint-fix", "ast-grep")
+      depends = "swift-format-fix"
       check = reads("swift format lint --strict --parallel {{files}}")
-      fix = writes("swift format format --in-place --parallel {{files}}")
       diagnostic_format = "gcc"
     }
 

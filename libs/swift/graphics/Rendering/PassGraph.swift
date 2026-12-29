@@ -42,7 +42,7 @@ struct FrameSlot: ~Copyable, Sendable {
     init(device: any MTLDevice, index: Int, label: String, scratch configuration: ScratchArena.Configuration) throws(RenderingError) {
         let descriptor = MTL4CommandAllocatorDescriptor()
         descriptor.label = "\(label).Allocator.\(index)"
-        let allocator = try RenderingError.bridging(as: { error in .creationFailed(.commandAllocator(index), error) }) { try device.makeCommandAllocator(descriptor: descriptor) }
+        let allocator = try RenderingError.bridging(as: { error in .creationFailed(.commandAllocator(index), error) }, { try device.makeCommandAllocator(descriptor: descriptor) })
         let commandBuffer =
             switch device.makeCommandBuffer() {
             case let buffer?: buffer

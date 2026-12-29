@@ -574,7 +574,7 @@ package final class ProcessRequests: Sendable {
     package func performBatch<Key: Hashable & Sendable, Value: Sendable>(
         of subjects: [Key], priority: AccessibilityClient.Priority = .medium, maxConcurrent: Int? = nil, _ operation: @escaping @Sendable (Key) throws(AccessibilityError) -> Value
     ) async -> [Result<Value, AccessibilityError>] {
-        await AccessibilityClient.ordered(subjects, maxConcurrent: maxConcurrent ?? capacity, key: { $0 }) { [self] key async throws(AccessibilityError) in
+        await AccessibilityClient.ordered(subjects, maxConcurrent: maxConcurrent ?? capacity, key: \.self) { [self] key async throws(AccessibilityError) in
             try await perform(priority: priority) { () throws(AccessibilityError) in try operation(key) }
         }
     }

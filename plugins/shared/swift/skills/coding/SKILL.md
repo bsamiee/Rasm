@@ -579,7 +579,7 @@ Clients compile against every public detail, so each choice fixes what a later r
 - `some P<Item>` results hide a lazy chain or wrapper type, where a concrete return type commits to each layer
 - New defaulted parameters keep calls compiling and break function references to that name
 - `@inlinable` bodies compile into clients, so a fixed defect stays in each client until its rebuild
-- Conforming another module's type to another module's protocol takes `@retroactive`, and collides once either owner adds it; wrap the type
+- Keep a conformance in the package that owns the type or protocol. Clang imports lack Swift package identity, so `@retroactive` can be required on C records you own. Wrap a foreign type when neither side belongs to you
 
 ## [07]-[PERFORMANCE]
 

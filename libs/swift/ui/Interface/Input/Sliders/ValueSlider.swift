@@ -168,10 +168,12 @@ public struct ValueSlider<MinimumLabel: View, MaximumLabel: View>: View {
     }
 
     private func systemSlider(_ part: AdjustableAxis) -> some View {
-        let position = Binding(get: { thumb ?? scale.clamp(values.x) }) { @MainActor value, transaction in
-            thumb = theme.slider.thumb == .continuous && $values.isActive ? value : nil
-            withTransaction(transaction) { $values.set(SIMD2(part.admitted.resting(at: value), 0)) }
-        }
+        let position = Binding(
+            get: { thumb ?? scale.clamp(values.x) },
+            set: { @MainActor value, transaction in
+                thumb = theme.slider.thumb == .continuous && $values.isActive ? value : nil
+                withTransaction(transaction) { $values.set(SIMD2(part.admitted.resting(at: value), 0)) }
+            })
         return Slider(value: position, in: scale.range, neutralValue: scale.neutral, enabledBounds: part.admitted.range) {
             title
         } ticks: {
