@@ -160,11 +160,10 @@ auto held_until(End end) -> std::shared_ptr<const void> {
 template <typename Value, std::invocable Make>
 auto shared_while_held(std::weak_ptr<Value>& current, Make make) -> std::shared_ptr<Value> {
     auto held = current.lock();
-    const auto start = [&] {
-        held = std::invoke(make);
-        current = held;
-    };
-    held != nullptr ? void() : start();
+    std::ranges::for_each(held == nullptr ? std::optional{std::ref(held)} : std::nullopt, [&](std::shared_ptr<Value>& vacant) {
+        vacant = std::invoke(make);
+        current = vacant;
+    });
     return held;
 }
 

@@ -129,9 +129,9 @@ auto flow(const rhino_morph_flow& args) -> std::expected<std::shared_ptr<const O
                     values::Rhino_error::invalid)
                     .transform([&] {
                         morph.m_bStairlike = ups.has_value();
-                        std::ranges::for_each(ups, [&](const auto& axes) {
-                            morph.m_fastflow_from_up = axes.front().UnitVector();
-                            morph.m_fastflow_to_up = axes.back().UnitVector();
+                        std::ranges::for_each(ups, [&](const auto& both) {
+                            morph.m_fastflow_from_up = both.front().UnitVector();
+                            morph.m_fastflow_to_up = both.back().UnitVector();
                         });
                     });
             });

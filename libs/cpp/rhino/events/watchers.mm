@@ -203,15 +203,8 @@ auto contents_event(std::array<std::vector<rhino_uuid>, 3> ids, rhino_contents_e
 
 auto with_texts(const ON_wString& first, const ON_wString& second, std::invocable<const rhino_text&, const rhino_text&> auto make) -> std::optional<Event> {
     const auto held = std::make_shared<values::Text_rows>();
-    const auto made = build_from(
-        [&](const rhino_text& leading, const rhino_text& trailing) {
-            Event event = std::invoke(make, leading, trailing);
-            event.held = held;
-            return event;
-        },
-        held->try_view(first),
-        held->try_view(second));
-    return made ? std::optional{*made} : std::nullopt;
+    const auto made = build_from(make, held->try_view(first), held->try_view(second));
+    return made ? std::optional{Event{.kind = made->kind, .data = made->data, .document = made->document, .held = held}} : std::nullopt;
 }
 
 auto content_event(const CRhRdkContent& content, rhino_content_event change = {}) -> Event {
