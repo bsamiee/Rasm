@@ -262,8 +262,9 @@ struct Tone_curve {
         if constexpr (metal::is_same_v<Parameters, imaging_tone_curve>) {
             return display.inverted != 0U ? restored(color) : shown(color);
         } else {
-            return display.inverted != 0U ? (display.preserve_hue > 0.0F ? Hue_preservation::restored(color, shown, restored, display.preserve_hue) : restored(color))
-                                          : (display.preserve_hue > 0.0F ? Hue_preservation::applied(color, shown(color), display.preserve_hue) : shown(color));
+            const bool preserve = display.preserve_hue > 0.0F && metal::all(color != color.yzx);
+            return display.inverted != 0U ? (preserve ? Hue_preservation::restored(color, shown, restored, display.preserve_hue) : restored(color))
+                                          : (preserve ? Hue_preservation::applied(color, shown(color), display.preserve_hue) : shown(color));
         }
     }
 

@@ -246,7 +246,7 @@ inline auto whole_extent(constant imaging_glyph_page& page) -> float2 { return f
         colors[part] = seen(parts.turned(part, heading));
         return held + colors[part];
     });
-    const float3 mean = unpremultiply(sum).rgb;
+    const float3 mean = safe_div(float3(sum.rgb), float3(sum.a));
     const float beneath = metal::mix(0.5F, metal::dot(luminance, float3(page.paper)), page.covering);
     const bool darkens = page.coloring == imaging_glyph_coloring_text && metal::dot(luminance, text) < beneath;
     const auto toned = [&](const float level) { return darkens ? 1.0F - metal::saturate(level) : metal::saturate(level); };

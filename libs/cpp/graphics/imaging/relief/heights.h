@@ -20,6 +20,8 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+enum { imaging_relief_constant_sites };
+
 enum { imaging_relief_border_words = 4, imaging_relief_chart_words = 4 };
 
 // --- [TYPES] ---------------------------------------------------------------------------

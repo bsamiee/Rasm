@@ -33,6 +33,7 @@ namespace graphics::imaging {
 namespace {
 
 using graphics::scheduling::buffer;
+using graphics::scheduling::constant;
 using graphics::scheduling::every;
 using graphics::scheduling::includes;
 using graphics::scheduling::Plan;
@@ -73,11 +74,12 @@ auto integrated(Plan& plan, const imaging_relief& asked, const scheduling_reques
     const auto count = asked.continuations;
     const auto charts = count > 0U ? plan.required(imaging_relief_role_mesh_charts, plan.picture(scheduling_format_any)) : plan.supplied(imaging_relief_role_mesh_charts);
     const auto sites = asked.complete != 0U ? Resource::none : Nearest_sites::of(plan, texels_above(opacity), normals, request.width, request.height).storage;
+    const auto covered = constant(imaging_relief_constant_sites, sites != Resource::none);
     const auto slopes = plan.scratch(plan.picture(scheduling_format_rg32_float));
     const auto joints = sites == Resource::none && charts == Resource::none ? Resource::none : plan.scratch(plan.picture(scheduling_format_rg16_float));
     plan.add({.function = "relief_slopes", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
         {texture(0U, slopes, scheduling_access_written), texture(1U, joints, scheduling_access_written), texture(2U, normals), texture(3U, charts), storage(2U, sites)},
-        {.records = {Record{}, Record{asked.domain}}});
+        {.records = {Record{}, Record{asked.domain}}, .constants = {covered}});
     const Potential risen{
         .problem = {.pitch = asked.domain.texel_size, .across = edge_of(asked.domain.across), .down = edge_of(asked.domain.down), .channels = 1U, .cycles = asked.cycles},
         .extent = {request.width, request.height},
@@ -90,7 +92,8 @@ auto integrated(Plan& plan, const imaging_relief& asked, const scheduling_reques
         const auto used = plan.scratch(graphics::scheduling::counts(rows));
         const auto borders = plan.scratch(buffer(sizeof(std::uint32_t) * rows * imaging_relief_border_words));
         plan.add({.function = "imaging_relief_borders", .grid = {rows, 1U, 1U}, .cut = scheduling_axis_flags_x},
-            {texture(0U, heights), texture(1U, charts), storage(0U, links), storage(1U, sites), storage(2U, used, scheduling_access_written), storage(3U, borders, scheduling_access_written)});
+            {texture(0U, heights), texture(1U, charts), storage(0U, links), storage(1U, sites), storage(2U, used, scheduling_access_written), storage(3U, borders, scheduling_access_written)},
+            {.constants = {covered}});
         const auto sums = graphics::scheduling::summed(plan, used, rows);
         const auto selected = graphics::scheduling::kept(plan, sums, rows);
         const auto total = storage(0U, sums, scheduling_access_read, rows * sizeof(std::uint32_t));
@@ -106,7 +109,8 @@ auto integrated(Plan& plan, const imaging_relief& asked, const scheduling_reques
                 storage(4U, offsets, scheduling_access_updated),
                 storage(5U, selected)});
         plan.add({.function = "imaging_relief_aligned", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
-            {texture(0U, heights, scheduling_access_updated), texture(1U, charts), total, storage(1U, sites), storage(2U, index), storage(3U, offsets)});
+            {texture(0U, heights, scheduling_access_updated), texture(1U, charts), total, storage(1U, sites), storage(2U, index), storage(3U, offsets)},
+            {.constants = {covered}});
     });
     return heights;
 }

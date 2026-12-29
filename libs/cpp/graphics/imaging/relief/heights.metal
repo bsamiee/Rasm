@@ -11,6 +11,8 @@
 #include "heights.h"
 #include "padding.h"
 
+constant bool sites_stated [[function_constant(imaging_relief_constant_sites)]];
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Border_height {
@@ -197,10 +199,10 @@ MEANING("Conjugate gradients on the differences of neighboring chart heights. Ev
     metal::texture2d<float, metal::access::read> normals [[texture(2)]],
     metal::texture2d<uint, metal::access::read> charts [[texture(3)]],
     constant imaging_relief_domain& domain [[buffer(1)]],
-    const device packed_ushort2* sites [[buffer(2)]]) {
+    const device packed_ushort2* sites [[buffer(2), function_constant(sites_stated)]]) {
     constexpr float borrowed = 0x1p-8F;
     const uint2 pixel = grid_position();
-    const Covered_sites covered{sites, texture_extent(normals)};
+    const Covered_sites covered{sites_stated ? sites : nullptr, texture_extent(normals)};
     const uint2 site = covered.nearest(pixel);
     const float2 found = normal_slope(raster_up(normals.read(site).xyz));
     const auto squared = [](const uint2 from, const uint2 to) { return metal::length_squared(float2(int2(to) - int2(from))); };
@@ -224,13 +226,13 @@ MEANING("Conjugate gradients on the differences of neighboring chart heights. Ev
 [[kernel]] void imaging_relief_borders(metal::texture2d<float, metal::access::read> heights [[texture(0)]],
     metal::texture2d<uint, metal::access::read> charts [[texture(1)]],
     const device imaging_continuation* rows [[buffer(0)]],
-    const device packed_ushort2* sites [[buffer(1)]],
+    const device packed_ushort2* sites [[buffer(1), function_constant(sites_stated)]],
     device uint* used [[buffer(2)]],
     device Border_height* borders [[buffer(3)]]) {
     const uint index = grid_position().x;
     const imaging_continuation row = rows[index];
     const uint2 past(row.at.x, row.at.y);
-    const Covered_sites covered{sites, texture_extent(heights)};
+    const Covered_sites covered{sites_stated ? sites : nullptr, texture_extent(heights)};
     const auto measured = [&] {
         const uint2 site = covered.nearest(past);
         const uint first = charts.read(site).x;
@@ -297,11 +299,11 @@ MEANING("Conjugate gradients on the differences of neighboring chart heights. Ev
 [[kernel]] void imaging_relief_aligned(metal::texture2d<float, metal::access::read_write> heights [[texture(0)]],
     metal::texture2d<uint, metal::access::read> charts [[texture(1)]],
     const device uint& count [[buffer(0)]],
-    const device packed_ushort2* sites [[buffer(1)]],
+    const device packed_ushort2* sites [[buffer(1), function_constant(sites_stated)]],
     const device uint* entries [[buffer(2)]],
     const device Chart_height* offsets [[buffer(3)]]) {
     const uint2 pixel = grid_position();
-    const uint2 site = Covered_sites{sites, texture_extent(heights)}.nearest(pixel);
+    const uint2 site = Covered_sites{sites_stated ? sites : nullptr, texture_extent(heights)}.nearest(pixel);
     const uint entry = entries[chart_slot(entries, count, offsets, charts.read(site).x)];
     entry != 0U ? heights.write(heights.read(pixel) + float4(offsets[entry].offset, 0.0F, 0.0F, 0.0F), pixel) : void();
 }
