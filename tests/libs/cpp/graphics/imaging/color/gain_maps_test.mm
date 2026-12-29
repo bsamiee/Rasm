@@ -34,7 +34,7 @@ TEST_CASE("A gain map smaller than its pictures holds the light each of its texe
         const float expected = std::log2((lit / covered + offset) / (standard + offset)) / stops;
         image.each_pixel(measured, [&](NSUInteger x, NSUInteger y, const auto& gain) {
             CAPTURE(x, y);
-            CHECK_THAT(gain[0], Catch::Matchers::WithinAbs(expected, 1e-4));
+            CHECK_THAT(gain[0], Catch::Matchers::WithinAbs(double{expected}, 1e-4));
         });
     });
 }

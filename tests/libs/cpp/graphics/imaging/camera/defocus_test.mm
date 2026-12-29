@@ -51,8 +51,8 @@ auto round_lens() -> imaging_defocus {
 }
 
 auto thin_lens_radius(double distance) -> double {
-    const double focal = portrait.focal_length;
-    const double sharp = portrait.distance;
+    const double focal{portrait.focal_length};
+    const double sharp{portrait.distance};
     const auto across = focal * focal / (double{portrait.f_number} * (sharp - focal)) * std::abs(distance - sharp) / distance;
     return 0.5 * across / double{portrait.sensor_height} * double{frame};
 }
@@ -104,7 +104,7 @@ TEST_CASE("A blur changes sign through the focus, and its limit holds after the 
                 {.role = imaging_defocus_role_share, .object = stage.plane([&](std::uint32_t x, std::uint32_t) { return std::array{shares[x], 0.0F, 0.0F, 1.0F}; })}});
         std::ranges::for_each(std::views::indices(radii.size()), [&](std::size_t at) {
             CAPTURE(at);
-            CHECK_THAT(radii[at][0], WithinAbs(std::clamp(shares[at % shares.size()] * far * ratio, -limit, limit), 1e-5));
+            CHECK_THAT(radii[at][0], WithinAbs(double{std::clamp(shares[at % shares.size()] * far * ratio, -limit, limit)}, 1e-5));
         });
     }
 }

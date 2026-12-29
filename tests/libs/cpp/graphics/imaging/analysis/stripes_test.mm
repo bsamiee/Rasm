@@ -14,6 +14,7 @@
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/imaging/analysis/structure_tensor.h"
 #include "metal/operation.hxx"
+#include "testing/tolerance.hxx"
 
 namespace graphics::imaging {
 
@@ -79,7 +80,7 @@ TEST_CASE("Rows of any width run straight up to an outline from both sides, are 
             const auto down = y + 1U == side || std::abs(apart(at(rows, x, y)[0], at(rows, x, y + 1U)[0]) - (x < edge ? 0.0F : darkness * rate)) < 0.01F;
             return right && down;
         }) == 0);
-        CHECK(misses([&](std::uint32_t x, std::uint32_t y) { return y + 1U == side || at(rows, x, y)[2] == (x + 1U == edge ? 2.0F : 0.0F); }) == 0);
+        CHECK(misses([&](std::uint32_t x, std::uint32_t y) { return y + 1U == side || test::Tolerance{}(at(rows, x, y)[2], x + 1U == edge ? 2.0F : 0.0F); }) == 0);
         CHECK(misses([&](std::uint32_t x, std::uint32_t y) { return std::abs(at(rows, x, y)[3]) < 0.01F; }) == 0);
     }
 }
