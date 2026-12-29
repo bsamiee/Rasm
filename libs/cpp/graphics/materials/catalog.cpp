@@ -81,7 +81,10 @@ auto parameter_of(Definition& made, const glz::generic& row) -> std::expected<ma
         const auto bound = [&](std::string_view key, double absent) { return stored(*scalar, number_in(row, key, absent)); };
         const auto least = bound("least", -endless);
         const auto most = bound("most", endless);
-        const auto cases = rows_in(row, "cases") | std::views::transform([&](const glz::generic& choice) {
+        const bool writes = (made.name == adjustment_stage || made.name == contribution_record) && text_in(row, "type") == "material_property";
+        const auto cases = rows_in(row, "cases") | std::views::filter([&](const glz::generic& choice) {
+            return !writes || material_property_is_stated(static_cast<material_property>(static_cast<std::uint32_t>(number_in(choice, "value"))));
+        }) | std::views::transform([&](const glz::generic& choice) {
             return material_case{.name = kept(text_in(choice, "name")).c_str(), .value = static_cast<std::int64_t>(number_in(choice, "value"))};
         }) | std::ranges::to<std::vector>();
         const auto& held = made.cases.emplace_back(cases);

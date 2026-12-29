@@ -465,6 +465,25 @@ auto number(const glz::generic& value, const std::string& place, parameter_scala
                : std::expected<double, Refusal>{kept()};
 }
 
+auto allowed(const material_parameter& parameter, double value, const std::string& place, std::uint32_t row = 0U) -> std::expected<void, Refusal> {
+    const auto unit = std::string_view{parameter.code} == "1" || std::string_view{parameter.code}.empty() ? std::string{} : std::format(" {}", parameter.code);
+    const auto [least, most] =
+        parameter.case_count > 0U ? std::ranges::minmax(borrowed(parameter.cases, parameter.case_count) | std::views::transform(&material_case::value)) : std::ranges::min_max_result<std::int64_t>{};
+    return !is_case(parameter, value) ? refused(material_refusal_outside,
+                                            place,
+                                            std::format("is {}, no choice of it. {}", printed_number(value), offered({}, cases_of(parameter))),
+                                            {static_cast<double>(least), static_cast<double>(most)},
+                                            value,
+                                            row)
+           : !fits(parameter, value)  ? refused(material_refusal_outside,
+                                            place,
+                                            std::format("is {}{}, outside {} to {}", printed_number(value), unit, printed_number(parameter.least), printed_number(parameter.most)),
+                                            {parameter.least, parameter.most},
+                                            value,
+                                            row)
+                                      : accepted();
+}
+
 auto lane_of(const material_parameter& parameter, const glz::generic& value, const std::string& place) -> std::expected<double, Refusal> {
     const auto* const names = is_combined(parameter) ? value.get_if<glz::generic::array_t>() : nullptr;
     const auto sum = [&] {
@@ -712,8 +731,9 @@ struct Record_decoder {
             return ended ? accepted() : source(next.source, value, at);
         };
         const auto hold = [&](const glz::generic& value, const std::string& at) {
-            return lanes_of(parameter, value, lanes, at).transform([&](const std::array<double, 4U>& kept) {
-                std::ranges::copy(kept | std::views::take(lanes), (numbers | std::views::drop(first)).begin());
+            return lanes_of(parameter, value, lanes, at).and_then([&](const std::array<double, 4U>& kept) {
+                return each(std::views::indices(lanes),
+                    [&](std::uint32_t lane) { return allowed(parameter, kept[lane], lanes > 1U ? indexed(at, lane) : at).transform([&] { numbers[first + lane] = kept[lane]; }); });
             });
         };
         const auto turn = [&](const glz::generic& value, const std::string& at) -> std::expected<void, Refusal> {
@@ -1111,25 +1131,6 @@ struct Writer {
         });
     }
 
-    static auto allowed(const material_parameter& parameter, double value, const std::string& place, std::uint32_t row = 0U) -> std::expected<void, Refusal> {
-        const auto unit = std::string_view{parameter.code} == "1" || std::string_view{parameter.code}.empty() ? std::string{} : std::format(" {}", parameter.code);
-        const auto [least, most] = parameter.case_count > 0U ? std::ranges::minmax(borrowed(parameter.cases, parameter.case_count) | std::views::transform(&material_case::value))
-                                                             : std::ranges::min_max_result<std::int64_t>{};
-        return !is_case(parameter, value) ? refused(material_refusal_outside,
-                                                place,
-                                                std::format("is {}, no choice of it. {}", printed_number(value), offered({}, cases_of(parameter))),
-                                                {static_cast<double>(least), static_cast<double>(most)},
-                                                value,
-                                                row)
-               : !fits(parameter, value)  ? refused(material_refusal_outside,
-                                                place,
-                                                std::format("is {}{}, outside {} to {}", printed_number(value), unit, printed_number(parameter.least), printed_number(parameter.most)),
-                                                {parameter.least, parameter.most},
-                                                value,
-                                                row)
-                                          : accepted();
-    }
-
     auto control(const Control& held, const material_parameter& parameter, const std::string& place, const Address& at, const Row& row, std::span<const std::reference_wrapper<const Record>> scope)
         -> std::expected<void, Refusal> {
         const auto word = parameter_scalar_size(parameter.scalar);
@@ -1194,6 +1195,10 @@ struct Writer {
             };
             const auto keep = [&](std::uint32_t number) {
                 return laid(follower.response, parameter, follower.lanes, joined(spot, "knots")).transform([&](const Laid_response& answer) {
+                    const auto cases = borrowed(parameter.cases, parameter.case_count);
+                    const auto [least, most] = cases.empty() ? std::ranges::min_max_result<double>{parameter.least, parameter.most}
+                                                             : std::ranges::minmax(cases | std::views::transform([](const material_case& choice) static { return static_cast<double>(choice.value); }));
+                    const float high = static_cast<float>(most);
                     (follower.follows ? made.control_lists : made.held_lists).push_back(answer.list);
                     (follower.follows ? made.controls : made.held)
                         .push_back({
@@ -1206,6 +1211,8 @@ struct Writer {
                             .scalar = parameter.scalar,
                             .rows = row.list,
                             .row = row.index,
+                            .least = static_cast<float>(least),
+                            .most = double{high} > most ? std::nextafter(high, 0.0F) : high,
                         });
                 });
             };
@@ -1396,7 +1403,7 @@ auto is_name(std::string_view text) -> bool { return !text.empty() && !text.cont
 
 auto write_count(std::uint32_t& held, const glz::generic& value, const std::string& place, std::uint32_t least, std::uint32_t most) -> std::expected<void, Refusal> {
     const material_parameter count{.name = place.c_str(), .code = "1", .least = static_cast<double>(least), .most = static_cast<double>(most), .scalar = parameter_scalar_uint32, .lanes = 1U};
-    return lane_of(count, value, place).and_then([&](double stated) { return Writer::allowed(count, stated, place).transform([&] { held = static_cast<std::uint32_t>(stated); }); });
+    return lane_of(count, value, place).and_then([&](double stated) { return allowed(count, stated, place).transform([&] { held = static_cast<std::uint32_t>(stated); }); });
 }
 
 auto write_text(std::string& held, const glz::generic& value, const std::string& place) -> std::expected<void, Refusal> {

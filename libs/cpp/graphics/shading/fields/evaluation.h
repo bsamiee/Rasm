@@ -47,9 +47,10 @@ typedef struct field_follower {
     uint8_t lanes;
     uint8_t reach MEANING("Its field_reach, for a caller that reads some controls once a piece or at each element");
     field_lane lane;
-    parameter_scalar scalar;
-    field_blend blend;
-    uint32_t reserved;
+    uint16_t scalar;
+    uint16_t blend;
+    float least;
+    float most;
 #ifdef __METAL_VERSION__
     auto control() const -> field_control;
     auto answer(const Field_sample& followed, float moved = 0.0F) const device -> float4;
@@ -246,7 +247,16 @@ struct Field_answers {
 // --- [CONTROLS]
 
 inline auto field_follower::control() const -> field_control {
-    return {.response = {.knots = {.first = nullptr, .count = knots, .offset = first}, .blend = blend}, .lane = lane, .reach = field_reach(reach), .offset = offset, .lanes = lanes, .scalar = scalar};
+    return {
+        .response = {.knots = {.first = nullptr, .count = knots, .offset = first}, .blend = field_blend(blend)},
+        .lane = lane,
+        .reach = field_reach(reach),
+        .offset = offset,
+        .lanes = lanes,
+        .scalar = parameter_scalar(scalar),
+        .least = least,
+        .most = most
+    };
 }
 
 inline auto field_follower::answer(const Field_sample& followed, const float moved) const device -> float4 {
@@ -262,7 +272,7 @@ inline auto field_follower::straight(const float4 level) const device -> float4 
         const field_knot to = points[knots - 1U];
         return metal::mix(float4(from.value), float4(to.value), metal::saturate(safe_div(at - from.at, float4(to.at - from.at))));
     };
-    return knots == 0U ? at : answered();
+    return control().bounded(knots == 0U ? at : answered());
 }
 
 // --- [CHAINS]
@@ -331,7 +341,7 @@ template <uint Most, typename Host, typename... Type>
         return fold(Steps<field_controls_limit>(uint(read.step().followers)), held, [&](const uint index, Field_answers<Most> taken) __attribute__((always_inline)) {
             const device field_follower& row = following[index];
             const auto kept = [&] {
-                taken.rows[taken.count] = {row.answer(found), row.offset - first, row.lanes, row.scalar};
+                taken.rows[taken.count] = {row.answer(found), row.offset - first, row.lanes, parameter_scalar(row.scalar)};
                 taken.count += 1U;
             };
             (row.offset >= first && row.offset - first < size && field_reach(row.reach) == field_reach_texel && taken.count < Most) ? kept() : void();

@@ -39,6 +39,9 @@ namespace graphics::materials {
 
 // --- [RECORDS]
 
+inline constexpr std::string_view contribution_record = "material_contribution";
+inline constexpr std::string_view adjustment_stage = "material_adjustment";
+
 struct Address {
     std::size_t list{};
     std::size_t offset{};

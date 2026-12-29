@@ -70,16 +70,21 @@ typedef struct field_control {
     parameter_scalar scalar;
     uint32_t rows MEANING("Place in the record of the list the control lies in, counted from 1, 0 for the record itself");
     uint32_t row;
+    float least MEANING("Lower limit of the answer in the unit of the control. Equal limits leave it unrestricted");
+    float most MEANING("Upper limit of the answer in the unit of the control");
 #ifdef __METAL_VERSION__
     template <typename Knots>
     auto operator()(Field_sample followed, Knots knots, float moved = 0.0F) const -> float4;
     template <typename Knots>
     auto hidden(Field_sample followed, Knots knots) const -> float;
+
+    auto bounded(const float4 answer) const -> float4 { return least < most ? metal::clamp(answer, least, most) : answer; }
+
     auto store(float4 answer, thread uchar* record) const -> void;
 #endif
 } field_control;
 
-static_assert(sizeof(field_control) == 56U && alignof(field_control) == 8U && __builtin_offsetof(field_control, offset) == 36U);
+static_assert(sizeof(field_control) == 64U && alignof(field_control) == 8U && __builtin_offsetof(field_control, offset) == 36U);
 
 #ifdef __METAL_VERSION__
 
@@ -195,7 +200,7 @@ inline auto field_control::operator()(const Field_sample followed, const Knots k
         const float at = level.value + moved;
         return count == 0U ? float4(at) : answered(knots, count, response.blend, at, level.variance + metal::length_squared(level.slope) / 12.0F).level;
     };
-    return lane == field_lane_each ? float4(answer(field_lane_x).x, answer(field_lane_y).y, answer(field_lane_z).z, answer(field_lane_w).w) : answer(lane);
+    return bounded(lane == field_lane_each ? float4(answer(field_lane_x).x, answer(field_lane_y).y, answer(field_lane_z).z, answer(field_lane_w).w) : answer(lane));
 }
 
 template <typename Knots>

@@ -114,8 +114,6 @@ auto read(id<MTLTexture> texture, std::span<std::byte> texels) -> void;
 // --- [PROGRAMS]
 
 inline constexpr std::string_view weathering_stage = "material_weathering";
-inline constexpr std::string_view contribution_record = "material_contribution";
-inline constexpr std::string_view adjustment_stage = "material_adjustment";
 
 inline auto lost_kernel(const std::string& stage, material_loss kind) -> std::string { return stage + (kind == material_loss_broken ? "_moved" : "_lost"); }
 

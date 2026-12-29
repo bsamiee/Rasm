@@ -347,7 +347,7 @@ auto store(std::span<std::byte> record, const field_control& control, const std:
     };
     const std::size_t size = parameter_scalar_size(control.scalar);
     std::ranges::for_each(std::views::indices(std::size_t{control.lanes}), [&](std::size_t lane) {
-        const auto bytes = std::bit_cast<std::array<std::byte, sizeof(std::uint32_t)>>(word(values[lane]));
+        const auto bytes = std::bit_cast<std::array<std::byte, sizeof(std::uint32_t)>>(word(control.least < control.most ? std::clamp(values[lane], control.least, control.most) : values[lane]));
         std::ranges::copy(std::span{bytes}.first(size), record.subspan(control.offset + lane * size).begin());
     });
 }
@@ -658,8 +658,10 @@ struct Lowering {
                     .lanes = static_cast<std::uint8_t>(control.lanes),
                     .reach = static_cast<std::uint8_t>(control.reach),
                     .lane = control.lane,
-                    .scalar = control.scalar,
-                    .blend = control.response.blend
+                    .scalar = static_cast<std::uint16_t>(control.scalar),
+                    .blend = static_cast<std::uint16_t>(control.response.blend),
+                    .least = control.least,
+                    .most = control.most
                 });
             bytes.append_range(std::as_bytes(std::span{found.knots}));
         });
