@@ -93,7 +93,9 @@ template <typename Response>
     const uint item = index / repeats;
     const float3 side = float4(sides[item]).xyz;
     const auto response = seen(surfaces[item], float4(views[item]).xyz);
-    const auto lit = [&](const float3 toward) { return response.lobes.lit(graphics::shading::Surroundings{Divided_room{toward}, graphics::shading::Lamps<1U>{nullptr, 0U}, float3(0.0F)}).radiance.x; };
+    const auto lit = [&](const float3 toward) __attribute__((noinline)) {
+        return response.lobes.lit(graphics::shading::Surroundings{Divided_room{toward}, graphics::shading::Lamps<1U>{nullptr, 0U}, float3(0.0F)}).radiance.x;
+    };
     const float2 sampled = fold(Steps<paths_per_thread>(), float2(0.0F), [&](const uint path, const float2 held) {
         const graphics::shading::Bsdf_sample traced = response.sample(draws(index, path), [&](const float3 light) { return response.evaluate(light); });
         return held + traced.throughput.x * float2(float(metal::dot(traced.direction, side) > 0.0F), 1.0F);
@@ -126,7 +128,7 @@ template <typename Response>
     const float3 toward = float3(1.0F, 1.0F, wall.z) * float4(view).xyz;
     const graphics::shading::Tangent_plane plane{float3(1.0F, 0.0F, 0.0F), float3(0.0F, -1.0F, 0.0F), float3(0.0F, 0.0F, 1.0F)};
     const auto at = graphics::shading::Lit_surface::facing(held, {.wall = float4(-wall.x, 0.0F, 0.0F, 0.0F), .wall_depth = wall.y}, plane, toward, {}, wall.w > 0.0F);
-    const auto seen_along = [&](const float3 leaving) {
+    const auto seen_along = [&](const float3 leaving) __attribute__((noinline)) {
         const shading_light lamp{.shape = shading_light_shape_distant, .center = packed_float3(leaving), .angular_radius = 0.04F, .radiance = packed_float3(1.0F)};
         const graphics::shading::Surroundings around{graphics::shading::Studio{}, graphics::shading::Lamps<1U, const thread shading_light*>{&lamp, 1U}, float3(0.0F)};
         return at.walks ? at.viewed_from(toward, 1.0F).evaluate(refracted(leaving, float3(0.0F, 0.0F, 1.0F), held.ior)).value.x : at.lit(around, toward, 1.0F, 1.0F).radiance.x;

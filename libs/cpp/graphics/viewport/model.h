@@ -20,7 +20,8 @@ enum : uint32_t { viewport_section_curve_vertices MEANING("Vertices drawn for ea
 
 typedef enum viewport_section_constant : uint32_t {
     viewport_section_constant_notched MEANING("True for a section whose cut is notched, which is then taken away pixel by pixel. A box is clipped before that"),
-    viewport_section_constant_colored MEANING("True writes the color each corner carries to a fifth attachment, white on a cut")
+    viewport_section_constant_colored MEANING("True writes the color each corner carries to a fifth attachment, white on a cut"),
+    viewport_section_constant_selected MEANING("True when the instance list selects bodies by index")
 } viewport_section_constant;
 
 enum : uint32_t { viewport_most_layers = 4U };

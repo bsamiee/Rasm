@@ -110,7 +110,11 @@ auto drawn(Plan plan, const viewport_model& model, const Bound& bound, const std
     std::ranges::for_each(std::views::indices(static_cast<std::uint32_t>(bound.textures.size())), [&](std::uint32_t slot) { arguments.push_back(scheduling::texture(slot, bound.textures[slot])); });
     Reads reads{
         .records = {Record{model.section}.read_by(scheduling_stage_main, scheduling_stage_vertex), Record{borrowed(model.shown, model.shown_count)}.read_by(scheduling_stage_vertex)},
-        .constants = {constant(viewport_section_constant_notched, model.section.cut.notched != 0U), constant(viewport_section_constant_colored, plan.wants(viewport_model_role_colors))}
+        .constants = {
+            constant(viewport_section_constant_notched, model.section.cut.notched != 0U),
+            constant(viewport_section_constant_colored, plan.wants(viewport_model_role_colors)),
+            constant(viewport_section_constant_selected, model.shown_count != 0U)
+        }
     };
     reads.records.append_range(bound.records);
     std::ranges::for_each(steps, [&](const Drawn& step) {

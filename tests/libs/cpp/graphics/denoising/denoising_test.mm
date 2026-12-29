@@ -349,8 +349,10 @@ TEST_CASE("A window that starts on the grid and goes on for the reach cleans the
             const auto cut = [&](auto sample) { return fixture.texture([=](std::size_t at) { return sample(at / width * whole + start + at % width); }, Storage::buffer, width, 48U); };
             const auto image = cut(noisy);
             auto request = cleaning.request(image);
-            request.albedo = cut(painted);
-            request.normal = cut(facing);
+            const id<MTLTexture> albedo __attribute__((objc_precise_lifetime)) = cut(painted);
+            const id<MTLTexture> normal __attribute__((objc_precise_lifetime)) = cut(facing);
+            request.albedo = albedo;
+            request.normal = normal;
             fixture.done(request);
             const auto first = reach.grid + reach.pixels - start;
             return pixels_of(image)
@@ -459,7 +461,8 @@ TEST_CASE("A request short of memory is refused with the least that cleans its p
         const auto image = fixture.texture(noisy, Storage::texture, side, side);
         const auto drawn = pixels_of(image);
         auto request = Cleaning{.memory = mebibyte}.request(image);
-        request.albedo = fixture.texture(painted, Storage::texture, side, side);
+        const id<MTLTexture> albedo __attribute__((objc_precise_lifetime)) = fixture.texture(painted, Storage::texture, side, side);
+        request.albedo = albedo;
         const auto outcome = fixture.execute(request);
         CHECK(outcome.status == scheduling_status_out_of_memory);
         CHECK(outcome.control == "memory");

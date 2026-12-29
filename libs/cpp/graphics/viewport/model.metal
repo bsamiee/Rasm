@@ -12,6 +12,7 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constant bool notched [[function_constant(viewport_section_constant_notched)]];
+constant bool selected [[function_constant(viewport_section_constant_selected)]];
 constant bool colored [[function_constant(viewport_section_constant_colored)]];
 
 constexpr constant uint section_ways = viewport_section_curve_vertices / 3U;
@@ -158,7 +159,7 @@ static inline auto counted(const uint4 held, const uint body, const uint way, co
     return uint4(same ? held.x : filling_body(held, bodies), own, as_type<uint>(uchar4(as_type<uchar4>(same ? held.z : 0U) + turn)), held.w);
 }
 
-static inline auto shown_body(const device uint* const shown, const uint instance) -> uint { return shown != nullptr ? shown[instance] : instance; }
+static inline auto shown_body(const device uint* const shown, const uint instance) -> uint { return selected ? shown[instance] : instance; }
 
 static inline auto unclipped(const graphics::viewport::View& view, const float4 place) -> float4 {
     const float4 clip = view.projection * place;
@@ -193,7 +194,7 @@ static inline auto unclipped(const graphics::viewport::View& view, const float4 
     const uint instance [[instance_id]],
     constant viewport_section& section [[buffer(0)]],
     const device viewport_body* const bodies [[buffer(1)]],
-    const device uint* const shown [[buffer(2)]]) {
+    const device uint* const shown [[buffer(2), function_constant(selected)]]) {
     const uint number = shown_body(shown, instance);
     const device viewport_body& body = bodies[number];
     const auto placed = [&] {
@@ -216,7 +217,7 @@ static inline auto unclipped(const graphics::viewport::View& view, const float4 
     const uint instance [[instance_id]],
     constant viewport_section& section [[buffer(0)]],
     const device viewport_body* const bodies [[buffer(1)]],
-    const device uint* const shown [[buffer(2)]]) {
+    const device uint* const shown [[buffer(2), function_constant(selected)]]) {
     const uint number = shown_body(shown, instance / section.cut.count);
     const uint index = instance % section.cut.count;
     const uint triangle = vertex_number / viewport_section_curve_vertices;
@@ -265,7 +266,7 @@ static inline auto unclipped(const graphics::viewport::View& view, const float4 
     const uint instance [[instance_id]],
     constant viewport_section& section [[buffer(0)]],
     const device viewport_body* const bodies [[buffer(1)]],
-    const device uint* const shown [[buffer(2)]]) {
+    const device uint* const shown [[buffer(2), function_constant(selected)]]) {
     const uint number = shown_body(shown, instance);
     const device viewport_body& body = bodies[number];
     const auto placed = [&]() -> Surface_vertex {
