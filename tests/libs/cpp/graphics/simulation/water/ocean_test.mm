@@ -83,7 +83,7 @@ TEST_CASE_METHOD(Library, "a wind that has blown long enough raises the sea meas
 }
 
 TEST_CASE_METHOD(Library, "foam that drifts is the same played to and returned to, across a cut of its half life, and halves in it once the sea is still", "[native][gpu][simulation]") {
-    const World world{*this, {.frame = 1.0 / 60.0, .history = 0U}};
+    const World world{*this, {.frame = 1.0 / 60.0, .history = 1ULL << 22U}};
     auto sea = blown(12.0F);
     const auto ocean = made(simulation_ocean_create, simulation_ocean_destroy, world.held.get(), &sea, side);
     simulation_foam_scene scene{.ocean = ocean.get(), .foam = {.window = {.size = 60.0F, .rings = 2U}, .breaking = {0.05F, 0.4F}, .drift = {0.7F, -0.3F}, .half_life = 0.25F}};

@@ -352,7 +352,7 @@ auto tabled(Plan& plan, const Lowered& design, bool gridded) -> Resource {
             apart.update(
                 {.function = gridded ? "simulation_grid_moments" : "simulation_source_weights", .grid = {std::ranges::fold_left(std::span{table.lattice.cells}, 1U, std::multiplies{}), 1U, 1U}},
                 held,
-                {.records = {Record{table}, Record{source.rows.bytes}}, .handles = bound.handles(source.rows, 1U)});
+                {.records = {Record{table}, Record{source.rows.bytes}}, .constants = {scheduling::constant(simulation_constant_followed, source.rows.follows ? 1U : 0U)}, .handles = bound.handles(source.rows, 1U)});
         });
         return gridded ? held : scheduling::summed(apart, held, cells);
     };
@@ -384,11 +384,12 @@ auto planned(const simulation_particle_step& step, const scheduling_request& req
             const auto field = [&](simulation_particles_role role) { return plan.supplied(role, {.kind = scheduling_resource_kind_volume}); };
             const std::array air{field(simulation_particles_role_velocity), field(simulation_particles_role_faces), field(simulation_particles_role_walls)};
             const std::vector settings{Record{made.rows.bytes}, Record{made.frame}};
+            const auto fields = scheduling::constant(simulation_constant_followed, made.rows.follows ? 1U : 0U);
             const auto handles = Bound_pictures{plan, simulation_particles_role_pictures, pictures_of(made)}.handles(made.rows, 0U);
             const auto reads = [&](std::vector<Resource> buffers, Resource count) {
                 buffers.append_range(air);
                 buffers.push_back(count);
-                return scheduling::Reads{.resources = std::move(buffers), .records = settings, .handles = handles};
+                return scheduling::Reads{.resources = std::move(buffers), .records = settings, .constants = {fields}, .handles = handles};
             };
             const std::vector timed{Record{made.frame}, Record{made.batches}};
             const auto once = [](const char* function) static { return scheduling_pass{.function = function, .grid = {1U, 1U, 1U}}; };
@@ -436,7 +437,7 @@ auto planned(const simulation_particle_step& step, const scheduling_request& req
             std::ranges::for_each(broods | std::views::pairwise, [&](const auto& generation) {
                 const auto& [before, brood] = generation;
                 const auto asked =
-                    plan.run(over_each("simulation_particles_give", next_store), places, {.resources = {next, next_homes, order, before, next_store}, .records = settings, .handles = handles});
+                    plan.run(over_each("simulation_particles_give", next_store), places, {.resources = {next, next_homes, order, before, next_store}, .records = settings, .constants = {fields}, .handles = handles});
                 const auto owed = scheduling::summed(plan, asked, step.capacity, next_store);
                 plan.update(once("simulation_particles_share"), std::array{brood, next_store}, {.resources = {owed}, .records = {Record{made.frame}}});
                 plan.update(over_each("simulation_particles_hand", brood), std::array{next, next_homes, order}, reads({births, kept, owed, held, company.starts, company.sorted}, brood));

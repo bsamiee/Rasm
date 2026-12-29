@@ -270,14 +270,12 @@ auto planned(const simulation_foam_frame& frame, const scheduling_request& reque
         within_limits(frame, foam))
         .and_then([&] { return checked_bands(frame.bands); })
         .transform([&] {
-            constexpr auto remembered = (double{effect_water_foam_gone} + 1.0) / double{effect_water_foam_half_life};
             const auto step = advanced(frame);
             Plan plan{request, simulation_foam_role_age};
             const scheduling_resource rings{
                 .kind = scheduling_resource_kind_planes, .format = scheduling_format_r16_uint, .role = simulation_foam_role_age, .extent = {frame.side, frame.side, step.window.rings}
             };
-            const auto history = frame.interval > 0.0F ? remembered * double{foam.half_life} / double{frame.interval} : 0.0;
-            const auto kept = [&](simulation_foam_role role, const scheduling_resource& content) { return plan.kept(role, scheduling::forgetting(as_role(role, content), history)); };
+            const auto kept = [&](simulation_foam_role role, const scheduling_resource& content) { return plan.kept(role, as_role(role, content)); };
             const auto age = kept(simulation_foam_role_age, rings);
             const auto bands = [&](simulation_foam_role role, std::uint32_t planes) {
                 return plan.supplied(role, {.kind = scheduling_resource_kind_planes, .extent = {1U, 1U, planes * frame.bands.count}});

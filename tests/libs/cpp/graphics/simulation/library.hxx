@@ -73,6 +73,7 @@ struct Library {
             Layout{.format = MTLPixelFormatR16Float, .lanes = 1UZ, .whole = false},
             Layout{.format = MTLPixelFormatRG16Float, .lanes = 2UZ, .whole = false},
             Layout{.format = MTLPixelFormatRGBA16Float, .lanes = 4UZ, .whole = false},
+            Layout{.format = MTLPixelFormatRG32Float, .lanes = 2UZ, .whole = true},
             Layout{.format = MTLPixelFormatRGBA32Float, .lanes = 4UZ, .whole = true}
         };
         const auto layout = std::ranges::find(layouts, source.pixelFormat, &Layout::format);

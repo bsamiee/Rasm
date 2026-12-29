@@ -18,6 +18,8 @@
 #include "sources.h"
 #include "state.h"
 
+constant uint particle_followed [[function_constant(simulation_constant_followed)]];
+
 namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -58,7 +60,8 @@ struct Particle_rows {
         const device uchar* const row, const simulation_particle particle, const simulation_particle_home home, const simulation_shape shape, const float width = 0.0F) const
         -> Followed_row<Row_words> {
         const Field_site at({.point = float3(particle.position), .dx = float3(width, 0.0F, 0.0F), .dy = float3(0.0F, width, 0.0F)}, time, shutter);
-        return row_followed(row, row_record<Row_words>(row), Field_types<void FIELD_KINDS(FIELD_TYPE_AFTER), simulation_particle_reading>(), at, shape, [&](const Field_textures textures) {
+        const auto stated = row_record<Row_words>(row);
+        return particle_followed == 0U ? Followed_row<Row_words>{stated, float4(1.0F)} : row_followed(row, stated, Field_types<void FIELD_KINDS(FIELD_TYPE_AFTER), simulation_particle_reading>(), at, shape, [&](const Field_textures textures) {
             return Particle_fields{{textures, shape}, particle, home};
         });
     }
@@ -223,7 +226,7 @@ inline auto glowing(const float temperature) -> float3 {
     const float3 point = lattice.place(source.shape, lattice.corner(index) + 0.5F);
     const float width = lattice.width(source.shape);
     const Field_site at({.point = point, .dx = float3(width, 0.0F, 0.0F), .dy = float3(0.0F, width, 0.0F)}, table.time, 0.0F);
-    const float4 found = row_followed(row, source, source.shape, at).followed;
+    const float4 found = particle_followed == 0U ? float4(1.0F) : row_followed(row, source, source.shape, at).followed;
     weights[lattice.first + index] = uint(metal::saturate(occupied(source.shape, point, width, found)) * float(table.whole));
 }
 

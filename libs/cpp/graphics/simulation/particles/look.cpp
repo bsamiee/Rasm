@@ -16,6 +16,7 @@
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/pictures.h"
+#include "graphics/simulation/domain.h"
 #include "graphics/simulation/fields.hxx"
 #include "solver.h"
 #include "solver.hxx"
@@ -85,6 +86,7 @@ auto planned(const simulation_particle_drawing& drawing, const scheduling_reques
                         store,
                         plan.supplied(simulation_particle_sprites_role_fluence, {.kind = scheduling_resource_kind_volume})},
                 .records = {Record{made.rows.bytes}, Record{made.record}},
+                .constants = {scheduling::constant(simulation_constant_followed, made.rows.follows ? 1U : 0U)},
                 .handles = Bound_pictures{plan, simulation_particle_sprites_role_pictures, pictures_in(made.rows)}.handles(made.rows, 0U)},
             scheduling_access_written);
         return plan;
