@@ -107,12 +107,13 @@ public struct ImageUpscaler: Sendable {
     }
 
     static func deepest(of formats: [OSType]) -> OSType {
-        formats.lazy.map { format in
+        let rows = formats.lazy.map { format -> (format: OSType, depth: Int) in
             let description = CVPixelFormatDescriptionCreateWithPixelFormatType(nil, format) as? [CFString: Any]
-            let depth =
-                description?[kCVPixelFormatBitsPerComponent] as? Int ?? (description?[kCVPixelFormatPlanes] as? [[CFString: Any]])?.compactMap { $0[kCVPixelFormatBitsPerComponent] as? Int }.min()
-            return (format: format, depth: depth ?? 0)
-        }.max { first, second in first.depth < second.depth }?.format ?? kCVPixelFormatType_64RGBAHalf
+            let depth = description?[kCVPixelFormatBitsPerComponent] as? Int
+            let planes = description?[kCVPixelFormatPlanes] as? [[CFString: Any]]
+            return (format, depth ?? planes?.compactMap { $0[kCVPixelFormatBitsPerComponent] as? Int }.min() ?? 0)
+        }
+        return rows.max { first, second in first.depth < second.depth }?.format ?? kCVPixelFormatType_64RGBAHalf
     }
 
     private func starts(over length: Int, by side: Int) -> [Int] { length <= side ? [0] : Array(stride(from: 0, to: length - side, by: side - overlap)) + [length - side] }
