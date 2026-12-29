@@ -1,12 +1,6 @@
-#![feature(default_field_values, integer_casts)]
-
-// --- [MODULES] -------------------------------------------------------------------------
-
-mod workloads;
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-rasm_bench::instructions!(workloads::cases());
+rasm_bench::instructions!(rasm_bench_geometry::cases());
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

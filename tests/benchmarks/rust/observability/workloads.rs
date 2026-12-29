@@ -1,3 +1,5 @@
+#![feature(error_reporter, integer_casts, nonpoison_mutex, sync_nonpoison)]
+
 use core::error::Error;
 use core::fmt::{self, Write as _};
 use core::future::ready;
@@ -36,7 +38,7 @@ use opentelemetry_semantic_conventions::metric::RPC_SERVER_CALL_DURATION;
 use prost::Message as _;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, decoded, digest};
+use rasm_bench::{Case, Id, Refuse as _, Refused, decoded, digest};
 use rasm_telemetry::export::Providers;
 use rasm_telemetry::logs::Json;
 use rasm_telemetry::spans::Call;
@@ -288,10 +290,10 @@ struct Requested {
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-pub(crate) fn cases() -> impl Iterator<Item = Case> {
+pub fn cases() -> impl Iterator<Item = Case> {
     let logs = Case::new(
         iproduct!(Outcome::VARIANTS, [128_u32, 32_768]),
-        |(&outcome, events)| Id::new("json-event", outcome.into(), Size::new(u64::from(events), "events")),
+        |(&outcome, events)| Id::count("json-event", outcome.into(), events, "events"),
         |(&outcome, events)| {
             let (sink, json) = (Arc::new(Sink::default()), Json::new(|key| RESOURCE.get(key)));
             Logged { dispatch: Dispatch::new(tracing_subscriber::registry().with(json.layer(sink.clone()))), sink, outcome, events }
@@ -341,7 +343,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
 
     let batches = Case::new(
         iproduct!(Spans::VARIANTS, [256_usize, 65_536]),
-        |(&spans, count)| Id::new("otlp-batch", spans.into(), Size::new(count.strict_cast(), "spans")),
+        |(&spans, count)| Id::count("otlp-batch", spans.into(), count, "spans"),
         |(&spans, count)| Batched { pipeline: Pipeline::new(count), spans, count },
         |batched| batched.pipeline.export(|| (0..batched.count.strict_cast::<u64>()).for_each(|sequence| batched.spans.emit(sequence))),
         |batched, flushed| {
@@ -363,9 +365,9 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
 
     let requests = Case::new(
         [512, 65_536],
-        |calls| Id::new("request-span", "default", Size::new(calls, "calls")),
-        |calls| {
-            let (propagation, count) = (TraceContextPropagator::new(), calls.strict_cast());
+        |calls| Id::count("request-span", "default", calls, "calls"),
+        |count| {
+            let propagation = TraceContextPropagator::new();
             let meter = SdkMeterProvider::builder().with_resource(RESOURCE.clone()).with_reader(ManualReader::default()).build();
             let scope = InstrumentationScope::builder(env!("CARGO_PKG_NAME")).with_schema_url(SCHEMA_URL).build();
             let duration = meter

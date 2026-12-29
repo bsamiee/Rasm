@@ -32,7 +32,7 @@ pub(crate) struct World {
 }
 
 impl World {
-    pub(crate) fn creates(&self) -> impl Iterator<Item = &Request> { self.requests.iter().filter(|request| request.method.as_str() == "POST" && request.url.path() == "/sandboxes") }
+    pub(crate) fn creates(&self) -> impl Iterator<Item = &Request> { self.requests.iter().filter(|request| creates_sandbox(request)) }
 
     fn respond(&mut self, request: &Request) -> ResponseTemplate {
         let scripted = self.rule.as_ref().and_then(|rule| rule(request));
@@ -123,6 +123,8 @@ impl Boat {
 }
 
 // --- [OPERATIONS] -----------------------------------------------------------------------
+
+pub(crate) fn creates_sandbox(request: &Request) -> bool { (request.method.as_str(), request.url.path()) == ("POST", "/sandboxes") }
 
 fn refused(status: u16, code: impl Display) -> ResponseTemplate { ResponseTemplate::new(status).set_body_json(json!({ "ok": false, "code": code.to_string(), "status": status })) }
 

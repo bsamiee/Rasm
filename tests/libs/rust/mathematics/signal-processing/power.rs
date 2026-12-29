@@ -5,9 +5,9 @@ use core::{assert_matches, iter};
 use approx::assert_abs_diff_eq;
 use ndarray::arr1;
 use num_complex::Complex;
-use rasm_signal_processing::SpectraError;
 use rasm_signal_processing::filters::{Direction, Pass, Stage, filter, response};
 use rasm_signal_processing::power::{Average, Scaling, Spectrum, Taper, Trend, Welch, estimate, spectrogram, transfer};
+use rasm_signal_processing::{Series, SpectraError};
 use rstest::rstest;
 use uom::si::f64::{Frequency, Time};
 use uom::si::frequency::hertz;
@@ -18,6 +18,10 @@ use crate::fixtures::{band, close, series};
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const RECTANGULAR: Welch = Welch { segment: const { NonZero::new(4).unwrap() }, taper: Taper::Rectangular, .. };
+
+fn impulses(sampling: f64, segment: NonZero<usize>, amplitudes: impl IntoIterator<Item = f64>) -> Result<Series, SpectraError> {
+    series(sampling, amplitudes.into_iter().flat_map(|amplitude| iter::once(amplitude).chain(iter::repeat_n(0.0, segment.get() - 1))))
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -138,8 +142,7 @@ fn spectrogram_locates_frame_centres_and_resolves_amplitude_changes() -> Result<
 
 #[test]
 fn incoherent_frames_cancel_cross_spectrum_without_losing_auto_power() -> Result<(), SpectraError> {
-    let input = series(16.0, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0])?;
-    let output = series(16.0, [2.0, 0.0, 0.0, 0.0, -2.0, 0.0, 0.0, 0.0])?;
+    let [input, output] = [[1.0, 1.0], [2.0, -2.0]].try_map(|frames| impulses(16.0, RECTANGULAR.segment, frames))?;
     let actual = transfer(&input, &output, Welch { detrend: None, ..RECTANGULAR })?;
     close(actual.coherence, [0.0; 3], 1.0e-12);
     close(actual.response, [Complex::ZERO; 3], 1.0e-12);
@@ -148,8 +151,7 @@ fn incoherent_frames_cancel_cross_spectrum_without_losing_auto_power() -> Result
 
 #[test]
 fn median_transfer_maintains_positive_semidefinite_spectral_matrix() -> Result<(), SpectraError> {
-    let input = series(8.0, [1.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 100.0, 0.0, 0.0, 0.0])?;
-    let output = series(8.0, [100.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0])?;
+    let [input, output] = [[1.0, 2.0, 100.0], [100.0, 2.0, 1.0]].try_map(|frames| impulses(8.0, RECTANGULAR.segment, frames))?;
     let actual = transfer(&input, &output, Welch { detrend: None, scaling: Scaling::Spectrum, average: Average::Median, ..RECTANGULAR })?;
     close(actual.coherence, [1.0; 3], 1.0e-12);
     close(actual.response, [Complex::ONE; 3], 1.0e-12);
@@ -164,7 +166,7 @@ fn transfer_matches_bilinear_first_order_butterworth_and_response() -> Result<()
     let segment = const { NonZero::new(127_usize).unwrap() };
     let length = segment.get();
     let stage = Stage::Butterworth { pass: Pass::Low(Frequency::new::<hertz>(cutoff)), order: NonZero::<u8>::MIN };
-    let input = series(sampling, iter::once(1.0).chain(iter::repeat_n(0.0, length - 1)))?;
+    let input = impulses(sampling, segment, [1.0])?;
     let output = filter(&input, [stage], Direction::Forward)?;
     let actual = transfer(&input, &output, Welch { segment, taper: Taper::Rectangular, detrend: None, .. })?;
     let ratio = (PI * cutoff / sampling).tan();

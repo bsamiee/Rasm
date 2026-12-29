@@ -2,7 +2,7 @@ use ecow::{EcoString, EcoVec};
 use serde_core::de::DeserializeOwned;
 use typst::World as _;
 use typst::diag::{At as _, SourceDiagnostic, Warned};
-use typst::foundations::{Bytes, Content, Context, Output, Selector, StyleChain, Target, TargetElem};
+use typst::foundations::{Content, Context, Output, Selector, StyleChain, Target, TargetElem};
 use typst::introspection::{DocumentPosition, Introspector, Location};
 use typst::routines::SpanMode;
 use typst_kit::diagnostics::DiagnosticWorld;
@@ -61,7 +61,7 @@ where T: Output
                 let mapped = compilation::virtual_file(world.main, "<expression>").and_then(|id| spans.map(|ranges| (id, ranges)));
                 let (id, ranges) = mapped.at(Span::detached()).map_err(|errors| typst_error(Some(world), &errors))?;
                 let mut world = world.editor();
-                world.revise([Change::Write { file: id, bytes: Some(Bytes::from_string(expression.text.to_owned())) }])?;
+                world.revise([Change::write(id, expression.text.to_owned())])?;
                 evaluate(&world, Expression { spans: Some(SpanMode::Mapped { id, mapper: &ranges, mapper_error_span: Span::detached() }), ..expression })
             }
         }
@@ -71,15 +71,12 @@ where T: Output
 
     pub fn select(&self, expression: &str) -> Result<impl ExactSizeIterator<Item = Match<Content>> + use<'_, T>, TypstError> { Ok(self.elements(&selector(&self.world, expression)?)) }
 
-    pub fn elements(&self, selector: &Selector) -> impl ExactSizeIterator<Item = Match<Content>> + use<'_, T> {
-        let layout = self.output.introspector();
-        layout.query(selector).into_iter().map(move |value| native_match(layout, value))
-    }
+    pub fn elements(&self, selector: &Selector) -> impl ExactSizeIterator<Item = Match<Content>> + use<'_, T> { Match::elements(&self.output, selector) }
 
     #[must_use]
     pub fn first(&self, selector: &Selector) -> Option<Match<Content>> {
         let layout = self.output.introspector();
-        layout.query_first(selector).map(|value| native_match(layout, value))
+        layout.query_first(selector).map(|value| Match::new(layout, value))
     }
 
     // --- [TYPED_QUERIES]
@@ -106,12 +103,13 @@ pub struct Match<T> {
     pub anchor: Option<EcoString>,
 }
 
-impl<T> Match<T> {
-    pub(crate) fn from_content(layout: &dyn Introspector, content: &Content, value: T) -> Self {
-        let location = content.location();
+impl Match<Content> {
+    fn new(layout: &dyn Introspector, value: Content) -> Self {
+        let span = value.span();
+        let location = value.location();
         Self {
             value,
-            span: content.span(),
+            span,
             location,
             position: location.and_then(|id| layout.position(id)),
             path: location.and_then(|id| layout.path(id)).cloned(),
@@ -119,10 +117,13 @@ impl<T> Match<T> {
         }
     }
 
+    pub(crate) fn elements<'output>(output: &'output dyn Output, selector: &Selector) -> impl ExactSizeIterator<Item = Self> + use<'output> {
+        let layout = output.introspector();
+        layout.query(selector).into_iter().map(move |value| Self::new(layout, value))
+    }
+}
+
+impl<T> Match<T> {
     #[must_use]
     pub fn map<R>(self, project: impl FnOnce(T) -> R) -> Match<R> { Match { value: project(self.value), ..self } }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn native_match(layout: &dyn Introspector, value: Content) -> Match<Content> { Match::from_content(layout, &value, ()).map(|()| value) }

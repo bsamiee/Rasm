@@ -18,7 +18,7 @@ use pdf_oxide::PdfDocument;
 use pdf_oxide::layout::TextSpan;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, digest, must};
 use rasm_drawing::pages::{Layer, Page};
 use rasm_drawing::regions::Region;
 use rasm_drawing::strokes::Pen;
@@ -317,7 +317,7 @@ fn line(sheet: u32, row: u32, material: &str) -> String { format!("P{sheet:03}-R
 pub(super) fn cases() -> impl Iterator<Item = Case> {
     Case::new(
         iproduct!(Drawing::VARIANTS, PAGES),
-        |(&drawing, count)| Id::new("pdf-author", drawing.into(), Size::new(u64::from(count), "pages")),
+        |(&drawing, count)| Id::count("pdf-author", drawing.into(), count, "pages"),
         |(&drawing, count)| Survey { pages: drawing.pages(count, 0), options: options(), drawing },
         |survey| author(&survey.pages, &survey.options),
         |survey, authored| {
@@ -343,7 +343,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
                 Drawing::Glyphs => drawing.into(),
             };
             let pixels = SHEET.into_iter().map(|side| u64::from((side * dpi).div_ceil(72))).product::<u64>();
-            (Id::new("pdf-render", regime, Size::new(u64::from(dpi), "dpi")), Throughput::Elements(u64::from(PROOF_PAGES) * pixels))
+            (Id::count("pdf-render", regime, dpi, "dpi"), Throughput::Elements(u64::from(PROOF_PAGES) * pixels))
         },
         |(&drawing, dpi)| Proofs { document: must(author(drawing.pages(PROOF_PAGES, 0), &options())), raster: raster(dpi), dpi, probes: drawing.probes() },
         |proofs| 0..proofs.document.page_count(),
@@ -362,7 +362,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     .chain(
         Case::new(
             [1_000_u32, 100_000],
-            |count| Id::new("pdf-paths", "rectangles", Size::new(u64::from(count), "paths")),
+            |count| Id::count("pdf-paths", "rectangles", count, "paths"),
             Plan::new,
             |plan| {
                 paths(&plan.document, 0..plan.document.page_count(), None, TOLERANCE).and_then(|pages| pages.iter().map(rasm_pdf::extraction::geometry::Paths::elements).collect::<Result<Vec<_>, _>>())
@@ -387,7 +387,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     )
     .chain(Case::new(
         PAGES,
-        |count| Id::new("pdf-text", "spans", Size::new(u64::from(count), "pages")),
+        |count| Id::count("pdf-text", "spans", count, "pages"),
         |count| {
             let (document, text) = specification(count);
             Specification { document, pages: text.len(), expected: digest(text.iter().map(String::as_bytes)) }
@@ -401,7 +401,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     .chain(
         Case::new(
             PAGES,
-            |count| Id::new("pdf-edit", "assemble", Size::new(u64::from(count), "pages")),
+            |count| Id::count("pdf-edit", "assemble", count, "pages"),
             |count| {
                 let (document, text) = specification(count);
                 let reversed = must(NEVec::try_from_vec((0..text.len()).rev().collect()).ok_or("assembly selects a page"));
@@ -420,7 +420,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     .chain(
         Case::new(
             PAGES,
-            |count| Id::new("pdf-edit", "overlay", Size::new(u64::from(count), "pages")),
+            |count| Id::count("pdf-edit", "overlay", count, "pages"),
             |count| [0, 1].map(|revision| must(author(Drawing::Linework.pages(count, revision), &options()))),
             |[earlier, later]| overlay([earlier, later], (0..earlier.page_count()).map(|page| Registration { pages: [page; 2], .. }), Overlay::Tinted([OpaqueColor::new([1.0, 0.0, 0.0]), BLUE])),
             |[earlier, _], overlaid| {
@@ -440,7 +440,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     .chain(
         Case::new(
             PAGES,
-            |count| Id::new("pdf-edit", "set-fields", Size::new(u64::from(count), "pages")),
+            |count| Id::count("pdf-edit", "set-fields", count, "pages"),
             |pages| {
                 let (document, _) = specification(pages);
                 let edits = Vec::from_fn(document.page_count(), |page| BTreeMap::from([(Arc::from("sheet"), Arc::from(format!("A-{page:03}"))), (Arc::from("status"), Arc::from("issued"))]));

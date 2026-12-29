@@ -9,15 +9,15 @@ use std::sync::{Arc, OnceLock, nonpoison};
 use camino::{Utf8Path, Utf8PathBuf};
 use dap_types::messages::Events;
 use dap_types::{
-    Capabilities, Module, ModuleEventReason, OutputEventCategory, Source, StackFrame, StackTraceArguments, StackTraceResponse, StepInTargetsArguments, StoppedEvent, StoppedEventReason, ThreadEvent,
-    ThreadEventReason, requests,
+    Capabilities, Module, ModuleEventReason, OutputEventCategory, ProgressUpdateEvent, Source, StackFrame, StackTraceArguments, StackTraceResponse, StepInTargetsArguments, StoppedEvent,
+    StoppedEventReason, ThreadEvent, ThreadEventReason, requests,
 };
 use itertools::Itertools as _;
 use nonempty_collections::NEVec;
 use rasm_mcp::report::Row;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use tokio::sync::{Mutex, watch};
+use tokio::sync::{Mutex, SetOnce, watch};
 use tokio::time;
 use tokio_util::sync::{CancellationToken, DropGuard};
 use tokio_util::task::TaskTracker;
@@ -27,9 +27,9 @@ use self::breakpoints::Registry;
 use self::output::{Origin, Output};
 use self::shutdown::{DetachOutcome, Ending, Released};
 use self::stops::PreviousStop;
+use crate::adapter::Language;
 use crate::adapter::attach::ProcessObservation;
 use crate::adapter::target::{Start, Target};
-use crate::adapter::{Adapter, Language};
 use crate::dap::Connection;
 use crate::errors::{DerangError, Fault};
 
@@ -193,7 +193,9 @@ impl Debuggee {
         self.connection.declare(&self.capabilities);
     }
 
-    fn accepts_breakpoints(&self) -> bool { self.stage >= Stage::Initialized && !self.ended && !self.connection.is_closed() }
+    fn live(&self) -> bool { !self.ended && !self.connection.is_closed() }
+
+    fn accepts_breakpoints(&self) -> bool { self.stage >= Stage::Initialized && self.live() }
 
     fn thread(&self, thread: Option<i64>) -> Result<i64, DerangError> { thread.or_else(|| self.threads.first().copied()).ok_or(DerangError::Thread) }
 
@@ -243,23 +245,25 @@ pub(crate) struct State {
 }
 
 impl State {
-    fn matches_revision(&self, program: usize, revision: u64) -> bool {
-        !self.phase.ended() && self.debuggees.get(program).is_some_and(|own| !own.ended && own.revision == revision && !own.connection.is_closed())
-    }
+    fn is_current(&self, program: usize, revision: u64) -> bool { !self.phase.ended() && self.debuggees.get(program).is_some_and(|own| own.revision == revision && own.live()) }
+
+    fn revision(&self, program: usize, revision: u64) -> Result<(), DerangError> { self.is_current(program, revision).ok_or(DerangError::StaleStop { program }) }
 
     fn progress_message(&self, program: Option<usize>) -> Option<String> {
         self.progress.iter().rev().find(|&&(index, ..)| program.is_none() || program == Some(index)).map(|(_, _, message)| message.clone())
     }
 
-    fn heard(&mut self, index: usize, first_program: usize, target: &Target, event: Events) {
-        match (self.debuggees.get_mut(index), event) {
-            (Some(own), Events::Initialized(declared)) => {
+    fn heard(&mut self, index: usize, first_program: usize, target: &Target, event: Events) -> Option<usize> {
+        let own = self.debuggees.get_mut(index)?;
+        let terminated = matches!(event, Events::Terminated(_));
+        match event {
+            Events::Initialized(declared) => {
                 let own = Arc::make_mut(own);
                 own.stage = own.stage.max(Stage::Initialized);
                 declared.into_iter().for_each(|change| own.declare(|previous| previous.merge(change)));
             }
-            (Some(own), Events::Capabilities(changed)) => Arc::make_mut(own).declare(|previous| previous.merge(changed.capabilities)),
-            (Some(own), Events::Stopped(event)) if index >= first_program && !own.ended && !self.phase.ended() => {
+            Events::Capabilities(changed) => Arc::make_mut(own).declare(|previous| previous.merge(changed.capabilities)),
+            Events::Stopped(event) if index >= first_program && !own.ended && !self.phase.ended() => {
                 let entry = index == first_program && mem::take(&mut self.entry) && matches!(event.reason, StoppedEventReason::Entry | StoppedEventReason::Pause);
                 let cause = self.registry.hit(index, event.hit_breakpoint_ids.as_deref().unwrap_or_default()).or_else(|| entry.then_some(Cause::Entry));
                 Arc::make_mut(own).threads.extend(event.thread_id);
@@ -284,52 +288,52 @@ impl State {
                     .collect();
                 self.phase = Phase::Stopped(Arc::new(NEVec::from((Stop { event, program: index, cause, sequence: self.stops, .. }, others))));
             }
-            (Some(own), Events::Continued(continued)) => {
+            Events::Continued(continued) => {
                 let only = (continued.all_threads_continued == Some(false)).then_some((continued.thread_id, &own.threads));
                 self.phase.resume(index, only, self.stops);
                 self.invalidate(index);
             }
-            (Some(own), Events::Thread(ThreadEvent { reason: ThreadEventReason::Started, thread_id })) => Arc::make_mut(own).threads.extend([thread_id]),
-            (Some(own), Events::Thread(ThreadEvent { reason: ThreadEventReason::Exited, thread_id })) => {
+            Events::Thread(ThreadEvent { reason: ThreadEventReason::Started, thread_id }) => Arc::make_mut(own).threads.extend([thread_id]),
+            Events::Thread(ThreadEvent { reason: ThreadEventReason::Exited, thread_id }) => {
                 Arc::make_mut(own).threads.remove(&thread_id);
                 self.phase.resume(index, Some((thread_id, &own.threads)), self.stops);
                 self.invalidate(index);
             }
-            (Some(_), Events::Invalidated(_)) => self.invalidate(index),
-            (Some(_), Events::Exited(exited)) if index == first_program => self.exit = Some(exited.exit_code),
-            (Some(_), Events::Terminated(_)) if index == 0 && !self.phase.ended() => {
+            Events::Invalidated(_) => self.invalidate(index),
+            Events::Exited(exited) if index == first_program => self.exit = Some(exited.exit_code),
+            Events::Terminated(_) if index == 0 && !self.phase.ended() => {
                 self.phase = match (target, self.exit) {
                     (Target::Attach(_), None) => Phase::Detached,
                     (Target::Launch(_) | Target::Attach(_), _) => Phase::Exited,
                 };
             }
-            (Some(_), Events::Terminated(_)) if index > 0 => self.finish(index),
-            (Some(own), Events::Output(output)) if output.category != Some(OutputEventCategory::Telemetry) => {
+            Events::Terminated(_) if index > 0 => self.finish(index),
+            Events::Output(output) if output.category != Some(OutputEventCategory::Telemetry) => {
                 let category = output.category.unwrap_or(OutputEventCategory::Console);
                 let quiet = category == OutputEventCategory::Console && own.stage < Stage::Configured;
                 let label = (category != OutputEventCategory::Stdout).then(|| wire_name(&category));
                 let location = output.source.and_then(|source| source.path).zip(output.line).map(|(path, line)| format!("{path}:{line}"));
                 self.output.record(Origin { program: Some(index), label, location, quiet }, &output.output);
             }
-            (Some(_), Events::Breakpoint(changed)) => self.registry.changed(index, changed),
-            (Some(own), Events::Module(changed)) => {
+            Events::Breakpoint(changed) => self.registry.changed(index, changed),
+            Events::Module(changed) => {
                 let own = Arc::make_mut(own);
                 own.modules.retain(|module| module.id != changed.module.id);
                 own.modules.extend((changed.reason != ModuleEventReason::Removed).then_some(changed.module));
             }
-            (Some(own), Events::Process(process)) => Arc::make_mut(own).pid = own.pid.or_else(|| process.system_process_id.and_then(u64::checked_cast)),
-            (Some(_), Events::ProgressStart(started)) => {
+            Events::Process(process) => Arc::make_mut(own).pid = own.pid.or_else(|| process.system_process_id.and_then(u64::checked_cast)),
+            Events::ProgressStart(started) => {
                 self.progress.push_back((index, started.progress_id, iter::chain([started.title], started.message).join(": ")));
             }
-            (Some(_), Events::ProgressUpdate(updated)) => {
-                let active = self.progress.iter().rposition(|(program, id, _)| (*program, id) == (index, &updated.progress_id));
-                active.zip(updated.message).and_then(|(position, message)| self.progress.remove(position).zip(Some(message))).into_iter().for_each(|((program, id, _), message)| {
-                    self.progress.push_back((program, id, message));
-                });
+            Events::ProgressUpdate(ProgressUpdateEvent { progress_id, message: Some(message), .. }) => {
+                let active = self.progress.iter().rposition(|(program, id, _)| (*program, id) == (index, &progress_id));
+                let updated = active.and_then(|position| self.progress.remove(position)).map(|_| (index, progress_id, message));
+                self.progress.extend(updated);
             }
-            (Some(_), Events::ProgressEnd(ended)) => self.progress.retain(|(program, id, _)| (*program, id) != (index, &ended.progress_id)),
+            Events::ProgressEnd(ended) => self.progress.retain(|(program, id, _)| (*program, id) != (index, &ended.progress_id)),
             _ => (),
         }
+        terminated.then_some(index)
     }
 
     fn invalidate(&mut self, index: usize) {
@@ -390,14 +394,15 @@ pub(crate) struct SessionId(Uuid);
 pub(crate) struct Core {
     pub(crate) id: SessionId,
     pub(crate) start: Start<Target>,
-    adapter: Adapter,
+    roots: [Utf8PathBuf; 2],
+    on_detach: Option<&'static str>,
     listener: Option<SocketAddr>,
     attached: Option<ProcessObservation>,
 
     state: StateWatch,
     reference_ids: Arc<AtomicU64>,
 
-    released: watch::Sender<Option<Arc<Released>>>,
+    released: SetOnce<Released>,
     ending: OnceLock<Ending>,
     closing: CancellationToken,
     quit: CancellationToken,
@@ -429,16 +434,10 @@ impl Core {
     fn note(&self, line: impl fmt::Display) { self.state.send_modify(|held| held.output.record(Origin { label: Some(NAME.to_owned()), .. }, &format!("{line}\n"))); }
 
     pub(crate) async fn release(&self, ending: Ending) -> DetachOutcome {
-        let mut released = self.released.subscribe();
-        let cached = released.borrow().is_some();
+        let cached = self.released.initialized();
         self.ending.get_or_init(|| ending);
         self.closing.cancel();
-        let result = released.wait_for(Option::is_some).await.map(|result| result.clone()).map_err(io::Error::other);
-        match result {
-            Ok(Some(result)) => result.outcome(cached).await,
-            Ok(None) => DetachOutcome::Unread(Arc::new(DerangError::Detached)),
-            Err(source) => DetachOutcome::Unread(Arc::new(source.into())),
-        }
+        self.released.wait().await.outcome(cached).await
     }
 }
 

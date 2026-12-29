@@ -21,7 +21,7 @@ pub enum Format {
 }
 
 impl Format {
-    pub fn write<W>(self, document: &CadDocument, refused: impl Fn(&AuditIssue) -> bool, sink: W) -> Result<(), CadError>
+    pub fn write<W>(self, document: &CadDocument, refused: impl FnMut(&AuditIssue) -> bool, sink: W) -> Result<(), CadError>
     where W: Write + Seek {
         NEVec::try_from_vec(document.audit().issues.into_iter().filter(refused).collect()).map_or(Ok(()), |issues| Err(CadError::Audit { issues }))?;
 
@@ -41,7 +41,7 @@ impl Format {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 #[derive_where(Debug)]
 pub struct Reading {
     pub options: DwgReadOptions,

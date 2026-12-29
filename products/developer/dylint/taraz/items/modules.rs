@@ -3,7 +3,7 @@ use core::iter;
 use clippy_utils::res::MaybeQPath as _;
 use itertools::{Either, Itertools as _};
 use rustc_attr_ir::find_attr;
-use rustc_data_structures::fx::{FxHashSet, FxIndexMap};
+use rustc_data_structures::fx::FxIndexMap;
 use rustc_hir::def::DefKind;
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::intravisit::FnKind;
@@ -61,8 +61,7 @@ lint!(|_, shared| Pass {
     readers: bool = shared.active(SINGLE_READER),
     forwarding: bool = shared.active(FORWARDING_FUNCTION),
 
-    sites: FxIndexMap<LocalDefId, Option<(LocalDefId, HirId)>>,
-    forwards: FxHashSet<HirId>,
+    sites: FxIndexMap<LocalDefId, Option<HirId>>,
 };
     ORPHAN_MODULE: "source files and `mod.rs` folders in a module's folder that no module of the package declares and no Cargo target names",
     SINGLE_READER: "private items whose single expression can move to their only reader",
@@ -79,28 +78,9 @@ impl Pass {
                 DefKind::AssocFn => tcx.inherent_impl_of_assoc(target.to_def_id()).is_some(),
                 _ => false,
             })
-            .filter(|target| self.sites.get(target).is_none_or(Option::is_some))
-            .map(|target| (target, tcx.hir_enclosing_body_owner(node)))
-            .map(|(target, owner)| match tcx.def_kind(owner) {
-                DefKind::AnonConst => (
-                    target,
-                    tcx.hir_parent_iter(tcx.local_def_id_to_hir_id(owner))
-                        .find(|(_, found)| matches!(found, Node::Expr(_)) || found.associated_body().is_some())
-                        .filter(|(_, found)| matches!(found, Node::Expr(_)))
-                        .map(|(parent, _)| tcx.hir_enclosing_body_owner(parent))
-                        .filter(|&reader| tcx.def_kind(reader) != DefKind::AnonConst),
-                ),
-                _ => (target, Some(owner)),
-            })
-            .map(|(target, reader)| {
-                let site = reader.map(|reader| tcx.typeck_root_def_id_local(reader)).filter(|_| !expanded_externally(cx, tcx.hir_span(node)) && !generated(cx, node) && !self.forwards.contains(&node));
-                (target, site)
-            })
-            .filter(|&(target, site)| site != Some(target))
             .into_iter()
-            .for_each(|(target, reader)| {
-                let site = reader.map(|reader| (reader, node));
-                self.sites.entry(target).and_modify(|prior| *prior = prior.filter(|&seen| Some(seen) == site)).or_insert(site);
+            .for_each(|target| {
+                self.sites.entry(target).and_modify(|site| *site = site.filter(|&seen| seen == node)).or_insert(Some(node));
             });
     }
 }
@@ -109,10 +89,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_fn(&mut self, cx: &LateContext<'tcx>, kind: FnKind<'tcx>, _: &'tcx FnDecl<'tcx>, body: &'tcx Body<'tcx>, span: Span, function: LocalDefId) {
         let tcx = cx.tcx;
         let forwarded = ((self.readers || self.forwarding) && !matches!(kind, FnKind::Closure)).then(|| forwarded(cx, body, function)).flatten();
-        self.forwards.extend(forwarded.filter(|_| self.readers).map(|(call, _)| match call.kind {
-            ExprKind::Call(path, _) => path.hir_id,
-            _ => call.hir_id,
-        }));
+        self.sites.extend(forwarded.filter(|_| self.readers).and_then(|(_, callee)| callee.as_local()).map(|target| (target, None)));
         let node = tcx.local_def_id_to_hir_id(function);
         forwarded
             .filter(|_| {
@@ -149,9 +126,36 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
 
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
         let tcx = cx.tcx;
-        let symbols = self.sites.iter().filter_map(|(&target, site)| site.map(|_| tcx.item_name(target))).collect::<FxHashSet<_>>();
-        let names = symbols.iter().map(|name| (name.as_str(), *name)).collect();
-        let sources = (self.orphan || !symbols.is_empty()).then(|| Sources::read(cx, &names)).flatten();
+        let candidates = self
+            .sites
+            .iter()
+            .filter_map(|(&target, &site)| {
+                let read = site?;
+                let owner = tcx.hir_enclosing_body_owner(read);
+                let reader = match tcx.def_kind(owner) {
+                    DefKind::AnonConst => tcx
+                        .hir_parent_iter(tcx.local_def_id_to_hir_id(owner))
+                        .find(|(_, found)| matches!(found, Node::Expr(_)) || found.associated_body().is_some())
+                        .filter(|(_, found)| matches!(found, Node::Expr(_)))
+                        .map(|(parent, _)| tcx.hir_enclosing_body_owner(parent))
+                        .filter(|&reader| tcx.def_kind(reader) != DefKind::AnonConst),
+                    DefKind::Const | DefKind::AssocConst | DefKind::Static { .. } if matches!(tcx.hir_node(read), Node::Expr(expr) if fn_item_value(cx, expr).is_some()) => None,
+                    _ => Some(owner),
+                }?;
+                let caller = tcx.typeck_root_def_id_local(reader);
+                (caller != target
+                    && !entry(cx, caller)
+                    && !entry(cx, target)
+                    && !exported(cx, target)
+                    && !tcx.def_span(target).from_expansion()
+                    && !expanded_externally(cx, tcx.hir_span(read))
+                    && !generated(cx, read)
+                    && !find_attr!(tcx, target, Used { .. }))
+                .then(|| (target, caller, tcx.item_name(target), read))
+            })
+            .collect::<Vec<_>>();
+        let names = candidates.iter().map(|(_, _, name, _)| (name.as_str(), *name)).collect();
+        let sources = (self.orphan || !candidates.is_empty()).then(|| Sources::read(cx, &names)).flatten();
 
         sources.iter().filter(|_| self.orphan).flat_map(Sources::undeclared).for_each(|(span, found)| {
             let message =
@@ -161,25 +165,13 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
 
         sources
             .iter()
-            .flat_map(|files| iter::repeat(files).zip(&self.sites))
-            .filter_map(|(files, (&target, &site))| {
-                let (caller, read) = site?;
-                let (name, module) = (tcx.item_name(target), tcx.parent_module_from_def_id(caller));
-                let owner = tcx.hir_enclosing_body_owner(read);
-                let listed =
-                    matches!(tcx.def_kind(owner), DefKind::Const | DefKind::AssocConst | DefKind::Static { .. }) && matches!(tcx.hir_node(read), Node::Expr(expr) if fn_item_value(cx, expr).is_some());
-                (!listed
-                    && !entry(cx, caller)
-                    && !tcx.def_span(target).from_expansion()
-                    && !exported(cx, target)
-                    && !entry(cx, target)
-                    && !find_attr!(tcx, target, Used { .. })
-                    && !files.references(tcx, target, name))
-                .then_some((target, caller, name, read, module, module == tcx.parent_module_from_def_id(target)))
+            .flat_map(|files| candidates.iter().copied().filter(move |&(target, _, name, _)| !files.references(tcx, target, name)))
+            .filter(|&(target, caller, _, read)| {
+                let module = tcx.parent_module_from_def_id(caller);
+                (module == tcx.parent_module_from_def_id(target) || !dispatched(cx, read) && Reach::movable(tcx, target, module.to_def_id())) && movable(cx, target, caller, read)
             })
-            .filter(|&(target, caller, _, read, module, co_located)| (co_located || !dispatched(cx, read) && Reach::movable(tcx, target, module.to_def_id())) && movable(cx, target, caller, read))
-            .for_each(|(target, caller, name, read, ..)| {
-                let caller_name = tcx.item_name(caller);
+            .for_each(|(target, caller, name, read)| {
+                let caller_name = tcx.opt_item_name(caller).map_or_else(|| tcx.def_path_str(caller.to_def_id()), |symbol| symbol.to_string());
                 emit(cx, SINGLE_READER, tcx.local_def_id_to_hir_id(target), tcx.def_span(target), format!("`{name}` has one reader, `{caller_name}`"), |diag| {
                     diag.span_note(tcx.hir_span(read), "read here").help(format!("move `{name}` into `{caller_name}` and remove the separate declaration"));
                 });

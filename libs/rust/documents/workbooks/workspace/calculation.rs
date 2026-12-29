@@ -1,5 +1,5 @@
 use core::hash::BuildHasher as _;
-use core::{iter, mem};
+use core::iter;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use formualizer_common::LiteralValue;
@@ -89,8 +89,9 @@ impl Schema {
             table.fields.iter_mut().try_for_each(|(&id, field)| {
                 schema.fields.insert(id, sheet).is_none().ok_or(ModelError::Field { field: id, reason: crate::FieldViolation::Duplicate })?;
                 let linked = field.kind.link().is_some();
-                let calculated = field.kind.computed();
-                let typed = field.result.as_deref().is_none_or(|kind| field.kind.formula().is_some() && !kind.computed() && kind.link().is_none());
+                let (relation, formula) = field.kind.inputs();
+                let calculated = relation.is_some() || formula.is_some();
+                let typed = field.result.as_deref().is_none_or(|kind| formula.is_some() && !kind.computed() && kind.link().is_none());
                 (typed && !(calculated && field.required || (calculated || linked) && (field.unique || field.default.is_some())))
                     .ok_or(ModelError::Field { field: id, reason: crate::FieldViolation::Definition })?;
                 field.default = field.default.take().map(|value| field.kind.normalized(value).ok_or(ModelError::Field { field: id, reason: crate::FieldViolation::Definition })).transpose()?;
@@ -110,13 +111,13 @@ impl Schema {
         let mut graph = StableDiGraph::new();
         let nodes = self.fields.keys().map(|&id| (id, graph.add_node(id))).collect::<IndexMap<_, _>>();
         let mut operations = HashMap::new();
-        self.sheets.iter().try_for_each(|(&sheet, &book)| self.books[&book].sheets[&sheet].primary.map(|id| self.scalar(sheet, id)).transpose().map(drop))?;
+        self.sheets.iter().try_for_each(|(&sheet, &book)| self.books[&book].sheets[&sheet].primary.map(|id| self.field(sheet, id)?.scalar(id)).transpose().map(drop))?;
         nodes.keys().try_for_each(|&id| {
             let sheet = self.fields[&id];
             let kind = &self.books[&self.sheets[&sheet]].sheets[&sheet].fields[&id].kind;
             let mut inputs = Vec::new();
             let operation = self.bind(sheet, id, kind, &mut inputs)?;
-            let path = kind.relation().map_or(&[][..], |relation| relation.via.as_slice());
+            let path = kind.inputs().0.map_or(&[][..], |relation| relation.via.as_slice());
             self.indexed.extend(
                 path.iter()
                     .filter_map(|link| match link {
@@ -149,11 +150,11 @@ impl Schema {
     }
 
     fn bind(&self, sheet: SheetId, id: FieldId, kind: &FieldKind, inputs: &mut Vec<(FieldId, usize)>) -> Result<Option<Calculation>, ModelError> {
-        let path = kind.relation();
-        let target = path.map(|relation| self.resolve(sheet, relation, |source, depth| inputs.push((source, depth)))).transpose()?.unwrap_or(sheet);
+        let (path, _) = kind.inputs();
+        let (target, single) = path.map(|relation| self.resolve(sheet, relation, |source, depth| inputs.push((source, depth)))).transpose()?.unwrap_or((sheet, true));
         let depth = path.map_or(0, |relation| relation.via.len());
         let mut add = |source| {
-            self.scalar(target, source)?;
+            self.field(target, source)?.scalar(source)?;
             inputs.push((source, depth));
             Ok::<_, ModelError>(())
         };
@@ -170,7 +171,7 @@ impl Schema {
             }
             FieldKind::Lookup { relation, field } => {
                 add(*field)?;
-                Ok(Some(Calculation::Lookup { field: *field, single: self.single(relation), relation: Box::new(relation.clone()) }))
+                Ok(Some(Calculation::Lookup { field: *field, single, relation: Box::new(relation.clone()) }))
             }
             FieldKind::Link { sheet: linked, .. } => self.sheet(*linked).map(|_| None),
             FieldKind::Text
@@ -192,16 +193,14 @@ impl Schema {
 
     pub(super) fn field(&self, sheet: SheetId, field: FieldId) -> Result<&Field, ModelError> { self.sheet(sheet)?.fields.get(&field).ok_or(ModelError::WrongField { sheet, field }) }
 
-    pub(super) fn owner(&self, field: FieldId) -> Result<SheetId, ModelError> { self.fields.get(&field).copied().ok_or(ModelError::Field { field, reason: crate::FieldViolation::Missing }) }
+    pub(super) fn locate(&self, field: FieldId) -> Result<(SheetId, &Field), ModelError> {
+        let sheet = self.fields.get(&field).copied().ok_or(ModelError::Field { field, reason: crate::FieldViolation::Missing })?;
+        Ok((sheet, self.field(sheet, field)?))
+    }
 
     pub(super) fn known(&self, field: FieldId) -> &Field {
         let sheet = self.fields[&field];
         &self.books[&self.sheets[&sheet]].sheets[&sheet].fields[&field]
-    }
-
-    pub(super) fn scalar(&self, sheet: SheetId, field: FieldId) -> Result<&Field, ModelError> {
-        let definition = self.field(sheet, field)?;
-        (!matches!(definition.kind, FieldKind::Link { .. })).then_some(definition).ok_or(ModelError::Field { field, reason: crate::FieldViolation::ExpectedScalar })
     }
 
     pub(super) fn defaults(&self, sheet: SheetId) -> impl Iterator<Item = (FieldId, &LiteralValue)> {
@@ -212,68 +211,37 @@ impl Schema {
 
     pub(super) fn calculated(&self, sheet: SheetId) -> impl Iterator<Item = FieldId> + '_ { self.rules[&sheet].calculated.iter().copied() }
 
-    pub(super) fn output<'schema>(&'schema self, field: &'schema Field) -> Output<'schema> {
-        let next = |&(source, depth): &(&Field, usize)| match &source.kind {
-            FieldKind::Lookup { relation, field: target } => Some((self.known(*target), depth + usize::from(!self.single(relation)))),
-            FieldKind::Text
-            | FieldKind::Number
-            | FieldKind::Integer
-            | FieldKind::Boolean
-            | FieldKind::Date
-            | FieldKind::DateTime
-            | FieldKind::Time
-            | FieldKind::Duration
-            | FieldKind::Select(_)
-            | FieldKind::MultiSelect(_)
-            | FieldKind::Link { .. }
-            | FieldKind::Count(_)
-            | FieldKind::Rollup { .. }
-            | FieldKind::Formula(_) => None,
+    pub(super) fn output<'schema>(&'schema self, origin: FieldId, definition: &'schema Field) -> Output<'schema> {
+        let next = |&(id, depth): &(FieldId, usize)| match self.plan.get(&id)? {
+            Calculation::Lookup { field, single, .. } => Some((*field, depth + usize::from(!single))),
+            Calculation::Count(_) | Calculation::Formula { .. } => None,
         };
-        let (source, depth) = iter::successors(next(&(field, 0)), next).last().unwrap_or((field, 0));
+        let (source, depth) = iter::successors(next(&(origin, 0)), next).last().map_or((definition, 0), |(id, depth)| (self.known(id), depth));
         let kind = matches!(source.kind, FieldKind::Count(_)).then_some(&FieldKind::Integer).or(source.result.as_deref()).unwrap_or(&source.kind);
-        Output { field, kind, depth }
+        Output { field: definition, kind, depth }
     }
 
     // --- [RELATIONS]
 
-    pub(super) fn resolve(&self, origin: SheetId, relation: &Relation, mut watch: impl FnMut(FieldId, usize)) -> Result<SheetId, ModelError> {
-        let textual = |kind: &FieldKind| match kind {
-            FieldKind::Text | FieldKind::Select(_) => true,
-            FieldKind::Number
-            | FieldKind::Integer
-            | FieldKind::Boolean
-            | FieldKind::Date
-            | FieldKind::DateTime
-            | FieldKind::Time
-            | FieldKind::Duration
-            | FieldKind::MultiSelect(_)
-            | FieldKind::Link { .. }
-            | FieldKind::Lookup { .. }
-            | FieldKind::Count(_)
-            | FieldKind::Rollup { .. }
-            | FieldKind::Formula(_) => false,
-        };
-        let target = relation.via.iter().enumerate().try_fold(origin, |current, (depth, &link)| match link {
+    pub(super) fn resolve(&self, origin: SheetId, relation: &Relation, mut watch: impl FnMut(FieldId, usize)) -> Result<(SheetId, bool), ModelError> {
+        let (target, single) = relation.via.iter().enumerate().try_fold((origin, true), |(current, single), (depth, &link)| match link {
             Link::Forward(id) => {
                 watch(id, depth);
-                self.field(current, id)?.kind.link().map(|(sheet, _)| sheet).ok_or(ModelError::Field { field: id, reason: crate::FieldViolation::ExpectedLink })
+                self.field(current, id)?.kind.link().map(|(sheet, many)| (sheet, single && !many)).ok_or(ModelError::Field { field: id, reason: crate::FieldViolation::ExpectedLink })
             }
             Link::Reverse(id) => {
                 watch(id, depth + 1);
-                let owner = self.owner(id)?;
-                let (sheet, _) = self.field(owner, id)?.kind.link().ok_or(ModelError::Field { field: id, reason: crate::FieldViolation::ExpectedLink })?;
-                (sheet == current).then_some(owner).ok_or(ModelError::WrongField { sheet: current, field: id })
+                let (owner, definition) = self.locate(id)?;
+                let (sheet, _) = definition.kind.link().ok_or(ModelError::Field { field: id, reason: crate::FieldViolation::ExpectedLink })?;
+                (sheet == current).then_some((owner, false)).ok_or(ModelError::WrongField { sheet: current, field: id })
             }
             Link::Match { from, to } => {
-                let source = &self.scalar(current, from)?.kind;
-                let owner = self.owner(to)?;
-                let target = &self.field(owner, to)?.kind;
-                let compatible = mem::discriminant(source) == mem::discriminant(target) || textual(source) && textual(target);
-                (compatible && !source.computed() && !matches!(source, FieldKind::MultiSelect(_))).then_some(()).ok_or(ModelError::Keys { from, to })?;
+                let source = &self.field(current, from)?.scalar(from)?.kind;
+                let (owner, target) = self.locate(to)?;
+                source.key().zip(target.kind.key()).is_some_and(|(left, right)| left == right).ok_or(ModelError::Keys { from, to })?;
                 watch(from, depth);
                 watch(to, depth + 1);
-                Ok(owner)
+                Ok((owner, single && target.unique))
             }
         })?;
         relation.filter.validate(|input| {
@@ -285,19 +253,11 @@ impl Schema {
             self.field(scope, field)
         })?;
         relation.sort.iter().try_for_each(|sort| {
-            self.scalar(target, sort.field)?;
+            self.field(target, sort.field)?.scalar(sort.field)?;
             watch(sort.field, relation.via.len());
             Ok::<_, ModelError>(())
         })?;
-        Ok(target)
-    }
-
-    fn single(&self, relation: &Relation) -> bool {
-        relation.via.iter().all(|&link| match link {
-            Link::Forward(field) => matches!(self.known(field).kind, FieldKind::Link { many: false, .. }),
-            Link::Reverse(_) => false,
-            Link::Match { to, .. } => self.known(to).unique,
-        })
+        Ok((target, single))
     }
 
     // --- [RECALCULATION]

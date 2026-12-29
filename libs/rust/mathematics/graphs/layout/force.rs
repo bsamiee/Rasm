@@ -115,12 +115,11 @@ where
             .map(|rect| rect.center())
     };
 
-    let (leaves, compounds): (IndexMap<_, _>, IndexMap<_, _>) = nodes.iter().map(|(&index, &record)| (index, record)).partition(|&(index, _)| !hierarchy.is_cluster(index));
+    let (leaves, compounds): (IndexMap<_, _>, IndexMap<_, _>) = nodes.iter().map(|(&index, record)| (index, record)).partition(|&(index, _)| hierarchy.cluster(index).is_none());
     let title_position = |cluster| titles.get_index_of(&cluster).map(|index| leaves.len() + index);
     let leaf = |index| leaves.get_index_of(&index);
     let compound = |index| compounds.get_index_of(&index);
     let springs = edges.iter().copied().filter(|&(_, source, target, _)| hierarchy.linked(source, target));
-    let non_cluster = hierarchy.endpoints(&graph, springs.clone().flat_map(|(_, source, target, _)| [source, target]));
     let indexed = |Size { width, height }: Size, parent: Option<NodeIndex>, start: Option<Point>| {
         let Point { x, y } = start.unwrap_or(Point::ORIGIN);
         IndexedNode { parent: parent.and_then(compound), width, height, x, y, bounds_extras: BoundsExtras::default() }
@@ -128,15 +127,16 @@ where
     let indexed_graph = IndexedGraph {
         nodes: leaves
             .iter()
-            .map(|(&index, &Node { extent, parent, .. })| indexed(extent.into_inner(), parent, start_center(index)))
+            .map(|(&index, &&Node { extent, parent, .. })| indexed(extent.into_inner(), parent, start_center(index)))
             .chain(titles.iter().map(|(&cluster, &extent)| indexed(extent.into_inner(), Some(cluster), start_center(cluster))))
             .collect(),
         edges: springs
-            .filter_map(|(_, source, target, Edge { label, ideal_length, elasticity, source_anchor, target_anchor, curve_style, .. })| {
+            .map(hierarchy.endpoints(&graph))
+            .filter_map(|((_, _, _, Edge { label, ideal_length, elasticity, source_anchor, target_anchor, curve_style, .. }), source, target)| {
                 let (label_width, label_height) = label.map(Extent::into_inner).map(|Size { width, height }| (width, height)).unzip();
                 Some(IndexedEdge {
-                    source: leaf(non_cluster(source))?,
-                    target: leaf(non_cluster(target))?,
+                    source: leaf(source)?,
+                    target: leaf(target)?,
                     label_width,
                     label_height,
                     source_anchor,
@@ -147,7 +147,7 @@ where
                 })
             })
             .collect(),
-        compounds: compounds.values().map(|&Node { parent, .. }| IndexedCompound { parent: parent.and_then(compound) }).collect(),
+        compounds: compounds.values().map(|&&Node { parent, .. }| IndexedCompound { parent: parent.and_then(compound) }).collect(),
     };
 
     let (horizontal, vertical): (Vec<_>, Vec<_>) = options.alignment_constraint.iter().partition_map(|Alignment { axis, members }| {
@@ -197,17 +197,15 @@ where
         node_positions.get(leaves.len() + index).map(|&manatee::Point { x, y }| Rect::from_center_size((x, y), extent.into_inner()))
     };
     let frames = iter::chain(
-        iter::zip(&leaves, &node_positions).map(|((&index, &Node { extent, .. }), &manatee::Point { x, y })| (index, (Rect::from_center_size((x, y), extent.into_inner()), None))),
+        iter::zip(&leaves, &node_positions).map(|((&index, &&Node { extent, .. }), &manatee::Point { x, y })| (index, (Rect::from_center_size((x, y), extent.into_inner()), None))),
         iter::zip(compounds.keys(), compound_bounds).map(|(&index, LayoutRect { left, top, width, height })| (index, (Rect::from_origin_size((left, top), (width, height)), title_frame(index)))),
     )
     .collect::<HashMap<_, _>>();
 
-    let spread = offsets(options.control_point_step_size.get(), &edges);
     let end = |member: NodeIndex, anchor: Option<Anchor>| frames.get(&member).zip(nodes.get(&member)).map(|(&(frame, _), &Node { shape, .. })| (frame, shape, anchor));
-    let routes = edges
-        .iter()
-        .filter_map(|&(index, source, target, Edge { label, source_anchor, target_anchor, curve_style, interpolation, .. })| {
-            Some((index, route(end(source, source_anchor)?, end(target, target_anchor)?, (curve_style, *spread.get(&index)?), hierarchy.nesting(source, target), interpolation, label)))
+    let routes = offsets(options.control_point_step_size.get(), edges)
+        .filter_map(|(index, source, target, Edge { label, source_anchor, target_anchor, curve_style, interpolation, .. }, offset)| {
+            Some((index, route(end(source, source_anchor)?, end(target, target_anchor)?, (curve_style, offset), hierarchy.nesting(source, target), interpolation, label)))
         })
         .collect::<HashMap<_, _>>();
     drawn(graph, nodes, frames, routes, None)

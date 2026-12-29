@@ -1,7 +1,5 @@
 use core::assert_matches;
-use core::cell::Cell;
 use core::future::ready;
-use core::panic::Location;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use core::time::Duration;
 use std::sync::Arc;
@@ -15,9 +13,8 @@ use rasm_mcp::routing::{Routers, Server, Settings};
 use reqwest::StatusCode;
 use reqwest::header::{ACCEPT, ORIGIN};
 use rmcp::model::{
-    CallToolRequest, CallToolRequestParams, ClientCapabilities, ClientRequest, CreateTaskResult, EmptyResult, ErrorCode, GetTaskParams, GetTaskRequest, Implementation, InitializeRequest,
-    InitializeRequestParams, JsonObject, JsonRpcRequest, PingRequest, ProtocolVersion, Request, RequestId, Resource, ServerNotification, SubscribeRequestParams, SubscriptionFilter,
-    UnsubscribeRequestParams,
+    ClientCapabilities, ClientRequest, CreateTaskResult, EmptyResult, ErrorCode, GetTaskParams, GetTaskRequest, Implementation, InitializeRequest, InitializeRequestParams, JsonRpcRequest,
+    PingRequest, ProtocolVersion, Request, RequestId, Resource, ServerNotification, SubscribeRequestParams, SubscriptionFilter, UnsubscribeRequestParams,
 };
 use rmcp::transport::StreamableHttpServerConfig;
 use rmcp::{tool, tool_router};
@@ -27,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::errors::Failure;
 use crate::http::endpoint;
-use crate::protocol::Client;
+use crate::protocol::{Client, call};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -71,7 +68,6 @@ fn resync_emits_only_enabled_list_notifications_and_every_uri(#[case] filter: Va
 async fn shared_subscriptions_deduplicate_tasks_lag_triggers_resync_and_drain_rejects_new_calls() -> Result<(), Failure> {
     let sub_starts = Arc::new(AtomicUsize::new(0));
     let starts = sub_starts.clone();
-    let app = SharedApp::default();
     let uri = "shared://item";
     let resources = ResourceRouter::default().resource(
         Resource::new(uri, "Item"),
@@ -81,15 +77,12 @@ async fn shared_subscriptions_deduplicate_tasks_lag_triggers_resync_and_drain_re
             stream::pending()
         },
     );
-    let captured = Cell::new(None);
-    let hub = Hub::routed(Implementation::new("shared", "1.0.0"), Settings { task_after: Some(Duration::ZERO), .. }, async |routers: Routers<SharedApp>| {
+    let hub = Hub::routed(Implementation::new("shared", "1.0.0"), Settings { task_after: Some(Duration::ZERO), .. }, async |routers: Arc<Routers<SharedApp>>| {
         routers.tools(SharedApp::tool_router())?;
         routers.resources(resources)?;
-        captured.set(Some(routers));
-        Ok(app.clone())
+        Ok(SharedApp::default())
     })
     .await?;
-    let routers = captured.into_inner().ok_or(Location::caller())?;
 
     let (mut first, mut second) = (Client::opened(&hub).await?, Client::opened(&hub).await?);
     let subscribe = ClientRequest::SubscribeRequest(Request::new(SubscribeRequestParams::new(uri)));
@@ -98,18 +91,18 @@ async fn shared_subscriptions_deduplicate_tasks_lag_triggers_resync_and_drain_re
     assert_eq!(sub_starts.load(Ordering::SeqCst), 1, "two subscribers share one subscription task");
     second.asked::<EmptyResult>(2, ClientRequest::UnsubscribeRequest(Request::new(UnsubscribeRequestParams::new(uri)))).await?;
 
-    (0..80).for_each(|_| routers.notify_resource_list_changed());
+    (0..80).for_each(|_| hub.service.routers.notify_resource_list_changed());
     let saw_resync_uri =
         first.messages().take(10).try_any(|message| ready(matches!(message.into_notification(), Some(ServerNotification::ResourceUpdatedNotification(updated)) if updated.params.uri == uri))).await?;
     assert!(saw_resync_uri, "lagged broadcast triggers resync for subscribed URI");
 
     let task_caps = ClientCapabilities::builder().enable_tasks().build();
     let (mut task_client, mut other_client) = (Client::opened_with(&hub, task_caps.clone()).await?, Client::opened_with(&hub, task_caps).await?);
-    let created: CreateTaskResult = task_client.asked(10, CallToolRequest::new(CallToolRequestParams::new("slow").with_arguments(JsonObject::new()))).await?;
+    let created: CreateTaskResult = task_client.asked(10, call(SharedApp::slow_tool_attr())).await?;
     let stolen = other_client.answer(11, GetTaskRequest::new(GetTaskParams::new(created.task.task_id))).await?;
     assert_matches!(stolen, Err(error) if error.code == ErrorCode::INVALID_PARAMS && error.data.as_ref().is_some_and(|data| data["_tag"] == "Task"), "other connection cannot read task");
 
-    app.0.cancel();
+    hub.service.app.0.cancel();
     hub.drain().await;
     let after_drain = task_client.answer(12, PingRequest::default()).await?;
     assert_matches!(after_drain, Err(error) if error.code == ErrorCode::INTERNAL_ERROR && error.data.as_ref().is_some_and(|data| data["_tag"] == "Stopping"), "requests after drain are refused");

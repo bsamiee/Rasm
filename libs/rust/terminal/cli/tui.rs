@@ -9,7 +9,6 @@ use std::process::{ExitCode, Termination as _};
 use std::sync::Arc;
 use std::time::Instant;
 
-use anstream::{AutoStream, ColorChoice};
 use clap::builder::Styles;
 use clap::{CommandFactory, FromArgMatches};
 use crossterm::event::Event;
@@ -29,7 +28,7 @@ use tracing_log::AsLog as _;
 use tui_logger::TuiTracingSubscriberLayer;
 
 use self::session::Held;
-use crate::command::{Application, Failure, Invocation};
+use crate::command::{Application, Failure, Invocation, stdout_styles};
 
 // --- [MODULES] -------------------------------------------------------------------------
 
@@ -136,10 +135,7 @@ where
     let held = Arc::new(Held::new(P::HISTORY, P::MODES));
     let subscriber = held.clone();
     let interact = move |invocation: Invocation<A>, mut signals: BoxStream<'static, Signal>| {
-        let styles = match AutoStream::choice(&io::stdout()) {
-            ColorChoice::Never => Styles::plain(),
-            ColorChoice::Auto | ColorChoice::AlwaysAnsi | ColorChoice::Always => invocation.styles.clone(),
-        };
+        let styles = stdout_styles(&invocation.styles).clone();
         let (filter, level) = (invocation.filter.clone(), invocation.filter.level().as_log());
         tui_logger::set_default_level(tui_logger::LevelFilter::Trace);
         tui_logger::set_buffer_depth(P::HISTORY.get());

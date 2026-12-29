@@ -145,15 +145,14 @@ pub fn selector(world: &dyn DiagnosticWorld, text: &str) -> Result<Selector, Typ
 
 pub fn query<'output, R>(output: &'output dyn Output, selector: &Selector) -> impl ExactSizeIterator<Item = Result<Match<R>, TypstError>> + use<'output, R>
 where R: DeserializeOwned {
-    let layout = output.introspector();
-    let matches = layout.query(selector);
-    (0..matches.len()).map(move |index| {
-        let content = &matches[index];
-        match content.to_packed::<MetadataElem>() {
-            Some(metadata) => serde_path_to_error::deserialize(decoding::Native(&metadata.value)),
-            None => serde_path_to_error::deserialize(decoding::Native(&Value::Content(content.clone()))),
+    Match::elements(output, selector).enumerate().map(|(index, element)| {
+        let value = match element.value.to_packed::<MetadataElem>() {
+            Some(metadata) => &metadata.value,
+            None => &Value::Content(element.value),
+        };
+        match serde_path_to_error::deserialize(decoding::Native(value)) {
+            Ok(value) => Ok(Match { value, ..element }),
+            Err(source) => Err(TypstError::Deserialize { element: Box::new(Match { value: index, ..element }), source }),
         }
-        .map(|value| Match::from_content(layout, content, value))
-        .map_err(|source| TypstError::Deserialize { element: Box::new(Match::from_content(layout, content, index)), source })
     })
 }

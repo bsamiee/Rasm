@@ -2,10 +2,11 @@ use core::iter;
 use std::collections::{BTreeMap, HashSet};
 
 use hayro_syntax::object::dict::keys::NONE;
+use itertools::Itertools as _;
 use lopdf::{Dictionary, Object, ObjectId};
 
 use crate::layers::{self, Group};
-use crate::objects::{entry, nested, place};
+use crate::objects::{decoded, place};
 use crate::{Document, PdfError};
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -54,7 +55,7 @@ impl Step {
     }
 
     fn read(structure: &lopdf::Document, id: ObjectId) -> Result<Option<Self>, PdfError> {
-        let metadata = nested(structure, structure.get_dictionary(id)?, &[METADATA])?;
+        let metadata = decoded(structure, structure.get_dictionary(id)?, METADATA, Object::as_dict)?;
         let name = |key| attribute(structure, metadata, key);
         name(GROUP)?
             .map(|group| {
@@ -64,17 +65,17 @@ impl Step {
                     Ok(text) if let Ok(parsed) = text.parse() => parsed,
                     _ => Category::Extension,
                 };
-                let extension = |ink| Self::Extension { group: group.to_vec(), kind: subtype.map(<[u8]>::to_vec), colorant: ink };
+                let plain = match category {
+                    Category::Dimensions => Some(Self::Dimensions),
+                    Category::Braille => Some(Self::Braille),
+                    Category::Legend => Some(Self::Legend),
+                    Category::White => Some(Self::White),
+                    Category::Varnish => Some(Self::Varnish),
+                    Category::Primer => Some(Self::Primer),
+                    Category::Structural | Category::Positions | Category::PlateMaking | Category::Extension => None,
+                };
                 Ok(match (subtype.map(str::from_utf8), colorant) {
-                    (None, None) => match category {
-                        Category::Dimensions => Self::Dimensions,
-                        Category::Braille => Self::Braille,
-                        Category::Legend => Self::Legend,
-                        Category::White => Self::White,
-                        Category::Varnish => Self::Varnish,
-                        Category::Primer => Self::Primer,
-                        Category::Structural | Category::Positions | Category::PlateMaking | Category::Extension => extension(None),
-                    },
+                    (None, None) if let Some(step) = plain => step,
                     (Some(Ok(text)), None)
                         if category == Category::Structural
                             && let Ok(kind) = text.parse() =>
@@ -87,7 +88,7 @@ impl Step {
                         if category == Category::PlateMaking
                             && let Ok(kind) = text.parse() =>
                         Self::PlateMaking { kind, colorant: ink },
-                    (_, ink) => extension(ink),
+                    (_, ink) => Self::Extension { group: group.to_vec(), kind: subtype.map(<[u8]>::to_vec), colorant: ink },
                 })
             })
             .transpose()
@@ -173,26 +174,24 @@ pub fn for_colorant(layers: &[Layer], colorant: impl AsRef<[u8]>) -> impl Iterat
 // --- [STEP_ASSIGNMENT]
 
 pub fn set(document: &Document, changes: impl IntoIterator<Item = (ObjectId, Option<Step>)>) -> Result<Document, PdfError> {
-    let changes = changes.into_iter().collect::<BTreeMap<_, _>>();
+    let mut changes = changes.into_iter().collect::<BTreeMap<_, _>>();
     match changes.first_key_value() {
         None => Ok(document.clone()),
-        Some(_) => document.revise(|prior, delta| assign(prior, delta, changes)).map(|(document, ())| document),
+        Some(_) => document.update(|prior, delta| {
+            layers::identifiers(prior)?.filter_map_ok(|id| Some((id, changes.remove(&id)?))).try_for_each(|change| {
+                let (id, step) = change?;
+                edit(prior, delta, id, step.as_ref())
+            })?;
+            changes.first_key_value().map_or(Ok(()), |(&id, _)| Err(PdfError::Group(id)))
+        }),
     }
-}
-
-fn assign(prior: &lopdf::Document, delta: &mut lopdf::Document, mut changes: BTreeMap<ObjectId, Option<Step>>) -> Result<(), PdfError> {
-    layers::identifiers(prior)?.try_for_each(|reference| {
-        let id = reference?;
-        changes.remove(&id).map_or(Ok(()), |step| edit(prior, delta, id, step.as_ref()))
-    })?;
-    changes.first_key_value().map_or(Ok(()), |(&id, _)| Err(PdfError::Group(id)))
 }
 
 fn edit(structure: &lopdf::Document, delta: &mut lopdf::Document, id: ObjectId, step: Option<&Step>) -> Result<(), PdfError> {
     let reference = Object::Reference(id);
     let (actual, layer) = structure.dereference(&reference)?;
     let layer = layer.as_dict()?;
-    let metadata = nested(structure, layer, &[METADATA])?;
+    let metadata = decoded(structure, layer, METADATA, Object::as_dict)?;
     let names = step.map(Step::names).map_or_default(|(group, kind, ink)| [Some(group), kind, ink]);
     let mut edited = None;
     iter::zip([GROUP, KIND, COLORANT], names).try_for_each(|(key, name)| {
@@ -209,5 +208,5 @@ fn edit(structure: &lopdf::Document, delta: &mut lopdf::Document, id: ObjectId, 
 }
 
 fn attribute<'doc>(structure: &'doc lopdf::Document, metadata: Option<&'doc Dictionary>, key: &[u8]) -> Result<Option<&'doc [u8]>, lopdf::Error> {
-    metadata.map(|fields| entry(structure, fields, key)).transpose()?.flatten().map(Object::as_name).transpose()
+    metadata.and_then(|fields| decoded(structure, fields, key, Object::as_name).transpose()).transpose()
 }

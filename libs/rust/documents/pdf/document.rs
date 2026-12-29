@@ -16,7 +16,7 @@ use secrecy::{ExposeSecret, SecretString};
 use uom::si::linear_number_density::per_inch;
 
 use crate::objects::{PDF_2_0, page_id, version};
-use crate::{PdfError, measurement};
+use crate::{PageError, PdfError, measurement};
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -79,6 +79,14 @@ impl Document {
     pub fn page(&self, index: usize) -> Result<&Page<'_>, PdfError> {
         let pages = self.0.pdf.pages();
         pages.get(index).ok_or(PdfError::Page { index, count: pages.len() })
+    }
+
+    pub(crate) fn map_pages<'document, T>(
+        &'document self,
+        pages: impl IntoIterator<Item = usize>,
+        mut read: impl FnMut(usize, &'document Page<'document>) -> Result<T, PdfError>,
+    ) -> impl Iterator<Item = Result<T, PageError>> {
+        pages.into_iter().map(move |index| self.page(index).and_then(|page| read(index, page)).map_err(|source| PageError { index, source }))
     }
 
     // --- [REPRESENTATIONS]
@@ -202,13 +210,7 @@ impl Document {
         self.reopen(bytes)
     }
 
-    pub(crate) fn revised(&self, edits: impl IntoIterator<Item = (ObjectId, Object)>) -> Result<Self, PdfError> {
-        self.revise(|_, delta| {
-            delta.objects.extend(edits);
-            Ok(())
-        })
-        .map(|(document, ())| document)
-    }
+    pub(crate) fn update(&self, edit: impl FnOnce(&lopdf::Document, &mut lopdf::Document) -> Result<(), PdfError>) -> Result<Self, PdfError> { self.revise(edit).map(|(document, ())| document) }
 
     fn reopen(&self, bytes: Vec<u8>) -> Result<Self, PdfError> { Self::new(bytes, self.0.password.as_ref()) }
 

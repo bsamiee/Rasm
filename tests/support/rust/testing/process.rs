@@ -18,14 +18,8 @@ pub fn isolated(program: impl AsRef<OsStr>, dir: &Path) -> io::Result<Command> {
 }
 
 pub fn isolated_sync(program: impl AsRef<OsStr>, dir: &Path) -> io::Result<process::Command> {
-    let resolved;
-    let folder = match dir {
-        absolute if absolute.is_absolute() => absolute,
-        relative => {
-            resolved = path::absolute(relative)?;
-            &resolved
-        }
-    };
+    let resolved = dir.is_relative().then(|| path::absolute(dir)).transpose()?;
+    let folder = resolved.as_deref().unwrap_or(dir);
 
     let directories: &[&str] = cfg_select! {
         windows => &["USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"],

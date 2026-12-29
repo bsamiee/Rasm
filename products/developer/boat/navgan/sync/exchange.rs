@@ -160,7 +160,7 @@ pub(super) fn run(host: &Host<'_>, spec: Spec<'_>, job: Option<&mut Job>, sink: 
             None
         }
     };
-    watch.failure.map(|failure| host.explain_timeout(failure.into())).or_else(|| cancel.failure()).map_or(Ok(()), Err)?;
+    watch.failure.map(|failure| host.explain_timeout(failure)).or_else(|| cancel.failure()).map_or(Ok(()), Err)?;
     Ok(Exchange { status, trailer: watch.trailer.and_then(|(_, trailer)| trailer), cancelled: watch.cancelled.is_some(), beside: watch.beside })
 }
 

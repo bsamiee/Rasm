@@ -7,11 +7,13 @@ use clarabel::solver::SupportedConeT::{NonnegativeConeT, ZeroConeT};
 use good_lp::{Constraint, Expression, SolutionStatus, Variable, highs};
 use itertools::{Itertools as _, iproduct};
 use nalgebra::{DMatrix, DVector, DVectorView};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, digest, must};
 use rasm_optimization::conic::{Block, Update, solve};
 use rasm_optimization::linear::{Coverage, Integrality, Resource, allocation};
 use rasm_optimization::pareto::rank;
 use strum::{IntoStaticStr, VariantArray};
+
+use super::digest_f64;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -99,7 +101,7 @@ struct Quadratic {
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     Case::new(
         iproduct!(Coupling::VARIANTS, VARIABLES),
-        |(&coupling, variables)| Id::new("lp", coupling.into(), Size::new(variables.strict_cast::<u64>(), "variables")),
+        |(&coupling, variables)| Id::count("lp", coupling.into(), variables, "variables"),
         |(&coupling, variables)| {
             let items = variables / SITES;
             let optimum = DMatrix::from_fn(items, SITES, |item, site| f64::from(site == (item * 7 + 3) % SITES));
@@ -138,12 +140,12 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Refused::unless(solution.shares.shape() == assignment.optimum.shape(), "LP shares cover every item and site")?;
             iter::zip(solution.shares.iter(), assignment.optimum.iter()).try_for_each(|(&actual, &expected)| Refused::near(actual, expected, TOLERANCE, "LP recovers the planted optimum"))?;
             Refused::near(solution.objective, assignment.objective, TOLERANCE, "LP reaches the planted objective")?;
-            Ok(digest(iter::once(solution.objective).chain(solution.shares.iter().copied()).map(f64::to_le_bytes)))
+            Ok(digest_f64(iter::once(solution.objective).chain(solution.shares.iter().copied())))
         },
     )
     .chain(Case::new(
         iproduct!(Start::VARIANTS, VARIABLES),
-        |(&start, variables)| Id::new("qp", start.into(), Size::new(variables.strict_cast::<u64>(), "variables")),
+        |(&start, variables)| Id::count("qp", start.into(), variables, "variables"),
         |(&start, variables)| {
             let panel = variables.min(100);
             let (rows, entries) = (0..panel).flat_map(|column| (0..=column).map(move |row| (row, f64::from(row == column) + (panel as f64).recip()))).unzip();
@@ -198,7 +200,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                         .try_for_each(|&residual| Refused::near(residual, 0.0, TOLERANCE, "QP meets its equality budgets"))?;
                     Refused::near(solution.obj_val, planted.objective, TOLERANCE, "QP reaches the planted primal objective")?;
                     Refused::near(solution.obj_val_dual, planted.objective, TOLERANCE, "QP reaches the planted dual objective")
-                        .map(|()| digest(iter::chain([solution.obj_val, solution.obj_val_dual], solution.x.iter().copied()).map(f64::to_le_bytes)))
+                        .map(|()| digest_f64(iter::chain([solution.obj_val, solution.obj_val_dual], solution.x.iter().copied())))
                 })
                 .process_results(|digests| digest(digests.map(u64::to_le_bytes)))
         },
@@ -206,7 +208,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     .chain(
         Case::new(
             [200_usize, 20_000],
-            |points| Id::new("nsga2-rank", "planted-fronts", Size::new(points.strict_cast::<u64>(), "points")),
+            |points| Id::count("nsga2-rank", "planted-fronts", points, "points"),
             |points| {
                 let (width, located) = (points / FRONTS, fronts(points));
                 let objectives = DMatrix::from_fn(2, points, |axis, point| {
@@ -246,7 +248,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                         "ranking recovers the planted fronts, violations, and crowding",
                     )
                 })?;
-                Ok(digest(members.iter().flat_map(|member| [member.point as f64, member.front as f64, member.violation, member.crowding]).map(f64::to_le_bytes)))
+                Ok(digest_f64(members.iter().flat_map(|member| [member.point as f64, member.front as f64, member.violation, member.crowding])))
             },
         )
         .map(Case::pooled),

@@ -30,8 +30,7 @@ use zip::ZipArchive;
 
 use crate::errors::Failure;
 use crate::fixtures::{
-    JPEG_1X1, doc_with, markup_entry, markup_fixture, minimal_camera, perspective_camera_xml, roundtrip, sample_issues, sample_topic, sample_viewpoint, sample_visualization, timestamp,
-    viewpoint_fixture, zip_fixture,
+    JPEG_1X1, doc_with, markup_entry, markup_fixture, minimal_camera, perspective_camera_xml, roundtrip, sample_issues, sample_topic, sample_viewpoint, timestamp, viewpoint_fixture, zip_fixture,
 };
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -40,16 +39,11 @@ use crate::fixtures::{
 
 #[test]
 fn bcf3_write_then_read_is_idempotent_on_second_pass() -> Result<(), Failure> {
-    let tid1 = TypedUuid::<Topic>::from_u128(0x1001);
-    let tid2 = TypedUuid::<Topic>::from_u128(0x1002);
-    let vid1 = TypedUuid::<Viewpoint>::from_u128(0x2001);
-    let vid2 = TypedUuid::<Viewpoint>::from_u128(0x2002);
-    let cid1 = TypedUuid::<Comment>::from_u128(0x3001);
-    let cid2 = TypedUuid::<Comment>::from_u128(0x3002);
-    let cid3 = TypedUuid::<Comment>::from_u128(0x3003);
+    let [tid1, tid2] = [0x1001, 0x1002].map(TypedUuid::<Topic>::from_u128);
+    let [vid1, vid2] = [0x2001, 0x2002].map(TypedUuid::<Viewpoint>::from_u128);
+    let [cid1, cid2, cid3] = [0x3001, 0x3002, 0x3003].map(TypedUuid::<Comment>::from_u128);
     let did = TypedUuid::<Document>::from_u128(0x4001);
-    let drid1 = TypedUuid::<DocumentReference>::from_u128(0x5001);
-    let drid2 = TypedUuid::<DocumentReference>::from_u128(0x5002);
+    let [drid1, drid2] = [0x5001, 0x5002].map(TypedUuid::<DocumentReference>::from_u128);
     let wall = IfcGuid::from(Uuid::from_u128(0x9808_FCDB_DC18_478E_A217_628E_E83D_5551));
     let slab = IfcGuid::from(Uuid::from_u128(0x0102_0304_0506_0708_090A_0B0C_0D0E_0F10));
 
@@ -59,15 +53,12 @@ fn bcf3_write_then_read_is_idempotent_on_second_pass() -> Result<(), Failure> {
             visibility: Some(Visibility {
                 default: true,
                 view_setup_hints: [ViewSetupHint::Spaces, ViewSetupHint::Openings].into_iter().collect(),
-                exceptions: vec![Component { originating_system: None, reference: EitherOrBoth::Left(slab) }],
+                exceptions: vec![Component { reference: EitherOrBoth::Left(slab), .. }],
             }),
-            coloring: vec![
-                Coloring { color: AlphaColor::<Srgb>::from_rgb8(0x12, 0x34, 0x56), components: nev![Component { originating_system: None, reference: EitherOrBoth::Left(wall) }] },
-                Coloring {
-                    color: AlphaColor::<Srgb>::from_rgba8(0xAA, 0xBB, 0xCC, 0x80),
-                    components: nev![Component { originating_system: None, reference: EitherOrBoth::Right(Text::try_new("tool-9")?) }],
-                },
-            ],
+            coloring: vec![Coloring { color: AlphaColor::<Srgb>::from_rgb8(0x12, 0x34, 0x56), components: nev![Component { reference: EitherOrBoth::Left(wall), .. }] }, Coloring {
+                color: AlphaColor::<Srgb>::from_rgba8(0xAA, 0xBB, 0xCC, 0x80),
+                components: nev![Component { reference: EitherOrBoth::Right(Text::try_new("tool-9")?), .. }],
+            }],
         },
         camera: minimal_camera()?,
         lines: vec![Line { start: Point3::new(0.0, 0.0, 0.0), end: Point3::new(1.0, 2.0, 3.0) }],
@@ -90,11 +81,10 @@ fn bcf3_write_then_read_is_idempotent_on_second_pass() -> Result<(), Failure> {
                 reference: Some(Resource { reference: Text::try_new("https://example.com/model.ifc")?, content: None }),
             },
             File {
-                ifc_project: None,
-                ifc_spatial_structure_element: None,
                 filename: Some(Text::try_new("local.ifc")?),
                 date: Some(Either::Right(civil::date(2026, 2, 10).at(8, 15, 0, 0))),
-                reference: Some(Resource { reference: Text::try_new("local.ifc")?, content: Some(b"ISO-10303-21;".to_vec().into_boxed_slice()) }),
+                reference: Some(Resource { reference: Text::try_new("local.ifc")?, content: Some(Box::from(b"ISO-10303-21;".as_slice())) }),
+                ..File::default()
             },
         ],
         server_assigned_id: Some(Text::try_new("ISSUE-42")?),
@@ -110,12 +100,12 @@ fn bcf3_write_then_read_is_idempotent_on_second_pass() -> Result<(), Failure> {
         description: Some(Text::try_new("Duct intersects primary beam.")?),
         bim_snippet: Some(BimSnippet {
             snippet_type: Text::try_new("IFC")?,
-            reference: Resource { reference: Text::try_new("snippet.ifc")?, content: Some(b"SNIPPET".to_vec().into_boxed_slice()) },
+            reference: Resource { reference: Text::try_new("snippet.ifc")?, content: Some(Box::from(b"SNIPPET".as_slice())) },
             reference_schema: Text::try_new("https://standards.buildingsmart.org/IFC/RELEASE/IFC4X3")?,
         }),
         document_references: IndexMap::from([
             (drid1, DocumentReference { target: Either::Left(did), description: Some(Text::try_new("Attached spec")?) }),
-            (drid2, DocumentReference { target: Either::Right(Text::try_new("https://example.com/spec.pdf")?), description: None }),
+            (drid2, DocumentReference { target: Either::Right(Text::try_new("https://example.com/spec.pdf")?), .. }),
         ]),
         related_topics: IndexSet::from([tid2]),
         comments: IndexMap::from([
@@ -126,14 +116,8 @@ fn bcf3_write_then_read_is_idempotent_on_second_pass() -> Result<(), Failure> {
                 modified_date: Some(timestamp("2026-03-15T12:30:00Z")?),
                 modified_author: Some(Text::try_new("b@example.com")?),
             }),
-            (cid2, Comment {
-                date: timestamp("2026-03-15T13:00:00Z")?,
-                author: Text::try_new("b@example.com")?,
-                remark: EitherOrBoth::Left(Text::try_new("Text only")?),
-                modified_date: None,
-                modified_author: None,
-            }),
-            (cid3, Comment { date: timestamp("2026-03-15T14:00:00Z")?, author: Text::try_new("c@example.com")?, remark: EitherOrBoth::Right(vid2), modified_date: None, modified_author: None }),
+            (cid2, Comment { date: timestamp("2026-03-15T13:00:00Z")?, author: Text::try_new("b@example.com")?, remark: EitherOrBoth::Left(Text::try_new("Text only")?), .. }),
+            (cid3, Comment { date: timestamp("2026-03-15T14:00:00Z")?, author: Text::try_new("c@example.com")?, remark: EitherOrBoth::Right(vid2), .. }),
         ]),
         viewpoints: IndexMap::from([(vid1, Viewpoint { visualization: Some(vis), snapshot: Some(Image::try_from(Box::<[u8]>::from(PNG_1X1))?) }), (vid2, sample_viewpoint(orthogonal)?)]),
         ..sample_topic("Beam clash")?
@@ -188,7 +172,7 @@ fn camera_frame_roundtrips_within_machine_tolerance(
     let camera = Camera { placement, projection, aspect_ratio: StrictlyPositiveFinite::new(aspect)? };
     let tid = TypedUuid::<Topic>::from_u128(0xAA01);
     let vid = TypedUuid::<Viewpoint>::from_u128(0xAA02);
-    let topic = Topic { viewpoints: IndexMap::from([(vid, Viewpoint { visualization: Some(sample_visualization(camera)), snapshot: None })]), ..sample_topic("Prop")? };
+    let topic = Topic { viewpoints: IndexMap::from([(vid, Viewpoint { visualization: Some(Visualization { camera, .. }), ..Viewpoint::default() })]), ..sample_topic("Prop")? };
     let issues = sample_issues(tid, topic)?;
     let read_camera =
         |archive: &Issues| archive.topics.get(&tid).and_then(|found| found.viewpoints.get(&vid)).and_then(|viewpoint| viewpoint.visualization.as_ref()).map(|visualization| visualization.camera);
@@ -410,7 +394,7 @@ fn colliding_archive_entries_with_different_content_are_refused_on_write(#[case]
         .into_iter()
         .map(|(name, content)| {
             let name = Text::try_new(name)?;
-            Ok(File { ifc_project: None, ifc_spatial_structure_element: None, filename: Some(name.clone()), date: None, reference: Some(Resource { reference: name, content: Some(content.into()) }) })
+            Ok(File { filename: Some(name.clone()), reference: Some(Resource { reference: name, content: Some(content.into()) }), ..File::default() })
         })
         .collect::<Result<_, BcfError>>()?;
     let topic = Topic { files, ..sample_topic("Collision")? };
@@ -436,15 +420,12 @@ fn dangling_comment_viewpoint_and_document_reference_are_accumulated() -> Result
     let tid = TypedUuid::<Topic>::from_u128(0x8002);
     let absent_vp = TypedUuid::<Viewpoint>::from_u128(0x9001);
     let absent_doc = TypedUuid::<Document>::from_u128(0x9002);
-    let mut topic = sample_topic("Dangling refs")?;
-    topic.comments.insert(TypedUuid::<Comment>::from_u128(0x9003), Comment {
-        date: timestamp("2026-03-15T10:30:00Z")?,
-        author: Text::try_new("a@b.c")?,
-        remark: EitherOrBoth::Right(absent_vp),
-        modified_date: None,
-        modified_author: None,
-    });
-    topic.document_references.insert(TypedUuid::<DocumentReference>::from_u128(0x9004), DocumentReference { target: Either::Left(absent_doc), description: None });
+    let comment = Comment { date: timestamp("2026-03-15T10:30:00Z")?, author: Text::try_new("a@b.c")?, remark: EitherOrBoth::Right(absent_vp), .. };
+    let topic = Topic {
+        comments: IndexMap::from([(TypedUuid::from_u128(0x9003), comment)]),
+        document_references: IndexMap::from([(TypedUuid::from_u128(0x9004), DocumentReference { target: Either::Left(absent_doc), .. })]),
+        ..sample_topic("Dangling refs")?
+    };
     let errors = Issues::new(None, EnumMap::default(), IndexMap::new(), IndexMap::from([(tid, topic)])).err().ok_or(Location::caller())?;
     assert_matches!(
         &errors[..],

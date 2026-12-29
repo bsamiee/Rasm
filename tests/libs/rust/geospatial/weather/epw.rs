@@ -178,6 +178,15 @@ fn all_headers_and_populated_columns_follow_epw_data_dictionary() -> Result<(), 
         dew_point: Some(ThermodynamicTemperature::new::<degree_celsius>(13.2)),
         relative_humidity: Some(Ratio::new::<percent>(51.0)),
         pressure: Some(Pressure::new::<pascal>(84_900.0)),
+        wind_speed: Some(Velocity::new::<meter_per_second>(3.7)),
+        total_sky_cover: Some(Ratio::new::<ratio>(0.8)),
+        opaque_sky_cover: Some(Ratio::new::<ratio>(0.5)),
+        visibility: Some(Length::new::<kilometer>(12.5)),
+        precipitable_water: Some(Length::new::<millimeter>(21.0)),
+        aerosol_optical_depth: Some(Ratio::new::<ratio>(0.125)),
+        snow_depth: Some(Length::new::<centimeter>(7.0)),
+        since_snowfall: Some(Time::new::<day>(3.0)),
+        albedo: Some(Ratio::new::<ratio>(0.23)),
         extraterrestrial_horizontal: Some(HeatFluxDensity::new::<watt_per_square_meter>(101.0)),
         extraterrestrial_normal: Some(HeatFluxDensity::new::<watt_per_square_meter>(902.0)),
         infrared: Some(HeatFluxDensity::new::<watt_per_square_meter>(311.0)),
@@ -189,17 +198,8 @@ fn all_headers_and_populated_columns_follow_epw_data_dictionary() -> Result<(), 
         diffuse_illuminance: Some(Illuminance::new::<lux>(23_000.0)),
         zenith_luminance: Some(Luminance::new::<candela_per_square_meter>(4567.0)),
         wind_direction: Some(Angle::new::<degree>(270.0)),
-        wind_speed: Some(Velocity::new::<meter_per_second>(3.7)),
-        total_sky_cover: Some(Ratio::new::<ratio>(0.8)),
-        opaque_sky_cover: Some(Ratio::new::<ratio>(0.5)),
-        visibility: Some(Length::new::<kilometer>(12.5)),
         ceiling: Some(Ceiling::Height(Length::new::<meter>(1450.0))),
         present_weather: Some([0, 1, 2, 3, 4, 5, 6, 7, 8]),
-        precipitable_water: Some(Length::new::<millimeter>(21.0)),
-        aerosol_optical_depth: Some(Ratio::new::<ratio>(0.125)),
-        snow_depth: Some(Length::new::<centimeter>(7.0)),
-        since_snowfall: Some(Time::new::<day>(3.0)),
-        albedo: Some(Ratio::new::<ratio>(0.23)),
         precipitation: Some(Length::new::<millimeter>(4.5)),
         precipitation_period: Some(Time::new::<hour>(2.0)),
     }]);
@@ -220,14 +220,14 @@ fn every_required_header_reports_its_own_absence(#[case] prefix: &str, #[case] m
     let without = source.lines().filter(|line| !line.starts_with(prefix)).join("\n");
     assert_matches!(
         epw::read(without.as_bytes()),
-        Err(WeatherError::Records { records }) if records.len().get() == 1 && matches!(records.first(), (Record::Header(keyword), Malformed::Absent) if *keyword == missing)
+        Err(WeatherError::Records { records }) if matches!(records.as_ref(), [(Record::Header(keyword), Malformed::Absent)] if *keyword == missing)
     );
 }
 
 #[rstest]
-#[case::ashrae_2009(CHICAGO_ASHRAE_2009, Edition::Ashrae2009 { hours: Some(Time::new::<hour>(617.0)) }, -20.0, 33.3, 28.5, -35.5)]
-#[case::ashrae_2017(MANNHEIM_ASHRAE_2017, Edition::Ashrae2017 { minimum_wet_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(-12.4)) }, -8.8, 31.4, 23.5, -19.8)]
-#[case::ashrae_2021(LONG_BEACH_ASHRAE_2021, Edition::Ashrae2021 { shielding: Some(Frequency::new::<cycle_per_hour>(0.356)) }, 5.4, 33.2, 26.4, -0.1)]
+#[case::ashrae_2009(CHICAGO_ASHRAE_2009, Edition::Ashrae2009 { hours: Some(Time::new::<hour>(617.0)) }, [-20.0, 33.3, 28.5, -35.5])]
+#[case::ashrae_2017(MANNHEIM_ASHRAE_2017, Edition::Ashrae2017 { minimum_wet_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(-12.4)) }, [-8.8, 31.4, 23.5, -19.8])]
+#[case::ashrae_2021(LONG_BEACH_ASHRAE_2021, Edition::Ashrae2021 { shielding: Some(Frequency::new::<cycle_per_hour>(0.356)) }, [5.4, 33.2, 26.4, -0.1])]
 #[case::ashrae_2025(GULKANA_ASHRAE_2025, Edition::Ashrae2025 {
     shielding: Some(Frequency::new::<cycle_per_hour>(0.760)),
     wet_bulb: Annual {
@@ -235,23 +235,12 @@ fn every_required_header_reports_its_own_absence(#[case] prefix: &str, #[case] m
         deviation: [1.6, 1.3].map(|value| Some(TemperatureInterval::new::<temperature_interval::degree_celsius>(value))),
         returns: [[-37.4,17.7],[-38.3,18.4],[-39.2,19.1],[-40.3,20.1]].map(|pair| pair.map(|value| Some(ThermodynamicTemperature::new::<degree_celsius>(value)))),
     }
-}, -38.7, 25.6, 19.5, -46.4)]
-fn published_ashrae_design_headers_select_edition_and_conditions(
-    #[case] header: &str,
-    #[case] edition: Edition,
-    #[case] heating: f64,
-    #[case] cooling: f64,
-    #[case] wet_bulb: f64,
-    #[case] extreme: f64,
-) -> Result<(), WeatherError> {
+}, [-38.7, 25.6, 19.5, -46.4])]
+fn published_ashrae_design_headers_select_edition_and_conditions(#[case] header: &str, #[case] edition: Edition, #[case] temperatures: [f64; 4]) -> Result<(), WeatherError> {
     let parsed = epw::read(document(header, 1, &[PRESENT]).as_bytes())?;
-    assert_matches!(&parsed.design, Some(design)
-        if design.edition == edition
-        && design.heating.dry_bulb[0] == Some(ThermodynamicTemperature::new::<degree_celsius>(heating))
-        && design.cooling.dry_bulb[0].0 == Some(ThermodynamicTemperature::new::<degree_celsius>(cooling))
-        && design.extremes.wet_bulb == Some(ThermodynamicTemperature::new::<degree_celsius>(wet_bulb))
-        && design.extremes.dry_bulb.returns[3][0] == Some(ThermodynamicTemperature::new::<degree_celsius>(extreme))
-    );
+    let conditions =
+        parsed.design.as_ref().map(|design| (&design.edition, [design.heating.dry_bulb[0], design.cooling.dry_bulb[0].0, design.extremes.wet_bulb, design.extremes.dry_bulb.returns[3][0]]));
+    assert_eq!(conditions, Some((&edition, temperatures.map(|value| Some(ThermodynamicTemperature::new::<degree_celsius>(value))))));
     assert_eq!(epw::read(encoded(&parsed)?.as_slice())?, parsed);
     Ok(())
 }
@@ -300,16 +289,14 @@ fn hour_outside_one_through_twenty_four_is_a_row_time_error(#[case] invalid: i8)
     let row = PRESENT.replacen("2019,1,1,1,60", &format!("2019,1,1,{invalid},60"), 1);
     assert_matches!(
         epw::read(document("0", 1, &[&row]).as_bytes()),
-        Err(WeatherError::Records { records }) if records.len().get() == 1 && matches!(records.first(), (Record::Row(9), Malformed::Time(_)))
+        Err(WeatherError::Records { records }) if matches!(records.as_ref(), [(Record::Row(9), Malformed::Time(_))])
     );
 }
 
 #[test]
 fn mixed_source_years_keep_february_twenty_ninth() -> Result<(), WeatherError> {
-    let before_leap = PRESENT.replacen("2019,1,1,1,60", "2019,2,28,24,60", 1);
-    let leap_day = PRESENT.replacen("2019,1,1,1,60", "2020,2,29,1,60", 1);
-    let after_leap = PRESENT.replacen("2019,1,1,1,60", "2021,3,1,1,60", 1);
-    let parsed = epw::read(document("0", 1, &[&before_leap, &leap_day, &after_leap]).replace("SAVINGS,No", "SAVINGS,Yes").as_bytes())?;
+    let rows = ["2019,2,28,24,60", "2020,2,29,1,60", "2021,3,1,1,60"].map(|time| PRESENT.replacen("2019,1,1,1,60", time, 1));
+    let parsed = epw::read(document("0", 1, &rows.each_ref().map(String::as_str)).replace("SAVINGS,No", "SAVINGS,Yes").as_bytes())?;
     let hours: &[Hour] = parsed.hours.as_ref();
     assert_eq!(parsed.years, Some(vec![2019, 2020, 2021]));
     assert_eq!(hours.iter().map(|record| record.interval.start).collect::<Vec<_>>(), ["2020-02-29T06:00:00Z".parse::<Timestamp>()?, "2020-02-29T07:00:00Z".parse()?, "2020-03-01T07:00:00Z".parse()?]);

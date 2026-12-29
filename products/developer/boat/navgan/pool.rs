@@ -14,16 +14,14 @@ use core::time::Duration;
 use rasm_boat::lifecycle::{Deletion, DeletionStatus};
 use rasm_boat::{Client, ErrorKind, Sandbox};
 use rasm_ssh::Target;
-use tokio::runtime::Handle;
-use tokio::task::JoinSet;
-use tokio::time::Instant;
 
 use crate::config::NAME_PREFIX;
 use crate::errors::AppError;
 use crate::paths::Paths;
 use crate::project::{Definition, Workspace};
+use crate::runner::{Host, Spec};
 use crate::runs::{self, Removal, Removed};
-use crate::state::{BringingUp, Lease, Member, PendingDeletion, Requirements, Role, StateError, Step, Store};
+use crate::state::{BringingUp, Lease, Member, PendingDeletion, ProjectState, Requirements, Role, StateError, Step, Store};
 use crate::{Context, output, provider, system, telemetry, transport};
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -35,20 +33,6 @@ const START_LIMIT: Duration = Duration::from_mins(5);
 const DELETION_LIMIT: Duration = Duration::from_mins(5);
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-#[derive(Debug)]
-pub(crate) struct Taken {
-    pub(crate) member: Member,
-    pub(crate) target: Target,
-    pub(crate) acquired: &'static str,
-    pub(crate) warm: bool,
-    pub(crate) waited: Duration,
-    pub(crate) renewal: JoinSet<()>,
-}
-
-impl Taken {
-    pub(crate) fn renewed(&mut self) { Handle::current().block_on(core::mem::take(&mut self.renewal).join_all()); }
-}
 
 pub(crate) struct Pool<'host> {
     pub(crate) paths: &'host Paths,
@@ -71,9 +55,13 @@ impl<'host> Pool<'host> {
         Ok(Self { paths: &ctx.paths, store, provider: provider::connect()?, project, requirements, workspace })
     }
 
-    pub(crate) fn acquire(&self, want: &Want, lease: Option<&Lease>) -> Result<Taken, PoolError> {
-        acquire::Acquisition { pool: self, want, lease, workspace: self.workspace.key(), began: Instant::now() }.run()
+    pub(crate) fn placement(&self) -> Want<'_> { self.workspace.commit.map_or(Want::Own, |_| Want::Spare) }
+
+    pub(crate) fn host<'run>(&'run self, target: &'run Target, member: &'run Member, spec: Option<&'run Spec>) -> Host<'run> {
+        Host { target, sandbox: self.provider.sandbox(&target.alias), spec, checkout: &self.project.checkout, member: &member.name }
     }
+
+    pub(crate) fn connect(&self, target: &Target) -> Result<(), PoolError> { provision::configure(self, target, None, || Ok(true))?.map(drop).ok_or(PoolError::NoLease) }
 
     pub(crate) fn builder(&self, lease: &Lease) -> Result<Provisioned, PoolError> {
         let occupied = |builder: &Member| PoolError::BaseBusy { name: builder.name.clone(), holders: builder.holders() };
@@ -99,7 +87,7 @@ impl<'host> Pool<'host> {
 
     pub(crate) fn discard(&self, member: &Member, reason: Removal) -> Result<Option<Deletion>, PoolError> {
         let selected = self.store.try_update(|state| {
-            let held = state.claim_mut(&member.create_key).ok_or(PoolError::NoLease)?;
+            let held = state.claim_mut(member).ok_or(PoolError::NoLease)?;
             match reason {
                 Removal::Rm => check_idle(held, "delete")?,
                 Removal::Builder | Removal::StartFailed | Removal::Unneeded | Removal::Stopped | Removal::Broken | Removal::Unrecorded => {
@@ -147,17 +135,14 @@ impl<'host> Pool<'host> {
     }
 
     fn change_deletion<T>(&self, member: &Member, change: impl FnOnce(&mut BringingUp) -> T) -> Result<Option<T>, StateError> {
-        self.store.update(|state| {
-            let original = member.bringing_up.as_ref()?;
-            let current = state.claim_mut(&member.create_key)?.bringing_up.as_mut()?;
-            (current.step == Step::Deleting && current.same_generation(original)).then(|| change(current))
-        })
+        self.store.update(|state| state.claim_mut(member)?.bringing_up.as_mut().filter(|claim| claim.step == Step::Deleting).map(change))
     }
 
     fn removed(&self, member: &Member, reason: Removal) -> Result<(), PoolError> {
         let at = system::now_ms();
         let removed = self.store.try_update(|state| {
-            let record = state.remove(member).filter(|current| current.id.is_some()).map(|current| Removed::of(&self.project.name, current, reason, at));
+            let removed = state.members.extract_if(.., |held| held.same_claim(member)).next();
+            let record = removed.filter(|current| current.id.is_some()).map(|current| Removed::of(&self.project.name, current, reason, at));
             record.iter().try_for_each(|record| runs::append(self.paths, record))?;
             Ok::<_, PoolError>(record)
         })?;
@@ -168,14 +153,14 @@ impl<'host> Pool<'host> {
     pub(crate) fn resolve(&self, key: Option<&str>) -> Result<Member, PoolError> {
         let workspace = self.workspace.key();
         let pool = self.store.load()?;
-        let found = key.map_or_else(|| pool.working_member(&workspace, None), |key| pool.find(key));
+        let found = key.map_or_else(|| pool.working_member(&workspace), |key| pool.find(key));
         found.cloned().ok_or_else(|| match key {
             Some(key) => PoolError::NoMember { project: self.project.name.clone(), key: key.to_owned() },
             None => PoolError::NoWorkspaceMember { project: self.project.name.clone(), workspace },
         })
     }
 
-    pub(crate) fn release(&self) -> Result<(), PoolError> { self.store.update(|pool| pool.drop_leases_of(std::process::id())).map_err(PoolError::from) }
+    pub(crate) fn release(&self) -> Result<(), PoolError> { self.store.update(ProjectState::drop_own_leases).map_err(PoolError::from) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -184,6 +169,6 @@ pub(crate) fn stale_start(sandbox: &Sandbox, now: u64) -> bool { sandbox.created
 
 fn millis(duration: Duration) -> u64 { u64::try_from(duration.as_millis()).unwrap_or(u64::MAX) }
 
-pub(crate) use acquire::{OVERLOADED_PERCENT, Want, check_idle, release_workspace};
+pub(crate) use acquire::{OVERLOADED_PERCENT, Taken, Want, check_idle, release_workspace};
 pub(crate) use errors::PoolError;
-pub(crate) use provision::{Provisioned, connect};
+pub(crate) use provision::Provisioned;

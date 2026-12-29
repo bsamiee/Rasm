@@ -10,7 +10,7 @@ use crate::{RowError, WorkbooksError};
 
 pub fn rows<D, E>(worksheet: &mut Worksheet, (top, left): (RowNum, ColNum), source: impl IntoIterator<Item = Result<impl AsRef<[D]>, E>>) -> Result<Option<Dimensions>, RowError<E>>
 where D: DataType {
-    Ok(place(worksheet, (top, left), 0, source)?.and_then(|(bottom, right)| right.map(|right| Dimensions::new((top, u32::from(left)), (bottom, u32::from(right))))))
+    Ok(place(worksheet, (top, left), None, source)?.map(|(bottom, right)| Dimensions::new((top, u32::from(left)), (bottom, u32::from(right)))))
 }
 
 pub fn table<D, E>(
@@ -22,12 +22,8 @@ pub fn table<D, E>(
 where
     D: DataType,
 {
-    let configured = last_column(origin, columns.len())?;
-    let first = top.saturating_add(u32::from(spec.has_header_row()));
-    let totals = u32::from(spec.has_total_row());
-    let (bottom, right) = place(&mut worksheet, (first, left), totals, source)?
-        .and_then(|(bottom, right)| right.max(configured).map(|right| (bottom, right)))
-        .ok_or_else(|| super::refused(origin, XlsxError::TableError("a table needs at least one data cell".to_owned())))?;
+    let (bottom, right) =
+        place(&mut worksheet, origin, Some((&spec, columns)), source)?.ok_or_else(|| super::refused(origin, XlsxError::TableError("a table needs at least one data cell".to_owned())))?;
 
     let spec = match columns {
         [] => spec,
@@ -39,24 +35,28 @@ where
 
 fn place<D, E>(
     worksheet: &mut Worksheet,
-    (top, left): (RowNum, ColNum),
-    footer: RowNum,
+    origin @ (top, left): (RowNum, ColNum),
+    table: Option<(&Table, &[TableColumn])>,
     rows: impl IntoIterator<Item = Result<impl AsRef<[D]>, E>>,
-) -> Result<Option<(RowNum, Option<ColNum>)>, RowError<E>>
+) -> Result<Option<(RowNum, ColNum)>, RowError<E>>
 where
     D: DataType,
 {
-    iter::zip(rows, top..=RowNum::MAX).try_fold(None, |placed, (result, row)| {
+    let (first, configured, footer) = match table {
+        Some((spec, columns)) => (top.saturating_add(u32::from(spec.has_header_row())), last_column(origin, columns.len())?, u32::from(spec.has_total_row())),
+        None => (top, None, 0),
+    };
+    iter::zip(rows, first..=RowNum::MAX).try_fold(None, |placed, (result, row)| {
         let record = result.map_err(|source| RowError::Source { row, source })?;
         let cells = record.as_ref();
         let bottom = row.saturating_add(footer);
         super::position((bottom, left))?;
-        let right = last_column((row, left), cells.len())?;
+        let right = last_column((row, left), cells.len())?.max(placed.map(|(_, prior)| prior).or(configured));
         iter::zip(cells, left..=ColNum::MAX).try_for_each(|(cell, column)| {
             let value = Value::from_cell((row, u32::from(column)), cell)?;
             worksheet.write(row, column, value).map(drop).map_err(|source| super::refused((row, column), source))
         })?;
-        Ok(Some((bottom, right.max(placed.and_then(|(_, prior)| prior)))))
+        Ok(right.map(|column| (bottom, column)))
     })
 }
 

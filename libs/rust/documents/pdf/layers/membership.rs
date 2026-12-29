@@ -7,7 +7,7 @@ use lopdf::{Dictionary, Object, ObjectId};
 use rasm_drawing::Visibility;
 
 use crate::PdfError;
-use crate::objects::{entry, resolved};
+use crate::objects::{decoded, resolved};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -75,7 +75,7 @@ impl<'document, F: Fn(ObjectId) -> Option<Visibility>> Membership<'document, F> 
                 None => (on, off),
             })
         })?;
-        let shown = match entry(self.document, dictionary, P)?.map(Object::as_name).transpose()? {
+        let shown = match decoded(self.document, dictionary, P, Object::as_name)? {
             Some(ALL_OFF) => Ok(on == 0),
             Some(ALL_ON) => Ok(off == 0),
             Some(ANY_OFF) => Ok(off > 0),

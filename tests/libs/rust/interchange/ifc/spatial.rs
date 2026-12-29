@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use uom::si::angle::degree;
 use uom::si::length::meter;
 
-use crate::{Failure, composed, described, layer, links, node, objects, path, schemas};
+use crate::{Failure, composed, layer, links, node, objects, path, schemas};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -106,7 +106,7 @@ fn relations_classifications_and_georeference_extract_typed_graphs() -> Result<(
 #[case::bidirectional("SOURCEANDSINK", "NOTDEFINED", &[(0, 1), (1, 0)])]
 fn network_orients_ports_and_collapses_to_owning_equipment(#[case] from_direction: &str, #[case] to_direction: &str, #[case] expected: &[(usize, usize)]) -> Result<(), Failure> {
     let connects_to = <&str>::from(Link::ConnectsTo);
-    let restrictions = Box::new(ArrayRestrictions { min: None, max: None, value: described(DataType::Object { restrictions: None }) });
+    let restrictions = Box::new(ArrayRestrictions { value: DataType::Object { restrictions: None }.into(), .. });
     let schemas = schemas([(FlowDirection::ID, DataType::String), (connects_to, DataType::Array { restrictions })]);
     let equipment_paths = [path("A")?, path("B")?];
     let [source, sink] = equipment_paths.clone().map(Node::new);

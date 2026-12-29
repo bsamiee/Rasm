@@ -19,16 +19,13 @@ use rasm_drawing::strokes::{Alignment, Dashes, Linetype};
 use rasm_drawing::{Cmyk, Content, Element, Placement, Side, Target};
 use rasm_dwg::{CadError, Format, Projection, Refusal};
 use rstest::rstest;
-use strict_num::NormalizedF64;
 use typed_floats::as_const;
 use typed_floats::tf64::NonNaNFinite;
 use uom::ConstZero as _;
 use uom::si::f64::Angle;
 
 use crate::io::roundtrip;
-use crate::{
-    AUTHORING, Failure, PROJECTION, TOLERANCE, assert_refused, drawing, exact_count, layout_for_block, mm_doc, mm_unit, projected_elements, rect_region, srgb_pen, stroke_paths, visible_layer,
-};
+use crate::{AUTHORING, Failure, PROJECTION, TOLERANCE, assert_refused, drawing, exact_count, layout_for_block, mm_doc, mm_unit, projected_elements, rect_region, srgb_pen, strokes, visible_layer};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -65,7 +62,7 @@ fn linework_drawing_roundtrips_strokes_fills_hatch_text_and_dashed_periods(
         }),
     };
     let region = rect_region(0.0, 0.0, x, y)?;
-    let original_fill = Element::Fill { region: region.clone(), color: rasm_drawing::Color::Srgb(color::OpaqueColor::from_rgb8(40, 50, 60)), opacity: NormalizedF64::ONE };
+    let original_fill = Element::Fill { region: region.clone(), color: rasm_drawing::Color::Srgb(color::OpaqueColor::from_rgb8(40, 50, 60)), .. };
     let original_hatch = Element::Hatch {
         region,
         pattern: Pattern {
@@ -87,10 +84,10 @@ fn linework_drawing_roundtrips_strokes_fills_hatch_text_and_dashed_periods(
             ..
         },
         color: rasm_drawing::Color::Srgb(color::OpaqueColor::from_rgb8(80, 90, 100)),
-        opacity: NormalizedF64::ONE,
+        ..
     };
 
-    let doc = AUTHORING.author_layers(vec![visible_layer("A", vec![stroke, original_fill, original_hatch, original_text])], mm_unit()?).map_err(|errors| TestCaseError::fail(format!("{errors:?}")))?;
+    let doc = AUTHORING.author_layers([visible_layer("A", vec![stroke, original_fill, original_hatch, original_text])], mm_unit()?).map_err(|errors| TestCaseError::fail(format!("{errors:?}")))?;
     let mut reloaded = roundtrip(format, &doc)?;
     let (path, linetype, pen, fill, hatch, pattern, text) = match exact_count(projected_elements(&mut reloaded, &PROJECTION)?) {
         Ok([Element::Stroke { path, linetype, pen }, Element::Fill { region: fill, .. }, Element::Hatch { region: hatch, pattern, .. }, Element::Text { text, .. }]) =>
@@ -197,12 +194,7 @@ fn ctb_and_stb_plot_styles_override_color_lineweight_and_screening(#[case] filen
     } else {
         table.aci_entries[1] = entry;
     }
-    let pen = projected_elements(&mut doc, &Projection { tolerance: TOLERANCE, plot_styles: vec![table], .. })?
-        .find_map(|element| match element {
-            Element::Stroke { pen, .. } => Some(pen),
-            Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
-        })
-        .ok_or(Location::caller())?;
+    let (_, pen) = strokes(&mut doc, &Projection { tolerance: TOLERANCE, plot_styles: vec![table], .. })?.next().ok_or(Location::caller())?;
     assert_abs_diff_eq!(pen.width.get(), expected_width, epsilon = 1.0e-6);
     let rgb = match pen.color {
         rasm_drawing::Color::Srgb(rgb) => Ok(rgb),
@@ -222,7 +214,7 @@ fn pdmode_and_pdsize_render_point_markers(#[case] mode: i16, #[case] expected: R
     let mut doc = drawing(EntityType::Point(acadrust::entities::Point::from_coords(5.0, 5.0, 0.0)))?;
     doc.header.point_display_mode = mode;
     doc.header.point_display_size = 4.0;
-    let [path] = exact_count(stroke_paths(&mut doc, &PROJECTION)?)?;
+    let [(path, _)] = exact_count(strokes(&mut doc, &PROJECTION)?)?;
     let bounds = path.bounding_box();
     assert_abs_diff_eq!([bounds.x0, bounds.x1, bounds.y0, bounds.y1], [expected.x0, expected.x1, expected.y0, expected.y1], epsilon = 1.0e-6);
     assert_abs_diff_eq!(path.perimeter(1.0e-5), length, epsilon = 1.0e-3);
@@ -240,7 +232,7 @@ fn sort_entities_table_reorders_draw_sequence() -> Result<(), Failure> {
     sort.add_entry(h1, acadrust::Handle::new(200));
     sort.add_entry(h2, acadrust::Handle::new(100));
     doc.objects.insert(sort.handle, ObjectType::SortEntitiesTable(sort));
-    let xs = stroke_paths(&mut doc, &PROJECTION)?.map(|path| path.bounding_box().x0).collect::<Vec<_>>();
+    let xs = strokes(&mut doc, &PROJECTION)?.map(|(path, _)| path.bounding_box().x0).collect::<Vec<_>>();
     assert_eq!(xs, vec![10.0, 0.0], "SortEntitiesTable lower sort handle draws first");
     Ok(())
 }
@@ -301,25 +293,25 @@ fn authoring_refuses_clipped_text() -> Result<(), Failure> {
                 ..
             },
             color: rasm_drawing::Color::Srgb(color::OpaqueColor::BLACK),
-            opacity: NormalizedF64::ONE,
+            ..
         }]
         .into(),
     };
-    assert_refused(AUTHORING.author_layers(vec![visible_layer("L", vec![clipped_text])], mm_unit()?), Refusal::Clipped);
+    assert_refused(AUTHORING.author_layers([visible_layer("L", vec![clipped_text])], mm_unit()?), Refusal::Clipped);
     Ok(())
 }
 
 #[test]
 fn authoring_refuses_device_color() -> Result<(), Failure> {
-    let cmyk_el = Element::Fill { region: rect_region(0.0, 0.0, 5.0, 5.0)?, color: rasm_drawing::Color::Cmyk(Cmyk { cyan: 0, magenta: 0, yellow: 0, black: 255 }), opacity: NormalizedF64::ONE };
-    assert_refused(AUTHORING.author_layers(vec![visible_layer("L", vec![cmyk_el])], mm_unit()?), Refusal::DeviceColor);
+    let cmyk_el = Element::Fill { region: rect_region(0.0, 0.0, 5.0, 5.0)?, color: rasm_drawing::Color::Cmyk(Cmyk { cyan: 0, magenta: 0, yellow: 0, black: 255 }), .. };
+    assert_refused(AUTHORING.author_layers([visible_layer("L", vec![cmyk_el])], mm_unit()?), Refusal::DeviceColor);
     Ok(())
 }
 
 #[test]
 fn authoring_refuses_placed_external_content() -> Result<(), Failure> {
     let placed_el = Element::Placed { content: Content::Svg(Arc::from(b"<svg/>".as_slice())), placement: Placement::default(), .. };
-    assert_refused(AUTHORING.author_layers(vec![visible_layer("L", vec![placed_el])], mm_unit()?), Refusal::Content);
+    assert_refused(AUTHORING.author_layers([visible_layer("L", vec![placed_el])], mm_unit()?), Refusal::Content);
     Ok(())
 }
 
@@ -331,6 +323,6 @@ fn authoring_refuses_skewed_hatch_pattern() -> Result<(), Failure> {
         placement: Placement::try_new(Affine::scale_non_uniform(2.0, 1.0))?,
         pen: srgb_pen(0, 0, 0, as_const!(PositiveFinite, 0.25)),
     };
-    assert_refused(AUTHORING.author_layers(vec![visible_layer("L", vec![skewed_hatch])], mm_unit()?), Refusal::Skew);
+    assert_refused(AUTHORING.author_layers([visible_layer("L", vec![skewed_hatch])], mm_unit()?), Refusal::Skew);
     Ok(())
 }

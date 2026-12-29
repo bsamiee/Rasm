@@ -8,7 +8,7 @@ use lopdf::{Dictionary, Object, ObjectId, decode_text_string, text_string};
 
 use super::{Assembly, annotations};
 use crate::objects::trees::unique;
-use crate::objects::{entry, listed, nested, place, resolved};
+use crate::objects::{array, decoded, entry, listed, nested, place, resolved};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -96,7 +96,7 @@ impl Fields<'_, '_> {
             .then(|| {
                 let structure = &mut *self.structure;
                 let mut node = mem::take(structure.get_dictionary_mut(id)?);
-                let path = match entry(structure, &node, T)?.map(decode_text_string).transpose()? {
+                let path = match decoded(structure, &node, T, decode_text_string)? {
                     Some(partial) => {
                         let input = qualified(prefixes[0], &partial);
                         let occupied = |key: &String| self.occupied.contains(&qualified(prefixes[1], key));
@@ -111,7 +111,7 @@ impl Fields<'_, '_> {
                 };
                 let appearance = entry(structure, &node, DA)?.map(|value| self.resources.appearance(value)).transpose()?.flatten();
                 appearance.into_iter().for_each(|value| node.set(DA, value));
-                let children = listed(structure, &node, KIDS)?.unwrap_or_default().iter().map(Object::as_reference).collect::<Result<Vec<_>, _>>()?;
+                let children = array(structure, &node, KIDS)?.iter().map(Object::as_reference).collect::<Result<Vec<_>, _>>()?;
                 structure.set_object(id, node);
                 children.into_iter().try_for_each(|child| self.rewrite(child, path.each_ref().map(String::as_str)))
             })
@@ -143,8 +143,8 @@ pub(super) fn merge(assembly: &mut Assembly, catalogs: &[Dictionary]) -> Result<
                 let renames = Resources::merge(structure, form, &mut resources)?;
                 let quadding = entry(structure, form, Q)?.cloned().unwrap_or(Object::Integer(0));
                 let appearance = entry(structure, form, DA)?.cloned();
-                order.extend(listed(structure, form, CO)?.unwrap_or_default().iter().filter(|field| matches!(field, Object::Reference(id) if retained.get(id) == Some(&Some(true)))).cloned());
-                let needs = entry(structure, form, NEED_APPEARANCES)?.map(Object::as_bool).transpose()?.unwrap_or_default();
+                order.extend(array(structure, form, CO)?.iter().filter(|field| matches!(field, Object::Reference(id) if retained.get(id) == Some(&Some(true)))).cloned());
+                let needs = decoded(structure, form, NEED_APPEARANCES, Object::as_bool)?.unwrap_or_default();
                 merged.get_or_insert_with(|| form.clone());
                 let mut group = Fields { structure, occupied: &mut occupied, resources: &renames, renames: BTreeMap::new(), seen: HashSet::new() };
                 imported.iter().try_for_each(|&id| group.root(id, &quadding, appearance.as_ref()))?;

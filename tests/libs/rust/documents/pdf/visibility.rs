@@ -8,11 +8,10 @@ use pdf_writer::{Name, Pdf, Ref};
 use rasm_drawing::Visibility;
 use rasm_pdf::editing::assembly::{Part, assemble, split};
 use rasm_pdf::layers::{Event, Session};
-use rasm_pdf::proofs::Renderer;
 use rasm_pdf::{Document, PdfError};
 
 use crate::errors::Failure;
-use crate::fixtures::{RAW_SIZE, optional_content, raster, raw_pages};
+use crate::fixtures::{RAW_SIZE, optional_content, page_image, raw_pages};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -92,9 +91,8 @@ fn a_nested_visibility_expression_uses_reference_identity_and_leaves_the_source_
     let first = variants.preview(Event::View)?;
     variants.show(first_id, Visibility::Hidden)?;
     let neither = variants.preview(Event::View)?;
-    let raster = raster(72.0)?;
     let sample = |projected| -> Result<_, Failure> {
-        let image = Renderer::new(projected, &raster)?.render(0, None)?.image;
+        let image = page_image(projected, 0)?;
         Ok(image.get_pixel(30, 30).0)
     };
     assert_eq!([&both, &first, &neither].try_map(sample)?, [[255; 4], [255, 0, 0, 255], [255; 4]]);
@@ -126,7 +124,7 @@ fn page_subset_keeps_named_configurations_and_remaps_only_surviving_controls() -
     assert_eq!([show, alternate].map(|group| session.visibility(group)), [Some(Visibility::Hidden), Some(Visibility::Visible)]);
     assert_matches!(session.show(show, Visibility::Visible), Err(PdfError::Engine(pdf_oxide::Error::InvalidOperation(_))));
     let preview = session.preview(Event::View)?;
-    let image = Renderer::new(&preview, &raster(72.0)?)?.render(0, None)?.image;
+    let image = page_image(&preview, 0)?;
     assert_eq!([30, 90].map(|x| image.get_pixel(x, 30).0), [[255; 4], [0, 255, 0, 255]]);
     Ok(())
 }
@@ -235,9 +233,8 @@ fn scoped_export_usage_turns_off_only_its_group_and_keeps_view_state() -> Result
     let session = Session::new(&document)?.ok_or(Location::caller())?;
     let export = session.preview(Event::Export)?;
     let view = session.preview(Event::View)?;
-    let raster = raster(72.0)?;
     let sample = |input| -> Result<_, Failure> {
-        let image = Renderer::new(input, &raster)?.render(0, None)?.image;
+        let image = page_image(input, 0)?;
         Ok([30, 90].map(|x| image.get_pixel(x, 30).0))
     };
     assert_eq!(sample(&export)?, [[255; 4], [0, 255, 0, 255]]);

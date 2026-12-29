@@ -30,6 +30,10 @@ fn extension_lines(elements: &[Element]) -> Result<[Line; 2], Failure> {
     elements.first_chunk().ok_or(location)?.each_ref().try_map(|element| stroke_path(element).and_then(first_line).ok_or(Failure::Missing(location)))
 }
 
+fn linear(length: f64, tolerancing: Option<Tolerancing<Length>>) -> Dimension {
+    Dimension { measure: Measure::Linear { origin: Point::ORIGIN, ends: nev![Point::new(length, 0.0)], offset: 8.0, tolerancing, .. }, .. }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 // --- [LINEAR]
@@ -41,41 +45,37 @@ fn extension_lines(elements: &[Element]) -> Result<[Line; 2], Failure> {
 fn linear_arrangements_draw_every_span_with_formatted_values(#[case] arrangement: Arrangement, #[case] expected: &[&str]) -> Result<(), Failure> {
     let mut drafting = Drafting::new()?;
     let dim = Dimension { measure: Measure::Linear { origin: Point::ORIGIN, ends: nev![Point::new(20.0, 0.0), Point::new(50.0, 0.0)], offset: 10.0, arrangement, .. }, .. };
-    let drawn = drafting.draw([Annotation::Dimension(dim)])?;
-    assert_eq!(glyph_texts(&drawn.graphics[0].elements).collect::<Vec<_>>(), expected, "{arrangement:?}");
+    let (elements, _) = drafting.draw_one(Annotation::Dimension(dim))?;
+    assert_eq!(glyph_texts(&elements).collect::<Vec<_>>(), expected, "{arrangement:?}");
     Ok(())
 }
 
 #[test]
 fn linear_dimension_applies_independent_alternate_unit_precision() -> Result<(), Failure> {
-    let drafting = Drafting::new()?;
-    let alternate = rasm_drafting::notation::Linear::Decimal {
+    let mut drafting = Drafting::new()?;
+    drafting.style.dimension.alternate = Some(rasm_drafting::notation::Linear::Decimal {
         unit: rasm_drafting::notation::Unit::<Length>::new::<uom::si::length::meter>(),
         decimal: rasm_drafting::notation::Decimal { increment: rasm_drafting::notation::Increment::try_new(rust_decimal::Decimal::new(1, 3))?, .. },
         ..
-    };
-    let dimension_style = rasm_drafting::dimensions::Style { alternate: Some(alternate), ..drafting.style.dimension };
-    let mut drafting = Drafting { style: rasm_drafting::Style { dimension: dimension_style, ..drafting.style }, ..drafting };
-    let dimension = Dimension { measure: Measure::Linear { origin: Point::ORIGIN, ends: nev![Point::new(30.0, 0.0)], offset: 8.0, .. }, .. };
-    let drawing = drafting.draw([Annotation::Dimension(dimension)])?;
-    assert_eq!(glyph_texts(&drawing.graphics[0].elements).join(""), "30.0 [0.030]");
+    });
+    let (elements, _) = drafting.draw_one(Annotation::Dimension(linear(30.0, None)))?;
+    assert_eq!(glyph_texts(&elements).join(""), "30.0 [0.030]");
     Ok(())
 }
 
 #[rstest]
 #[case::deviations(
-    Tolerancing::Deviations([Length::new::<millimeter>(0.3), Length::new::<millimeter>(-0.2)]),
+    Tolerancing::Deviations([0.3, -0.2].map(Length::new::<millimeter>)),
     &["30.0", "+0.3", "-0.2"]
 )]
 #[case::limits(
-    Tolerancing::Limits([Length::new::<millimeter>(-0.2), Length::new::<millimeter>(0.3)]),
+    Tolerancing::Limits([-0.2, 0.3].map(Length::new::<millimeter>)),
     &["30.3", "29.8"]
 )]
 fn dimension_tolerance_stacks_order_upper_before_lower(#[case] tolerancing: Tolerancing<Length>, #[case] want: &[&str]) -> Result<(), Failure> {
     let mut drafting = Drafting::new()?;
-    let dimension = Dimension { measure: Measure::Linear { origin: Point::ORIGIN, ends: nev![Point::new(30.0, 0.0)], offset: 8.0, tolerancing: Some(tolerancing), .. }, .. };
-    let drawing = drafting.draw([Annotation::Dimension(dimension)])?;
-    let runs = drawing.graphics[0].elements.iter().filter_map(glyph_run).collect::<Vec<_>>();
+    let (elements, _) = drafting.draw_one(Annotation::Dimension(linear(30.0, Some(tolerancing))))?;
+    let runs = elements.iter().filter_map(glyph_run).collect::<Vec<_>>();
     let actual = runs
         .iter()
         .map(|run| {
@@ -96,41 +96,30 @@ fn dimension_tolerance_stacks_order_upper_before_lower(#[case] tolerancing: Tole
 
 #[test]
 fn linear_dimension_supports_tolerancing_unidirectional_break_and_substitute_head() -> Result<(), Failure> {
-    let drafting = Drafting::new()?;
-    let dimension = rasm_drafting::dimensions::Style { orientation: Orientation::Unidirectional, substitute: Some(Head::Dot), ..drafting.style.dimension };
-    let mut drafting = Drafting { style: rasm_drafting::Style { dimension, ..drafting.style }, ..drafting };
-    let sym = Dimension {
-        measure: Measure::Linear {
-            origin: Point::ORIGIN,
-            ends: nev![Point::new(30.0, 0.0)],
-            offset: 8.0,
-            tolerancing: Some(Tolerancing::Deviations([Length::new::<millimeter>(-0.2), Length::new::<millimeter>(0.2)])),
-            ..
-        },
-        extensions: [Extension::Fixed(as_const!(PositiveFinite, 4.0)), Extension::Suppressed],
-        ..
-    };
-    let drawn = drafting.draw([Annotation::Dimension(sym)])?;
-    assert_eq!(glyph_texts(&drawn.graphics[0].elements).join(""), "30.0 ±0.2");
-    let interruption = drawn.graphics[0]
-        .elements
+    let mut drafting = Drafting::new()?;
+    drafting.style.dimension.orientation = Orientation::Unidirectional;
+    drafting.style.dimension.substitute = Some(Head::Dot);
+    let symmetric =
+        Dimension { extensions: [Extension::Fixed(as_const!(PositiveFinite, 4.0)), Extension::Suppressed], ..linear(30.0, Some(Tolerancing::Deviations([-0.2, 0.2].map(Length::new::<millimeter>)))) };
+    let (elements, _) = drafting.draw_one(Annotation::Dimension(symmetric))?;
+    assert_eq!(glyph_texts(&elements).join(""), "30.0 ±0.2");
+    let interruption = elements
         .iter()
         .find_map(|element| match element {
             Element::Clip { region, keep: Side::Outside, .. } => Some(region),
-            Element::Stroke { .. }
+            Element::Clip { keep: Side::Inside, .. }
+            | Element::Stroke { .. }
             | Element::Fill { .. }
             | Element::Hatch { .. }
             | Element::Text { .. }
             | Element::Glyphs { .. }
-            | Element::Placed { .. }
-            | Element::Clip { keep: Side::Inside, .. } => None,
+            | Element::Placed { .. } => None,
         })
         .ok_or(Location::caller())?;
     assert_ne!(interruption.winding(Point::new(15.0, 8.0)), 0, "line is interrupted at its central label");
 
-    let tight = Dimension { measure: Measure::Linear { origin: Point::ORIGIN, ends: nev![Point::new(3.0, 0.0)], offset: 8.0, .. }, .. };
-    let tight_drawn = drafting.draw([Annotation::Dimension(tight)])?;
-    let heads = tight_drawn.graphics[0].elements.iter().filter_map(fill_region).collect::<Vec<_>>();
+    let (tight, _) = drafting.draw_one(Annotation::Dimension(linear(3.0, None)))?;
+    let heads = tight.iter().filter_map(fill_region).collect::<Vec<_>>();
     assert_eq!(heads.len(), 2, "substitutes at both dimension endpoints");
     iter::zip(heads, [0.0, 3.0]).for_each(|(head, x)| {
         assert_abs_diff_eq!(head.area().abs(), core::f64::consts::PI * 1.25_f64.powi(2), epsilon = 1.0e-2);
@@ -145,9 +134,8 @@ fn linear_dimension_supports_tolerancing_unidirectional_break_and_substitute_hea
 #[case::flips_outside(3.0, [(-2.5, 0.0), (3.0, 5.5)])]
 fn dimension_heads_flip_when_their_label_has_no_room(#[case] length: f64, #[case] expected: [(f64, f64); 2]) -> Result<(), Failure> {
     let mut drafting = Drafting::new()?;
-    let dimension = Dimension { measure: Measure::Linear { origin: Point::ORIGIN, ends: nev![Point::new(length, 0.0)], offset: 8.0, .. }, .. };
-    let drawing = drafting.draw([Annotation::Dimension(dimension)])?;
-    let heads = drawing.graphics[0].elements.iter().filter_map(fill_region).map(|region| (region.bounding_box(), region.area().abs())).sorted_by(|left, right| left.0.x0.total_cmp(&right.0.x0));
+    let (elements, _) = drafting.draw_one(Annotation::Dimension(linear(length, None)))?;
+    let heads = elements.iter().filter_map(fill_region).map(|region| (region.bounding_box(), region.area().abs())).sorted_by(|left, right| left.0.x0.total_cmp(&right.0.x0));
     assert_eq!(heads.len(), 2);
     iter::zip(heads, expected).for_each(|((head, area), (low, high))| {
         assert_abs_diff_eq!([head.x0, head.x1, head.center().y, area], [low, high, 8.0, 2.5_f64.powi(2) * 10.0_f64.to_radians().tan()], epsilon = 1.0e-3);
@@ -185,12 +173,10 @@ fn angular_dimension_distinguishes_interior_from_reflex_and_refuses_parallel_lin
     let first = Line::new((0.0, 0.0), (10.0, 0.0));
     let second = Line::new((0.0, 0.0), (0.0, 10.0));
     let angular = |sweep| Annotation::Dimension(Dimension { measure: Measure::Angular { first, second, radius: as_const!(PositiveFinite, 8.0), sweep, tolerancing: None }, .. });
-    let interior = drafting.draw([angular(Sweep::Interior)])?;
-    let reflex = drafting.draw([angular(Sweep::Reflex)])?;
-    assert_eq!(glyph_texts(&interior.graphics[0].elements).join(""), "90°0′");
-    assert_eq!(glyph_texts(&reflex.graphics[0].elements).join(""), "270°0′");
+    let angles = [Sweep::Interior, Sweep::Reflex].try_map(|sweep| drafting.draw_one(angular(sweep)).map(|(elements, _)| glyph_texts(&elements).join("")))?;
+    assert_eq!(angles, ["90°0′", "270°0′"]);
 
-    let parallel = Dimension { measure: Measure::Angular { first: Line::new((0.0, 0.0), (10.0, 0.0)), second: Line::new((0.0, 5.0), (10.0, 5.0)), radius: as_const!(PositiveFinite, 5.0), .. }, .. };
+    let parallel = Dimension { measure: Measure::Angular { first, second: Line::new((0.0, 5.0), (10.0, 5.0)), radius: as_const!(PositiveFinite, 5.0), .. }, .. };
     assert_matches!(drafting.draw([Annotation::Dimension(parallel)]).as_ref().map_err(NEVec::first), Err(DraftingError::Within { source: DraftingError::Geometry(Geometry::Parallel), .. }));
     Ok(())
 }
@@ -205,32 +191,30 @@ fn radial_dimension_emits_iso_prefix_and_measured_size(#[case] size: Size, #[cas
     let mut drafting = Drafting::new()?;
     let jog = Some((Point::new(3.0, 2.0), NormalizedF64::new(0.4).ok_or(Location::caller())?));
     let dim = Dimension { measure: Measure::Radial { circle: Circle::new(Point::ORIGIN, 10.0), at: Angle::new::<degree>(30.0), size, jog, .. }, .. };
-    let drawn = drafting.draw([Annotation::Dimension(dim)])?;
-    assert_eq!(glyph_texts(&drawn.graphics[0].elements).join(""), want);
+    let (elements, _) = drafting.draw_one(Annotation::Dimension(dim))?;
+    assert_eq!(glyph_texts(&elements).join(""), want);
     Ok(())
 }
 
 #[rstest]
-#[case::below_quarter(89.0, 4.0, true, "⌒15.5")]
-#[case::quarter(90.0, 4.0, true, "⌒15.7")]
-#[case::above_quarter(91.0, 4.0, false, "⌒15.9")]
-#[case::inward_intersections_exist(90.0, -1.0, true, "⌒15.7")]
-#[case::inward_inside_chord(90.0, -4.0, false, "⌒15.7")]
-fn arc_length_extension_lines_obey_iso_geometry(#[case] degrees: f64, #[case] offset: f64, #[case] parallel: bool, #[case] want: &str) -> Result<(), Failure> {
+#[case::below_quarter(89.0, 4.0, [44.5; 2], "⌒15.5")]
+#[case::quarter(90.0, 4.0, [45.0; 2], "⌒15.7")]
+#[case::above_quarter(91.0, 4.0, [0.0, 91.0], "⌒15.9")]
+#[case::inward_intersections_exist(90.0, -1.0, [45.0; 2], "⌒15.7")]
+#[case::inward_inside_chord(90.0, -4.0, [0.0, 90.0], "⌒15.7")]
+fn arc_length_extension_lines_obey_iso_geometry(#[case] degrees: f64, #[case] offset: f64, #[case] axes: [f64; 2], #[case] want: &str) -> Result<(), Failure> {
     let mut drafting = Drafting::new()?;
     let arc = kurbo::Arc::new(Point::ORIGIN, Vec2::splat(10.0), 0.0, degrees.to_radians(), 0.0);
     let dimension = Dimension { measure: Measure::ArcLength { arc, offset, tolerancing: None }, .. };
-    let drawn = drafting.draw([Annotation::Dimension(dimension)])?;
-    let extensions = extension_lines(&drawn.graphics[0].elements)?;
-    let bisector = Vec2::from_angle(degrees.to_radians() * 0.5);
-    iter::zip(&extensions, [Vec2::new(1.0, 0.0), Vec2::from_angle(degrees.to_radians())]).for_each(|(line, radial)| {
-        let axis = if parallel { bisector } else { radial };
+    let (elements, _) = drafting.draw_one(Annotation::Dimension(dimension))?;
+    let extensions = extension_lines(&elements)?;
+    iter::zip(&extensions, axes.map(|angle| Vec2::from_angle(angle.to_radians()))).for_each(|(line, axis)| {
         let direction = (line.p1 - line.p0).normalize();
         assert_abs_diff_eq!(direction.dot(axis), offset.signum(), epsilon = 1.0e-8);
         let foot = line.p1 - direction * drafting.style.dimension.overshoot.get();
         assert_abs_diff_eq!(foot.to_vec2().length(), 10.0 + offset, epsilon = 1.0e-7);
     });
-    assert_eq!(glyph_texts(&drawn.graphics[0].elements).join(""), want, "{degrees} degrees, offset {offset}");
+    assert_eq!(glyph_texts(&elements).join(""), want, "{degrees} degrees, offset {offset}");
     Ok(())
 }
 
@@ -250,17 +234,15 @@ fn arc_length_refuses_non_positive_dimension_radius(#[case] offset: f64) -> Resu
 #[test]
 fn ordinate_and_level_dimensions_format_signed_coordinates_and_refuse_too_short_gap() -> Result<(), Failure> {
     let mut drafting = Drafting::new()?;
-    let ord = Dimension { measure: Measure::Ordinate { origin: Point::ORIGIN, feature: Point::new(15.0, 0.0), axis: Axis::Horizontal, end: Point::new(18.0, 10.0), tolerancing: None }, .. };
-    let drawn = drafting.draw([Annotation::Dimension(ord)])?;
-    assert_eq!(glyph_texts(&drawn.graphics[0].elements).join(""), "15.0");
-
-    let too_close = Dimension { measure: Measure::Ordinate { origin: Point::ORIGIN, feature: Point::new(15.0, 0.0), axis: Axis::Horizontal, end: Point::new(15.0, 0.2), tolerancing: None }, .. };
-    assert_matches!(drafting.draw([Annotation::Dimension(too_close)]).as_ref().map_err(NEVec::first), Err(DraftingError::Within { source: DraftingError::Geometry(Geometry::Gap), .. }));
+    let ordinate = |end| Annotation::Dimension(Dimension { measure: Measure::Ordinate { origin: Point::ORIGIN, feature: Point::new(15.0, 0.0), axis: Axis::Horizontal, end, tolerancing: None }, .. });
+    let (elements, _) = drafting.draw_one(ordinate(Point::new(18.0, 10.0)))?;
+    assert_eq!(glyph_texts(&elements).join(""), "15.0");
+    assert_matches!(drafting.draw([ordinate(Point::new(15.0, 0.2))]).as_ref().map_err(NEVec::first), Err(DraftingError::Within { source: DraftingError::Geometry(Geometry::Gap), .. }));
 
     let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><text id="elev" x="2" y="8" font-family="Libertinus Serif" font-size="6" fill="#000000">0.0</text></svg>"##;
     let def = Arc::new(drafting.define(svg, &Base::Origin)?);
     let level = Dimension { measure: Measure::Level { datum: 10.0, instance: Instance { definition: def, at: Point::new(0.0, 22.5), .. }, slot: Arc::from("elev") }, .. };
-    let level_drawn = drafting.draw([Annotation::Dimension(level)])?;
-    assert_eq!(glyph_texts(&level_drawn.graphics[0].elements).join(""), "+12.5");
+    let (elevation, _) = drafting.draw_one(Annotation::Dimension(level))?;
+    assert_eq!(glyph_texts(&elevation).join(""), "+12.5");
     Ok(())
 }

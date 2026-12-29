@@ -70,7 +70,7 @@ impl Timeouts {
     fn duration(text: &str) -> Result<Duration, jiff::Error> { SpanParser::new().parse_unsigned_duration(text) }
 }
 
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) struct Command {
     pub(crate) program: PathBuf,
     arguments: Vec<String>,
@@ -109,17 +109,16 @@ impl Command {
         const BUFFER: NonZero<usize> = NonZero::new(256 << 10).unwrap();
         let login = environment::login(&self.directory, &self.home, deadline.saturating_duration_since(Instant::now()), GRACE).await?;
         let search = environment::search_path(&self.environment).or_else(|| environment::search_path(login.iter().map(|(key, value)| (key, value))));
-        let found = time::timeout_at(deadline, self.locate(search.clone())).await.map_err(io::Error::from).map_err(LaunchError::from).and_then(|found| found.map_err(LaunchError::from)).map(Arc::new);
-        let binary = found.as_ref().ok().cloned();
-        let spawned = found.and_then(|executable| {
+        let binary = Arc::new(time::timeout_at(deadline, self.locate(search.clone())).await.map_err(io::Error::from)??);
+        let spawned = try bikeshed Result<_, LaunchError> {
             (deadline > Instant::now()).ok_or(io::Error::from(io::ErrorKind::TimedOut))?;
-            let mut command = tokio::process::Command::new(&executable.path);
+            let mut command = tokio::process::Command::new(&binary.path);
             command.args(&self.arguments).current_dir(&self.directory).env_clear().envs(login).envs(&self.environment).stderr(Stdio::piped());
-            Group::connected(command, BUFFER, GRACE).map_err(LaunchError::from)
-        });
+            Group::connected(command, BUFFER, GRACE)?
+        };
 
         let pid = spawned.as_ref().ok().and_then(|(child, ..)| child.id());
-        launch.set(Launch { binary, pid, search });
+        launch.set(Launch { binary: Some(binary), pid, search });
         spawned
     }
 

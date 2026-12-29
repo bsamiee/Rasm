@@ -1,11 +1,11 @@
 use calamine::{CellErrorType, CellType, DataType, Range};
-use chrono::{NaiveDate, TimeDelta};
+use chrono::TimeDelta;
 use jiff::{SignedDuration, civil};
 use spreadsheet_ods::text::{TextP, TextS, TextTab};
 use spreadsheet_ods::{CellRange, Sheet};
 
 use crate::WorkbooksError;
-use crate::cells::{Value, coordinates, values};
+use crate::cells::{Value, coordinates, naive_datetime, values};
 use crate::schema::exact_number;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -95,12 +95,7 @@ fn encode(value: Value<'_>) -> Result<spreadsheet_ods::Value, Refusal> {
         Value::Boolean(value) => Ok(value.into()),
         Value::Date(value) => encode(Value::DateTime(value.at(0, 0, 0, 0))),
         Value::Time(value) => encode(Value::Duration(value.duration_since(civil::Time::MIN))),
-        Value::DateTime(value) => NaiveDate::from_ymd_opt(i32::from(value.year()), u32::from(value.month().cast_unsigned()), u32::from(value.day().cast_unsigned()))
-            .and_then(|date| {
-                date.and_hms_nano_opt(value.hour().cast_unsigned().into(), value.minute().cast_unsigned().into(), value.second().cast_unsigned().into(), value.subsec_nanosecond().cast_unsigned())
-            })
-            .map(spreadsheet_ods::Value::DateTime)
-            .ok_or(Refusal::DateTime(value)),
+        Value::DateTime(value) => naive_datetime(value).map(spreadsheet_ods::Value::DateTime).ok_or(Refusal::DateTime(value)),
         Value::Duration(value) => value
             .as_millis()
             .checked_cast::<i64>()

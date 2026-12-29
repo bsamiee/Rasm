@@ -38,7 +38,7 @@ fn self_intersection(index: usize) -> GeometryDefect { Geometry(InvalidMultiPoly
 fn position_rejects_outside_wgs84(#[case] latitude: f64, #[case] longitude: f64) {
     let [latitude, longitude] = [latitude, longitude].map(Angle::new::<degree>);
     assert_matches!(Position::try_new(latitude, longitude), Err(SiteError::Geometry { defects })
-        if defects.iter().count() == 1 && matches!(defects.first(), Geographic(point) if point.x().total_cmp(&longitude.get::<degree>()).is_eq() && point.y().total_cmp(&latitude.get::<degree>()).is_eq()));
+        if matches!(defects.as_ref(), [Geographic(point)] if point.x().total_cmp(&longitude.get::<degree>()).is_eq() && point.y().total_cmp(&latitude.get::<degree>()).is_eq()));
 }
 
 #[rstest]
@@ -56,13 +56,7 @@ fn position_rejects_outside_wgs84(#[case] latitude: f64, #[case] longitude: f64)
 )]
 fn invalid_boundaries_accumulate_distinct_defects(#[case] geometry: MultiPolygon<f64>, #[case] expected: Vec<GeometryDefect>) {
     assert_matches!(Boundary::try_from(geometry), Err(SiteError::Geometry { defects })
-        if defects.iter().count() == expected.len() && expected.iter().all(|required| defects.iter().any(|actual| match actual {
-            Geographic(point) => matches!(required, Geographic(other) if point == other),
-            Geometry(defect) => matches!(required, Geometry(other) if defect == other),
-            Antimeridian(index) => matches!(required, Antimeridian(other) if index == other),
-            Degenerate(index) => matches!(required, Degenerate(other) if index == other),
-            Empty => matches!(required, Empty),
-        })), "expected defects {expected:?}");
+        if defects.len().get() == expected.len() && expected.iter().all(|required| defects.as_ref().contains(required)), "expected defects {expected:?}");
 }
 
 // --- [GEODESIC_SURVEYS]

@@ -16,7 +16,6 @@ use rasm_drawing::strokes::Pen;
 use rasm_drawing::text::FontWeightError;
 use rasm_drawing::{Color, Element, LineworkError, Path, PositiveLength, PositiveLengthError, pages};
 use rasm_dwg::{Authoring, CadError, Projection, Refusal, Unit};
-use strict_num::NormalizedF64;
 use typed_floats::as_const;
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 use uom::si::f64::Length;
@@ -53,9 +52,9 @@ fn projected_elements(doc: &mut CadDocument, projection: &Projection) -> Result<
     Ok(projection.layers(doc)?.1.into_iter().flat_map(|layer| layer.elements))
 }
 
-fn stroke_paths(doc: &mut CadDocument, projection: &Projection) -> Result<impl Iterator<Item = BezPath> + use<>, Failure> {
+fn strokes(doc: &mut CadDocument, projection: &Projection) -> Result<impl Iterator<Item = (BezPath, Pen)> + use<>, Failure> {
     Ok(projected_elements(doc, projection)?.filter_map(|element| match element {
-        Element::Stroke { path, .. } => Some(path.into_inner()),
+        Element::Stroke { path, pen, .. } => Some((path.into_inner(), pen)),
         Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
     }))
 }
@@ -106,6 +105,6 @@ fn stroke_line(x0: f64, y0: f64, x1: f64, y1: f64) -> Result<Element, Failure> {
     Ok(Element::Stroke { path: Path::try_new(Line::new((x0, y0), (x1, y1)).to_path(0.0)).map_err(LineworkError::from)?, pen: srgb_pen(0, 0, 0, as_const!(PositiveFinite, 0.25)), linetype: None })
 }
 
-fn srgb_pen(r: u8, g: u8, b: u8, width: PositiveFinite) -> Pen { Pen { width, color: Color::Srgb(color::OpaqueColor::from_rgb8(r, g, b)), opacity: NormalizedF64::ONE, .. } }
+fn srgb_pen(r: u8, g: u8, b: u8, width: PositiveFinite) -> Pen { Pen { width, color: Color::Srgb(color::OpaqueColor::from_rgb8(r, g, b)), .. } }
 
 fn visible_layer(name: &str, elements: Vec<Element>) -> pages::Layer { pages::Layer { name: Arc::from(name), elements, .. } }

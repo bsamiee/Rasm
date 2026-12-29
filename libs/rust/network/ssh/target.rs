@@ -8,7 +8,7 @@ use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use rasm_files::{Publication, create_parent, write_atomic};
+use rasm_files::{Publication, create_parent};
 use rasm_processes::capture;
 use rustix::process::{Pid, Signal, kill_process};
 
@@ -73,7 +73,7 @@ impl Target {
         config.extend(escaped(&self.socket));
         writeln!(config, "\"\n  ControlPersist {}\n{keepalive}{timeout}  Compression no\n  LogLevel ERROR", persist.as_secs())?;
         create_parent(&self.socket)?;
-        write_atomic(&self.config, Publication::Replace, |file| file.write_all(&config))
+        Publication::Replace.write(&self.config, &config)
     }
 
     #[must_use]
@@ -104,20 +104,17 @@ impl Target {
     pub fn forward_command(&self, action: ForwardAction, forward: &Forward) -> Command { self.command(Multiplexing::Shared, iter::chain(["-O".to_owned(), action.to_string()], forward.ssh_args())) }
 
     #[must_use]
-    pub fn reachable(&self) -> bool { fs_err::exists(&self.config).is_ok_and(|exists| exists && self.control("check").is_ok_and(|reply| reply.is_some())) }
+    pub fn reachable(&self) -> bool { fs_err::exists(&self.config).is_ok_and(|exists| exists && self.control("check").is_some()) }
 
     #[must_use]
-    pub fn close_master(&self) -> bool { fs_err::exists(&self.config).is_ok_and(|exists| !exists || self.control("exit").is_ok_and(|reply| reply.is_some())) }
+    pub fn close_master(&self) -> bool { fs_err::exists(&self.config).is_ok_and(|exists| !exists || self.control("exit").is_some()) }
 
     #[must_use]
     pub fn repair_master(&self) -> bool {
         let identity = || fs_err::symlink_metadata(&self.socket).map(|meta| (meta.file_type().is_socket(), meta.dev(), meta.ino()));
         let held = identity();
         let unchanged = || matches!((&held, identity()), (Ok(previous @ (true, ..)), Ok(current)) if *previous == current);
-        let master = match unchanged().then(|| self.control("check")) {
-            Some(Ok(Some(reply))) => master_pid(&reply.stderr),
-            Some(Ok(None) | Err(io::Error { .. })) | None => None,
-        };
+        let master = unchanged().then(|| self.control("check")).flatten().and_then(|reply| master_pid(&reply.stderr));
         _ = unchanged().then(|| self.close_master());
         _ = master.filter(|_| unchanged()).map(|pid| kill_process(pid, Signal::TERM));
         drop(unchanged().then(|| fs_err::remove_file(&self.socket)));
@@ -125,16 +122,19 @@ impl Target {
     }
 
     #[must_use]
-    pub fn answers(&self) -> bool {
-        capture(self.script(Multiplexing::Configured, "true"), Stdio::piped(), &[], self.probe_timeout).is_ok_and(|answer| answer.is_some_and(|answer| answer.status.success()))
-    }
+    pub fn answers(&self) -> bool { successful(self.script(Multiplexing::Configured, "true"), self.probe_timeout).is_some() }
 
-    fn control(&self, action: &str) -> io::Result<Option<Output>> {
-        capture(self.command(Multiplexing::Configured, ["-O", action]), Stdio::piped(), &[], self.control_timeout).map(|reply| reply.filter(|answer| answer.status.success()))
-    }
+    fn control(&self, action: &str) -> Option<Output> { successful(self.command(Multiplexing::Configured, ["-O", action]), self.control_timeout) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn successful(command: Command, limit: Duration) -> Option<Output> {
+    match capture(command, Stdio::piped(), &[], limit) {
+        Ok(reply) => reply.filter(|answer| answer.status.success()),
+        Err(io::Error { .. }) => None,
+    }
+}
 
 fn escaped(path: &Path) -> impl Iterator<Item = u8> {
     path.as_os_str().as_bytes().iter().flat_map(|&byte| {

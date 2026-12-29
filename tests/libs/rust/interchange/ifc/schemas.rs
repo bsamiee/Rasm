@@ -11,7 +11,7 @@ use serde_json::json;
 use uom::si::f64::Length;
 use uom::si::length::meter;
 
-use crate::{Failure, composed, definitions, described, header, layer, node, object, path, schemas};
+use crate::{Failure, composed, header, layer, node, object, path, schemas};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -81,19 +81,19 @@ fn all_14_si_quantity_kinds_and_aliases_decode_to_typed_quantities(#[case] kind_
 
 #[test]
 fn schema_diamond_inheritance_and_constraints_validate_and_refuse_conflicts() -> Result<(), Failure> {
-    let left = object([("b", ValueDescription { optional: true, ..described(DataType::Boolean) })]);
-    let length = described(DataType::Real { quantity_kind: Some(QuantityKind::Length) });
+    let left = object([("b", ValueDescription { data_type: DataType::Boolean, optional: true, .. })]);
+    let length = DataType::Real { quantity_kind: Some(QuantityKind::Length) };
     let descriptions = [
-        ("base", described(object([("a", described(DataType::Integer))]))),
-        ("left", ValueDescription { inherits: vec!["base".into()], ..described(left) }),
-        ("right", ValueDescription { inherits: vec!["base".into()], ..described(object([("c", described(DataType::String))])) }),
-        ("diamond", ValueDescription { inherits: vec!["left".into(), "right".into()], ..described(DataType::Object { restrictions: None }) }),
-        ("enum_t", described(DataType::Enum { restrictions: EnumRestrictions { options: vec!["A".into(), "B".into()] } })),
-        ("arr_t", described(DataType::Array { restrictions: Box::new(ArrayRestrictions { min: Some(2), max: Some(3), value: length }) })),
+        ("base", object([("a", DataType::Integer)]).into()),
+        ("left", ValueDescription { data_type: left, inherits: vec!["base".into()], .. }),
+        ("right", ValueDescription { data_type: object([("c", DataType::String)]), inherits: vec!["base".into()], .. }),
+        ("diamond", ValueDescription { data_type: DataType::Object { restrictions: None }, inherits: vec!["left".into(), "right".into()], .. }),
+        ("enum_t", DataType::Enum { restrictions: EnumRestrictions { options: vec!["A".into(), "B".into()] } }.into()),
+        ("arr_t", DataType::Array { restrictions: Box::new(ArrayRestrictions { min: Some(2), max: Some(3), value: length.into() }) }.into()),
     ];
     let item = path("item")?;
     let valid = node(item.clone(), [("diamond", json!({ "a": 1, "c": "ok" })), ("enum_t", json!("A")), ("arr_t", json!([1.0, 2.5]))]);
-    let declared = definitions(descriptions.clone());
+    let declared = schemas(descriptions.clone());
     let model = composed(layer("ok", declared.clone(), vec![valid]))?;
     let attrs = &model.get(&item)?.attributes;
     assert_eq!(attrs.get("diamond").map(Arc::as_ref), Some(&Value::Object(Box::new(IndexMap::from([("a".into(), Value::Integer(1)), ("c".into(), Value::String("ok".into()))])))));
@@ -103,8 +103,8 @@ fn schema_diamond_inheritance_and_constraints_validate_and_refuse_conflicts() ->
     [node(path("bad_enum")?, [("enum_t", json!("Z"))]), node(path("bad_arr")?, [("arr_t", json!([1.0]))])].into_iter().for_each(|invalid| {
         assert_matches!(composed(layer("invalid", declared.clone(), vec![invalid])), Err(Failure::IfcMany(errors)) if matches!(errors.first(), IfcError::Invalid { .. }));
     });
-    let incompatible = ValueDescription { inherits: vec!["base".into()], ..described(DataType::Boolean) };
-    let with_incompatible = definitions(descriptions.into_iter().chain([("incompatible", incompatible)]));
+    let incompatible = ValueDescription { data_type: DataType::Boolean, inherits: vec!["base".into()], .. };
+    let with_incompatible = schemas(descriptions.into_iter().chain([("incompatible", incompatible)]));
     let subject = path("bad_inheritance")?;
     let invalid = node(subject.clone(), [("incompatible", json!(true))]);
     let result = composed(layer("incompatible", with_incompatible, vec![invalid]));

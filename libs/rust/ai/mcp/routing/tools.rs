@@ -1,6 +1,5 @@
 use core::future::ready;
 use core::iter;
-use core::pin::pin;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -66,44 +65,44 @@ struct PropertySchema {
     rest: JsonObject,
 }
 
-#[derive(Clone, Default, Deserialize, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
-struct Node {
-    #[serde(skip_serializing_if = "JsonObject::is_empty")]
-    properties: JsonObject,
+struct Node<P> {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    properties: BTreeMap<String, P>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     required: BTreeSet<String>,
 
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    one_of: Vec<Self> = Vec::new(),
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    any_of: Vec<Self> = Vec::new(),
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    all_of: Vec<Self> = Vec::new(),
+    #[serde(skip_serializing)]
+    one_of: Vec<Self>,
+    #[serde(skip_serializing)]
+    any_of: Vec<Self>,
+    #[serde(skip_serializing)]
+    all_of: Vec<Self>,
 
     #[serde(rename = "$defs", skip_serializing_if = "Option::is_none")]
-    definitions: Option<JsonObject> = None,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    description: Option<String> = None,
+    definitions: Option<JsonObject>,
+    #[serde(skip_serializing)]
+    description: Option<String>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
     additional_properties: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    unevaluated_properties: Option<Value> = None,
+    unevaluated_properties: Option<Value>,
 
     #[serde(flatten)]
     rest: JsonObject,
 }
 
-#[derive(Clone, Default)]
-struct Branch {
-    properties: BTreeMap<String, PropertySchema>,
-    required: BTreeSet<String>,
-    tags: BTreeMap<String, (Constant, Option<String>)>,
+#[derive(Clone)]
+struct Branch<'schema> {
+    properties: BTreeMap<&'schema str, &'schema PropertySchema>,
+    required: BTreeSet<&'schema str>,
+    tags: BTreeMap<&'schema str, (&'schema Constant, Option<&'schema String>)>,
 }
 
-impl Branch {
-    fn constant(&self, key: &str) -> Option<&Constant> { self.tags.get(key).map(|(constant, _)| constant) }
+impl Branch<'_> {
+    fn constant(&self, key: &str) -> Option<&Constant> { self.tags.get(key).map(|&(constant, _)| constant) }
 }
 
 #[derive(Default, Serialize)]
@@ -118,12 +117,12 @@ struct FlatSchema {
 }
 
 impl FlatSchema {
-    fn new(name: &str, branches: &[Branch], cardinalities: &HashMap<&String, usize>) -> Self {
-        let holding = branches.iter().filter_map(|branch| branch.properties.get(name).map(|schema| (branch, schema))).collect_vec();
+    fn new(name: &str, branches: &[Branch<'_>], cardinalities: &HashMap<&str, usize>) -> Self {
+        let holding = branches.iter().filter_map(|branch| branch.properties.get(name).map(|&schema| (branch, schema))).collect_vec();
         let mut schemas = holding.iter().map(|&(_, schema)| schema).unique();
         let scope = holding
             .iter()
-            .flat_map(|(branch, _)| branch.tags.keys())
+            .flat_map(|(branch, _)| branch.tags.keys().copied())
             .unique()
             .map(|key| (key, holding.iter().filter_map(|(branch, _)| branch.constant(key)).unique().collect_vec()))
             .filter(|(key, values)| Some(&values.len()) < cardinalities.get(key))
@@ -139,7 +138,7 @@ impl FlatSchema {
                 one_of: tags
                     .into_iter()
                     .unique()
-                    .map(|(constant, description)| PropertySchema { description: description.clone(), constant: Some(constant.clone()), ..PropertySchema::default() })
+                    .map(|&(constant, description)| PropertySchema { description: description.cloned(), constant: Some(constant.clone()), ..PropertySchema::default() })
                     .collect(),
                 schema: schemas.next().map_or_default(|schema| PropertySchema { description: None, constant: None, rest: schema.rest.clone() }),
                 ..Self::default()
@@ -254,11 +253,11 @@ impl ToolCall {
         let required = InputRequiredResult::new(Some(inputs), Some(state.clone()));
         let calls = Arc::downgrade(&server.paused);
         let expiring = state.clone();
-        let expire = time::sleep(server.retention).map(move |()| drop(calls.upgrade().and_then(|calls| calls.with_mut(|held| held.remove(&expiring)))));
-        server.paused.with_mut(|waiting| {
+        let expire = time::sleep(server.routers.settings.retention).map(move |()| drop(calls.upgrade().and_then(|calls| calls.with_mut(|held| held.remove(&expiring)))));
+        drop(server.paused.with_mut(|waiting| {
             let timeout = AbortOnDropHandle::new(server.routers.tracker.spawn(expire));
-            drop(waiting.insert(state, (self, timeout)));
-        });
+            waiting.insert(state, (self, timeout))
+        }));
         required
     }
 
@@ -271,25 +270,19 @@ impl ToolCall {
             Either::Right(message) => task.set_status_message(message),
         });
 
-        let mut settled = pin!(async {
-            let completed = tokio::select! {
-                biased;
-                () = task.cancelled() => {
-                    drop(released);
-                    destructive.ok_or(TaskExit::Cancelled)?;
-                    call.await
-                }
-                completed = &mut call => completed,
-            };
-            match completed? {
-                CallToolResponse::Complete(result) => Ok(result),
-                _ => Err(TaskExit::Error(fail(ServiceError::UnexpectedResponse))),
-            }
-        });
-        tokio::select! {
+        let completed = tokio::select! {
             biased;
-            result = &mut settled => result,
-            () = side => settled.await,
+            () = task.cancelled() => {
+                drop(released);
+                destructive.ok_or(TaskExit::Cancelled)?;
+                call.await
+            }
+            completed = &mut call => completed,
+            () = side => call.await,
+        };
+        match completed? {
+            CallToolResponse::Complete(result) => Ok(result),
+            _ => Err(TaskExit::Error(fail(ServiceError::UnexpectedResponse))),
         }
     }
 }
@@ -298,24 +291,26 @@ impl ToolCall {
 
 pub(super) fn compile<A>(route: ToolRoute<A>, suggestions: usize) -> Validated<(Cow<'static, str>, ToolRoute<A>), DeclarationError>
 where A: Send + Sync + 'static {
-    fn branched(node: &Node) -> Result<Vec<Branch>, serde_path_to_error::Error<serde_json::Error>> {
-        let inherited = node.description.clone().filter(|_| node.properties.len() == 1);
-        let decoded = node.properties.iter().map(|(name, declared)| {
-            serde_path_to_error::deserialize::<_, PropertySchema>(declared).map(|schema| (name.clone(), PropertySchema { description: schema.description.or_else(|| inherited.clone()), ..schema }))
-        });
-        let properties = decoded.collect::<Result<BTreeMap<_, _>, _>>()?;
-        let tags = properties.iter().filter_map(|(name, schema)| Some((name.clone(), (schema.constant.clone()?, node.description.clone())))).collect();
-        let own = Branch { properties, required: node.required.clone(), tags };
-        let unions = [&node.one_of, &node.any_of].into_iter().filter(|union| !union.is_empty()).map(|union| union.iter().map(branched).flatten_ok().collect());
-        let factors = iter::once(Ok(vec![own])).chain(node.all_of.iter().map(branched)).chain(unions).collect::<Result<Vec<Vec<_>>, _>>()?;
-        let combined = factors.into_iter().multi_cartesian_product().map(|chosen| {
-            chosen.into_iter().fold(Branch::default(), |held, part| Branch {
-                properties: iter::chain(held.properties, part.properties).collect(),
-                required: &held.required | &part.required,
-                tags: iter::chain(held.tags, part.tags).collect(),
-            })
-        });
-        Ok(combined.collect())
+    fn branched(node: &mut Node<PropertySchema>) -> Vec<Branch<'_>> {
+        let Node { properties, required, description, one_of, any_of, all_of, .. } = node;
+        properties.values_mut().exactly_one().ok().filter(|schema| schema.description.is_none()).into_iter().for_each(|schema| schema.description.clone_from(description));
+        let description = description.as_ref();
+        let tags = properties.iter().filter_map(|(name, schema)| Some((name.as_str(), (schema.constant.as_ref()?, description)))).collect();
+        let properties = properties.iter().map(|(name, schema)| (name.as_str(), schema)).collect();
+        let required = required.iter().map(String::as_str).collect();
+        let own = Branch { properties, required, tags };
+        let unions = [one_of, any_of].into_iter().filter(|union| !union.is_empty()).map(|union| union.iter_mut().flat_map(branched).collect_vec());
+        all_of.iter_mut().map(branched).chain(unions).fold(vec![own], |branches, factor| {
+            branches
+                .into_iter()
+                .cartesian_product(factor)
+                .map(|(held, part)| Branch {
+                    properties: iter::chain(held.properties, part.properties).collect(),
+                    required: &held.required | &part.required,
+                    tags: iter::chain(held.tags, part.tags).collect(),
+                })
+                .collect()
+        })
     }
 
     fn explained(error: ValidationError<'_>, parameters: &BTreeSet<String>, suggestions: usize) -> Vec<(Location, Violation)> {
@@ -353,16 +348,13 @@ where A: Send + Sync + 'static {
     let declared = jsonschema::dereference(&Value::Object(JsonObject::clone(&attr.input_schema)))
         .map_err(|source| DeclarationError::Schema { tool: attr.name.clone(), source: source.into() })
         .map(|root| -> Result<_, serde_path_to_error::Error<serde_json::Error>> {
-            let node = serde_path_to_error::deserialize::<_, Node>(&root)?;
-            let branches = branched(&node)?;
-            let cardinalities = branches.iter().flat_map(|branch| &branch.tags).map(|(name, (constant, _))| (name, constant)).unique().counts_by(|(key, _)| key);
-            let names = branches.iter().flat_map(|branch| branch.properties.keys()).unique();
-            let properties = names
-                .map(|name| serde_path_to_error::serialize(&FlatSchema::new(name, &branches, &cardinalities), serde_json::value::Serializer).map(|schema| (name.clone(), schema)))
-                .collect::<Result<JsonObject, _>>()?;
-            let parameters = properties.keys().cloned().collect::<BTreeSet<_>>();
-            let required = parameters.iter().filter(|&name| branches.iter().all(|branch| branch.required.contains(name))).cloned().collect();
-            let bare = Node { properties, required, additional_properties: Some(false.into()), rest: node.rest, .. };
+            let mut node = serde_path_to_error::deserialize::<_, Node<PropertySchema>>(&root)?;
+            let branches = branched(&mut node);
+            let cardinalities = branches.iter().flat_map(|branch| &branch.tags).map(|(&name, &(constant, _))| (name, constant)).unique().counts_by(|(key, _)| key);
+            let parameters = branches.iter().flat_map(|branch| branch.properties.keys().copied()).unique().map(str::to_owned).collect::<BTreeSet<_>>();
+            let properties = parameters.iter().map(|name| (name.clone(), FlatSchema::new(name, &branches, &cardinalities))).collect();
+            let required = parameters.iter().filter(|name| branches.iter().all(|branch| branch.required.contains(name.as_str()))).cloned().collect();
+            let bare = Node { properties, required, additional_properties: Some(false.into()), rest: node.rest, ..Node::default() };
             let advertised = serde_path_to_error::serialize(&bare, serde_json::value::Serializer)?;
             let advertised = match jsonschema::dereference(&advertised) {
                 Err(circular) => {
@@ -404,35 +396,38 @@ where A: Send + Sync + 'static {
     })
 }
 
-pub(super) async fn call<A>(server: &Router<A>, mut request: CallToolRequestParams, context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData>
+pub(super) async fn call<A>(server: &Router<A>, request: CallToolRequestParams, context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData>
 where A: Server {
+    let settings = &server.routers.settings;
     let tools = server.routers.tools.load_full().ok_or_else(ErrorData::method_not_found::<CallToolRequestMethod>)?;
     let declared = tools.router.get(&request.name).ok_or_else(|| RouterError::ToolNotFound {
         tool: request.name.clone(),
-        nearest: rank_nearest(&request.name, tools.router.map.keys().filter(|name| tools.router.has_route(name)), server.routers.suggestions),
+        nearest: rank_nearest(&request.name, tools.router.map.keys().filter(|name| tools.router.has_route(name)), settings.suggestions),
     })?;
-    let destructive = declared.annotations.as_ref().is_none_or(|hints| hints.read_only_hint != Some(true) && hints.is_destructive());
-
-    let resuming = request.request_state.is_some();
-    let responses = request.input_responses.take_if(|_| resuming);
-    let resumed = request.request_state.as_ref().map(|state| {
-        let held = server.paused.with_mut(|waiting| waiting.extract_if(state..=state, |_, (held, _)| (&held.tool, &held.arguments) == (&request.name, &request.arguments)).next());
-        held.map(|(_, (held, _))| held).ok_or(RouterError::RequestState)
-    });
-    let mut running = resumed.transpose()?.unwrap_or_else(|| ToolCall::start(server, tools, request, &context, destructive));
-    let answered = responses.into_iter().flatten().filter_map(|(key, answer)| running.pending.remove(&key).map(|Question { responder, .. }| (key, responder, answer)));
-    answered.for_each(|(key, responder, answer)| deliver(&key, responder, Ok(answer)));
+    let mut running = match &request.request_state {
+        None => {
+            let destructive = declared.annotations.as_ref().is_none_or(|hints| hints.read_only_hint != Some(true) && hints.is_destructive());
+            ToolCall::start(server, tools, request, &context, destructive)
+        }
+        Some(state) => {
+            let held = server.paused.with_mut(|waiting| waiting.extract_if(state..=state, |_, (held, _)| (&held.tool, &held.arguments) == (&request.name, &request.arguments)).next());
+            let (_, (mut running, _)) = held.ok_or(RouterError::RequestState)?;
+            let answered = request.input_responses.into_iter().flatten().filter_map(|(key, answer)| running.pending.remove(&key).map(|Question { responder, .. }| (key, responder, answer)));
+            answered.for_each(|(key, responder, answer)| deliver(&key, responder, Ok(answer)));
+            running
+        }
+    };
 
     let mut asked = Vec::new();
-    let task_after = server.task_after.filter(|_| running.pending.is_empty() && context.client_capabilities().is_some_and(|capabilities| capabilities.supports_tasks()));
+    let task_after = settings.task_after.filter(|_| running.pending.is_empty() && context.client_capabilities().is_some_and(|capabilities| capabilities.supports_tasks()));
     let progress = running.progress.clone();
     progress
-        .relay(&context, server.progress_grace, async {
+        .relay(&context, settings.progress_grace, async {
             tokio::select! {
                 biased;
                 () = context.ct.cancelled() => Err(fail(ServiceError::Cancelled { reason: None })),
                 Some(()) = OptionFuture::from(task_after.map(time::sleep)) => {
-                    let options = TaskOptions::default().with_ttl_ms(server.retention.as_millis().saturating_cast::<u64>());
+                    let options = TaskOptions::default().with_ttl_ms(settings.retention.as_millis().saturating_cast::<u64>());
                     Ok(CreateTaskResult::new(server.tasks.spawn(options, |task: TaskContext| server.routers.tracker.track_future(running.tasked(task)).in_current_span().boxed())).into())
                 }
                 None | Some(1..) = OptionFuture::from(running.pending.is_empty().then_some(running.questions.recv_many(&mut asked, usize::MAX))) => Ok(running.pause(server, asked).into()),

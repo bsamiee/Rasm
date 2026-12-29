@@ -25,8 +25,6 @@ pub(crate) enum CommandError {
     #[error("environment {environment} does not exist")]
     NoEnvironment { environment: String },
 
-    #[error("the sandbox has no id yet")]
-    MemberPending,
     #[error("a setup step failed on {member} ({status}), so {label} did not run. See its output above, or use `{} run` to see which step failed", env!("CARGO_PKG_NAME"))]
     SetupFailed { member: String, status: ExitStatus, label: String },
     #[error("the health answer of the services is not valid")]
@@ -84,7 +82,7 @@ pub(crate) enum CommandError {
     BuilderLost { status: Option<i32> },
     #[strum(serialize = "base_build_failed")]
     #[error("{step} failed on {member} (exit {code})")]
-    PrepareFailed { member: String, step: String, code: i32 },
+    PrepareFailed { member: String, step: String, code: u8 },
     #[strum(serialize = "base_build_failed")]
     #[error("settling the builder failed ({0}); the base was not changed")]
     Unsettled(ExitStatus),

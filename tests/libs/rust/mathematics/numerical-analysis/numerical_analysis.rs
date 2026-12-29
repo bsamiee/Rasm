@@ -1,8 +1,8 @@
 #![feature(array_try_from_fn, const_result_trait_fn, const_trait_impl, default_field_values)]
 
-use approx::assert_abs_diff_eq;
+use approx::AbsDiffEq as _;
 use errors::Failure;
-use nalgebra::{DMatrix, DVector, Dim, IsContiguous, Matrix, RawStorage};
+use nalgebra::{DMatrix, DMatrixView, DVector};
 use rasm_numerical_analysis::Observations;
 
 // --- [MODULES] -------------------------------------------------------------------------
@@ -22,17 +22,10 @@ mod uncertainty;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[track_caller]
-fn assert_matrix_close<R, C, ER, EC, A, B>(actual: &Matrix<f64, R, C, A>, expected: &Matrix<f64, ER, EC, B>, epsilon: f64)
-where
-    R: Dim,
-    C: Dim,
-    ER: Dim,
-    EC: Dim,
-    A: RawStorage<f64, R, C> + IsContiguous,
-    B: RawStorage<f64, ER, EC> + IsContiguous,
-{
+fn assert_matrix_close<'matrix>(actual: impl Into<DMatrixView<'matrix, f64>>, expected: impl Into<DMatrixView<'matrix, f64>>, epsilon: f64) {
+    let (actual, expected) = (actual.into(), expected.into());
     assert_eq!(actual.shape(), expected.shape());
-    assert_abs_diff_eq!(actual.as_slice(), expected.as_slice(), epsilon = epsilon);
+    assert!(actual.iter().zip(expected.iter()).all(|(value, reference)| value.abs_diff_eq(reference, epsilon)), "expected {expected}, got {actual} with absolute tolerance {epsilon}");
 }
 
 // --- [FIXTURES] ------------------------------------------------------------------------

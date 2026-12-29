@@ -21,7 +21,7 @@ use clap::{Arg, Args, Command, ValueEnum, value_parser};
 use clap_builder::builder::{PossibleValue, TypedValueParser};
 use clap_builder::error::ContextKind;
 use either::Either;
-use enum_map::EnumMap;
+use enum_map::enum_map;
 use itertools::Itertools as _;
 use jiff::{Span, SpanRelativeTo};
 use nonempty_collections::NEVec;
@@ -156,6 +156,15 @@ pub struct Program {
     pub shutdown_timeout: Duration = Duration::from_millis(500),
 }
 
+impl Program {
+    pub fn setting<T>(&mut self, parsed: Option<Result<Option<T>, Refusal>>) -> Option<T> {
+        parsed?.unwrap_or_else(|refusal| {
+            self.refused.push(refusal);
+            None
+        })
+    }
+}
+
 #[derive(Args, Debug)]
 #[group(skip)]
 #[command(next_help_heading = "Process")]
@@ -209,7 +218,7 @@ impl Options {
     pub async fn instrumented<W, L, T, E>(
         self,
         command: &Command,
-        program: Program,
+        mut program: Program,
         directory: Option<Utf8PathBuf>,
         stderr: W,
         layer: L,
@@ -220,16 +229,6 @@ impl Options {
         L: Layer,
         E: Error + 'static,
     {
-        fn stated<T>(value: Option<Result<Option<T>, Refusal>>, refused: &mut Vec<Refusal>) -> Option<T> {
-            match value? {
-                Ok(value) => value,
-                Err(refusal) => {
-                    refused.push(refusal);
-                    None
-                }
-            }
-        }
-
         fn written<S, W>(json: &Json, target: Option<Target>, file: Option<&Arc<Appender>>, stderr: W) -> impl layer::Layer<S> + Send + Sync + 'static
         where
             S: Subscriber + for<'span> LookupSpan<'span>,
@@ -262,16 +261,11 @@ impl Options {
             });
         }
 
-        let mut refused = program.refused;
         let bounds = Rotation { .. };
-        let level = stated(self.log_level, &mut refused).unwrap_or(program.level);
-        let directives = Vec::from_iter(self.log_filter.into_iter().filter_map(|directive| stated(Some(directive), &mut refused)));
-        let rotation = Rotation {
-            bytes: stated(self.log_size, &mut refused).or(bounds.bytes),
-            age: stated(self.log_age, &mut refused).or(bounds.age),
-            files: stated(self.log_files, &mut refused).or(bounds.files),
-        };
-        let mut named = self.propagators.into_iter().filter_map(|propagator| stated(Some(propagator), &mut refused)).peekable();
+        let level = program.setting(self.log_level).unwrap_or(program.level);
+        let directives = self.log_filter.into_iter().filter_map(|directive| program.setting(Some(directive))).collect();
+        let rotation = Rotation { bytes: program.setting(self.log_size).or(bounds.bytes), age: program.setting(self.log_age).or(bounds.age), files: program.setting(self.log_files).or(bounds.files) };
+        let mut named = self.propagators.into_iter().filter_map(|propagator| program.setting(Some(propagator))).peekable();
         let defaults = named.peek().is_none().then_some([Propagator::TraceContext, Propagator::Baggage]);
         let composed = defaults
             .into_iter()
@@ -286,9 +280,13 @@ impl Options {
                 }
             })
             .collect();
-        let enabled = stated(self.sdk_disabled, &mut refused) != Some(true);
-        let exported = EnumMap::from_array([self.traces_exporter, self.metrics_exporter, self.logs_exporter])
-            .map(|signal: Signal, exporter| signal.selected(stated(exporter, &mut refused).map(|choice| choice == Exporter::Otlp)) && enabled);
+        let enabled = program.setting(self.sdk_disabled) != Some(true);
+        let traces = program.setting(self.traces_exporter);
+        let metrics = program.setting(self.metrics_exporter);
+        let logs = program.setting(self.logs_exporter);
+        let exporters = enum_map! { Signal::Traces => traces, Signal::Metrics => metrics, Signal::Logs => logs };
+        let exported = exporters.map(|signal: Signal, exporter| enabled && signal.selected(exporter.map(|choice| choice == Exporter::Otlp)));
+        let target = program.setting(self.log_target).or_else(|| (!exported[Signal::Logs]).then_some(Target::File));
         let described = [KeyValue::new(SERVICE_NAME, command.get_name().to_owned())];
         let versioned = command.get_version().map(|version| KeyValue::new(SERVICE_VERSION, version.to_owned()));
         let resource = export::resource(exported, iter::chain(described, versioned).chain(program.attributes));
@@ -299,7 +297,6 @@ impl Options {
         .build();
 
         let json = Json::new(|key| resource.get(key));
-        let target = stated(self.log_target, &mut refused).or_else(|| (!exported[Signal::Logs]).then_some(Target::File));
         let file = directory.filter(|_| target == Some(Target::File)).map(|directory| {
             let writer = Writer::Pending { path: directory.join(format!("{}.log", command.get_name())), rotation, capacity: program.log_queue_capacity };
             DropGuard::new(Arc::new(Appender(Mutex::new(writer))), Appender::flushed)
@@ -340,7 +337,7 @@ impl Options {
         drop(scoped);
         let (filter, parent, exporting, hook) = started.map_err(Either::Left)?;
 
-        refused.iter().for_each(|Refusal { setting, error }| {
+        program.refused.iter().for_each(|Refusal { setting, error }| {
             let (value, accepted) = (error.get(ContextKind::InvalidValue).map(field::display), error.get(ContextKind::ValidValue).map(field::display));
             tracing::warn!(setting = setting.as_deref(), value, accepted, { EXCEPTION_MESSAGE } = error.source().map(|source| field::display(Report::new(source))), "setting ignored, default stands");
         });

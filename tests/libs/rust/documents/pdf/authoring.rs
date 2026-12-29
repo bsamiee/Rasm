@@ -24,7 +24,6 @@ use rasm_drawing::{Cmyk, Color, Element, LineworkError, Path, Placement, Side, T
 use rasm_pdf::authoring::standards::Standards;
 use rasm_pdf::authoring::{Options, Paper, Structure, TagError, author, scan};
 use rasm_pdf::placement::Boundary;
-use rasm_pdf::proofs::Renderer;
 use rasm_pdf::{PdfError, Refusal, Subject};
 use rstest::rstest;
 use skrifa::instance::{self, LocationRef};
@@ -38,7 +37,7 @@ use typed_floats::tf64::StrictlyPositiveFinite;
 use xmp_writer::Namespace;
 
 use crate::errors::Failure;
-use crate::fixtures::{TOLERANCE, base_options, filled_layer, has_name, raster, raw_pdf, rect_fill, simple_page};
+use crate::fixtures::{TOLERANCE, base_options, filled_layer, has_name, page_image, raw_pdf, rect_fill, simple_page};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -109,7 +108,7 @@ fn placed_pages_share_a_source_and_keep_the_page_selection() -> Result<(), Failu
         simple_page(Size::new(120.0, 20.0), vec![Layer { name: Arc::from("Images"), elements, .. }])
     };
     let document = author([page([1, 0, 1])?], base_options()?)?;
-    let image = Renderer::new(&document, &raster(72.0)?)?.render(0, None)?.image;
+    let image = page_image(&document, 0)?;
     assert_eq!([20, 60, 100].map(|x| image.get_pixel(x, 10).0), [[0, 0, 255, 255], [255, 0, 0, 255], [0, 0, 255, 255]]);
     assert_matches!(author([page([1, 2, 0])?], base_options()?), Err(PdfError::Refused(errors))
         if matches!(errors.first(), (Subject::Element { index: 1, .. }, PdfError::Page { index: 2, count: 2 })));
@@ -125,7 +124,7 @@ fn authored_clip_only_paints_retained_side(#[case] keep: Side, #[case] expected:
         Element::Clip { region: Region::new(Rect::new(30.0, 30.0, 70.0, 70.0), FillRule::NonZero, TOLERANCE)?, keep, elements: vec![stroke(Line::new((0.0, 0.0), (100.0, 100.0)), pen, None)?].into() };
     let page = simple_page(Size::new(100.0, 100.0), vec![Layer { name: Arc::from("Clipped"), elements: vec![clipped], .. }])?;
     let pdf = author([page], base_options()?)?;
-    let image = Renderer::new(&pdf, &raster(72.0)?)?.render(0, None)?.image;
+    let image = page_image(&pdf, 0)?;
     assert_eq!([(10, 10), (50, 50), (83, 83)].map(|(x, y)| image.get_pixel(x, y).0), expected);
     Ok(())
 }
@@ -138,7 +137,7 @@ fn outside_clip_uses_the_configured_surface() -> Result<(), Failure> {
     let page = simple_page(Size::new(90.0, 60.0), vec![Layer { name: Arc::from("Clipped artwork"), elements, .. }])?;
     let options = Options { page_settings: [(0, Paper { surface: geom::Size::from_wh(140.0, 60.0), .. })].into(), ..base_options()?.clone() };
     let pdf = author([page], &options)?;
-    let image = Renderer::new(&pdf, &raster(72.0)?)?.render(0, None)?.image;
+    let image = page_image(&pdf, 0)?;
     assert_eq!([50, 80, 100, 120].map(|x| image.get_pixel(x, 30).0), [[0, 0, 0, 255], [255; 4], [255; 4], [0, 0, 0, 255]]);
     Ok(())
 }

@@ -33,17 +33,11 @@ use uom::si::length::{Units, foot, meter, point_computer};
 use uom::si::ratio::ratio;
 
 use crate::errors::Failure;
-use crate::fixtures::{RAW_SIZE, TOLERANCE, base_options, filled_layer, point_unit, raw_pages, raw_pdf};
+use crate::fixtures::{RAW_SIZE, TOLERANCE, base_options, configured_pdf, filled_layer, point_unit, raw_pages, raw_pdf};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-fn with_viewports(write: impl Fn(&mut Array<'_>)) -> Result<Document, Failure> {
-    let mut pdf = Pdf::new();
-    let mut ids = Ref::new(1);
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [b""], |_, page| write(&mut page.insert(Name(keys::VP)).array()))?;
-    pdf.catalog(ids.bump()).pages(tree);
-    Ok(Document::new(pdf.finish(), None)?)
-}
+fn with_viewports(write: impl Fn(&mut Array<'_>)) -> Result<Document, Failure> { configured_pdf(RAW_SIZE, [b""], |_, page| write(&mut page.insert(Name(keys::VP)).array())) }
 
 fn rectilinear(viewports: &mut Array<'_>, bounds: [f32; 4], name: Option<&str>, write: impl FnOnce(&mut Dict<'_>)) {
     let mut viewport = viewports.push().dict();
@@ -235,16 +229,12 @@ fn measures_handles_anisotropic_y_scale_axis_flip_and_locate_topmost_overlap() -
 
 #[test]
 fn calibration_extends_a_rotated_sheet_without_rewriting_its_viewports() -> Result<(), Failure> {
-    let mut pdf = Pdf::new();
-    let mut ids = Ref::new(1);
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [b""], |_, page| {
+    let document = configured_pdf(RAW_SIZE, [b""], |_, page| {
         page.crop_box(pdf_writer::Rect::new(20.0, 10.0, 180.0, 90.0)).rotate(90).pair(Name(keys::USER_UNIT), 2.0_f32);
         rectilinear(&mut page.insert(Name(keys::VP)).array(), [20.0, 10.0, 180.0, 90.0], Some("Existing"), |measure| {
             number_format(measure, keys::X, "mm", 1.0);
         });
     })?;
-    pdf.catalog(ids.bump()).pages(tree);
-    let document = Document::new(pdf.finish(), None)?;
     let reference = Line::new((20.0, 40.0), (100.0, 40.0));
     let area = Rect::new(10.0, 30.0, 150.0, 200.0);
     let calibrated = calibrate(&document, [(0, Calibration { area, reference, distance: PositiveLength::try_new(Length::new::<meter>(12.0))?, unit: Units::meter, name: Some("Field survey"), .. })])?;

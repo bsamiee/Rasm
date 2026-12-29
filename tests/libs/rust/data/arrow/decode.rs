@@ -6,10 +6,10 @@ use arrow::array::{
     ListViewArray, MapArray, NullArray, PrimitiveArray, RunArray, StringArray, StructArray,
 };
 use arrow::buffer::{NullBuffer, OffsetBuffer, ScalarBuffer};
-use arrow::datatypes::{ArrowPrimitiveType, DataType, Field, Fields, Int32Type, Int64Type, Schema, SchemaRef};
+use arrow::datatypes::{ArrowPrimitiveType, Field, Fields, Int32Type, Int64Type, Schema, SchemaRef};
 use arrow::error::ArrowError;
 use arrow::record_batch::RecordBatch;
-use rasm_arrow::columns::Column;
+use rasm_arrow::columns::Column as _;
 use rasm_arrow::{Record, RecordError};
 use rstest::rstest;
 use serde::Deserialize;
@@ -23,55 +23,33 @@ use crate::fixtures::{OptionalRecord, assert_refused};
 
 // --- [COLUMNS]
 
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, PartialEq, Deserialize, Record)]
 struct NarrowRow {
     small: i32,
 }
 
-impl Record for NarrowRow {
-    fn schema() -> SchemaRef { Arc::new(Schema::new(vec![Field::new("small", DataType::Int32, false)])) }
-}
-
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, PartialEq, Deserialize, Record)]
 struct NumericRow {
     count: i64,
     value: f64,
     note: Option<String>,
 }
 
-impl Record for NumericRow {
-    fn schema() -> SchemaRef { Arc::new(Schema::new(vec![Field::new("count", DataType::Int64, false), Field::new("value", DataType::Float64, false), Field::new("note", DataType::Utf8, true)])) }
-}
-
 // --- [STRUCTS]
 
-enum StructEncoding {
-    Uncompressed,
-    Dictionary,
-    RunEnd,
-}
-
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, PartialEq, Deserialize, Record)]
 struct InnerStruct {
     alpha: i64,
     beta: Option<String>,
 }
 
-impl Column for InnerStruct {
-    fn field(name: impl Into<String>) -> Field { Field::new_struct(name, vec![Field::new("alpha", DataType::Int64, false), Field::new("beta", DataType::Utf8, true)], false) }
-}
-
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, PartialEq, Deserialize, Record)]
 struct StructRow<T> {
     nested: T,
 }
 
-impl<T: Column> Record for StructRow<T> {
-    fn schema() -> SchemaRef { Arc::new(Schema::new(vec![T::field("nested")])) }
-}
-
 fn nullable_struct_batch(child: [Option<i32>; 2]) -> Result<RecordBatch, ArrowError> {
-    let fields = Fields::from(vec![Field::new("alpha", DataType::Int32, true)]);
+    let fields = Fields::from(vec![<Option<i32>>::field("alpha")]);
     let array = StructArray::try_new(fields, vec![Arc::new(Int32Array::from_iter(child))], Some(NullBuffer::from(&[false, true])))?;
     RecordBatch::try_from_iter_with_nullable([("nested", Arc::new(array) as ArrayRef, true)])
 }
@@ -110,17 +88,9 @@ impl ListEncoding {
     }
 }
 
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, PartialEq, Deserialize, Record)]
 struct ListRow<T> {
     items: T,
-}
-
-impl Record for ListRow<Vec<i64>> {
-    fn schema() -> SchemaRef { Arc::new(Schema::new(vec![Field::new_list("items", Field::new_list_field(DataType::Int64, false), false)])) }
-}
-
-impl Record for ListRow<Option<Vec<i64>>> {
-    fn schema() -> SchemaRef { Arc::new(Schema::new(vec![ListRow::<Vec<i64>>::schema().field(0).clone().with_nullable(true)])) }
 }
 
 // --- [MAPS]
@@ -131,7 +101,7 @@ struct MapRow {
 }
 
 impl Record for MapRow {
-    fn schema() -> SchemaRef { Arc::new(Schema::new(vec![Field::new_map("pairs", "entries", Field::new("keys", DataType::Utf8, false), Field::new("values", DataType::Int64, false), false, false)])) }
+    fn schema() -> SchemaRef { Arc::new(Schema::new(vec![Field::new_map("pairs", "entries", String::field("keys"), i64::field("values"), false, false)])) }
 }
 
 fn map_batch(keys_sorted: bool) -> Result<RecordBatch, ArrowError> {
@@ -142,22 +112,14 @@ fn map_batch(keys_sorted: bool) -> Result<RecordBatch, ArrowError> {
 
 // --- [EXTENSIONS]
 
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, PartialEq, Deserialize, Record)]
 struct UnitListRow {
     spans: Vec<Length>,
 }
 
-impl Record for UnitListRow {
-    fn schema() -> SchemaRef { Arc::new(Schema::new(vec![<Vec<Length>>::field("spans")])) }
-}
-
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, PartialEq, Deserialize, Record)]
 struct UnitRow {
     span: Length,
-}
-
-impl Record for UnitRow {
-    fn schema() -> SchemaRef { Arc::new(Schema::new(vec![Length::field("span")])) }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -206,18 +168,13 @@ fn decode_refuses_overflowing_narrow_cast_strictly() -> Result<(), Failure> {
 // --- [STRUCTS]
 
 #[rstest]
-#[case::struct_array(StructEncoding::Uncompressed, vec![7, 8])]
-#[case::dictionary(StructEncoding::Dictionary, vec![8, 7, 8])]
-#[case::run_end_encoded(StructEncoding::RunEnd, vec![7, 7, 8])]
-fn decode_conforms_reordered_nested_struct_encodings(#[case] encoding: StructEncoding, #[case] values: Vec<i64>) -> Result<(), Failure> {
+#[case::struct_array(|rows| Ok(Arc::new(rows) as ArrayRef), &[7, 8])]
+#[case::dictionary(|rows| Ok(Arc::new(DictionaryArray::<Int32Type>::try_new(Int32Array::from(vec![1, 0, 1]), Arc::new(rows))?) as ArrayRef), &[8, 7, 8])]
+#[case::run_end_encoded(|rows| Ok(Arc::new(RunArray::<Int32Type>::try_new(&Int32Array::from(vec![2, 3]), &rows)?) as ArrayRef), &[7, 7, 8])]
+fn decode_conforms_reordered_nested_struct_encodings(#[case] encode: fn(StructArray) -> Result<ArrayRef, ArrowError>, #[case] values: &[i64]) -> Result<(), Failure> {
     let structs = StructArray::try_from(vec![("extra", Arc::new(Int32Array::from(vec![99, 100])) as ArrayRef), ("alpha", Arc::new(Int32Array::from(vec![7, 8])) as ArrayRef)])?;
-    let array: ArrayRef = match encoding {
-        StructEncoding::Uncompressed => Arc::new(structs),
-        StructEncoding::Dictionary => Arc::new(DictionaryArray::<Int32Type>::try_new(Int32Array::from(vec![1, 0, 1]), Arc::new(structs))?),
-        StructEncoding::RunEnd => Arc::new(RunArray::<Int32Type>::try_new(&Int32Array::from(vec![2, 3]), &structs)?),
-    };
-    let batch = RecordBatch::try_from_iter([("nested", array)])?;
-    assert_eq!(StructRow::<InnerStruct>::decode(&batch)?, values.into_iter().map(|alpha| StructRow { nested: InnerStruct { alpha, beta: None } }).collect::<Vec<_>>());
+    let batch = RecordBatch::try_from_iter([("nested", encode(structs)?)])?;
+    assert_eq!(StructRow::<InnerStruct>::decode(&batch)?, values.iter().map(|&alpha| StructRow { nested: InnerStruct { alpha, beta: None } }).collect::<Vec<_>>());
     Ok(())
 }
 

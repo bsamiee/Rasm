@@ -1,6 +1,6 @@
 use core::future::ready;
 use core::mem::DropGuard;
-use core::ops::Range;
+use core::ops::{Deref, Range};
 use core::pin::pin;
 use core::time::Duration;
 use std::collections::{BTreeSet, VecDeque};
@@ -22,7 +22,7 @@ use rmcp::service::{ClientInitializeError, ClientLifecycleMode, PeerRequestOptio
 use rmcp::transport::DynamicTransportError;
 use rmcp::{ErrorData, Peer, RoleClient, ServiceError};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{SetOnce, broadcast, watch};
 use tokio::time::{self, Instant};
 use tokio_util::sync::CancellationToken;
 
@@ -43,13 +43,6 @@ pub(super) struct Activity {
     pub(super) linger: Option<Duration> = Some(Duration::ZERO),
 }
 
-impl Activity {
-    fn release(&mut self, caller: &Arc<Caller>) {
-        self.callers.retain(|active| !Arc::ptr_eq(active, caller));
-        self.idle_at = Instant::now();
-    }
-}
-
 #[derive(Debug)]
 pub(super) enum Termination {
     Retired,
@@ -64,7 +57,7 @@ pub(super) struct Generation {
 
     pub(super) activity: watch::Sender<Activity>,
     pub(super) stopping: CancellationToken,
-    ended: watch::Sender<Option<Termination>>,
+    ended: SetOnce<Termination>,
     failure: OnceLock<Arc<DynamicTransportError>>,
 
     pub(super) progress: ProgressDispatcher,
@@ -78,7 +71,7 @@ impl Generation {
             launch: Mutex::default(),
             activity: watch::Sender::new(Activity { idle_at: now, heard: now, .. }),
             stopping,
-            ended: watch::Sender::new(None),
+            ended: SetOnce::new(),
             failure: OnceLock::new(),
             progress: ProgressDispatcher::new(),
         })
@@ -104,7 +97,7 @@ impl Generation {
             Err(cause) => Termination::Failed(cause),
         };
         relay.finished(&self, &ended);
-        drop(self.ended.send_replace(Some(ended)));
+        self.ended.set(ended).unwrap_or_else(|error| tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(&error), "server termination already reported"));
     }
 
     async fn serve(&self, mut child: rasm_processes::Group, session: impl Future<Output = Result<(), Option<Cause>>>) -> Result<(), Arc<[Cause]>> {
@@ -182,10 +175,9 @@ impl Generation {
 
     // --- [ACTIVITY]
 
-    pub(super) fn available(&self) -> bool { !self.stopping.is_cancelled() && self.ready.get().is_some_and(|(peer, _)| !peer.is_transport_closed()) }
+    pub(super) fn connection(&self) -> Option<&(Peer<RoleClient>, Arc<ServerPeerInfo>)> { self.ready.get().filter(|(peer, _)| !self.stopping.is_cancelled() && !peer.is_transport_closed()) }
 
-    pub(super) fn register(&self, caller: &Arc<Caller>) -> Option<((Peer<RoleClient>, Arc<ServerPeerInfo>), impl Send + use<>)> {
-        let connection = self.ready.get()?;
+    pub(super) fn register(self: &Arc<Self>, caller: &Arc<Caller>) -> Option<impl Deref<Target = Arc<Self>> + Send + Sync + use<>> {
         let admitted = self.activity.send_if_modified(|held| match held {
             active if !self.stopping.is_cancelled() => {
                 active.callers.is_empty().then(|| active.heard = Instant::now());
@@ -194,12 +186,13 @@ impl Generation {
             }
             _ => false,
         });
-        admitted.then(|| {
-            let registration = DropGuard::new((self.activity.clone(), caller.clone()), |(activity, caller)| {
-                activity.send_modify(|held| held.release(&caller));
+        let caller = admitted.then(|| caller.clone())?;
+        Some(DropGuard::new(self.clone(), move |generation| {
+            generation.activity.send_modify(|held| {
+                held.callers.retain(|active| !Arc::ptr_eq(active, &caller));
+                held.idle_at = Instant::now();
             });
-            (connection.clone(), registration)
-        })
+        }))
     }
 
     pub(super) fn hear(&self) {
@@ -318,13 +311,12 @@ impl Generation {
 
     pub(super) async fn disconnected(&self, outage: Outage, cancelled: &CancellationToken) -> ErrorData {
         self.stopping.cancel();
-        let mut ended = self.ended.subscribe();
         tokio::select! {
             biased;
-            reason = ended.wait_for(Option::is_some) => match reason.as_deref() {
-                Ok(Some(Termination::Failed(cause))) => ToolError(ProxyError::Unavailable { outage, cause }).into(),
-                Ok(Some(Termination::Stopped)) if matches!(outage, Outage::Down) => McpError::Stopping.into(),
-                Ok(Some(Termination::Retired | Termination::Stopped) | None) | Err(watch::error::RecvError { .. }) => ToolError(ProxyError::Unavailable { outage, cause: &[] }).into(),
+            reason = self.ended.wait() => match reason {
+                Termination::Failed(cause) => ToolError(ProxyError::Unavailable { outage, cause }).into(),
+                Termination::Stopped if matches!(outage, Outage::Down) => McpError::Stopping.into(),
+                Termination::Retired | Termination::Stopped => ToolError(ProxyError::Unavailable { outage, cause: &[] }).into(),
             },
             () = cancelled.cancelled() => refuse(ServiceError::Cancelled { reason: None }),
         }

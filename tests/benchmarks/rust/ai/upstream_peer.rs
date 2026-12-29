@@ -51,7 +51,7 @@ impl Server for Upstream {}
 async fn main() -> Result<(), Report<Failure>> {
     (try bikeshed Result<(), Failure> {
         let upstream = Upstream::parse();
-        let hub = Hub::routed(rasm_mcp::implementation!(), Settings { .. }, async |routers: Routers<Upstream>| {
+        let hub = Hub::routed(rasm_mcp::implementation!(), Settings { .. }, async |routers: Arc<Routers<Upstream>>| {
             routers.tools(Upstream::tool_router())?;
             Ok(upstream)
         })

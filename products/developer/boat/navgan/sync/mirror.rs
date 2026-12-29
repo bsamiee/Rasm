@@ -16,8 +16,8 @@ use crate::SERVICE;
 use crate::cli::ServeArgs;
 use crate::errors::AppError;
 use crate::project::{Definition, forwarded_remote};
-use crate::runner::{Finished, Host, REMOTE_STATE_DIR, Trailer, content_hash, signed_download};
-use crate::transport::{TransferError, text};
+use crate::runner::{Finished, Host, REMOTE_STATE_DIR, Trailer, content_hash};
+use crate::transport::{self, TransferError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -269,9 +269,9 @@ pub(crate) fn fetch_patch(host: &Host<'_>, nonce: Uuid, patch_bytes: u64, file: 
     let fetch = |target: Option<&Path>| {
         let args = arguments("fetch-patch", [("nonce", Some(nonce.to_string())), ("discard", target.is_none().then(|| "1".to_owned()))]);
         let ran = invoke(host, &args, target, Duration::MAX)?;
-        Ok::<_, AppError>(ran.status.success().ok_or_else(|| TransferError::Ssh { step: "fetching the command's changes".to_owned(), status: ran.status, stderr: text(&ran.stderr) })?)
+        transport::completed(&ran, "fetching the command's changes").map_err(AppError::from)
     };
-    match signed_download(host.sandbox.as_ref(), &format!("{REMOTE_STATE_DIR}/out/{nonce}.patch"), &mut file.as_file(), patch_bytes) {
+    match host.download(&format!("{REMOTE_STATE_DIR}/out/{nonce}.patch"), &mut file.as_file(), patch_bytes) {
         Some(Ok(())) => {
             fetch(None).unwrap_or_else(|error| crate::output::note(format_args!("could not remove the downloaded patch from the sandbox: {error}")));
             Ok((PackRoute::SignedUrl, None))

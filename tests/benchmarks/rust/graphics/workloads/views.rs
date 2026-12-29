@@ -5,7 +5,7 @@ use nalgebra::{Isometry3, Orthographic3, Point2, Unit, UnitVector3, Vector3};
 use nonempty_collections::NEVec;
 use parry3d_f64::math::Vector;
 use parry3d_f64::shape::TriMesh;
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, digest, must};
 use rasm_drawing::strokes::{Linetype, Pen};
 use rasm_drawing::views::{Body, Class, Edge, EdgeKind, Face, Projection, View, ViewError, shadows, strokes};
 use rasm_drawing::{Deflection, Element, Visibility};
@@ -116,7 +116,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
 
     Case::per_call(
         iproduct!(Elevation::VARIANTS, EDGES),
-        |(&elevation, count)| Id::new("hidden-line", elevation.into(), Size::new(u64::from(count), "edges")),
+        |(&elevation, count)| Id::count("hidden-line", elevation.into(), count, "edges"),
         |(&elevation, count)| {
             let copies = match elevation {
                 Elevation::Sparse => 1,
@@ -162,7 +162,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     )
     .chain(Case::per_call(
         EDGES,
-        |count| Id::new("view-strokes", Elevation::Overdraw.into(), Size::new(u64::from(count), "edges")),
+        |count| Id::count("view-strokes", Elevation::Overdraw.into(), count, "edges"),
         |count| {
             let bays = count / (4 * LAYERS);
             let stacked = view(panels(bays, LAYERS, 0.0).map(|(_, panel)| panel.body()).collect(), bays);
@@ -195,7 +195,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         EDGES,
-        |count| Id::new("visible-faces", "facade", Size::new(u64::from(count), "edges")),
+        |count| Id::count("visible-faces", "facade", count, "edges"),
         |count| {
             let bays = count / 4;
             (view(panels(bays, 1, 0.0).map(|(_, panel)| panel.body()).collect(), bays), bays.strict_cast::<usize>())
@@ -214,7 +214,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         BAYS,
-        |count| Id::new("shadows", "brise-soleil", Size::new(u64::from(count), "bays")),
+        |count| Id::count("shadows", "brise-soleil", count, "bays"),
         |count| Sunlit {
             view: view(
                 (0..count)
@@ -234,7 +234,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         BAYS,
-        |count| Id::new("sections", "brise-soleil", Size::new(u64::from(count), "bays")),
+        |count| Id::count("sections", "brise-soleil", count, "bays"),
         |count| {
             (
                 view(

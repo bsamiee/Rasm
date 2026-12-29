@@ -2,12 +2,12 @@ use std::io;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use rasm_cli::tui::{Action, Binding, Operation, Pane, ScreenError};
+use rasm_testing::fixtures::decoded;
 use rstest::rstest;
 use serde::{Deserialize, Serialize};
 use sysexits::ExitCode;
 
 use crate::errors::Failure;
-use crate::json;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -40,7 +40,7 @@ fn shifted_ascii_letters_preserve_all_other_modifiers(#[strategy = b'a'..=b'z'] 
 
 #[test]
 fn missing_binding_modifiers_decode_as_an_unmodified_key() -> Result<(), Failure> {
-    let binding: Binding<Command> = json::read(br#"{"code":{"Char":"r"},"action":"refresh-view"}"#)?;
+    let binding: Binding<Command> = decoded(br#"{"code":{"Char":"r"},"action":"refresh-view"}"#)?;
     assert_eq!(binding, Binding { code: KeyCode::Char('r'), modifiers: KeyModifiers::NONE, action: Action::Program(Command::RefreshView) });
     Ok(())
 }
@@ -49,7 +49,7 @@ fn missing_binding_modifiers_decode_as_an_unmodified_key() -> Result<(), Failure
 fn reserved_pane_token_characterizes_untagged_action_precedence() -> Result<(), Failure> {
     let encoded = serde_json::to_string(&Action::Program(Command::Logs))?;
     assert_eq!(encoded, r#""logs""#);
-    let action: Action<Command> = json::read(encoded.as_bytes())?;
+    let action: Action<Command> = decoded(encoded.as_bytes())?;
     assert_eq!(action, Action::Toggle(Pane::Logs));
     Ok(())
 }

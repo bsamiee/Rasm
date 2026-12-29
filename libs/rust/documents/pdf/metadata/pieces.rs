@@ -93,14 +93,12 @@ where
         .map(|(index, fields)| Scope::Page(index).resolve(document).map(|id| (id, fields)).map_err(|error| (Subject::Page(index), error)))
         .collect::<Validated<BTreeMap<_, _>, _>>()
         .ok()?;
-    document
-        .revise(|prior, delta| {
-            placed.into_iter().try_for_each(|(id, fields)| {
-                edited_fields(prior, prior.get_dictionary(id)?, application, fields.borrow(), modified)?.into_iter().for_each(|sheet| delta.set_object(id, sheet));
-                Ok(())
-            })
+    document.update(|prior, delta| {
+        placed.into_iter().try_for_each(|(id, fields)| {
+            edited_fields(prior, prior.get_dictionary(id)?, application, fields.borrow(), modified)?.into_iter().for_each(|sheet| delta.set_object(id, sheet));
+            Ok(())
         })
-        .map(|(document, ())| document)
+    })
 }
 
 pub(crate) fn edited_fields(

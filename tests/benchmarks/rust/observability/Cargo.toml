@@ -1,3 +1,5 @@
+cargo-features = ["public-dependency"]
+
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 [package]
@@ -6,6 +8,12 @@ edition.workspace = true
 description       = "Benchmark JSON log records, OTLP span export and request spans"
 
 # --- [TARGETS] --------------------------------------------------------------------------
+
+[lib]
+path    = "workloads.rs"
+test    = false
+doctest = false
+bench   = false
 
 [[bench]]
 name    = "timing"
@@ -24,17 +32,16 @@ harness = false
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-[dev-dependencies]
-gungraun.workspace                           = true
+[dependencies]
 itertools.workspace                          = true
 opentelemetry.workspace                      = true
 opentelemetry-otlp.workspace                 = true
 opentelemetry-proto.workspace                = true
 opentelemetry-semantic-conventions.workspace = true
-opentelemetry_sdk.workspace                  = true
+opentelemetry_sdk                            = { workspace = true, features = ["experimental_metrics_custom_reader"] }
 prost.workspace                              = true
 rand.workspace                               = true
-rasm-bench.workspace                         = true
+rasm-bench                                   = { workspace = true, public = true }
 rasm-telemetry                               = { workspace = true, features = ["export", "logs"] }
 serde.workspace                              = true
 serde_json.workspace                         = true
@@ -42,6 +49,9 @@ strum.workspace                              = true
 thiserror.workspace                          = true
 tracing.workspace                            = true
 tracing-subscriber.workspace                 = true
+
+[dev-dependencies]
+gungraun.workspace = true
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

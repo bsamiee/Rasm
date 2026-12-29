@@ -2,7 +2,7 @@ use core::num::NonZero;
 
 use diffsol::{
     AdjointOdeSolverMethod, CheckpointingPath, Context as _, DefaultDenseMatrix, DefaultSolver, DenseMatrix, DiffsolError, NonLinearOp as _, OdeEquations, OdeEquationsAdjoint, OdeEquationsImplicit,
-    OdeEquationsImplicitAdjoint, OdeEquationsImplicitSens, OdeSolverMethod, OdeSolverProblem, OdeSolverState, OdeSolverStopReason, SensitivitiesOdeSolverMethod, Vector as _, VectorRef,
+    OdeEquationsImplicitAdjoint, OdeEquationsImplicitSens, OdeSolverMethod, OdeSolverProblem, OdeSolverState, OdeSolverStopReason, SensitivitiesOdeSolverMethod as _, Vector as _, VectorRef,
     VectorViewMut as _,
 };
 use diffsol_la::matrix::MatrixRef;
@@ -38,21 +38,14 @@ where
     for<'vector> &'vector Eqn::V: VectorRef<Eqn::V>,
     for<'matrix> &'matrix Eqn::M: MatrixRef<Eqn::M>,
 {
-    fn dense<'problem, Eqn, Solver>(mut solver: Solver, grid: &Grid) -> Result<Trajectory, DynamicsError>
-    where
-        Eqn: OdeEquationsImplicit<T = f64> + 'problem,
-        Eqn::V: DefaultDenseMatrix,
-        Solver: OdeSolverMethod<'problem, Eqn>,
-    {
-        let (values, reason) = solver.solve_dense(&t_eval(grid.as_ref()))?;
-        recorded(grid, reason, values, [], |_, _| ()).map(|(trajectory, _)| trajectory)
-    }
-    match method {
-        Method::Bdf => dense::<Eqn, _>(problem.bdf::<<Eqn::M as DefaultSolver>::LS>()?, grid),
-        Method::TrBdf2 => dense::<Eqn, _>(problem.tr_bdf2::<<Eqn::M as DefaultSolver>::LS>()?, grid),
-        Method::Esdirk34 => dense::<Eqn, _>(problem.esdirk34::<<Eqn::M as DefaultSolver>::LS>()?, grid),
-        Method::Tsit45 => dense::<Eqn, _>(problem.tsit45()?, grid),
-    }
+    let times = || t_eval(grid.as_ref());
+    let (values, reason) = match method {
+        Method::Bdf => problem.bdf::<<Eqn::M as DefaultSolver>::LS>()?.solve_dense(&times()),
+        Method::TrBdf2 => problem.tr_bdf2::<<Eqn::M as DefaultSolver>::LS>()?.solve_dense(&times()),
+        Method::Esdirk34 => problem.esdirk34::<<Eqn::M as DefaultSolver>::LS>()?.solve_dense(&times()),
+        Method::Tsit45 => problem.tsit45()?.solve_dense(&times()),
+    }?;
+    recorded(grid, reason, values, [], |_, _| ()).map(|(trajectory, _)| trajectory)
 }
 
 pub fn sensitivities<Eqn>(problem: &OdeSolverProblem<Eqn>, method: Method, grid: &Grid) -> Result<(Trajectory, Vec<DMatrix<f64>>), DynamicsError>
@@ -63,22 +56,14 @@ where
     for<'vector> &'vector Eqn::V: VectorRef<Eqn::V>,
     for<'matrix> &'matrix Eqn::M: MatrixRef<Eqn::M>,
 {
-    fn dense<'problem, Eqn, Solver>(mut solver: Solver, grid: &Grid) -> Result<(Trajectory, Vec<DMatrix<f64>>), DynamicsError>
-    where
-        Eqn: OdeEquationsImplicitSens<T = f64> + 'problem,
-        Eqn::V: DefaultDenseMatrix,
-        Eqn::M: DefaultSolver,
-        Solver: SensitivitiesOdeSolverMethod<'problem, Eqn>,
-    {
-        let (values, sensitivities, reason) = solver.solve_dense_sensitivities(&t_eval(grid.as_ref()))?;
-        recorded(grid, reason, values, sensitivities, |_, _| ())
-    }
-    match method {
-        Method::Bdf => dense::<Eqn, _>(problem.bdf_sens::<<Eqn::M as DefaultSolver>::LS>()?, grid),
-        Method::TrBdf2 => dense::<Eqn, _>(problem.tr_bdf2_sens::<<Eqn::M as DefaultSolver>::LS>()?, grid),
-        Method::Esdirk34 => dense::<Eqn, _>(problem.esdirk34_sens::<<Eqn::M as DefaultSolver>::LS>()?, grid),
-        Method::Tsit45 => dense::<Eqn, _>(problem.tsit45_sens()?, grid),
-    }
+    let times = || t_eval(grid.as_ref());
+    let (values, sensitivities, reason) = match method {
+        Method::Bdf => problem.bdf_sens::<<Eqn::M as DefaultSolver>::LS>()?.solve_dense_sensitivities(&times()),
+        Method::TrBdf2 => problem.tr_bdf2_sens::<<Eqn::M as DefaultSolver>::LS>()?.solve_dense_sensitivities(&times()),
+        Method::Esdirk34 => problem.esdirk34_sens::<<Eqn::M as DefaultSolver>::LS>()?.solve_dense_sensitivities(&times()),
+        Method::Tsit45 => problem.tsit45_sens()?.solve_dense_sensitivities(&times()),
+    }?;
+    recorded(grid, reason, values, sensitivities, |_, _| ())
 }
 
 pub fn gradient<Eqn>(
@@ -133,13 +118,13 @@ where
             .into_iter()
             .map(|cotangent| {
                 let (columns, batches) = (cotangent.ncols(), context.nbatch());
-                let packed = |index| {
-                    let column = index / outputs;
-                    cotangent[(column / columns * outputs + index % outputs, column % columns)]
-                };
                 let data = match batches {
                     1 => cotangent.data.into(),
-                    _ => Vec::from_fn(cotangent.len(), packed),
+                    _ => {
+                        let mut data = Vec::with_capacity(cotangent.len());
+                        (0..batches).for_each(|batch| data.extend(cotangent.rows(batch * outputs, outputs).iter().copied()));
+                        data
+                    }
                 };
                 <Eqn::V as DefaultDenseMatrix>::M::from_vec(outputs, columns, data, context.clone())
             })

@@ -10,7 +10,7 @@ use petgraph::stable_graph::{EdgeIndex, NodeIndex, StableDiGraph, StableUnGraph}
 use petgraph::visit::{Bfs, EdgeRef as _, IntoEdgeReferences as _, VisitMap as _, Visitable as _};
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, digest, must};
 use rasm_graphs::networks::NetworkError;
 use rasm_graphs::networks::centrality::{Centrality, geodesic};
 use rasm_graphs::networks::flows::{Flow, maximum};
@@ -145,7 +145,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     let medium = [200_usize, 20_000];
     Case::new(
         iproduct!(Degree::VARIANTS, medium),
-        |(&degree, count)| Id::new("centrality", degree.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
+        |(&degree, count)| Id::count("centrality", degree.into(), count, "nodes"),
         |(&degree, count)| Centralities::new(degree, count),
         |centralities| geodesic(&centralities.graph, centralities.graph.node_indices(), |_| UNIT, |_, cost| cost, |_| UNIT, f64::recip, Catchment { .. }),
         |centralities, scored| {
@@ -160,7 +160,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     .map(Case::pooled)
     .chain(Case::stateful(
         GRIDS.into_iter().enumerate(),
-        |(_, (rows, columns))| Id::new("catchment", "grid", Size::new((rows * columns).strict_cast::<u64>(), "nodes")),
+        |(_, (rows, columns))| Id::count("catchment", "grid", rows * columns, "nodes"),
         |(index, (rows, columns))| {
             let paths = iproduct!(0..rows, 0..columns)
                 .scan(vec![1.0; columns], |north, (row, column)| {
@@ -188,7 +188,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         [1_000_usize, 100_000],
-        |count| (Id::new("route", "landmarks", Size::new(count.strict_cast::<u64>(), "nodes")), Throughput::Elements(QUERIES.strict_cast::<u64>())),
+        |count| (Id::count("route", "landmarks", count, "nodes"), Throughput::Elements(QUERIES.strict_cast::<u64>())),
         |count| {
             let graph = network(Degree::Sparse.edges(count), |_, _| 1);
             let landmark = dijkstra(&graph, NodeIndex::new(0), None, |_| 1_u32);
@@ -214,7 +214,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         iproduct!(Degree::VARIANTS, medium),
-        |(&degree, count)| Id::new("max-flow", degree.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
+        |(&degree, count)| Id::count("max-flow", degree.into(), count, "nodes"),
         |(&degree, count)| Terminals {
             graph: network(degree.edges(count), |source, target| ((source + target) % 9).strict_cast::<u16>() + 1),
             supply: (0..TERMINALS).map(NodeIndex::new).collect(),

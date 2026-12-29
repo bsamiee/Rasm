@@ -13,7 +13,7 @@ use rasm_pdf::{Document, PdfError};
 use uom::si::linear_number_density::per_inch;
 
 use crate::errors::Failure;
-use crate::fixtures::{RAW_SIZE, optional_content, raw_pages, raw_pdf};
+use crate::fixtures::{RAW_SIZE, configured_pdf, optional_content, raw_pages, raw_pdf};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -65,14 +65,10 @@ fn inventory_distinguishes_shared_paint_from_declarations_inside_forms() -> Resu
 
 #[test]
 fn inventory_keeps_inherited_fonts_and_inline_image_on_the_rotated_crop() -> Result<(), Failure> {
-    let mut pdf = Pdf::new();
-    let mut ids = Ref::new(1);
     let content = b"q 16 0 0 8 20 30 cm BI /W 1 /H 1 /BPC 8 /CS /G ID \0 EI Q";
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [content], |_, page| {
+    let document = configured_pdf(RAW_SIZE, [content], |_, page| {
         page.crop_box(pdf_writer::Rect::new(10.0, 20.0, 110.0, 70.0)).rotate(90).pair(Name(b"UserUnit"), 2);
     })?;
-    pdf.catalog(ids.bump()).pages(tree);
-    let document = Document::new(pdf.finish(), None)?;
     let found = inventory(&document, 0, &InterpreterSettings::default())?;
     let mut fonts = found.fonts();
     let font = fonts.next().ok_or(Location::caller())?;

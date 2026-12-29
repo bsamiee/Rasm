@@ -3,7 +3,6 @@ use core::marker::PhantomData;
 use core::ops::RangeInclusive;
 use core::{fmt, iter};
 use std::borrow::Cow;
-use std::rc::Rc;
 
 use indexmap::IndexMap;
 use itertools::{Either, Itertools as _};
@@ -71,11 +70,11 @@ properties! {
 pub trait Attribute: DeserializeOwned {
     const ID: &'static str;
 
-    fn read(node: &Composed) -> Result<Option<Self>, IfcError> { record(node, Self::ID) }
+    fn read(node: &Composed) -> Result<Option<Self>, IfcError> { Property::new(Self::ID).read(node) }
 
     fn encode(&self, node: &Path) -> Result<(Box<str>, Option<Value>), IfcError>
     where Self: Serialize {
-        encoded_value(node, Self::ID, self)
+        Property::new(Self::ID).encode(node, self)
     }
 }
 
@@ -101,12 +100,13 @@ impl<T> Property<T> {
 
     pub fn read<'node>(&self, node: &'node Composed) -> Result<Option<T>, IfcError>
     where T: Deserialize<'node> {
-        record(node, self.id)
+        node.attributes.get(self.id).map(|value| decode(node, self.id, value)).transpose()
     }
 
     pub fn encode(&self, node: &Path, value: &T) -> Result<(Box<str>, Option<Value>), IfcError>
     where T: Serialize {
-        encoded_value(node, self.id, value)
+        let json = serde_path_to_error::serialize(value, Serializer).map_err(|source| IfcError::Invalid { node: node.clone(), attribute: self.id.into(), source })?;
+        Descriptions::new(Vec::new(), &IndexMap::new()).decode(node, self.id, json).map(|decoded| (self.id.into(), Some(decoded)))
     }
 }
 
@@ -121,7 +121,7 @@ pub(crate) struct Target {
 #[serde_with::skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Schema {
-    pub uri: Option<Box<str>>,
+    pub uri: Option<Box<str>> = None,
     pub value: ValueDescription,
 }
 
@@ -130,9 +130,13 @@ pub struct ValueDescription {
     #[serde(flatten)]
     pub data_type: DataType,
     #[serde(default, skip_serializing_if = "core::ops::Not::not")]
-    pub optional: bool,
+    pub optional: bool = false,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub inherits: Vec<Box<str>>,
+    pub inherits: Vec<Box<str>> = Vec::new(),
+}
+
+impl From<DataType> for ValueDescription {
+    fn from(value: DataType) -> Self { Self { data_type: value, .. } }
 }
 
 #[serde_with::skip_serializing_none]
@@ -178,8 +182,8 @@ pub struct EnumRestrictions {
 #[serde_with::skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArrayRestrictions {
-    pub min: Option<usize>,
-    pub max: Option<usize>,
+    pub min: Option<usize> = None,
+    pub max: Option<usize> = None,
     pub value: ValueDescription,
 }
 
@@ -191,20 +195,16 @@ pub struct ObjectRestrictions {
 // --- [DECODING]
 
 pub(crate) struct Decoder<'schema> {
-    scope: Rc<IndexMap<&'schema str, &'schema Schema>>,
+    scope: &'schema IndexMap<&'schema str, &'schema Schema>,
     seeds: Box<[OnceCell<Descriptions<'schema>>]>,
 }
 
 impl<'schema> Decoder<'schema> {
-    pub(crate) fn new(described: impl IntoIterator<Item = (&'schema str, &'schema Schema)>) -> Self {
-        let scope = Rc::new(described.into_iter().collect::<IndexMap<_, _>>());
-        let seeds = iter::repeat_with(OnceCell::new).take(scope.len()).collect();
-        Self { scope, seeds }
-    }
+    pub(crate) fn new(scope: &'schema IndexMap<&'schema str, &'schema Schema>) -> Self { Self { scope, seeds: Vec::from_fn(scope.len(), |_| OnceCell::new()).into_boxed_slice() } }
 
     pub(crate) fn decode<'de>(&self, node: &Path, id: &str, value: impl Deserializer<'de, Error = serde_json::Error>) -> Result<Value, IfcError> {
         let (index, _, schema) = self.scope.get_full(id).ok_or_else(|| IfcError::Attribute { node: node.clone(), attribute: id.into(), reason: Fault::Undeclared })?;
-        let seed = self.seeds[index].get_or_init(|| Descriptions::new(vec![&schema.value], &self.scope));
+        let seed = self.seeds[index].get_or_init(|| Descriptions::new(vec![&schema.value], self.scope));
         seed.decode(node, id, value)
     }
 }
@@ -219,12 +219,12 @@ enum Structure<'schema> {
 struct Descriptions<'schema> {
     described: Vec<&'schema ValueDescription>,
     undefined: Option<&'schema str>,
-    scope: Rc<IndexMap<&'schema str, &'schema Schema>>,
+    scope: &'schema IndexMap<&'schema str, &'schema Schema>,
     structure: OnceCell<Structure<'schema>> = OnceCell::new(),
 }
 
 impl<'schema> Descriptions<'schema> {
-    fn new(mut described: Vec<&'schema ValueDescription>, scope: &Rc<IndexMap<&'schema str, &'schema Schema>>) -> Self {
+    fn new(mut described: Vec<&'schema ValueDescription>, scope: &'schema IndexMap<&'schema str, &'schema Schema>) -> Self {
         let parents = |description: &'schema ValueDescription| description.inherits.iter().map(|id| (&**id, scope.get(&**id).map(|schema| &schema.value)));
         let direct = described.iter().copied().flat_map(parents).collect::<Vec<_>>();
         let undefined = reached(direct, |(id, _)| id, |(_, description)| description.into_iter().flat_map(parents)).find_map(|(id, description)| match description {
@@ -234,13 +234,13 @@ impl<'schema> Descriptions<'schema> {
             }
             None => Some(id),
         });
-        Self { described, undefined, scope: scope.clone(), .. }
+        Self { described, undefined, scope, .. }
     }
 
     fn structure(&self) -> &Structure<'schema> {
         let array = |arrays: Vec<&'schema ArrayRestrictions>| {
             let (min, max) = arrays.iter().fold((0, usize::MAX), |(min, max), range| (min.max(range.min.unwrap_or_default()), max.min(range.max.unwrap_or(usize::MAX))));
-            Structure::Array { element: Box::new(Self::new(arrays.into_iter().map(|range| &range.value).collect(), &self.scope)), lengths: min..=max }
+            Structure::Array { element: Box::new(Self::new(arrays.into_iter().map(|range| &range.value).collect(), self.scope)), lengths: min..=max }
         };
         let object = |objects: Vec<Option<&'schema ObjectRestrictions>>| {
             let mut fields = IndexMap::<&str, Vec<_>>::new();
@@ -250,7 +250,7 @@ impl<'schema> Descriptions<'schema> {
                     .into_iter()
                     .map(|(key, field)| {
                         let required = field.iter().any(|description| !description.optional);
-                        (key, (Self::new(field, &self.scope), required))
+                        (key, (Self::new(field, self.scope), required))
                     })
                     .collect(),
             )
@@ -403,7 +403,7 @@ impl<'de> Visitor<'de> for &Descriptions<'_> {
             Structure::Object(fields) => Ok(Some(fields)),
             Structure::Scalar | Structure::Array { .. } => Err(de::Error::invalid_type(Unexpected::Map, &self)),
         }?;
-        let untyped = LazyCell::new(|| Descriptions::new(Vec::new(), &self.scope));
+        let untyped = LazyCell::new(|| Descriptions::new(Vec::new(), self.scope));
         let seed = |key: &str| fields.map_or(self, |fields| fields.get(key).map_or_else(|| &*untyped, |(field, _)| field));
         let mut decoded = IndexMap::with_capacity(map.size_hint().unwrap_or_default());
         iter::from_fn(|| {
@@ -418,20 +418,9 @@ impl<'de> Visitor<'de> for &Descriptions<'_> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn record<'node, T>(node: &'node Composed, id: &str) -> Result<Option<T>, IfcError>
-where T: Deserialize<'node> {
-    node.attributes.get(id).map(|value| decode(node, id, value)).transpose()
-}
-
 pub(crate) fn decode<'value, T>(node: &Composed, id: &str, value: &'value Value) -> Result<T, IfcError>
 where T: Deserialize<'value> {
     serde_path_to_error::deserialize(value).map_err(|source| IfcError::Invalid { node: node.path.clone(), attribute: id.into(), source })
-}
-
-fn encoded_value<T>(node: &Path, id: &str, value: &T) -> Result<(Box<str>, Option<Value>), IfcError>
-where T: Serialize {
-    let json = serde_path_to_error::serialize(value, Serializer).map_err(|source| IfcError::Invalid { node: node.clone(), attribute: id.into(), source })?;
-    Descriptions::new(Vec::new(), &Rc::new(IndexMap::new())).decode(node, id, json).map(|decoded| (id.into(), Some(decoded)))
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

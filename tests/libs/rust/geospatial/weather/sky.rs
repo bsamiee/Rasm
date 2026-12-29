@@ -102,11 +102,11 @@ fn stated(sun: &Sun, interval: Range<Timestamp>, diffuse: f64, normal: f64) -> R
     let global = normal.mul_add(at_midpoint.elevation_angle().to_radians().sin().max(0.0), diffuse);
     let hour = Hour {
         interval,
-        diffuse_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(diffuse)),
-        direct_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(normal)),
-        global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(global)),
         precipitable_water: Some(Length::new::<centimeter>(1.5)),
         albedo: Some(Ratio::new::<ratio>(0.25)),
+        global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(global)),
+        direct_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(normal)),
+        diffuse_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(diffuse)),
         ..
     };
     Ok((hour, global))
@@ -204,7 +204,7 @@ fn perez_1990_efficacy_uses_measured_brightness(#[case] clearness: f64, #[case] 
 fn visible_measured_illuminance_takes_precedence_and_respects_light_kind(#[case] light: Light, #[case] expected: f64) -> Result<(), Failure> {
     let sun = golden()?;
     let (hour, _) = stated(&sun, interval()?, DIFFUSE, 400.0)?;
-    let hour = Hour { diffuse_illuminance: Some(Illuminance::new::<lux>(10_000.0)), direct_illuminance: Some(Illuminance::new::<lux>(20_000.0)), ..hour };
+    let hour = Hour { direct_illuminance: Some(Illuminance::new::<lux>(20_000.0)), diffuse_illuminance: Some(Illuminance::new::<lux>(10_000.0)), ..hour };
     let (_, sky) = hour_matrix(sun, hour, Sky { model: CIE_UNIFORM, spectrum: Spectrum::Visible, light, .. })?;
     assert_abs_diff_eq!(horizontal_received(&sky)?[0], expected, epsilon = 1.0e-3);
     Ok(())

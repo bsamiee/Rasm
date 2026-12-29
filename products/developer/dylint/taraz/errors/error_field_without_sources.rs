@@ -31,7 +31,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         {
             let reference = held.is_ref();
             let borrowed = if reference { held } else { Ty::new_imm_ref(cx.tcx, cx.tcx.lifetimes.re_erased, held) };
-            let rewritten = (formatted && std_or_core(cx) == Some("std") && cx.tcx.get_diagnostic_item(sym::Error).is_some_and(|error| implements_trait(cx, borrowed, error, &[]))).then(|| {
+            let editable = formatted && call.contains(span) && !span.contains(call) && std_or_core(cx) == Some("std");
+            let rewritten = (editable && cx.tcx.get_diagnostic_item(sym::Error).is_some_and(|error| implements_trait(cx, borrowed, error, &[]))).then(|| {
                 let mut applicability = self.report.applicability();
                 let written = Sugg::hir_with_context(cx, value, call.ctxt(), "..", &mut applicability);
                 (if reference { written } else { written.addr() }, applicability)

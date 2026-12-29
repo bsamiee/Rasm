@@ -1,6 +1,5 @@
 use core::cmp::Reverse;
 use core::{iter, ptr};
-use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hayro_syntax::object::dict::keys::{AF, AF_RELATIONSHIP, EF, SUBTYPE};
@@ -8,8 +7,8 @@ use indexmap::IndexMap;
 use itertools::Itertools as _;
 use lopdf::{Dictionary, Object, ObjectId, Stream};
 
-use super::{Attachment, BINARY_MEDIA_TYPE, Location, Step, array, reachable, read, remove_orphans, set_array};
-use crate::objects::{dictionary, dictionary_mut, nested, place, resolved};
+use super::{Attachment, BINARY_MEDIA_TYPE, Location, Step, reachable, read, remove_orphans, set_array};
+use crate::objects::{array, dictionary, dictionary_mut, nested, place, resolved};
 use crate::{Document, PdfError, Scope};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -24,32 +23,31 @@ pub struct Association<'data> {
 
 // --- [LINKING]
 
-pub fn associate<'data>(document: &Document, associations: impl IntoIterator<Item = Association<'data>>, mut select: impl FnMut(&Attachment<'_>) -> bool) -> Result<Document, PdfError> {
-    let owners = associations.into_iter().map(|association| association.scope.resolve(document).map(|id| (id, association.relationship))).collect::<Result<BTreeMap<_, _>, _>>()?;
-    let selected = read(document)?.into_iter().filter(|attachment| select(attachment)).collect::<Vec<_>>();
-    match (owners.is_empty(), selected.as_slice()) {
-        (true, _) | (false, []) => Ok(document.clone()),
-        (false, selected) => document.rewrite(|structure| Ok(associate_files(document.structure()?, structure, &owners, selected)?)).map(|(document, ())| document),
-    }
+pub fn associate<'data>(document: &Document, associations: impl IntoIterator<Item = Association<'data>>, select: impl FnMut(&Attachment<'_>) -> bool) -> Result<Document, PdfError> {
+    let relationships = associations.into_iter().map(|association| association.scope.resolve(document).map(|id| (id, association.relationship))).collect::<Result<BTreeMap<_, _>, _>>()?;
+    let selected = read(document)?.into_iter().filter(select).collect::<Vec<_>>();
+    let changes = (!selected.is_empty()).then_some(relationships).into_iter().flatten();
+    super::update(document, changes, |structure, owners| Ok(associate_files(document.structure()?, structure, owners, &selected)?))
 }
 
-fn associate_files(previous: &lopdf::Document, structure: &mut lopdf::Document, owners: &BTreeMap<ObjectId, Option<&[u8]>>, files: &[Attachment<'_>]) -> Result<(), lopdf::Error> {
+fn associate_files<'data>(
+    previous: &lopdf::Document,
+    structure: &mut lopdf::Document,
+    mut owners: impl Iterator<Item = (ObjectId, Option<&'data [u8]>)>,
+    files: &[Attachment<'_>],
+) -> Result<(), lopdf::Error> {
     let reachable = structure.traverse_objects(|_| {});
     let mut mapped = HashMap::new();
-    let mut variant = |target: &mut lopdf::Document, file: &Attachment<'_>, relationship| {
-        let id = match mapped.entry((ptr::from_ref(file.specification), relationship)) {
-            Entry::Occupied(held) => *held.get(),
-            Entry::Vacant(slot) => *slot.insert(register_variant(target, file, relationship)?),
-        };
-        Ok::<_, lopdf::Error>(Object::Reference(id))
+    let mut variant = |target: &mut lopdf::Document, file: &Attachment<'_>, role: &'data [u8]| {
+        let key = (ptr::from_ref(file.specification), role);
+        mapped.entry(key).or_try_insert_with(|| register_variant(target, file, role)).map(|id| Object::Reference(*id))
     };
-    owners.iter().try_for_each(|(&owner, &relationship)| {
+    owners.try_for_each(|(owner, relationship)| {
         let mut revised = files
             .iter()
             .map(|file| {
-                let specification = ptr::from_ref(file.specification);
                 let replacement = relationship.map(|role| variant(structure, file, role)).transpose()?;
-                Ok::<_, lopdf::Error>((specification, replacement))
+                Ok::<_, lopdf::Error>((ptr::from_ref(file.specification), replacement))
             })
             .collect::<Result<IndexMap<_, _>, _>>()?;
         let mut items = array(previous, dictionary(previous.get_object(owner)?)?, AF)?

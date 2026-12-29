@@ -254,17 +254,16 @@ pub fn interpolate(
     interpolant: Interpolant,
 ) -> Result<Vec<Option<f64>>, NEVec<AnalysisError>> {
     let value = |vertex: VertexHandle<'_, Observation>| vertex.data().value;
-    let slopes = LazyLock::new(|| triangulation.natural_neighbor().estimate_gradients(value));
-    query(
-        sites,
-        || triangulation.natural_neighbor(),
-        |neighbor, position| match interpolant {
-            Interpolant::NearestNeighbor => triangulation.nearest_neighbor(position).map(value),
-            Interpolant::NaturalNeighbor => neighbor.interpolate(value, position),
-            Interpolant::Gradient(flatness) => neighbor.interpolate_gradient(value, &*slopes, flatness.get(), position),
-        },
-        |value: &f64| value.is_finite(),
-    )
+    let finite = |estimate: &f64| estimate.is_finite();
+    let neighbors = || triangulation.natural_neighbor();
+    match interpolant {
+        Interpolant::NearestNeighbor => query(sites, || (), |(), position| triangulation.nearest_neighbor(position).map(value), finite),
+        Interpolant::NaturalNeighbor => query(sites, neighbors, |neighbor, position| neighbor.interpolate(value, position), finite),
+        Interpolant::Gradient(flatness) => {
+            let slopes = LazyLock::new(|| neighbors().estimate_gradients(value));
+            query(sites, neighbors, |neighbor, position| neighbor.interpolate_gradient(value, &*slopes, flatness.get(), position), finite)
+        }
+    }
 }
 
 fn query<S, M>(
@@ -282,13 +281,12 @@ where
         .enumerate()
         .map_init(init, |state, (point, site)| {
             let position = spade::mitigate_underflow(spade::Point2::new(site.x, site.y));
-            let value = match spade::validate_vertex(&position) {
-                Ok(()) => answer(state, position),
-                Err(InsertionError::TooSmall | InsertionError::TooLarge | InsertionError::NAN) => None,
-            };
-            match value {
-                Some(value) if !finite(&value) => Err(AnalysisError::Point { breakdown: Breakdown::Interpolant, point }),
-                value => Ok(value),
+            match spade::validate_vertex(&position) {
+                Err(InsertionError::TooSmall | InsertionError::TooLarge | InsertionError::NAN) => Ok(None),
+                Ok(()) => match answer(state, position) {
+                    Some(value) if !finite(&value) => Err(AnalysisError::Point { breakdown: Breakdown::Interpolant, point }),
+                    value => Ok(value),
+                },
             }
         })
         .collect::<Validated<Vec<_>, _>>()

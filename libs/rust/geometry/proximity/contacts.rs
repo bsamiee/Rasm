@@ -49,21 +49,21 @@ pub fn separations(assembly: &Assembly, other: Option<&Assembly>, max_distance: 
     assembly
         .leaves()
         .filter_map(|element @ (index, pose, shape, aabb)| {
-            let (_, nearest) = candidates.nearest(
+            let (_, (partner, ..), nearest) = candidates.nearest(
                 max_distance.map_or(f64::INFINITY, |bound| bound.get().next_up()),
                 |node, _| {
                     let bounds = node.aabb();
                     (aabb.mins - bounds.maxs).max(bounds.mins - aabb.maxs).max(Vector::ZERO).length()
                 },
-                |partner, _| {
-                    let (candidate, candidate_pose, candidate_shape) = candidates.element(partner).filter(|&(partner, ..)| (other.is_some() || partner != index) && rule(index, partner))?;
+                |(candidate, candidate_pose, candidate_shape), _| {
+                    ((other.is_some() || candidate != index) && rule(index, candidate)).then_some(())?;
                     Some(match query::distance(pose, &**shape, candidate_pose, &**candidate_shape) {
-                        Ok(ShapeDistance { distance, .. }) => (distance, Ok(partner)),
+                        Ok(ShapeDistance { distance, .. }) => (distance, Ok(())),
                         Err(Unsupported) => (f64::NEG_INFINITY, Err(ProximityError::Unsupported { left: index, right: candidate, shapes: [shape.shape_type(), candidate_shape.shape_type()] })),
                     })
                 },
             )?;
-            nearest.map(|partner| candidates.leaf(partner)).and_then(|partner| partner.map_or(Ok(None), |candidate| clash(element, candidate, f64::INFINITY))).transpose()
+            nearest.and_then(|()| candidates.leaf(partner.strict_cast::<u32>()).map_or(Ok(None), |candidate| clash(element, candidate, f64::INFINITY))).transpose()
         })
         .collect::<Validated<Vec<Clash>, ProximityError>>()
         .ok()

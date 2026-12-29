@@ -85,18 +85,17 @@ fn kabsch_refuses_underconstrained_rigid_transform(#[case] points: Vec<Point3<f6
 
 #[rstest]
 #[case::plain(None)]
-#[case::huber(Some(Kernel::Huber as fn(StrictlyPositiveFinite) -> Kernel))]
-#[case::tukey(Some(Kernel::Tukey as fn(StrictlyPositiveFinite) -> Kernel))]
-fn icp_converges_on_first_iteration_for_exact_fit(#[case] kernel: Option<fn(StrictlyPositiveFinite) -> Kernel>) -> Result<(), Failure> {
+#[case::huber(Some(Kernel::Huber(as_const!(StrictlyPositiveFinite, 1.0e-6))))]
+#[case::tukey(Some(Kernel::Tukey(as_const!(StrictlyPositiveFinite, 1.0e-6))))]
+fn icp_converges_on_first_iteration_for_exact_fit(#[case] kernel: Option<Kernel>) -> Result<(), Failure> {
     let source = sample_grid();
     let truth = Isometry3::from_parts(Translation3::new(0.15, -0.1, 0.08), UnitQuaternion::from_scaled_axis(Vector3::new(0.05, -0.04, 0.03)));
     let target = source.map(|point| truth * point);
     let target = Cloud::new(&NESlice::try_from_slice(&target).ok_or(Location::caller())?)?;
-    let scale = as_const!(StrictlyPositiveFinite, 1.0e-6);
     let mut steps = register(Target::Cloud(&target), NESlice::try_from_slice(&source).ok_or(Location::caller())?, truth, Icp {
         iterations: NonZero::<usize>::MIN,
         tolerance: OpenUnitInterval::try_new(1.0e-6)?,
-        kernel: kernel.map(|kernel| kernel(scale)),
+        kernel,
         ..
     });
     let result = steps.next().ok_or(Location::caller())??;
@@ -134,9 +133,9 @@ fn cloud_icp_recovers_pose_from_nearby_initial_guess(
 }
 
 #[rstest]
-#[case::point(false)]
-#[case::plane(true)]
-fn assembly_icp_recovers_pose_against_three_independent_box_faces(#[case] planes: bool) -> Result<(), Failure> {
+#[case::point((|assembly| Target::Assembly(assembly)) as fn(&Assembly) -> Target<'_>)]
+#[case::plane((|assembly| Target::SurfacePlanes(assembly)) as fn(&Assembly) -> Target<'_>)]
+fn assembly_icp_recovers_pose_against_three_independent_box_faces(#[case] surface: fn(&Assembly) -> Target<'_>) -> Result<(), Failure> {
     let assembly = Assembly::new(BvhBuildStrategy::Binned, [(Isometry3::identity(), SharedShape::cuboid(1.0, 1.0, 1.0))])?;
     let target = [
         Point3::new(1.0, 0.2, 0.3),
@@ -152,8 +151,7 @@ fn assembly_icp_recovers_pose_against_three_independent_box_faces(#[case] planes
     let truth = Isometry3::translation(0.10, -0.08, 0.06);
     let inverse = truth.inverse();
     let source = target.map(|pt| inverse * pt);
-    let surface = if planes { Target::SurfacePlanes(&assembly) } else { Target::Assembly(&assembly) };
-    let result = register(surface, NESlice::try_from_slice(&source).ok_or(Location::caller())?, Isometry3::identity(), Icp {
+    let result = register(surface(&assembly), NESlice::try_from_slice(&source).ok_or(Location::caller())?, Isometry3::identity(), Icp {
         iterations: const { NonZero::new(400).unwrap() },
         tolerance: OpenUnitInterval::try_new(1.0e-10)?,
         ..
@@ -169,21 +167,16 @@ fn assembly_icp_recovers_pose_against_three_independent_box_faces(#[case] planes
 // --- [ROBUSTNESS]
 
 #[rstest]
-#[case::huber(Kernel::Huber, 0.25, 0.26, (0.0144_f64).sqrt())]
-#[case::tukey(Kernel::Tukey, 0.6, 1567.0/7230.0, 0.3*(991_232.0_f64).sqrt()/4338.0)]
-fn robust_icp_one_step_uses_weighted_centroid_of_symmetric_correspondences(
-    #[case] kernel: fn(StrictlyPositiveFinite) -> Kernel,
-    #[case] scale: f64,
-    #[case] shift: f64,
-    #[case] rms: f64,
-) -> Result<(), Failure> {
+#[case::huber(Kernel::Huber(as_const!(StrictlyPositiveFinite, 0.25)), 0.26, (0.0144_f64).sqrt())]
+#[case::tukey(Kernel::Tukey(as_const!(StrictlyPositiveFinite, 0.6)), 1567.0/7230.0, 0.3*(991_232.0_f64).sqrt()/4338.0)]
+fn robust_icp_one_step_uses_weighted_centroid_of_symmetric_correspondences(#[case] kernel: Kernel, #[case] shift: f64, #[case] rms: f64) -> Result<(), Failure> {
     let source = [Point3::new(-3.0, 0.0, 0.0), Point3::new(3.0, 0.0, 0.0), Point3::new(0.0, -4.0, 0.0), Point3::new(0.0, 4.0, 0.0), Point3::new(0.0, 0.0, -5.0), Point3::new(0.0, 0.0, 5.0)];
     let target = iter::zip(&source, [0.5, 0.5, 0.2, 0.2, 0.2, 0.2]).map(|(pt, dx)| pt + Vector3::new(dx, 0.0, 0.0)).collect::<Vec<_>>();
     let target = Cloud::new(&NESlice::try_from_slice(&target).ok_or(Location::caller())?)?;
     let result = register(Target::Cloud(&target), NESlice::try_from_slice(&source).ok_or(Location::caller())?, Isometry3::identity(), Icp {
         iterations: NonZero::<usize>::MIN,
         tolerance: OpenUnitInterval::try_new(1.0e-10)?,
-        kernel: Some(kernel(StrictlyPositiveFinite::try_from(scale)?)),
+        kernel: Some(kernel),
         ..
     })
     .next()

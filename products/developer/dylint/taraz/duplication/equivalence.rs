@@ -29,7 +29,7 @@ use rustc_middle::ty::{
 use rustc_span::{Pos as _, Span, SyntaxContext, kw};
 use rustc_trait_selection::traits::{ObligationCause, ObligationCtxt};
 
-use crate::bodies::{constructed, parameters_match, patterns_match};
+use crate::bodies::{constructed, parameters_match, pattern_matches};
 use crate::definitions::impl_owner;
 use crate::types::awaited_output;
 
@@ -60,6 +60,7 @@ pub(crate) struct Callable<'tcx> {
 #[derive(Default)]
 pub(crate) struct Bodies<'tcx> {
     operations: RefCell<FxHashMap<LocalDefId, Option<Rc<[Resolved<'tcx>]>>>>,
+    syntax: RefCell<FxHashMap<LocalDefId, Option<Rc<[Syntax<'tcx>]>>>>,
     callables: RefCell<FxHashMap<LocalDefId, Option<Callable<'tcx>>>>,
     implementations: OnceCell<FxHashMap<LocalDefId, Vec<(DefId, LocalDefId)>>>,
 }
@@ -124,7 +125,8 @@ impl<'tcx> Bodies<'tcx> {
         })
         .then_some(())?;
 
-        match [left_function, right_function].map(|function| desugared_syntax(cx.tcx, function)) {
+        let syntax = |function| self.syntax.borrow_mut().entry(function).or_insert_with(|| desugared_syntax(cx.tcx, function)).clone();
+        match [left_function, right_function].map(syntax) {
             [None, None] => spanless_differences(cx, [left_function, right_function], [&left_operations, &right_operations], differ, same_type),
             [Some(left_syntax), Some(right_syntax)] => desugared_differences(cx, [left_function, right_function], [&left_syntax, &right_syntax], differ, same_type),
             [Some(_), None] | [None, Some(_)] => None,
@@ -301,7 +303,7 @@ where
     .then(|| differences.take())
 }
 
-fn desugared_syntax(tcx: TyCtxt<'_>, function: LocalDefId) -> Option<Vec<Syntax<'_>>> {
+fn desugared_syntax(tcx: TyCtxt<'_>, function: LocalDefId) -> Option<Rc<[Syntax<'_>]>> {
     struct Outline<'tcx> {
         tcx: TyCtxt<'tcx>,
         typeck: &'tcx TypeckResults<'tcx>,
@@ -337,7 +339,7 @@ fn desugared_syntax(tcx: TyCtxt<'_>, function: LocalDefId) -> Option<Vec<Syntax<
     let mut outline = Outline { tcx, typeck: tcx.typeck(function), syntax: Vec::new() };
     outline.visit_body(tcx.hir_body_owned_by(function));
     let Outline { syntax, .. } = outline;
-    syntax.iter().any(|node| matches!(node, Syntax::Open(expr) if expr.span.desugaring_kind().is_some())).then_some(syntax)
+    syntax.iter().any(|node| matches!(node, Syntax::Open(expr) if expr.span.desugaring_kind().is_some())).then(|| syntax.into())
 }
 
 fn desugared_differences<'tcx, F, S>(cx: &LateContext<'tcx>, functions: [LocalDefId; 2], [left_syntax, right_syntax]: [&[Syntax<'tcx>]; 2], mut differ: F, same_type: S) -> Option<Vec<(HirId, HirId)>>
@@ -379,6 +381,7 @@ where
             label(left_target.label) == label(right_target.label),
         (ExprKind::Loop(_, left_label, left_source, _), ExprKind::Loop(_, right_label, right_source, _)) => label(*left_label) == label(*right_label) && left_source == right_source,
         (ExprKind::Match(_, _, left_source), ExprKind::Match(_, _, right_source)) => mem::discriminant(left_source) == mem::discriminant(right_source),
+        (ExprKind::Yield(_, left_source), ExprKind::Yield(_, right_source)) => mem::discriminant(left_source) == mem::discriminant(right_source),
         (ExprKind::Closure(left_closure), ExprKind::Closure(right_closure)) =>
             left_closure.capture_clause == right_closure.capture_clause && left_closure.constness == right_closure.constness && left_closure.kind == right_closure.kind,
         (ExprKind::Struct(left_path, left_fields, left_tail), ExprKind::Struct(right_path, right_fields, right_tail)) =>
@@ -398,19 +401,19 @@ where
         | (ExprKind::MethodCall(..), ExprKind::MethodCall(..))
         | (ExprKind::Ret(_), ExprKind::Ret(_))
         | (ExprKind::Tup(_), ExprKind::Tup(_))
-        | (ExprKind::Use(..), ExprKind::Use(..))
-        | (ExprKind::Yield(..), ExprKind::Yield(..)) => true,
+        | (ExprKind::Use(..), ExprKind::Use(..)) => true,
         _ => false,
     };
     let same = |locals: &HirIdMap<HirId>, left: &Expr<'_>, right: &Expr<'_>| same_expansion(left, right) && same_kind(locals, left, right);
 
     let mut differences = Vec::new();
     let mut agree = |locals: &HirIdMap<HirId>, left: &Expr<'_>, right: &Expr<'_>| {
-        same(locals, left, right)
-            || same_expansion(left, right) && differ(left_typeck, left, right_typeck, right) && {
-                differences.push((left.hir_id, right.hir_id));
-                true
-            }
+        same_expansion(left, right)
+            && (same_kind(locals, left, right)
+                || differ(left_typeck, left, right_typeck, right) && {
+                    differences.push((left.hir_id, right.hir_id));
+                    true
+                })
     };
     let mut locals = HirIdMap::default();
     over(left_syntax, right_syntax, |left_node, right_node| match (left_node, right_node) {
@@ -427,8 +430,7 @@ where
                 && left.expr.is_some() == right.expr.is_some()
                 && over(left.stmts, right.stmts, |left_statement, right_statement| mem::discriminant(&left_statement.kind) == mem::discriminant(&right_statement.kind))
                 && (left.span.from_expansion() && right.span.from_expansion() || unlowered(cx, left).is_some_and(|tokens| Some(tokens) == unlowered(cx, right))),
-        (&Syntax::Pattern(left), &Syntax::Pattern(right)) =>
-            same_type(left_typeck.pat_ty(left), right_typeck.pat_ty(right)) && patterns_match(cx.tcx, &mut locals, [left_typeck, right_typeck], [(left, right)]),
+        (&Syntax::Pattern(left), &Syntax::Pattern(right)) => same_type(left_typeck.pat_ty(left), right_typeck.pat_ty(right)) && pattern_matches(&mut locals, [&left_eval, &right_eval], left, right),
         (Syntax::Open(_) | Syntax::Close | Syntax::Block(_) | Syntax::Pattern(_), Syntax::Open(_) | Syntax::Close | Syntax::Block(_) | Syntax::Pattern(_)) => false,
     })
     .then_some(differences)

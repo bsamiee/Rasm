@@ -10,7 +10,7 @@ use ndarray::{Array1, Array2, Array3, Axis};
 use nonempty_collections::{NEVec, nev};
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, must};
 use rasm_numerical_analysis::quadrature::{Domain, Settings, integrate};
 use rasm_numerical_analysis::roots::SearchControl;
 use rasm_numerical_analysis::scattered::{Interpolant, Kernel, Kriging, interpolate, triangulate};
@@ -21,6 +21,8 @@ use strict_num::NormalizedF64;
 use strum::{IntoStaticStr, VariantArray};
 use typed_floats::as_const;
 use typed_floats::tf64::StrictlyPositiveFinite;
+
+use super::digest_f64;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -124,7 +126,7 @@ impl Field {
         iter::zip(prediction.mean.iter(), self.queries.column_iter())
             .try_for_each(|(&actual, query)| Refused::near(actual, radial(self.centers, query[0], query[1]), 1.0e-7, "kriging reproduces the radial field"))?;
         Refused::unless(prediction.variance.iter().all(|&variance| variance.is_finite() && variance >= 0.0), "kriging variance stays finite and nonnegative")?;
-        Ok(digest(prediction.mean.iter().chain(prediction.variance.iter()).map(|value| value.to_le_bytes())))
+        Ok(digest_f64(prediction.mean.iter().chain(prediction.variance.iter())))
     }
 }
 
@@ -140,7 +142,7 @@ fn plane(x: f64, y: f64) -> f64 { 2.0_f64.mul_add(x, (-3.0_f64).mul_add(y, 5.0))
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     Case::new(
         iproduct!(Fit::VARIANTS, [256_usize, 25_600]),
-        |(&fit, sites)| Id::new("spline-fit", fit.into(), Size::new(sites.strict_cast::<u64>(), "sites")),
+        |(&fit, sites)| Id::count("spline-fit", fit.into(), sites, "sites"),
         |(&fit, sites)| {
             let mut rng = ChaCha8Rng::seed_from_u64(SEED);
             let samples = match fit {
@@ -174,12 +176,12 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             let values = spline.evaluate(located.as_view(), &vec![Reading::Value; located.nrows()], Extrapolation::Refuse).map_err(Refused::joining("spline answers its own sites"))?;
             Refused::equal(values.len(), expected.len(), "spline answers every site")?;
             iter::zip(values.iter(), expected).try_for_each(|(&actual, &exact)| Refused::near(actual, exact, 1.0e-9, "spline reproduces every cubic sample"))?;
-            Ok(digest(spline.coefficients.iter().map(|value| value.to_le_bytes())))
+            Ok(digest_f64(spline.coefficients.iter()))
         },
     )
     .chain(Case::new(
         iproduct!(Extent::VARIANTS, [10_000_usize, 1_000_000]),
-        |(&extent, queries)| Id::new("spline-evaluate", extent.into(), Size::new(queries.strict_cast::<u64>(), "sites")),
+        |(&extent, queries)| Id::count("spline-evaluate", extent.into(), queries, "sites"),
         |(&extent, queries)| {
             let mut rng = ChaCha8Rng::seed_from_u64(SEED);
             let dimensions = match extent {
@@ -212,27 +214,27 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             let values = values.as_ref().map_err(Refused::joining("spline evaluates"))?;
             Refused::equal(values.len(), probe.expected.len(), "spline answers every query")?;
             iter::zip(values.iter(), probe.expected.iter()).try_for_each(|(&actual, &exact)| Refused::near(actual, exact, probe.tolerance, "spline reads the analytic samples"))?;
-            Ok(digest(values.iter().map(|value| value.to_le_bytes())))
+            Ok(digest_f64(values.iter()))
         },
     ))
     .chain(
         Case::new(
             [100_usize, 10_000],
-            |count| Id::new("roots", "oscillatory", Size::new(count.strict_cast::<u64>(), "roots")),
+            |count| Id::count("roots", "oscillatory", count, "roots"),
             |count| (count, must(Bounds::try_new(RangeInclusive { start: 0.1, last: (count as f64 + 0.5) * PI })), must(NonZero::new(count * 16).or_refuse("root search takes a step"))),
             |(_, interval, steps)| roots::bracketed(f64::sin, *interval, *steps, Some(as_const!(StrictlyPositiveFinite, 1.0e-10)), SearchControl::default()),
             |&(count, ..), found| {
                 let found = found.as_ref().map_err(Refused::joining("search brackets its roots"))?;
                 Refused::equal(found.len(), count, "search finds every root")?;
                 found.iter().enumerate().try_for_each(|(index, &root)| Refused::near(root, (index + 1) as f64 * PI, 1.0e-7, "roots fall on multiples of pi"))?;
-                Ok(digest(found.iter().map(|root| root.to_le_bytes())))
+                Ok(digest_f64(found))
             },
         )
         .map(Case::pooled),
     )
     .chain(Case::new(
         iproduct!(Profile::VARIANTS, [10_usize, 1000]),
-        |(&profile, integrands)| Id::new("quadrature", profile.into(), Size::new(integrands.strict_cast::<u64>(), "integrands")),
+        |(&profile, integrands)| Id::count("quadrature", profile.into(), integrands, "integrands"),
         |(&profile, integrands)| {
             let rate = match profile {
                 Profile::Smooth => 1.0_f64,
@@ -272,13 +274,13 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             let integral = integral.as_ref().map_err(Refused::joining("quadrature converges"))?;
             Refused::equal(integral.estimate.len(), moments.densities.len(), "quadrature answers every integrand")?;
             iter::zip(integral.estimate.iter(), &moments.densities).try_for_each(|(&actual, &(exponent, _))| Refused::near(actual, exponent, 1.0e-7, "normalized gamma moment equals its exponent"))?;
-            Ok(digest(integral.estimate.iter().map(|value| value.to_le_bytes())))
+            Ok(digest_f64(integral.estimate.iter()))
         },
     ))
     .chain(
         Case::new(
             KRIGING_SITES,
-            |points| Id::new("kriging-fit", "gaussian", Size::new(points.strict_cast::<u64>(), "sites")),
+            |points| Id::count("kriging-fit", "gaussian", points, "sites"),
             Field::new,
             |field| Kriging::fit(&field.observations, Kernel::Gaussian, &field.lengths, KRIGING_VARIANCE, None, field.drift.clone()),
             |field, model| {
@@ -291,7 +293,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     .chain(
         Case::new(
             KRIGING_SITES,
-            |points| Id::new("kriging-predict", "gaussian", Size::new(points.strict_cast::<u64>(), "sites")),
+            |points| Id::count("kriging-predict", "gaussian", points, "sites"),
             |points| {
                 let field = Field::new(points);
                 let model = must(Kriging::fit(&field.observations, Kernel::Gaussian, &field.lengths, KRIGING_VARIANCE, None, field.drift.clone()).map_err(Refused::joining("kriging fits")));
@@ -305,7 +307,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     .chain(
         Case::new(
             [1000_usize, 100_000],
-            |points| Id::new("scattered-interpolate", "uniform", Size::new(points.strict_cast::<u64>(), "sites")),
+            |points| Id::count("scattered-interpolate", "uniform", points, "sites"),
             |points| {
                 let mut rng = ChaCha8Rng::seed_from_u64(SEED);
                 let sites = Matrix2xX::from_iterator(points + 4, iter::chain([0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0], iter::repeat_with(|| rng.random::<f64>()).take(2 * points)));
@@ -320,7 +322,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 iter::zip(values, queries.column_iter()).try_for_each(|(value, query)| {
                     Refused::near(value.or_refuse("queries inside the hull interpolate")?, plane(query[0], query[1]), 1.0e-9, "natural neighbors reproduce the linear field")
                 })?;
-                Ok(digest(values.iter().flatten().map(|value| value.to_le_bytes())))
+                Ok(digest_f64(values.iter().flatten()))
             },
         )
         .map(Case::pooled),

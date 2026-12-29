@@ -5,5 +5,4 @@
 mod command;
 mod console;
 mod errors;
-mod json;
 mod tui;

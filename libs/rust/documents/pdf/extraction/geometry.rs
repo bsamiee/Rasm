@@ -27,7 +27,7 @@ use typed_floats::tf64::{NonNaNFinite, PositiveFinite, StrictlyPositiveFinite};
 
 use super::collected;
 use crate::document::frame;
-use crate::{Document, PageError, PdfError};
+use crate::{Document, PdfError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -435,12 +435,9 @@ where P: IntoIterator<Item = usize> {
     area.map(|area| area.is_finite().then_some(()).ok_or(PdfError::Area(area))).transpose()?;
     let cache = InterpreterCache::new();
     let settings = InterpreterSettings { render_content: RenderContent::PAGE, ..InterpreterSettings::default() };
-    collected(pages.into_iter().map(|index| {
-        document
-            .page(index)
-            .and_then(|page| capture(page, &cache, settings.clone(), Some((area, tolerance)), Vec::new()))
-            .map(|(size, marks)| Paths { index, size, marks, accuracy: tolerance })
-            .map_err(|source| PageError { index, source })
+    collected(document.map_pages(pages, |index, page| {
+        let (size, marks) = capture(page, &cache, settings.clone(), Some((area, tolerance)), Vec::new())?;
+        Ok(Paths { index, size, marks, accuracy: tolerance })
     }))
 }
 

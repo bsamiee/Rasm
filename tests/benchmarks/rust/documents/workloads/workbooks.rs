@@ -7,7 +7,7 @@ use itertools::{Either, Itertools as _, iproduct};
 use jiff::{SignedDuration, civil};
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, digest, must};
 use rasm_workbooks::reading::{Headers, open, records};
 use rasm_workbooks::xlsx::editing::{Target, replace};
 use rasm_workbooks::xlsx::evaluation::recalculate;
@@ -273,7 +273,7 @@ impl Ledger {
         let entries = SheetId(Uuid::from_u128(2));
         let owner = FieldId(Uuid::from_u128(3));
         let note = FieldId(Uuid::from_u128(4));
-        let sum = formulas::Formula { expression: "=SUM(Amounts)".to_owned(), bindings: [("Amounts".to_owned(), Self::AMOUNT)].into() };
+        let sum = formulas::Formula::new("=SUM(Amounts)", [("Amounts", Self::AMOUNT)]);
         let parent = Sheet::new("Accounts", [(Self::TOTAL, Field::new("Balance", FieldKind::Rollup { relation: Link::Reverse(owner).into(), formula: sum }))]);
         let child = Sheet::new("Entries", [
             (Self::AMOUNT, Field::new("Amount", FieldKind::Integer)),
@@ -302,7 +302,7 @@ impl Ledger {
 pub(super) fn cases() -> impl Iterator<Item = Case> {
     let edits = Case::mutating(
         iproduct!([256, 4_096, 65_536], [Some(16), None]),
-        |(count, group)| Id::new("workbook-edit", group.map_or("all-related", |_| "fixed-fanout"), Size::new(u64::from(count), "records")),
+        |(count, group)| Id::count("workbook-edit", group.map_or("all-related", |_| "fixed-fanout"), count, "records"),
         Ledger::new,
         |ledger| ledger.workspace.edit(|edit| edit.set(Ledger::FIRST, Ledger::AMOUNT, LiteralValue::Int(Ledger::EDITED.into()))),
         |ledger, result| {
@@ -317,7 +317,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     );
     Case::per_call(
         iproduct!(Formula::VARIANTS, CELLS),
-        |(&formula, count)| Id::new("workbook-recalculate", formula.into(), Size::new(u64::from(count), "cells")),
+        |(&formula, count)| Id::count("workbook-recalculate", formula.into(), count, "cells"),
         Schedule::new,
         |schedule| schedule.book.clone(),
         |_, mut book| {
@@ -344,7 +344,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     .chain(wide::cases())
     .chain(Case::per_call(
         [500, 50_000],
-        |count| Id::new("workbook-fill", "styled", Size::new(u64::from(count), "cells")),
+        |count| Id::count("workbook-fill", "styled", count, "cells"),
         Template::new,
         |template| template.book.clone(),
         |template, mut book| {
@@ -388,7 +388,7 @@ where R: Generated + Clone + DeserializeOwned + PartialEq + 'static
     fn cases() -> impl Iterator<Item = Case> {
         Case::per_call(
             CELLS,
-            |count| Id::new("workbook-records", R::KIND, Size::new(u64::from(count), "cells")),
+            |count| Id::count("workbook-records", R::KIND, count, "cells"),
             |count| {
                 let expected = generated::<R>(count).collect::<Vec<_>>();
                 let range = tabulated(Some(R::HEADERS), expected.iter().cloned().map(R::cells));
@@ -403,9 +403,9 @@ where R: Generated + Clone + DeserializeOwned + PartialEq + 'static
 
 fn written<R>() -> impl Iterator<Item = Case>
 where R: Generated {
-    Case::consumed_per_call(
+    Case::per_call(
         CELLS,
-        |count| Id::new("workbook-write", R::KIND, Size::new(u64::from(count), "cells")),
+        |count| Id::count("workbook-write", R::KIND, count, "cells"),
         |count| tabulated(None, generated::<R>(count).map(R::cells)),
         |_| rust_xlsxwriter::Worksheet::new(),
         |block, mut sheet| {

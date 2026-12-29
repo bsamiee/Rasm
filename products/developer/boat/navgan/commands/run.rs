@@ -8,15 +8,14 @@ use std::path::PathBuf;
 use camino::Utf8Path;
 use jiff::Timestamp;
 use rasm_boat::access::HostedPort;
-use rasm_processes::stdio::is_file_or_pipe;
 use tokio::time::Instant;
 
+use super::env;
 use super::forward::desktop_link;
 use super::route::opens_with;
 use super::session::Connection;
-use super::{env, shards};
 use crate::base::member_warning;
-use crate::cli::{Invocation, RunArgs, ServeArgs};
+use crate::cli::{Invocation, ServeArgs};
 use crate::errors::{AppError, EXIT_TOOL_FAILURE};
 use crate::output::Seconds;
 use crate::pool::{OVERLOADED_PERCENT, Pool, Want, lease};
@@ -25,7 +24,7 @@ use crate::runner::{Finished, Spec};
 use crate::runs::{self, Allocation, Call, End, Execution, Outcome, Phases, Record, RecordKind, Started, Timing};
 use crate::state::{Lease, LeaseKind, ServiceSpec};
 use crate::stream::Stream;
-use crate::sync::{self, Caller, MirrorState, RunCredentials};
+use crate::sync::{self, Caller, MirrorState};
 use crate::transport::TransferError;
 use crate::{Context, system, telemetry};
 
@@ -91,12 +90,9 @@ impl Run<'_> {
         let pool = Pool::of(ctx, workspace, stated)?;
         let Pool { project, store, .. } = &pool;
         let held = store.load()?;
-        let own = self.record.execution.call.workspace.as_deref().and_then(|key| held.working_member(key, None));
-        let want = match (&self.serve, &self.record.commit) {
-            (None, None) => Want::Own,
-            (None, Some(_)) => Want::Spare,
-            (Some(_), _) => own.filter(|member| member.is_usable(system::now_ms()) && member.serves(&pool.requirements)).map_or(Want::Own, |member| Want::Named(member.name.clone())),
-        };
+        let own = self.record.execution.call.workspace.as_deref().and_then(|key| held.working_member(key));
+        let want =
+            self.serve.as_ref().and(own).filter(|member| member.is_usable(system::now_ms()) && member.serves(&pool.requirements)).map_or_else(|| pool.placement(), |member| Want::Named(&member.name));
         held.base
             .as_ref()
             .filter(|_| own.is_none() && self.record.commit.is_none())
@@ -107,7 +103,7 @@ impl Run<'_> {
             .for_each(|warning| self.stream.note(warning));
         self.lapped(|phases| &mut phases.load);
         let lease = Lease { shared: self.record.caller.beside, ..Lease::new(kind, &self.record.execution.call.command) };
-        let opened = Connection::open(&pool, want, lease);
+        let opened = Connection::open(&pool, want, &lease);
         let opening = self.lap();
         let waited = opened.as_ref().map_or(opening, |connection| connection.taken.waited);
         self.record.execution.phases.waited += waited;
@@ -115,7 +111,7 @@ impl Run<'_> {
         let mut connection = opened?;
 
         let spec = Spec::new(&project.config, self.serve.iter().flat_map(ServeArgs::environment));
-        let attempt = self.attempt(spec.as_ref(), &mut connection);
+        let attempt = dispatch::drive(self, spec.as_ref(), &mut connection);
         let Connection { taken, start, .. } = &connection;
         let id = taken.target.alias.as_str();
         self.record.execution.sandbox = Some(Allocation {
@@ -129,8 +125,8 @@ impl Run<'_> {
         });
         let spent = attempt.as_ref().map_or_else(
             |error| match error.cause.try_as_transfer_ref()? {
-                TransferError::DegradedTimeout { .. } | TransferError::PackRefused | TransferError::RunnerMissing => Some(error.message()),
-                TransferError::Ssh { status, .. } => (status.code() != Some(255)).then(|| error.message()),
+                TransferError::DegradedTimeout { .. } | TransferError::PackRefused | TransferError::RunnerMissing => Some(error.message.as_str()),
+                TransferError::Ssh { status, .. } => (status.code() != Some(255)).then_some(error.message.as_str()),
                 TransferError::StepTimeout { .. }
                 | TransferError::Io { .. }
                 | TransferError::PortInUse { .. }
@@ -167,23 +163,16 @@ impl Run<'_> {
         ended
     }
 
-    fn attempt(&mut self, spec: Option<&Spec>, connection: &mut Connection<'_>) -> Result<Ran, AppError> {
-        let Pool { workspace, project, .. } = connection.pool;
+    fn prepare(&mut self, connection: &Connection<'_>) -> Result<(), AppError> {
         let (member, pool) = (&connection.taken.member, connection.pool.store.load()?);
         self.base_warning = member_warning(member, pool.base_chosen.as_deref());
         let renewed = env::renewed(connection, &pool);
         renewed.into_iter().for_each(|note| self.stream.note(format_args!("{}: {note}", member.name)));
 
-        let credentials = RunCredentials::gather(&workspace.worktree, &project.config.run, project.passed_env());
-        let lacks_token = project.config.run.github_token && credentials.github_token.is_none();
-        lacks_token.then(|| self.stream.note("[run] github_token is on but no GitHub token was found (set GH_TOKEN or run `gh auth login`); the command runs without one"));
-        self.record.passed_env = credentials.passed.iter().map(|(variable, _)| variable.clone()).collect();
-        self.record.execution.git_identity = Some(credentials.has_identity());
-        self.record.execution.github_token = Some(credentials.github_token.is_some());
         self.exposed = self.serve.as_ref().map(|serve| serve.exposed(connection)).transpose()?.unwrap_or_default();
         self.exposed.iter().for_each(|HostedPort { port, url }| self.stream.note(format_args!("port {port} is open at {url}")));
         self.serve.as_ref().filter(|serve| serve.desktop).map(|_| desktop_link(connection)).transpose()?;
-        dispatch::drive(self, spec, &credentials, connection)
+        Ok(())
     }
 
     fn ended(&mut self, connection: &Connection<'_>, ran: Ran) -> (u8, Option<MirrorState>) {
@@ -194,8 +183,7 @@ impl Run<'_> {
             outcome::CopyBack::Returned { .. } | outcome::CopyBack::Failed { .. } => &copy_back,
         });
         let unapplied = status == Some(0) && result.unapplied(self.record.commit.is_some());
-        let own = status.map_or(EXIT_TOOL_FAILURE, i32::saturating_cast);
-        let exit = ran.interrupted.or(unapplied.then_some(122)).unwrap_or(own);
+        let exit = ran.interrupted.or(unapplied.then_some(122)).or(status).unwrap_or(EXIT_TOOL_FAILURE);
         let overloaded = ran.outcome.cpu_steal_percent.filter(|&percent| percent >= OVERLOADED_PERCENT);
         overloaded.into_iter().for_each(|percent| self.stream.note(format_args!("boat host was overloaded ({percent}% CPU steal). Timing-sensitive failures may be caused by host contention.")));
         self.record.exit_code = status;
@@ -208,22 +196,6 @@ impl Run<'_> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) fn run(ctx: &Context, args: RunArgs) -> Result<u8, AppError> {
-    match args.line.into_invocation() {
-        None => super::sync::run(ctx, args.commit.as_deref()),
-        Some(invocation) => {
-            let input = is_file_or_pipe(io::stdin()).map_err(TransferError::io("reading standard input"))?;
-            let revision = args.commit.as_deref().or((args.scratch.is_some() && !args.working_tree).then_some("HEAD"));
-            let prepared = Workspace::open(&ctx.paths, revision);
-            let sharding = prepared.as_ref().ok().filter(|_| !input && args.scratch.is_none()).and_then(|(workspace, project)| shards::of(ctx, workspace, project, &invocation));
-            match sharding {
-                Some(split) => shards::run(ctx, &split),
-                None => Ok(execute(ctx, &invocation, None, Caller { scratch: args.scratch, input, ..Caller::default() }, prepared).0),
-            }
-        }
-    }
-}
-
 pub(super) fn execute(ctx: &Context, invocation: &Invocation, serve: Option<ServeArgs>, caller: Caller, prepared: Result<(Workspace, Definition), AppError>) -> (u8, Record) {
     let (started, began) = (Timestamp::now(), Instant::now());
     let (lease_kind, kind) = serve.as_ref().map_or((LeaseKind::Run, RecordKind::Run), |_| (LeaseKind::Serve, RecordKind::Serve));
@@ -233,7 +205,7 @@ pub(super) fn execute(ctx: &Context, invocation: &Invocation, serve: Option<Serv
     let mut run = Run { ctx, stream: Stream::new(ctx.out.is_json()), serve, exposed: Vec::new(), base_warning: None, began, lapped: began, launched: None, record };
     let status = run.perform(lease_kind, invocation, prepared).unwrap_or_else(|error| {
         run.stream.error(&error);
-        run.record.error = Some(error.code());
+        run.record.error = Some(error.code);
         EXIT_TOOL_FAILURE
     });
     run.record.repeats = match run.record.count_repeats(&ctx.paths) {

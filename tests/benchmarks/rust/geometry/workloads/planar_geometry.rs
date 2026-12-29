@@ -6,7 +6,7 @@ use itertools::{Itertools as _, iproduct};
 use nalgebra::{Point2, Vector2, Vector3};
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, digest, must};
 use rasm_planar_geometry::Region;
 use rasm_planar_geometry::offsets::offset_region;
 use rasm_planar_geometry::paths::{Closure, Polyline, Station, intersections};
@@ -116,7 +116,7 @@ fn rectangle(low: Point2<f64>, high: Point2<f64>) -> Polyline<{ Closure::Closed 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     Case::new(
         iproduct!(Overlap::VARIANTS, VERTICES),
-        |(&overlap, vertices)| Id::new("polyline-boolean", overlap.into(), Size::new(u64::from(vertices), "vertices")),
+        |(&overlap, vertices)| Id::count("polyline-boolean", overlap.into(), vertices, "vertices"),
         |(&overlap, vertices)| {
             let count = f64::from(vertices);
             match overlap {
@@ -146,7 +146,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     )
     .chain(Case::new(
         iproduct!(Outline::VARIANTS, VERTICES),
-        |(&outline, vertices)| Id::new("region-offset", outline.into(), Size::new(u64::from(vertices), "vertices")),
+        |(&outline, vertices)| Id::count("region-offset", outline.into(), vertices, "vertices"),
         |(&outline, vertices)| {
             let outer = f64::from(vertices) * 0.3;
             let radii = match outline {
@@ -188,7 +188,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         iproduct!(Density::VARIANTS, [1_000_u32, 100_000]),
-        |(&density, segments)| Id::new("segment-intersections", density.into(), Size::new(u64::from(segments), "segments")),
+        |(&density, segments)| Id::count("segment-intersections", density.into(), segments, "segments"),
         |(&density, segments)| {
             let right: fn(f64, f64) -> f64 = match density {
                 Density::Sparse => |along, left| 2.5_f64.mul_add((TAU * (along + 0.5) / 64.0).cos(), left),
@@ -220,7 +220,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         iproduct!(Meshing::VARIANTS, [3_u32, 30]),
-        |(&meshing, grid)| Id::new("cdt", meshing.into(), Size::new(u64::from(grid).pow(2), "islands")),
+        |(&meshing, grid)| Id::count("cdt", meshing.into(), u64::from(grid).pow(2), "islands"),
         |(&meshing, grid)| {
             let centers = iproduct!(0..grid, 0..grid).map(|(x, y)| Point2::new(f64::from(x) * PITCH, f64::from(y) * PITCH));
             let boundary = must(Region::new(
@@ -275,7 +275,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         [100_u32, 10_000],
-        |count| Id::new("voronoi", "clipped", Size::new(u64::from(count), "sites")),
+        |count| Id::count("voronoi", "clipped", count, "sites"),
         |count| {
             let side = f64::from(count).sqrt();
             let mut rng = ChaCha8Rng::seed_from_u64(42);

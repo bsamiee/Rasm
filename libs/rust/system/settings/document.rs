@@ -1,10 +1,10 @@
 use core::ops::Range;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use annotate_snippets::{AnnotationKind, Element, Level, Renderer, Snippet};
-use rasm_files::{Publication, optional, write_atomic};
+use rasm_files::{Publication, optional};
 use serde_core::de::DeserializeOwned;
 use serde_core::{Deserialize, Serialize};
 use toml::de::{DeTable, Deserializer};
@@ -60,7 +60,7 @@ impl Document {
 
     pub fn write(path: &Path, publication: Publication, value: &impl Serialize) -> Result<(), DocumentError> {
         let text = toml::to_string(value).map_err(|source| DocumentError::Encode { path: path.to_owned(), source })?;
-        write_atomic(path, publication, |file| file.write_all(text.as_bytes())).map_err(|source| DocumentError::Write { path: path.to_owned(), source })
+        publication.write(path, text.as_bytes()).map_err(|source| DocumentError::Write { path: path.to_owned(), source })
     }
 
     pub(super) fn at(&self, span: Option<Range<usize>>) -> Origin { Origin { document: self.clone(), span } }

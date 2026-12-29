@@ -31,16 +31,13 @@ pub(super) struct Laplacian {
 impl Laplacian {
     pub(super) fn new(ranks: &[Option<NonZero<usize>>], order: usize, edges: &[[usize; 2]]) -> Result<Self, FormError> {
         let rows = |ends: [usize; 2]| ends.map(|node| ranks[node].map(|rank| rank.get() - 1));
-        let entries = edges
-            .iter()
-            .flat_map(|&ends| {
-                let free = rows(ends).into_iter().flatten();
-                free.clone().cartesian_product(free).map(|(row, col)| Pair::new(row, col))
-            })
-            .collect::<Vec<_>>();
-        let (pattern, _) = SymbolicSparseColMat::try_new_from_indices(order, order, &entries)?;
-        drop(entries);
-
+        let diagonal = (0..order).map(|row| Pair::new(row, row));
+        let interior = edges.iter().filter_map(|&ends| {
+            let [first, second] = rows(ends);
+            first.zip(second)
+        });
+        let entries = diagonal.chain(interior.flat_map(|(first, second)| [Pair::new(first, second), Pair::new(second, first)]));
+        let (pattern, _) = SymbolicSparseColMat::try_new_from_indices(order, order, &entries.collect_vec())?;
         let analysis = factorize_symbolic_lu(pattern.as_ref(), LuSymbolicParams::default()).map_err(LuError::from)?;
 
         let slot = |row, col| pattern.col_range(col).start + pattern.row_idx_of_col_raw(col).partition_point(|&entry| entry < row);

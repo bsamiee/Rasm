@@ -35,8 +35,8 @@ fn assert_affine_close(got: Affine, want: Affine, eps: f64) {
 }
 
 fn dxf_text_roundtrip(text: rasm_drawing::text::Text) -> Result<CadDocument, Failure> {
-    let element = Element::Text { text, color: rasm_drawing::Color::Srgb(color::OpaqueColor::BLACK), opacity: NormalizedF64::ONE };
-    let document = AUTHORING.author_layers(vec![visible_layer("Text", vec![element])], mm_unit()?)?;
+    let element = Element::Text { text, color: rasm_drawing::Color::Srgb(color::OpaqueColor::BLACK), .. };
+    let document = AUTHORING.author_layers([visible_layer("Text", vec![element])], mm_unit()?)?;
     roundtrip(Format::Dxf, &document).map_err(Into::into)
 }
 

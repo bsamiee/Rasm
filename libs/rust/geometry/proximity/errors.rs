@@ -3,7 +3,7 @@ use std::sync::nonpoison::Mutex;
 
 use kiddo::kd_tree::ConstructionError;
 use nalgebra::{Isometry3, Point3};
-use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator};
+use nonempty_collections::NEVec;
 use parry3d_f64::shape::ShapeType;
 
 use crate::Assembly;
@@ -39,7 +39,7 @@ impl From<ProximityError> for NEVec<ProximityError> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(super) fn bounded<'point>(points: impl IntoIterator<Item = &'point Point3<f64>>) -> Result<(), ProximityError> {
-    invalid(points.into_iter().enumerate().filter_map(|(index, point)| (!representable(point)).then_some(index)))
+    invalid(points.into_iter().enumerate().filter_map(|(index, point)| (!representable(point)).then_some(index)).collect())
 }
 
 pub(super) fn collect_finite<T>(run: impl FnOnce(&Mutex<Vec<usize>>) -> T) -> Result<T, ProximityError> {
@@ -47,11 +47,9 @@ pub(super) fn collect_finite<T>(run: impl FnOnce(&Mutex<Vec<usize>>) -> T) -> Re
     let output = run(&indices);
     let mut indices = indices.into_inner();
     indices.sort_unstable();
-    NEVec::try_from_vec(indices).map_or(Ok(output), |indices| Err(ProximityError::NonFinite { indices }))
+    invalid(indices).map(|()| output)
 }
 
-pub(super) fn invalid(indices: impl Iterator<Item = usize>) -> Result<(), ProximityError> {
-    indices.try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>).map_or(Ok(()), |indices| Err(ProximityError::NonFinite { indices }))
-}
+pub(super) fn invalid(indices: Vec<usize>) -> Result<(), ProximityError> { NEVec::try_from_vec(indices).map_or(Ok(()), |indices| Err(ProximityError::NonFinite { indices })) }
 
 pub(super) fn representable(point: &Point3<f64>) -> bool { nalgebra::distance_squared(point, &-point).is_finite() }

@@ -96,7 +96,7 @@ impl Launch {
             }
             LaunchTarget::Url(_) => (None, None, Cow::Borrowed(args.as_slice()), None),
         };
-        let environment = Environment::of(start.cwd.clone().or(folder), caller).await?;
+        let (environment, roots) = Environment::of(start.cwd.clone().or(folder), caller).await?;
 
         let specific = match target {
             LaunchTarget::Url(url) if start.language == Language::Javascript => Ok(json!({ "type": "pwa-chrome", "url": url, "webRoot": environment.folder })),
@@ -105,7 +105,7 @@ impl Launch {
                 Ok(json!({ "console": "internalConsole", "subProcess": start.children })),
             LaunchTarget::Program(assembly) if start.language == Language::Dotnet => {
                 fs_err::tokio::metadata(assembly).await?;
-                (assembly.extension() != Some("dll") || environment.has_program("dotnet").await?).ok_or_else(|| Fault::Host { program: assembly.clone(), folder: environment.folder.clone() })?;
+                (assembly.extension() != Some("dll") || environment.locate("dotnet").await?.is_some()).ok_or_else(|| Fault::Host { program: assembly.clone(), folder: environment.folder.clone() })?;
                 Ok(json!({ "console": "internalConsole" }))
             }
             LaunchTarget::Program(_) => Ok(json!({})),
@@ -135,7 +135,7 @@ impl Launch {
 
         let interpreters = interpreter.as_ref().map(|found| [found]);
         let launched = json!({ "program": program, "module": module, "args": arguments, "cwd": environment.folder, "env": env, "python": interpreters });
-        configuration::adapter(start, environment, places, interpreter.as_deref(), program, None, merge(specific, &[launched])).await
+        configuration::adapter(start, environment, roots, places, interpreter.as_deref(), program, None, merge(specific, &[launched])).await
     }
 }
 

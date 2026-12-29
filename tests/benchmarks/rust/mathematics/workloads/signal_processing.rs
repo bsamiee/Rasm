@@ -10,7 +10,7 @@ use ndarray::{Array1, Axis};
 use num_complex::Complex;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, must};
 use rasm_signal_processing::convolution::{Boundary, Product, convolve, deconvolve};
 use rasm_signal_processing::decay::{Decay, Lundeby};
 use rasm_signal_processing::filters::{Direction, Pass, Stage, bands, bank, filter};
@@ -23,7 +23,7 @@ use uom::si::frequency::hertz;
 use uom::si::ratio::ratio;
 use uom::si::time::second;
 
-use super::near_each;
+use super::{digest_f64, near_each};
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -194,7 +194,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             };
             (radix, length)
         }),
-        |(radix, length)| Id::new("fft", radix.into(), Size::new(length.strict_cast::<u64>(), "samples")),
+        |(radix, length)| Id::count("fft", radix.into(), length, "samples"),
         |(_, length)| fourier(length),
         |(input, _)| spectrum(input, Axis(0), []),
         |(input, expected), output| {
@@ -205,14 +205,14 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             let spectral = output.iter().enumerate().map(|(bin, coefficient)| coefficient.norm_sqr() * sides(bin, input.len())).sum::<f64>() / input.len() as f64;
             Refused::near(spectral, energy, 1.0e-10 * energy, "FFT conserves Parseval energy")?;
             near_each(signal(output, Axis(0), input.len(), []).or_refuse("inverse FFT returns the signal")?, input, |exact| 1.0e-9 * (1.0 + exact.abs()), "inverse FFT returns the signal")?;
-            Ok(digest(output.iter().flat_map(|coefficient| [coefficient.re, coefficient.im]).map(f64::to_le_bytes)))
+            Ok(digest_f64(output.iter().flat_map(|coefficient| [coefficient.re, coefficient.im])))
         },
     )
     .map(Case::pooled)
     .chain(
         Case::new(
             iproduct!(Statistic::VARIANTS, [15_usize, 1501]),
-            |(&statistic, frames)| (Id::new("welch", statistic.into(), Size::new(frames.strict_cast::<u64>(), "frames")), Throughput::Elements((frames * SEGMENT.get()).strict_cast::<u64>())),
+            |(&statistic, frames)| (Id::count("welch", statistic.into(), frames, "frames"), Throughput::Elements((frames * SEGMENT.get()).strict_cast::<u64>())),
             |(&statistic, frames)| {
                 let (waveform, transform) = fourier(SEGMENT.get());
                 let mut rng = ChaCha8Rng::seed_from_u64(SEED);
@@ -240,14 +240,14 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Refused::unless(matches!(result.scaling, Scaling::Density) && result.frequencies.len() == periodogram.expected.len(), "Welch keeps the density scaling and bin count")?;
                 result.frequencies.iter().enumerate().try_for_each(|(bin, frequency)| Refused::near(frequency.get::<hertz>(), bin as f64 * width, 1.0e-9, "Welch calibrates every bin"))?;
                 near_each(&result.powers, &periodogram.expected, |exact| 1.0e-8 * (1.0 + exact.abs()), "Welch matches the calibrated analytic power")?;
-                Ok(digest(result.powers.iter().map(|power| power.to_le_bytes())))
+                Ok(digest_f64(result.powers.iter()))
             },
         )
         .map(Case::pooled),
     )
     .chain(Case::new(
         [1024_usize, 131_072],
-        |bins| Id::new("band-power", "octave", Size::new(bins.strict_cast::<u64>(), "bins")),
+        |bins| Id::count("band-power", "octave", bins, "bins"),
         |bins| {
             let width = SAMPLE_RATE / (2 * (bins - 1)) as f64;
             let tone = bins / 3;
@@ -267,12 +267,12 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         |fixture, powers| {
             Refused::equal(powers.len(), fixture.expected.len(), "band power covers every octave")?;
             near_each(powers, &fixture.expected, |exact| 1.0e-9 * (1.0 + exact.abs()), "band sums hold the floor and the known tone")?;
-            Ok(digest(powers.iter().map(|power| power.to_le_bytes())))
+            Ok(digest_f64(powers.iter()))
         },
     ))
     .chain(Case::new(
         iproduct!(Filtering::VARIANTS, SAMPLES),
-        |(&filtering, samples)| Id::new("iir", filtering.into(), Size::new(samples.strict_cast::<u64>(), "samples")),
+        |(&filtering, samples)| Id::count("iir", filtering.into(), samples, "samples"),
         |(&filtering, samples)| match filtering {
             Filtering::Forward => {
                 let series = excitation(samples);
@@ -310,13 +310,13 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 |exact| response.tolerance * (1.0 + exact.abs()),
                 "filter matches the direct-form reference",
             )?;
-            Ok(digest(output.samples.iter().map(|sample| sample.to_le_bytes())))
+            Ok(digest_f64(output.samples.iter()))
         },
     ))
     .chain(
         Case::new(
             SAMPLES,
-            |samples| Id::new("iir", "bank", Size::new(samples.strict_cast::<u64>(), "samples")),
+            |samples| Id::count("iir", "bank", samples, "samples"),
             excitation,
             |series| bank(series, OCTAVE, band([63.0, 8000.0]), ORDER, Direction::Forward),
             |series, output| {
@@ -348,7 +348,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                         let energy = reference.iter().map(|sample| sample * sample).sum::<f64>() / SAMPLE_RATE;
                         Refused::near(passed.energy, energy, 1.0e-7 * energy, "band energy integrates its series").map(|()| passed.energy)
                     })
-                    .process_results(|energies| digest(energies.map(f64::to_le_bytes)))
+                    .process_results(|energies| digest_f64(energies))
             },
         )
         .map(Case::pooled),
@@ -356,7 +356,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     .chain(
         Case::new(
             iproduct!(Inversion::VARIANTS, SAMPLES),
-            |(&inversion, samples)| Id::new("convolution", inversion.into(), Size::new(samples.strict_cast::<u64>(), "samples")),
+            |(&inversion, samples)| Id::count("convolution", inversion.into(), samples, "samples"),
             |(&inversion, samples)| {
                 let taps = samples / 16;
                 let mut rng = ChaCha8Rng::seed_from_u64(SEED);
@@ -391,14 +391,14 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Refused::unless(output.series.rate == recording.excitation.rate && output.series.samples.len() == samples.len() + 2 * padding, "convolution keeps the rate and full length")?;
                 Refused::near(output.lag.get::<second>(), lag, 1.0e-12, "convolution reports its lag")?;
                 iter::zip(output.series.samples.iter(), expected).try_for_each(|(&actual, exact)| Refused::near(actual, exact, 1.0e-8 * peak, "convolution pairs with the direct sum"))?;
-                Ok(digest(output.series.samples.iter().map(|sample| sample.to_le_bytes())))
+                Ok(digest_f64(output.series.samples.iter()))
             },
         )
         .map(Case::pooled),
     )
     .chain(Case::new(
         iproduct!(Acoustics::VARIANTS, SAMPLES),
-        |(&acoustics, samples)| Id::new("decay", acoustics.into(), Size::new(samples.strict_cast::<u64>(), "samples")),
+        |(&acoustics, samples)| Id::count("decay", acoustics.into(), samples, "samples"),
         |(&acoustics, samples)| {
             let reverberation = samples as f64 / SAMPLE_RATE / 2.0;
             let mut rng = ChaCha8Rng::seed_from_u64(SEED);
@@ -443,7 +443,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     )
                 }
             }?;
-            Ok(digest(decay.curve.series.samples.iter().map(|level| level.to_le_bytes())))
+            Ok(digest_f64(decay.curve.series.samples.iter()))
         },
     ))
 }

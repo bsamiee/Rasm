@@ -38,7 +38,7 @@ enum Outcome {
     Drained(BTreeMap<Uuid, u32>),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 struct HandleModel {
     live: BTreeMap<Uuid, u32>,
     ended: BTreeSet<Uuid>,
@@ -49,7 +49,7 @@ impl ReferenceStateMachine for HandleModel {
     type State = Self;
     type Transition = Step;
 
-    fn init_state() -> BoxedStrategy<Self::State> { Just(Self { live: BTreeMap::new(), ended: BTreeSet::new(), outcome: None }).boxed() }
+    fn init_state() -> BoxedStrategy<Self::State> { Just(Self::default()).boxed() }
 
     fn transitions(_: &Self::State) -> BoxedStrategy<Self::Transition> {
         let keys = (0_u8..8).prop_map(uuid_of);
@@ -155,13 +155,15 @@ async fn handle_get_resets_idle_ttl_and_expires_after_exact_retention() -> Resul
 
 #[tokio::test(start_paused = true)]
 async fn ended_history_keeps_64_most_recent_and_evicts_oldest_to_unknown() {
-    let handles = Handles::<Uuid, u8>::new(SignedDuration::from_hours(1), 64, TaskTracker::new());
-    (0_u8..70).for_each(|key| {
+    let evicted = 0_u8..6;
+    let recent = evicted.end..evicted.end + 64;
+    let handles = Handles::<Uuid, u8>::new(SignedDuration::from_hours(1), recent.len(), TaskTracker::new());
+    evicted.clone().chain(recent.clone()).for_each(|key| {
         handles.hold(uuid_of(key), key);
         assert_matches!(handles.take(uuid_of(key)), Ok(value) if value == key, "take returns held value");
     });
-    (0_u8..6).for_each(|old| assert_matches!(handles.get(uuid_of(old)), Err(HandleError::Unknown { .. }), "evicted handle {old} reports Unknown"));
-    (6_u8..70).for_each(|recent| assert_matches!(handles.get(uuid_of(recent)), Err(HandleError::Ended { by: Ending::Closed, .. }), "recent handle {recent} reports Ended"));
+    evicted.for_each(|old| assert_matches!(handles.get(uuid_of(old)), Err(HandleError::Unknown { .. }), "evicted handle {old} reports Unknown"));
+    recent.for_each(|key| assert_matches!(handles.get(uuid_of(key)), Err(HandleError::Ended { by: Ending::Closed, .. }), "recent handle {key} reports Ended"));
 }
 
 prop_state_machine! {

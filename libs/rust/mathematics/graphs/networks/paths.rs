@@ -197,10 +197,7 @@ where N: Copy + Ord + Hash
                         Incoming => edge.source(),
                     };
                     let before = nodes.get(&next);
-                    let searchable = !matches!((radius, before), (None, Some(_)));
-                    (next != source && next != node && searchable).then_some((position, edge, next, before))
-                })
-                .filter_map(|(position, edge, next, before)| {
+                    (next != source && next != node && !matches!((radius, before), (None, Some(_)))).then_some(())?;
                     let spent = cost(edge);
                     let (arrival, covered) = (distance + spent.get(), spanned + extent(edge, spent).get());
                     let plateau = arrival <= distance && before.and_then(|prior| prior.least_extent).is_some_and(|known| known <= covered);

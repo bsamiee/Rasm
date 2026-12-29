@@ -11,9 +11,8 @@ use proptest::{prop_assert, property_test};
 use rasm_drawing::views::{Body, Class, Edge, EdgeKind, Projection, strokes};
 use rasm_drawing::{Element, Visibility};
 use rstest::rstest;
-use typed_floats::as_const;
 
-use super::{TOLERANCE, body_area, box_solid, class_length, move_solid, quad_surface, rigid_motion, square_projection, unit_cube, view};
+use super::{TOLERANCE, body_area, box_solid, class_length, move_solid, occlusion_view, quad_surface, rigid_motion, square_projection, unit_cube, view};
 use crate::{Failure, line_path, pen};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -136,12 +135,8 @@ fn occluding_front_cube_splits_rear_wall_and_hides_occluded_spans() -> Result<()
 
 #[test]
 fn surface_in_front_of_near_plane_does_not_occlude_visible_cube() -> Result<(), Failure> {
-    let tolerance = as_const!(StrictlyPositiveFinite, 0.05);
     let out_of_frustum_quad = quad_surface([[-2.0, -2.0, 3.025], [2.0, -2.0, 3.025], [2.0, 2.0, 3.025], [-2.0, 2.0, 3.025]])?;
-    let cube = box_solid([-0.5, -0.5, 0.0], [1.0, 1.0, 1.0])?;
-    let eye = Isometry3::look_at_rh(&Point3::new(0.0, 0.0, 5.0), &Point3::origin(), &Vector3::y());
-    let proj = square_projection(2.0, 2.0, 10.0);
-    let view = view(eye, proj, [Body::Surface(out_of_frustum_quad), Body::Solid(cube)], tolerance)?;
+    let view = occlusion_view(out_of_frustum_quad)?;
 
     let got_faces = view.faces()?;
     assert_abs_diff_eq!(body_area(&got_faces, 0), 0.0, epsilon = 1.0e-3);

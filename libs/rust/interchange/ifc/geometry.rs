@@ -1,6 +1,5 @@
 use core::{iter, ptr};
 use std::borrow::Cow;
-use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -14,8 +13,8 @@ use parry3d_f64::shape::{Polyline, TriMesh, TriMeshBuilderError, TriMeshFlags};
 use pcd_rs::{DynReader, DynRecord, Field, Rgb};
 use serde::de::{self, Deserializer, IntoDeserializer as _, Visitor};
 use serde::{Deserialize, Serialize};
+use serde_with::DeserializeAs;
 use serde_with::base64::Base64;
-use serde_with::{DeserializeAs, serde_as};
 use strict_num::NormalizedF32;
 use validated::Validated;
 
@@ -194,50 +193,38 @@ struct PointArray {
     colors: Option<Vec<[f32; 3]>>,
 }
 
-struct BlobBytes;
+struct Blob<'bytes>(Cow<'bytes, [u8]>);
 
-impl<'de: 'bytes, 'bytes> DeserializeAs<'de, Cow<'bytes, [u8]>> for BlobBytes {
-    fn deserialize_as<D>(deserializer: D) -> Result<Cow<'bytes, [u8]>, D::Error>
+impl<'de: 'bytes, 'bytes> Deserialize<'de> for Blob<'bytes> {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where D: Deserializer<'de> {
         struct BlobVisitor;
         impl<'de> Visitor<'de> for BlobVisitor {
-            type Value = Cow<'de, [u8]>;
+            type Value = Blob<'de>;
 
             fn expecting(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { formatter.write_str("raw bytes or a base64 string") }
 
             fn visit_borrowed_bytes<E>(self, v: &'de [u8]) -> Result<Self::Value, E>
             where E: de::Error {
-                Ok(Cow::Borrowed(v))
+                Ok(Blob(Cow::Borrowed(v)))
             }
 
             fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
             where E: de::Error {
-                <Base64 as DeserializeAs<'_, Vec<u8>>>::deserialize_as(v.into_deserializer()).map(Cow::Owned)
+                <Base64 as DeserializeAs<'_, Vec<u8>>>::deserialize_as(v.into_deserializer()).map(|bytes| Blob(Cow::Owned(bytes)))
             }
         }
         deserializer.deserialize_any(BlobVisitor)
     }
 }
 
-#[serde_as]
 #[derive(Deserialize)]
 struct PointBase64<'bytes> {
     #[serde(borrow)]
-    #[serde_as(as = "BlobBytes")]
-    positions: Cow<'bytes, [u8]>,
+    positions: Blob<'bytes>,
     #[serde(borrow)]
-    #[serde_as(as = "Option<BlobBytes>")]
-    colors: Option<Cow<'bytes, [u8]>>,
+    colors: Option<Blob<'bytes>>,
 }
-
-#[cfg(feature = "pcd")]
-#[serde_as]
-#[derive(Deserialize)]
-struct PointCloud<'bytes>(
-    #[serde(borrow)]
-    #[serde_as(as = "BlobBytes")]
-    Cow<'bytes, [u8]>,
-);
 
 #[cfg(feature = "pcd")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::IntoStaticStr, strum::Display)]
@@ -263,7 +250,7 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
     }
     fn triples<T>(node: &Composed, bytes: &[u8], value: impl Fn([f32; 3]) -> T) -> Result<Vec<T>, IfcError> {
         let refused = |reason| IfcError::Attribute { node: node.path.clone(), attribute: POINT_ARRAY_BASE64.into(), reason };
-        let (words, loose_bytes) = bytes.as_chunks::<4>();
+        let (words, loose_bytes) = bytes.as_chunks::<{ size_of::<f32>() }>();
         loose_bytes.is_empty().ok_or_else(|| refused(Fault::Partial { count: bytes.len() }))?;
         let (vectors, loose_words) = words.as_chunks::<3>();
         loose_words.is_empty().ok_or_else(|| refused(Fault::Partial { count: words.len() }))?;
@@ -283,7 +270,7 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
 
     #[cfg(feature = "pcd")]
     fn point_cloud(node: &Composed, value: &Value) -> Result<Option<Shape>, NEVec<IfcError>> {
-        let PointCloud(bytes) = schemas::decode(node, POINT_CLOUD_BASE64, value)?;
+        let Blob(bytes) = schemas::decode(node, POINT_CLOUD_BASE64, value)?;
         let failed = |source| IfcError::Cloud { node: node.path.clone(), source };
         let absent = |field| IfcError::Attribute { node: node.path.clone(), attribute: POINT_CLOUD_BASE64.into(), reason: Fault::Column(field) };
         let reader = DynReader::from_bytes(&bytes).map_err(failed)?;
@@ -315,9 +302,9 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
         points.map(Points::shape).ok()
     }
     let point_array = |node: &Composed, value: &Value| -> Result<_, NEVec<IfcError>> {
-        let PointBase64 { positions, colors } = schemas::decode(node, POINT_ARRAY_BASE64, value)?;
+        let PointBase64 { positions: Blob(positions), colors } = schemas::decode(node, POINT_ARRAY_BASE64, value)?;
         let xyz = Validated::from(triples(node, &positions, |position| Point3::from(position.map(f64::from))));
-        let rgb = Validated::from(colors.as_deref().map(|bytes| triples(node, bytes, core::convert::identity)).transpose());
+        let rgb = Validated::from(colors.as_ref().map(|Blob(bytes)| triples(node, bytes, core::convert::identity)).transpose());
         let (xyz, rgb) = xyz.map2(rgb, |xyz, rgb| (xyz, rgb)).ok()?;
         cloud(node, POINT_ARRAY_BASE64, xyz, rgb).map_err(NEVec::new)
     };
@@ -389,44 +376,30 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
         }
     };
 
-    let mut placements = HashMap::new();
-    let mut rejected_placements = HashSet::new();
-    let mut placement_errors = Vec::new();
-    let mut place = |node: &Composed| {
-        let needed = match placements.entry(ptr::from_ref(node)) {
-            Entry::Vacant(vacant) if !rejected_placements.contains(vacant.key()) => Some(vacant),
-            Entry::Occupied(_) | Entry::Vacant(_) => None,
-        };
-        needed.into_iter().for_each(|vacant| match own(node) {
-            Validated::Good(placed) => _ = vacant.insert(placed),
-            Validated::Fail(errors) => {
-                rejected_placements.insert(*vacant.key());
-                placement_errors.extend(errors);
-            }
-        });
-    };
-    chains.iter().flat_map(|(_, root, chain)| chain.iter().copied().chain([*root])).for_each(&mut place);
-
+    let ancestors = chains.iter().flat_map(|(_, root, chain)| chain.iter().copied().chain([*root])).map(|node| (ptr::from_ref(node), node)).collect::<IndexMap<_, _>>();
     let mut decoded = IndexMap::new();
+    let mut shapes = HashMap::new();
     let mut shape_errors = Vec::new();
     let mut refused = |errors: NEVec<IfcError>| {
         shape_errors.extend(errors);
         None
     };
-    let shapes = reached(chains.iter().map(|&(_, root, _)| root), ptr::from_ref, |node| node.children.values().map(Arc::as_ref))
-        .filter_map(|node| {
-            place(node);
-            let indices = forms.map(|(id, decode)| {
-                let value = node.attributes.get(id)?;
-                let entry = decoded.entry((id, Arc::as_ptr(value)));
-                let index = entry.index();
-                entry.or_insert_with(|| decode(node, value).unwrap_or_else(&mut refused)).as_ref().map(|_| index)
-            });
-            indices.iter().any(Option::is_some).then_some((ptr::from_ref(node), indices))
-        })
-        .collect::<HashMap<_, _>>();
-    placement_errors.extend(shape_errors);
-    NEVec::try_from_vec(placement_errors).map_or(Ok(()), Err)?;
+    let descendants = reached(chains.iter().map(|&(_, root, _)| root), ptr::from_ref, |node| node.children.values().map(Arc::as_ref)).inspect(|&node| {
+        let indices = forms.map(|(id, decode)| {
+            let value = node.attributes.get(id)?;
+            let entry = decoded.entry((id, Arc::as_ptr(value)));
+            let index = entry.index();
+            entry.or_insert_with(|| decode(node, value).unwrap_or_else(&mut refused)).as_ref().map(|_| index)
+        });
+        shapes.extend(indices.iter().any(Option::is_some).then_some((ptr::from_ref(node), indices)));
+    });
+    let placements = ancestors
+        .values()
+        .copied()
+        .chain(descendants.filter(|&node| !ancestors.contains_key(&ptr::from_ref(node))))
+        .map(|node| own(node).map(|placement| (ptr::from_ref(node), placement)))
+        .collect::<Validated<HashMap<_, _>, _>>();
+    let placements = placements.map2(NEVec::try_from_vec(shape_errors).map_or(Validated::Good(()), Validated::Fail), |placements, ()| placements).ok()?;
 
     let placed = |(inherited, inherited_alpha): &(Placement, Option<f32>), node: &Composed| {
         let (local, diffuse, opacity, material, shown) = &placements[&ptr::from_ref(node)];
@@ -470,15 +443,20 @@ pub fn shape_attribute(node: &Path, shape: &Shape) -> Result<(Box<str>, Option<V
         Shape::Mesh(mesh) => Mesh { points: mesh.vertices().iter().map(Vector::to_array).collect(), face_vertex_indices: mesh.indices().as_flattened().to_vec() }.encode(node),
         Shape::Curve(curve) => {
             let mut segments = curve.segments();
-            let (points, curve_vertex_counts) = curve.indices().chunk_by(|left, right| left[1] == right[0]).try_fold((Vec::new(), Vec::new()), |(mut points, mut counts), run| {
-                let count = run.len() + 1;
-                counts.push(u32::try_from(count).map_err(|source| IfcError::Vertices { node: node.clone(), count, source })?);
-                let mut run = segments.by_ref().take(run.len()).peekable();
-                points.extend(run.peek().map(|segment| segment.a.to_array()));
-                points.extend(run.map(|segment| segment.b.to_array()));
-                Ok::<_, IfcError>((points, counts))
-            })?;
-            Curves { points, curve_vertex_counts: matches!(&curve_vertex_counts, [_, _, ..]).then_some(curve_vertex_counts) }.encode(node)
+            let mut points = Vec::with_capacity(curve.indices().len() + 1);
+            let curve_vertex_counts = curve
+                .indices()
+                .chunk_by(|left, right| left[1] == right[0])
+                .map(|run| {
+                    let count = run.len() + 1;
+                    let count = u32::try_from(count).map_err(|source| IfcError::Vertices { node: node.clone(), count, source })?;
+                    let mut run = segments.by_ref().take(run.len()).peekable();
+                    points.extend(run.peek().map(|segment| segment.a.to_array()));
+                    points.extend(run.map(|segment| segment.b.to_array()));
+                    Ok::<_, IfcError>(count)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Curves { points, curve_vertex_counts: matches!(&curve_vertex_counts, deref!([_, _, ..])).then_some(curve_vertex_counts) }.encode(node)
         }
         Shape::Points(points) => PointArray {
             positions: points.positions.iter().map(|position| position.coords.into()).collect(),

@@ -4,14 +4,13 @@ use std::collections::BTreeSet;
 
 use itertools::Itertools as _;
 use petgraph::Undirected;
-use petgraph::graphmap::UnGraphMap;
 use petgraph::unionfind::UnionFind;
 use petgraph::visit::{EdgeRef as _, GraphProp, NodeIndexable as _};
 use rustworkx_core::steiner_tree::{SteinerTreeResult, steiner_tree};
 use typed_floats::tf64::PositiveFinite;
 use validated::Validated;
 
-use super::{Network, NetworkError, Topology};
+use super::{Network, NetworkError, Topology, undirected};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -43,13 +42,8 @@ where
 {
     let topology = Topology::new(graph);
     let located = terminals.into_iter().map(|node| *node.borrow()).map(|node| topology.locate(node).map(|_| node)).collect::<Validated<BTreeSet<_>, _>>().ok().map_err(NetworkError::Refused)?;
-    let mut network = UnGraphMap::<_, _>::new();
-    topology.nodes.into_iter().for_each(|node| {
-        network.add_node(node);
-    });
-    let links =
-        graph.edge_references().map(|edge| (cmp::minmax(edge.source(), edge.target()), (cost(edge), edge.id()))).into_grouping_map().min().into_iter().sorted_unstable_by_key(|&(ends, _)| ends);
-    network.extend(links.map(|([source, target], edge)| (source, target, edge)));
+    let links = graph.edge_references().map(|edge| (cmp::minmax(edge.source(), edge.target()), (cost(edge), edge.id()))).into_grouping_map().min();
+    let network = undirected(topology.nodes, links);
     let tree = steiner_tree(&network, &located.into_iter().collect::<Vec<_>>(), |edge| Ok::<f64, !>(edge.weight().0.get())).into_ok();
     Ok(tree.map(|SteinerTreeResult { used_edge_endpoints, .. }| used_edge_endpoints.into_iter().map(|(source, target)| network[(network.from_index(source), network.from_index(target))].1).collect()))
 }

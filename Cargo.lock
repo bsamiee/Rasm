@@ -8202,6 +8202,7 @@ dependencies = [
  "sysexits",
  "thiserror 2.0.27",
  "tokio",
+ "tokio-stream",
  "tokio-util",
  "tracing",
  "url",
@@ -13202,10 +13203,10 @@ dependencies = [
  "proptest",
  "rand 0.10.5",
  "rasm-stats",
+ "rasm-testing",
  "rayon",
  "rstest",
  "serde_json",
- "serde_path_to_error",
  "typed_floats",
 ]
 
@@ -13239,6 +13240,7 @@ dependencies = [
  "opentelemetry-resource-detectors",
  "opentelemetry-semantic-conventions",
  "opentelemetry_sdk",
+ "rasm-files",
  "serde",
  "serde_json",
  "serde_with",
@@ -13290,8 +13292,11 @@ dependencies = [
 name = "rasm-testing"
 version = "0.0.0"
 dependencies = [
- "futures",
+ "futures-util",
  "nix 0.32.0",
+ "serde_core",
+ "serde_json",
+ "serde_path_to_error",
  "spin 0.12.3",
  "tempfile",
  "thiserror 2.0.27",
@@ -13324,6 +13329,7 @@ dependencies = [
  "futures-core",
  "futures-util",
  "i_overlay",
+ "imbl",
  "indexmap 2.15.0",
  "itertools 0.16.0",
  "jiff 1.1.1",
@@ -13534,6 +13540,7 @@ dependencies = [
  "jiff 1.1.1",
  "msoffice-crypto",
  "proptest",
+ "rasm-testing",
  "rasm-workbooks",
  "roxmltree",
  "rstest",

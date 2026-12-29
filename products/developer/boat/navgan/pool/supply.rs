@@ -59,19 +59,16 @@ fn inventory<'state>(state: &'state ProjectState, requirements: &Requirements, n
     })
 }
 
-pub(super) fn available(state: &ProjectState, requirements: &Requirements, now: u64) -> usize {
-    inventory(state, requirements, now, |_| false).filter(|(_, slot)| slot.ready() || matches!(slot, Slot::Incoming(_))).count()
+pub(super) fn lacks(state: &ProjectState, requirements: &Requirements, now: u64, requested: usize) -> bool {
+    inventory(state, requirements, now, |_| false).filter(|(_, slot)| slot.ready() || matches!(slot, Slot::Incoming(_))).take(requested).count() < requested
 }
 
 pub(super) fn needed(state: &ProjectState, requirements: &Requirements, member: &Member, now: u64) -> bool {
     let live = inventory(state, requirements, now, |_| false).collect_vec();
     let ready = live.iter().filter(|(_, slot)| slot.ready()).count();
-    let missing = state.waiting(requirements, now).saturating_sub(ready);
-    let incoming = live.iter().filter_map(|&(candidate, slot)| slot.try_as_incoming().map(|phase| (candidate, phase)));
-    let step = incoming.clone().find_map(|(candidate, step)| {
-        let same_claim = candidate.bringing_up.as_ref().zip(member.bringing_up.as_ref()).is_some_and(|(current, original)| current.same_generation(original));
-        (candidate.create_key == member.create_key && same_claim).then_some(step)
-    });
+    let missing = state.uncovered(requirements, now, state.live_requests()).saturating_sub(ready);
+    let incoming = live.iter().filter_map(|&(candidate, slot)| Some((candidate, slot.try_as_incoming()?)));
+    let step = incoming.clone().find_map(|(candidate, step)| candidate.same_claim(member).then_some(step));
     match step {
         Some(Step::Checking) => {
             let arrived = incoming.clone().filter(|(candidate, _)| candidate.id.is_some()).count();
@@ -92,7 +89,7 @@ pub(crate) fn active<'state>(state: &'state ProjectState, project: &Definition, 
         .collect()
 }
 
-pub(super) fn is_due(state: &ProjectState, pool: &Pool<'_>, now: u64) -> bool {
+pub(crate) fn is_due(state: &ProjectState, pool: &Pool<'_>, now: u64) -> bool {
     state.members.iter().any(|member| member.deletion().is_some() && !member.busy()) || {
         let plan = plan(state, pool, None, now);
         plan.launch > 0 || !plan.renew.is_empty() || !plan.discard.is_empty()
@@ -232,15 +229,11 @@ fn swept(pool: &Pool<'_>, state: &mut ProjectState, listed: Option<&BTreeMap<&st
 
 pub(crate) fn replenish(pool: &Pool<'_>, lock: File) -> Result<(), AppError> {
     let listed_at = system::now_ms();
-    let listed = wait::retry(|| pool.provider.sandboxes([(LABEL_PROJECT, pool.project.name.as_str())], None).collect::<Result<Vec<_>, _>>());
+    let listed = wait::retry(|| pool.provider.sandboxes([(LABEL_PROJECT, pool.project.name.as_str())], None).collect::<Result<Vec<_>, _>>())
+        .inspect_err(|error| output::note(format_args!("cannot list the sandboxes, skipping ordinary cleanup: {error}")))
+        .ok();
     let by_id = listed.iter().flatten().map(|sandbox| (sandbox.id.as_str(), sandbox)).collect();
-    let observed = match &listed {
-        Ok(_) => Some(&by_id),
-        Err(error) => {
-            output::note(format_args!("cannot list the sandboxes, skipping ordinary cleanup: {error}"));
-            None
-        }
-    };
+    let observed = listed.as_ref().map(|_| &by_id);
     let (launch, renew, discard, ttl) = pool.store.update(|state| {
         let now = system::now_ms();
         let spent = swept(pool, state, observed, listed_at, now);
@@ -291,18 +284,18 @@ fn start(pool: &Pool<'_>, member: &Member) -> Result<(), AppError> {
     let (started, began) = (Timestamp::now(), Instant::now());
     let brought = provision::provision(pool, member).map_err(AppError::from);
     let failure = brought.as_ref().err();
-    let error = failure.map(|failed| failed.message().to_owned());
+    let error = failure.map(|failed| failed.message.as_str());
     let spent = failure.is_some_and(|failed| matches!(failed.cause.as_ref(), Failure::Pool(PoolError::StartsSpent { .. })));
     let (held, reason, day) = pool.store.try_update(|state| {
         let now = system::now_ms();
-        let reason = match error.as_ref() {
+        let reason = match error {
             Some(message) => {
-                (!spent).then(|| state.refusal = Some(Refusal { at: now, message: message.clone(), requirements: Some(pool.requirements.clone()) }));
+                (!spent).then(|| state.refusal = Some(Refusal { at: now, message: message.to_owned(), requirements: Some(pool.requirements.clone()) }));
                 Some(Removal::StartFailed)
             }
             None => (matches!(brought, Ok(None)) || !needed(state, &pool.requirements, member, now)).then_some(Removal::Unneeded),
         };
-        let held = state.claim_mut(&member.create_key).ok_or(PoolError::NoLease)?;
+        let held = state.claim_mut(member).ok_or(PoolError::NoLease)?;
         held.bringing_up = reason.map(|_| BringingUp::new(Step::Deleting, now));
         Ok::<_, PoolError>((held.clone(), reason, state.limits_cache.as_ref().and_then(|limits| limits.starts?.day)))
     })?;

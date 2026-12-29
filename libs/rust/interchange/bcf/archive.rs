@@ -10,6 +10,8 @@ use sha2::digest::Output;
 use sha2::{Digest as _, Sha256};
 use typed_path::{CheckedPathError, Utf8UnixPath, Utf8UnixPathBuf};
 use validated::Validated;
+use xot::output::xml::{Declaration, Parameters};
+use xot::{Node, Xot};
 use zip::result::ZipError;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZIP64_BYTES_THR, ZipArchive, ZipWriter};
@@ -99,8 +101,9 @@ impl<R: Read + Seek> ReadEntry for ArchiveReader<R> {
 
 pub(crate) enum EntryContents<'content> {
     Directory,
-    Bytes { bytes: &'content [u8], digest: Option<Output<Sha256>>, method: CompressionMethod },
-    Xml(&'content mut dyn FnMut(&mut Vec<u8>) -> Result<(), BcfError>),
+    Document(&'content [u8]),
+    Image { bytes: &'content [u8], digest: Output<Sha256> },
+    Xml { tree: &'content Xot, document: Node },
 }
 
 pub(crate) struct ArchiveWriter<W: Write + Seek> {
@@ -120,21 +123,22 @@ impl<W: Write + Seek> WriteEntry for ArchiveWriter<W> {
         let entry = path.as_str();
         let file = match contents {
             EntryContents::Directory => None,
-            EntryContents::Bytes { bytes, digest, method } => Some((bytes, digest, method)),
-            EntryContents::Xml(encode) => {
+            EntryContents::Document(bytes) => Some((bytes, None, CompressionMethod::Deflated)),
+            EntryContents::Image { bytes, digest } => Some((bytes, Some(digest), CompressionMethod::Stored)),
+            EntryContents::Xml { tree, document } => {
                 self.xml.clear();
-                encode(&mut self.xml)?;
+                let parameters = Parameters { declaration: Some(Declaration { encoding: Some("UTF-8".to_owned()), standalone: None }), ..Parameters::default() };
+                tree.serialize_xml_write(parameters, document, &mut self.xml).map_err(|source| BcfError::Xml { entry: entry.into(), source })?;
                 Some((self.xml.as_slice(), None, CompressionMethod::Deflated))
             }
         };
         let error = archive_error(entry);
+        let duplicate = |collision| BcfError::Duplicate { entry: entry.into(), collision };
         match (self.written.entry(entry.to_ascii_lowercase()), file) {
-            (Entry::Occupied(_), None) => Err(BcfError::Duplicate { entry: entry.into(), collision: Collision::Name }),
-            (Entry::Occupied(previous), Some((content, digest, _))) => match previous.get() {
-                Some(previous) if *previous == digest.unwrap_or_else(|| Sha256::digest(content)) => Ok(()),
-                Some(_) => Err(BcfError::Duplicate { entry: entry.into(), collision: Collision::Content }),
-                None => Err(BcfError::Duplicate { entry: entry.into(), collision: Collision::Name }),
-            },
+            (Entry::Occupied(written), supplied) => {
+                let (previous, (content, digest, _)) = written.get().as_ref().zip(supplied).ok_or_else(|| duplicate(Collision::Name))?;
+                (*previous == digest.unwrap_or_else(|| Sha256::digest(content))).ok_or_else(|| duplicate(Collision::Content))
+            }
             (Entry::Vacant(vacant), None) => {
                 self.zip.add_directory(entry, SimpleFileOptions::DEFAULT).map_err(error)?;
                 vacant.insert(None);

@@ -42,7 +42,7 @@ fn layouts_drawing_and_pages_roundtrip_sheet_viewports_and_sheet_set_fields() ->
         ..
     };
 
-    let input = vec![(Arc::from("Sheet1"), page)];
+    let input = [(Arc::from("Sheet1"), page)];
     let mut doc = author_pages(input.clone(), &AUTHORING)?;
     let database = SheetSetDatabase::from_bytes(&sheet_set(&doc, "Project Set", "plan.dwg", &input).to_bytes())?;
 
@@ -81,7 +81,7 @@ fn multiple_viewports_roundtrip_independent_placements_clips_and_frozen_layers(#
         ],
         ..
     };
-    let mut doc = author_pages(vec![(Arc::from("Composite"), page)], &AUTHORING).map_err(Failure::from)?;
+    let mut doc = author_pages([(Arc::from("Composite"), page)], &AUTHORING).map_err(Failure::from)?;
     let out = project_pages(&mut doc, &PROJECTION, None).map_err(Failure::from)?;
     let [(name, projected_page)] = out.as_array().ok_or_else(|| TestCaseError::fail("one paper layout"))?;
     prop_assert_eq!(name.as_ref(), "Composite");
@@ -220,6 +220,6 @@ fn authoring_refuses_multi_contour_viewport_clip() -> Result<(), Failure> {
         viewports: vec![pages::Viewport { boundary: Some(multi), placement: Placement::default(), scale: pages::Scale { paper: NonZero::<u32>::MIN, model: NonZero::<u32>::MIN }, layers: Vec::new() }],
         ..
     };
-    assert_refused(author_pages(vec![(Arc::from("Bad"), bad_page)], &AUTHORING), Refusal::Boundary);
+    assert_refused(author_pages([(Arc::from("Bad"), bad_page)], &AUTHORING), Refusal::Boundary);
     Ok(())
 }

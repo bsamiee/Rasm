@@ -94,7 +94,7 @@ arc-swap.workspace                           = true
 cargo_metadata.workspace                     = true
 cavalier_contours.workspace                  = true
 clap.workspace                               = true
-derive_more.workspace                        = true
+derive_more                                  = { workspace = true, features = ["deref"] }
 fs-err                                       = { workspace = true, features = ["tokio"] }
 futures.workspace                            = true
 itertools.workspace                          = true
@@ -113,11 +113,11 @@ serde_path_to_error.workspace                = true
 strum.workspace                              = true
 taraz-auxiliary.workspace                    = true
 thiserror.workspace                          = true
-tokio.workspace                              = true
-tokio-stream.workspace                       = true
-tokio-util.workspace                         = true
+tokio                                        = { workspace = true, features = ["fs", "macros", "rt-multi-thread", "sync"] }
+tokio-stream                                 = { workspace = true, features = ["sync"] }
+tokio-util                                   = { workspace = true, features = ["rt"] }
 tracing.workspace                            = true
-uuid.workspace                               = true
+uuid                                         = { workspace = true, features = ["v4"] }
 validated.workspace                          = true
 walkdir.workspace                            = true
 xot.workspace                                = true

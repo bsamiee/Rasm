@@ -56,19 +56,18 @@ impl Binding<'_> {
         mut options: XlsxRecalculateOptions,
         edits: impl IntoIterator<Item = (RecordId, FieldId, LiteralValue)>,
     ) -> Result<(XlsxRecalculateResult, Changes), RevisionError> {
-        let (key_column, key) = self.key;
+        let (_, key) = self.key;
         let original = &self.acknowledged;
-        let sheet = original.sheet_of(key)?;
+        let (sheet, identity) = original.unique(key)?;
         let table = original.sheet(sheet)?;
-        let identity = &table.fields[&key];
-        (identity.unique && workspace.field(sheet, key)?.unique).ok_or(ModelError::Field { field: key, reason: crate::FieldViolation::NotUnique })?;
+        workspace.field(sheet, key)?.unique.ok_or(ModelError::Field { field: key, reason: crate::FieldViolation::NotUnique })?;
         let mapped = || iter::chain(self.inputs, self.outputs).copied();
         let bindings = || iter::once(self.key).chain(mapped());
         let mut columns = HashSet::new();
         bindings().try_for_each(|(column, field)| {
-            let kind = &original.scalar(sheet, field)?.kind;
+            let kind = &original.field(sheet, field)?.scalar(field)?.kind;
             (!kind.computed()).ok_or(ModelError::Field { field, reason: crate::FieldViolation::Computed })?;
-            (workspace.scalar(sheet, field)?.kind == *kind).ok_or(ModelError::Field { field, reason: crate::FieldViolation::Definition })?;
+            (workspace.field(sheet, field)?.scalar(field)?.kind == *kind).ok_or(ModelError::Field { field, reason: crate::FieldViolation::Definition })?;
             columns.insert(column).ok_or(RevisionError::Column(column))
         })?;
         let readback = Import::new(bindings())?;
@@ -100,40 +99,42 @@ impl Binding<'_> {
             });
             Ok::<_, RevisionError>(())
         };
-        (original.revision() != workspace.revision()).then(|| workspace.rows(sheet)?.try_for_each(&mut propose)).transpose()?;
+        (original.revision != workspace.revision).then(|| workspace.rows(sheet)?.try_for_each(&mut propose)).transpose()?;
 
         // --- [WORKSHEET_ROWS]
 
         options.require_complete |= !self.outputs.is_empty();
         let mut native = Workbook::open_preserving(source.clone(), options).map_err(WorkbooksError::from)?;
         let system = native.engine().config.date_system;
-        let resolve_key = |entry| match entry {
-            Some((field, value)) if field == key => original.find(key, identity.kind.result(value, system)),
-            _ => Ok(None),
-        };
-        let area = Dimensions { start: (*self.rows.start(), 0), end: (*self.rows.end(), u32::MAX) };
-        let observed_columns = iter::once(key_column).chain(proposals.keys().filter_map(|(_, field)| inputs.get(field).copied())).collect::<HashSet<_>>();
-        let mut records = IndexMap::new();
-        {
-            let mut before = open_workbook_auto_from_rs(Cursor::new(source)).map_err(WorkbooksError::from)?;
-            let cells = crate::reading::cells(&mut before, self.worksheet, Some(area))?.filter(|cell| match cell {
-                Ok(cell) => observed_columns.contains(&cell.get_position().1),
-                Err(_) => true,
-            });
-            let mut capture = |record: RecordId, row: u32, values: std::vec::IntoIter<(FieldId, LiteralValue)>| {
-                records.insert(record, row).map_or(Ok(()), |first| Err(ModelError::DuplicateKey { field: key, first: first.saturating_cast(), row: row.saturating_cast() }))?;
-                values.for_each(|(field, value)| {
-                    drop(proposals.get_mut(&(record, field)).and_then(|(_, observed)| observed.replace(value)));
-                });
-                Ok::<_, RevisionError>(())
+        let resolve = |entry: Result<(u32, Vec<(FieldId, LiteralValue)>), ConversionError>| {
+            available()?;
+            let (row, values) = entry?;
+            let mut values = values.into_iter();
+            let record = match values.next() {
+                Some((field, value)) if field == key => original.find(key, identity.result(value, system))?,
+                _ => None,
             };
-            readback.cells(cells, Coverage::Overlay(None)).try_for_each(|row| {
-                available()?;
-                let (row, values) = row?;
-                let mut values = values.into_iter();
-                resolve_key(values.next())?.map_or(Ok(()), |record| capture(record, row, values))
-            })?
+            Ok::<_, RevisionError>((row, record, values))
         };
+        let observed_columns = proposals.keys().filter_map(|(_, field)| inputs.get(field).copied()).collect::<HashSet<_>>();
+        let mut records = IndexMap::new();
+        let mut capture = |record, row: u32, values: std::vec::IntoIter<(FieldId, LiteralValue)>| {
+            records.insert(record, row).map_or(Ok(()), |first| Err(ModelError::DuplicateKey { field: key, first: first.saturating_cast(), row: row.saturating_cast() }))?;
+            values.for_each(|(field, value)| {
+                drop(proposals.get_mut(&(record, field)).and_then(|(_, observed)| observed.replace(value)));
+            });
+            Ok::<_, RevisionError>(())
+        };
+        self.visit(
+            &source,
+            &readback,
+            |_, column| observed_columns.contains(&column),
+            |entry| {
+                let (row, record, values) = resolve(entry)?;
+                record.map_or(Ok(()), |record| capture(record, row, values))
+            },
+        )?;
+        drop(source);
 
         // --- [EDITS]
 
@@ -190,26 +191,15 @@ impl Binding<'_> {
         let changes = workspace.try_edit(|draft| {
             let mut expected = records.iter().map(|(&record, &row)| (record, row)).peekable();
             let mut remaining = records.values().copied().peekable();
-            let mut after = open_workbook_auto_from_rs(Cursor::new(revision.bytes.as_slice())).map_err(WorkbooksError::from)?;
-            let mut tracked = |row| {
+            let tracked = |row, _| {
                 _ = remaining.peeking_take_while(|&at| at < row).count();
                 remaining.peek() == Some(&row)
             };
-            let cells = crate::reading::cells(&mut after, self.worksheet, Some(area))?.filter(|cell| match cell {
-                Ok(cell) => {
-                    let (row, column) = cell.get_position();
-                    column == key_column || tracked(row)
-                }
-                Err(_) => true,
-            });
-            readback.cells(cells, Coverage::Overlay(None)).try_for_each(|row| {
-                available()?;
-                let (row, values) = row?;
-                let mut values = values.into_iter().peekable();
-                let observed = resolve_key(values.next())?;
+            self.visit(&revision.bytes, &readback, tracked, |entry| {
+                let (row, observed, values) = resolve(entry)?;
                 match (expected.next_if(|&(_, at)| at <= row), observed) {
                     (None, None) => Ok(()),
-                    (Some((record, at)), Some(id)) if (record, at) == (id, row) => update(draft, record, row, values),
+                    (Some((record, at)), Some(id)) if (record, at) == (id, row) => update(draft, record, row, values.peekable()),
                     (Some((record, at)), _) => Err(RevisionError::KeyChanged { record, row: at }),
                     (None, Some(record)) => Err(RevisionError::KeyChanged { record, row }),
                 }
@@ -220,6 +210,25 @@ impl Binding<'_> {
         })?;
         self.acknowledged = workspace.clone();
         Ok((revision, changes))
+    }
+
+    fn visit(
+        &self,
+        bytes: &[u8],
+        readback: &Import,
+        mut include: impl FnMut(u32, u32) -> bool,
+        visit: impl FnMut(Result<(u32, Vec<(FieldId, LiteralValue)>), ConversionError>) -> Result<(), RevisionError>,
+    ) -> Result<(), RevisionError> {
+        let mut book = open_workbook_auto_from_rs(Cursor::new(bytes)).map_err(WorkbooksError::from)?;
+        let area = Dimensions { start: (*self.rows.start(), 0), end: (*self.rows.end(), u32::MAX) };
+        let cells = crate::reading::cells(&mut book, self.worksheet, Some(area))?.filter(|cell| match cell {
+            Ok(cell) => {
+                let (row, column) = cell.get_position();
+                column == self.key.0 || include(row, column)
+            }
+            Err(_) => true,
+        });
+        readback.cells(cells, Coverage::Overlay(None)).try_for_each(visit)
     }
 }
 

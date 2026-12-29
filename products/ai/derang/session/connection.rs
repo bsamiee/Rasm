@@ -9,11 +9,11 @@ use std::io;
 use std::sync::{Arc, OnceLock, nonpoison};
 
 use camino::Utf8Path;
-use dap_types::messages::{Events, Message};
+use dap_types::messages::Message;
 use dap_types::requests::{self, Request as _};
 use dap_types::{
     AttachRequestArguments, Capabilities, ConfigurationDoneArguments, InitializeRequestArguments, InitializeRequestArgumentsPathFormat, LaunchRequestArguments, PauseArguments,
-    StartDebuggingRequestArguments, StartDebuggingRequestArgumentsRequest, ThreadsArgument,
+    StartDebuggingRequestArguments, StartDebuggingRequestArgumentsRequest,
 };
 use futures::future::OptionFuture;
 use futures::{FutureExt as _, TryFutureExt as _, TryStreamExt as _};
@@ -24,7 +24,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWrite, BufReader};
 use tokio::net::{TcpStream, lookup_host};
-use tokio::sync::watch;
+use tokio::sync::{SetOnce, watch};
 use tokio::time;
 use tokio_stream::wrappers::LinesStream;
 use tokio_util::codec::FramedRead;
@@ -93,7 +93,7 @@ impl Session {
             Target::Launch(launch) => launch.prepare(&start, caller, &registry.places().collect::<Vec<_>>()).await,
             Target::Attach(attached) => attached.prepare(&start, caller, process.as_ref(), tracker, &spawned, tools, &quit).await,
         };
-        let Prepared { adapter, transport, arguments, notice } = match prepared {
+        let Prepared { roots, on_detach, transport, arguments, notice } = match prepared {
             Ok(prepared) => Ok(prepared),
             Err(error) => {
                 quit.cancel();
@@ -112,12 +112,13 @@ impl Session {
         let core = Arc::new(Core {
             id,
             start,
-            adapter,
+            roots,
+            on_detach,
             listener,
             attached,
             state,
             reference_ids,
-            released: watch::Sender::new(None),
+            released: SetOnce::new(),
             ending: OnceLock::new(),
             closing: CancellationToken::new(),
             quit,
@@ -128,7 +129,7 @@ impl Session {
         tracker.spawn(core.closing.clone().cancelled_owned().then(async move |()| {
             let ending = *supervised.ending.get_or_init(Ending::default);
             let released = Released::end(&supervised, ending).await;
-            supervised.released.send_replace(Some(Arc::new(released)));
+            supervised.released.set(released).unwrap_or_else(|error| tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(&error), "session release already reported"));
         }));
         let session = Self { core: core.clone(), _closing: Arc::new(core.closing.clone().drop_guard()) };
         drop(preparing.disarm());
@@ -163,10 +164,9 @@ async fn connect(session: &Arc<Core>, transport: Transport) -> Result<(usize, Co
     let name = transport.to_string();
     let reached = match transport {
         Transport::Tcp(address) => Either::Left(address),
-        Transport::Process { invocation, server } => {
-            let environment = &session.adapter.environment;
+        Transport::Process { invocation, environment, server } => {
             let refused = |source: io::Error| Fault::Tool { invocation: Box::new(invocation.clone()), folder: environment.folder.clone(), source };
-            let (child, stdin, stdout, stderr) = rasm_processes::Group::piped(invocation.command(environment), GRACE).map_err(refused)?;
+            let (child, stdin, stdout, stderr) = rasm_processes::Group::piped(invocation.command(&environment), GRACE).map_err(refused)?;
             let (owner, adapter) = (session.clone(), Origin { label: Some("adapter".to_owned()), quiet: true, .. });
             let record_stderr = move |line: &str| owner.state.send_modify(|held| held.output.record(adapter.clone(), &format!("{line}\n")));
             let printing = rasm_processes::streams::lines(stderr, 65_536, record_stderr);
@@ -265,22 +265,22 @@ async fn handshake(session: &Core, (index, connection): (usize, Connection), Sta
     let declared = connection.request::<requests::Initialize>(initialize).await?;
     session.update(index, |own| own.declare(|pending| declared.merge(pending)));
 
-    let mut started = pin!(OptionFuture::from(Some(match request {
+    let mut started = pin!(match request {
         StartDebuggingRequestArgumentsRequest::Launch => connection.begin::<requests::Launch>(LaunchRequestArguments { raw: configuration }).await?.left_future(),
         StartDebuggingRequestArgumentsRequest::Attach => {
             OptionFuture::from(session.attached.filter(|_| index == 0).map(ProcessObservation::current)).await.transpose()?;
             connection.begin::<requests::Attach>(AttachRequestArguments { raw: configuration }).await?.right_future()
         }
-    })));
+    });
     let initialized = |held: &State| held.phase.ended() || held.debuggees.get(index).is_some_and(|own| own.stage >= Stage::Initialized || own.connection.is_closed());
-    tokio::select! {
+    let pending = tokio::select! {
         answered = started.as_mut() => {
-            answered.transpose()?;
-            started.set(OptionFuture::default());
+            answered?;
             session.until(HANDSHAKE, initialized).await?;
+            None
         }
-        waited = session.until(Duration::MAX, initialized) => waited?,
-    }
+        waited = session.until(Duration::MAX, initialized) => waited.map(|()| Some(started))?,
+    };
 
     let role = index.cmp(&session.first_program());
     let program = role != Ordering::Less;
@@ -294,13 +294,9 @@ async fn handshake(session: &Core, (index, connection): (usize, Connection), Sta
         OptionFuture::from(program.then(|| breakpoints::apply(session, index, BindingUpdate::Reconcile))).await.transpose()?;
         OptionFuture::from(configures.then(|| connection.request::<requests::ConfigurationDone>(ConfigurationDoneArguments {}))).await.transpose()?;
         session.update(index, |own| own.stage = Stage::Configured);
-        started.await.transpose()?;
-        let threads = match OptionFuture::from(program.then(|| connection.request::<requests::Threads>(ThreadsArgument {}))).await.transpose() {
-            Err(DerangError::Fault(Fault::Refused { .. })) | Ok(None) => Ok(Vec::new()),
-            Ok(Some(answer)) => Ok(answer.threads),
-            Err(error) => Err(error),
-        }?;
-        session.update(index, |own| own.threads.extend(threads.iter().map(|thread| thread.id)));
+        OptionFuture::from(pending).await.transpose()?;
+        let threads = OptionFuture::from(program.then(|| connection.threads())).await.transpose()?.flatten();
+        session.update(index, |own| own.threads.extend(threads.into_iter().flatten().map(|thread| thread.id)));
         let stopping = role == Ordering::Equal && session.start.language.profile().pauses_on_attach && session.start.stop_on_entry && matches!(session.start.target, Target::Attach(_));
         let pausing = stopping && !session.read(stopped);
         let paused = pausing.then_some(async {
@@ -319,15 +315,11 @@ async fn handshake(session: &Core, (index, connection): (usize, Connection), Sta
 
 async fn receive(owner: &Arc<Core>, answering: &Connection, index: usize, message: Message) {
     match message {
-        Message::Event(event) => {
-            let terminated = matches!(*event, Events::Terminated(_));
-            owner.state.send_modify(|held| held.heard(index, owner.first_program(), &owner.start.target, *event));
-            match (terminated, index) {
-                (true, 0) => owner.closing.cancel(),
-                (true, _) => drop(owner.tracker.spawn(disconnect_child(answering.clone()))),
-                (false, _) => (),
-            }
-        }
+        Message::Event(event) => match owner.state.send_modify(|held| held.heard(index, owner.first_program(), &owner.start.target, *event)) {
+            Some(0) => owner.closing.cancel(),
+            Some(_) => drop(owner.tracker.spawn(disconnect_child(answering.clone()))),
+            None => (),
+        },
         Message::Request(asked) => reverse_request(owner, answering, asked).await,
         Message::Response(response) => answering.answer(response),
     }

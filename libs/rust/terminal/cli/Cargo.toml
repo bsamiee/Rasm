@@ -46,7 +46,6 @@ command = [
     "dep:thiserror",
     "dep:tokio",
     "dep:tracing-subscriber",
-    "tokio/rt",
 ]
 console = [
     "command",
@@ -93,7 +92,7 @@ anstream                           = { workspace = true, optional = true }
 anstyle                            = { workspace = true, optional = true, public = true }
 camino                             = { workspace = true, optional = true, public = true }
 clap                               = { workspace = true, optional = true, public = true, features = ["string"] }
-clap_builder                       = { workspace = true, optional = true, public = true }
+clap_builder                       = { workspace = true, optional = true, public = true, features = ["unstable-ext"] }
 clap_complete                      = { workspace = true, optional = true }
 clap_mangen                        = { workspace = true, optional = true }
 colorchoice-clap                   = { workspace = true, optional = true }
@@ -126,8 +125,8 @@ serde_json                         = { workspace = true, optional = true, public
 strum                              = { workspace = true, optional = true, public = true }
 sysexits                           = { workspace = true, optional = true, public = true }
 thiserror                          = { workspace = true, optional = true }
-tokio                              = { workspace = true, optional = true, public = true }
-tokio-stream                       = { workspace = true, optional = true, features = ["time"] }
+tokio                              = { workspace = true, optional = true, public = true, features = ["rt"] }
+tokio-stream                       = { workspace = true, optional = true }
 tracing                            = { workspace = true, optional = true }
 tracing-indicatif                  = { workspace = true, optional = true }
 tracing-log                        = { workspace = true, optional = true }
@@ -136,7 +135,7 @@ tui-logger                         = { workspace = true, optional = true }
 validated                          = { workspace = true, optional = true }
 
 [target."cfg(unix)".dependencies]
-rustix = { workspace = true, optional = true }
+rustix = { workspace = true, optional = true, features = ["process"] }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

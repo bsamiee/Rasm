@@ -1,4 +1,4 @@
-use core::{array, iter};
+use core::iter;
 use std::collections::HashSet;
 
 use hayro_syntax::object::dict::keys::{BASE_VERSION, D, EXTENSION_LEVEL, EXTENSIONS, PARENT, RESOURCES, TYPE, VERSION};
@@ -42,12 +42,25 @@ pub(crate) fn entry<'held>(structure: &'held lopdf::Document, holder: &'held Dic
     Ok(holder.as_hashmap().get(key.as_ref()).map(|value| resolved(structure, value)).transpose()?.filter(|value| !value.is_null()))
 }
 
+pub(crate) fn decoded<'held, T>(
+    structure: &'held lopdf::Document,
+    holder: &'held Dictionary,
+    key: &[u8],
+    decode: impl FnOnce(&'held Object) -> Result<T, lopdf::Error>,
+) -> Result<Option<T>, lopdf::Error> {
+    entry(structure, holder, key)?.map(decode).transpose()
+}
+
 pub(crate) fn listed<'held>(structure: &'held lopdf::Document, holder: &'held Dictionary, key: &[u8]) -> Result<Option<&'held [Object]>, lopdf::Error> {
-    entry(structure, holder, key)?.map(|object| object.as_array().map(Vec::as_slice)).transpose()
+    decoded(structure, holder, key, |value| value.as_array().map(Vec::as_slice))
+}
+
+pub(crate) fn array<'held>(structure: &'held lopdf::Document, holder: &'held Dictionary, key: &[u8]) -> Result<&'held [Object], lopdf::Error> {
+    Ok(listed(structure, holder, key)?.unwrap_or_default())
 }
 
 pub(crate) fn nested<'held>(structure: &'held lopdf::Document, holder: &'held Dictionary, path: &[&[u8]]) -> Result<Option<&'held Dictionary>, lopdf::Error> {
-    path.iter().try_fold(Some(holder), |found, key| found.map(|parent| entry(structure, parent, key)?.map(Object::as_dict).transpose()).transpose().map(Option::flatten))
+    path.iter().try_fold(Some(holder), |found, key| found.map_or(Ok(None), |parent| decoded(structure, parent, key, Object::as_dict)))
 }
 
 pub(crate) fn place(dictionary: &mut Dictionary, key: &[u8], value: Option<Object>) {
@@ -92,7 +105,7 @@ pub(crate) fn explicit<'held>(structure: &'held lopdf::Document, value: &'held O
 
 pub(crate) fn version(structure: &lopdf::Document) -> Result<&str, PdfError> {
     let header = structure.version.as_str();
-    let catalog = entry(structure, structure.catalog()?, VERSION)?.map(Object::as_name).transpose()?.map(str::from_utf8).transpose()?;
+    let catalog = decoded(structure, structure.catalog()?, VERSION, Object::as_name)?.map(str::from_utf8).transpose()?;
     Ok(catalog.map_or(header, |version| header.max(version)))
 }
 
@@ -142,6 +155,19 @@ pub(crate) fn page_id(page: &Page<'_>) -> Result<ObjectId, lopdf::Error> {
     Ok((reference.obj_number, u16::try_from(reference.gen_number)?))
 }
 
+pub(crate) fn append(prior: &lopdf::Document, delta: &mut lopdf::Document, page: ObjectId, key: &[u8], value: Object) -> Result<(), lopdf::Error> {
+    let updated = delta.objects.entry(page).or_try_insert_with(|| prior.get_dictionary(page).cloned().map(Object::Dictionary))?.as_dict_mut()?;
+    match updated.as_hashmap_mut().get_mut(key) {
+        Some(Object::Array(items)) => items.push(value),
+        _ => {
+            let mut items = array(prior, updated, key)?.to_vec();
+            items.push(value);
+            updated.set(key, items);
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn resources(structure: &lopdf::Document, page: ObjectId) -> Result<Option<&Dictionary>, lopdf::Error> {
     let [resources] = inherited(structure, page, [RESOURCES])?;
     resources.map(|value| resolved(structure, value)?.as_dict()).transpose()
@@ -152,7 +178,8 @@ pub(crate) fn inherited<'held, const N: usize>(structure: &'held lopdf::Document
     let mut visit = |id, values: [Option<&'held Object>; N]| {
         seen.insert(id).then_some(()).ok_or(lopdf::Error::ReferenceCycle(id))?;
         let node = structure.get_dictionary(id)?;
-        let values = array::from_fn::<_, N, _>(|index| (values[index], keys[index])).try_map(|(found, key)| found.map_or_else(|| inherited_entry(structure, node, key), |value| Ok(Some(value))))?;
+        let values =
+            core::array::from_fn::<_, N, _>(|index| (values[index], keys[index])).try_map(|(found, key)| found.map_or_else(|| inherited_entry(structure, node, key), |value| Ok(Some(value))))?;
         let parent = values.iter().any(Option::is_none).then(|| inherited_entry(structure, node, PARENT)).transpose()?.flatten();
         Ok((values, parent.map(Object::as_reference).transpose()?))
     };

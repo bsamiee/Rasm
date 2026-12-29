@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use arrow::array::{FixedSizeBinaryArray, Float64Array, Int32Array, ListArray, StringArray, TimestampNanosecondArray};
 use arrow::buffer::OffsetBuffer;
-use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
+use arrow::datatypes::{DataType, Field};
 use arrow::error::ArrowError;
 use arrow::record_batch::RecordBatch;
 use bytes::Bytes;
@@ -14,7 +14,7 @@ use parquet::errors::ParquetError;
 use parquet::file::metadata::ParquetMetaData;
 use parquet::file::properties::WriterProperties;
 use rasm_arrow::Record;
-use rasm_arrow::columns::{Column as _, Key};
+use rasm_arrow::columns::Key;
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
 use uom::si::f64::Length;
@@ -40,19 +40,15 @@ impl_typed_uuid_kinds! {
 }
 
 #[serde_as]
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, PartialEq, Deserialize, Record)]
 pub(super) struct OptionalRecord {
     #[serde_as(as = "Option<Key>")]
     pub(super) id: Option<ItemUuid>,
     pub(super) span: Option<Length>,
 }
 
-impl Record for OptionalRecord {
-    fn schema() -> SchemaRef { Arc::new(Schema::new(vec![<Option<ItemUuid>>::field("id"), <Option<Length>>::field("span")])) }
-}
-
 #[serde_as]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Record)]
 pub(super) struct Sample {
     #[serde_as(as = "Key")]
     pub(super) id: ItemUuid,
@@ -80,18 +76,6 @@ impl Sample {
             Arc::new(StringArray::from_iter(rows.iter().map(|row| row.label.as_deref()))),
             Arc::new(tags),
         ])
-    }
-}
-
-impl Record for Sample {
-    fn schema() -> SchemaRef {
-        Arc::new(Schema::new(vec![
-            ItemUuid::field("id"),
-            Timestamp::field("recorded_at"),
-            Length::field("span"),
-            Field::new("label", DataType::Utf8, true),
-            Field::new_list("tags", Field::new_list_field(DataType::Int32, false), false),
-        ]))
     }
 }
 

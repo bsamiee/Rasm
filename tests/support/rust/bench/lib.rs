@@ -20,7 +20,7 @@ mod timing;
 
 pub use case::{Case, Held, Threads};
 pub use errors::{BenchError, Refuse, Refused, must};
-pub use id::{Id, Label, Size};
+pub use id::{Id, Size};
 pub use output::{decoded, digest};
 pub use report::counters;
 pub use timing::timing;

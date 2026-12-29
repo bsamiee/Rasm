@@ -10,7 +10,6 @@ use pdf_oxide::structure::{CellScope, Table, TableCell, TableDetectionConfig, Ta
 use rstar::primitives::GeomWithData;
 use rstar::{AABB, RTree};
 
-use super::read_pages;
 use super::text::{Reader, Text, coalesced, corners, intersects, rectangle};
 use crate::{Document, PageError, PdfError, frame};
 
@@ -95,7 +94,8 @@ impl Cell<'_> {
 pub fn pages<I>(document: &Document, indices: I, order: ReadingOrder, config: TableDetectionConfig) -> Result<impl Iterator<Item = Result<Page, PageError>>, PdfError>
 where I: IntoIterator<Item = usize> {
     let reader = Reader::default();
-    Ok(read_pages(document, indices, document.reader()?, move |engine, index, page| {
+    let engine = document.reader()?;
+    Ok(document.map_pages(indices, move |index, page| {
         let tables = engine.extract_tables_with_config(index, config.clone())?;
         let text = reader.read(engine, index, page, order)?;
         let mut scopes = tables

@@ -1,7 +1,8 @@
 use core::borrow::Borrow;
+use core::convert::identity;
 use core::hash::BuildHasher;
 use core::num::NonZero;
-use core::ops::{Bound, ControlFlow};
+use core::ops::Bound;
 use std::collections::HashMap;
 use std::hash::RandomState;
 
@@ -61,13 +62,11 @@ where S: BuildHasher + Sync
     }
 
     pub fn sky_view(&self, sensors: &[Sensor], subdivision: NonZero<u8>, measure: SkyMeasure) -> Result<Array1<Ratio>, SiteError> {
-        let luminance: fn(f64) -> f64 = match measure {
-            SkyMeasure::ViewFactor | SkyMeasure::Exposure => |_| 1.0,
-            SkyMeasure::VerticalComponent => |height| 2.0_f64.mul_add(height, 1.0) / 3.0,
-        };
-        let response: fn(f64) -> f64 = match measure {
-            SkyMeasure::ViewFactor | SkyMeasure::VerticalComponent => |cosine| cosine,
-            SkyMeasure::Exposure => |cosine| f64::from(cosine > 0.0),
+        let uniform = |_| 1.0;
+        let (luminance, response): (fn(f64) -> f64, fn(f64) -> f64) = match measure {
+            SkyMeasure::ViewFactor => (uniform, identity),
+            SkyMeasure::Exposure => (uniform, exposure),
+            SkyMeasure::VerticalComponent => (|height| 2.0_f64.mul_add(height, 1.0) / 3.0, identity),
         };
         let sky = patches(subdivision, UnitQuaternion::identity()).map(|patch| Ok((patch.direction, luminance(patch.direction.z) * patch.solid_angle.get::<steradian>())));
         let (received, horizontal) = self.accumulated(sensors, sky, response)?;
@@ -81,7 +80,7 @@ where S: BuildHasher + Sync
             (_, duration) if !(duration.is_finite() && duration.get::<second>() >= 0.0) => Err(SiteError::from(nev![Input::Duration(index)])),
             (direction, duration) => Ok((direction, duration.get::<second>())),
         });
-        let (received, _) = self.accumulated(sensors, checked, |cosine| f64::from(cosine > 0.0))?;
+        let (received, _) = self.accumulated(sensors, checked, exposure)?;
         Ok(received.mapv(Time::new::<second>))
     }
 
@@ -117,16 +116,16 @@ where S: BuildHasher + Sync
             };
             ((cell, cosine.max(0.0)), (point, direction, reach))
         });
-        let transmit = |share, hit: Hit| match share * translucent.get(&hit.element).copied().map_or_default(NormalizedF64::get) {
-            0.0 => ControlFlow::Break(0.0),
-            passed => ControlFlow::Continue(passed),
+        let transmit = |share: f64, hit: Hit| {
+            let passed = share * translucent.get(&hit.element)?.get();
+            (passed > 0.0).then_some(passed)
         };
         let shares = match translucent.len() {
             0 => map_batch(assembly, rays, |(cell, cosine), ray| write(cell, f64::from(!ray.occluded()), cosine)),
-            _ => map_batch(assembly, rays, |(cell, cosine), ray| match ray.crossings().try_fold(1.0, transmit) {
-                ControlFlow::Break(share) | ControlFlow::Continue(share) => write(cell, share, cosine),
-            }),
+            _ => map_batch(assembly, rays, |(cell, cosine), ray| write(cell, ray.crossings().try_fold(1.0, transmit).unwrap_or_default(), cosine)),
         };
         shares.map(|_| ())
     }
 }
+
+fn exposure(cosine: f64) -> f64 { f64::from(cosine > 0.0) }

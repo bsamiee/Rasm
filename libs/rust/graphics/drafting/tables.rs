@@ -98,12 +98,14 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                 };
                 let bottom = row.saturating_add(NonZero::<usize>::from(cell.rows).get()).min(limit);
                 *last = Some((row, end));
-                Some(match (columns.get(column), free.get_mut(column..end).filter(|spanned| spanned.iter().max() <= Some(&row))) {
-                    (Some(&lead), Some(spanned)) => {
+                Some(match free.get_mut(column..end).filter(|spanned| spanned.iter().all(|&until| until <= row)) {
+                    Some(spanned) => {
                         spanned.fill(bottom);
-                        Validated::Good((Range::from(row..bottom), Range::from(column..end), cell, lead))
+                        let lead = columns[column];
+                        let alignment = [cell.anchor.unwrap_or(lead.anchor), cell.vertical.unwrap_or(lead.vertical)];
+                        Validated::Good((Range::from(row..bottom), Range::from(column..end), cell, alignment))
                     }
-                    (None, None | Some(_)) | (Some(_), None) => within(&Subject::Cell { row, column }, Validated::fail(DraftingError::Geometry(Geometry::Overlap))),
+                    None => within(&Subject::Cell { row, column }, Validated::fail(DraftingError::Geometry(Geometry::Overlap))),
                 })
             })
             .collect::<Validated<Vec<_>, _>>()
@@ -111,8 +113,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
     };
 
     let open = |index: usize| columns[index].width.is_none();
-    let mut set = |cell: &Cell, lead: Column, max_advance: Option<PositiveFinite>| {
-        let anchor = cell.anchor.unwrap_or(lead.anchor);
+    let mut set = |cell: &Cell, anchor, max_advance| {
         let graphics = cell.content.draw(typesetter, style, placement, Point::ORIGIN, anchor, Baseline::Top, max_advance)?;
         let bounds = graphics.bounds(Affine::IDENTITY);
         Ok((graphics, match cell.content {
@@ -120,14 +121,14 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             Content::Symbol(_) | Content::Control(_) => bounds.inflate(gap, gap),
         }))
     };
-    let measured = placed.iter().map(|&(_, span, cell, lead)| span.into_iter().any(open).then(|| set(cell, lead, None))).collect::<Vec<_>>();
+    let measured = placed.iter().map(|&(_, span, cell, [anchor, _])| span.into_iter().any(open).then(|| set(cell, anchor, None))).collect::<Vec<_>>();
     let mut widths = columns.iter().map(|column| column.width.as_ref().map_or(gap * 2.0, PositiveFinite::get)).collect::<Vec<_>>();
     iter::zip(&placed, &measured)
         .filter_map(|(&(_, span, ..), sized)| sized.as_ref()?.as_ref().ok().map(|(_, bounds)| (span, bounds.width())))
         .sorted_by_key(|&(span, _)| span.end - span.start)
         .for_each(|(span, need)| spread(&mut widths, span, open, need));
     let sets = iter::zip(&placed, measured)
-        .map(|(&(rows, span, cell, lead), sized)| {
+        .map(|(&(rows, span, cell, [anchor, _]), sized)| {
             within(
                 &Subject::Cell { row: rows.start, column: span.start },
                 validated(sized.unwrap_or_else(|| {
@@ -135,7 +136,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                         .map_err(|(InvalidNumber::NaN | InvalidNumber::Infinite | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Zero)| {
                             DraftingError::Geometry(Geometry::Gap).into()
                         })
-                        .and_then(|advance| set(cell, lead, Some(advance)))
+                        .and_then(|advance| set(cell, anchor, Some(advance)))
                 })),
             )
         })
@@ -162,12 +163,13 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
         })
         .flatten()
         .peekable();
-    let boundaries = (header..depth).map(|row| row + 1).filter(|boundary| spanned.next_if_eq(boundary).is_none()).collect::<Vec<_>>();
-    let page_end = |start: usize| {
-        let after = &boundaries[boundaries.partition_point(|&boundary| boundary <= start)..];
-        after.get(after.partition_point(|&boundary| tops[boundary] - tops[start] <= room).saturating_sub(1)).copied().unwrap_or(depth)
+    let mut boundaries = (header..depth).map(|row| row + 1).filter(|boundary| spanned.next_if_eq(boundary).is_none()).peekable();
+    let mut page = |start: usize| {
+        let first = boundaries.next().unwrap_or(depth);
+        let end = iter::from_fn(|| boundaries.next_if(|&boundary| tops[boundary] - tops[start] <= room)).last().unwrap_or(first);
+        Range { start, end }
     };
-    let segments = iter::successors(Some(Range::from(header..page_end(header))), |page| (page.end < depth).then(|| Range::from(page.end..page_end(page.end))));
+    let segments = iter::successors(Some(page(header)), |previous| (previous.end < depth).then(|| page(previous.end)));
     let mut sets = sets.into_iter();
     let headings = sets.by_ref().take(headers).collect::<Vec<_>>();
 
@@ -179,15 +181,15 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             placed[..headers]
                 .iter()
                 .copied()
-                .chain(placed[start..end].iter().map(move |&(rows, span, cell, lead)| (Range::from(header + (rows.start - body.start)..header + (rows.end - body.start)), span, cell, lead)))
+                .chain(placed[start..end].iter().map(move |&(rows, span, cell, alignment)| (Range::from(header + (rows.start - body.start)..header + (rows.end - body.start)), span, cell, alignment)))
         };
         let row_breaks = LazyCell::new(|| interrupted_rules(grid().map(|(rows, span, ..)| (rows, span))));
         let column_breaks = LazyCell::new(|| interrupted_rules(grid().map(|(rows, span, ..)| (span, rows))));
 
         let contents = iter::zip(grid(), headings.iter().cloned().chain(sets.by_ref().take(end - start)))
-            .map(|((rows, span, cell, lead), (graphics, extent))| {
+            .map(|((rows, span, cell, alignment), (graphics, extent))| {
                 let ([left, right], [top, bottom]) = ([span.start, span.end].map(|index| across[index]), [rows.start, rows.end].map(|index| down[index]));
-                let [horizontal, vertical] = [cell.anchor.unwrap_or(lead.anchor), cell.vertical.unwrap_or(lead.vertical)].map(fraction);
+                let [horizontal, vertical] = alignment.map(fraction);
                 let shift = Vec2::new((right - left - extent.width()).mul_add(horizontal, left - extent.x0), (bottom - top - extent.height()).mul_add(vertical, top - extent.y0));
                 let rect = basis.transform_rect_bbox(Rect::new(left, top, right, bottom));
                 validated(joined(
@@ -198,14 +200,20 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             .collect::<Validated<Graphics, _>>();
 
         let border = Rect::new(0.0, 0.0, width, down[down.len() - 1]);
+        let row_rules = 1..=down.len() - 2;
+        let header_rule = rules[Rule::Header].as_ref().map(|_| header).filter(|row| row_rules.contains(row));
         let strokes = rules
             .iter()
             .filter_map(|(rule, pen)| {
                 let pen = pen.as_ref()?;
                 let mut pieces = match rule {
                     Rule::Border => Either::Left(border.path_segments(accuracy)),
-                    Rule::Columns => Either::Right(visible_rules(Axis::Vertical, &across, &down, &column_breaks, rule, header, rules[Rule::Header].is_some())),
-                    Rule::Header | Rule::Rows => Either::Right(visible_rules(Axis::Horizontal, &down, &across, &row_breaks, rule, header, rules[Rule::Header].is_some())),
+                    Rule::Columns => Either::Right(visible_rules(Axis::Vertical, &across, &down, &column_breaks, 1..=across.len() - 2, None)),
+                    Rule::Rows => Either::Right(visible_rules(Axis::Horizontal, &down, &across, &row_breaks, row_rules.clone(), header_rule)),
+                    Rule::Header => {
+                        let boundary = header_rule?;
+                        Either::Right(visible_rules(Axis::Horizontal, &down, &across, &row_breaks, boundary..=boundary, None))
+                    }
                 }
                 .peekable();
                 pieces.peek()?;
@@ -226,35 +234,24 @@ fn visible_rules<'grid>(
     positions: &'grid [f64],
     spans: &'grid [f64],
     gaps: &'grid HashMap<usize, Vec<Range<usize>>>,
-    rule: Rule,
-    header: usize,
-    separate_header: bool,
+    boundaries: impl Iterator<Item = usize>,
+    exclude: Option<usize>,
 ) -> impl Iterator<Item = PathSeg> {
     let last = spans.len() - 1;
-    positions
-        .iter()
-        .copied()
-        .enumerate()
-        .skip(1)
-        .dropping_back(1)
-        .filter(move |&(boundary, _)| match rule {
-            Rule::Header => boundary == header,
-            Rule::Rows => boundary != header || !separate_header,
-            Rule::Columns | Rule::Border => true,
-        })
-        .flat_map(move |(boundary, coordinate)| {
-            gaps.get(&boundary)
-                .into_iter()
-                .flatten()
-                .copied()
-                .sorted_unstable_by_key(|range| range.start)
-                .chain([Range { start: last, end: last }])
-                .scan(0, |cursor, blocked| Some(core::mem::replace(cursor, blocked.end)..blocked.start))
-                .flatten()
-                .map(move |index| PathSeg::Line(Line::new(axis.pack_point(spans[index], coordinate), axis.pack_point(spans[index + 1], coordinate))))
-        })
+    boundaries.filter(move |&boundary| Some(boundary) != exclude).flat_map(move |boundary| {
+        let coordinate = positions[boundary];
+        gaps.get(&boundary)
+            .into_iter()
+            .flatten()
+            .copied()
+            .sorted_unstable_by_key(|range| range.start)
+            .chain([Range { start: last, end: last }])
+            .scan(0, |cursor, blocked| Some(core::mem::replace(cursor, blocked.end)..blocked.start))
+            .flatten()
+            .map(move |index| PathSeg::Line(Line::new(axis.pack_point(spans[index], coordinate), axis.pack_point(spans[index + 1], coordinate))))
+    })
 }
 
 fn interrupted_rules(cells: impl Iterator<Item = (Range<usize>, Range<usize>)>) -> HashMap<usize, Vec<Range<usize>>> {
-    cells.flat_map(|(crossing, along)| crossing.into_iter().skip(1).cartesian_product([along])).into_group_map()
+    cells.flat_map(|(crossing, along)| crossing.into_iter().skip(1).map(move |boundary| (boundary, along))).into_group_map()
 }

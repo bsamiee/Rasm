@@ -1,4 +1,4 @@
-use core::cmp::Ordering;
+use core::hash::Hash;
 use core::num::NonZero;
 use core::ops::Range;
 use std::sync::Arc;
@@ -10,10 +10,10 @@ use i_overlay::i_shape::base::data::Shapes;
 use itertools::Itertools as _;
 use kurbo::Shape as _;
 use rstar::primitives::{GeomWithData, Rectangle};
-use rstar::{AABB, RTree};
-use rustc_hash::FxHashMap;
+use rstar::{AABB, RTree, RTreeObject};
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use typst::introspection::PagedPosition;
-use typst::layout::{Abs, Dir, Point, Rect, Transform};
+use typst::layout::{Abs, Axis, Dir, Point, Rect, Transform};
 use typst::text::{Glyph, is_default_ignorable};
 use typst::visualize::Curve;
 use typst_layout::PagedDocument;
@@ -99,12 +99,6 @@ impl<'document> Cluster<'document> {
 
 // --- [READING_ORDER]
 
-struct Passage<'document> {
-    run: Run<'document>,
-    direction: Dir,
-    pieces: Range<usize>,
-}
-
 #[derive(Debug)]
 struct TextSegment {
     text: String,
@@ -163,14 +157,7 @@ impl<'document> TextIndex<'document> {
                 pieces.extend(groups.scan(Point::zero(), |pen, glyphs| {
                     let first = &glyphs[0];
                     let origin = *pen;
-                    let ink = glyphs
-                        .iter()
-                        .filter_map(|glyph| {
-                            let (next, ink) = glyph_bounds(run.text, glyph, *pen);
-                            *pen = next;
-                            ink
-                        })
-                        .reduce(union);
+                    let ink = glyph_bounds(run.text, glyphs, pen, Some);
                     let cell = Rect::new(origin.min(*pen) - ascender, origin.max(*pen) - descender);
                     let rect = ink.map_or(cell, |ink| union(cell, ink));
                     let text = run.text.text.get(first.range());
@@ -189,59 +176,37 @@ impl<'document> TextIndex<'document> {
                         index
                     });
                     let searchable = text.map(|text| text.trim_matches(is_default_ignorable)).filter(|text| index.is_some() || text.trim().is_empty());
-                    Some((searchable, index))
+                    Some(searchable.map(|part| (part, index)))
                 }));
-                let range = start..pieces.len();
-                _ = (direction == Dir::RTL).then(|| pieces[range.clone()].reverse());
-                Passage { run, direction, pieces: range }
+                (run, direction, start..pieces.len())
             })
             .collect_vec();
         let segments = passages
-            .chunk_by(|left, right| continues(left.run, right.run))
+            .chunk_by(|&(left, ..), &(right, ..)| continues(left, right))
             .flat_map(|sequence| {
-                sequence
-                    .chunk_by(|left, right| {
-                        left.direction == Dir::RTL
-                            && right.direction == Dir::RTL
-                            && left
-                                .run
-                                .text
-                                .glyphs
-                                .last()
-                                .zip(right.run.text.glyphs.first())
-                                .is_some_and(|(left, right)| left.span.0 == right.span.0 && left.span.0.id().is_some() && left.span.1 > right.span.1)
-                    })
-                    .flat_map(|group| group.iter().rev().flat_map(|passage| pieces[passage.pieces.clone()].iter().copied()))
-                    .chunk_by(|(text, _)| text.is_some())
-                    .into_iter()
-                    .filter(|(visible, _)| *visible)
-                    .map(|(_, group)| group.filter_map(|(text, index)| Some((text?, index))).collect::<TextSegment>())
+                let groups = sequence.chunk_by(|&(left, from, _), &(right, to, _)| {
+                    from == Dir::RTL
+                        && to == Dir::RTL
+                        && left.text.glyphs.last().zip(right.text.glyphs.first()).is_some_and(|(left, right)| left.span.0 == right.span.0 && left.span.0.id().is_some() && left.span.1 > right.span.1)
+                });
+                groups.filter(|group| group[0].1 == Dir::RTL).for_each(|group| pieces[group[0].2.start..group[group.len() - 1].2.end].reverse());
+                pieces[sequence[0].2.start..sequence[sequence.len() - 1].2.end]
+                    .split(Option::is_none)
+                    .map(|group| group.iter().flatten().copied().collect::<TextSegment>())
                     .filter(|segment| !segment.clusters.is_empty())
                     .collect_vec()
             })
             .collect();
 
-        let pages = clusters
-            .iter()
-            .enumerate()
-            .map(|(index, cluster)| (cluster.page, GeomWithData::new(Rectangle::from_corners(coordinates(cluster.bounds.min), coordinates(cluster.bounds.max)), index)))
-            .into_group_map()
-            .into_iter()
-            .map(|(page, entries)| (page, RTree::bulk_load(entries)))
-            .collect();
-        let sources = clusters
-            .iter()
-            .enumerate()
-            .filter_map(|(index, cluster)| {
-                let source = cluster.source.as_ref()?;
-                let (start, end) = (source.bytes.start.checked_cast::<i64>()?, source.bytes.end.checked_cast::<i64>()?);
-                let file = source.span.id()?;
-                (start < end).then(|| (file, GeomWithData::new([start, end], index)))
-            })
-            .into_group_map()
-            .into_iter()
-            .map(|(file, entries)| (file, RTree::bulk_load(entries)))
-            .collect();
+        let indexed = clusters.iter().enumerate();
+        let pages =
+            spatial(indexed.clone().map(|(index, cluster)| (cluster.page, GeomWithData::new(Rectangle::from_corners(coordinates(cluster.bounds.min), coordinates(cluster.bounds.max)), index))));
+        let sources = spatial(indexed.filter_map(|(index, cluster)| {
+            let source = cluster.source.as_ref()?;
+            let (start, end) = (source.bytes.start.checked_cast::<i64>()?, source.bytes.end.checked_cast::<i64>()?);
+            let file = source.span.id()?;
+            (start < end).then(|| (file, GeomWithData::new([start, end], index)))
+        }));
         Self { clusters, pages, sources, segments }
     }
 
@@ -307,10 +272,17 @@ impl<'document> TextIndex<'document> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+fn spatial<K, T>(entries: impl Iterator<Item = (K, T)>) -> FxHashMap<K, RTree<T>>
+where
+    K: Eq + Hash,
+    T: RTreeObject,
+{
+    entries.into_group_map_with_hasher(FxBuildHasher).into_iter().map(|(key, group)| (key, RTree::bulk_load(group))).collect()
+}
+
 fn direction(run: Run<'_>) -> Dir {
-    match run.text.glyphs.first().zip(run.text.glyphs.last()).map(|(first, last)| first.range.start.cmp(&last.range.start)) {
-        Some(Ordering::Less) => Dir::LTR,
-        Some(Ordering::Greater) => Dir::RTL,
+    match &run.text.glyphs {
+        deref!([first, .., last]) if first.range.start != last.range.start => Axis::X.dir(first.range.start < last.range.start),
         _ => run
             .text
             .text

@@ -19,9 +19,8 @@ use crate::errors::Failure;
 
 fn dashboard() -> Result<Grid, Failure> {
     let mut grid = Grid::new(EvalConfig { family_execution: false, ..EvalConfig::default() });
-    let engine = grid.engine_mut();
-    engine.set_cell_value("Dashboard", 1, 1, LiteralValue::Number(4.0))?;
-    assert_eq!(engine.bulk_set_formulas("Dashboard", vec![(19, 4, parse("=A1*2")?), (19, 7, parse("=A1*9")?)])?, 2);
+    grid.engine.set_cell_value("Dashboard", 1, 1, LiteralValue::Number(4.0))?;
+    assert_eq!(grid.engine.bulk_set_formulas("Dashboard", vec![(19, 4, parse("=A1*2")?), (19, 7, parse("=A1*9")?)])?, 2);
     Ok(grid)
 }
 
@@ -34,15 +33,14 @@ fn collect<T>(frames: impl Stream<Item = Result<T, FrameError>>) -> Result<Vec<T
 #[test]
 fn scrolling_prioritizes_the_new_view_without_restarting_the_schedule_on_each_tick() -> Result<(), Failure> {
     let mut grid = dashboard()?;
-    let engine = grid.engine_mut();
-    engine.set_cell_value("Archive", 1, 1, LiteralValue::Number(10.0))?;
+    grid.engine.set_cell_value("Archive", 1, 1, LiteralValue::Number(10.0))?;
     let archive = (2..=513).map(|row| parse(format!("=A1+{row}")).map(|formula| (row, 1, formula))).collect::<Result<Vec<_>, _>>()?;
-    assert_eq!(engine.bulk_set_formulas("Archive", archive)?, 512);
+    assert_eq!(grid.engine.bulk_set_formulas("Archive", archive)?, 512);
     let [first, second] = [4, 7].map(cell);
     let tick = EvaluationStop::after(Duration::ZERO);
     let requests = stream::iter([(&first, tick.clone()), (&second, tick.clone()), (&second, tick), (&second, EvaluationStop::none()), (&first, EvaluationStop::none())]);
     let frames = grid.recalculate(RecalcJobOptions::default(), requests, |frame| {
-        let value = frame.grid.engine().get_cell_value(&frame.visible.sheet, frame.visible.start_row, frame.visible.start_col);
+        let value = frame.grid.engine.get_cell_value(&frame.visible.sheet, frame.visible.start_row, frame.visible.start_col);
         let pending = frame.pending().records.into_iter().map(|record| record.bounds()).collect::<Vec<_>>();
         (value, pending, frame.repaint().collect::<Vec<_>>(), frame.report)
     })?;
@@ -58,7 +56,7 @@ fn scrolling_prioritizes_the_new_view_without_restarting_the_schedule_on_each_ti
     assert_eq!((installed.phase, installed.step_computed_vertices), (StepPhase::Evaluating, 1));
     assert_eq!((finished.phase, finished.result.as_ref().map(|result| result.computed_vertices)), (StepPhase::Finished, Some(514)));
     assert_eq!(remaining.as_slice(), []);
-    assert_eq!(grid.engine().get_cell_value("Archive", 513, 1), Some(LiteralValue::Number(523.0)));
+    assert_eq!(grid.engine.get_cell_value("Archive", 513, 1), Some(LiteralValue::Number(523.0)));
     Ok(())
 }
 
@@ -68,7 +66,7 @@ fn scrolling_prioritizes_the_new_view_without_restarting_the_schedule_on_each_ti
 #[case::without_deltas(false, usize::MAX, 5)]
 fn repaint_clips_native_runs_and_recovers_the_visible_area_when_deltas_are_unavailable(#[case] track_deltas: bool, #[case] limit: usize, #[case] last_column: u32) -> Result<(), Failure> {
     let mut grid = dashboard()?;
-    assert_eq!(grid.engine_mut().bulk_set_formulas("Dashboard", vec![(18, 4, parse("=A1*3")?), (20, 4, parse("=A1*4")?)])?, 2);
+    assert_eq!(grid.engine.bulk_set_formulas("Dashboard", vec![(18, 4, parse("=A1*3")?), (20, 4, parse("=A1*4")?)])?, 2);
     let visible = RangeAddress { start_row: 18, end_col: 5, ..cell(4) };
     let mut options = RecalcJobOptions::default();
     options.collect_deltas = track_deltas;
@@ -91,10 +89,10 @@ fn dropping_a_suspended_consumer_keeps_installed_work_and_releases_the_grid_for_
         assert_eq!(collect(StreamExt::take(frames.as_mut(), 3))?, [StepPhase::Scheduling, StepPhase::Scheduling, StepPhase::Evaluating]);
         assert_matches!(Stream::poll_next(frames.as_mut(), &mut Context::from_waker(Waker::noop())), Poll::Pending)
     };
-    assert_eq!(grid.engine().get_cell_value("Dashboard", 19, 7), Some(LiteralValue::Number(36.0)));
-    grid.engine_mut().set_cell_value("Dashboard", 1, 1, LiteralValue::Number(6.0))?;
-    grid.engine_mut().evaluate_all()?;
-    assert_eq!(grid.engine().get_cell_value("Dashboard", 19, 7), Some(LiteralValue::Number(54.0)));
+    assert_eq!(grid.engine.get_cell_value("Dashboard", 19, 7), Some(LiteralValue::Number(36.0)));
+    grid.engine.set_cell_value("Dashboard", 1, 1, LiteralValue::Number(6.0))?;
+    grid.engine.evaluate_all()?;
+    assert_eq!(grid.engine.get_cell_value("Dashboard", 19, 7), Some(LiteralValue::Number(54.0)));
     Ok(())
 }
 
@@ -103,13 +101,13 @@ fn cancellation_ends_demand_and_failed_admission_keeps_the_foreign_job() -> Resu
     let mut grid = dashboard()?;
     let token = CancelToken::new();
     let requests = || stream::iter([(cell(7), EvaluationStop::cancel(token.clone())), (cell(4), EvaluationStop::none())]);
-    grid.engine_mut().begin_recalc(RecalcJobOptions::default()).map_err(FrameError::from)?;
+    grid.engine.begin_recalc(RecalcJobOptions::default()).map_err(FrameError::from)?;
     assert_matches!(grid.recalculate(RecalcJobOptions::default(), requests(), |frame| frame.report).err(), Some(FrameError::Job(RecalcJobError::AlreadyPending { explicit: true })));
-    assert_eq!(grid.engine_mut().cancel_recalc().map(|report| report.phase), Some(StepPhase::Cancelled));
+    assert_eq!(grid.engine.cancel_recalc().map(|report| report.phase), Some(StepPhase::Cancelled));
     token.cancel();
     let frames = grid.recalculate(RecalcJobOptions::default(), requests(), |frame| (frame.report.phase, frame.report.step_computed_vertices))?;
     assert_eq!(collect(frames)?, [(StepPhase::Cancelled, 0)]);
-    assert_eq!(grid.engine_mut().evaluate_cell("Dashboard", 19, 4)?, Some(LiteralValue::Number(8.0)));
+    assert_eq!(grid.engine.evaluate_cell("Dashboard", 19, 4)?, Some(LiteralValue::Number(8.0)));
     Ok(())
 }
 
@@ -119,6 +117,6 @@ fn invalid_viewport_ends_the_job_before_the_engine_converts_one_based_ranges() -
     let requests = stream::iter([(RangeAddress { start_row: 0, ..cell(4) }, EvaluationStop::none()), (cell(7), EvaluationStop::none())]);
     let frames = grid.recalculate(RecalcJobOptions::default(), requests, |frame| frame.report.phase)?;
     assert_matches!(block_on(StreamExt::collect::<Vec<_>>(frames)), deref!([Err(FrameError::Address(SheetAddressError::ZeroIndex))]));
-    assert_eq!(grid.engine_mut().evaluate_cell("Dashboard", 19, 7)?, Some(LiteralValue::Number(36.0)));
+    assert_eq!(grid.engine.evaluate_cell("Dashboard", 19, 7)?, Some(LiteralValue::Number(36.0)));
     Ok(())
 }

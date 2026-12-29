@@ -80,8 +80,7 @@ where E: 'static {
     let graph = evaluation.inner();
     let incoming = match mode {
         Inputs::Extend => BTreeSet::new(),
-        Inputs::Replace =>
-            edges.iter().map(|&(_, target, _)| target).collect::<BTreeSet<_>>().into_iter().flat_map(|target| graph.edges_directed(target, Direction::Incoming).map(|edge| edge.id())).collect(),
+        Inputs::Replace => edges.iter().map(|&(_, target, _)| target).unique().flat_map(|target| graph.edges_directed(target, Direction::Incoming).map(|edge| edge.id())).collect(),
     };
     let replaced = match &edges {
         [_, _, ..] => {

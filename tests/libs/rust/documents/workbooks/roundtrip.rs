@@ -1,12 +1,12 @@
 use core::assert_matches;
 use core::num::NonZero;
 use core::panic::Location;
-use std::io::{Cursor, Read};
+use std::io::Cursor;
 use std::sync::Arc;
 
 use arrow_array::cast::AsArray as _;
 use arrow_array::types::{Float64Type, Int64Type};
-use calamine::{Data, Reader, open_workbook_auto_from_rs};
+use calamine::{Data, DataType as _, Reader, open_workbook_auto_from_rs};
 use chrono::NaiveDate;
 use formualizer_common::LiteralValue::{Boolean, Date, Empty, Int, Number, Text};
 use formualizer_eval::engine::CancelToken;
@@ -19,20 +19,15 @@ use rasm_workbooks::xlsx::records::{Binding, RevisionError};
 use rasm_workbooks::{Field, FieldId, FieldKind, Link, ModelError, Record, RecordId, Sheet, SheetId, Workbook, WorkbookId, WorkbooksError, Workspace};
 use rust_xlsxwriter::{Chart, ChartType, Formula};
 use uuid::Uuid;
-use zip::ZipArchive;
 
 use crate::errors::Failure;
+use crate::fixtures::compressed_part;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const ORDERS: SheetId = SheetId(Uuid::from_u128(2));
-const CODE: FieldId = FieldId(Uuid::from_u128(3));
-const QUANTITY: FieldId = FieldId(Uuid::from_u128(4));
-const SHIPPED: FieldId = FieldId(Uuid::from_u128(5));
-const TOTAL: FieldId = FieldId(Uuid::from_u128(6));
-const MEMO: FieldId = FieldId(Uuid::from_u128(7));
-const FIRST: RecordId = RecordId(Uuid::from_u128(8));
-const SECOND: RecordId = RecordId(Uuid::from_u128(9));
+ids!(SheetId, 2, ORDERS);
+ids!(FieldId, 3, CODE, QUANTITY, SHIPPED, TOTAL, MEMO);
+ids!(RecordId, 8, FIRST, SECOND);
 
 fn order_sheet() -> Sheet {
     Sheet::new("Orders", [
@@ -70,21 +65,13 @@ fn source(second_result: &str, first_key: Option<&str>) -> Result<Arc<[u8]>, Fai
     book.save_to_buffer().map(Into::into).map_err(Failure::from)
 }
 
-fn raw(bytes: &[u8], part: &[u8]) -> Result<Vec<u8>, Failure> {
-    let mut archive = ZipArchive::new(Cursor::new(bytes))?;
-    let mut file = archive.get_raw_by_raw_name(part)?;
-    let mut content = Vec::new();
-    Read::read_to_end(&mut file, &mut content)?;
-    Ok(content)
-}
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn selected_record_changes_revise_the_original_file_and_return_persisted_formula_values() -> Result<(), Failure> {
     let mut workspace = orders()?;
     let sources = source("C5*D5+SUM($C$4:$C$5)", None)?;
-    let view = View { sort: vec![Sort { field: CODE, descending: true, blanks_first: false }], ..View::default() };
+    let view = View { sort: vec![Sort::descending(CODE)], ..View::default() };
     let [selected, neighbor] = *view.select(&workspace, ORDERS)?.rows.as_array().ok_or(Location::caller())?;
     assert_eq!([selected, neighbor], [SECOND, FIRST]);
 
@@ -101,7 +88,7 @@ fn selected_record_changes_revise_the_original_file_and_return_persisted_formula
     assert_eq!(workspace.value(FIRST, MEMO)?, &Text("local memo".to_owned()));
 
     ["xl/worksheets/sheet2.xml", "xl/charts/chart1.xml", "xl/drawings/drawing1.xml", "xl/styles.xml"].into_iter().try_for_each(|part| {
-        assert_eq!(raw(&sources, part.as_bytes())?, raw(&revision.bytes, part.as_bytes())?, "{part}");
+        assert_eq!(compressed_part(&sources, part)?, compressed_part(&revision.bytes, part)?, "{part}");
         Ok::<_, Failure>(())
     })?;
     let accepted: Arc<[u8]> = revision.bytes.into();
@@ -113,13 +100,7 @@ fn selected_record_changes_revise_the_original_file_and_return_persisted_formula
     assert_eq!(values.get_value((3, 4)), Some(&Data::Empty));
     assert_eq!(values.get_value((3, 5)), Some(&Data::Float(42.0)));
     assert_eq!(values.get_value((4, 2)), Some(&Data::Float(9.0)));
-    assert_eq!(
-        values.get_value((3, 6)).and_then(|cell| match cell {
-            Data::String(text) => Some(text.as_str()),
-            _ => None,
-        }),
-        Some("keep with order")
-    );
+    assert_eq!(values.get_value((3, 6)).and_then(Data::get_string), Some("keep with order"));
     assert_eq!(values.get_value((5, 5)), Some(&Data::Float(12.0)));
     assert_eq!(saved.worksheet_formula("Quote")?.get_value((4, 5)).map(String::as_str), Some("C5*D5+SUM($C$4:$C$5)"));
     Ok(())
@@ -134,15 +115,12 @@ fn returning_order_keeps_its_account_and_memo_when_repriced_in_a_sorted_sheet_an
     let promised = FieldId(Uuid::from_u128(16));
     let mut orders = order_sheet();
     orders.fields.extend([(customer, Field::new("Customer", FieldKind::Link { sheet: accounts, many: false })), (promised, Field::new("Promised date", FieldKind::Date))]);
-    let rollup = FieldKind::Rollup {
-        relation: Link::Reverse(customer).into(),
-        formula: rasm_workbooks::formulas::Formula { expression: "=SUM(Charges)".to_owned(), bindings: [("Charges".to_owned(), TOTAL)].into() },
-    };
+    let rollup = FieldKind::Rollup { relation: Link::Reverse(customer).into(), formula: rasm_workbooks::formulas::Formula::new("=SUM(Charges)", [("Charges", TOTAL)]) };
     let ledger = Sheet::new("Accounts", [(balance, Field { result: Some(Box::new(FieldKind::Number)), ..Field::new("Balance", rollup) })]);
     let mut workspace =
         Workspace::new([(WorkbookId(Uuid::from_u128(1)), Workbook::new("Shipping", [(ORDERS, orders)])), (WorkbookId(Uuid::from_u128(14)), Workbook::new("Billing", [(accounts, ledger)]))])?;
     let mut feed = Source::new(Uuid::from_u128(15), ORDERS, [CODE, QUANTITY]);
-    let order = |key, units| Ok::<_, Failure>(Change::Merge { key, record: Record { sheet: ORDERS, values: [(CODE, Text(format!("Q-{key}"))), (QUANTITY, Int(units))].into(), links: [].into() } });
+    let order = |key, units| Ok::<_, Failure>(Change::Merge { key, record: Record::new(ORDERS, [(CODE, Text(format!("Q-{key}"))), (QUANTITY, Int(units))]) });
     let snapshot = Refresh::Complete { previous: None, position: 1, absent: Departure::Leave };
     feed.refresh(&mut workspace, snapshot, [order(4, 3), order(7, 5)], |key| match key {
         4 => FIRST,
@@ -153,7 +131,7 @@ fn returning_order_keeps_its_account_and_memo_when_repriced_in_a_sorted_sheet_an
         edit.link(FIRST, customer, account)?;
         edit.set(FIRST, MEMO, Text("Call before dispatch".to_owned()))
     })?;
-    let view = View { source: Some(feed.id()), sort: vec![Sort { field: QUANTITY, descending: false, blanks_first: false }], ..View::default() };
+    let view = View { source: Some(feed.id()), sort: vec![Sort::ascending(QUANTITY)], ..View::default() };
     let mut live = view.live(&workspace, ORDERS)?;
     let absent = Refresh::Complete { previous: Some(1), position: 2, absent: Departure::Leave };
     let departure = feed.refresh(&mut workspace, absent, [order(7, 5)], |_| SECOND)?;
@@ -222,7 +200,7 @@ fn returning_order_keeps_its_account_and_memo_when_repriced_in_a_sorted_sheet_an
 fn independent_quantities_merge_and_competing_changes_report_the_three_values() -> Result<(), Failure> {
     let mut workspace = orders()?;
     let price = FieldId(Uuid::from_u128(17));
-    let formula = rasm_workbooks::formulas::Formula { expression: "=Charges/Quantity".to_owned(), bindings: [("Charges".to_owned(), TOTAL), ("Quantity".to_owned(), QUANTITY)].into() };
+    let formula = rasm_workbooks::formulas::Formula::new("=Charges/Quantity", [("Charges", TOTAL), ("Quantity", QUANTITY)]);
     workspace.revise(|snapshot| {
         let field = Field { result: Some(Box::new(FieldKind::Number)), ..Field::new("Price per unit", FieldKind::Formula(formula)) };
         snapshot.books[0].sheets[&ORDERS].fields.insert(price, field);
@@ -256,12 +234,12 @@ fn independent_quantities_merge_and_competing_changes_report_the_three_values() 
             if *prior == Int(3) && *proposed == Int(6) && *observed == Int(8)
     );
     assert_eq!(competing.snapshot(), before);
-    assert_eq!(competing.revision(), local.after);
+    assert_eq!(competing.revision, local.after);
     assert_eq!(binding.acknowledged.value(FIRST, QUANTITY)?, &Int(3));
 
     let mut independent = binding.clone();
     let (merged, changes) = binding.revise(&mut workspace, external_bytes.clone(), XlsxRecalculateOptions::workbook(), request)?;
-    assert_eq!(binding.acknowledged.revision(), changes.after);
+    assert_eq!(binding.acknowledged.revision, changes.after);
     [QUANTITY, TOTAL, price].into_iter().for_each(|field| assert_eq!(changes.cells[&field].iter().copied().collect::<Vec<_>>(), [FIRST, SECOND]));
     assert!(!changes.cells.contains_key(&MEMO));
     assert_eq!(workspace.value(FIRST, QUANTITY)?, &Int(8));
@@ -294,7 +272,7 @@ fn independent_quantities_merge_and_competing_changes_report_the_three_values() 
 fn readback_refusals_and_a_cancellation_discard_the_entire_record_revision() -> Result<(), Failure> {
     let mut workspace = orders()?;
     let before = workspace.snapshot();
-    let version = workspace.revision();
+    let version = workspace.revision;
     let mut binding = Binding { acknowledged: workspace.clone(), worksheet: "Quote", rows: 3..=5, key: (7, CODE), inputs: &[(2, QUANTITY)], outputs: &[(5, TOTAL)] };
 
     let mut duplicate = rust_xlsxwriter::Workbook::new();
@@ -359,7 +337,7 @@ fn readback_refusals_and_a_cancellation_discard_the_entire_record_revision() -> 
         Err(RevisionError::Workbook(WorkbooksError::PreservingCalculation(IoError::Engine(error)))) if error.kind == formualizer_common::ExcelErrorKind::Cancelled
     );
     assert_eq!(workspace.snapshot(), before);
-    assert_eq!(workspace.revision(), version);
-    assert_eq!(binding.acknowledged.revision(), version);
+    assert_eq!(workspace.revision, version);
+    assert_eq!(binding.acknowledged.revision, version);
     Ok(())
 }

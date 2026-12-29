@@ -8,7 +8,7 @@ use nonempty_collections::{NEBTreeMap, nebtm};
 use num_dual::DualNum;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, must};
 use rasm_numerical_analysis::Observations;
 use rasm_numerical_analysis::regression::diagnostics::Estimator;
 use rasm_numerical_analysis::regression::nonlinear::{Model, Separable, least_squares, separable};
@@ -18,6 +18,8 @@ use rasm_numerical_analysis::roots::SearchControl;
 use rasm_stats::Bounds;
 use strum::{IntoStaticStr, VariantArray};
 use typed_floats::as_const;
+
+use super::digest_f64;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -113,7 +115,7 @@ struct Decay {
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     Case::new(
         iproduct!(Weighting::VARIANTS, SAMPLES),
-        |(&weighting, samples)| Id::new("polynomial", weighting.into(), Size::new(samples.strict_cast::<u64>(), "samples")),
+        |(&weighting, samples)| Id::count("polynomial", weighting.into(), samples, "samples"),
         |(&weighting, samples)| {
             let sites = scattered(&mut ChaCha8Rng::seed_from_u64(SEED), samples);
             let clean = DMatrix::from_iterator(1, samples, sites.column_iter().map(quadric));
@@ -148,13 +150,13 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Weighting::Huber => 0.02,
             };
             iter::zip(predictions.iter(), surface.clean.iter()).try_for_each(|(&actual, &clean)| Refused::near(actual, clean, tolerance, "fit recovers the uncontaminated response"))?;
-            Ok(digest(polynomial.coefficients.iter().map(|value| value.to_le_bytes())))
+            Ok(digest_f64(polynomial.coefficients.iter()))
         },
     )
     .chain(
         Case::new(
             iproduct!(Fitting::VARIANTS, SAMPLES),
-            |(&fitting, samples)| Id::new("nonlinear-fit", fitting.into(), Size::new(samples.strict_cast::<u64>(), "samples")),
+            |(&fitting, samples)| Id::count("nonlinear-fit", fitting.into(), samples, "samples"),
             |(&fitting, samples)| {
                 let sites = DMatrix::from_fn(1, samples, |_, sample| 6.0 * sample as f64 / (samples - 1) as f64);
                 let values = sites.map(|site| DECAY[2].mul_add((-DECAY[0] * site).exp(), DECAY[1]));
@@ -184,14 +186,14 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Refused::equal(parameters.len(), DECAY.len(), "fit returns every exponential parameter")?;
                 iter::zip(parameters.iter(), DECAY).try_for_each(|(&actual, exact)| Refused::near(actual, exact, 1.0e-5, "fit recovers the analytic parameters"))?;
                 Refused::unless(solved.estimate.residuals.norm() < 1.0e-4 && solved.active.is_empty(), "fit explains the samples off every bound")?;
-                Ok(digest(parameters.iter().map(|value| value.to_le_bytes())))
+                Ok(digest_f64(parameters.iter()))
             },
         )
         .map(Case::pooled),
     )
     .chain(Case::new(
         iproduct!(Sandwich::VARIANTS, SAMPLES),
-        |(&sandwich, samples)| Id::new("covariance", sandwich.into(), Size::new(samples.strict_cast::<u64>(), "samples")),
+        |(&sandwich, samples)| Id::count("covariance", sandwich.into(), samples, "samples"),
         |(&sandwich, samples)| {
             let mut rng = ChaCha8Rng::seed_from_u64(SEED);
             let sites = scattered(&mut rng, samples);
@@ -245,7 +247,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Refused::unless(covariance.shape() == expected.shape(), "covariance spans every parameter")?;
             let scale = expected.amax();
             iter::zip(covariance.iter(), expected.iter()).try_for_each(|(&actual, &exact)| Refused::near(actual, exact, 1.0e-6 * scale, "covariance matches the closed-form sandwich"))?;
-            Ok(digest(covariance.iter().map(|value| value.to_le_bytes())))
+            Ok(digest_f64(covariance.iter()))
         },
     ))
 }

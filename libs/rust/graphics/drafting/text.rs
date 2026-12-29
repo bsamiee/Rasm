@@ -9,9 +9,9 @@ use fontdb::{Database, Source};
 use fontique::{Attributes, Collection, CollectionOptions, FallbackKey, QueryFamily, SourceCache};
 use itertools::{Either, Itertools as _};
 use kurbo::{Affine, BezPath, Circle, Line, PathEl, Point, Rect, Shape as _, Triangle, Vec2};
-use linebender_resource_handle::{Blob, FontData};
+use linebender_resource_handle::Blob;
 use linesweeper::FillRule;
-use nonempty_collections::NEVec;
+use nonempty_collections::{IntoIteratorExt as _, NEVec};
 use parlance::{FontFamily, FontFamilyName, FontFeature, FontVariation, GenericFamily, Script};
 use parley::{Alignment, AlignmentOptions, Cluster, FontContext, FontFeatures, Layout, LayoutContext, LineHeight, PositionedLayoutItem, StyleProperty};
 use rasm_drawing::regions::Region;
@@ -226,10 +226,9 @@ impl Typesetter {
             .map(|(position, blob)| {
                 let key = blob.id();
                 let data = blob.clone().into_raw_parts().0;
-                let mut candidates = collection.register_fonts(blob, None).into_iter().flat_map(|(family, infos)| infos.into_iter().map(move |info| (family, info.index()))).peekable();
-                let invalid = DraftingError::Font { position };
-                let registered = candidates.peek().is_some().ok_or(invalid).and_then(|()| {
-                    candidates.try_for_each(|(family, index)| {
+                let candidates = collection.register_fonts(blob, None).into_iter().flat_map(|(family, infos)| infos.into_iter().map(move |info| (family, info.index())));
+                let registered = candidates.try_into_nonempty_iter().ok_or(DraftingError::Font { position }).and_then(|candidates| {
+                    candidates.into_iter().try_for_each(|(family, index)| {
                         let (name, font) = collection.family_name(family).zip(Font::new(data.clone(), index)).ok_or(DraftingError::Font { position })?;
                         faces.insert((key, index), Face { family: Arc::from(name), font });
                         Ok(())
@@ -418,7 +417,7 @@ impl Typesetter {
                 let synthesis = run.synthesis();
                 let skew = synthesis.skew().map_or(Affine::IDENTITY, |angle| Affine::skew(-f64::from(angle).to_radians().tan(), 0.0));
                 let placement = Placement::try_new(basis.pre_translate(Vec2::new(f64::from(glyph_run.offset()), f64::from(glyph_run.baseline()))) * skew).map_err(DraftingError::from);
-                Validated::from(registered(faces, font))
+                Validated::from(registered(faces, font.data.id(), font.index))
                     .map2(Validated::from(placement), |face, placement| GlyphRun {
                         font: font.clone(),
                         family: face.family.clone(),
@@ -446,7 +445,7 @@ impl Typesetter {
             query.first_available_font()
         }
         .ok_or_else(|| DraftingError::Unknown { lookup: Lookup::Family, name: names.iter().join(", ").into() })?;
-        let face = faces.get(&(primary.blob.id(), primary.index)).ok_or(DraftingError::Face { index: primary.index, defect: Defect::Unregistered })?;
+        let face = registered(faces, primary.blob.id(), primary.index)?;
         let font = instance(&face.font, primary.synthesis.variation_settings());
         font.metrics()
             .cap_height
@@ -461,7 +460,8 @@ impl Typesetter {
     #[stacksafe::stacksafe]
     pub fn shape(&mut self, elements: Vec<Element>, output: Output) -> Result<Vec<Element>, NEVec<DraftingError>> {
         fn outlined(faces: &HashMap<(u64, u32), Face>, memory: &mut Vec<u8>, run: &GlyphRun, tolerance: StrictlyPositiveFinite) -> Result<Region, NEVec<DraftingError>> {
-            let font = instance(&registered(faces, &run.font)?.font, run.variations.iter().map(|variation| (variation.tag, variation.value)));
+            let face = registered(faces, run.font.data.id(), run.font.index)?;
+            let font = instance(&face.font, run.variations.iter().map(|variation| (variation.tag, variation.value)));
             let em = run.size.get() / f64::from(font.units_per_em());
             let placement = *run.placement;
             let outline_basis = placement * Affine::scale_non_uniform(em, -em);
@@ -534,6 +534,4 @@ fn instance(font: &Font, variations: impl IntoIterator<Item = (parlance::Tag, f3
     font.instance_builder().variations(variations.into_iter().map(|(tag, value)| (skrifa::Tag::from_be_bytes(tag.to_bytes()), value))).build()
 }
 
-fn registered<'faces>(faces: &'faces HashMap<(u64, u32), Face>, font: &FontData) -> Result<&'faces Face, DraftingError> {
-    faces.get(&(font.data.id(), font.index)).ok_or(DraftingError::Face { index: font.index, defect: Defect::Unregistered })
-}
+fn registered(faces: &HashMap<(u64, u32), Face>, blob: u64, index: u32) -> Result<&Face, DraftingError> { faces.get(&(blob, index)).ok_or(DraftingError::Face { index, defect: Defect::Unregistered }) }

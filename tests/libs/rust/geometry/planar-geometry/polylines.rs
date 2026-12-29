@@ -29,7 +29,7 @@ fn closed_polyline_refuses_non_finite_and_collapsed_inputs(#[case] vertices: &[(
 fn self_intersecting_bowtie_is_refused_closed_and_accepted_open() -> Result<(), PlanarError> {
     let bowtie = [(0.0, 0.0), (4.0, 4.0), (4.0, 0.0), (0.0, 1.0)];
     let closed = linear::<{ Closure::Closed }>(bowtie, EPSILON);
-    assert_matches!(closed, Err(PlanarError::Invalid { defect: Defect::SelfIntersecting { points } }) if points.len().get() == 1 && (points.first() - Point2::new(0.8, 0.8)).norm() < 1e-9);
+    assert_matches!(closed, Err(PlanarError::Invalid { defect: Defect::SelfIntersecting { points } }) if matches!(points.as_ref(), [point] if (point - Point2::new(0.8, 0.8)).norm() < 1e-9));
 
     let open = linear::<{ Closure::Open }>(bowtie, EPSILON)?;
     let line = open.to_line_string(as_const!(StrictlyPositiveFinite, 1.0e-3))?;

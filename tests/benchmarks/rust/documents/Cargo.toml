@@ -1,3 +1,5 @@
+cargo-features = ["public-dependency"]
+
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 [package]
@@ -6,6 +8,12 @@ edition.workspace = true
 description       = "PDF authoring, proofing, and editing, Typst compilation and export, and workbook benchmarks"
 
 # --- [TARGETS] --------------------------------------------------------------------------
+
+[lib]
+path    = "workloads/lib.rs"
+test    = false
+doctest = false
+bench   = false
 
 [[bench]]
 name    = "timing"
@@ -24,14 +32,13 @@ harness = false
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-[dev-dependencies]
+[dependencies]
 calamine.workspace                   = true
 color.workspace                      = true
 comemo.workspace                     = true
 criterion.workspace                  = true
 fontdb.workspace                     = true
 formualizer-common.workspace         = true
-gungraun.workspace                   = true
 image.workspace                      = true
 itertools.workspace                  = true
 jiff.workspace                       = true
@@ -44,7 +51,7 @@ merman.workspace                     = true
 nonempty-collections.workspace       = true
 pdf_oxide.workspace                  = true
 rand.workspace                       = true
-rasm-bench.workspace                 = true
+rasm-bench                           = { workspace = true, public = true }
 rasm-drawing.workspace               = true
 rasm-pdf.workspace                   = true
 rasm-typst                           = { workspace = true, features = ["diagrams"] }
@@ -62,6 +69,9 @@ typst-layout.workspace               = true
 umya-spreadsheet.workspace           = true
 uom.workspace                        = true
 uuid.workspace                       = true
+
+[dev-dependencies]
+gungraun.workspace = true
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

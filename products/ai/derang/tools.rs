@@ -4,6 +4,7 @@ use core::time::Duration;
 use std::sync::Arc;
 
 use camino::Utf8PathBuf;
+use futures::TryFutureExt as _;
 use jiff::SignedDuration;
 use rasm_mcp::Progress;
 use rasm_mcp::errors::ToolError;
@@ -153,21 +154,15 @@ impl Derang {
     where Target: From<T> {
         asked.breakpoints.iter().try_for_each(BreakpointSpec::without_stop).map_err(DerangError::from)?;
         let start = Start { target: Target::from(asked.target), ..asked };
-        let default = match start.target {
-            Target::Launch(_) => 10,
-            Target::Attach(_) => 0,
+        let (default, holder) = match start.target {
+            Target::Launch(_) => (10, None),
+            Target::Attach(_) => (0, self.sessions.list().into_iter().find_map(|(other, session)| (other != id && session.start.target == start.target).then_some(other))),
         };
         let waited = Duration::from_secs(start.wait_seconds.unwrap_or(default));
-
-        let holder = matches!(start.target, Target::Attach(_))
-            .then(|| self.sessions.list().into_iter().find_map(|(other, session)| (other != id && session.start.target == start.target).then_some(other)))
-            .flatten();
-        let opening = async {
-            Session::open(id, start, &self.folder, self.reference_ids.clone(), &self.tracker, &self.tools).await.map_err(|source| match holder {
-                Some(holder) => DerangError::Held { holder, source: Box::new(source) },
-                None => source,
-            })
-        };
+        let opening = Session::open(id, start, &self.folder, self.reference_ids.clone(), &self.tracker, &self.tools).map_err(|source| match holder {
+            Some(holder) => DerangError::Held { holder, source: Box::new(source) },
+            None => source,
+        });
         let opened = cancelled.run_until_cancelled(opening).await.unwrap_or(Err(Fault::Cancelled.into()));
         let (session, adapter) = opened.map_err(|source| DerangError::Session { session: id, program: None, source: Box::new(source) })?;
 

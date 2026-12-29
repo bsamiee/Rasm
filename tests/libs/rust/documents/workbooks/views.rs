@@ -8,42 +8,26 @@ use rstest::rstest;
 use uuid::Uuid;
 
 use crate::errors::Failure;
+use crate::fixtures::{choices, multi_select, roundtrip, text};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const WORKBOOK: WorkbookId = WorkbookId(Uuid::from_u128(1));
-const JOBS: SheetId = SheetId(Uuid::from_u128(2));
-const REQUESTS: SheetId = SheetId(Uuid::from_u128(3));
-const SUMMARY: FieldId = FieldId(Uuid::from_u128(4));
-const STATUS: FieldId = FieldId(Uuid::from_u128(5));
-const EFFORT: FieldId = FieldId(Uuid::from_u128(6));
-const LABELS: FieldId = FieldId(Uuid::from_u128(7));
-const TEAMS: FieldId = FieldId(Uuid::from_u128(8));
-const RELATED: FieldId = FieldId(Uuid::from_u128(9));
-const JOB_STATUSES: FieldId = FieldId(Uuid::from_u128(10));
-const FIRST: RecordId = RecordId(Uuid::from_u128(11));
-const SECOND: RecordId = RecordId(Uuid::from_u128(12));
-const THIRD: RecordId = RecordId(Uuid::from_u128(13));
-const FOURTH: RecordId = RecordId(Uuid::from_u128(14));
-const EXTERNAL: RecordId = RecordId(Uuid::from_u128(15));
-const INTAKE: WorkbookId = WorkbookId(Uuid::from_u128(16));
-const CAPACITY: FieldId = FieldId(Uuid::from_u128(21));
-
-fn text(value: &str) -> LiteralValue { LiteralValue::Text(value.to_owned()) }
-
-fn choices<const N: usize>(values: [&str; N]) -> LiteralValue { LiteralValue::Array(values.into_iter().map(|value| vec![text(value)]).collect()) }
+ids!(WorkbookId, 1, WORKBOOK);
+ids!(SheetId, 2, JOBS, REQUESTS);
+ids!(FieldId, 4, SUMMARY, STATUS, EFFORT, LABELS, TEAMS, RELATED, JOB_STATUSES);
+ids!(RecordId, 11, FIRST, SECOND, THIRD, FOURTH, EXTERNAL);
+ids!(WorkbookId, 16, INTAKE);
+ids!(FieldId, 21, CAPACITY);
 
 fn statuses(urgent: &str) -> FieldKind { FieldKind::Select([("Urgent".to_owned(), urgent.to_owned()), ("Backlog".to_owned(), "Backlog".to_owned())].into()) }
 
 fn jobs() -> Result<Workspace, Failure> {
-    let labels = ["Inspection", "Supplies"].map(|key| (key.to_owned(), key.to_owned())).into();
-    let teams = ["North", "South"].map(|key| (key.to_owned(), key.to_owned())).into();
     let jobs = Sheet::new("Jobs", [
         (SUMMARY, Field::new("Summary", FieldKind::Text)),
         (STATUS, Field::new("Status", statuses("Urgent"))),
         (EFFORT, Field::new("Hours", FieldKind::Integer)),
-        (LABELS, Field::new("Labels", FieldKind::MultiSelect(labels))),
-        (TEAMS, Field::new("Teams", FieldKind::MultiSelect(teams))),
+        (LABELS, multi_select("Labels", ["Inspection", "Supplies"])),
+        (TEAMS, multi_select("Teams", ["North", "South"])),
     ]);
     let requests = Sheet::new("Requests", [
         (RELATED, Field::new("Related jobs", FieldKind::Link { sheet: JOBS, many: true })),
@@ -63,8 +47,7 @@ fn jobs() -> Result<Workspace, Failure> {
         edit.insert(JOBS, THIRD, [(SUMMARY, text("Repair lighting")), (STATUS, text("Backlog")), (LABELS, choices(["Supplies"])), (TEAMS, choices(["South"])), (EFFORT, LiteralValue::Int(11))])?;
         edit.insert(JOBS, FOURTH, [(SUMMARY, text("Recheck equipment")), (STATUS, text("Urgent")), (LABELS, choices([]))])?;
         edit.insert(REQUESTS, EXTERNAL, [(CAPACITY, LiteralValue::Int(5))])?;
-        edit.set_links(EXTERNAL, RELATED, [FIRST, FOURTH])?;
-        Ok(())
+        edit.set_links(EXTERNAL, RELATED, [FIRST, FOURTH])
     })?;
     Ok(workspace)
 }
@@ -92,8 +75,7 @@ fn filter_orders_mixed_numbers_without_converting_wide_integers_and_short_circui
         Filter::Compare { field: EFFORT, comparison: Comparison::Greater, value: LiteralValue::Number(9_007_199_254_740_992.0) },
         Filter::Not(Box::new(Filter::Compare { field: STATUS, comparison: Comparison::Equal, value: text("Backlog") })),
     ]);
-    let saved = serde_json::to_vec(&filter)?;
-    let restored = crate::fixtures::decode::<Filter>(&saved)?;
+    let restored = roundtrip(&filter)?;
     assert_eq!(restored.fields().collect::<Vec<_>>(), [EFFORT, STATUS]);
     assert_eq!(restored.try_matches(|input| (input == Input::Candidate(EFFORT)).then_some(&number).ok_or(input)), Ok(true));
     assert_eq!(restored.try_matches(|input| (input == Input::Candidate(EFFORT)).then_some(&LiteralValue::Empty).ok_or(input)), Err(Input::Candidate(STATUS)));
@@ -118,12 +100,8 @@ fn typed_filter_comparisons(#[case] input: LiteralValue, #[case] operand: Litera
 #[test]
 fn persisted_view_sorts_by_option_order_then_effort_and_keeps_manual_ties() -> Result<(), Failure> {
     let mut workspace = jobs()?;
-    let view = View {
-        sort: vec![Sort { field: STATUS, descending: false, blanks_first: false }, Sort { field: EFFORT, descending: true, blanks_first: true }],
-        fields: Some(vec![SUMMARY, STATUS]),
-        ..View::default()
-    };
-    let view = crate::fixtures::decode::<View>(&serde_json::to_vec(&view)?)?;
+    let view = View { sort: vec![Sort::ascending(STATUS), Sort { blanks_first: true, ..Sort::descending(EFFORT) }], fields: Some(vec![SUMMARY, STATUS]), ..View::default() };
+    let view = roundtrip(&view)?;
     workspace.revise(|snapshot| snapshot.books[&WORKBOOK].sheets[&JOBS].fields[&STATUS].name = "Queue".to_owned())?;
     let selection = view.select(&workspace, JOBS)?;
     assert_eq!(selection.fields, [SUMMARY, STATUS]);
@@ -187,10 +165,10 @@ fn link_fields_can_be_projected_and_require_a_lookup_for_scalar_sorting() -> Res
     let mut workspace = jobs()?;
     let view = View { fields: Some(vec![RELATED]), ..View::default() };
     assert_eq!(view.select(&workspace, REQUESTS)?.fields, [RELATED]);
-    let sort = View { sort: vec![Sort { field: RELATED, descending: false, blanks_first: false }], ..view };
+    let sort = View { sort: vec![Sort::ascending(RELATED)], ..view };
     assert_matches!(sort.select_from(&workspace, REQUESTS, []), Err(ModelError::Field { field: RELATED, reason: rasm_workbooks::FieldViolation::ExpectedScalar }));
     let linked = Link::Forward(RELATED).into();
-    let ranked = View { sort: vec![Sort { field: EFFORT, descending: true, blanks_first: true }], ..View::default() };
+    let ranked = View { sort: vec![Sort { blanks_first: true, ..Sort::descending(EFFORT) }], ..View::default() };
     let selection = ranked.select_related(&workspace, EXTERNAL, &linked)?;
     assert_eq!(selection.sheet, JOBS);
     assert_eq!(selection.rows, [FOURTH, FIRST]);
@@ -219,7 +197,7 @@ fn link_membership_filters_and_groups_follow_identity_through_label_and_link_edi
     })?;
     let linked = |record| Filter::Linked { field: RELATED, record };
     let view = View { filter: Filter::Any(vec![linked(Some(FIRST)), linked(None)]), group: vec![GroupBy::Members(RELATED)], ..View::default() };
-    let view: View = crate::fixtures::decode(&serde_json::to_vec(&view)?)?;
+    let view = roundtrip(&view)?;
     assert_eq!(workspace.value(FIRST, SUMMARY)?, workspace.value(SECOND, SUMMARY)?);
     let selected = view.select(&workspace, REQUESTS)?;
     assert_eq!(selected.rows, [EXTERNAL, vacant]);
@@ -250,7 +228,7 @@ fn link_membership_filters_and_groups_follow_identity_through_label_and_link_edi
 fn a_related_count_reacts_to_link_membership_and_rejects_an_incompatible_filter_field() -> Result<(), Failure> {
     let mut workspace = jobs()?;
     let joined = FieldId(Uuid::from_u128(17));
-    let relation = Relation { via: vec![Link::Reverse(RELATED)], filter: Filter::Linked { field: RELATED, record: Some(FIRST) }, sort: Vec::new() };
+    let relation = Relation { filter: Filter::Linked { field: RELATED, record: Some(FIRST) }, ..Link::Reverse(RELATED).into() };
     workspace.revise(|snapshot| {
         snapshot.books[&WORKBOOK].sheets[&JOBS].fields.insert(joined, Field::new("Shared requests", FieldKind::Count(relation.clone())));
     })?;
@@ -272,9 +250,8 @@ fn a_related_count_reacts_to_link_membership_and_rejects_an_incompatible_filter_
 fn related_sort_fields_change_lookup_and_rollup_without_changing_links_or_projected_values() -> Result<(), Failure> {
     let mut workspace = jobs()?;
     let [summaries, first] = [17, 18].map(|id| FieldId(Uuid::from_u128(id)));
-    let relation =
-        Relation { sort: vec![Sort { field: STATUS, descending: false, blanks_first: false }, Sort { field: EFFORT, descending: false, blanks_first: true }], ..Link::Forward(RELATED).into() };
-    let lead = Formula { expression: "=INDEX(Summaries,1,1)".to_owned(), bindings: [("Summaries".to_owned(), SUMMARY)].into() };
+    let relation = Relation { sort: vec![Sort::ascending(STATUS), Sort { blanks_first: true, ..Sort::ascending(EFFORT) }], ..Link::Forward(RELATED).into() };
+    let lead = Formula::new("=INDEX(Summaries,1,1)", [("Summaries", SUMMARY)]);
     workspace.revise(|snapshot| {
         snapshot.books[&INTAKE].sheets[&REQUESTS].fields.extend([
             (summaries, Field::new("Sorted job summaries", FieldKind::Lookup { relation: relation.clone(), field: SUMMARY })),
@@ -291,7 +268,7 @@ fn related_sort_fields_change_lookup_and_rollup_without_changing_links_or_projec
     assert_eq!(changes.cells[&summaries].iter().copied().collect::<Vec<_>>(), [EXTERNAL]);
     assert_eq!(changes.cells[&first].iter().copied().collect::<Vec<_>>(), [EXTERNAL]);
 
-    let invalid = Relation { sort: vec![Sort { field: RELATED, descending: false, blanks_first: false }], ..relation };
+    let invalid = Relation { sort: vec![Sort::ascending(RELATED)], ..relation };
     assert_matches!(View::default().select_related(&workspace, EXTERNAL, &invalid), Err(ModelError::WrongField { sheet: JOBS, field: RELATED }));
     Ok(())
 }
@@ -309,14 +286,14 @@ fn origin_dependent_predicate_powers_link_picker_and_calculated_fields_across_wo
     assert_matches!(view.candidates(&workspace, EXTERNAL, CAPACITY), Err(ModelError::Field { field: CAPACITY, reason: rasm_workbooks::FieldViolation::ExpectedLink }));
     assert_eq!(filter.inputs().collect::<Vec<_>>(), [Input::Candidate(EFFORT), Input::Origin(CAPACITY)]);
 
-    let view: View = crate::fixtures::decode(&serde_json::to_vec(&view)?)?;
+    let view = roundtrip(&view)?;
     let picker = view.candidates(&workspace, EXTERNAL, RELATED)?;
     assert_eq!(picker.rows, [SECOND]);
     assert_eq!(workspace.related(EXTERNAL, &Link::Forward(RELATED).into())?, [FIRST, FOURTH]);
     assert_eq!(view.select_related(&workspace, EXTERNAL, &Link::Forward(RELATED).into())?.rows, [FIRST]);
 
     let relation = Relation { filter, ..Link::Forward(RELATED).into() };
-    let hours = Formula { expression: "=SUM(Hours)".to_owned(), bindings: [("Hours".to_owned(), EFFORT)].into() };
+    let hours = Formula::new("=SUM(Hours)", [("Hours", EFFORT)]);
     workspace.revise(|snapshot| {
         snapshot.books[&INTAKE].sheets[&REQUESTS].fields.extend([
             (count, Field::new("Assignable jobs", FieldKind::Count(relation.clone()))),

@@ -9,6 +9,7 @@ use num_order::NumOrd;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::workspace::State;
 use crate::{Content, Field, FieldId, ModelError, Output, Record, RecordId, Relation, SheetId, Workspace};
 
 // --- [MODULES] -------------------------------------------------------------------------
@@ -58,23 +59,12 @@ pub enum Comparison {
 }
 
 impl Comparison {
-    const fn supports_links(self) -> bool {
+    const fn links(self) -> Option<fn(&[RecordId], &[RecordId]) -> bool> {
         match self {
-            Self::Equal | Self::NotEqual | Self::Intersects => true,
-            Self::Less | Self::LessOrEqual | Self::Greater | Self::GreaterOrEqual | Self::Contains | Self::StartsWith | Self::EndsWith => false,
-        }
-    }
-
-    fn compare(self, left: Content<'_>, right: Content<'_>) -> bool {
-        match (left, right) {
-            (Content::Value(left), Content::Value(right)) => self.test(left, right),
-            (Content::Links(left), Content::Links(right)) => match self {
-                Self::Equal => left == right,
-                Self::NotEqual => left != right,
-                Self::Intersects => left.iter().any(|record| right.contains(record)),
-                Self::Less | Self::LessOrEqual | Self::Greater | Self::GreaterOrEqual | Self::Contains | Self::StartsWith | Self::EndsWith => false,
-            },
-            (Content::Value(_), Content::Links(_)) | (Content::Links(_), Content::Value(_)) => false,
+            Self::Equal => Some(|left, right| left == right),
+            Self::NotEqual => Some(|left, right| left != right),
+            Self::Intersects => Some(|left, right| left.iter().any(|record| right.contains(record))),
+            Self::Less | Self::LessOrEqual | Self::Greater | Self::GreaterOrEqual | Self::Contains | Self::StartsWith | Self::EndsWith => None,
         }
     }
 
@@ -122,8 +112,8 @@ impl Filter {
     }
 
     pub fn inputs(&self) -> impl Iterator<Item = Input> + '_ {
-        self.leaves()
-            .flat_map(|leaf| match leaf {
+        self.nodes()
+            .flat_map(|node| match node {
                 Self::CompareOrigin { field, origin, .. } => [Some(Input::Candidate(*field)), Some(Input::Origin(*origin))],
                 Self::Compare { field, .. } | Self::Linked { field, .. } => [Some(Input::Candidate(*field)), None],
                 Self::All(_) | Self::Any(_) | Self::Not(_) => [None, None],
@@ -140,15 +130,15 @@ impl Filter {
     }
 
     pub(super) fn validate<'schema>(&self, mut binding: impl FnMut(Input) -> Result<&'schema Field, ModelError>) -> Result<(), ModelError> {
-        self.leaves().try_for_each(|leaf| {
+        self.nodes().try_for_each(|node| {
             let linked = |field: &Field| field.kind.link().is_some();
-            match leaf {
-                Self::Compare { field, .. } => (!linked(binding(Input::Candidate(*field))?)).ok_or(ModelError::Field { field: *field, reason: crate::FieldViolation::ExpectedScalar }),
+            match node {
+                Self::Compare { field, .. } => binding(Input::Candidate(*field))?.scalar(*field).map(drop),
                 Self::Linked { field, .. } => linked(binding(Input::Candidate(*field))?).ok_or(ModelError::Field { field: *field, reason: crate::FieldViolation::ExpectedLink }),
                 Self::CompareOrigin { field, comparison, origin } => {
                     let first = linked(binding(Input::Candidate(*field))?);
                     let second = linked(binding(Input::Origin(*origin))?);
-                    let compatible = first == second && (!first || comparison.supports_links());
+                    let compatible = first == second && (!first || comparison.links().is_some());
                     compatible.ok_or(ModelError::Keys { from: *origin, to: *field })
                 }
                 Self::All(_) | Self::Any(_) | Self::Not(_) => Ok(()),
@@ -156,24 +146,16 @@ impl Filter {
         })
     }
 
-    fn leaves(&self) -> impl Iterator<Item = &Self> {
+    fn nodes(&self) -> impl Iterator<Item = &Self> {
         let mut pending = Vec::new();
-        let mut first = Some(self);
-        iter::from_fn(move || {
-            let node = first.take().or_else(|| pending.pop())?;
-            Some(match node {
-                Self::All(filters) | Self::Any(filters) => {
-                    pending.extend(filters.iter().rev());
-                    None
-                }
-                Self::Not(filter) => {
-                    pending.push(filter.as_ref());
-                    None
-                }
-                Self::Compare { .. } | Self::CompareOrigin { .. } | Self::Linked { .. } => Some(node),
-            })
+        iter::successors(Some(self), move |&node| match node {
+            Self::All(filters) | Self::Any(filters) => {
+                pending.extend(filters.iter().rev());
+                pending.pop()
+            }
+            Self::Not(filter) => Some(filter.as_ref()),
+            Self::Compare { .. } | Self::CompareOrigin { .. } | Self::Linked { .. } => pending.pop(),
         })
-        .flatten()
     }
 
     #[must_use]
@@ -187,23 +169,15 @@ impl Filter {
         self.evaluate(&mut |field| read(field).map(Into::into))
     }
 
-    pub(super) fn candidate_matches<'value, T>(&self, mut read: impl FnMut(FieldId) -> T) -> Result<bool, ModelError>
-    where T: Into<Content<'value>> {
-        self.try_matches(|input| match input {
-            Input::Candidate(field) => Ok(read(field)),
-            Input::Origin(field) => Err(ModelError::Field { field, reason: crate::FieldViolation::OriginRequired }),
-        })
-    }
-
     fn evaluate<'value, E>(&self, read: &mut impl FnMut(Input) -> Result<Content<'value>, E>) -> Result<bool, E> {
         match self {
             Self::Not(filter) => filter.evaluate(read).map(core::ops::Not::not),
-            Self::Compare { field, comparison, value } => read(Input::Candidate(*field)).map(|actual| matches!(actual, Content::Value(actual) if comparison.test(actual, value))),
-            Self::CompareOrigin { field, comparison, origin } => {
-                let first = read(Input::Candidate(*field))?;
-                let second = read(Input::Origin(*origin))?;
-                Ok(comparison.compare(first, second))
-            }
+            Self::Compare { field, comparison, value } => Ok(matches!(read(Input::Candidate(*field))?, Content::Value(actual) if comparison.test(actual, value))),
+            Self::CompareOrigin { field, comparison, origin } => Ok(match (read(Input::Candidate(*field))?, read(Input::Origin(*origin))?) {
+                (Content::Value(left), Content::Value(right)) => comparison.test(left, right),
+                (Content::Links(left), Content::Links(right)) => comparison.links().is_some_and(|compare| compare(left, right)),
+                (Content::Value(_), Content::Links(_)) | (Content::Links(_), Content::Value(_)) => false,
+            }),
             Self::Linked { field, record } => Ok(match (read(Input::Candidate(*field))?, record) {
                 (Content::Links(targets), Some(id)) => targets.contains(id),
                 (Content::Links(targets), None) => targets.is_empty(),
@@ -229,6 +203,12 @@ pub struct Sort {
 }
 
 impl Sort {
+    #[must_use]
+    pub const fn ascending(field: FieldId) -> Self { Self { field, descending: false, blanks_first: false } }
+
+    #[must_use]
+    pub const fn descending(field: FieldId) -> Self { Self { descending: true, ..Self::ascending(field) } }
+
     pub(super) const fn bind(self, output: Output<'_>) -> SortColumn<'_> { SortColumn { spec: self, output } }
 }
 
@@ -315,11 +295,25 @@ impl View {
         self.project(data, sheet, data.rows(sheet)?.filter(|id| !linked.contains(id)), Some(origin))
     }
 
-    pub fn live(&self, workspace: &Workspace, sheet: SheetId) -> Result<live::SelectionIndex, ModelError> { live::SelectionIndex::new(self, workspace, sheet) }
+    pub fn live(&self, workspace: &Workspace, sheet: SheetId) -> Result<live::SelectionIndex, ModelError> {
+        let mut ranks = imbl::HashMap::new();
+        let candidates = workspace.rows(sheet)?.enumerate().map(|(position, id)| {
+            ranks.insert(id, position);
+            id
+        });
+        let (fields, rows) = self.select_rows(workspace, sheet, candidates, None)?;
+        Ok(live::SelectionIndex::new(self, workspace, sheet, fields, rows, ranks))
+    }
 
     fn in_scope(&self, data: &Workspace, id: RecordId) -> bool { self.source.as_ref().is_none_or(|source| data.state.members.get(&id) == Some(source)) }
 
     fn project<'workspace>(&self, data: &'workspace Workspace, sheet: SheetId, candidates: impl Iterator<Item = RecordId>, origin: Option<RecordId>) -> Result<Selection<'workspace>, ModelError> {
+        let (fields, rows) = self.select_rows(data, sheet, candidates, origin)?;
+        self.selection(data, sheet, fields, rows)
+    }
+
+    fn select_rows<Rows>(&self, data: &Workspace, sheet: SheetId, candidates: impl Iterator<Item = RecordId>, origin: Option<RecordId>) -> Result<(Vec<FieldId>, Rows), ModelError>
+    where Rows: FromIterator<RecordId> {
         let table = data.sheet(sheet)?;
         let bind = |field| table.fields.get(&field).ok_or(ModelError::WrongField { sheet, field });
         let fields = match &self.fields {
@@ -343,10 +337,10 @@ impl View {
             Input::Candidate(field) => bind(field),
             Input::Origin(field) => Ok(origins[&field].0),
         })?;
-        let dimensions = self.group.iter().copied().map(|group| bind(group.field()).map(|definition| (group, definition))).collect::<Result<Vec<_>, _>>()?;
+        self.group.iter().try_for_each(|group| bind(group.field()).map(drop))?;
         let sort = self.bind_sort(data, sheet)?;
         let rows = candidates
-            .map(|id| {
+            .map(|id| -> Result<_, ModelError> {
                 let row = data.record(id)?;
                 (row.sheet == sheet).ok_or(ModelError::WrongSheet { record: id, sheet, actual: row.sheet })?;
                 let row = (id, row);
@@ -357,20 +351,31 @@ impl View {
                     }))
                 .then_some(row))
             })
-            .filter_map(Result::transpose);
-        let (rows, groups) = match &sort {
-            deref!([]) => grouped(data, rows, &dimensions)?,
-            _ => {
-                let rows = rows.collect::<Result<Vec<_>, ModelError>>()?;
-                let sorted = ordered(rows.into_iter(), &sort, |row, column| data.state.value_from(row, column));
-                grouped(data, sorted.map(Ok), &dimensions)?
-            }
-        };
+            .filter_map(Result::transpose)
+            .process_results(|rows| ordered(&data.state, rows, &sort).map(|(id, _)| id).collect())?;
+        Ok((fields, rows))
+    }
+
+    fn selection<'workspace>(&self, data: &'workspace Workspace, sheet: SheetId, fields: Vec<FieldId>, rows: Vec<RecordId>) -> Result<Selection<'workspace>, ModelError> {
+        let mut groups = IndexMap::<_, Vec<_>>::new();
+        let dimensions = self.group.iter().copied().map(|group| data.field(sheet, group.field()).map(|field| (group, field))).collect::<Result<Vec<_>, _>>()?;
+        (!dimensions.is_empty()).then_some(&rows).into_iter().flatten().try_for_each(|&id| {
+            let row = (id, data.record(id)?);
+            dimensions.iter().map(|&(group, field)| group.keys(data.state.content_from(row, (group.field(), field)))).multi_cartesian_product().for_each(|key| groups.entry(key).or_default().push(id));
+            Ok::<_, ModelError>(())
+        })?;
         Ok(Selection { workspace: data, sheet, fields, rows, dimensions: self.group.clone(), groups })
     }
 
     fn bind_sort<'schema>(&self, workspace: &'schema Workspace, sheet: SheetId) -> Result<Vec<SortColumn<'schema>>, ModelError> {
-        self.sort.iter().copied().map(|sort| workspace.sortable(sheet, sort.field).map(|output| sort.bind(output))).collect()
+        self.sort
+            .iter()
+            .map(|sort| {
+                let output = workspace.output(sheet, sort.field)?;
+                output.field.scalar(sort.field)?;
+                Ok(sort.bind(output))
+            })
+            .collect()
     }
 }
 
@@ -378,18 +383,13 @@ impl View {
 
 // --- [ROWS]
 
-pub(super) fn ordered<'state, Rows, Read>(rows: Rows, sort: &[SortColumn<'_>], read: Read) -> impl Iterator<Item = Rows::Item> + use<Rows, Read>
-where
-    Rows: Iterator,
-    Rows::Item: Copy,
-    Read: Fn(Rows::Item, (FieldId, &Field)) -> &'state LiteralValue,
-{
+pub(super) fn ordered<'state, Rows>(state: &'state State, rows: Rows, sort: &[SortColumn<'_>]) -> impl Iterator<Item = Rows::Item> + use<'state, Rows>
+where Rows: Iterator<Item = (RecordId, &'state Record)> {
     match sort {
         [] => Either::Left(rows),
         _ => {
             let mut rows = rows.enumerate().collect::<Vec<_>>();
-            let read = &read;
-            let keys = rows.iter().flat_map(|&(_, row)| sort.iter().map(move |column| read(row, (column.spec.field, column.output.field)))).collect::<Vec<_>>();
+            let keys = rows.iter().flat_map(|&(_, row)| sort.iter().map(move |column| state.value_from(row, (column.spec.field, column.output.field)))).collect::<Vec<_>>();
             rows.sort_unstable_by(|&(left, _), &(right, _)| {
                 sort.iter()
                     .enumerate()
@@ -400,29 +400,6 @@ where
             Either::Right(rows.into_iter().map(|(_, row)| row))
         }
     }
-}
-
-fn grouped<'workspace>(
-    data: &'workspace Workspace,
-    rows: impl Iterator<Item = Result<(RecordId, &'workspace Record), ModelError>>,
-    dimensions: &[(GroupBy, &Field)],
-) -> Result<(Vec<RecordId>, IndexMap<Vec<Content<'workspace>>, Vec<RecordId>>), ModelError> {
-    let mut groups = IndexMap::<_, Vec<_>>::new();
-    let rows = match dimensions {
-        [] => rows.map(|row| row.map(|(id, _)| id)).collect::<Result<Vec<_>, ModelError>>(),
-        _ => rows
-            .map(|row| {
-                let row = row?;
-                dimensions
-                    .iter()
-                    .map(|&(group, definition)| group.keys(data.state.content_from(row, (group.field(), definition))))
-                    .multi_cartesian_product()
-                    .for_each(|key| groups.entry(key).or_default().push(row.0));
-                Ok(row.0)
-            })
-            .collect(),
-    }?;
-    Ok((rows, groups))
 }
 
 // --- [COMPARISONS]

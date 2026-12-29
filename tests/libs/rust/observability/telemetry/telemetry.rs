@@ -1,4 +1,4 @@
-#![feature(default_field_values, nonpoison_mutex, sync_nonpoison)]
+#![feature(default_field_values, integer_casts, nonpoison_mutex, sync_nonpoison)]
 
 use std::io;
 

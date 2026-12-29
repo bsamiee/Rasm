@@ -1,6 +1,6 @@
 use core::iter;
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use dap_types::{ExceptionBreakMode, ExceptionFilterOptions, ExceptionOptions, ExceptionPathSegment, SetExceptionBreakpointsArguments, requests};
 use itertools::{Either, Itertools as _};
@@ -77,11 +77,17 @@ pub(super) async fn apply(session: &Core, index: usize, debuggee: &Debuggee, fil
     };
     let names = plain.iter().filter(|_| exception_options.is_none()).map(|own| own.filter.clone()).collect();
     let asked = SetExceptionBreakpointsArguments { filters: names, filter_options, exception_options };
-    session.state.send_modify(|held| held.registry.programs.entry(index).or_default().exceptions.sent = None);
-    let answers = debuggee.connection.request::<requests::SetExceptionBreakpoints>(asked).await?.breakpoints.unwrap_or_default();
-    let caught = iter::zip(iter::chain(plain, conditioned).map(|own| own.filter.clone()), answers.into_iter().map(Binding::from)).collect();
+    let keys = iter::chain(plain, conditioned).map(|own| own.filter.clone()).collect_vec();
     session.state.send_modify(|held| {
-        held.registry.programs.entry(index).or_default().exceptions = ExceptionBindings { sent: Some(filters), caught };
+        let program = held.registry.programs.entry(index).or_default();
+        program.changing = Some(HashMap::new());
+        program.exceptions.sent = None;
+    });
+    let answers = debuggee.connection.request::<requests::SetExceptionBreakpoints>(asked).await?.breakpoints.unwrap_or_default();
+    session.state.send_modify(|held| {
+        let program = held.registry.programs.entry(index).or_default();
+        let caught = program.answers(keys, answers).collect();
+        program.exceptions = ExceptionBindings { sent: Some(filters), caught };
     });
     Ok(())
 }

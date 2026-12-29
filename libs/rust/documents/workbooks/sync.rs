@@ -84,11 +84,10 @@ impl<K: Clone + Eq + Hash> Membership<K> {
             }
             (Some(Member::Present(id) | Member::Left(id)), Departure::Delete) => {
                 assign(id, false)?;
-                match draft.record(id) {
-                    Ok(record) if record.sheet == sheet => draft.remove(id),
-                    Ok(record) => Err(ModelError::WrongSheet { record: id, sheet, actual: record.sheet }),
-                    Err(ModelError::MissingRecord(_)) => Ok(()),
-                    Err(error) => Err(error),
+                match draft.find(id) {
+                    Some(record) if record.sheet == sheet => draft.remove(id),
+                    Some(record) => Err(ModelError::WrongSheet { record: id, sheet, actual: record.sheet }),
+                    None => Ok(()),
                 }?;
                 _ = (self.keys.remove(key), self.records.remove(&id));
             }
@@ -158,9 +157,9 @@ impl<K: Clone + Eq + Hash, C> Source<K, C> {
         C: Eq,
         E: From<RefreshError> + From<ModelError>,
     {
-        let (previous, position, absent) = match refresh {
+        let (previous, position, mut complete) = match refresh {
             Refresh::Partial { previous, position } => (previous, position, None),
-            Refresh::Complete { previous, position, absent } => (previous, position, Some(absent)),
+            Refresh::Complete { previous, position, absent } => (previous, position, Some((absent, IndexSet::new()))),
         };
         let revision = self.checkpoint.as_ref().map(|(revision, _)| revision);
         (revision == workspace.state.sources.get(&self.id) && self.position() == previous.as_ref() && previous.as_ref() != Some(&position)).ok_or(RefreshError::Position(self.id))?;
@@ -182,17 +181,14 @@ impl<K: Clone + Eq + Hash, C> Source<K, C> {
             Ok::<_, RefreshError>(())
         };
         let mut changes = workspace.try_edit(|draft| {
-            let mut seen = absent.map(|_| IndexMap::new());
             let mut deleted = IndexMap::new();
             incoming.into_iter().enumerate().try_for_each(|(row, change)| {
                 let change = change?;
-                let incoming_key = match &change {
-                    Change::Merge { key, .. } | Change::Depart { key, .. } => key,
-                };
-                match seen.as_mut().and_then(|keys| keys.insert(incoming_key.clone(), row)) {
-                    Some(first) => Err(RefreshError::DuplicateKey { first, row }),
-                    None => Ok(()),
-                }?;
+                complete.iter_mut().try_for_each(|(_, keys)| {
+                    let (Change::Merge { key, .. } | Change::Depart { key, .. }) = &change;
+                    let (first, inserted) = keys.insert_full(key.clone());
+                    inserted.ok_or(RefreshError::DuplicateKey { first, row })
+                })?;
                 match change {
                     Change::Merge { key, record } => {
                         _ = deleted.swap_remove(&key);
@@ -212,8 +208,8 @@ impl<K: Clone + Eq + Hash, C> Source<K, C> {
                 Member::Present(id) => Some((id, key)),
                 Member::Left(_) => None,
             };
-            absent.zip(seen).into_iter().try_for_each(|(action, seen)| {
-                self.members().filter_map(missing).filter(|&(_, key)| !seen.contains_key(key)).sorted_unstable_by_key(|&(id, _)| id).try_for_each(|(_, key)| depart(key, action))
+            complete.into_iter().try_for_each(|(action, seen)| {
+                self.members().filter_map(missing).filter(|&(_, key)| !seen.contains(key)).sorted_unstable_by_key(|&(id, _)| id).try_for_each(|(_, key)| depart(key, action))
             })?;
             Ok::<(), E>(())
         })?;

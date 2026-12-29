@@ -25,7 +25,7 @@ bench   = false
 color                         = { workspace = true, public = true }
 data-encoding                 = { workspace = true, public = true }
 data-encoding-macro.workspace = true
-derive_more.workspace         = true
+derive_more                   = { workspace = true, features = ["into"] }
 either                        = { workspace = true, public = true }
 enum-map                      = { workspace = true, public = true }
 imagesize.workspace           = true

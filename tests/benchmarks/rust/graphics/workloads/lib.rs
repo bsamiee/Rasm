@@ -1,3 +1,5 @@
+#![feature(array_try_map, cmp_minmax, default_field_values, integer_casts)]
+
 use core::cmp;
 
 use kurbo::{Point, Shape};
@@ -56,4 +58,4 @@ fn stroke(shape: impl Shape, pen: Pen) -> Element { Element::Stroke { path: must
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-pub(crate) fn cases() -> impl Iterator<Item = Case> { drawing::cases().chain(views::cases()).chain(drafting::cases()) }
+pub fn cases() -> impl Iterator<Item = Case> { drawing::cases().chain(views::cases()).chain(drafting::cases()) }

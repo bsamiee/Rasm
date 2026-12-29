@@ -100,9 +100,11 @@ impl<'xml> Value<'xml> {
     fn chain(self) -> impl Iterator<Item = (Self, Option<(Self, Self)>)> { iter::successors(Some((self, self.qualified())), |&(_, target)| target.map(|(_, value)| (value, value.qualified()))) }
 
     fn qualified(self) -> Option<(Self, Self)> {
+        let name = self.tree.name_ns("value", self.tree.namespace(Namespace::Rdf.url())?)?;
         let container = self.description().unwrap_or(self);
-        let value = container.named().filter_map(|(name, value)| (name == (Namespace::Rdf.url(), "value")).then_some(value)).exactly_one().ok()?;
-        Some((container, value))
+        let members = self.tree.attribute_nodes(container.node).chain(self.tree.children(container.node));
+        let node = members.filter(|&node| self.tree.node_name(node) == Some(name)).exactly_one().ok()?;
+        Some((container, Self { node, ..self }))
     }
 
     fn structure(self) -> Option<Self> {

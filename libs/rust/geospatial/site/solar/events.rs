@@ -8,9 +8,10 @@ use itertools::{Either, Itertools as _};
 use jiff::{SignedDuration, Span, Timestamp, ZonedDateTime};
 use nalgebra::{UnitQuaternion, UnitVector3};
 use nonempty_collections::nev;
-use solar_positioning::{Events, HorizonState, PreparedPositions, SolarEvents, SolarPosition, SolarPositions};
+use solar_positioning::{ElevationTarget, Events, HorizonState, PreparedPositions, SolarEvents, SolarPosition, SolarPositions};
 use uom::si::angle::degree;
 use uom::si::f64::{Angle, Time};
+use uom::si::length::meter;
 use uom::si::time::second;
 
 use super::{Input, Operation, Sun, at, direction, positioning, refused};
@@ -63,7 +64,7 @@ pub fn windows(sun: &Sun, interval: Range<Timestamp>, elevation: Angle) -> Resul
 
 fn crossings(sun: &Sun, interval: Range<Timestamp>, elevation: Angle, delta_t: f64) -> Result<(HorizonState, impl Iterator<Item = Result<(Timestamp, HorizonState), SiteError>> + use<>), SiteError> {
     let searched = positioning(Operation::Search(interval));
-    let target = sun.target(elevation);
+    let target = ElevationTarget { angle: elevation.get::<degree>(), height: sun.place.elevation.get::<meter>(), refraction: sun.refraction };
     let (_, initial) = sun.prepared(interval.start, delta_t).map_err(searched)?;
     let state_at_start = match initial.elevation_angle().partial_cmp(&target.angle) {
         Some(Ordering::Greater) => HorizonState::Above,
@@ -104,29 +105,25 @@ pub fn path(sun: &Sun, north: UnitQuaternion<f64>, interval: Range<Timestamp>, s
 pub fn samples<'sample, I>(sun: &'sample Sun, cells: I, rule: &'sample GaussLegendre) -> Result<impl Iterator<Item = Result<(usize, PreparedPositions, SolarPosition, Time), SiteError>>, SiteError>
 where I: IntoIterator<Item = Range<Timestamp>> {
     let (cells, invalid): (Vec<_>, Vec<_>) = cells.into_iter().enumerate().filter(|(_, cell)| cell.start != cell.end).partition_map(|(index, cell)| match cell {
-        Range { start, end } if start > end => Either::Right(Input::Duration(index)),
-        _ => Either::Left((index, cell)),
+        cell if cell.start < cell.end => Either::Left((index, cell)),
+        _ => Either::Right(Input::Duration(index)),
     });
     refused(invalid)?;
-
     let bounds = cells.iter().map(|(_, cell)| *cell).reduce(|left, right| Range { start: left.start.min(right.start), end: left.end.max(right.end) });
     let lit = Arc::new(bounds.map(|interval| windows(sun, interval, Angle::default())).transpose()?.unwrap_or_default());
     let search = lit.clone();
-
-    Ok(cells
-        .into_iter()
-        .flat_map(move |(index, cell)| {
-            let first = search.partition_point(|window| window.end <= cell.start);
-            let end = search.partition_point(|window| window.start < cell.end);
-            (first..end).map(move |offset| (index, cell, offset))
+    let parts = cells.into_iter().flat_map(move |(index, cell)| {
+        let first = search.partition_point(|window| window.end <= cell.start);
+        let end = search.partition_point(|window| window.start < cell.end);
+        (first..end).map(move |offset| (index, cell, offset))
+    });
+    Ok(parts.flat_map(move |(index, cell, offset)| {
+        let window = lit[offset];
+        let part = Range { start: window.start.max(cell.start), end: window.end.min(cell.end) };
+        let half = part.end.duration_since(part.start).as_secs_f64() / 2.0;
+        rule.as_node_weight_pairs().iter().map(move |&(node, weight)| {
+            let (prepared, sampled) = sun.position(at(part, node.midpoint(1.0))?)?;
+            Ok((index, prepared, sampled, Time::new::<second>(half * weight)))
         })
-        .flat_map(move |(index, cell, offset)| {
-            let window = lit[offset];
-            let part = Range { start: window.start.max(cell.start), end: window.end.min(cell.end) };
-            let half = part.end.duration_since(part.start).as_secs_f64() / 2.0;
-            rule.as_node_weight_pairs().iter().map(move |&(node, weight)| {
-                let (prepared, sampled) = sun.position(at(part, node.midpoint(1.0))?)?;
-                Ok((index, prepared, sampled, Time::new::<second>(half * weight)))
-            })
-        }))
+    }))
 }

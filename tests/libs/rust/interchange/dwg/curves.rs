@@ -18,7 +18,7 @@ use rasm_dwg::{CadError, Projection, Refusal};
 use rstest::rstest;
 use typed_floats::as_const;
 
-use crate::{Failure, PROJECTION, drawing, exact_count, projected_elements, stroke_paths};
+use crate::{Failure, PROJECTION, drawing, exact_count, projected_elements, strokes};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -30,7 +30,7 @@ fn fill_regions(entity: EntityType, projection: &Projection) -> Result<impl Iter
 }
 
 #[track_caller]
-fn projected_stroke(entity: EntityType, projection: &Projection) -> Result<BezPath, Failure> { exact_count(stroke_paths(&mut drawing(entity)?, projection)?).map(|[path]| path) }
+fn projected_stroke(entity: EntityType, projection: &Projection) -> Result<BezPath, Failure> { exact_count(strokes(&mut drawing(entity)?, projection)?).map(|[(path, _)]| path) }
 
 fn path_distance(path: &BezPath, point: Point) -> f64 { path.segments().map(|segment| segment.nearest(point, 1.0e-8).distance_sq).fold(f64::INFINITY, f64::min).sqrt() }
 
@@ -122,7 +122,7 @@ fn rational_quadratic_knot_insertion_preserves_bernstein_curve(#[strategy = 0.05
     .into_iter()
     .try_for_each(|spline| {
         let mut doc = drawing(EntityType::Spline(spline))?;
-        let [path] = exact_count(stroke_paths(&mut doc, &CURVE_PROJECTION)?).map_err(|failure| TestCaseError::fail(format!("expected one rational spline, {failure}")))?;
+        let [(path, _)] = exact_count(strokes(&mut doc, &CURVE_PROJECTION)?).map_err(|failure| TestCaseError::fail(format!("expected one rational spline, {failure}")))?;
         (0..=32).map(|index| f64::from(index) / 32.0).try_for_each(|parameter| {
             let basis = [(1.0 - parameter).powi(2), 2.0 * parameter * (1.0 - parameter) * weight, 0.5 * parameter.powi(2)];
             let numerator = iter::zip(poles, basis).fold(Vector3::ZERO, |sum, (pole, basis)| sum + pole * basis);
@@ -171,7 +171,7 @@ fn negative_spline_degree_refuses_out_of_range_code() -> Result<(), Failure> {
 fn degenerate_zero_axis_ellipse_does_not_divide_by_zero() -> Result<(), Failure> {
     let ellipse = Ellipse { center: Vector3::new(1.0, 2.0, 0.0), major_axis: Vector3::ZERO, minor_axis_ratio: 0.5, start_parameter: 0.0, end_parameter: PI, normal: Vector3::UNIT_Z, ..Ellipse::new() };
     let mut doc = drawing(EntityType::Ellipse(ellipse))?;
-    assert!(stroke_paths(&mut doc, &PROJECTION)?.next().is_none(), "zero-axis ellipse must produce no NaN stroke");
+    assert!(strokes(&mut doc, &PROJECTION)?.next().is_none(), "zero-axis ellipse must produce no NaN stroke");
     Ok(())
 }
 
@@ -191,7 +191,7 @@ fn face3d_omits_only_the_invisible_edges(#[case] hidden: u8, #[case] expected: V
 fn face3d_with_all_edges_invisible_produces_empty_output_without_error() -> Result<(), Failure> {
     let face = Face3D::new(Vector3::ZERO, Vector3::new(10.0, 0.0, 0.0), Vector3::new(10.0, 10.0, 0.0), Vector3::new(0.0, 10.0, 0.0)).with_invisible_edges(InvisibleEdgeFlags::from_bits(1 | 2 | 4 | 8));
     let mut doc = drawing(EntityType::Face3D(face))?;
-    assert!(stroke_paths(&mut doc, &PROJECTION)?.next().is_none(), "all-invisible Face3D must emit no geometry and no error");
+    assert!(strokes(&mut doc, &PROJECTION)?.next().is_none(), "all-invisible Face3D must emit no geometry and no error");
     Ok(())
 }
 

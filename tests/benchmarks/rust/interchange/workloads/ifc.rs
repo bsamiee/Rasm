@@ -9,7 +9,7 @@ use parry3d_f64::math::Vector;
 use parry3d_f64::shape::TriMeshFlags;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, digest, must};
 use rasm_drawing::PositiveLength;
 use rasm_ifc::alignment::{Alignment, Evaluation, LinearReference};
 use rasm_ifc::composition::compose;
@@ -251,7 +251,7 @@ fn links(children: impl Iterator<Item = u32>) -> Map<String, Value> {
 pub(super) fn cases() -> impl Iterator<Item = Case> {
     Case::new(
         iproduct!(Depth::VARIANTS, NODES),
-        |(&depth, nodes)| Id::new("ifcx-read", depth.into(), Size::new(u64::from(nodes), "nodes")),
+        |(&depth, nodes)| Id::count("ifcx-read", depth.into(), nodes, "nodes"),
         |(&depth, nodes)| {
             let schedule = depth.schedule(nodes);
             let source = must(serde_json::to_string(&document("schedule", schemas(), schedule.data(Part::VARIANTS, |_| schedule.title)))).replace("施工", "\\u65bd\\u5de5").into_bytes();
@@ -275,7 +275,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     )
     .chain(Case::per_call(
         iproduct!(Depth::VARIANTS, NODES),
-        |(&depth, nodes)| Id::new("ifcx-compose", depth.into(), Size::new(u64::from(nodes), "nodes")),
+        |(&depth, nodes)| Id::count("ifcx-compose", depth.into(), nodes, "nodes"),
         |(&depth, nodes)| {
             let schedule = depth.schedule(nodes);
             let children = schedule.layer(&[Part::Children], |_| schedule.title);
@@ -311,7 +311,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         NODES,
-        |nodes| Id::new("ifcx-relations", "building", Size::new(u64::from(nodes), "nodes")),
+        |nodes| Id::count("ifcx-relations", "building", nodes, "nodes"),
         |nodes| {
             let schedule = Depth::Flat.schedule(nodes);
             Scheduled { source: must(compose(nev![schedule.layer(Part::VARIANTS, |_| schedule.title)]).map_err(Refused::joining("IFCX composition"))), schedule }
@@ -348,14 +348,14 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         NODES,
-        |nodes| Id::new("ifcx-diff", "edited-subset", Size::new(u64::from(nodes), "nodes")),
+        |nodes| Id::count("ifcx-diff", "edited-subset", nodes, "nodes"),
         Edited::new,
         |edited| diff(&edited.base, &edited.left),
         |edited, found| edited.patched(found, &[(LEFT_STRIDE, 0)]),
     ))
     .chain(Case::per_call(
         NODES,
-        |nodes| Id::new("ifcx-merge", "edited-subset", Size::new(u64::from(nodes), "nodes")),
+        |nodes| Id::count("ifcx-merge", "edited-subset", nodes, "nodes"),
         Edited::new,
         |edited| edited.base.header.clone(),
         |edited, header| merge(header, &edited.base, &edited.left, &edited.right),
@@ -367,7 +367,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         [100_u32, 10_000],
-        |meshes| Id::new("ifcx-instances", "meshes", Size::new(u64::from(meshes), "meshes")),
+        |meshes| Id::count("ifcx-instances", "meshes", meshes, "meshes"),
         |meshes| {
             const MESH: &str = "usd::usdgeom::mesh";
             const XFORM: &str = "usd::xformop";
@@ -414,7 +414,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         [1_000_u32, 100_000],
-        |queries| Id::new("alignment-project", "clothoid", Size::new(u64::from(queries), "queries")),
+        |queries| Id::count("alignment-project", "clothoid", queries, "queries"),
         |queries| {
             const HORIZONTAL: &str = "bsi::ifc::alignmenthorizontalsegment";
             const LAYOUT: &str = "bsi::ifc::alignment";

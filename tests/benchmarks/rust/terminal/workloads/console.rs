@@ -5,7 +5,7 @@ use std::process::Stdio;
 use csv::StringRecord;
 use futures::{StreamExt as _, TryStreamExt as _, stream};
 use itertools::iproduct;
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, digest, must};
 use rasm_bench_terminal::records::Record;
 use serde::Deserializer as _;
 use serde::de::{Error as _, IgnoredAny, SeqAccess, Visitor};
@@ -123,8 +123,8 @@ impl Session {
 pub(super) fn cases() -> impl Iterator<Item = Case> {
     Case::stateful(
         iproduct!(Format::VARIANTS, [1_024, 131_072]),
-        |(&format, records)| Id::new("console-run", format.into(), Size::new(records, "records")),
-        |(&format, records)| must(Session::open(format, must(usize::try_from(records)))),
+        |(&format, records)| Id::count("console-run", format.into(), records, "records"),
+        |(&format, records)| must(Session::open(format, records)),
         |session| session.peer.runtime.block_on(exchange(&mut session.request, &mut session.response, session.command.as_bytes(), session.lines)),
         |session, response| {
             let written = response.as_ref().or_refuse("records stream back")?;

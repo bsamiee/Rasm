@@ -4,7 +4,7 @@ use core::panic::Location;
 
 use rasm_typst::export::raster::Raster;
 use rasm_typst::layout::ink_bounds;
-use rasm_typst::{Change, FileChange, TypstError};
+use rasm_typst::{Change, FileChange};
 use tiny_skia::IntRect;
 use typst::World as _;
 use typst::diag::FileError;
@@ -15,7 +15,7 @@ use typst_layout::PagedDocument;
 use typst_render::RenderOptions;
 
 use crate::errors::Failure;
-use crate::fixture::{file_id, project};
+use crate::fixture::{failed_world, file_id, project};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -56,12 +56,8 @@ fn selection_tracks_a_clipped_chapter_through_a_move_and_reflow() -> Result<(), 
     })?;
     let before = editor.compile::<PagedDocument>()?;
     editor.revise([Change::Move { from: chapter, to: moved }])?;
-    let failed = match editor.compile::<PagedDocument>() {
-        Err(TypstError::Diagnostics { world: Some(world), .. }) => Ok(world),
-        Err(error) => Err(error.into()),
-        Ok(_) => Err(Failure::from(Location::caller())),
-    }?;
-    editor.revise([Change::Write { file: chapter, bytes: Some(Bytes::from_string(r#"#include "part/chapter.typ""#)) }])?;
+    let failed = failed_world(&editor)?;
+    editor.revise([Change::write(chapter, r#"#include "part/chapter.typ""#)])?;
     assert_eq!(failed.files.changes(&editor.files).collect::<Vec<_>>(), [(chapter, FileChange::Source)]);
     let after = editor.compile::<PagedDocument>()?;
     assert_matches!(failed.source(chapter), Err(FileError::NotFound(_)));

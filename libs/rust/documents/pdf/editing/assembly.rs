@@ -10,7 +10,7 @@ use pdf_oxide::extractors::PageLabelRange;
 use validated::Validated;
 
 use crate::layers::selection::Selection;
-use crate::objects::{PDF_2_0, entry, listed, nested, place, references, version};
+use crate::objects::{PDF_2_0, array, decoded, entry, nested, place, references, version};
 use crate::prepress::parts::{self, Content, Parts};
 use crate::{Document, PdfError, Subject, layers, navigation};
 
@@ -114,9 +114,7 @@ fn selection(source: &Source<'_>, pages: Option<&NEVec<usize>>) -> Result<Vec<(u
     )
 }
 
-fn annotations(structure: &lopdf::Document, page: ObjectId) -> Result<impl Iterator<Item = ObjectId>, lopdf::Error> {
-    Ok(references(listed(structure, structure.get_dictionary(page)?, ANNOTS)?.unwrap_or_default()))
-}
+fn annotations(structure: &lopdf::Document, page: ObjectId) -> Result<impl Iterator<Item = ObjectId>, lopdf::Error> { Ok(references(array(structure, structure.get_dictionary(page)?, ANNOTS)?)) }
 
 // --- [MERGING]
 
@@ -165,7 +163,7 @@ fn composed<'source>(parts: impl NonEmptyIterator<Item = (&'source Source<'sourc
 
     let complete = tree.is_some() && placed.iter().all(|placement| placement.pages.len() == placement.originals.len());
     let marks = mark_info(&assembly.structure, catalogs.as_ref(), complete)?;
-    let languages = catalogs.iter().map(|catalog| entry(&assembly.structure, catalog, LANG)?.map(decode_text_string).transpose()).collect::<Result<Vec<_>, _>>()?;
+    let languages = catalogs.iter().map(|catalog| decoded(&assembly.structure, catalog, LANG, decode_text_string)).collect::<Result<Vec<_>, _>>()?;
     let catalog = catalogs.first_mut();
     (!languages.iter().all_equal()).then(|| catalog.remove(LANG));
     [(PAGES, Some(Object::Reference(page_tree))), (ACRO_FORM, interactive.map(Object::Dictionary)), (STRUCT_TREE_ROOT, tree.as_ref().map(|_| Object::Reference(structure_root))), (MARK_INFO, marks)]

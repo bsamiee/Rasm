@@ -30,6 +30,15 @@ impl Bind {
             Self::Address(address) => address,
         }
     }
+
+    fn secondary(self) -> Option<IpAddr> { (self == Self::Loopbacks).then_some(IpAddr::V6(Ipv6Addr::LOCALHOST)) }
+
+    fn endpoint(self, port: u16) -> impl fmt::Display {
+        fmt::from_fn(move |formatter| match self {
+            Self::Address(address) => write!(formatter, "{}", SocketAddr::new(address, port)),
+            Self::Localhost | Self::Any | Self::Loopbacks | Self::Ipv4Loopback => write!(formatter, "{self}:{port}"),
+        })
+    }
 }
 
 impl FromStr for Bind {
@@ -45,9 +54,11 @@ impl FromStr for Bind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
 pub enum Direction {
+    #[display("-L")]
     Local,
+    #[display("-R")]
     Reverse,
 }
 
@@ -87,23 +98,16 @@ impl Forward {
 
     pub fn ssh_args(&self) -> impl Iterator<Item = String> {
         let Self { direction, bind, listen, target, destination } = self;
-        let flag = match direction {
-            Direction::Local => "-L",
-            Direction::Reverse => "-R",
+        let first = match bind {
+            Bind::Loopbacks | Bind::Ipv4Loopback => Bind::Address(bind.primary()),
+            Bind::Localhost | Bind::Any | Bind::Address(_) => *bind,
         };
-        let second = (*bind == Bind::Loopbacks).then_some(Bind::Address(IpAddr::V6(Ipv6Addr::LOCALHOST)));
-        let address = destination.as_deref().map(str::parse::<Ipv6Addr>);
-        let formatted = fmt::from_fn(move |formatter| match address {
-            Some(Ok(address)) => write!(formatter, "[{address}]:{target}"),
+        let ipv6 = destination.as_deref().map(str::parse::<Ipv6Addr>);
+        let remote = fmt::from_fn(move |formatter| match ipv6 {
+            Some(Ok(ip)) => write!(formatter, "[{ip}]:{target}"),
             Some(Err(AddrParseError { .. })) | None => write!(formatter, "{}:{target}", destination.as_deref().unwrap_or("localhost")),
         });
-        core::iter::chain([*bind], second).flat_map(move |endpoint| {
-            let route = match endpoint {
-                Bind::Localhost | Bind::Any => format!("{endpoint}:{listen}:{formatted}"),
-                Bind::Loopbacks | Bind::Ipv4Loopback | Bind::Address(_) => format!("{}:{formatted}", SocketAddr::new(endpoint.primary(), *listen)),
-            };
-            [flag.to_owned(), route]
-        })
+        core::iter::chain([first], bind.secondary().map(Bind::Address)).flat_map(move |address| [direction.to_string(), format!("{}:{remote}", address.endpoint(*listen))])
     }
 
     #[must_use]
@@ -123,7 +127,7 @@ impl Forward {
         };
         let (bind, port, listeners) = (|| {
             let (port, first) = listening(self.bind.primary(), self.listen)?;
-            match (self.bind == Bind::Loopbacks).then(|| listening(Ipv6Addr::LOCALHOST.into(), port)) {
+            match self.bind.secondary().map(|address| listening(address, port)) {
                 None => Ok((self.bind, port, vec![first])),
                 Some(Ok((_, second))) => Ok((self.bind, port, vec![first, second])),
                 Some(Err(error)) if ipv6_unavailable(&error.source) => Ok((Bind::Ipv4Loopback, port, vec![first])),
@@ -139,17 +143,12 @@ impl Forward {
 
     #[must_use]
     pub fn listen_address(&self) -> impl fmt::Display {
-        fmt::from_fn(move |formatter| match self.bind {
-            Bind::Loopbacks | Bind::Ipv4Loopback | Bind::Localhost => write!(formatter, "{}:{}", self.bind, self.listen),
-            Bind::Any | Bind::Address(_) => {
-                let reached = match self.bind.primary() {
-                    IpAddr::V4(Ipv4Addr::UNSPECIFIED) => Ipv4Addr::LOCALHOST.into(),
-                    IpAddr::V6(Ipv6Addr::UNSPECIFIED) => Ipv6Addr::LOCALHOST.into(),
-                    address => address,
-                };
-                write!(formatter, "{}", SocketAddr::new(reached, self.listen))
-            }
-        })
+        match self.bind {
+            Bind::Any | Bind::Address(IpAddr::V4(Ipv4Addr::UNSPECIFIED)) => Bind::Address(Ipv4Addr::LOCALHOST.into()),
+            Bind::Address(IpAddr::V6(Ipv6Addr::UNSPECIFIED)) => Bind::Address(Ipv6Addr::LOCALHOST.into()),
+            bind @ (Bind::Loopbacks | Bind::Ipv4Loopback | Bind::Localhost | Bind::Address(_)) => bind,
+        }
+        .endpoint(self.listen)
     }
 }
 

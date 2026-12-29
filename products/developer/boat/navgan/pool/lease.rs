@@ -1,5 +1,4 @@
 use core::fmt::Display;
-use core::mem;
 use core::time::Duration;
 use std::env;
 use std::path::PathBuf;
@@ -8,13 +7,11 @@ use std::process::{Command, Stdio};
 use rasm_boat::lifecycle::UpdateSandbox;
 use rasm_boat::{Client, ProviderError, Sandbox};
 
-use super::{Pool, PoolError, supply, wait};
+use super::{PoolError, wait};
 use crate::cli::{HELPER, Task};
-use crate::errors::AppError;
 use crate::project::Definition;
-use crate::runner::Host;
-use crate::state::{AutoStop, Broken, Lease, Member, Service, Store};
-use crate::{output, sync, system};
+use crate::state::{AutoStop, Broken, Member, Store};
+use crate::{output, system};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -33,22 +30,6 @@ pub(crate) fn mark_broken(store: &Store, id: &str, reason: impl Display) -> Resu
     Ok(())
 }
 
-pub(crate) fn finish(pool: &Pool<'_>, key: &str, change: impl FnOnce(&mut Member)) -> Result<(), PoolError> {
-    let due = pool.store.try_update(|state| {
-        let member = state.find_mut(key).ok_or(PoolError::NoLease)?;
-        member.leases.retain(|lease| lease.pid != std::process::id());
-        member.drop_dead_leases();
-        change(member);
-        Ok::<_, PoolError>(supply::is_due(state, pool, system::now_ms()))
-    })?;
-    due.then(|| supply::request(&pool.store, &pool.project));
-    Ok(())
-}
-
-pub(crate) fn change_own(store: &Store, key: &str, change: impl FnOnce(&mut Lease)) -> Result<(), PoolError> {
-    store.try_update(|state| state.find_mut(key).ok_or(PoolError::NoLease).and_then(own).map(change))
-}
-
 pub(crate) fn check_ports(member: &Member, ports: &[u16]) -> Result<(), PoolError> {
     let pid = std::process::id();
     let conflict = member.live_leases().filter(|lease| lease.pid != pid).find_map(|lease| {
@@ -59,36 +40,6 @@ pub(crate) fn check_ports(member: &Member, ports: &[u16]) -> Result<(), PoolErro
         Some(PoolError::AlreadyServing { port, url, pid: lease.pid, age })
     });
     conflict.map_or(Ok(()), Err)
-}
-
-pub(crate) fn serve(store: &Store, key: &str, service: Service) -> Result<(), PoolError> {
-    store.try_update(|pool| {
-        let member = pool.find_mut(key).ok_or(PoolError::NoLease)?;
-        check_ports(member, &service.ports)?;
-        own(member)?.service = Some(service);
-        Ok(())
-    })
-}
-
-pub(crate) fn set_started(store: &Store, key: &str, started: bool) -> Result<(), PoolError> {
-    store.try_update(|pool| {
-        let lease = pool.find_mut(key).ok_or(PoolError::NoLease).and_then(own)?;
-        lease.service.as_mut().ok_or(PoolError::NoLease)?.started = started;
-        lease.shared |= started;
-        Ok(())
-    })
-}
-
-fn own(member: &mut Member) -> Result<&mut Lease, PoolError> { member.leases.iter_mut().find(|lease| lease.pid == std::process::id()).ok_or(PoolError::NoLease) }
-
-pub(crate) fn cancel_orphaned_runs(store: &Store, held: &Member, host: &Host<'_>) -> Result<usize, AppError> {
-    let id = held.id.as_deref().ok_or(PoolError::NoLease)?;
-    let nonces = (!held.orphaned_runs.is_empty()).then(|| store.member(id, |member| mem::take(&mut member.orphaned_runs))).transpose()?.flatten().unwrap_or_default();
-    nonces.iter().for_each(|nonce| {
-        sync::invoke(host, &["cancel-run".to_owned(), format!("nonce={nonce}")], None, Duration::from_mins(1))
-            .map_or_else(|error| output::note(format_args!("could not cancel the orphaned command: {error}")), drop)
-    });
-    Ok(nonces.len())
 }
 
 pub(crate) fn detach(task: Task, project: &Definition) {

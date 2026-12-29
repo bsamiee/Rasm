@@ -45,7 +45,7 @@ pub enum IfcxVersion {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Import {
     pub uri: Box<str>,
-    pub integrity: Option<Box<str>>,
+    pub integrity: Option<Box<str>> = None,
 }
 
 #[serde_with::apply(IndexMap => #[serde_as(as = "DefaultOnNull")] #[serde(default, skip_serializing_if = "IndexMap::is_empty")])]

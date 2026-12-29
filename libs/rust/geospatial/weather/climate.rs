@@ -1,3 +1,4 @@
+use core::convert::identity;
 use core::hash::Hash;
 use core::iter;
 use core::num::NonZero;
@@ -142,18 +143,17 @@ where S: AsRef<Place>
     where
         K: Ord + Hash,
     {
-        let excess = |temperature: f64, weight: f64| {
+        let excess = |WeightedMean { value: temperature, time }| {
             let difference = match kind {
                 DegreeDays::Heating => base.value - temperature,
                 DegreeDays::Cooling => temperature - base.value,
             };
-            TemperatureInterval::new::<temperature_interval::kelvin>(difference.max(0.0)) * Time::new::<second>(weight)
+            TemperatureInterval::new::<temperature_interval::kelvin>(difference.max(0.0)) * Time::new::<second>(time)
         };
         refused((!base.is_finite()).then_some(Refusal::Base(base)))?;
         let days = match method {
-            DegreeDayMethod::MeanTemperature =>
-                self.daily(key, |prior, value| prior.map_or(value, |mean: WeightedMean| mean.merge(value)))?.into_iter().map(|(group, reading)| (group, excess(reading.value, reading.time))).collect(),
-            DegreeDayMethod::Integration => self.daily(key, |prior, reading| prior.unwrap_or_default() + excess(reading.value, reading.time))?,
+            DegreeDayMethod::MeanTemperature => self.daily(key, identity, WeightedMean::merge)?.into_iter().map(|(group, reading)| (group, excess(reading))).collect(),
+            DegreeDayMethod::Integration => self.daily(key, excess, core::ops::Add::add)?,
         };
         Ok(days.into_iter().into_grouping_map().sum().into_iter().collect())
     }
@@ -161,7 +161,7 @@ where S: AsRef<Place>
     pub fn running_mean(&self, days: NonZero<usize>, options: RunningMeanOutdoorTemperatureOptions) -> Result<Vec<(civil::Date, ThermodynamicTemperature)>, WeatherError> {
         refused((!(0.0..=1.0).contains(&options.alpha)).then_some(Refusal::Alpha(options.alpha)))?;
         Ok(self
-            .daily(Some, |prior, value| prior.map_or(value, |mean: WeightedMean| mean.merge(value)))?
+            .daily(Some, identity, WeightedMean::merge)?
             .chunk_by(|(earlier, _), (later, _)| earlier.tomorrow().is_ok_and(|next| next == *later))
             .flat_map(|run| {
                 let recent = run.iter().rev().map(|&(_, mean)| Temperature::from_kelvin(mean.value)).collect_vec();
@@ -170,7 +170,8 @@ where S: AsRef<Place>
             .collect())
     }
 
-    fn daily<K, T>(&self, key: impl Fn(civil::Date) -> Option<K>, add: impl Fn(Option<T>, WeightedMean) -> T) -> Result<Vec<(K, T)>, WeatherError> {
+    fn daily<K, T>(&self, key: impl Fn(civil::Date) -> Option<K>, measure: impl Fn(WeightedMean) -> T, combine: impl Fn(T, T) -> T) -> Result<Vec<(K, T)>, WeatherError>
+    where T: Copy {
         fn parts(zone: &TimeZone, interval: Range<Timestamp>) -> impl Iterator<Item = (civil::Date, f64)> {
             let day = Span::new().days(1);
             let transitions = zone.following(interval.start).map(|change| change.timestamp()).take_while(move |&at| at < interval.end);
@@ -190,18 +191,20 @@ where S: AsRef<Place>
         }
         let zone = &self.site.as_ref().zone;
         let mut days = BTreeMap::new();
-        let mut missing = Vec::new();
-        self.records.iter().enumerate().flat_map(|(index, hour)| parts(zone, hour.interval).map(move |(date, elapsed)| (date, elapsed, index, hour.dry_bulb))).for_each(
+        let missing = self.records.iter().enumerate().flat_map(|(index, hour)| parts(zone, hour.interval).map(move |(date, elapsed)| (date, elapsed, index, hour.dry_bulb))).filter_map(
             |(date, elapsed, index, temperature)| {
-                let day = days.entry(date).or_insert_with(|| key(date).map(|group| (group, None)));
-                day.as_mut().into_iter().for_each(|(_, readings)| match temperature {
-                    Some(temperature) => *readings = Some(add(readings.take(), WeightedMean { value: temperature.value, time: elapsed })),
-                    None => missing.push(Refusal::Hour { index, defect: HourDefect::Incomplete }),
-                });
+                let (_, readings) = days.entry(date).or_insert_with(|| key(date).map(|group| (group, None))).as_mut()?;
+                match temperature {
+                    Some(temperature) => {
+                        let reading = measure(WeightedMean { value: temperature.value, time: elapsed });
+                        *readings = Some(readings.map_or(reading, |prior| combine(prior, reading)));
+                        None
+                    }
+                    None => Some(Refusal::Hour { index, defect: HourDefect::Incomplete }),
+                }
             },
         );
-        missing.dedup();
-        refused(missing)?;
+        refused(missing.dedup())?;
         Ok(days.into_values().flatten().filter_map(|(group, reading)| reading.map(|value| (group, value))).collect())
     }
 
@@ -212,12 +215,12 @@ where S: AsRef<Place>
         where I: IntoIterator<Item = &'hour Hour> {
             weighted(hours.into_iter().filter_map(|hour| field(hour).map(|value| (value, length(hour.interval).as_secs_f64()))))
         }
-        fn ranks<T>(dates: &[T], years: &[(i16, Vec<&T>)], field: impl Fn(&T) -> Option<f64>) -> Vec<usize> {
+        fn ranks<T>(dates: &[T], years: &[&[T]], field: impl Fn(&T) -> Option<f64>) -> Vec<usize> {
             let all = dates.iter().filter_map(&field).sorted_by(f64::total_cmp).collect_vec();
             let distances = years
                 .iter()
-                .map(|(_, dated)| {
-                    let own = dated.iter().copied().filter_map(&field).sorted_by(f64::total_cmp).collect_vec();
+                .map(|dated| {
+                    let own = dated.iter().filter_map(&field).sorted_by(f64::total_cmp).collect_vec();
                     let count = (own.len() + 1) as f64;
                     own.into_iter()
                         .enumerate()
@@ -247,20 +250,19 @@ where S: AsRef<Place>
         let chosen = (1..=12_i8)
             .map(|month| {
                 let dates = calendar.get(&month).ok_or(Refusal::Typical(month))?;
-                let years = dates.iter().into_group_map_by(|(date, ..)| date.year()).into_iter().sorted_by_key(|&(source, _)| source).collect_vec();
+                let years = dates.chunk_by(|(earlier, ..), (later, ..)| earlier.year() == later.year()).collect_vec();
                 let rank = core::array::from_fn::<_, { PARAMETERS.len() }, _>(|parameter| ranks(dates, &years, |(_, means, _)| means[parameter]));
                 let long_term = time_weighted(dates.iter().flat_map(|(_, _, day)| day.iter().copied()), wind);
-                years
-                    .into_iter()
-                    .enumerate()
-                    .map(|(candidate, (source, dated))| {
-                        let total = rank.iter().map(|ranks| ranks[candidate]).sum::<usize>();
-                        let mean = time_weighted(dated.iter().flat_map(|(_, _, day)| day.iter().copied()), wind);
-                        (source, total, mean.zip(long_term).map_or(f64::INFINITY, |(own, mean)| (own - mean).abs()), dated)
+                (0..years.len())
+                    .map(|candidate| (rank.iter().map(|ranks| ranks[candidate]).sum::<usize>(), candidate))
+                    .k_smallest(candidates.get())
+                    .map(|(_, candidate)| {
+                        let selected = years[candidate];
+                        let mean = time_weighted(selected.iter().flat_map(|(_, _, day)| day.iter().copied()), wind);
+                        (mean.zip(long_term).map_or(f64::INFINITY, |(own, mean)| (own - mean).abs()), selected)
                     })
-                    .k_smallest_by_key(candidates.get(), |&(source, total, ..)| (total, source))
-                    .min_by(|(left_year, left_rank, left, _), (right_year, right_rank, right, _)| left.total_cmp(right).then(left_rank.cmp(right_rank)).then(left_year.cmp(right_year)))
-                    .map(|(_, _, _, dated)| dated)
+                    .min_by(|(left, _), (right, _)| left.total_cmp(right))
+                    .map(|(_, selected)| selected)
                     .ok_or(Refusal::Typical(month))
             })
             .collect::<Validated<Vec<_>, _>>()
@@ -315,11 +317,10 @@ where S: AsRef<Place>
             .iter()
             .filter_map(|hour| {
                 let speed = hour.wind_speed?;
-                let cell = match (edges.partition_point(|&edge| edge <= speed).checked_sub(1), hour.wind_direction) {
-                    (None, _) => Some(None),
-                    (Some(bin), Some(direction)) => Some(Some((sector(direction, count), bin))),
-                    (Some(_), None) => None,
-                }?;
+                let cell = match edges.partition_point(|&edge| edge <= speed).checked_sub(1) {
+                    None => None,
+                    Some(bin) => Some((sector(hour.wind_direction?, count), bin)),
+                };
                 key(local(self, hour), hour).map(|group| (group, (cell, Time::new::<second>(length(hour.interval).as_secs_f64()))))
             })
             .into_grouping_map()

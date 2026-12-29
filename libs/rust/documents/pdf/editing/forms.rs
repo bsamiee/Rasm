@@ -16,7 +16,7 @@ use pdf_oxide::xfa::{XfaConversionOptions, convert_xfa_document};
 
 use super::annotations;
 use crate::document::frame;
-use crate::objects::{entry, listed, nested, page_id, place, reference, references};
+use crate::objects::{array, decoded, entry, listed, nested, page_id, place, reference, references};
 use crate::{Document, PdfError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -98,7 +98,7 @@ pub fn read<'document>(document: &'document Document) -> Result<Vec<Field<'docum
     let pages = (!owners.is_empty()).then(|| document.as_ref().pages().iter()).into_iter().flatten().enumerate();
     pages.filter(|(_, page)| page.raw().contains_key(ANNOTS)).try_for_each(|(page, sheet)| -> Result<(), PdfError> {
         let transform = frame(sheet).0;
-        let items = listed(structure, structure.get_dictionary(page_id(sheet)?)?, ANNOTS)?.unwrap_or_default();
+        let items = array(structure, structure.get_dictionary(page_id(sheet)?)?, ANNOTS)?;
         let widgets = annotations::distinct(items).map(|item| placed_widget(structure, page, transform, item)).filter_map(Result::transpose);
         widgets.filter_map_ok(locate).process_results(|placed| placed.for_each(|(index, widget)| fields[index].widgets.push(widget)))?;
         Ok(())
@@ -115,7 +115,7 @@ fn terminals(structure: &lopdf::Document, engine: &PdfDocument) -> Result<Vec<Fo
         match field.object_ref.map(identity) {
             None => Ok(true),
             Some(id) => {
-                let kids = listed(structure, structure.get_dictionary(id)?, KIDS)?.unwrap_or_default();
+                let kids = array(structure, structure.get_dictionary(id)?, KIDS)?;
                 Ok(!references(kids).any(|child| identities.contains(&child)))
             }
         }
@@ -125,7 +125,7 @@ fn terminals(structure: &lopdf::Document, engine: &PdfDocument) -> Result<Vec<Fo
 
 fn placed_widget<'document>(structure: &'document lopdf::Document, page: usize, transform: Affine, item: &'document Object) -> Result<Option<(Option<ObjectId>, Widget<'document>)>, lopdf::Error> {
     match structure.dereference(item) {
-        Ok((object, Object::Dictionary(holder))) if entry(structure, holder, SUBTYPE)?.map(Object::as_name).transpose()? == Some(WIDGET) => {
+        Ok((object, Object::Dictionary(holder))) if decoded(structure, holder, SUBTYPE, Object::as_name)? == Some(WIDGET) => {
             let parent = reference(holder, PARENT)?;
             let area = annotations::rectangle_of(structure, holder, RECT)?.map(|bounds| transform.transform_rect_bbox(bounds));
             let normal = nested(structure, holder, &[AP])?.map(|appearance| entry(structure, appearance, N)).transpose()?.flatten();
@@ -133,7 +133,7 @@ fn placed_widget<'document>(structure: &'document lopdf::Document, page: usize, 
                 Some(Object::Dictionary(states)) => states.iter().map(|(state, _)| state.as_slice()).filter(|&state| state != b"Off").collect(),
                 _ => BTreeSet::new(),
             };
-            let state = entry(structure, holder, AS)?.map(Object::as_name).transpose()?;
+            let state = decoded(structure, holder, AS, Object::as_name)?;
             Ok(Some((parent, Widget { page, object, area, state, on_states, attributes: holder })))
         }
         Ok(_) | Err(lopdf::Error::ObjectNotFound(_)) => Ok(None),
@@ -241,14 +241,16 @@ fn trim_form(prior: &lopdf::Document, target: &mut lopdf::Document, mut removed:
     match (!removed.is_empty()).then(|| nested(prior, prior.catalog()?, &[ACRO_FORM])).transpose()?.flatten() {
         None => Ok(()),
         Some(form) => {
-            let fields = listed(prior, form, FIELDS)?.unwrap_or_default();
+            let fields = array(prior, form, FIELDS)?;
             let kept = fields.iter().map(|field| trim_node(prior, target, &mut removed, &mut BTreeSet::new(), field, false)).filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?;
             let root = prior.trailer.get(ROOT)?.as_reference()?;
             let catalog = prior.get_dictionary(root)?;
             let mut form = form.clone();
-            let calculations = listed(prior, &form, CO)?.unwrap_or_default();
-            let remaining = |entry: &&Object| !matches!(entry, Object::Reference(id) if removed.contains(id));
-            let order = calculations.iter().filter(remaining).cloned().collect::<Vec<_>>();
+            let remaining = |entry: &Object| {
+                let (id, _) = prior.dereference(entry)?;
+                Ok::<_, lopdf::Error>(id.is_none_or(|id| !removed.contains(&id)).then(|| entry.clone()))
+            };
+            let order = array(prior, &form, CO)?.iter().map(remaining).filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?;
             place(&mut form, CO, (!order.is_empty()).then_some(Object::Array(order)));
             form.set(FIELDS, kept);
             match catalog.get(ACRO_FORM)? {
@@ -274,7 +276,7 @@ fn trim_node(
 ) -> Result<Option<Object>, lopdf::Error> {
     let (id, object) = prior.dereference(field)?;
     let original = object.as_dict()?;
-    let button = entry(prior, original, FT)?.map(Object::as_name).transpose()?.map_or(button, |kind| kind == BTN);
+    let button = decoded(prior, original, FT, Object::as_name)?.map_or(button, |kind| kind == BTN);
     let kids = listed(prior, original, KIDS)?;
     match kids {
         _ if id.is_some_and(|id| removed.contains(&id)) => Ok(None),

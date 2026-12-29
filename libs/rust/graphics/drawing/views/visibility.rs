@@ -160,7 +160,7 @@ pub(super) fn lines(frame: &Frame, scene: &Scene, features: impl rayon::iter::Pa
     let stations =
         iter::chain(probes, crossings.iter().enumerate().flat_map(|(crossing, &(sides, _))| sides.into_iter().map(move |(segment, station)| (segment, (station, shared + crossing))))).into_group_map();
 
-    let (near, far): (Vec<_>, Vec<_>) = segments
+    let (mut pieces, far): (Vec<_>, Vec<_>) = segments
         .par_iter()
         .enumerate()
         .flat_map_iter(|(index, segment @ &Projected { feature: Feature { kind, .. }, length, .. })| {
@@ -189,11 +189,8 @@ pub(super) fn lines(frame: &Frame, scene: &Scene, features: impl rayon::iter::Pa
                 .and_then(|(direction, length)| Some((start, direction, ..ray_length(length - tolerance)?)))
                 .map_or(Either::Left(piece), |cast| Either::Right((piece, cast)))
         });
-    let verdicts = rays::occluded(&scene.assembly, far.par_iter().map(|&(_, cast)| cast))?;
-    Ok(Lines {
-        vertices,
-        pieces: iter::chain(near, iter::zip(far, verdicts).map(|((piece, _), occluded)| Piece { visibility: [Visibility::Visible, Visibility::Hidden][usize::from(occluded)], ..piece })).collect(),
-    })
+    pieces.extend(rays::map_batch(&scene.assembly, far, |piece, ray| Piece { visibility: [Visibility::Visible, Visibility::Hidden][usize::from(ray.occluded())], ..piece })?);
+    Ok(Lines { vertices, pieces })
 }
 
 fn meeting(left: Triangle, right: Triangle) -> Option<Feature> {

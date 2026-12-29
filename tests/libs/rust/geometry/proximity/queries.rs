@@ -87,12 +87,10 @@ fn bvh_project_and_containing_match_each_unpruned_shape(
             .collect();
 
         let min = all.iter().map(|(_, distance, _)| *distance).fold(f64::INFINITY, f64::min);
+        let signed_distance = |distance: f64, inside| if inside { -distance } else { distance };
         let compare_nearest = |found: Projection| {
             let (closest, distance, _) = all[found.element];
-            let signed = match distance {
-                magnitude if closest.is_inside => -magnitude,
-                magnitude => magnitude,
-            };
+            let signed = signed_distance(distance, closest.is_inside);
             prop_assert!((distance - min).abs() < 1.0e-9, "query {:?} nearest element {}: {} vs {}", point, found.element, distance, min);
             prop_assert!((found.distance - signed).abs() < 1.0e-9, "signed distance {:?}: {:?} vs {}", point, found, signed);
             prop_assert!((found.point - Point3::from(closest.point)).norm() < 1.0e-9, "projection witness {:?}: {:?} vs {:?}", point, found, closest);
@@ -106,12 +104,7 @@ fn bvh_project_and_containing_match_each_unpruned_shape(
         let expected = all
             .into_iter()
             .enumerate()
-            .map(|(element, (projection, unsigned, inside))| {
-                (element, projection, match unsigned {
-                    magnitude if inside => -magnitude,
-                    magnitude => magnitude,
-                })
-            })
+            .map(|(element, (projection, unsigned, inside))| (element, projection, signed_distance(unsigned, inside)))
             .filter(|(_, _, distance)| *distance <= radius)
             .sorted_by(|lhs, rhs| lhs.2.total_cmp(&rhs.2).then(lhs.0.cmp(&rhs.0)));
         prop_assert_eq!(contents.len(), expected.len());
@@ -130,11 +123,13 @@ fn bvh_project_and_containing_match_each_unpruned_shape(
 #[case::outside(3.0, 2.0)]
 fn signed_projection_uses_surface_distance(#[case] x: f64, #[case] expected: f64) -> Result<(), Failure> {
     let assembly = Assembly::new(BvhBuildStrategy::Binned, [(Isometry3::identity(), SharedShape::ball(1.0))])?;
-    let result = project(&assembly, &[Point3::new(x, 0.0, 0.0)], Some(PositiveFinite::try_from(expected.abs())?))?[0].ok_or(Location::caller())?;
+    let points = [Point3::new(x, 0.0, 0.0)];
+    let radius = PositiveFinite::try_from(expected.abs())?;
+    let result = project(&assembly, &points, Some(radius))?[0].ok_or(Location::caller())?;
     assert_eq!(result.element, 0);
     assert_abs_diff_eq!(result.distance, expected, epsilon = 1.0e-12);
     assert_abs_diff_eq!(result.point.coords.norm(), 1.0, epsilon = 1.0e-12);
-    let contained = containing(&assembly, &[Point3::new(x, 0.0, 0.0)], PositiveFinite::try_from(expected.abs())?)?;
+    let contained = containing(&assembly, &points, radius)?;
     assert_matches!(&contained[0], [Projection {element: 0, distance, ..}] if (*distance - expected).abs() < 1.0e-12);
     Ok(())
 }

@@ -7,7 +7,7 @@ use rmcp::model::{
     CallToolRequest, CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, ContentBlock, ElicitRequestParams, ElicitResult, ElicitationAction, ErrorData, Implementation,
     JsonObject, ProgressNotificationParam, ServerResult, TextContent,
 };
-use rmcp::service::{ClientLifecycleMode, ClientServiceExt as _, NotificationContext, PeerRequestOptions, RequestContext, RunningService, ServiceError};
+use rmcp::service::{ClientLifecycleMode, ClientServiceExt as _, NotificationContext, PeerRequestOptions, QuitReason, RequestContext, RequestHandle, RunningService, ServiceError};
 use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use rmcp::{ClientHandler, RoleClient, object};
@@ -22,7 +22,7 @@ use super::errors::TestError;
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 #[derive(Debug)]
-pub(super) struct Agent {
+struct Agent {
     answer: &'static str,
     progress: mpsc::Sender<ProgressNotificationParam>,
 }
@@ -43,7 +43,7 @@ impl ClientHandler for Agent {
 }
 
 pub(super) struct Session {
-    pub(super) client: RunningService<RoleClient, Agent>,
+    client: RunningService<RoleClient, Agent>,
     pub(super) progress: mpsc::Receiver<ProgressNotificationParam>,
 }
 
@@ -56,37 +56,40 @@ impl Session {
         Ok(Self { client, progress })
     }
 
-    pub(super) async fn close_all(sessions: impl IntoIterator<Item = Self>) -> Result<(), TestError> {
-        future::join_all(sessions.into_iter().map(|session| session.client.cancel()))
-            .await
-            .into_iter()
-            .map(|result| result.map_err(TestError::from))
-            .collect::<Validated<Vec<_>, _>>()
-            .ok()
-            .map(drop)
-            .map_err(TestError::from)
-    }
-
-    pub(super) async fn call(&self, tool: &'static str, arguments: JsonObject) -> Result<String, TestError> {
-        let result = self.client.call_tool(CallToolRequestParams::new(tool).with_arguments(arguments)).await?;
-        match result {
-            CallToolResult { is_error: Some(true), .. } => Err(TestError::Tool { tool, result: Box::new(result) }),
-            mut result => match result.content.as_mut_slice() {
-                [ContentBlock::Text(TextContent { text, .. })] => Ok(core::mem::take(text)),
-                _ => Err(TestError::Tool { tool, result: Box::new(result) }),
-            },
+    pub(super) async fn close(self) -> Result<(), TestError> {
+        drop(self.progress);
+        match self.client.cancel().await? {
+            QuitReason::JoinError(error) => Err(error.into()),
+            _ => Ok(()),
         }
     }
 
+    pub(super) async fn close_all(sessions: impl IntoIterator<Item = Self>) -> Result<(), TestError> { super::joined(sessions.into_iter().map(Self::close)).await.map(drop) }
+
+    pub(super) async fn call(&self, tool: &'static str, arguments: JsonObject) -> Result<String, TestError> {
+        let mut result = self.client.call_tool(CallToolRequestParams::new(tool).with_arguments(arguments)).await?;
+        match &mut result {
+            CallToolResult { is_error: None | Some(false), content: deref!([ContentBlock::Text(TextContent { text, .. })]), .. } => Ok(core::mem::take(text)),
+            _ => Err(TestError::Tool { tool, result: Box::new(result) }),
+        }
+    }
+
+    pub(super) async fn ask(&self) -> Result<String, TestError> { self.call("ask", object!({ "question": "who" })).await }
+
     pub(super) async fn pid(&self) -> Result<Pid, TestError> { Ok(self.call("whoami", JsonObject::new()).await?.parse()?) }
 
-    pub(super) async fn slow(&mut self, millis: u64, steps: u32) -> Result<(), TestError> {
+    pub(super) async fn start_slow(&self, millis: u64, steps: u32, options: PeerRequestOptions) -> Result<RequestHandle<RoleClient>, ServiceError> {
         let request = CallToolRequest::new(CallToolRequestParams::new("slow").with_arguments(object!({ "millis": millis, "steps": steps })));
-        let handle = self.client.send_cancellable_request(request.into(), PeerRequestOptions::with_timeout(Duration::from_secs(5))).await?;
+        self.client.send_cancellable_request(request.into(), options).await
+    }
+
+    pub(super) async fn slow(&mut self, millis: u64, steps: u32) -> Result<(), TestError> {
+        let wait = Duration::from_secs(5);
+        let handle = self.start_slow(millis, steps, PeerRequestOptions::with_timeout(wait)).await?;
         let token = handle.progress_token.clone();
 
         let read = stream::poll_fn(|context| self.progress.poll_recv(context)).take(steps as usize).collect::<Vec<_>>();
-        let (response, observed) = future::join(handle.await_response(), time::timeout(Duration::from_secs(5), read)).await;
+        let (response, observed) = future::join(handle.await_response(), time::timeout(wait, read)).await;
         let (result, mut reports) = Validated::from(response.map_err(TestError::from)).map2(observed.map_err(TestError::from).into(), |result, reports| (result, reports)).ok()?;
         reports.sort_unstable_by(|left, right| left.progress.total_cmp(&right.progress));
         let fields = reports.iter().map(|reported| (&reported.progress_token, reported.progress, reported.total));

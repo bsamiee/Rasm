@@ -99,12 +99,9 @@ impl<'scope, 'caller, S: Sample> Sampler<'scope, 'caller, S> {
         let prepare = |tape: &<S::Eval as BulkEvaluator>::Tape| {
             let layout = tape.vars();
             let mut parameters = vec![0.0.into(); layout.len().max(1)];
-            layout.iter().try_for_each(|(var, slot)| match var {
-                Var::V(var) => {
-                    parameters[slot] = (*vars.get(var).ok_or(MissingVar { var })?).into();
-                    Ok(())
-                }
-                Var::X | Var::Y | Var::Z => Ok(()),
+            layout.iter().filter_map(|(var, slot)| Some((var.index()?, slot))).try_for_each(|(var, slot)| {
+                parameters[slot] = (*vars.get(var).ok_or(MissingVar { var })?).into();
+                Ok::<_, MissingVar>(())
             })?;
             Ok::<_, MissingVar>(([Var::X, Var::Y, Var::Z].map(|axis| layout.get(&axis)), parameters))
         };

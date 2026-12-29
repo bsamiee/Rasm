@@ -1,5 +1,7 @@
+use core::borrow::Borrow;
 #[cfg(feature = "ide")]
 use core::error::Error;
+use core::hash::Hash;
 use core::iter;
 use std::collections::{HashMap, HashSet};
 #[cfg(feature = "ide")]
@@ -62,13 +64,11 @@ pub trait Storage: Send + Sync {
 #[derive(Debug, Clone)]
 struct Slot {
     bytes: FileResult<Bytes>,
-    source: OnceLock<FileResult<Source>>,
-    read_bytes: OnceLock<()>,
+    source: OnceLock<FileResult<Source>> = OnceLock::new(),
+    read_bytes: OnceLock<()> = OnceLock::new(),
 }
 
 impl Slot {
-    const fn new(bytes: FileResult<Bytes>, source: OnceLock<FileResult<Source>>) -> Self { Self { bytes, source, read_bytes: OnceLock::new() } }
-
     fn parse(&self, id: FileId) -> FileResult<Source> { self.source.get_or_init(|| parse(id, self.bytes.as_ref().map_err(Clone::clone)?)).clone() }
 }
 
@@ -89,14 +89,9 @@ impl<L> Cache<L> {
         edit(&mut self.loader)
     }
 
-    fn slot(&self, id: FileId) -> Arc<OnceLock<Slot>> {
-        let cached = self.files.read().get(&id).cloned();
-        cached.unwrap_or_else(|| self.files.write().entry(id).or_default().clone())
-    }
-
     fn read<R>(&self, id: FileId, read: impl FnOnce(&Slot) -> R) -> R
     where L: FileLoader {
-        read(self.slot(id).get_or_init(|| Slot::new(self.loader.load(id), OnceLock::new())))
+        read(slot(&self.files, &id, |&key| key).get_or_init(|| Slot { bytes: self.loader.load(id), .. }))
     }
 }
 
@@ -245,17 +240,34 @@ impl FileLoader for Files {
 
 // --- [STORAGE]
 
-impl<F: Storage + ?Sized> Storage for &F {
-    fn source(&self, id: FileId) -> FileResult<Source> { (*self).source(id) }
-    fn file(&self, id: FileId) -> FileResult<Bytes> { (*self).file(id) }
-    fn source_file(&self, id: FileId) -> (FileResult<Source>, FileResult<Bytes>) { (*self).source_file(id) }
+pub(crate) fn slot<'key, K, Q, T>(cache: &RwLock<FxHashMap<K, Arc<OnceLock<T>>>>, key: &'key Q, owned: impl FnOnce(&'key Q) -> K) -> Arc<OnceLock<T>>
+where
+    K: Borrow<Q> + Eq + Hash,
+    Q: Eq + Hash + ?Sized,
+{
+    let existing = cache.read().get(key).cloned();
+    existing.unwrap_or_else(|| cache.write().entry(owned(key)).or_default().clone())
 }
 
-impl<F: Storage + ?Sized> Storage for Arc<F> {
-    fn source(&self, id: FileId) -> FileResult<Source> { (**self).source(id) }
-    fn file(&self, id: FileId) -> FileResult<Bytes> { (**self).file(id) }
-    fn source_file(&self, id: FileId) -> (FileResult<Source>, FileResult<Bytes>) { (**self).source_file(id) }
+macro_rules! storage_pointers {
+    ($($pointer:ty),+) => {$(
+        impl<F> Storage for $pointer
+        where F: Storage + ?Sized {
+            fn source(&self, id: FileId) -> FileResult<Source> { (**self).source(id) }
+            fn file(&self, id: FileId) -> FileResult<Bytes> { (**self).file(id) }
+            fn source_file(&self, id: FileId) -> (FileResult<Source>, FileResult<Bytes>) { (**self).source_file(id) }
+        }
+
+        #[cfg(feature = "ide")]
+        impl<F> crate::ide::Catalog for $pointer
+        where F: crate::ide::Catalog + ?Sized {
+            fn collect_files(&self, current: FileId, files: &mut Vec<FileId>) { (**self).collect_files(current, files); }
+            fn packages(&self) -> &[(PackageSpec, Option<ecow::EcoString>)] { (**self).packages() }
+        }
+    )+};
 }
+
+storage_pointers!(&F, Arc<F>);
 
 impl<L: FileLoader + Send + Sync> Storage for FileStore<L> {
     fn source(&self, id: FileId) -> FileResult<Source> { Self::source(self, id) }

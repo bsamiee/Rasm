@@ -1,10 +1,10 @@
 use std::fs::File;
-use std::io;
+use std::io::{self, Write as _};
 use std::path::Path;
 
 use tempfile::NamedTempFile;
 
-use super::access::create_parent;
+use crate::create_parent;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,15 +14,17 @@ pub enum Publication {
     Replace,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+impl Publication {
+    pub fn write(self, path: &Path, bytes: &[u8]) -> io::Result<()> { self.write_with(path, |file| file.write_all(bytes)) }
 
-pub fn write_atomic(path: &Path, publication: Publication, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
-    let mut pending = NamedTempFile::new_in(create_parent(path)?)?;
-    write(pending.as_file_mut())?;
-    match publication {
-        Publication::Create => pending.persist_noclobber(path),
-        Publication::Replace => pending.persist(path),
+    pub fn write_with<T>(self, path: &Path, write: impl FnOnce(&mut File) -> io::Result<T>) -> io::Result<T> {
+        let mut pending = NamedTempFile::new_in(create_parent(path)?)?;
+        let value = write(pending.as_file_mut())?;
+        match self {
+            Self::Create => pending.persist_noclobber(path),
+            Self::Replace => pending.persist(path),
+        }
+        .map(|_| value)
+        .map_err(io::Error::from)
     }
-    .map(drop)
-    .map_err(io::Error::from)
 }

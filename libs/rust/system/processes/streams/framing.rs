@@ -14,13 +14,15 @@ impl BytePattern {
     pub fn new(bytes: &[u8]) -> Self { Self(Finder::new(bytes).into_owned()) }
 
     pub fn matches<'input>(&'input self, input: &'input [u8], mut accepts: impl FnMut(Option<u8>) -> bool) -> impl Iterator<Item = Range<usize>> {
-        iter::successors(Some((0, None)), move |(next, _)| {
-            let start = *next + self.0.find(input.get(*next..)?)?;
-            let end = start + self.0.needle().len();
-            let accepted = accepts(input.get(end).copied()).then_some(start..end);
-            Some((accepted.as_ref().map_or(start + 1, |span| span.end.max(start + 1)), accepted))
-        })
-        .filter_map(|(_, accepted)| accepted)
+        iter::repeat(())
+            .scan(0, move |next, ()| {
+                let start = *next + self.0.find(input.get(*next..)?)?;
+                let end = start + self.0.needle().len();
+                let accepted = accepts(input.get(end).copied()).then_some(start..end);
+                *next = accepted.as_ref().map_or(start + 1, |span| span.end.max(start + 1));
+                Some(accepted)
+            })
+            .flatten()
     }
 
     #[must_use]
@@ -39,7 +41,7 @@ impl BytePattern {
             bytes.extend_from_slice(&input[mem::replace(&mut next, span.end)..span.start]);
             bytes.extend_from_slice(replacement);
         });
-        let end = input.get(next..).filter(|_| !finished).map_or(input.len(), |tail| next + self.suffix_start(tail));
+        let end = (!finished).then(|| &input[next..]).map_or(input.len(), |tail| next + self.suffix_start(tail));
         pending.extend_from_slice(&input[end..]);
         match output {
             None => truncate(input, end),

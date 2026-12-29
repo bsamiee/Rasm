@@ -1,3 +1,5 @@
+cargo-features = ["public-dependency"]
+
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 [package]
@@ -6,6 +8,12 @@ edition.workspace = true
 description       = "Graph algorithms and layout, numerical analysis, simulation, optimization, signals and statistics"
 
 # --- [TARGETS] --------------------------------------------------------------------------
+
+[lib]
+path    = "workloads/lib.rs"
+test    = false
+doctest = false
+bench   = false
 
 [[bench]]
 name    = "timing"
@@ -24,7 +32,7 @@ harness = false
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-[dev-dependencies]
+[dependencies]
 average.workspace                 = true
 clarabel.workspace                = true
 criterion.workspace               = true
@@ -33,7 +41,6 @@ diffsol.workspace                 = true
 dugong.workspace                  = true
 enum-map.workspace                = true
 good_lp.workspace                 = true
-gungraun.workspace                = true
 indexmap.workspace                = true
 itertools.workspace               = true
 kurbo.workspace                   = true
@@ -47,7 +54,7 @@ nuts-rs.workspace                 = true
 petgraph.workspace                = true
 quick-xml.workspace               = true
 rand.workspace                    = true
-rasm-bench.workspace              = true
+rasm-bench                        = { workspace = true, public = true }
 rasm-dynamic-simulation.workspace = true
 rasm-graphs                       = { workspace = true, features = ["layout", "networks"] }
 rasm-numerical-analysis.workspace = true
@@ -59,6 +66,9 @@ strict-num.workspace              = true
 strum.workspace                   = true
 typed_floats.workspace            = true
 uom.workspace                     = true
+
+[dev-dependencies]
+gungraun.workspace = true
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

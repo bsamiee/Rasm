@@ -17,7 +17,6 @@ use unicode_normalization::UnicodeNormalization as _;
 use unicode_normalization::char::is_combining_mark;
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation as _};
 
-use super::read_pages;
 use crate::document::frame;
 use crate::{Document, PageError, PdfError};
 
@@ -245,7 +244,8 @@ impl Reader {
 pub fn pages<I>(document: &Document, indices: I, order: ReadingOrder) -> Result<impl Iterator<Item = Result<Text, PageError>>, PdfError>
 where I: IntoIterator<Item = usize> {
     let reader = Reader::default();
-    Ok(read_pages(document, indices, document.reader()?, move |engine, index, page| reader.read(engine, index, page, order)))
+    let engine = document.reader()?;
+    Ok(document.map_pages(indices, move |index, page| reader.read(engine, index, page, order)))
 }
 
 fn separator(prior: &TextSpan, next: &TextSpan) -> &'static str {

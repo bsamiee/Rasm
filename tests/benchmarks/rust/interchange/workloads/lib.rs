@@ -1,11 +1,13 @@
+#![feature(default_field_values, type_changing_struct_update)]
+
 use rasm_bench::Case;
 
 // --- [MODULES] -------------------------------------------------------------------------
 
-mod pdf;
-mod typst;
-mod workbooks;
+mod bcf;
+mod dwg;
+mod ifc;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-pub(crate) fn cases() -> impl Iterator<Item = Case> { pdf::cases().chain(typst::cases()).chain(workbooks::cases()) }
+pub fn cases() -> impl Iterator<Item = Case> { bcf::cases().chain(dwg::cases()).chain(ifc::cases()) }

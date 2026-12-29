@@ -2,10 +2,13 @@ use core::fmt;
 use core::mem::DropGuard;
 use core::ops::Range;
 use std::borrow::Cow;
-use std::collections::hash_map::Entry;
 use std::sync::{Arc, OnceLock};
 
-use rustc_hash::FxHashMap;
+use imbl::GenericHashMap;
+use imbl::hashmap::Entry;
+use imbl::shared_ptr::DefaultSharedPtr;
+use itertools::Itertools as _;
+use rustc_hash::FxBuildHasher;
 use typst::foundations::Bytes;
 use typst_kit::files::FileLoader;
 use typst_library::diag::FileResult;
@@ -26,14 +29,19 @@ pub enum Change<'text> {
     Move { from: FileId, to: FileId },
 }
 
+impl Change<'static> {
+    #[must_use]
+    pub fn write(file: FileId, text: impl AsRef<str> + Send + Sync + 'static) -> Self { Self::Write { file, bytes: Some(Bytes::from_string(text)) } }
+}
+
 #[derive(Clone)]
 pub struct Editor<F> {
     pub mut(self) base: F,
-    overlay: Arc<FxHashMap<FileId, Override>>,
+    overlay: GenericHashMap<FileId, Option<Arc<File>>, FxBuildHasher, DefaultSharedPtr>,
 }
 
 impl<F> From<F> for Editor<F> {
-    fn from(value: F) -> Self { Self { base: value, overlay: Arc::default() } }
+    fn from(value: F) -> Self { Self { base: value, overlay: GenericHashMap::default() } }
 }
 
 impl<F> Editor<F> {
@@ -42,7 +50,7 @@ impl<F> Editor<F> {
     #[cfg(feature = "stream")]
     pub(super) fn with_base<G>(self, base: G) -> Editor<G> { Editor { base, ..self } }
 
-    fn lookup(&self, id: FileId) -> FileResult<Option<&File>> { Override::resolve(self.overlay.get(&id), id) }
+    fn lookup(&self, id: FileId) -> FileResult<Option<&File>> { self.overlay.get(&id).map(|file| file.as_deref().ok_or_else(|| missing(id))).transpose() }
 }
 
 impl<F: Storage> Storage for Editor<F> {
@@ -64,45 +72,17 @@ impl<F: crate::ide::Catalog> crate::ide::Catalog for Editor<F> {
     fn collect_files(&self, current: FileId, files: &mut Vec<FileId>) {
         self.base.collect_files(current, files);
         files.retain(|id| !self.overlay.contains_key(id));
-        files.extend(self.overlay.iter().filter_map(|(&id, file)| matches!(file, Override::File(_)).then_some(id)));
+        files.extend(self.overlay.iter().filter_map(|(&id, file)| file.as_ref().map(|_| id)));
     }
 
     fn packages(&self) -> &[(typst_syntax::package::PackageSpec, Option<ecow::EcoString>)] { self.base.packages() }
 }
 
 impl<F> fmt::Debug for Editor<F> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.debug_struct("Editor").field("overlay", &self.overlay.keys()).finish_non_exhaustive() }
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.debug_struct("Editor").field("overlay", &format_args!("[{:?}]", self.overlay.keys().format(", "))).finish_non_exhaustive() }
 }
 
 // --- [FILE_OVERRIDES]
-
-#[derive(Clone)]
-enum Override {
-    File(Arc<File>),
-    Masked,
-    Inherited,
-}
-
-impl Override {
-    fn resolve(entry: Option<&Self>, id: FileId) -> FileResult<Option<&File>> {
-        match entry {
-            Some(Self::File(file)) => Ok(Some(file)),
-            Some(Self::Masked) => Err(missing(id)),
-            Some(Self::Inherited) | None => Ok(None),
-        }
-    }
-
-    fn source_mut(&mut self, base: &impl Storage, id: FileId) -> FileResult<&mut Source> {
-        match self {
-            Self::File(file) => Arc::make_mut(file).source_mut(id),
-            Self::Masked => Err(missing(id)),
-            Self::Inherited => {
-                *self = Self::File(Arc::new(File::inherited(base, id)?));
-                self.source_mut(base, id)
-            }
-        }
-    }
-}
 
 #[derive(Debug, Clone)]
 enum File {
@@ -112,13 +92,6 @@ enum File {
 
 impl File {
     fn raw(bytes: Bytes) -> Arc<Self> { Arc::new(Self::Raw { bytes, parsed: OnceLock::new() }) }
-
-    fn inherited(base: &impl Storage, id: FileId) -> FileResult<Self> {
-        let (source, bytes) = base.source_file(id);
-        let (mut source, bom) = (source?, bytes?.starts_with(UTF8_BOM.as_bytes()));
-        locate(id, &mut source);
-        Ok(Self::edited(source, bom))
-    }
 
     const fn edited(source: Source, bom: bool) -> Self { Self::Edited { source, bom, encoded: OnceLock::new() } }
 
@@ -165,29 +138,12 @@ impl<L: FileLoader> Project<Editor<Cache<L>>> {
 }
 
 impl<F: Storage> Project<Editor<F>> {
-    pub fn edit<R>(&mut self, id: FileId, edit: impl FnOnce(&mut Source) -> R) -> FileResult<R> {
-        let Editor { base, overlay } = &mut self.files;
-        let update = |source: &mut Source| {
-            let mut source = DropGuard::new(source, |source| locate(id, source));
-            edit(&mut source)
-        };
-        match Arc::make_mut(overlay).entry(id) {
-            Entry::Occupied(entry) => Ok(update(entry.into_mut().source_mut(base, id)?)),
-            Entry::Vacant(entry) => {
-                let mut file = File::inherited(base, id)?;
-                let source = file.source_mut(id)?;
-                let original = source.clone();
-                let result = update(source);
-                let changed = !core::ptr::eq(source.root(), original.root());
-                _ = changed.then(|| entry.insert(Override::File(Arc::new(file))));
-                Ok(result)
-            }
-        }
-    }
+    pub fn edit<R>(&mut self, id: FileId, edit: impl FnOnce(&mut Source) -> R) -> FileResult<R> { self.files.edit(id, edit) }
 
     pub fn revise<'text>(&mut self, changes: impl IntoIterator<Item = Change<'text>>) -> Result<(), TypstError> {
-        let Editor { base, overlay } = &mut self.files;
-        apply(base, overlay, &mut self.main, changes)
+        let mut draft = Editor { base: &self.files.base, overlay: self.files.overlay.clone() };
+        (self.main, self.files.overlay) = (draft.apply(self.main, changes)?, draft.overlay);
+        Ok(())
     }
 
     #[cfg(feature = "ide")]
@@ -197,62 +153,75 @@ impl<F: Storage> Project<Editor<F>> {
         use crate::files::sources::Observations;
 
         let invalidated = self.main != world.main || self.library() != world.library() || !Arc::ptr_eq(&self.fonts, &world.fonts) || self.now != world.now || self.now.date() != world.now.date();
-        let Editor { base, overlay } = &mut self.files;
-        let observed = Observations::new(base, self.main);
-        let stale = invalidated.then_some(world.main).or_else(|| {
-            let current = Editor { base: &observed, overlay: Arc::clone(overlay) };
-            world.files.changes(&current).next().map(|(file, _)| file)
-        });
+        let mut draft = Editor { base: Observations::new(&self.files.base, self.main), overlay: self.files.overlay.clone() };
+        let stale = invalidated.then_some(world.main).or_else(|| world.files.changes(&draft).next().map(|(file, _)| file));
         match stale {
             Some(file) => Err(TypstError::Stale { file }),
-            None => apply(&observed, overlay, &mut self.main, changes),
+            None => {
+                (self.main, self.files.overlay) = (draft.apply(self.main, changes)?, draft.overlay);
+                Ok(())
+            }
         }
     }
 }
 
-fn apply<'text>(base: &impl Storage, overlay: &mut Arc<FxHashMap<FileId, Override>>, root: &mut FileId, changes: impl IntoIterator<Item = Change<'text>>) -> Result<(), TypstError> {
-    let mut staged = FxHashMap::default();
-    let failed = |file| move |source| TypstError::Edit { file, source };
-    let main = changes.into_iter().try_fold(*root, |main, change| {
-        let main = match &change {
-            Change::Move { from, to } if main == *from => *to,
-            Change::Move { .. } | Change::Replace { .. } | Change::Write { .. } | Change::Revert(_) => main,
+impl<F: Storage> Editor<F> {
+    fn edit<R>(&mut self, id: FileId, edit: impl FnOnce(&mut Source) -> R) -> FileResult<R> {
+        let update = |source: &mut Source| {
+            let mut source = DropGuard::new(source, |source| locate(id, source));
+            edit(&mut source)
         };
-        match change {
-            Change::Replace { file, range, text } => {
-                let entry = staged.entry(file).or_insert_with(|| overlay.get(&file).cloned().unwrap_or(Override::Inherited));
-                let source = entry.source_mut(base, file).map_err(failed(file))?;
+        match self.overlay.entry(id) {
+            Entry::Occupied(entry) => {
+                let file = entry.into_mut().as_mut().ok_or_else(|| missing(id))?;
+                Ok(update(Arc::make_mut(file).source_mut(id)?))
+            }
+            Entry::Vacant(entry) => {
+                let (source, bytes) = self.base.source_file(id);
+                let (mut source, bom) = (source?, bytes?.starts_with(UTF8_BOM.as_bytes()));
+                locate(id, &mut source);
+                let original = source.clone();
+                let result = update(&mut source);
+                _ = (!core::ptr::eq(source.root(), original.root())).then(|| entry.insert(Some(Arc::new(File::edited(source, bom)))));
+                Ok(result)
+            }
+        }
+    }
+
+    fn apply<'text>(&mut self, main: FileId, changes: impl IntoIterator<Item = Change<'text>>) -> Result<FileId, TypstError> {
+        let failed = |file| move |source| TypstError::Edit { file, source };
+        let replace = |range, text: Cow<'text, str>| {
+            move |source: &mut Source| {
                 let Range { start, end } = byte_range(source, range)?;
                 let carriage = start.checked_sub(1).filter(|&byte| source.text().as_bytes().get(byte) == Some(&b'\r'));
                 let (start, replacement) = match carriage {
                     Some(byte) => (byte, Cow::Owned(format!("\r{text}"))),
                     None => (start, text),
                 };
-                source.edit(start..end, &replacement);
+                Ok::<_, TypstError>(source.edit(start..end, &replacement))
             }
-            Change::Write { file, bytes } => drop(staged.insert(file, bytes.map_or(Override::Masked, |bytes| Override::File(File::raw(bytes))))),
-            Change::Revert(file) => drop(match overlay.get(&file) {
-                Some(_) => staged.insert(file, Override::Inherited),
-                None => staged.remove(&file),
-            }),
+        };
+        changes.into_iter().try_fold(main, |main, change| match change {
+            Change::Replace { file, range, text } => self.edit(file, replace(range, text)).map_err(failed(file))?.map(|_| main),
+            Change::Write { file, bytes } => {
+                drop(self.overlay.insert(file, bytes.map(File::raw)));
+                Ok(main)
+            }
+            Change::Revert(file) => {
+                drop(self.overlay.remove(&file));
+                Ok(main)
+            }
             Change::Move { from, to } if from != to => {
-                let file = Override::resolve(staged.get(&from).or_else(|| overlay.get(&from)), from).map_err(failed(from))?;
-                let bytes = file.map_or_else(|| base.file(from), |file| Ok(file.bytes())).map_err(failed(from))?;
-                staged.extend([(from, Override::Masked), (to, Override::File(File::raw(bytes)))]);
+                let bytes = self.file(from).map_err(failed(from))?;
+                self.overlay.extend([(from, None), (to, Some(File::raw(bytes)))]);
+                Ok(match main {
+                    moved if moved == from => to,
+                    other => other,
+                })
             }
-            Change::Move { .. } => (),
-        }
-        Ok::<_, TypstError>(main)
-    })?;
-    _ = (!staged.is_empty()).then(|| {
-        let overlay = Arc::make_mut(overlay);
-        staged.into_iter().for_each(|(id, value)| match value {
-            Override::Inherited => drop(overlay.remove(&id)),
-            value @ (Override::File(_) | Override::Masked) => drop(overlay.insert(id, value)),
-        });
-    });
-    *root = main;
-    Ok(())
+            Change::Move { .. } => Ok(main),
+        })
+    }
 }
 
 // --- [SOURCE_COORDINATES]

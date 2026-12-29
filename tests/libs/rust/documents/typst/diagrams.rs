@@ -59,7 +59,7 @@ fn editing_one_diagram_reuses_its_identity_without_aliasing_its_neighbour() -> R
     revised.output?;
     assert_matches!((&original.evidence, &revised.evidence), (deref!([(source_id, first), (other_id, second)]), deref!([(edited_id, changed), (retained_id, kept)]))
         if source_id == edited_id && other_id == retained_id && source_id != other_id && !Arc::ptr_eq(first, changed) && Arc::ptr_eq(second, kept));
-    editor.revise([Change::Write { file: editor.main, bytes: Some(Bytes::from_string("All diagrams removed")) }])?;
+    editor.revise([Change::write(editor.main, "All diagrams removed")])?;
     compiler.compile::<PagedDocument>(&editor, &control).output?;
     let restored = compiler.compile::<PagedDocument>(&project, &control);
     restored.output?;
@@ -260,7 +260,7 @@ fn authored_diagrams_compile_from_data_with_native_placement_and_fallback() -> R
     assert!(images.iter().all(|(_, width)| width.approx_eq(Abs::pt(110.0))));
     itertools::assert_equal(images.into_iter().map(|(label, _)| label), ["Circuit: inlet & outlet", "Timing", "Exchange", "Schema", "Cycle", "Combined supply", "Model", "Devices"].map(Some));
     let mut draft = document.world.editor();
-    draft.revise([Change::Write { file: draft.main, bytes: Some(Bytes::from_string("#include \"missing.typ\"")) }])?;
+    draft.revise([Change::write(draft.main, "#include \"missing.typ\"")])?;
     let missing = file_id("missing.typ")?;
     assert_matches!(compiler.compile::<PagedDocument>(&draft, &OperationControl::new()).output,
         Err(TypstError::Diagnostics { world: Some(world), .. }) if world.files.ids().any(|id| id == missing));

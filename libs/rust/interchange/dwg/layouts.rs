@@ -1,5 +1,6 @@
 use core::iter;
 use core::num::{NonZero, ParseIntError};
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -22,7 +23,7 @@ use uom::si::ratio::ratio;
 use validated::Validated;
 
 use crate::curves::NOISE;
-use crate::projection::{Context, DrawOrder, Projection, projected};
+use crate::projection::{Context, DrawOrder, Projection};
 use crate::{Authoring, CadError, Operation, Refusal, Subject, Unit, curves};
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -96,6 +97,7 @@ pub fn project_pages(document: &mut CadDocument, projection: &Projection, sheets
             };
             let plotted = turn.transform_rect_bbox(Rect::from_origin_size(Point::ORIGIN, (layout.paper_width, layout.paper_height)));
             let paper = Context {
+                projection,
                 frame: Affine::translate((-plotted.x0, plotted.y1))
                     * Affine::FLIP_Y
                     * turn
@@ -128,7 +130,7 @@ pub fn project_pages(document: &mut CadDocument, projection: &Projection, sheets
                     .collect()
             });
 
-            let drawn = projected(document, owner, &paper, projection);
+            let drawn = paper.project(document, owner);
             let viewports = ports
                 .iter()
                 .filter_map(|entity| match entity.as_ref() {
@@ -174,7 +176,7 @@ pub fn project_pages(document: &mut CadDocument, projection: &Projection, sheets
                         view_height: viewport.view_height,
                         ..paper
                     };
-                    let layers = projected(document, space, &inner, projection);
+                    let layers = inner.project(document, space);
                     Validated::from(placed).map3(Validated::from(boundary), layers, |placement, boundary, layers| pages::Viewport { boundary: Some(boundary), placement, scale, layers })
                 })
                 .collect::<Validated<Vec<_>, _>>();
@@ -185,7 +187,7 @@ pub fn project_pages(document: &mut CadDocument, projection: &Projection, sheets
         .ok()
 }
 
-pub fn author_pages(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<CadDocument, NEVec<CadError>> {
+pub fn author_pages(pages: impl IntoIterator<Item = (Arc<str>, Page)>, authoring: &Authoring) -> Result<CadDocument, NEVec<CadError>> {
     let mut document = authoring.document();
     document.header.paper_space_linetype_scaling = false;
     let insertion = Length::from(authoring.unit);
@@ -254,20 +256,19 @@ pub fn author_pages(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Resu
         .collect::<Validated<Vec<_>, _>>()
         .ok()?;
 
-    let taken = distinct.iter().map(|(layer, _)| normalize_name(&layer.name)).collect::<HashSet<_>>();
+    let reserved = distinct.iter().map(|(layer, _)| normalize_name(&layer.name)).collect::<HashSet<_>>();
+    let mut suffixes = HashMap::new();
     let handles = distinct
         .into_iter()
-        .scan((taken, HashSet::new()), |(taken, seen), (layer, unit)| {
-            Some((
-                pages::Layer {
-                    name: match layer.name {
-                        name if seen.insert(normalize_name(&name)) => name,
-                        name => (2..=usize::MAX).map(|repeat| Arc::from(format!("{name} {repeat}"))).find(|name| taken.insert(normalize_name(name))).unwrap_or(name),
-                    },
-                    ..layer
-                },
-                unit,
-            ))
+        .map(|(mut layer, unit)| {
+            layer.name = match suffixes.entry(normalize_name(&layer.name)) {
+                Entry::Vacant(slot) => {
+                    slot.insert(2..=usize::MAX);
+                    layer.name
+                }
+                Entry::Occupied(slot) => slot.into_mut().map(|repeat| Arc::from(format!("{} {repeat}", layer.name))).find(|name| !reserved.contains(&normalize_name(name))).unwrap_or(layer.name),
+            };
+            (layer, unit)
         })
         .chunk_by(|(_, unit)| *unit)
         .into_iter()
@@ -365,24 +366,17 @@ pub fn sheet_set(document: &CadDocument, name: &str, drawing: &str, pages: &[(Ar
         Some(ObjectType::Dictionary(layouts)) => Some(layouts),
         _ => None,
     };
-    pages
-        .iter()
-        .map(|(key, page)| {
-            (
-                [SheetField::Number, SheetField::Title, SheetField::Desc].map(|field| page.fields.get(<&str>::from(field)).map(AsRef::as_ref)),
-                LayoutReference { file_name: drawing.to_owned(), name: key.to_string(), handle: layouts.and_then(|layouts| layouts.get(key)).map_or_default(|handle| format!("{handle:X}")) },
-                page,
-            )
-        })
-        .for_each(|([number, title, description], reference, page)| {
-            database
-                .add_sheet(&parent, number.unwrap_or_default(), title.unwrap_or_default(), description.unwrap_or_default())
-                .filter(|sheet| database.set_layout_reference(sheet, REFERENCE, &reference))
-                .and_then(|sheet| database.find_mut(&sheet))
-                .into_iter()
-                .for_each(|element| {
-                    page.fields.iter().filter(|(field, _)| !SheetField::VARIANTS.contains(&field.as_ref())).for_each(|(field, value)| set_custom_property(element, field, value, CUSTOM_SHEET_PROP));
-                });
-        });
+    pages.iter().for_each(|(key, page)| {
+        let [number, title, description] = [SheetField::Number, SheetField::Title, SheetField::Desc].map(|field| page.fields.get(<&str>::from(field)).map(AsRef::as_ref));
+        let reference = LayoutReference { file_name: drawing.to_owned(), name: key.to_string(), handle: layouts.and_then(|layouts| layouts.get(key)).map_or_default(|handle| format!("{handle:X}")) };
+        database
+            .add_sheet(&parent, number.unwrap_or_default(), title.unwrap_or_default(), description.unwrap_or_default())
+            .filter(|sheet| database.set_layout_reference(sheet, REFERENCE, &reference))
+            .and_then(|sheet| database.find_mut(&sheet))
+            .into_iter()
+            .for_each(|element| {
+                page.fields.iter().filter(|(field, _)| !SheetField::VARIANTS.contains(&field.as_ref())).for_each(|(field, value)| set_custom_property(element, field, value, CUSTOM_SHEET_PROP));
+            });
+    });
     database
 }

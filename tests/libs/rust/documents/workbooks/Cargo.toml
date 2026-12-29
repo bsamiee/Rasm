@@ -30,6 +30,7 @@ ironcalc.workspace            = true
 jiff.workspace                = true
 msoffice-crypto.workspace     = true
 proptest.workspace            = true
+rasm-testing                  = { workspace = true, features = ["json"] }
 rasm-workbooks                = { workspace = true, features = ["arrow", "calculation", "ods"] }
 roxmltree.workspace           = true
 rstest.workspace              = true

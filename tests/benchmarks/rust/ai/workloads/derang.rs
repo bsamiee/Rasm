@@ -11,7 +11,7 @@ use dap_types::requests::{Attach, ConfigurationDone, Disconnect, Initialize, Req
 use dap_types::{Breakpoint, Capabilities, SetBreakpointsArguments, SetBreakpointsResponse, Thread, ThreadsResponse};
 use futures::{Stream, StreamExt as _, TryStreamExt as _, stream};
 use itertools::Itertools as _;
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, decoded, digest};
+use rasm_bench::{Case, Id, Refuse as _, Refused, decoded, digest};
 use rmcp::RoleClient;
 use rmcp::model::{CallToolRequestParams, CallToolResult};
 use rmcp::service::{ClientServiceExt as _, RunningService};
@@ -217,7 +217,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     Case::awaited_per_call(
         runtime,
         [10, 1_000],
-        |held| (Id::new("breakpoint-edit", "default", Size::new(held, "breakpoints")), Throughput::Elements(EDITS)),
+        |held| (Id::count("breakpoint-edit", "default", held, "breakpoints"), Throughput::Elements(EDITS)),
         Debugging::new,
         |session| session.edits.iter().map(|(_, _, request)| request.clone()).collect::<Vec<_>>(),
         async |session: &Debugging, edits| {

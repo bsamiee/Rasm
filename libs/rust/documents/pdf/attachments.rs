@@ -1,3 +1,4 @@
+use core::iter::Peekable;
 use core::ptr;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -11,11 +12,11 @@ use itertools::Itertools as _;
 use jiff::Timestamp;
 use kurbo::Rect;
 use lopdf::{DateTime, Dictionary, Object, ObjectId, Stream, decode_text_string, dictionary, text_string};
-use nonempty_collections::NEVec;
+use nonempty_collections::{IntoIteratorExt as _, NEVec};
 
 use crate::document::frame;
-use crate::objects::trees::{self, Kind, Leaf};
-use crate::objects::{date, dictionary, dictionary_mut, entry, graph, listed, nested, page_id, place, present, rectangle, resolved, streams};
+use crate::objects::trees::{self, Leaf};
+use crate::objects::{array, date, decoded, dictionary, dictionary_mut, entry, graph, nested, page_id, place, present, rectangle, resolved, streams};
 use crate::{Document, PdfError, Scope};
 
 // --- [MODULES] -------------------------------------------------------------------------
@@ -112,62 +113,61 @@ pub fn read(document: &Document) -> Result<Vec<Attachment<'_>>, PdfError> {
         Ok(())
     };
     names::directory(structure)?.try_for_each(|leaf| {
-        let Leaf { key, value, .. } = leaf?;
-        bind(value, Location::Name(decode_text_string(key)?))
+        let Leaf { encoded, value, .. } = leaf?;
+        bind(value, Location::Name(decode_text_string(encoded)?))
     })?;
     association::gather(structure, &mut bind)?;
     structure.page_iter().enumerate().try_for_each(|(page, id)| {
         array(structure, structure.get_dictionary(id)?, ANNOTS)?.iter().enumerate().try_for_each(|(index, annotation)| match resolved(structure, annotation)? {
-            Object::Dictionary(marker) if entry(structure, marker, SUBTYPE)?.map(Object::as_name).transpose()? == Some(FILE_ATTACHMENT) => bind(marker.get(FS)?, Location::Annotation { page, index }),
+            Object::Dictionary(marker) if decoded(structure, marker, SUBTYPE, Object::as_name)? == Some(FILE_ATTACHMENT) => bind(marker.get(FS)?, Location::Annotation { page, index }),
             _ => Ok(()),
         })
     })?;
     candidates
         .into_values()
-        .map(|(id, specification, locations)| {
-            let fields = match specification {
-                Object::String(..) | Object::Null => None,
-                _ => Some(specification.as_dict()?),
-            };
-            let embedded = fields.map(|fields| nested(structure, fields, &[EF])).transpose()?.flatten();
-            let files = fields.zip(embedded).map(|(fields, streams)| variants(structure, fields, streams)).transpose()?.flatten();
-            fields
-                .zip(files)
-                .map(|(fields, files)| {
-                    Ok(Attachment {
-                        id,
-                        description: entry(structure, fields, DESC)?.map(decode_text_string).transpose()?,
-                        relationship: entry(structure, fields, AF_RELATIONSHIP)?.map(Object::as_name).transpose()?,
-                        locations,
-                        files,
-                        specification,
+        .map(|(id, specification, locations)| match specification {
+            Object::String(..) | Object::Null => Ok(None),
+            _ => {
+                let fields = specification.as_dict()?;
+                variants(structure, fields)?
+                    .map(|files| {
+                        Ok(Attachment {
+                            id,
+                            description: decoded(structure, fields, DESC, decode_text_string)?,
+                            relationship: decoded(structure, fields, AF_RELATIONSHIP, Object::as_name)?,
+                            locations,
+                            files,
+                            specification,
+                        })
                     })
-                })
-                .transpose()
+                    .transpose()
+            }
         })
         .filter_map(Result::transpose)
         .collect()
 }
 
-fn variants<'document>(structure: &'document lopdf::Document, fields: &'document Dictionary, streams: &'document Dictionary) -> Result<Option<NEVec<File<'document>>>, lopdf::Error> {
+fn variants<'document>(structure: &'document lopdf::Document, fields: &'document Dictionary) -> Result<Option<NEVec<File<'document>>>, lopdf::Error> {
     let mut seen = HashSet::new();
-    let preferred = entry(structure, streams, UF)?.is_some();
-    let files = [UF, F, DOS, MAC, UNIX]
+    let files = nested(structure, fields, &[EF])?
         .into_iter()
-        .filter_map(|key| entry(structure, streams, key).transpose().map(|object| object.and_then(Object::as_stream).map(|stream| (key, stream))))
+        .flat_map(|streams| [UF, F, DOS, MAC, UNIX].into_iter().map(move |key| (streams, key)))
+        .filter_map(|(streams, key)| decoded(structure, streams, key, Object::as_stream).transpose().map(|stream| stream.map(|stream| (key, stream))))
         .filter_ok(|(_, stream)| seen.insert(ptr::from_ref(*stream)))
-        .map(|result| {
+        .enumerate()
+        .map(|(index, result)| {
             let (key, stream) = result?;
-            let filenames = match (key, preferred) {
-                (F, false) => [UF, F, key],
-                _ => [key, UF, F],
+            let filenames: &[&[u8]] = match (index, key) {
+                (0, F) | (_, UF) => &[UF, F],
+                (_, F) => &[F, UF],
+                _ => &[key, UF, F],
             };
-            let name = filenames.into_iter().find_map(|name| entry(structure, fields, name).transpose()).transpose()?.map(decode_text_string).transpose()?;
+            let name = filenames.iter().find_map(|name| decoded(structure, fields, name, decode_text_string).transpose()).transpose()?;
             let parameters = nested(structure, &stream.dict, &[PARAMS])?;
-            let parameter = |property| parameters.map(|dictionary| entry(structure, dictionary, property)).transpose().map(Option::flatten);
+            let parameter = |property| parameters.map_or(Ok(None), |dictionary| entry(structure, dictionary, property));
             Ok::<_, lopdf::Error>(File {
                 name,
-                media_type: entry(structure, &stream.dict, SUBTYPE)?.map(Object::as_name).transpose()?,
+                media_type: decoded(structure, &stream.dict, SUBTYPE, Object::as_name)?,
                 size: parameter(SIZE)?.map(|size| usize::try_from(size.as_i64()?).map_err(lopdf::Error::from)).transpose()?,
                 created: parameter(CREATION_DATE)?.and_then(Object::as_datetime),
                 modified: parameter(MOD_DATE)?.and_then(Object::as_datetime),
@@ -181,12 +181,16 @@ fn variants<'document>(structure: &'document lopdf::Document, fields: &'document
 
 // --- [EMBEDDING]
 
-pub fn add<'data>(document: &Document, files: impl IntoIterator<Item = Embedding<'data>>) -> Result<Document, PdfError> {
-    let mut files = files.into_iter().peekable();
-    match files.peek() {
+fn update<I>(document: &Document, changes: I, apply: impl FnOnce(&mut lopdf::Document, Peekable<I>) -> Result<(), PdfError>) -> Result<Document, PdfError>
+where I: Iterator {
+    match changes.try_into_nonempty_iter() {
         None => Ok(document.clone()),
-        Some(_) => document.rewrite(|structure| attach(document, structure, files)).map(|(document, ())| document),
+        Some(changes) => document.rewrite(|structure| apply(structure, changes.into_iter())).map(|(document, ())| document),
     }
+}
+
+pub fn add<'data>(document: &Document, files: impl IntoIterator<Item = Embedding<'data>>) -> Result<Document, PdfError> {
+    update(document, files.into_iter(), |structure, files| attach(document, structure, files))
 }
 
 fn attach<'data>(document: &Document, structure: &mut lopdf::Document, mut files: impl Iterator<Item = Embedding<'data>>) -> Result<(), PdfError> {
@@ -241,12 +245,8 @@ fn embedded(structure: &mut lopdf::Document, file: Embedding<'_>) -> Result<Obje
 
 // --- [REMOVAL]
 
-pub fn remove(document: &Document, mut select: impl FnMut(&Attachment<'_>) -> bool) -> Result<Document, PdfError> {
-    let mut removed = read(document)?.into_iter().filter(|attachment| select(attachment)).peekable();
-    match removed.peek() {
-        None => Ok(document.clone()),
-        Some(_) => document.rewrite(|structure| detach(document.structure()?, structure, removed)).map(|(document, ())| document),
-    }
+pub fn remove(document: &Document, select: impl FnMut(&Attachment<'_>) -> bool) -> Result<Document, PdfError> {
+    update(document, read(document)?.into_iter().filter(select), |structure, removed| detach(document.structure()?, structure, removed))
 }
 
 fn detach<'document>(previous: &'document lopdf::Document, structure: &mut lopdf::Document, removed: impl Iterator<Item = Attachment<'document>>) -> Result<(), PdfError> {
@@ -275,7 +275,7 @@ fn detach<'document>(previous: &'document lopdf::Document, structure: &mut lopdf
                 .map(|leaf| {
                     let Leaf { key, value, .. } = leaf?;
                     let file = resolved(previous, value)?;
-                    Ok::<_, lopdf::Error>(named.contains(&ptr::from_ref(file)).then_some((key.as_str()?, None)))
+                    Ok::<_, lopdf::Error>(named.contains(&ptr::from_ref(file)).then_some((key, None)))
                 })
                 .filter_map(Result::transpose)
                 .collect::<Result<HashMap<_, _>, _>>()?;
@@ -313,7 +313,7 @@ fn remove_markers(previous: &lopdf::Document, structure: &mut lopdf::Document, p
         slots.iter().try_for_each(|&index| {
             let (identity, removed) = previous.dereference(&prior[index])?;
             annotations.extend(identity);
-            parent_keys.extend(entry(previous, removed.as_dict()?, STRUCT_PARENT)?.map(Object::as_i64).transpose()?);
+            parent_keys.extend(decoded(previous, removed.as_dict()?, STRUCT_PARENT, Object::as_i64)?);
             Ok::<_, lopdf::Error>(())
         })?;
         let retained = array(structure, structure.get_dictionary(id)?, ANNOTS)?.iter().enumerate().filter(|(index, _)| !slots.contains(index)).map(|(_, annotation)| annotation.clone()).collect();
@@ -364,14 +364,8 @@ fn drop_parent_keys(structure: &mut lopdf::Document, parent_keys: &HashSet<i64>)
     let tree = root.map(|root| entry(structure, root, PARENT_TREE)).transpose()?.flatten();
     let replacement = tree
         .map(|tree| {
-            let numbers = trees::leaves(structure, Some(tree), Kind::Numbers)
-                .map(|item| {
-                    let Leaf { key, value, .. } = item?;
-                    let number = key.as_i64()?;
-                    Ok::<_, lopdf::Error>((!parent_keys.contains(&number)).then(|| (number, value.clone())))
-                })
-                .filter_map(Result::transpose)
-                .collect::<Result<BTreeMap<_, _>, _>>()?;
+            let numbers =
+                trees::read_numbers(structure, Some(tree)).filter_map_ok(|leaf| (!parent_keys.contains(&leaf.key)).then(|| (leaf.key, leaf.value.clone()))).collect::<Result<BTreeMap<_, _>, _>>()?;
             Ok::<_, lopdf::Error>(trees::numbers(tree.as_dict()?.clone(), numbers))
         })
         .transpose()?;
@@ -387,8 +381,8 @@ pub(crate) fn child_target<'held>(structure: &'held lopdf::Document, action: &'h
     let local = entry(structure, action, F)?.is_none();
     let target = local.then(|| nested(structure, action, &[T])).transpose()?.flatten();
     match target {
-        Some(child) if entry(structure, child, R)?.map(Object::as_name).transpose()? == Some(C) => {
-            let name = entry(structure, child, N)?.map(Object::as_str).transpose()?;
+        Some(child) if decoded(structure, child, R, Object::as_name)? == Some(C) => {
+            let name = decoded(structure, child, N, Object::as_str)?;
             Ok(name.map(|name| (child, name)))
         }
         _ => Ok(None),
@@ -412,10 +406,6 @@ fn catalog_entry_mut<'document>(structure: &'document mut lopdf::Document, key: 
         Object::Reference(id) => structure.get_dictionary_mut(*id),
         _ => structure.catalog_mut()?.get_mut(key)?.as_dict_mut(),
     }
-}
-
-fn array<'document>(structure: &'document lopdf::Document, dictionary: &'document Dictionary, key: &[u8]) -> Result<&'document [Object], lopdf::Error> {
-    Ok(listed(structure, dictionary, key)?.unwrap_or_default())
 }
 
 fn set_array(structure: &mut lopdf::Document, owner: ObjectId, key: &[u8], entries: Vec<Object>) -> Result<(), lopdf::Error> {

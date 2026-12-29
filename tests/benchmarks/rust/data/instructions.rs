@@ -1,12 +1,6 @@
-#![feature(iter_order_by)]
-
-// --- [MODULES] -------------------------------------------------------------------------
-
-mod workloads;
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-rasm_bench::instructions!(workloads::cases());
+rasm_bench::instructions!(rasm_bench_data::cases());
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

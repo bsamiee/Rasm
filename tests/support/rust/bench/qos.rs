@@ -1,6 +1,4 @@
 #[cfg(target_os = "macos")]
-use core::cell::Cell;
-#[cfg(target_os = "macos")]
 use core::ffi::c_void;
 #[cfg(target_os = "macos")]
 use core::mem::DropGuard;
@@ -53,11 +51,11 @@ pub(crate) fn raised<T>(run: impl FnOnce() -> Result<T, BenchError>) -> Result<T
         }
     };
 
-    let restored = Cell::new(None);
-    let scope = DropGuard::new(saved, |context| restored.set(context.restore().err()));
+    let mut restored = Ok(());
+    let scope = DropGuard::new(saved, |context| restored = context.restore());
     let result = run();
     drop(scope);
-    result.and_then(|value| restored.into_inner().map_or(Ok(value), |error| Err(error.into())))
+    result.and_then(|value| restored.map(|()| value).map_err(BenchError::from))
 }
 
 #[cfg(not(target_os = "macos"))]

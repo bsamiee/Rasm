@@ -6,7 +6,6 @@ use itertools::Itertools as _;
 use petgraph::algo::{PositiveMeasure, dinics};
 use petgraph::data::{Element, FromElements as _};
 use petgraph::graph::{Graph, NodeIndex};
-use petgraph::graphmap::UnGraphMap;
 use petgraph::visit::{Bfs, EdgeFiltered, EdgeRef as _, GraphProp, NodeIndexable as _, UndirectedAdaptor, VisitMap as _, Walker as _};
 use petgraph::{Directed, Undirected};
 use rustworkx_core::max_weight_matching::max_weight_matching;
@@ -14,7 +13,7 @@ use typed_floats::tf64::PositiveFinite;
 use validated::Validated;
 
 use super::connectivity::Cut;
-use super::{Network, NetworkError, Refusal, Topology};
+use super::{Network, NetworkError, Refusal, Topology, undirected};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -51,7 +50,7 @@ where
 {
     let topology = Topology::new(graph);
     let nodes = &topology.nodes;
-    let undirected = !graph.is_directed();
+    let bidirectional = !graph.is_directed();
     let supply = sources.into_iter().map(|node| *node.borrow()).collect::<BTreeSet<_>>();
     let demand = sinks.into_iter().map(|node| *node.borrow()).collect::<BTreeSet<_>>();
     let located = |terminals: &BTreeSet<G::NodeId>| terminals.iter().map(|&node| topology.locate(node)).collect::<Validated<Vec<_>, _>>();
@@ -64,7 +63,7 @@ where
         identities.push(edge.id());
         Element::Edge { source, target, weight: Capacity(f128::from(capacity(edge).get())) }
     })));
-    (0..identities.len()).take_while(|_| undirected).for_each(|index| {
+    (0..identities.len()).take_while(|_| bidirectional).for_each(|index| {
         let arc = &network.raw_edges()[index];
         network.add_edge(arc.target(), arc.source(), arc.weight);
     });
@@ -89,7 +88,7 @@ where
     let value = iter::zip(network.raw_edges(), &identities)
         .filter(|(arc, _)| {
             let tail = inside(arc.source());
-            tail != inside(arc.target()) && (tail || undirected)
+            tail != inside(arc.target()) && (tail || bidirectional)
         })
         .map(|(arc, &id)| {
             edges.insert(id);
@@ -97,7 +96,7 @@ where
         })
         .fold(0.0, core::ops::Add::add);
 
-    let backward = undirected.then(|| &flows[identities.len()..]);
+    let backward = bidirectional.then(|| &flows[identities.len()..]);
     let flows = identities
         .into_iter()
         .enumerate()
@@ -118,10 +117,9 @@ where G: Network + GraphProp<EdgeType = Undirected> {
         .into_grouping_map()
         .max()
         .into_iter()
-        .filter(|(_, (score, _))| cardinality == Cardinality::Maximum || *score >= 0)
-        .collect::<BTreeMap<_, _>>();
-    relevant.values().try_fold(0_i128, |total, &(score, _)| score.checked_abs().and_then(|held| total.checked_add(held)?.checked_add(held))).ok_or(NetworkError::Overflow)?;
-    let network = UnGraphMap::<_, _>::from_edges(relevant.into_iter().map(|([left, right], arc)| (left, right, arc)));
+        .filter(|(_, (score, _))| cardinality == Cardinality::Maximum || *score >= 0);
+    let network = undirected([], relevant);
+    network.all_edges().try_fold(0_i128, |total, (_, _, &(score, _))| total.checked_add(score.checked_abs()?.checked_mul(2)?)).ok_or(NetworkError::Overflow)?;
     let pairs = max_weight_matching(&network, cardinality == Cardinality::Maximum, |edge| Ok::<_, !>(edge.weight().0), false).into_ok();
     Ok(pairs.into_iter().map(|(left, right)| network[(network.from_index(left), network.from_index(right))].1).collect())
 }

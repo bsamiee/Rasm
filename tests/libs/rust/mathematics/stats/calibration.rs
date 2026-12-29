@@ -106,7 +106,7 @@ fn bounded_nuts_recovers_truncated_gaussian_moments() -> Result<(), Failure> {
     let mut bad = starts;
     bad[(0, 0)] = -1.0;
     let rejected = run(bad.as_view());
-    assert_matches!(rejected, Err(errors) if errors.len().get() == 1 && matches!(errors.first(), StatsError::Start { chain: 0, dimension: 0 }));
+    assert_matches!(rejected, Err(errors) if matches!(errors.as_ref(), [StatsError::Start { chain: 0, dimension: 0 }]));
     Ok(())
 }
 

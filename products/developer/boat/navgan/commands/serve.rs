@@ -84,7 +84,7 @@ impl ServeArgs {
 
 pub(super) struct ServiceMonitor<'run> {
     pub(super) stopped: watch::Receiver<Option<(String, SandboxState)>>,
-    interrupts: &'run Interrupts,
+    pub(super) interrupts: &'run Interrupts,
     cap: Option<(Instant, f64)>,
     fired: Cell<bool>,
 }
@@ -133,7 +133,7 @@ pub(crate) fn run(ctx: &Context, mut serve: ServeArgs) -> Result<u8, AppError> {
     serve.ready_port = serve.ready_port.or_else(|| serve.forwards.iter().find(|forward| forward.listen == 0).map(|forward| forward.target));
     let (workspace, project) = Workspace::open(&ctx.paths, None)?;
     let existing = Store::new(&ctx.paths, &project.name).load()?;
-    let member = existing.working_member(&workspace.key(), None).filter(|member| member.serves(&Requirements::from(&project)));
+    let member = existing.working_member(&workspace.key()).filter(|member| member.serves(&Requirements::from(&project)));
     member.map(|member| lease::check_ports(member, &serve.ports())).transpose()?;
     let (fixed, free): (Vec<_>, Vec<_>) = serve.forwards.iter_mut().partition(|forward| forward.listen != 0);
     let retries = ConstantBuilder::new().with_delay(Duration::from_millis(10)).with_max_times(50);

@@ -2,14 +2,13 @@ use core::time::Duration;
 
 use backon::{BlockingRetryable as _, ExponentialBuilder};
 use rasm_boat::lifecycle::StartOutcome;
-use rasm_boat::{Client, CreateSandbox, ProviderError, Sandbox};
+use rasm_boat::{CreateSandbox, ProviderError, Sandbox};
 use rasm_ssh::Target;
 use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::{LABEL_PROJECT, LABEL_ROLE, LABEL_SNAPSHOT, Pool, PoolError, START_LIMIT, millis, starts, supply, wait};
 use crate::base::{self, BaseRecord};
-use crate::paths::Paths;
 use crate::provider::{LABEL_NO_ENVIRONMENT, ObservedEnvironment};
 use crate::state::{AutoStop, BasePin, Creation, Member, Role, Start, StateError, Step};
 use crate::transport::{self, TransferError, shell_quote, text};
@@ -33,7 +32,7 @@ pub(super) fn provision(pool: &Pool<'_>, found: &Member) -> Result<Option<Provis
             .update(|state| {
                 let now = system::now_ms();
                 let needed = supply::needed(state, &pool.requirements, found, now);
-                let held = state.claim_mut(&found.create_key)?.bringing_up.as_mut()?;
+                let held = state.claim_mut(found)?.bringing_up.as_mut()?;
                 (needed && held.step == Step::Starting).then(|| (held.step, held.since) = (Step::Connecting, now))
             })
             .map(|claim| claim.is_some())
@@ -60,7 +59,7 @@ fn open_connection(pool: &Pool<'_>, reservation: &Member, sandbox: &Sandbox, sta
     sandbox.is_degraded().then(|| output::note(format_args!("{}: {}. Using direct SSH", reservation.name, sandbox.condition())));
     let target = transport::sandbox(pool.paths, &sandbox.id);
     let path = restore.as_ref().map(|_| base::record_path());
-    let readback = configure(pool.paths, &pool.provider, &target, path.as_deref(), || still_needed(pool, reservation))?;
+    let readback = configure(pool, &target, path.as_deref(), || still_needed(pool, reservation))?;
     readback
         .map(|bytes| {
             let record = restore.filter(|base| {
@@ -73,11 +72,12 @@ fn open_connection(pool: &Pool<'_>, reservation: &Member, sandbox: &Sandbox, sta
             let connected = Start { connecting_ms: millis(connecting.elapsed()), ..*start };
             let member = pool
                 .store
-                .member(target.alias.as_str(), |held| {
+                .update(|state| {
+                    let held = state.claim_mut(reservation)?;
                     (held.thread_mib_per_second, held.start) = (speed, Some(connected));
                     held.environment = Some(ObservedEnvironment::from(sandbox));
                     record.into_iter().for_each(|base| (held.recovery.base_pin, held.sync) = (base.artifact.map(BasePin::Named), base.sync));
-                    held.clone()
+                    Some(held.clone())
                 })?
                 .ok_or(PoolError::NoLease)?;
             Ok(Provisioned { member, target })
@@ -139,7 +139,7 @@ fn create(pool: &Pool<'_>, member: &Member) -> Result<Option<(Sandbox, bool, Opt
         .map(|sandbox| {
             let now = system::now_ms();
             pool.store.try_update(|state| {
-                let held = state.claim_mut(&member.create_key).ok_or(PoolError::NoLease)?;
+                let held = state.claim_mut(member).ok_or(PoolError::NoLease)?;
                 held.id = Some(sandbox.id.clone());
                 held.auto_stop = sandbox.auto_stop_at.map(AutoStop::observed);
                 held.size = Some(sandbox.size.unwrap_or(size));
@@ -162,17 +162,10 @@ fn thread_speed(target: &Target) -> Option<u32> {
         .and_then(|output| u32::from_ascii_bytes(output.stdout.trim_ascii()).inspect_err(|error| output::note(format_args!("cannot read thread speed: {error}"))).ok())
 }
 
-pub(crate) fn connect(paths: &Paths, provider: &Client, id: &str, force: bool) -> Result<Target, PoolError> {
-    let target = transport::sandbox(paths, id);
-    match target {
-        ready if !force && ready.reachable() => Ok(ready),
-        pending => configure(paths, provider, &pending, None, || Ok(true))?.map(|_| pending).ok_or(PoolError::NoLease),
-    }
-}
-
-fn configure(paths: &Paths, provider: &Client, target: &Target, readback: Option<&str>, demand: impl Fn() -> Result<bool, StateError>) -> Result<Option<Vec<u8>>, PoolError> {
+pub(super) fn configure(pool: &Pool<'_>, target: &Target, readback: Option<&str>, demand: impl Fn() -> Result<bool, StateError>) -> Result<Option<Vec<u8>>, PoolError> {
     const SSH_KEY_LIMIT: Duration = Duration::from_mins(3);
     const CONNECT_RETRIES: usize = 5;
+    let Pool { paths, provider, .. } = pool;
     let public_key = transport::ensure_key(paths)?;
     let id = target.alias.as_str();
     let sandbox = provider.sandbox(id);

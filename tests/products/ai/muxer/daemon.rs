@@ -7,11 +7,12 @@ use std::path::Path;
 use std::process::Stdio;
 use std::{io, panic};
 
-use backon::{ConstantBuilder, Retryable as _};
+use backon::Retryable as _;
 use camino::{FromPathBufError, Utf8PathBuf};
 use futures::{FutureExt as _, TryStreamExt as _};
 use opentelemetry_semantic_conventions::attribute::SERVER_PORT;
 use rasm_processes::Group;
+use rasm_testing::fixtures::decoded;
 use rasm_testing::process::isolated;
 use rasm_testing::scope::{Scope, scoped};
 use rmcp::model::ProtocolVersion;
@@ -39,9 +40,7 @@ struct Event {
 
 impl Event {
     fn port(line: &str) -> Result<Option<u16>, TestError> {
-        let mut input = serde_json::Deserializer::from_str(line);
-        let event: Self = serde_path_to_error::deserialize(&mut input)?;
-        input.end().map_err(io::Error::from)?;
+        let event: Self = decoded(line.as_bytes())?;
         match &event.body {
             Some(deref!("listening")) => {
                 let port = event.attributes.get(SERVER_PORT).ok_or_else(|| io::Error::other("listening event has no bound port"))?;
@@ -117,7 +116,7 @@ impl Daemon {
             let shutdown = shutdown.map_err(TestError::from);
             #[cfg(unix)]
             let shutdown = shutdown.and_then(|status| status.success().then_some(status).ok_or(TestError::Exited(status)));
-            [outcome.unwrap_or_else(|panicked| panic::resume_unwind(panicked)), shutdown.map(drop)].into_iter().collect::<Validated<Vec<_>, _>>().ok().map(drop).map_err(TestError::from)
+            [outcome.unwrap_or_else(|panicked| panic::resume_unwind(panicked)), shutdown.map(drop)].into_iter().collect::<Validated<(), _>>().ok().map_err(TestError::from)
         })
         .await
     }
@@ -137,12 +136,9 @@ impl Daemon {
     pub(super) async fn calls(&self, expected: usize) -> Result<(), TestError> {
         (async || {
             let active = self.state().await?.into_iter().map(|server| server.calls).collect::<Vec<_>>();
-            match &active {
-                deref!([calls]) if *calls == expected => Ok(()),
-                _ => Err(TestError::Calls { expected, active }),
-            }
+            (active == [expected]).ok_or(TestError::Calls { expected, active })
         })
-        .retry(ConstantBuilder::new().with_delay(Duration::from_millis(50)).with_max_times(200))
+        .retry(super::RETRIES)
         .await
     }
 

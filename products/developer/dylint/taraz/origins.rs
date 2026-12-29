@@ -19,7 +19,7 @@ pub(crate) static METADATA: LazyLock<cargo_metadata::Result<Metadata>> = LazyLoc
 // --- [ITEMS]
 
 pub(crate) fn entry(cx: &LateContext<'_>, item: LocalDefId) -> bool {
-    is_entrypoint_fn(cx, item.to_def_id()) || cx.tcx.sess.is_test_crate() && cx.tcx.local_parent(item) == CRATE_DEF_ID && cx.tcx.item_name(item) == sym::main
+    is_entrypoint_fn(cx, item.to_def_id()) || cx.tcx.sess.is_test_crate() && cx.tcx.local_parent(item) == CRATE_DEF_ID && cx.tcx.opt_item_name(item) == Some(sym::main)
 }
 
 pub(crate) fn exported(cx: &LateContext<'_>, item: LocalDefId) -> bool { cx.tcx.entry_fn(()).is_none() && cx.effective_visibilities.is_exported(item) }

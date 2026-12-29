@@ -14,14 +14,11 @@ use rstest::rstest;
 
 fn reference(objectives: &DMatrix<f64>, constraints: &DMatrix<f64>) -> Vec<Rank> {
     let objective_order = |left: f64, right: f64| match (left.is_nan(), right.is_nan()) {
-        (true, false) => Ordering::Greater,
-        (false, true) => Ordering::Less,
-        (true, true) => Ordering::Equal,
         (false, false) => left.total_cmp(&right),
+        (left_nan, right_nan) => left_nan.cmp(&right_nan),
     };
-    let tie_break = |left: usize, right: usize| {
-        (0..objectives.nrows()).map(|axis| objective_order(objectives[(axis, left)], objectives[(axis, right)])).find(|direction| !direction.is_eq()).unwrap_or(Ordering::Equal)
-    };
+    let comparisons = |left: usize, right: usize| (0..objectives.nrows()).map(move |row| objective_order(objectives[(row, left)], objectives[(row, right)]));
+    let tie_break = |left, right| comparisons(left, right).find(|direction| !direction.is_eq()).unwrap_or(Ordering::Equal);
 
     let points = objectives.ncols();
     let violations = constraints.column_iter().map(|column| column.iter().copied().filter(|&value| value > 0.0).sum::<f64>()).collect::<Vec<_>>();
@@ -29,10 +26,7 @@ fn reference(objectives: &DMatrix<f64>, constraints: &DMatrix<f64>) -> Vec<Rank>
         Ordering::Less => true,
         Ordering::Greater => false,
         Ordering::Equal if violations[left] > 0.0 => false,
-        Ordering::Equal => (0..objectives.nrows())
-            .map(|row| objective_order(objectives[(row, left)], objectives[(row, right)]))
-            .try_fold(false, |improves, direction| direction.is_le().then_some(improves || direction.is_lt()))
-            .unwrap_or_default(),
+        Ordering::Equal => comparisons(left, right).try_fold(false, |improves, direction| direction.is_le().then_some(improves || direction.is_lt())).unwrap_or_default(),
     };
     let predecessors = Vec::from_fn(points, |point| (0..points).filter(|&other| dominates(other, point)).collect::<Vec<_>>());
     let mut fronts = vec![0; points];

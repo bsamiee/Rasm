@@ -4,7 +4,6 @@ use core::panic::Location;
 use rasm_typst::{Change, TypstError};
 use rstest::rstest;
 use typst::World as _;
-use typst::foundations::Bytes;
 use typst::syntax::{LinkedNode, Side};
 use typst_layout::PagedDocument;
 
@@ -25,7 +24,7 @@ fn reference_edits_follow_bound_imports_through_shadowing_and_preserve_the_previ
     let mut editor = project(text)?.into_editor();
     let price = file_id("price.typ")?;
     let sheet = "#let tax = 3\n#let total = tax + 1";
-    editor.revise([Change::Write { file: price, bytes: Some(Bytes::from_string(sheet)) }])?;
+    editor.revise([Change::write(price, sheet)])?;
     let before = editor.compile::<PagedDocument>()?;
     let source = before.world.source(editor.main)?;
     let cursor = text.find("costs.tax").ok_or(Location::caller())? + "costs.".len();
@@ -83,13 +82,12 @@ fn switching_a_transitive_import_invalidates_every_edit_even_when_the_selected_n
     let text = "#import \"table.typ\": *\n#tax";
     let mut editor = project(text)?.into_editor();
     let [table, price, rates] = ["table.typ", "price.typ", "rates.typ"].try_map(file_id)?;
-    let write = |file, content: &'static str| Change::Write { file, bytes: Some(Bytes::from_string(content)) };
-    editor.revise([write(table, "#import \"price.typ\": *"), write(price, "#let tax = 1"), write(rates, "#let tax = 2")])?;
+    editor.revise([Change::write(table, "#import \"price.typ\": *"), Change::write(price, "#let tax = 1"), Change::write(rates, "#let tax = 2")])?;
     let before = editor.compile::<PagedDocument>()?;
     let selected = before.world.source(editor.main)?;
     let span = LinkedNode::new(selected.root()).rightmost_leaf().ok_or(Location::caller())?.span();
     let proposal = before.world.references(span).ok_or(Location::caller())?;
-    editor.revise([write(table, "#import \"rates.typ\": *")])?;
+    editor.revise([Change::write(table, "#import \"rates.typ\": *")])?;
     assert_matches!(proposal.rename(&mut editor, "duty"), Err(TypstError::Stale { file }) if file == table);
     assert_eq!(editor.source(editor.main)?.text(), text);
     assert_eq!(editor.source(price)?.text(), "#let tax = 1");

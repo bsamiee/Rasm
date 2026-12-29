@@ -15,7 +15,7 @@ use parry3d_f64::partitioning::BvhBuildStrategy;
 use parry3d_f64::shape::SharedShape;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, digest, must};
 use rasm_proximity::Assembly;
 use rasm_site::solar::envelope::{Envelope, envelope};
 use rasm_site::solar::events::{samples, windows};
@@ -120,7 +120,7 @@ fn toward(rng: &mut ChaCha8Rng, [low, high]: [f64; 2]) -> UnitVector3<f64> {
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     Case::new(
         iproduct!(Exposure::VARIANTS, SENSORS),
-        |(&exposure, sensors)| (Id::new("incidence", exposure.into(), Size::new(u64::from(sensors), "sensors")), Throughput::Elements(u64::from(sensors) * must(u64::try_from(DIRECTIONS)))),
+        |(&exposure, sensors)| (Id::count("incidence", exposure.into(), sensors, "sensors"), Throughput::Elements(u64::from(sensors) * must(u64::try_from(DIRECTIONS)))),
         |(&exposure, sensors)| {
             let mut rng = ChaCha8Rng::seed_from_u64(u64::from(sensors));
             let block = Block::new(exposure, sensors, lowest_slope());
@@ -138,7 +138,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     )
     .chain(Case::new(
         SENSORS,
-        |sensors| Id::new("sky-view", Exposure::UrbanBlock.into(), Size::new(u64::from(sensors), "sensors")),
+        |sensors| Id::count("sky-view", Exposure::UrbanBlock.into(), sensors, "sensors"),
         |sensors| Block::new(Exposure::UrbanBlock, sensors, lowest_slope()),
         |block| block.occlusion().sky_view(&block.sensors, NonZero::<u8>::MIN, SkyMeasure::ViewFactor),
         |block, found| {
@@ -154,7 +154,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         [64_u16, 512],
-        |side| Id::new("solar-envelope", "site", Size::new(u64::from(side).pow(2), "cells")),
+        |side| Id::count("solar-envelope", "site", u64::from(side).pow(2), "cells"),
         |side| {
             let pitch = SITE / f64::from(side);
             let mut rng = ChaCha8Rng::seed_from_u64(u64::from(side));
@@ -183,7 +183,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     .map(Case::pooled)
     .chain(Case::new(
         [100_u32, 10_000],
-        |intervals| Id::new("sunlit-sampling", "annual", Size::new(u64::from(intervals), "cells")),
+        |intervals| Id::count("sunlit-sampling", "annual", intervals, "cells"),
         |intervals| {
             let sun = must(Sun::new(place(), Some(Refraction::Standard), Some(SignedDuration::from_secs(69))));
             let [start, end] = [2025, 2026].map(|year| must(Offset::UTC.to_timestamp(civil::date(year, 1, 1).at(0, 0, 0, 0))));

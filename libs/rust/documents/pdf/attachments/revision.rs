@@ -7,8 +7,8 @@ use itertools::{Either, Itertools as _};
 use jiff::Timestamp;
 use lopdf::{Dictionary, Object, ObjectId, Stream, text_string};
 
-use super::{Attachment, Location, array, association, names, read, remove_orphans, set_array};
-use crate::objects::{date, nested, page_id, resolved};
+use super::{Attachment, Location, association, names, read, remove_orphans, set_array};
+use crate::objects::{array, date, nested, page_id, resolved, streams};
 use crate::{Document, PdfError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -67,11 +67,8 @@ impl Revision<'_> {
 
 pub fn revise<'document>(document: &'document Document, mut change: impl FnMut(&Attachment<'document>) -> Option<Revision<'document>>) -> Result<Document, PdfError> {
     let files = read(document)?;
-    let mut revisions = files.iter().filter_map(|file| change(file).map(|revision| (file, revision))).peekable();
-    match revisions.peek() {
-        None => Ok(document.clone()),
-        Some(_) => document.rewrite(|structure| apply(document, structure, &files, revisions)).map(|(document, ())| document),
-    }
+    let revisions = files.iter().filter_map(|file| change(file).map(|revision| (file, revision)));
+    super::update(document, revisions, |structure, revisions| apply(document, structure, &files, revisions))
 }
 
 fn apply<'document, 'files>(
@@ -94,7 +91,7 @@ where
 
     revisions.try_for_each(|(file, mut revision)| {
         revision.aliases.iter().try_for_each(|&(name, changed)| {
-            let key = member(name, file.specification)?.key.as_str()?;
+            let key = member(name, file.specification)?.key;
             renamed.insert(key, changed);
             Ok::<_, lopdf::Error>(())
         })?;
@@ -135,7 +132,7 @@ where
         match location {
             Location::Name(name) => {
                 let leaf = member(&name, file)?;
-                renamed.get(leaf.key.as_str()?).is_none_or(Option::is_some).ok_or(lopdf::Error::DictKey(name))?;
+                renamed.get(leaf.key).is_none_or(Option::is_some).ok_or(lopdf::Error::DictKey(name))?;
                 *names::member_mut(structure, leaf.slot)? = Object::Reference(id);
             }
             Location::Associated { object, path, property } => {
@@ -176,14 +173,13 @@ fn replace(structure: &mut lopdf::Document, specification: &mut Dictionary, file
     let prior = variant.structure;
     let original = variant.stream;
     let size = i64::try_from(replacement.bytes.len())?;
-    let mut stream = Stream::new(original.dict.clone(), Vec::new()).with_compression(original.allows_compression);
+    let mut stream = streams::replacement(Some(original), replacement.bytes);
     let mut params = nested(prior, &stream.dict, &[PARAMS])?.cloned().unwrap_or_default();
     params.remove(CHECK_SUM);
     params.set(SIZE, size);
     replacement.modified.into_iter().for_each(|modified| params.set(MOD_DATE, date(modified)));
     stream.dict.set(PARAMS, params);
     replacement.media_type.into_iter().for_each(|kind| stream.dict.set(SUBTYPE, Object::Name(kind.to_vec())));
-    stream.set_plain_content(replacement.bytes);
     stream.compress()?;
     let id = structure.try_add_object(stream)?;
     let mut variants = nested(prior, specification, &[EF])?.cloned().ok_or_else(|| lopdf::Error::DictKey("EF".to_owned()))?;

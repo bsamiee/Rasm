@@ -8,7 +8,7 @@ use meshopt::SimplifyVertex;
 use nalgebra::{Isometry3, Point2, Translation3, Vector3};
 use parry3d_f64::math::Vector;
 use parry3d_f64::shape::TriMesh;
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, digest, must};
 use rasm_mesh::csg::{Csg, Minkowski, minkowski};
 use rasm_mesh::measures::curvature;
 use rasm_mesh::reduction::{Reduced, Reduction, reduce};
@@ -163,7 +163,7 @@ fn divided(solid: &Solid, divisions: u16) -> Solid {
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     let booleans = Case::new(
         iproduct!(Placement::VARIANTS, DIVISIONS),
-        |(&placement, divisions)| Id::new("mesh-boolean", placement.into(), Size::new(12 * u64::from(divisions).pow(2), "triangles")),
+        |(&placement, divisions)| Id::count("mesh-boolean", placement.into(), 12 * u64::from(divisions).pow(2), "triangles"),
         |(&placement, divisions)| {
             let (offset, operation, volume, area) = match placement {
                 Placement::Overlap => ([1.0, 1.0, 1.0], OpType::Add, 15.0, 42.0),
@@ -186,7 +186,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
 
     let imports = Case::new(
         iproduct!(Tessellation::VARIANTS, SPHERES),
-        |(&tessellation, tessellated)| Id::new("mesh-import", tessellation.into(), Size::new(faces(tessellated), "faces")),
+        |(&tessellation, tessellated)| Id::count("mesh-import", tessellation.into(), faces(tessellated), "faces"),
         |(&tessellation, tessellated)| {
             let seam = match tessellation {
                 Tessellation::Sphere => None,
@@ -214,7 +214,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
 
     let dilations = Case::new(
         iproduct!(Body::VARIANTS, DIVISIONS),
-        |(&body, divisions)| Id::new("minkowski", body.into(), Size::new(4 * (body.profile().0.len().strict_cast::<u64>() - 1) * u64::from(divisions).pow(2), "triangles")),
+        |(&body, divisions)| Id::count("minkowski", body.into(), 4 * (body.profile().0.len().strict_cast::<u64>() - 1) * u64::from(divisions).pow(2), "triangles"),
         |(&body, divisions)| {
             let (profile, volume) = body.profile();
             Dilation { solid: divided(&prism(profile, 1.0), divisions), tool: cuboid([TOOL; 3]), volume }
@@ -230,7 +230,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
 
     let reductions = Case::new(
         [[125_u32, 200], [1_250, 2_000]],
-        |tessellated| Id::new("mesh-reduce", "sphere", Size::new(faces(tessellated), "faces")),
+        |tessellated| Id::count("mesh-reduce", "sphere", faces(tessellated), "faces"),
         |tessellated| Decimation { mesh: sphere(tessellated, None), triangles: (faces(tessellated) / 10).strict_cast::<usize>() },
         |input| reduce(Reduction { triangles: input.triangles, .. }, |_| SimplifyVertex::None, &input.mesh),
         |input, output| {
@@ -245,7 +245,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     );
     let subdivisions = Case::new(
         [2_u16, 20],
-        |divisions| Id::new("mesh-refine", "sphere", Size::new(faces(COARSE) * u64::from(divisions).pow(2), "faces")),
+        |divisions| Id::count("mesh-refine", "sphere", faces(COARSE) * u64::from(divisions).pow(2), "faces"),
         |divisions| {
             let mesh = sphere(COARSE, None);
             Subdivision {
@@ -267,7 +267,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
 
     let sections = Case::new(
         [10_u32, 1_000],
-        |count| Id::new("mesh-section", "sphere", Size::new(u64::from(count), "planes")),
+        |count| Id::count("mesh-section", "sphere", count, "planes"),
         |count| Sections { solid: imported(&sphere([125, 200], None)), heights: (0..count).map(|index| (f64::from(index) + 0.387).mul_add(1.6 / f64::from(count), -0.8)).collect() },
         |input| contours(&input.solid, &Isometry3::identity(), input.heights.iter().map(|&height| Contour::Section { height })).collect_vec(),
         |input, output| {
@@ -286,7 +286,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     );
     let curvatures = Case::new(
         SPHERES,
-        |tessellated| Id::new("curvature", "sphere", Size::new(faces(tessellated), "faces")),
+        |tessellated| Id::count("curvature", "sphere", faces(tessellated), "faces"),
         |tessellated| imported(&sphere(tessellated, None)),
         curvature,
         |_, output| {
@@ -311,7 +311,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
 
     let shells = Case::new(
         [2_u32, 20],
-        |side| Id::new("shell-decompose", "nested-voids", Size::new(2 * u64::from(side).pow(2), "shells")),
+        |side| Id::count("shell-decompose", "nested-voids", 2 * u64::from(side).pow(2), "shells"),
         |side| {
             let cells = iproduct!(0..side, 0..side).map(|(x, y)| [f64::from(x) * PITCH, f64::from(y) * PITCH, 0.0]);
             let (outer, cavity) = (cuboid([OUTER; 3]), placed(&cuboid([CAVITY; 3]), [(OUTER - CAVITY) / 2.0; 3]));

@@ -44,8 +44,8 @@ enum Route {
 impl Route {
     fn backoff(cause: Arc<[Cause]>, failures: usize) -> Self {
         const CEILING: Duration = Duration::from_mins(5);
-        const RESTART: ExponentialBuilder = ExponentialBuilder::new().with_min_delay(Duration::from_secs(1)).with_max_delay(CEILING).without_max_times();
-        let delay = RESTART.build().enumerate().find_map(|(attempt, delay)| (attempt == failures || delay == CEILING).then_some(delay)).unwrap_or(CEILING);
+        const RESTART: ExponentialBuilder = ExponentialBuilder::new().with_max_delay(CEILING).without_max_times();
+        let delay = RESTART.build().take_while(|&delay| delay < CEILING).nth(failures).unwrap_or(CEILING);
         tracing::debug!({ EXCEPTION_MESSAGE } = %cause.iter().format(", "), failures, ?delay, "server down");
         Self::Down { retry_at: Instant::now() + delay, cause }
     }
@@ -138,7 +138,8 @@ impl Proxy {
 
     pub(crate) async fn refresh(&self) {
         let relay = &self.hub.service;
-        let observed = relay.state.borrow().route.active().filter(|generation| generation.available()).and_then(|generation| {
+        let observed = relay.state.borrow().route.active().and_then(|generation| {
+            generation.connection()?;
             let launch = generation.launch.lock();
             launch.binary.clone().map(|binary| (generation.clone(), binary, launch.search.clone()))
         });
@@ -178,7 +179,7 @@ impl Proxy {
         let (phase, cause, launch) = match &held.route {
             Route::Active(generation) => {
                 let phase = match generation.ready.get() {
-                    Some(_) if generation.available() => Phase::Up,
+                    Some(_) if generation.connection().is_some() => Phase::Up,
                     Some(_) => Phase::Draining,
                     None => Phase::Starting,
                 };

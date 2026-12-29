@@ -38,7 +38,7 @@ pub enum PaginationError {
 
 #[derive(Debug)]
 pub struct Pagination {
-    page: Page,
+    pub mut(self) page: Page,
     breaks: Vec<u32>,
 }
 
@@ -109,9 +109,6 @@ impl Pagination {
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self { page, breaks })
     }
-
-    #[must_use]
-    pub const fn page(&self) -> Page { self.page }
 
     #[must_use]
     pub const fn breaks(&self) -> &[u32] { self.breaks.as_slice() }

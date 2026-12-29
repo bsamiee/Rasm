@@ -91,8 +91,9 @@ where I: IntoIterator<Item: Borrow<(Point3<f64>, Point3<f64>, StrictlyPositiveFi
 }
 
 fn fit_weighted(decomposition: Decomposition, pairs: impl Iterator<Item = (Point3<f64>, Point3<f64>, f64)> + Clone) -> Option<Isometry3<f64>> {
-    let (first_source, first_target, _) = pairs.clone().next()?;
-    let (source_min, source_max, target_min, target_max, weight_scale) = pairs.clone().try_fold(
+    let mut extrema = pairs.clone();
+    let first @ (first_source, first_target, _) = extrema.next()?;
+    let (source_min, source_max, target_min, target_max, weight_scale) = iter::once(first).chain(extrema).try_fold(
         (first_source.coords, first_source.coords, first_target.coords, first_target.coords, 0.0_f64),
         |(source_min, source_max, target_min, target_max, weight_scale), (point, corresponding, weight)| {
             iter::chain(point.coords.iter(), corresponding.coords.iter())
@@ -136,7 +137,7 @@ pub fn register(
 ) -> impl Iterator<Item = Result<Registration, NEVec<ProximityError>>> {
     let kept = overlap.map(|overlap| (overlap.into_inner() * source.len().get() as f64).ceil().to_int_saturating::<usize>());
     let normals = match target {
-        Target::CloudPlanes(cloud, neighborhood) => Some((neighborhood, iter::repeat_n(OnceLock::new(), cloud.point_count()).collect::<Box<[_]>>())),
+        Target::CloudPlanes(cloud, neighborhood) => Some((neighborhood, Vec::from_fn(cloud.point_count(), |_| OnceLock::new()))),
         Target::Cloud(_) | Target::Assembly(_) | Target::SurfacePlanes(_) => None,
     };
     let robust = move |residual: f64| match kernel {
@@ -176,13 +177,13 @@ pub fn register(
         let matched = NonZero::new(candidates.len()).ok_or_else(|| shortfall(Shortfall::Unmatched))?;
 
         let anchor = candidates[0].moved;
-        let (span, residual_scale, max_weight) =
-            candidates.iter().fold((0.0_f64, 0.0_f64, 0.0_f64), |(span, residual, weight), pair| (span.max((pair.moved - anchor).amax()), residual.max(pair.residual), weight.max(pair.weight)));
+        let (span, residual_scale, max_weight, first_normal) = candidates.iter().fold((0.0_f64, 0.0_f64, 0.0_f64, None), |(span, residual, weight, normal), pair| {
+            (span.max((pair.moved - anchor).amax()), residual.max(pair.residual), weight.max(pair.weight), normal.or(pair.normal.as_ref()))
+        });
         let scale = span.max(residual_scale).max(f64::MIN_POSITIVE);
-        let fitted = match target {
-            Target::CloudPlanes(..) | Target::SurfacePlanes(_) if candidates.iter().any(|pair| pair.normal.is_some()) => planar(&pose, &candidates, anchor, scale, max_weight, decomposition),
-            Target::Cloud(_) | Target::CloudPlanes(..) | Target::Assembly(_) | Target::SurfacePlanes(_) =>
-                fit_weighted(decomposition, candidates.iter().map(|&Correspondence { index, corresponding, weight, .. }| (source.as_ref()[index], corresponding, weight))),
+        let fitted = match first_normal {
+            Some(_) => planar(&pose, &candidates, anchor, scale, max_weight, decomposition),
+            None => fit_weighted(decomposition, candidates.iter().map(|&Correspondence { index, corresponding, weight, .. }| (source.as_ref()[index], corresponding, weight))),
         }
         .ok_or_else(|| shortfall(Shortfall::Degenerate))?;
 

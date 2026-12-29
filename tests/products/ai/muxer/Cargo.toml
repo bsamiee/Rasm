@@ -29,7 +29,7 @@ opentelemetry-semantic-conventions.workspace = true
 rasm-cli                                     = { workspace = true, features = ["command"] }
 rasm-mcp.workspace                           = true
 rasm-processes                               = { workspace = true, features = ["signals", "stdio"] }
-rmcp                                         = { workspace = true, features = ["elicitation", "macros", "server", "transport-async-rw"] }
+rmcp                                         = { workspace = true, features = ["elicitation", "macros", "server"] }
 schemars.workspace                           = true
 serde.workspace                              = true
 serde_path_to_error.workspace                = true
@@ -45,7 +45,7 @@ itertools.workspace            = true
 mcp-muxer.workspace            = true
 nonempty-collections.workspace = true
 rasm-processes                 = { workspace = true, features = ["supervision"] }
-rasm-testing.workspace         = true
+rasm-testing                   = { workspace = true, features = ["json", "process", "scope"] }
 reqwest                        = { workspace = true, features = ["json"] }
 rmcp                           = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
 rstest.workspace               = true
@@ -57,7 +57,7 @@ url.workspace                  = true
 validated.workspace            = true
 
 [target."cfg(unix)".dev-dependencies]
-nix.workspace = true
+nix = { workspace = true, features = ["user"] }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

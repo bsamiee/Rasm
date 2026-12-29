@@ -1,12 +1,6 @@
-#![feature(default_field_values, deref_patterns, error_reporter, float_gamma, integer_casts)]
-
-// --- [MODULES] -------------------------------------------------------------------------
-
-mod workloads;
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-rasm_bench::instructions!(workloads::cases());
+rasm_bench::instructions!(rasm_bench_mathematics::cases());
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

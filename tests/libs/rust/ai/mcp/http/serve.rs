@@ -13,6 +13,7 @@ use rstest::rstest;
 use sysexits::ExitCode;
 use tokio::sync::{Notify, oneshot};
 use tokio::time::{self, Instant};
+use tokio_util::sync::CancellationToken;
 
 use crate::errors::Failure;
 
@@ -36,6 +37,15 @@ fn assert_abandoned(result: Result<(), ServeError>, stage: Stage, deadline: Opti
 const DRAIN: Duration = Duration::from_secs(7);
 const GRACE: Duration = Duration::from_secs(20);
 const LOOPBACK: Authority = Authority::from_static("127.0.0.1");
+
+fn observing(router: impl FnOnce() -> Router) -> (impl FnOnce(CancellationToken) -> Router, oneshot::Receiver<CancellationToken>) {
+    let (send, receive) = oneshot::channel();
+    let build = move |closing| {
+        assert_matches!(send.send(closing), Ok(()));
+        router()
+    };
+    (build, receive)
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -98,20 +108,9 @@ async fn shutdown_requests_after_ended(#[case] drain_duration: Option<Duration>)
 #[tokio::test(start_paused = true)]
 async fn failed_drain_cancels_router_token(#[case] deadline: Option<Duration>) -> Result<(), Failure> {
     let listeners = bind(LOOPBACK, 0).await?;
-    let (send, receive) = oneshot::channel();
+    let (router, receive) = observing(Router::new);
     let started = Instant::now();
-    let result = serve(
-        listeners,
-        |closing| {
-            assert_matches!(send.send(closing), Ok(()));
-            Router::new()
-        },
-        pending(),
-        pending(),
-        stream::iter(repeat_n((), 1 + usize::from(deadline.is_none()))),
-        GRACE,
-    )
-    .await;
+    let result = serve(listeners, router, pending(), pending(), stream::iter(repeat_n((), 1 + usize::from(deadline.is_none()))), GRACE).await;
     assert_abandoned(result, Stage::Drain, deadline);
     assert_eq!(started.elapsed(), deadline.unwrap_or_default());
     assert!(receive.await?.is_cancelled(), "router token is cancelled when serve abandons the drain");
@@ -121,19 +120,9 @@ async fn failed_drain_cancels_router_token(#[case] deadline: Option<Duration>) -
 #[tokio::test]
 async fn dropping_the_server_future_cancels_router_token() -> Result<(), Failure> {
     let listeners = bind(LOOPBACK, 0).await?;
-    let (send, receive) = oneshot::channel();
+    let (router, receive) = observing(Router::new);
     let closing = {
-        let mut service = pin!(serve(
-            listeners,
-            |closing| {
-                assert_matches!(send.send(closing), Ok(()));
-                Router::new()
-            },
-            pending(),
-            pending(),
-            stream::pending::<()>(),
-            GRACE,
-        ));
+        let mut service = pin!(serve(listeners, router, pending(), pending(), stream::pending::<()>(), GRACE));
         assert_matches!(poll!(&mut service), Poll::Pending);
         let closing = receive.await?;
         assert!(!closing.is_cancelled(), "the server remains open while its future is pending");

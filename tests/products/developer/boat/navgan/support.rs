@@ -1,16 +1,13 @@
 use core::panic::Location;
 use core::time::Duration;
-use std::ffi::{OsStr, OsString};
 use std::fs::{Permissions, TryLockError};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::{env, io, thread};
+use std::{io, thread};
 
 use backon::{BlockingRetryable as _, ConstantBuilder};
 use fs_err::File;
 use rasm_testing::process::isolated_sync;
-use serde::Deserialize;
 use tempfile::TempDir;
 use tokio::time::Instant;
 
@@ -47,24 +44,6 @@ impl Scratch {
 
     pub(crate) fn path(&self, name: &str) -> PathBuf { self.0.path().join(name) }
 
-    pub(crate) fn command(&self, program: impl AsRef<OsStr>) -> io::Result<Command> {
-        let mut command = isolated_sync("bash", self.0.path())?;
-        command
-            .args(["-c", r#"exec {hold}<"$1" && shift && flock -s "$hold" && exec "$@""#, "bash"])
-            .arg(self.path("hold"))
-            .arg(program)
-            .env("PATH", self.search(None)?)
-            .envs([("HOME", "home"), ("TMPDIR", "tmp"), ("NAVGAN_RUNNER_SHM", "shm")].map(|(name, folder)| (name, self.path(folder))))
-            .env("GIT_CONFIG_NOSYSTEM", "1");
-        Ok(command)
-    }
-
-    pub(crate) fn search(&self, links: Option<&Path>) -> io::Result<OsString> {
-        let inherited = env::var_os("PATH");
-        let fixtures = [self.path("bin"), Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures")];
-        env::join_paths(links.into_iter().map(Path::to_owned).chain(fixtures).chain(inherited.iter().flat_map(env::split_paths))).map_err(io::Error::other)
-    }
-
     pub(crate) fn settled(&self) -> bool {
         let deadline = Instant::now() + Duration::from_secs(10);
         File::open(self.path("hold")).is_ok_and(|hold| {
@@ -91,14 +70,6 @@ impl Drop for Scratch {
 }
 
 // --- [OPERATIONS] -----------------------------------------------------------------------
-
-pub(crate) fn decoded<'input, T>(bytes: &'input [u8]) -> Result<T, Failure>
-where T: Deserialize<'input> {
-    let mut input = serde_json::Deserializer::from_slice(bytes);
-    let value = serde_path_to_error::deserialize(&mut input)?;
-    input.end()?;
-    Ok(value)
-}
 
 pub(crate) fn write(file: &Path, bytes: impl AsRef<[u8]>) -> io::Result<()> { file.parent().map_or(Ok(()), fs_err::create_dir_all).and_then(|()| fs_err::write(file, bytes)) }
 

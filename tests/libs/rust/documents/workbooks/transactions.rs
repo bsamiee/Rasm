@@ -1,7 +1,7 @@
 use core::assert_matches;
 
 use chrono::DateTime;
-use formualizer_common::LiteralValue::{self, Empty, Int, Text};
+use formualizer_common::LiteralValue::{self, Empty, Int};
 use formualizer_common::{DateSystem, date_to_serial_for};
 use futures::executor::block_on;
 use futures::stream;
@@ -11,24 +11,26 @@ use rasm_workbooks::{Field, FieldId, FieldKind, Link, ModelError, Record, Record
 use uuid::Uuid;
 
 use crate::errors::Failure;
+use crate::fixtures::{roundtrip, text};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const INTAKE: SheetId = SheetId(Uuid::from_u128(1));
-const CODE: FieldId = FieldId(Uuid::from_u128(2));
-const NOTE: FieldId = FieldId(Uuid::from_u128(3));
-const RANK: FieldId = FieldId(Uuid::from_u128(5));
+ids!(SheetId, 1, INTAKE);
+ids!(FieldId, 2, CODE, NOTE);
+ids!(FieldId, 5, RANK);
+ids!(WorkbookId, 6, INBOX);
+ids!(RecordId, 7, FIRST, SECOND);
 
 fn queue() -> Result<Workspace, ModelError> {
     const PLACED: FieldId = FieldId(Uuid::from_u128(4));
 
     let sheet = Sheet::new("Requests", [
         (CODE, Field { unique: true, required: true, ..Field::new("Code", FieldKind::Integer) }),
-        (NOTE, Field { default: Some(Text("triage".into())), ..Field::new("Notes", FieldKind::Text) }),
+        (NOTE, Field { default: Some(text("triage")), ..Field::new("Notes", FieldKind::Text) }),
         (RANK, Field { default: Some(Int(10)), ..Field::new("Rank", FieldKind::Integer) }),
         (PLACED, Field::new("Placed", FieldKind::Date)),
     ]);
-    Workspace::new([(WorkbookId(Uuid::from_u128(6)), Workbook::new("Inbox", [(INTAKE, sheet)]))])
+    Workspace::new([(INBOX, Workbook::new("Inbox", [(INTAKE, sheet)]))])
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -36,31 +38,29 @@ fn queue() -> Result<Workspace, ModelError> {
 #[test]
 fn keyed_upserts_return_aligned_identities_and_distinguish_omit_clear_and_empty() -> Result<(), Failure> {
     let mut data = queue()?;
-    let first = RecordId(Uuid::from_u128(7));
-    let second = RecordId(Uuid::from_u128(8));
-    let (created, initial) = data.upsert(CODE, [[(CODE, Int(27))]], || first)?;
-    assert_eq!(created, [first]);
-    assert!(initial.inserted.contains(&first));
-    let edits = [vec![(CODE, LiteralValue::Number(32.0)), (NOTE, Text(String::new()))], vec![(CODE, Int(27)), (NOTE, Empty)]];
+    let (created, initial) = data.upsert(CODE, [[(CODE, Int(27))]], || FIRST)?;
+    assert_eq!(created, [FIRST]);
+    assert!(initial.inserted.contains(&FIRST));
+    let edits = [[(CODE, LiteralValue::Number(32.0)), (NOTE, text(""))], [(CODE, Int(27)), (NOTE, Empty)]];
     let allocations = core::cell::Cell::new(0);
     let (ids, changes) = data.upsert(CODE, edits, || {
         allocations.set(allocations.get() + 1);
-        second
+        SECOND
     })?;
     assert_eq!(allocations.get(), 1);
-    assert_eq!(ids, [second, first]);
-    assert!(changes.inserted.contains(&second));
-    assert_eq!(data.value(first, NOTE)?, &Empty);
-    assert_eq!(data.value(first, RANK)?, &Int(10));
-    assert_eq!(data.value(second, NOTE)?, &Text(String::new()));
-    assert_eq!(Workspace::try_from(data.snapshot())?.value(first, NOTE)?, &Empty);
-    assert_eq!(data.find(CODE, Int(32))?, Some(second));
+    assert_eq!(ids, [SECOND, FIRST]);
+    assert!(changes.inserted.contains(&SECOND));
+    assert_eq!(data.value(FIRST, NOTE)?, &Empty);
+    assert_eq!(data.value(FIRST, RANK)?, &Int(10));
+    assert_eq!(data.value(SECOND, NOTE)?, &text(""));
+    assert_eq!(Workspace::try_from(data.snapshot())?.value(FIRST, NOTE)?, &Empty);
+    assert_eq!(data.find(CODE, Int(32))?, Some(SECOND));
 
     let previous = data.snapshot();
     let duplicate = [[(CODE, Int(27))], [(CODE, LiteralValue::Number(27.0))]];
-    assert_matches!(data.upsert(CODE, duplicate, || second), Err(ModelError::DuplicateKey { field: CODE, first: 0, row: 1 }));
-    assert_matches!(data.upsert(CODE, [[(NOTE, Empty)]], || second), Err(ModelError::Key { field: CODE, row: 0 }));
-    assert_matches!(data.upsert(NOTE, [[(CODE, Int(1))]], || second), Err(ModelError::Field { field: NOTE, reason: rasm_workbooks::FieldViolation::NotUnique }));
+    assert_matches!(data.upsert(CODE, duplicate, || SECOND), Err(ModelError::DuplicateKey { field: CODE, first: 0, row: 1 }));
+    assert_matches!(data.upsert(CODE, [[(NOTE, Empty)]], || SECOND), Err(ModelError::Key { field: CODE, row: 0 }));
+    assert_matches!(data.upsert(NOTE, [[(CODE, Int(1))]], || SECOND), Err(ModelError::Field { field: NOTE, reason: rasm_workbooks::FieldViolation::NotUnique }));
     assert_eq!(data.snapshot(), previous);
     Ok(())
 }
@@ -68,39 +68,38 @@ fn keyed_upserts_return_aligned_identities_and_distinguish_omit_clear_and_empty(
 #[test]
 fn merged_values_are_readable_before_final_key_and_required_field_resolution() -> Result<(), Failure> {
     let mut data = queue()?;
-    let [first, second] = [7, 8].map(|id| RecordId(Uuid::from_u128(id)));
-    let patch = |code, note| Record { sheet: INTAKE, values: [(CODE, code), (NOTE, note)].into(), links: IndexMap::new() };
+    let patch = |code, note| Record::new(INTAKE, [(CODE, code), (NOTE, note)]);
     data.edit(|draft| {
-        draft.merge(first, patch(Int(1), Empty))?;
-        draft.insert(INTAKE, second, [])?;
-        draft.set(second, CODE, Int(2))
+        draft.merge(FIRST, patch(Int(1), Empty))?;
+        draft.insert(INTAKE, SECOND, [])?;
+        draft.set(SECOND, CODE, Int(2))
     })?;
     let prior = data.clone();
     let changed = data.edit(|draft| {
-        draft.set(first, RANK, Text("temporary".into()))?;
-        draft.merge(first, patch(Empty, Text("routed".into())))?;
-        assert_eq!(draft.record(first)?.values[&CODE], Empty);
-        draft.set(first, RANK, Int(10))?;
-        draft.set(first, CODE, LiteralValue::Number(2.0))?;
-        draft.merge(second, patch(Int(1), Empty))
+        draft.set(FIRST, RANK, text("temporary"))?;
+        draft.merge(FIRST, patch(Empty, text("routed")))?;
+        assert_eq!(draft.record(FIRST)?.values[&CODE], Empty);
+        draft.set(FIRST, RANK, Int(10))?;
+        draft.set(FIRST, CODE, LiteralValue::Number(2.0))?;
+        draft.merge(SECOND, patch(Int(1), Empty))
     })?;
-    assert_eq!(changed.cells, IndexMap::from([(CODE, IndexSet::from([first, second])), (NOTE, IndexSet::from([first, second]))]));
-    assert_eq!(data.find(CODE, Int(1))?, Some(second));
-    assert_eq!(data.find(CODE, Int(2))?, Some(first));
-    assert_eq!(data.value(first, NOTE)?, &Text("routed".into()));
-    assert_eq!(data.value(second, NOTE)?, &Empty);
-    assert_eq!(prior.value(first, NOTE)?, &Empty);
-    assert_eq!(prior.find(CODE, Int(1))?, Some(first));
+    assert_eq!(changed.cells, IndexMap::from([(CODE, IndexSet::from([FIRST, SECOND])), (NOTE, IndexSet::from([FIRST, SECOND]))]));
+    assert_eq!(data.find(CODE, Int(1))?, Some(SECOND));
+    assert_eq!(data.find(CODE, Int(2))?, Some(FIRST));
+    assert_eq!(data.value(FIRST, NOTE)?, &text("routed"));
+    assert_eq!(data.value(SECOND, NOTE)?, &Empty);
+    assert_eq!(prior.value(FIRST, NOTE)?, &Empty);
+    assert_eq!(prior.find(CODE, Int(1))?, Some(FIRST));
 
     let noop = data.edit(|draft| {
-        draft.merge(second, patch(LiteralValue::Number(1.0), Empty))?;
-        draft.move_to(second, 0)?;
-        draft.move_to(second, 1)
+        draft.merge(SECOND, patch(LiteralValue::Number(1.0), Empty))?;
+        draft.move_to(SECOND, 0)?;
+        draft.move_to(SECOND, 1)
     })?;
     assert!(noop.cells.is_empty() && noop.reordered.is_empty());
     let before = data.snapshot();
-    assert_matches!(data.edit(|draft| draft.merge(first, patch(Empty, Empty))), Err(ModelError::Cell { record, field: CODE, reason: rasm_workbooks::CellViolation::Required }) if record == first);
-    assert_matches!(data.edit(|draft| draft.set_links(second, NOTE, [])), Err(ModelError::Field { field: NOTE, reason: rasm_workbooks::FieldViolation::ExpectedLink }));
+    assert_matches!(data.edit(|draft| draft.merge(FIRST, patch(Empty, Empty))), Err(ModelError::Cell { record, field: CODE, reason: rasm_workbooks::CellViolation::Required }) if record == FIRST);
+    assert_matches!(data.edit(|draft| draft.set_links(SECOND, NOTE, [])), Err(ModelError::Field { field: NOTE, reason: rasm_workbooks::FieldViolation::ExpectedLink }));
     assert_eq!(data.snapshot(), before);
     Ok(())
 }
@@ -109,11 +108,10 @@ fn merged_values_are_readable_before_final_key_and_required_field_resolution() -
 fn removing_a_target_prunes_retained_and_new_links_before_enforcing_cardinality() -> Result<(), Failure> {
     let mut data = queue()?;
     let teams = SheetId(Uuid::from_u128(7));
-    let owner = FieldId(Uuid::from_u128(8));
-    let reviewers = FieldId(Uuid::from_u128(9));
+    let [owner, reviewers] = [8, 9].map(Uuid::from_u128).map(FieldId);
     let [retiring, active, first, second] = [10, 11, 12, 13].map(|id| RecordId(Uuid::from_u128(id)));
     data.revise(|snapshot| {
-        let sheets = &mut snapshot.books[0].sheets;
+        let sheets = &mut snapshot.books[&INBOX].sheets;
         sheets.insert(teams, Sheet::new("Teams", []));
         sheets[&INTAKE].fields.extend([
             (owner, Field { required: true, ..Field::new("Owner", FieldKind::Link { sheet: teams, many: false }) }),
@@ -134,7 +132,7 @@ fn removing_a_target_prunes_retained_and_new_links_before_enforcing_cardinality(
     let changed = data.edit(|draft| {
         draft.remove(retiring)?;
         draft.link(second, owner, retiring)?;
-        draft.merge(first, Record { sheet: INTAKE, values: IndexMap::new(), links: [(owner, vec![retiring, active])].into() })
+        draft.merge(first, Record { links: [(owner, vec![retiring, active])].into(), ..Record::new(INTAKE, []) })
     })?;
     assert_eq!(changed.removed, IndexSet::from([retiring]));
     assert_eq!(changed.cells, IndexMap::from([(owner, IndexSet::from([first])), (reviewers, IndexSet::from([first]))]));
@@ -165,14 +163,9 @@ fn async_stream_publishes_exact_identifiers_once_and_conflicts_preserve_the_inde
 #[test]
 fn failed_schema_change_leaves_existing_handles_and_values_usable() -> Result<(), Failure> {
     let mut data = queue()?;
-    let id = RecordId(Uuid::from_u128(8));
-    data.edit(|draft| draft.insert(INTAKE, id, [(CODE, Int(7))]))?;
+    data.edit(|draft| draft.insert(INTAKE, SECOND, [(CODE, Int(7))]))?;
     let previous = data.clone();
-    let revision = data.revise(|snapshot| {
-        snapshot.books.values_mut().for_each(|book| {
-            book.sheets[&INTAKE].fields[&RANK].kind = FieldKind::Text;
-        })
-    });
+    let revision = data.revise(|snapshot| snapshot.books[&INBOX].sheets[&INTAKE].fields[&RANK].kind = FieldKind::Text);
     assert_matches!(revision, Err(ModelError::Field { field: RANK, reason: rasm_workbooks::FieldViolation::Definition }));
     assert_eq!(data.snapshot(), previous.snapshot());
     Ok(())
@@ -180,25 +173,19 @@ fn failed_schema_change_leaves_existing_handles_and_values_usable() -> Result<()
 
 #[test]
 fn calculation_settings_follow_all_rows_through_edits_revisions_and_restoration() -> Result<(), Failure> {
-    let clock = FieldId(Uuid::from_u128(11));
-    let serial = FieldId(Uuid::from_u128(12));
-    let first = RecordId(Uuid::from_u128(13));
-    let second = RecordId(Uuid::from_u128(14));
-    let calculated = |expression: &str| Field::new(expression, FieldKind::Formula(Formula { expression: expression.into(), bindings: std::collections::BTreeMap::default() }));
+    let [clock, serial] = [11, 12].map(Uuid::from_u128).map(FieldId);
+    let [first, second] = [13, 14].map(Uuid::from_u128).map(RecordId);
+    let calculated = |expression: &str| Field::new(expression, FieldKind::Formula(Formula::new(expression, [])));
     let mut data = queue()?;
-    data.revise(|snapshot| {
-        let fields = &mut snapshot.books[0].sheets[&INTAKE].fields;
-        fields.insert(clock, calculated("=NOW()"));
-        fields.insert(serial, calculated("=DATE(1970,1,1)+0"));
-    })?;
+    data.revise(|snapshot| snapshot.books[&INBOX].sheets[&INTAKE].fields.extend([(clock, calculated("=NOW()")), (serial, calculated("=DATE(1970,1,1)+0"))]))?;
     data.edit(|draft| draft.insert(INTAKE, first, [(CODE, Int(7))]))?;
     let evaluation = Evaluation { date_system: DateSystem::Excel1904, ..Evaluation::default() };
     let expected = date_to_serial_for(evaluation.date_system, &DateTime::UNIX_EPOCH.date_naive());
     data.edit_with(&evaluation, |draft| draft.insert(INTAKE, second, [(CODE, Int(8))]))?;
     data.edit(|draft| draft.set(second, RANK, Int(4)))?;
-    let restored = Workspace::try_from(crate::fixtures::decode::<rasm_workbooks::Snapshot>(&serde_json::to_vec(&data.snapshot())?)?)?;
+    let restored = Workspace::try_from(roundtrip(&data.snapshot())?)?;
     let mut revised = data.clone();
-    revised.revise(|snapshot| snapshot.books[0].name.push_str(" (reviewed)"))?;
+    revised.revise(|snapshot| snapshot.books[&INBOX].name.push_str(" (reviewed)"))?;
     [data, restored, revised].iter().try_for_each(|workspace| {
         let mut cells = [first, second].into_iter().flat_map(|record| [clock, serial].map(|field| (record, field)));
         cells.try_for_each(|(record, field)| {

@@ -7,8 +7,9 @@ use std::io::{self, BufRead as _, BufReader, Split};
 use http::Method;
 use reqwest::blocking::{RequestBuilder, Response};
 use serde::{Deserialize, Serialize};
+use serde_with::{Map, serde_as};
 
-use crate::client::decode;
+use crate::client::{decode, reply, send};
 use crate::{ProviderError, SandboxClient};
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -32,11 +33,11 @@ pub struct Command<'input> {
     pub timeout_seconds: Option<NonZero<u32>>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
 enum Mode {
-    Capture,
     Stream,
-    Detach,
+    Detached,
 }
 
 #[derive(Debug)]
@@ -95,10 +96,10 @@ impl<'input> Command<'input> {
     #[must_use]
     pub const fn new(text: &'input str) -> Self { Self { text, cwd: None, env: None, stdin: None, user: None, timeout_seconds: None } }
 
-    pub fn execute(&self, sandbox: &SandboxClient, response_timeout: Option<Duration>) -> Result<Output, ProviderError> { decode(&self.send(sandbox, Mode::Capture, response_timeout)?.bytes()?) }
+    pub fn execute(&self, sandbox: &SandboxClient, response_timeout: Option<Duration>) -> Result<Output, ProviderError> { reply(self.request(sandbox, None, response_timeout)?) }
 
     pub fn stream(&self, sandbox: &SandboxClient, response_timeout: Option<Duration>) -> Result<Stream, ProviderError> {
-        self.send(sandbox, Mode::Stream, response_timeout).map(|response| Stream::new(response, Offsets::default()))
+        Stream::open(self.request(sandbox, Some(Mode::Stream), response_timeout)?, Offsets::default())
     }
 
     pub fn launch<'sandbox>(&self, sandbox: &'sandbox SandboxClient, response_timeout: Option<Duration>) -> Result<Detached<'sandbox>, ProviderError> {
@@ -109,45 +110,41 @@ impl<'input> Command<'input> {
             #[serde(rename = "commandId")]
             history_id: Option<String>,
         }
-        let Started { id, history_id } = decode(&self.send(sandbox, Mode::Detach, response_timeout)?.bytes()?)?;
+        let Started { id, history_id } = reply(self.request(sandbox, Some(Mode::Detached), response_timeout)?)?;
         Ok(Detached { sandbox, id, history_id })
     }
 
-    fn send(&self, sandbox: &SandboxClient, mode: Mode, timeout: Option<Duration>) -> Result<Response, ProviderError> {
-        #[serde_with::apply(bool => #[serde(skip_serializing_if = "core::ops::Not::not")])]
+    fn request(&self, sandbox: &SandboxClient, mode: Option<Mode>, timeout: Option<Duration>) -> Result<RequestBuilder, ProviderError> {
+        #[serde_as]
         #[derive(Serialize)]
         struct Invocation<'input> {
             #[serde(flatten)]
             command: Command<'input>,
-            detached: bool,
-            stream: bool,
+            #[serde(flatten)]
+            #[serde_as(as = "Map<_, _>")]
+            mode: Option<(Mode, bool)>,
         }
-        let detached = matches!(mode, Mode::Detach);
-        let command = Self { timeout_seconds: self.timeout_seconds.filter(|_| !detached), ..*self };
-        sandbox.client.send(Method::POST, &["sandboxes", &sandbox.id, COMMANDS], |request| with_timeout(request.json(&Invocation { command, detached, stream: matches!(mode, Mode::Stream) }), timeout))
+        let command = Self { timeout_seconds: self.timeout_seconds.filter(|_| !matches!(mode, Some(Mode::Detached))), ..*self };
+        let invocation = Invocation { command, mode: mode.map(|mode| (mode, true)) };
+        Ok(with_timeout(sandbox.request(Method::POST, &[COMMANDS])?.json(&invocation), timeout))
     }
 }
 
 impl Detached<'_> {
     pub fn status(&self, offsets: Option<Offsets>, tail_bytes: Option<NonZero<u32>>) -> Result<Output, ProviderError> {
-        let path = ["sandboxes", &self.sandbox.id, COMMANDS, &self.id.to_string()];
-        self.sandbox.client.request(Method::GET, &path, |request| match offsets {
+        let request = self.sandbox.request(Method::GET, &[COMMANDS, &self.id.to_string()])?;
+        reply(match offsets {
             Some(from) => request.query(&from),
             None => request.query(&[("tailBytes", tail_bytes)]),
         })
     }
 
     pub fn attach(&self, offsets: Offsets, response_timeout: Option<Duration>) -> Result<Stream, ProviderError> {
-        self.sandbox
-            .client
-            .send(Method::GET, &["sandboxes", &self.sandbox.id, COMMANDS, &self.id.to_string(), "stream"], |request| with_timeout(request.query(&offsets), response_timeout))
-            .map(|response| Stream::new(response, offsets))
+        let request = self.sandbox.request(Method::GET, &[COMMANDS, &self.id.to_string(), "stream"])?.query(&offsets);
+        Stream::open(with_timeout(request, response_timeout), offsets)
     }
 
-    pub fn stop(&self) -> Result<bool, ProviderError> {
-        let path = ["sandboxes", &self.sandbox.id, COMMANDS, &self.id.to_string()];
-        self.sandbox.client.request(Method::DELETE, &path, core::convert::identity).map(payload!(signaled))
-    }
+    pub fn stop(&self) -> Result<bool, ProviderError> { reply(self.sandbox.request(Method::DELETE, &[COMMANDS, &self.id.to_string()])?).map(payload!(signaled)) }
 }
 
 #[derive(Debug, Deserialize)]
@@ -196,7 +193,7 @@ pub struct Stream {
 }
 
 impl Stream {
-    fn new(response: Response, offsets: Offsets) -> Self { Self { frames: Some(BufReader::new(response).split(b'\n')), offsets } }
+    fn open(request: RequestBuilder, offsets: Offsets) -> Result<Self, ProviderError> { Ok(Self { frames: Some(BufReader::new(send(request)?).split(b'\n')), offsets }) }
 }
 
 impl Iterator for Stream {

@@ -13,7 +13,7 @@ use backon::{ConstantBuilder, Retryable as _};
 use futures::future;
 use itertools::Itertools as _;
 use rasm_testing::scope::Scope;
-use rmcp::model::{CallToolRequest, CallToolRequestParams, ErrorCode, ErrorData, ProtocolVersion};
+use rmcp::model::{ErrorCode, ErrorData, ProtocolVersion};
 use rmcp::object;
 use rmcp::service::{ClientInitializeError, ClientLifecycleMode, PeerRequestOptions, ServiceError};
 use rstest::rstest;
@@ -35,6 +35,12 @@ mod errors;
 mod session;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+const RETRIES: ConstantBuilder = ConstantBuilder::new().with_delay(Duration::from_millis(50)).with_max_times(200);
+
+async fn joined<T>(requests: impl IntoIterator<Item = impl Future<Output = Result<T, TestError>>>) -> Result<Vec<T>, TestError> {
+    future::join_all(requests).await.into_iter().collect::<Validated<_, _>>().ok().map_err(TestError::from)
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "_tag")]
@@ -61,19 +67,17 @@ enum Cause {
 async fn racing_sessions_share_one_server_per_declared_key() -> Result<(), Scope> {
     Daemon::run(&[], &[], async |daemon| {
         let endpoint = daemon.endpoint(&[], &[])?;
-        let raced = future::join_all(iter::repeat_with(|| endpoint("", ClientLifecycleMode::Initialize)).take(8)).await.into_iter().collect::<Validated<Vec<_>, _>>().ok()?;
-        let observed = future::join_all(raced.iter().map(Session::pid)).await.into_iter().collect::<Validated<Vec<_>, _>>().ok()?;
+        let raced = joined(iter::repeat_with(|| endpoint("", ClientLifecycleMode::Initialize)).take(8)).await?;
+        let observed = joined(raced.iter().map(Session::pid)).await?;
         assert!(observed.iter().all_equal(), "eight sessions opened at once reach one server process: {observed:?}");
         assert_matches!(daemon.state().await?.as_slice(), [Server { starts: 1, .. }], "the shared server starts once");
 
         let pid = async |tag| {
             let tagged = daemon.endpoint(&[], &[("FIXTURE_TAG", tag)])?;
             let session = tagged("", ClientLifecycleMode::Initialize).await?;
-            let pid = session.pid().await;
-            session.client.cancel().await?;
-            pid
+            Validated::from(session.pid().await).map2(session.close().await.into(), |pid, ()| pid).ok().map_err(TestError::from)
         };
-        let distinct = future::join_all([pid("one"), pid("two")]).await.into_iter().collect::<Validated<Vec<_>, _>>().ok()?;
+        let distinct = joined([pid("one"), pid("two")]).await?;
         let keyed = iter::once(observed[0]).chain(distinct).collect_vec();
         assert!(keyed.iter().all_unique(), "routes for distinct declared values have distinct processes: {keyed:?}");
 
@@ -98,8 +102,8 @@ async fn sessions_of_either_lifecycle_reach_servers_of_either_lifecycle(
         let current = endpoint("new", modern).await?;
         assert_eq!(legacy.pid().await?, current.pid().await?, "{protocol} server: sessions of both lifecycles share one process");
 
-        assert_eq!(legacy.call("ask", object!({ "question": "who" })).await?, "old", "{protocol} server: the initialize session answers its own question");
-        let asked = match current.call("ask", object!({ "question": "who" })).await {
+        assert_eq!(legacy.ask().await?, "old", "{protocol} server: the initialize session answers its own question");
+        let asked = match current.ask().await {
             Ok(answer) => Ok(Ok(answer)),
             Err(TestError::Service(ServiceError::McpError(refused))) => Ok(Err(refused.code)),
             Err(failed) => Err(failed),
@@ -122,14 +126,13 @@ async fn server_requests_progress_and_cancellation_reach_the_calling_session() -
         let (left, right) = future::join(endpoint("left", ClientLifecycleMode::Initialize), endpoint("right", ClientLifecycleMode::Initialize)).await;
         let (mut left, mut right) = Validated::from(left).map2(right.into(), |left, right| (left, right)).ok()?;
 
-        let answers = (left.call("ask", object!({ "question": "who" })).await?, right.call("ask", object!({ "question": "who" })).await?);
+        let answers = (left.ask().await?, right.ask().await?);
         assert_eq!(answers, ("left".to_owned(), "right".to_owned()), "each question reaches the session whose call is open");
 
         left.slow(200, 4).await?;
         assert_eq!(right.progress.try_recv(), Err(TryRecvError::Empty), "progress reaches the calling session alone");
 
-        let slow = CallToolRequest::new(CallToolRequestParams::new("slow").with_arguments(object!({ "millis": 60_000, "steps": 1 })));
-        let open = right.client.send_cancellable_request(slow.into(), PeerRequestOptions::no_options()).await?;
+        let open = right.start_slow(60_000, 1, PeerRequestOptions::no_options()).await?;
         daemon.calls(1).await?;
         open.cancel(None).await?;
         daemon.calls(0).await?;
@@ -162,8 +165,7 @@ async fn server_starts_with_the_login_environment_under_declared_values() -> Res
         assert_eq!([held("PWD"), process.cwd()], [Some(daemon.root.as_std_path()); 2], "the login shell runs in the server's directory");
         assert_eq!([held("HOME"), held("DECLARED")], [Some(daemon.root.as_std_path()), Some(Path::new("stated"))], "declared values stand over login values");
 
-        session.client.cancel().await?;
-        Ok(())
+        session.close().await
     })
     .await
 }
@@ -175,7 +177,7 @@ async fn failed_start_reports_its_cause_and_backs_off() -> Result<(), Scope> {
         let refusal = async || -> Result<ErrorData, TestError> {
             match endpoint("", ClientLifecycleMode::Initialize).await {
                 Ok(session) => {
-                    session.client.cancel().await?;
+                    session.close().await?;
                     Err(io::Error::other("server accepted initialization after refusing to start").into())
                 }
                 Err(TestError::Initialize(deref!(ClientInitializeError::JsonRpcError(refused)))) => Ok(refused),
@@ -211,24 +213,13 @@ async fn idle_server_that_ignores_end_of_input_ends_on_the_terminate_signal() ->
         let session = endpoint("", ClientLifecycleMode::Initialize).await?;
         let pid = session.pid().await?;
         let mut system = System::new()?;
-        let generation = |seen: &mut System| {
-            seen.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, ProcessRefreshKind::nothing());
-            seen.process(pid).map(Process::start_time)
+        let mut generation = || {
+            system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, ProcessRefreshKind::nothing());
+            system.process(pid).map(Process::start_time)
         };
-        let started = generation(&mut system);
-
-        (|| {
-            ready(match generation(&mut system) {
-                None => Ok(()),
-                current if current != started => Ok(()),
-                _ => Err(io::Error::other(format!("idle server {pid} is still running"))),
-            })
-        })
-        .retry(ConstantBuilder::new().with_delay(Duration::from_millis(50)).with_max_times(200))
-        .await?;
-
-        session.client.cancel().await?;
-        Ok(())
+        let started = generation();
+        (|| ready(generation().is_none_or(|current| Some(current) != started).ok_or_else(|| io::Error::other(format!("idle server {pid} is still running"))))).retry(RETRIES).await?;
+        session.close().await
     })
     .await
 }

@@ -13,7 +13,7 @@ use nonempty_collections::NEVec;
 use parlance::{FontFamily, GenericFamily};
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, digest, must};
 use rasm_drafting::dimensions::{self, Dimension, Measure, Orientation};
 use rasm_drafting::notation::{self, Denominator, Inches, Increment, Sign, Subdivision};
 use rasm_drafting::sheets::{Layer, Set, Sheet, Viewport, compose};
@@ -274,7 +274,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
 
     Case::stateful(
         iproduct!(Writing::VARIANTS, RUNS),
-        |(&writing, count)| Id::new("typeset", writing.into(), Size::new(u64::from(count), "runs")),
+        |(&writing, count)| Id::count("typeset", writing.into(), count, "runs"),
         |(&writing, count)| Typesetting { setter: typesetter(), texts: writing.texts(count).collect() },
         |Typesetting { setter, texts }| texts.iter().map(|text| setter.typeset(text)).collect::<Result<Vec<_>, _>>(),
         |typesetting, typeset| {
@@ -290,7 +290,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     )
     .chain(Case::warm_per_call(
         iproduct!(Writing::VARIANTS, RUNS),
-        |(&writing, count)| Id::new("glyph-outline", writing.into(), Size::new(u64::from(count), "runs")),
+        |(&writing, count)| Id::count("glyph-outline", writing.into(), count, "runs"),
         |(&writing, count)| Outlining::new(writing, count),
         |outlining| outlining.elements.clone(),
         |setter, _, elements| setter.shape(elements, Output::Outlines(TOLERANCE)),
@@ -307,7 +307,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::stateful(
         iproduct!(Density::VARIANTS, ITEMS),
-        |(&density, count)| Id::new("annotation", density.into(), Size::new(count.strict_cast::<u64>(), "items")),
+        |(&density, count)| Id::count("annotation", density.into(), count, "items"),
         |(&density, count)| Annotating::new(density, count),
         |annotating| draw(&mut annotating.setter, &annotating.style, Placement::default(), &annotating.chains),
         |annotating, drawn| {
@@ -363,7 +363,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         iproduct!(renderings, VALUES),
-        |((rendering, ..), count)| Id::new("notation", rendering.into(), Size::new(count.strict_cast::<u64>(), "values")),
+        |((rendering, ..), count)| Id::count("notation", rendering.into(), count, "values"),
         |((rendering, lower, upper), count)| {
             let mut generator = ChaCha8Rng::seed_from_u64(0x00DE_C1A1);
             Readings { rendering, values: iter::repeat_with(|| generator.random_range(lower..upper)).take(count).collect() }
@@ -378,7 +378,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     .chain(
         Case::warm_per_call(
             VIEWPORTS,
-            |count| Id::new("sheet-compose", "viewports", Size::new(u64::from(count), "viewports")),
+            |count| Id::count("sheet-compose", "viewports", count, "viewports"),
             |count| {
                 let drawing_scale = const { Scale { paper: NonZero::<u32>::MIN, model: NonZero::new(50).unwrap() } };
                 let centerline = PathSeg::Line(Line::new((ROOM.x0, ROOM.center().y), (ROOM.x1, ROOM.center().y)));

@@ -48,7 +48,7 @@ petgraph.workspace    = true
 rasm-graphs.workspace = true
 serde.workspace       = true
 thiserror.workspace   = true
-uuid                  = { workspace = true, public = true }
+uuid                  = { workspace = true, public = true, features = ["v4"] }
 xxhash-rust.workspace = true
 
 # --- [ARROW]

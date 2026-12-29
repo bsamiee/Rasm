@@ -3,7 +3,7 @@ use core::range::RangeInclusive;
 use itertools::izip;
 use nalgebra::DVector;
 use rasm_stats::OpenUnitInterval;
-use statrs::distribution::{ContinuousCDF as _, Normal, StudentsT, StudentsTError};
+use statrs::distribution::StudentsTError;
 
 use crate::AnalysisError;
 use crate::errors::Input;
@@ -34,14 +34,10 @@ impl<T> Prediction<T> {
 
 impl Prediction<f64> {
     pub fn bands(&self, level: OpenUnitInterval, band: Band) -> Result<Vec<RangeInclusive<f64>>, StudentsTError> {
-        let probability = (1.0 - level.into_inner()) / 2.0;
-        let critical = match self.freedom {
-            f64::INFINITY => Normal::standard().inverse_cdf(probability),
-            freedom => StudentsT::new(0.0, 1.0, freedom)?.inverse_cdf(probability),
-        };
+        let critical = level.critical_value(self.freedom)?;
         Ok(izip!(self.mean.iter(), self.variance.iter(), self.noise.iter())
             .map(|(&mean, &variance, &noise)| {
-                let half = -critical
+                let half = critical
                     * match band {
                         Band::Confidence => variance.sqrt(),
                         Band::Prediction if variance >= 0.0 && noise >= 0.0 => variance.sqrt().hypot(noise.sqrt()),

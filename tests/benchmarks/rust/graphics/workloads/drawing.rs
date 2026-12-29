@@ -6,7 +6,7 @@ use linesweeper::FillRule;
 use nonempty_collections::nev;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, digest, must};
 use rasm_drawing::hatches::{Descriptor, Family, Pattern};
 use rasm_drawing::regions::Region;
 use rasm_drawing::strokes::{Alignment, Dashes, Linetype, MiterLimit, Pen};
@@ -121,7 +121,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
 
     Case::per_call(
         iproduct!(Accuracy::VARIANTS, SEGMENTS),
-        |(&accuracy, count)| Id::new("coincident", accuracy.into(), Size::new(u64::from(count), "segments")),
+        |(&accuracy, count)| Id::count("coincident", accuracy.into(), count, "segments"),
         |(&accuracy, count)| {
             let mut generator = ChaCha8Rng::seed_from_u64(0x00FA_CADE);
             let jitter = match accuracy {
@@ -153,7 +153,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     .map(Case::pooled)
     .chain(Case::new(
         iproduct!(Accuracy::VARIANTS, SEGMENTS),
-        |(&accuracy, count)| Id::new("chain", accuracy.into(), Size::new(u64::from(count), "segments")),
+        |(&accuracy, count)| Id::count("chain", accuracy.into(), count, "segments"),
         |(&accuracy, count)| {
             let gap = match accuracy {
                 Accuracy::Exact => 0.0,
@@ -179,7 +179,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     .chain(
         Case::per_call(
             STROKES,
-            |count| Id::new("clip", "concave", Size::new(u64::from(count), "strokes")),
+            |count| Id::count("clip", "concave", count, "strokes"),
             |count| {
                 let rooms = Notched::new(count / CHORDS);
                 let elements = rooms.rows().map(|(origin, _)| stroke(Line::new(origin - Vec2::new(1.0, 0.0), origin + Vec2::new(ROOM.x1 + 1.0, 0.0)), PEN)).collect::<Vec<_>>();
@@ -204,7 +204,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     .chain(
         Case::new(
             ROOMS,
-            |count| Id::new("hatch", "concave", Size::new(u64::from(count), "rooms")),
+            |count| Id::count("hatch", "concave", count, "rooms"),
             |count| {
                 let rooms = Notched::new(count);
                 let expected = rooms
@@ -239,7 +239,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     )
     .chain(Case::new(
         ROOMS,
-        |count| Id::new("region-offset", "rooms", Size::new(u64::from(count), "rooms")),
+        |count| Id::count("region-offset", "rooms", count, "rooms"),
         |count| {
             let rectangles = (0..count).flat_map(|index| (ROOM + grid_origin(index, PITCH).to_vec2()).path_elements(0.0)).collect::<BezPath>();
             (must(Region::new(rectangles, FillRule::NonZero, TOLERANCE)), count)
@@ -255,7 +255,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         iproduct!(Phase::VARIANTS, SEGMENTS),
-        |(&phase, count)| Id::new("stroke-dash", phase.into(), Size::new(u64::from(count), "segments")),
+        |(&phase, count)| Id::count("stroke-dash", phase.into(), count, "segments"),
         |(&phase, count)| {
             let (alignment, dashes) = match phase {
                 Phase::Start => (Alignment::Start { dash_offset: as_const!(NonNaNFinite, 1.0) }, count / 2 * 5 + 1),
@@ -276,9 +276,9 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
             Ok(digest([dashed.elements().len().to_le_bytes()]))
         },
     ))
-    .chain(Case::consumed_per_call(
+    .chain(Case::per_call(
         SEGMENTS,
-        |count| Id::new("drawing-transform", "nested", Size::new(u64::from(count), "elements")),
+        |count| Id::count("drawing-transform", "nested", count, "elements"),
         |count| {
             let square = |origin: Point, inset: f64| must(Region::new(Rect::from_origin_size(origin, (10.0, 10.0)).inset(-inset), FillRule::NonZero, TOLERANCE));
             let elements = (0..count / GROUP)

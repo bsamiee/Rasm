@@ -134,8 +134,8 @@ fn stream_replacement_and_utf8_are_independent_of_fragment_boundaries() {
 
 #[tokio::test]
 async fn sized_stream_exchanges_more_than_buffer_and_half_closes() -> Result<(), Failure> {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let (mut child, reader, writer) = Group::connected(peer(folder.path(), Mode::Echo)?, BUFFER, GRACE)?;
+    let (_folder, command) = peer(Mode::Echo)?;
+    let (mut child, reader, writer) = Group::connected(command, BUFFER, GRACE)?;
     let payload = (0_u32..150_000).flat_map(u32::to_be_bytes).collect::<Vec<_>>();
     assert_eq!(timeout(BOUND, exchange(reader, writer, &payload)).await??, payload);
     assert_eq!(timeout(BOUND, child.wait()).await??.code(), Some(0));
@@ -149,8 +149,7 @@ async fn sized_stream_exchanges_more_than_buffer_and_half_closes() -> Result<(),
 #[case::file(StandardStream::File)]
 #[tokio::test]
 async fn standard_streams_preserve_binary_bytes_until_eof(#[case] stream: StandardStream) -> Result<(), Failure> {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let mut command = peer(folder.path(), Mode::Standard)?;
+    let (folder, mut command) = peer(Mode::Standard)?;
     let input = b"stdin\0binary\xff\n";
     let (status, echoed) = timeout(BOUND, async {
         match stream {

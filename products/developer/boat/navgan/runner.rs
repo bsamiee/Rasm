@@ -4,6 +4,7 @@ mod trailer;
 
 use core::time::Duration;
 use std::borrow::Cow;
+use std::error::Report;
 use std::io::Write;
 use std::process::{Command, Stdio};
 use std::sync::LazyLock;
@@ -17,9 +18,9 @@ use tempfile::NamedTempFile;
 use xxhash_rust::xxh3::xxh3_64;
 
 use crate::config::{Config, Step};
-use crate::errors::{AppError, Failure};
+use crate::errors::AppError;
 use crate::provider::upload_timeout;
-use crate::transport::{self, TransferError, shell_quote, text};
+use crate::transport::{self, TransferError, shell_quote};
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -64,7 +65,7 @@ impl Spec {
 
 pub(crate) struct Host<'host> {
     pub target: &'host Target,
-    pub sandbox: Option<SandboxClient>,
+    pub sandbox: SandboxClient,
     pub spec: Option<&'host Spec>,
     pub checkout: &'host str,
     pub member: &'host str,
@@ -90,40 +91,37 @@ impl Host<'_> {
         };
         let script = format!("mkdir -p {REMOTE_STATE_DIR}/bin && {script} && mv {path}.$$ {path}");
         let step = format!("uploading {path} to {}", self.target.alias);
-        let sent = transport::run(self.target, &script, Stdio::piped(), &input, &step, Duration::from_mins(2)).map_err(|error| self.explain_timeout(error.into()))?;
-        Ok(sent.status.success().ok_or_else(|| TransferError::Ssh { step, status: sent.status, stderr: text(&sent.stderr) })?)
+        let sent = transport::run(self.target, &script, Stdio::piped(), &input, &step, Duration::from_mins(2)).map_err(|error| self.explain_timeout(error))?;
+        transport::completed(&sent, step).map_err(AppError::from)
     }
 
-    pub(crate) fn explain_timeout(&self, error: AppError) -> AppError {
-        let observed = self
-            .sandbox
-            .as_ref()
-            .filter(|_| matches!(error.cause.as_ref(), Failure::Transfer(TransferError::StepTimeout { .. })))
-            .map(|handle| handle.client.require(&handle.id).map(|sandbox| (sandbox.is_degraded(), sandbox)));
+    pub(crate) fn explain_timeout(&self, cause: TransferError) -> AppError {
+        let observed = matches!(cause, TransferError::StepTimeout { .. }).then(|| self.sandbox.client.require(&self.sandbox.id));
+        let error = AppError::from(cause);
         match observed {
-            None => error,
-            Some(Ok((true, sandbox))) => TransferError::DegradedTimeout { timeout: error, condition: sandbox.condition().to_string() }.into(),
-            Some(Ok((false, sandbox))) => error.with_hint(sandbox.condition()),
+            Some(Ok(sandbox)) if sandbox.is_degraded() => TransferError::DegradedTimeout { timeout: error, condition: sandbox.condition().to_string() }.into(),
+            Some(Ok(sandbox)) => error.with_hint(sandbox.condition()),
             Some(Err(unread)) => error.with_hint(format_args!("provider state unavailable: {unread}")),
+            None => error,
         }
     }
 
     pub(crate) fn upload(&self, name: &str, file: &NamedTempFile, bytes: u64) -> Option<Result<(), AppError>> {
-        signed(self.sandbox.as_ref(), bytes).map(|sandbox| {
+        signed(bytes).then(|| {
             let source = file.reopen().map_err(TransferError::io("opening the pack"))?;
-            sandbox.upload(&format!("{REMOTE_STATE_DIR}/in/{name}"), Body::sized(source, bytes), upload_timeout(bytes)).map_err(AppError::from)
+            self.sandbox.upload(&format!("{REMOTE_STATE_DIR}/in/{name}"), Body::sized(source, bytes), upload_timeout(bytes)).map_err(AppError::from)
+        })
+    }
+
+    pub(crate) fn download(&self, path: &str, output: &mut dyn Write, expected: u64) -> Option<Result<(), AppError>> {
+        signed(expected).then(|| {
+            let received = self.sandbox.download(path, output)?;
+            Ok((received == expected).ok_or(TransferError::Incomplete { received, expected })?)
         })
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-pub(crate) fn signed_download(sandbox: Option<&SandboxClient>, path: &str, output: &mut dyn Write, expected: u64) -> Option<Result<(), AppError>> {
-    signed(sandbox, expected).map(|sandbox| {
-        let received = sandbox.download(path, output)?;
-        Ok((received == expected).ok_or(TransferError::Incomplete { received, expected })?)
-    })
-}
 
 #[must_use]
 pub(crate) fn content_hash(bytes: &[u8]) -> String { format!("{:016x}", xxh3_64(bytes)) }
@@ -133,15 +131,13 @@ pub(super) fn step_fingerprint(config: &Config) -> impl Fn(&Step) -> String + us
     move |step| content_hash(json!([environment, step]).to_string().as_bytes())
 }
 
-fn signed(sandbox: Option<&SandboxClient>, bytes: u64) -> Option<&SandboxClient> {
-    sandbox.filter(|_| {
-        let minimum = std::env::var_os("NAVGAN_SIGNED_URL_MIN_BYTES").as_deref().and_then(std::ffi::OsStr::to_str).map(|value| value.trim().parse());
-        bytes
-            > match minimum {
-                Some(Ok(threshold)) => threshold,
-                Some(Err(core::num::ParseIntError { .. })) | None => 512 * bytesize::KIB,
-            }
-    })
+fn signed(bytes: u64) -> bool {
+    let threshold = std::env::var_os("NAVGAN_SIGNED_URL_MIN_BYTES")
+        .as_deref()
+        .and_then(std::ffi::OsStr::to_str)
+        .and_then(|value| value.trim().parse().inspect_err(|error| tracing::debug!(error = %Report::new(error), "invalid signed URL threshold")).ok())
+        .unwrap_or(512 * bytesize::KIB);
+    bytes > threshold
 }
 
 pub(crate) fn remote_invocation(checkout: &str, member: &str, args: &[String]) -> String {

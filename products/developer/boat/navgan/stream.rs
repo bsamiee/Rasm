@@ -76,7 +76,7 @@ impl Pipe {
 }
 
 pub(crate) struct Stream {
-    pub(crate) json: bool,
+    json: bool,
     roots: Option<(BytePattern, Vec<u8>)>,
     stdout: Pipe,
     stderr: Pipe,
@@ -97,20 +97,15 @@ impl Stream {
 
     pub(crate) fn ready(&self, urls: &[String]) { self.json.then(|| frame(FrameKind::Event, Notification { event: "ready", urls: Some(urls) })); }
 
-    pub(crate) fn result(&mut self, document: impl Serialize) { self.end(Ok(document)); }
-
     pub(crate) fn close(&mut self) {
         self.stdout.write(self.roots.as_ref(), io::stdout(), &[], true);
         self.stderr.write(self.roots.as_ref(), io::stderr(), &[], true);
     }
 
-    pub(crate) fn error(&mut self, error: &AppError) { self.end::<()>(Err(error)); }
-
-    fn end<T>(&mut self, outcome: Result<T, &AppError>)
-    where T: Serialize {
+    pub(crate) fn error(&mut self, error: &AppError) {
         self.close();
-        outcome.as_ref().err().into_iter().for_each(|error| self.note(format_args!("error: {error}")));
-        self.json.then(|| frame(FrameKind::Result, Document::of(outcome)));
+        self.note(format_args!("error: {error}"));
+        self.json.then(|| frame(FrameKind::Result, Document::<()>::of(Err(error))));
     }
 
     pub(crate) fn stdout(&mut self, bytes: &[u8]) { self.stdout.write(self.roots.as_ref(), io::stdout(), bytes, false); }
@@ -121,6 +116,8 @@ impl Stream {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(crate) fn result(document: impl Serialize) { frame(FrameKind::Result, Document::of(Ok(document))); }
 
 fn chunk(kind: FrameKind, bytes: &[u8]) {
     match str::from_utf8(bytes) {

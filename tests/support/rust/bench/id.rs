@@ -2,33 +2,19 @@ use core::fmt::{self, Display};
 
 use criterion::Throughput;
 
+use crate::must;
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 const BYTE_UNITS: [(u32, &str); 5] = [(0, "B"), (10, "KiB"), (20, "MiB"), (30, "GiB"), (40, "TiB")];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-pub trait Label {
-    fn parts(self) -> (Id, Throughput);
-}
-
-impl Label for (Id, Throughput) {
-    fn parts(self) -> (Id, Throughput) { self }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Size {
     Count { count: u64, unit: &'static str },
     Bytes(u64),
     Each { count: u64, unit: &'static str, bytes: u64 },
-}
-
-impl Size {
-    #[must_use]
-    pub const fn new(count: u64, unit: &'static str) -> Self { Self::Count { count, unit } }
-
-    #[must_use]
-    pub const fn each(count: u64, unit: &'static str, bytes: u64) -> Self { Self::Each { count, unit, bytes } }
 }
 
 impl Display for Size {
@@ -55,15 +41,21 @@ pub struct Id {
 impl Id {
     #[must_use]
     pub const fn new(operation: &'static str, regime: &'static str, size: Size) -> Self { Self { operation, regime, size } }
+
+    #[track_caller]
+    #[must_use]
+    pub fn count(operation: &'static str, regime: &'static str, count: impl TryInto<u64, Error: Display>, unit: &'static str) -> Self {
+        Self::new(operation, regime, Size::Count { count: must(count.try_into()), unit })
+    }
 }
 
-impl Label for Id {
-    fn parts(self) -> (Id, Throughput) {
-        let throughput = match self.size {
+impl From<Id> for (Id, Throughput) {
+    fn from(value: Id) -> Self {
+        let throughput = match value.size {
             Size::Count { count, .. } => Throughput::Elements(count),
             Size::Bytes(bytes) => Throughput::Bytes(bytes),
             Size::Each { count, bytes, .. } => Throughput::Bytes(count * bytes),
         };
-        (self, throughput)
+        (value, throughput)
     }
 }

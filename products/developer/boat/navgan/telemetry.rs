@@ -43,7 +43,7 @@ enum Outcome {
 }
 
 impl Outcome {
-    const fn exit(code: Option<i32>) -> Self {
+    const fn exit(code: Option<u8>) -> Self {
         match code {
             Some(0) => Self::Success,
             Some(_) => Self::Failure,
@@ -148,16 +148,15 @@ pub(crate) fn emit_run(record: &Record, launched: bool) {
 
 pub(crate) fn emit_supply(supplied: &Supplied<'_>) {
     with_exporter(&[Signal::Traces, Signal::Metrics], |providers, meter| {
-        let error = supplied.error.as_deref();
         Event {
             name: namespaced!("supply"),
             start: match supplied.start {
                 Started { member: true, .. } => "created",
                 Started { member: false, .. } => "none",
             },
-            outcome: error.map_or(Outcome::Success, |_| Outcome::EngineFailed),
+            outcome: supplied.error.map_or(Outcome::Success, |_| Outcome::EngineFailed),
             project: Some(supplied.project),
-            error,
+            error: supplied.error,
             ..
         }
         .emit(providers, supplied.timing, || {
@@ -183,7 +182,7 @@ pub(crate) fn emit_completion(completed: &Completion<'_>) {
     with_exporter(&[Signal::Traces], |providers, _| {
         let Completion { timing, call, exit_code, shards } = completed;
         let (name, start) = shards.as_ref().map_or((namespaced!("local"), "local"), |_| (namespaced!("shards"), "split"));
-        Event { name, start, outcome: Outcome::exit(Some(i32::from(*exit_code))), project: call.project.as_deref(), directory: call.workspace.as_deref(), .. }.emit(providers, *timing, || {
+        Event { name, start, outcome: Outcome::exit(Some(*exit_code)), project: call.project.as_deref(), directory: call.workspace.as_deref(), .. }.emit(providers, *timing, || {
             [
                 attribute!("shards", shards.as_ref().map(|shard| shard.shards.saturating_cast::<i64>())),
                 Some(KeyValue::new(namespaced!("exit_code"), i64::from(*exit_code))),

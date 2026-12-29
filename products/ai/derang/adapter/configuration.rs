@@ -31,7 +31,7 @@ use super::executable::{RUSTC, inspect_images, rustc_commit};
 #[cfg(target_os = "macos")]
 use super::target::AttachTarget;
 use super::target::{Start, Target};
-use super::{Adapter, Debugpy, Environment, Invocation, Language, Prepared, Transport, find_ancestor, merge};
+use super::{Debugpy, Environment, Invocation, Language, Prepared, Transport, find_ancestor, merge};
 use crate::errors::{DerangError, Fault};
 use crate::session::{HANDSHAKE, SourcePath};
 
@@ -55,6 +55,7 @@ pub(crate) enum Signing {
 pub(super) async fn adapter(
     start: &Start<Target>,
     mut environment: Environment,
+    [source, workspace]: [Utf8PathBuf; 2],
     places: &[&SourcePath],
     interpreter: Option<&Utf8Path>,
     binary: Option<&Utf8Path>,
@@ -91,10 +92,10 @@ pub(super) async fn adapter(
     .flatten()
     .map_or(Ok(()), Err)?;
 
-    let folders = iter::chain(binary.and_then(Utf8Path::parent), [environment.folder.as_path()]);
-    let marked = pin!(stream::iter(folders).then(|base| find_ancestor(base, ".git")).try_filter_map(|found| ready(Ok(found)))).try_next().await?;
-    let root = marked.unwrap_or_else(|| environment.folder.parent().map_or(&environment.root, |_| &environment.folder).clone());
-
+    let root = match binary.and_then(Utf8Path::parent) {
+        Some(base) if base != environment.folder => find_ancestor(base, ".git").await?.unwrap_or(source),
+        Some(_) | None => source,
+    };
     let handled = "process handle SIGUSR1 -p true -s false -n false".to_owned();
     let listed = places.iter().filter_map(|place| match place {
         SourcePath::File(file) => Some(format!("source list --file {file:?} --count 1")),
@@ -116,8 +117,8 @@ pub(super) async fn adapter(
             let matches_commit = |text: &str| text.lines().filter_map(|line| line.strip_prefix("commit-hash: ")).any(|version| Some(version) == commit.as_deref());
             let (rustup, rustc) = match &commit {
                 Some(_) => {
-                    let (manager, compiler) = tokio::join!(environment.has_program("rustup"), environment.has_program("rustc"));
-                    (manager?, compiler?)
+                    let (manager, compiler) = tokio::join!(environment.locate("rustup"), environment.locate("rustc"));
+                    (manager?.is_some(), compiler?.is_some())
                 }
                 None => (false, false),
             };
@@ -170,6 +171,7 @@ pub(super) async fn adapter(
         (Transport::Tcp(address), None)
     } else {
         let direct = |program: Utf8PathBuf| Invocation::new(program, iter::empty::<&str>());
+        let xcode = || Invocation::new("xcrun", ["lldb-dap"]);
         let (invocation, server, report) = match start.language {
             Language::Javascript => {
                 let server = environment.program("js-debug").await?;
@@ -190,18 +192,9 @@ pub(super) async fn adapter(
                 environment.variables.extend(["DNCDBG_STARTUP_TIMEOUT", "DNCDBG_DAP_REQUEST_TIMEOUT"].map(|name| (name.into(), limit.clone().into())));
                 (direct(environment.program("dncdbg").await?), None, None)
             }
-            Language::Cpp => {
-                let selected = environment.program("lldb-dap").await.map(direct);
-                let invocation = cfg_select! {
-                    target_os = "macos" => match selected {
-                        Err(DerangError::Fault(Fault::Missing { source: which::Error::CannotFindBinaryPath, .. })) => Ok(Invocation::new("xcrun", ["lldb-dap"])),
-                        selected => selected,
-                    },
-                    _ => selected,
-                }?;
-                (invocation, None, None)
-            }
-            Language::Swift => (Invocation::new("xcrun", ["lldb-dap"]), None, None),
+            Language::Cpp if cfg!(target_os = "macos") => (environment.locate("lldb-dap").await?.map_or_else(xcode, direct), None, None),
+            Language::Cpp => (direct(environment.program("lldb-dap").await?), None, None),
+            Language::Swift => (xcode(), None, None),
             Language::Rust => (direct(environment.program("codelldb").await?), None, None),
             Language::Extendscript => {
                 let helper: Utf8PathBuf = cfg_select! {
@@ -215,7 +208,7 @@ pub(super) async fn adapter(
                 (Invocation::new(helper, ["-e", started]), None, None)
             }
         };
-        (Transport::Process { invocation, server }, report)
+        (Transport::Process { invocation, environment, server }, report)
     };
 
     let request = match start.target {
@@ -223,6 +216,5 @@ pub(super) async fn adapter(
         Target::Attach(_) => StartDebuggingRequestArgumentsRequest::Attach,
     };
     let configuration = merge(base, &[json!({ "request": request, "type": profile.kind, profile.entry: start.stop_on_entry }), document, Value::Object(start.settings.clone())]);
-    let adapter = Adapter { environment, root, release: None };
-    Ok(Prepared { adapter, transport, arguments: StartDebuggingRequestArguments { configuration, request }, notice: missing.or(python) })
+    Ok(Prepared { roots: [root, workspace], on_detach: None, transport, arguments: StartDebuggingRequestArguments { configuration, request }, notice: missing.or(python) })
 }

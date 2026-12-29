@@ -91,7 +91,6 @@ where
     let (hierarchy, edges) = Hierarchy::build(&graph, node, edge, iter::empty(), iter::empty())?;
     let Hierarchy { nodes, titles, parents, .. } = &hierarchy;
     let (ranked, direct): (Vec<_>, Vec<_>) = edges.into_iter().partition(|&(_, source, target, _)| hierarchy.linked(source, target));
-    let non_cluster = hierarchy.endpoints(&graph, ranked.iter().flat_map(|&(_, source, target, _)| [source, target]));
     let mut layered = Graph::<NodeLabel, EdgeLabel, GraphLabel>::new(GraphOptions { multigraph: true, compound: true, directed: true });
     let defaults = GraphLabel::default();
     layered.set_graph(GraphLabel {
@@ -130,10 +129,9 @@ where
         EdgeLabel { width, height, labelpos: labelpos.unwrap_or(edge_defaults.labelpos), labeloffset: labeloffset.map_or(edge_defaults.labeloffset, f64::from), ..edge_defaults }
     };
     let ranked = ranked
-        .iter()
-        .copied()
-        .filter_map(|entry @ (index, source, target, Edge { label, minlen, weight, .. })| {
-            let (tail, head) = (non_cluster(source), non_cluster(target));
+        .into_iter()
+        .map(hierarchy.endpoints(&graph))
+        .filter_map(|(entry @ (index, _, _, Edge { label, minlen, weight, .. }), tail, head)| {
             let label = EdgeLabel { minlen, weight: f64::from(weight), ..label.map_or_default(edge_label) };
             let name = Some(index.index().format_into(&mut NumBuffer::new()).into());
             layered.set_edge_by_ix(slots[&tail], slots[&head], name, label).map(|slot| (entry, tail, head, slot))
@@ -146,7 +144,7 @@ where
     let frames = slots.into_iter().filter_map(|(index, slot)| placed(slot).map(|frame| (index, (frame, title_slots.get(&index).copied().and_then(placed))))).collect::<HashMap<_, _>>();
 
     let shaped = |member: NodeIndex| frames.get(&member).zip(nodes.get(&member)).map(|(&(frame, _), &Node { shape, .. })| (frame, shape));
-    let outlines = ranked.iter().flat_map(|&((_, source, target, _), ..)| [source, target]).unique().map(|index| (index, OnceCell::new())).collect::<HashMap<_, _>>();
+    let outlines = ranked.iter().flat_map(|&((_, source, target, _), ..)| [source, target]).map(|index| (index, OnceCell::new())).collect::<HashMap<_, _>>();
     let outline = |member| {
         let (frame, shape) = shaped(member)?;
         Some(outlines.get(&member)?.get_or_init(|| shape.outline(frame)))
@@ -162,15 +160,14 @@ where
             LabelPos::R => shift,
         }
     };
-    let spread = offsets(layered.graph().edgesep, &direct);
-    let clipped = |points: &[Point], source: &BezPath, target: &BezPath| {
+    let clipped = |points: Vec<Point>, source: &BezPath, target: &BezPath| {
         let crossed = |boundary: &BezPath, outside: usize, inside: Option<usize>| {
             points.get(outside).zip(inside.and_then(|inside| points.get(inside))).and_then(|(&outer, &inner)| crossing(boundary, Line::new(outer, inner)))
         };
         match (points.iter().position(|&point| !source.contains(point)), points.iter().rposition(|&point| !target.contains(point))) {
             (Some(exit), Some(entry)) if exit <= entry =>
                 iter::chain(crossed(source, exit, exit.checked_sub(1)), points.get(exit..=entry).into_iter().flatten().copied()).chain(crossed(target, entry, entry.checked_add(1))).collect(),
-            (Some(_) | None, Some(_) | None) => points.to_vec(),
+            (Some(_) | None, Some(_) | None) => points,
         }
     };
     let routes = ranked
@@ -183,16 +180,15 @@ where
             Some((
                 index,
                 (
-                    interpolation.path(&clipped(&points, outline(source)?, outline(target)?)),
+                    interpolation.path(&clipped(points, outline(source)?, outline(target)?)),
                     label.zip(laid.x.zip(laid.y)).map(|(Label { extent, .. }, center)| Rect::from_center_size(center, extent.into_inner())),
                 ),
             ))
         })
-        .chain(direct.iter().filter_map(|&(index, source, target, Edge { label, interpolation, .. })| {
+        .chain(offsets(layered.graph().edgesep, direct).filter_map(|(index, source, target, Edge { label, interpolation, .. }, offset)| {
             let ((source_frame, source_shape), (target_frame, target_shape)) = shaped(source).zip(shaped(target))?;
             let extent = label.map(|Label { extent, .. }| extent);
-            let (path, rect) =
-                route((source_frame, source_shape, None), (target_frame, target_shape, None), (CurveStyle::Straight, *spread.get(&index)?), hierarchy.nesting(source, target), interpolation, extent);
+            let (path, rect) = route((source_frame, source_shape, None), (target_frame, target_shape, None), (CurveStyle::Straight, offset), hierarchy.nesting(source, target), interpolation, extent);
             Some((
                 index,
                 (path, match (rect, label) {

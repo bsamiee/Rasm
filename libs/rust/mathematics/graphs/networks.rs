@@ -5,6 +5,7 @@ use indexmap::IndexSet;
 use itertools::Itertools as _;
 use leiden_rs::LeidenError;
 use nonempty_collections::NEVec;
+use petgraph::graphmap::{NodeTrait, UnGraphMap};
 use petgraph::visit::{EdgeRef as _, GraphBase, GraphProp, IntoEdgeReferences, IntoNodeIdentifiers};
 use typed_floats::InvalidNumber;
 use validated::Validated;
@@ -72,4 +73,18 @@ impl<G: Network> Topology<G> {
     }
 
     fn locate(&self, node: G::NodeId) -> Validated<usize, Refusal<G::NodeId>> { self.nodes.get_index_of(&node).ok_or(Refusal::Missing(node)).into() }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn undirected<N, W>(nodes: impl IntoIterator<Item = N>, links: impl IntoIterator<Item = ([N; 2], W)>) -> UnGraphMap<N, W>
+where N: NodeTrait {
+    let nodes = nodes.into_iter();
+    let links = links.into_iter().sorted_unstable_by_key(|&(ends, _)| ends);
+    let mut graph = UnGraphMap::with_capacity(nodes.size_hint().0, links.len());
+    nodes.for_each(|node| {
+        graph.add_node(node);
+    });
+    graph.extend(links.map(|([from, to], weight)| (from, to, weight)));
+    graph
 }

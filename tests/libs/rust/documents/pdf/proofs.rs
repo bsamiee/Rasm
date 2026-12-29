@@ -18,7 +18,7 @@ use rasm_pdf::{Document, PdfError, Subject};
 use rstest::rstest;
 
 use crate::errors::Failure;
-use crate::fixtures::{cmyk_intent, raster, raw_pages, raw_pdf};
+use crate::fixtures::{RAW_SIZE, cmyk_intent, configured_pdf, raster, raw_pages, raw_pdf};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -153,13 +153,9 @@ fn render_into_reuses_storage_and_fits_thumbnails_in_physical_coordinates() -> R
 
 #[test]
 fn tiles_locate_every_sample_in_fractional_rotated_crop() -> Result<(), Failure> {
-    let mut writer = Pdf::new();
-    let mut ids = Ref::new(1);
-    let (tree, _) = raw_pages(&mut writer, &mut ids, [200.0, 100.0], [b"0.8 0.2 0.1 rg 30 30 100 20 re f"], |_, page| {
+    let document = configured_pdf(RAW_SIZE, [b"0.8 0.2 0.1 rg 30 30 100 20 re f"], |_, page| {
         page.crop_box(pdf_writer::Rect::new(25.0, 12.0, 160.0, 80.0)).rotate(90).user_unit(2.0);
     })?;
-    writer.catalog(ids.bump()).pages(tree);
-    let document = Document::new(writer.finish(), None)?;
     let tile = const { NonZero::new(37).unwrap() };
     let options = Raster { tile, ..raster(144.0)? };
     let mut renderer = Renderer::new(&document, &options)?;
@@ -233,13 +229,9 @@ fn adjacent_viewport_tiles_replay_one_interpretation() -> Result<(), Failure> {
 
 #[test]
 fn enormous_pages_can_be_sampled_without_allocating_the_sheet() -> Result<(), Failure> {
-    let mut writer = Pdf::new();
-    let mut ids = Ref::new(1);
-    let (tree, _) = raw_pages(&mut writer, &mut ids, [200.0, 100.0], [b""], |_, page| {
+    let document = configured_pdf(RAW_SIZE, [b""], |_, page| {
         page.user_unit(1000.0);
     })?;
-    writer.catalog(ids.bump()).pages(tree);
-    let document = Document::new(writer.finish(), None)?;
     let options = Raster { tile: const { NonZero::new(64).unwrap() }, ..raster(72.0)? };
     let mut renderer = Renderer::new(&document, &options)?;
     let tile = renderer.tiles(0, None)?.next().ok_or(core::panic::Location::caller())??;
@@ -257,11 +249,7 @@ fn enormous_pages_can_be_sampled_without_allocating_the_sheet() -> Result<(), Fa
 #[test]
 fn masked_differences_map_changed_pixels_from_unequal_sheets_to_points() -> Result<(), Failure> {
     let before = raw_pdf([b""])?;
-    let mut writer = Pdf::new();
-    let mut ids = Ref::new(1);
-    let (tree, _) = raw_pages(&mut writer, &mut ids, [250.0, 100.0], [b"0 g 210 50 10 10 re f 230 50 10 10 re f"], |_, _| {})?;
-    writer.catalog(ids.bump()).pages(tree);
-    let after = Document::new(writer.finish(), None)?;
+    let after = configured_pdf([250.0, 100.0], [b"0 g 210 50 10 10 re f 230 50 10 10 re f"], |_, _| {})?;
     let raster = raster(144.0)?;
     let diff = DiffOptions { threshold: 0.0, cluster_distance: Some(1), emit_diff_image: true, ..DiffOptions::default() };
     let comparison = Comparison {

@@ -1,15 +1,16 @@
 use core::iter;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use arrow::array::{Array as _, ArrayRef, DictionaryArray, Int64Array, LargeListArray, StructArray};
 use arrow::buffer::OffsetBuffer;
-use arrow::datatypes::{DataType, Field, Fields, Int32Type, Schema, SchemaRef};
+use arrow::datatypes::{DataType, Field, Fields, Int32Type, Schema};
 use arrow::record_batch::RecordBatch;
 use itertools::Itertools as _;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
 use rasm_arrow::Record;
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, must};
+use rasm_arrow::columns::Column as _;
+use rasm_bench::{Case, Id, Refuse as _, Refused, must};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::Xxh3;
@@ -38,21 +39,14 @@ pub(super) trait Reading: Record + PartialEq + Serialize + DeserializeOwned + 's
 
     fn label(operation: &'static str, count: u32) -> Id {
         let regime = Self::schema().fields().iter().find(|field| field.data_type().is_nested()).map_or("flat", |_| "nested");
-        Id::new(operation, regime, Size::new(u64::from(count), "rows"))
+        Id::count(operation, regime, count, "rows")
     }
 }
 
-#[derive(PartialEq, Deserialize, Serialize)]
+#[derive(PartialEq, Deserialize, Serialize, Record)]
 pub(super) struct Metered {
     energy_wh: i64,
     label: Option<String>,
-}
-
-impl Record for Metered {
-    fn schema() -> SchemaRef {
-        static SCHEMA: LazyLock<SchemaRef> = LazyLock::new(|| Arc::new(Schema::new(vec![Field::new("energy_wh", DataType::Int64, false), Field::new("label", DataType::Utf8, true)])));
-        Arc::clone(&SCHEMA)
-    }
 }
 
 impl Reading for Metered {
@@ -68,29 +62,16 @@ impl Reading for Metered {
     }
 }
 
-#[derive(PartialEq, Deserialize, Serialize)]
+#[derive(PartialEq, Deserialize, Serialize, Record)]
 struct Location {
     level: i64,
     zone: Option<String>,
 }
 
-impl Location {
-    fn fields(zone: DataType) -> Fields { Fields::from(vec![Field::new("level", DataType::Int64, false), Field::new("zone", zone, true)]) }
-}
-
-#[derive(PartialEq, Deserialize, Serialize)]
+#[derive(PartialEq, Deserialize, Serialize, Record)]
 pub(super) struct Profiled {
     location: Location,
     samples: Vec<i64>,
-}
-
-impl Record for Profiled {
-    fn schema() -> SchemaRef {
-        static SCHEMA: LazyLock<SchemaRef> = LazyLock::new(|| {
-            Arc::new(Schema::new(vec![Field::new_struct("location", Location::fields(DataType::Utf8), false), Field::new_list("samples", Field::new_list_field(DataType::Int64, false), false)]))
-        });
-        Arc::clone(&SCHEMA)
-    }
 }
 
 impl Reading for Profiled {
@@ -109,7 +90,8 @@ impl Reading for Profiled {
     fn columns(readings: &[Self]) -> [ArrayRef; 2] {
         let levels = Int64Array::from_iter_values(readings.iter().map(|row| row.location.level));
         let zones = readings.iter().map(|row| row.location.zone.as_deref()).collect::<DictionaryArray<Int32Type>>();
-        let location = StructArray::new(Location::fields(zones.data_type().clone()), vec![Arc::new(levels), Arc::new(zones)], None);
+        let fields = Fields::from(vec![i64::field("level"), Field::new("zone", zones.data_type().clone(), true)]);
+        let location = StructArray::new(fields, vec![Arc::new(levels), Arc::new(zones)], None);
         let offsets = OffsetBuffer::from_lengths(readings.iter().map(|row| row.samples.len()));
         let mut values = Vec::with_capacity(must(usize::try_from(offsets.last())));
         values.extend(readings.iter().flat_map(|row| row.samples.iter().copied()));

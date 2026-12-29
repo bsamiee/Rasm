@@ -61,6 +61,10 @@ pub struct Formula {
 }
 
 impl Formula {
+    pub fn new<'name>(expression: &str, bindings: impl IntoIterator<Item = (&'name str, FieldId)>) -> Self {
+        Self { expression: expression.to_owned(), bindings: bindings.into_iter().map(|(name, field)| (name.to_owned(), field)).collect() }
+    }
+
     pub fn compile(&self) -> Result<Compiled, FormulaError> {
         let ast = parse_diagnostic(&self.expression)?;
         load_builtins();
@@ -94,15 +98,9 @@ impl Compiler {
             }
             ASTNodeType::Reference { original, .. } => Err(FormulaError::Input { name: original.clone(), reason: ReferenceError::Reference }),
             ASTNodeType::UnaryOp { expr, .. } => self.visit(expr, locals),
-            ASTNodeType::BinaryOp { left, right, .. } => {
-                self.visit(left, locals)?;
-                self.visit(right, locals)
-            }
+            ASTNodeType::BinaryOp { left, right, .. } => [left, right].into_iter().try_for_each(|item| self.visit(item, locals)),
             ASTNodeType::Function { name, args } => self.visit_function(name, args, locals),
-            ASTNodeType::Call { callee, args } => {
-                self.visit(callee, locals)?;
-                args.iter().try_for_each(|arg| self.visit(arg, locals))
-            }
+            ASTNodeType::Call { callee, args } => core::iter::once(callee.as_ref()).chain(args).try_for_each(|arg| self.visit(arg, locals)),
             ASTNodeType::Array(rows) => rows.iter().flatten().try_for_each(|item| self.visit(item, locals)),
             ASTNodeType::Literal(_) | ASTNodeType::Omitted => Ok(()),
         }

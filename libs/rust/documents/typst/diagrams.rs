@@ -13,7 +13,7 @@ use typst_kit::fonts::FontStore;
 use self::image::SankeyLabels;
 use self::show::Session;
 use self::source::{diagnostic, identify};
-use crate::files::{Storage, without_bom};
+use crate::files::{Storage, slot, without_bom};
 use crate::{Document, Project, TypstError};
 
 // --- [MODULES] -------------------------------------------------------------------------
@@ -80,8 +80,7 @@ impl Compiler {
             Some(_) => render(),
             None => {
                 control.checkpoint().map_err(RenderError::from)?;
-                let existing = self.cache.read().get(source).cloned();
-                let slot = existing.unwrap_or_else(|| self.cache.write().entry(Str::from(source)).or_default().clone());
+                let slot = slot(&self.cache, source, Str::from);
                 let outcome = match slot.get_or_try_init(|| {
                     let diagram = render().map_err(Err)?;
                     let context = diagram.svg.evidence().operation_context();

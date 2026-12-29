@@ -10,7 +10,7 @@ use super::exchange::{self, CancelProbe, CancelState, Event, Exchange, Job, Sink
 use super::mirror::Reconnect;
 use crate::errors::AppError;
 use crate::runner::Host;
-use crate::transport::{TransferError, output};
+use crate::transport::{self, TransferError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -39,8 +39,8 @@ impl Follow<'_> {
             _ if last.cancelled || self.cancel.state() != CancelState::None => {
                 let args = arguments("cancel-run", [("nonce", Some(self.nonce.to_owned()))]);
                 let step = "cancelling the run";
-                output(self.host.command(&args, None), &[], step, Duration::from_secs(30))
-                    .and_then(|ran| ran.status.success().ok_or_else(|| TransferError::Ssh { step: step.to_owned(), status: ran.status, stderr: crate::transport::text(&ran.stderr) }))
+                transport::output(self.host.command(&args, None), &[], step, Duration::from_secs(30))
+                    .and_then(|ran| transport::completed(&ran, step))
                     .unwrap_or_else(|error| self.sink.note(format_args!("{}", Report::new(error))));
                 Ok(Exchange { cancelled: true, ..last })
             }

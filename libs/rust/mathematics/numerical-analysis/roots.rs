@@ -147,12 +147,9 @@ where F: Fn(f64) -> Result<f64, AnalysisError> {
             ConstraintSolveError::Evaluation(error) => error,
             source => AnalysisError::Root { bracket, source: RootSource::Basin(Box::new(source)) },
         })
-        .and_then(|result| {
-            let incumbent = result.state.best().map(|(&param, least)| (param, least));
-            match (result.report.termination.is_converged(), incumbent) {
-                (true, Some(found)) => Ok(found),
-                (true, None) | (false, _) => Err(AnalysisError::SearchStopped { bracket, report: result.report }),
-            }
+        .and_then(|result| match result.state.best() {
+            Some((&param, least)) if result.report.termination.is_converged() => Ok((param, least)),
+            _ => Err(AnalysisError::SearchStopped { bracket, report: result.report }),
         })
 }
 

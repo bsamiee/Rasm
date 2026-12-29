@@ -2,7 +2,6 @@ use geo::{BoundingRect, GeodesicArea as _, LinesIter as _, Validation as _};
 use geo_types::{Line, MultiPolygon, Point, Rect};
 use geographiclib_rs::{Geodesic, InverseGeodesic as _};
 use itertools::{Either, Itertools as _};
-use nonempty_collections::NEVec;
 use serde::{Deserialize, Serialize};
 use serde_core::Serializer;
 use uom::si::angle::degree;
@@ -73,14 +72,8 @@ impl TryFrom<MultiPolygon<f64>> for Boundary {
                 seam.map2(nonzero, |(), polygon_area| polygon_area)
             })
             .sum::<Validated<f64, _>>();
-        let mut defects = value.lines_iter().map(|line| Point(line.start)).filter(|&point| Position::from_point(point).is_none()).map(GeometryDefect::Geographic).collect_vec();
-        value
-            .visit_validation::<!>(Box::new(|defect| {
-                defects.push(GeometryDefect::Geometry(defect));
-                Ok(())
-            }))
-            .unwrap_or_else(|never| match never {});
-        let valid = NEVec::try_from_vec(defects).map_or(Validated::Good(()), Validated::Fail);
+        let geographic = value.lines_iter().map(|line| Point(line.start)).filter(|&point| Position::from_point(point).is_none()).map(GeometryDefect::Geographic);
+        let valid = geographic.chain(value.validation_errors().into_iter().map(GeometryDefect::Geometry)).map(Err::<(), _>).collect::<Validated<(), _>>();
         Validated::from(value.bounding_rect().ok_or(GeometryDefect::Empty))
             .map3(valid, area, |bounds, (), area| {
                 let sides: (Vec<_>, Vec<_>) = value.lines_iter().filter(meridian).partition_map(|line| {

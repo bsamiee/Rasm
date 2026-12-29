@@ -23,14 +23,15 @@ fn report_renders_nested_multiline_rows_facts_and_calls() -> Result<(), Failure>
 #[test]
 fn report_prunes_by_cut_level_and_appends_overflow_notice_past_budget() -> Result<(), Failure> {
     let detail = "x".repeat(400);
-    let rows = (0..25).map(|idx| {
+    let indices = 0..25;
+    let rows = indices.clone().map(|idx| {
         let low = Row::new([format_args!("low {idx}")]).value(&detail).cut(0);
         let mid = Row::new([format_args!("mid {idx}")]).value("kept").cut(1);
         Row::new([format_args!("row {idx}")]).rows([low, mid])
     });
     let (_, pruned) = completed_text(Report::from_iter(rows))?;
     assert!(!pruned.lines().any(|line| line.starts_with("  low ")), "all cut-level 0 rows pruned to fit budget");
-    assert_equal(pruned.lines().filter(|line| line.starts_with("  mid ")), (0..25).map(|idx| format!("  mid {idx}: kept")));
+    assert_equal(pruned.lines().filter(|line| line.starts_with("  mid ")), indices.map(|idx| format!("  mid {idx}: kept")));
     assert!(pruned.chars().count() <= Report::DEFAULT_BUDGET, "pruned output fits inside the default character budget");
 
     let multibyte = "λ".repeat(300);
@@ -52,7 +53,8 @@ fn row_page_cuts_off_at_budget_and_handles_empty_input() {
     let detail = "z".repeat(300);
     let entries = (0..50).map(|idx| (idx, Row::new([format_args!("entry {idx}")]).value(&detail)));
     let (paged, last) = Row::new(["items"]).page(Report::DEFAULT_BUDGET, entries, make_call);
-    assert_eq!(last, Some(18), "the 20th row would exceed the budget");
-    assert_equal(paged.rows.iter().map(|row| row.head.as_str()), (0..19).map(|idx| format!("entry {idx}")));
+    let shown = 0..19;
+    assert_eq!(last, shown.clone().last(), "the 20th row would exceed the budget");
+    assert_equal(paged.rows.iter().map(|row| row.head.as_str()), shown.map(|idx| format!("entry {idx}")));
     assert_eq!(paged.call.map(|call| call.arguments), Some(object(json!({"after": last}))), "page call carries last cursor");
 }

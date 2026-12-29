@@ -7,7 +7,7 @@ use itertools::{Itertools as _, iproduct};
 use nalgebra::Point3;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, digest, must};
 use rasm_site::Position;
 use rasm_site::boundary::Boundary;
 use rasm_site::crs::{Context, Crs};
@@ -54,7 +54,7 @@ pub(super) fn position() -> Position {
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     Case::new(
         [10_000, 1_000_000],
-        |points| Id::new("scale-factors", "utm", Size::new(points, "points")),
+        |points| Id::count("scale-factors", "utm", points, "points"),
         |points| {
             let projection = must(Crs::universal(position()).projection(Context::default()));
             let mut rng = ChaCha8Rng::seed_from_u64(points);
@@ -104,7 +104,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     )
     .chain(Case::new(
         iproduct!(Placement::VARIANTS, [100_u32, 10_000]),
-        |(&placement, vertices)| Id::new("survey", placement.into(), Size::new(u64::from(vertices), "vertices")),
+        |(&placement, vertices)| Id::count("survey", placement.into(), vertices, "vertices"),
         |(&placement, vertices)| {
             let [center_longitude, center_latitude] = ORIGIN;
             let (meridian, first, wrapped) = match placement {

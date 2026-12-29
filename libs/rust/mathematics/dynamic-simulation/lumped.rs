@@ -1,6 +1,5 @@
 use core::iter;
 use std::borrow::Cow;
-use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
 
 use diffsol::{
@@ -239,7 +238,7 @@ pub struct Instance {
 impl Instance {
     pub fn new(network: Network, initial: Vec<ThermodynamicTemperature>, method: Method, options: Options) -> Result<Self, DynamicsError> {
         let options = settings(&network, &initial, options)?;
-        let outputs = options.sensors.iter().copied().collect::<HashSet<_>>();
+        let outputs = options.sensors.into_iter().sorted_unstable().dedup();
         let temperature = |reference, causality| Port {
             name: format!("temperature of node {reference}"),
             causality,
@@ -261,13 +260,18 @@ impl Instance {
                     start: Some(Power::ZERO.get::<watt>()),
                 },
             })
-            .chain(network.graph.node_indices().filter(|node| outputs.contains(node)).map(|node| temperature(node.index(), Causality::Output)))
+            .chain(outputs.map(|node| temperature(node.index(), Causality::Output)))
             .collect();
         let problem = transient(Cow::Owned(network), Cow::Owned(initial), Time::ZERO, Box::new(|_, _| ()), Box::new(|_, _| ()), Options { sensors: Vec::new(), ..options })?;
         Ok(Self { problem, method, ports })
     }
 
     pub(crate) fn set(&self, references: &[usize], values: &[f64]) { self.problem.eqn.set_inputs(references, values); }
+
+    pub(crate) fn output(&self, reference: usize) -> Option<&Port> {
+        let outputs = &self.ports[self.problem.eqn.network.graph.node_count()..];
+        outputs.get(outputs.partition_point(|port| port.reference < reference)).filter(|port| port.reference == reference)
+    }
 
     pub(crate) fn initialize(&mut self, time: Time, (incoming, inputs): (&[usize], &[f64]), (outgoing, outputs): (&[usize], &mut [f64])) -> Result<(), DynamicsError> {
         self.set(incoming, inputs);

@@ -129,7 +129,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         };
 
         let compared = match expr.kind {
-            ExprKind::Match(scrutinee, arms, MatchSource::Normal) if is_text(cx, typeck.expr_ty(scrutinee)) => {
+            ExprKind::Match(scrutinee, arms, MatchSource::Normal | MatchSource::Postfix) if is_text(cx, typeck.expr_ty(scrutinee)) => {
                 let tagged = arms.iter().filter_map(|arm| Some((literals(arm.pat)?, arm.body))).collect::<Vec<_>>();
                 tagged.iter().any(|(_, body)| !decoded(body)).then(|| (scrutinee, tagged.into_iter().flat_map(|(tags, _)| tags).collect()))
             }

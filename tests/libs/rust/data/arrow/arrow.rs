@@ -1,4 +1,4 @@
-#![feature(array_try_map, default_field_values, iter_next_chunk)]
+#![feature(array_try_map, default_field_values, iter_next_chunk, macro_derive)]
 
 // --- [MODULES] -------------------------------------------------------------------------
 

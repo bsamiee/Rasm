@@ -200,22 +200,14 @@ fn compose_resolves_cross_sheet_references_and_wipes_model_behind_visible_annota
     let view_intervals = [(0.0, view_only_mask.x0), (view_only_mask.x1, 40.0)];
     let print_intervals = [(0.0, print_only_mask.x0), (print_only_mask.x1, 40.0)];
     usages.iter().try_for_each(|&usage| {
-        let [model_layer] = model
-            .iter()
-            .filter(|layer| match usage {
-                Usage::Print => layer.print == Visibility::Visible,
-                Usage::View => layer.view == Visibility::Visible,
-            })
-            .collect_array()
-            .ok_or(Location::caller())?;
         let intact = [(0.0, 40.0)];
         let (expected_visibility, expected_view_intervals, expected_print_intervals) = match usage {
             Usage::Print => ((Visibility::Visible, Visibility::Hidden), intact.as_slice(), print_intervals.as_slice()),
             Usage::View => ((Visibility::Hidden, Visibility::Visible), view_intervals.as_slice(), intact.as_slice()),
         };
-        assert_eq!((model_layer.print, model_layer.view), expected_visibility);
+        let [model_layer] = model.iter().filter(|layer| (layer.print, layer.view) == expected_visibility).collect_array().ok_or(Location::caller())?;
         assert_wiped(&model_layer.elements, 20.0, &[(0.0, visible_mask.x0), (visible_mask.x1, 40.0)]);
-        assert_wiped(&model_layer.elements, 50.0, &[(0.0, 40.0)]);
+        assert_wiped(&model_layer.elements, 50.0, &intact);
         assert_wiped(&model_layer.elements, 80.0, expected_view_intervals);
         assert_wiped(&model_layer.elements, 95.0, expected_print_intervals);
         Ok::<_, Failure>(())

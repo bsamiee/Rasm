@@ -1,7 +1,6 @@
 use core::cell::Cell;
 use core::iter;
 use core::num::NonZero;
-use core::ops::ControlFlow;
 use core::time::Duration;
 use std::io;
 use std::path::Path;
@@ -45,7 +44,7 @@ async fn echoed(folder: &Path, payload: &[u8]) -> io::Result<(ExitStatus, Option
         .reap(
             GRACE,
             async {
-                sleep(Duration::from_secs(30)).await;
+                sleep(super::RESPONSE_LIMIT).await;
                 GRACE
             },
             reading,
@@ -88,12 +87,11 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
             let capacity = usize::try_from(bytes).or_refuse("text length fits in memory")?;
             let mut text = Vec::with_capacity(capacity);
             _ = iter::repeat(()).try_for_each(|()| {
-                (text.len() < capacity).then_some(()).map_or(ControlFlow::Break(()), ControlFlow::Continue)?;
                 let (length, returned) = (random.random_range(lengths.clone()), random.random_bool(0.5));
                 let end = text.len() + length;
                 text.resize_with(end.min(capacity), || random.random_range(b'a'..=b'z'));
                 text.extend(iter::chain(returned.then_some(b'\r'), *b"\n").take(capacity.saturating_sub(end)));
-                ControlFlow::Continue(())
+                (text.len() < capacity).then_some(())
             });
             let kept = usize::try_from(LIMIT).or_refuse("line limit fits in memory")?;
             let expected = text.split_inclusive(|&byte| byte == b'\n').fold(Tally::default(), |summary, piece| {
@@ -114,7 +112,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     .chain(Case::awaited(
         || Builder::new_current_thread().enable_all().build(),
         iproduct!([1, 8], [4 << 10, 1 << 20]),
-        |(children, bytes)| Id::new("spawn-reap", "default", Size::each(children, "children", bytes)),
+        |(children, bytes)| Id::new("spawn-reap", "default", Size::Each { count: children, unit: "children", bytes }),
         async |(children, bytes)| {
             let length = usize::try_from(bytes).or_refuse("payload length fits in memory")?;
             (0..children)

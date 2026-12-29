@@ -20,7 +20,7 @@ nonempty-collections.workspace = true
 proptest.workspace             = true
 rasm-files.workspace           = true
 rasm-settings                  = { workspace = true, features = ["async"] }
-rasm-testing.workspace         = true
+rasm-testing                   = { workspace = true, features = ["scope"] }
 rstest.workspace               = true
 serde.workspace                = true
 serde_path_to_error.workspace  = true

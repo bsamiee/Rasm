@@ -186,8 +186,9 @@ impl<A> TryFrom<ResourceRouter<A>> for Resources<A> {
 impl<A> Resources<A> {
     pub(super) fn resolve<T>(&self, uri: &str, handler: impl FnOnce(&dyn Route<A>, &str) -> Result<T, RouterError>) -> Result<T, McpError> {
         let refuse = || McpError::ResourceNotFound { uri: uri.to_owned() };
-        let (route, variables) = self.declared.get(uri).map_or_else(
-            || -> Result<_, McpError> {
+        match self.declared.get(uri) {
+            Some((_, route)) => Ok(handler(route.as_ref(), "")?),
+            None => {
                 let (path, query) = uri.split_once('?').unzip();
                 let matchit::Match { value: (route, literals, names), params } = self.patterns.at(path.unwrap_or(uri)).map_err(|matchit::MatchError::NotFound| refuse())?;
                 let pairs = LazyCell::new(|| query.into_iter().flat_map(|query| form_urlencoded::parse(query.as_bytes())).collect_vec());
@@ -210,11 +211,9 @@ impl<A> Resources<A> {
                         Ok(())
                     })
                     .map_err(|source| RouterError::Encoding { uri: uri.to_owned(), source })?;
-                Ok((route, variables.finish()))
-            },
-            |(_, route)| Ok((route, String::new())),
-        )?;
-        Ok(handler(route.as_ref(), &variables)?)
+                Ok(handler(route.as_ref(), &variables.finish())?)
+            }
+        }
     }
 }
 
@@ -228,14 +227,14 @@ fn translate(template: &str) -> Result<(String, Vec<(String, String)>, HashSet<S
     }
 
     let refused = |expression: &str| DeclarationError::Template { template: template.to_owned(), expression: expression.to_owned() };
-    let (head, body) = template.split_once('{').unzip();
-    let head = head.unwrap_or(template);
+    let mut pieces = template.split('{');
+    let head = pieces.next().unwrap_or(template);
     (!head.contains('}')).ok_or_else(|| refused(head))?;
     let (prefix, initial_query) = head.split_once('?').unzip();
     let required = initial_query.into_iter().flat_map(|pairs| form_urlencoded::parse(pairs.as_bytes()).into_owned()).collect_vec();
     let start = (prefix.unwrap_or(head).to_owned(), required, HashSet::new(), initial_query.map_or(Part::Path, |_| Part::Query));
 
-    let (pattern, literals, variables, _) = body.into_iter().flat_map(|tail| tail.split('{')).try_fold(start, |(mut pattern, mut literals, mut variables, part), piece| {
+    let (pattern, literals, variables, _) = pieces.try_fold(start, |(mut pattern, mut literals, mut variables, part), piece| {
         let (expression, literal) = piece.split_once('}').ok_or_else(|| refused(piece))?;
         (!literal.contains('}')).ok_or_else(|| refused(literal))?;
         let mut characters = expression.chars();

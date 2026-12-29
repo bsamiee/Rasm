@@ -35,21 +35,29 @@ pub struct Registration {
 }
 
 impl Registration {
-    pub(super) fn pages(self, sources: [&Document; 2]) -> Result<[(&Page<'_>, Affine, Rect); 2], PdfError> {
+    pub(super) fn resolve(self, sources: [&Document; 2]) -> Result<([Frame<'_>; 2], Rect), PdfError> {
         let [first, second] = [0, 1].map(|part| {
             let resolved = sources[part].page(self.pages[part]).and_then(|page| {
                 let (display, size) = frame(page);
                 let transform = *rasm_drawing::Placement::try_new(self.transforms[part])?;
                 let placement = *rasm_drawing::Placement::try_new(transform * display)?;
                 let bounds = area(transform.transform_rect_bbox(size.to_rect()))?;
-                Ok((page, placement, bounds))
+                Ok(Frame { page, placement, bounds, size })
             });
             Validated::from(resolved).map_err(Subject::Part(part).located())
         });
-        first.map2(second, |before, after| [before, after]).ok().map_err(PdfError::from)
+        let frames = first.map2(second, |before, after| [before, after]).ok()?;
+        let window = visible(frames[0].bounds.union(frames[1].bounds), self.area)?;
+        Ok((frames, window))
     }
+}
 
-    pub(super) fn window(self, [before, after]: [Rect; 2]) -> Result<Rect, PdfError> { visible(before.union(after), self.area) }
+#[derive(Clone, Copy)]
+pub(super) struct Frame<'document> {
+    pub(super) page: &'document Page<'document>,
+    pub(super) placement: Affine,
+    pub(super) bounds: Rect,
+    size: Size,
 }
 
 #[derive(Debug, Clone)]
@@ -98,9 +106,10 @@ pub fn overlay(sources: [&Document; 2], registrations: impl IntoIterator<Item = 
     let mut registrations = registrations.into_iter().peekable();
     registrations.peek().ok_or(PdfError::NoPagePairs)?;
     let sheets = registrations.map(|registration| {
-        let pages = registration.pages(sources)?;
-        let window = area(registration.window(pages.map(|(_, _, bounds)| bounds))?)?;
-        Ok((registration, pages.map(|(page, ..)| frame(page).1), window))
+        let (frames, window) = registration.resolve(sources)?;
+        let size = area(window)?.size();
+        let transforms = registration.transforms.map(|transform| transform.then_translate(-window.origin().to_vec2()));
+        Ok((Registration { transforms, ..registration }, frames.map(|frame| frame.size), size))
     });
     match appearance {
         Overlay::Tinted(colors) => tinted(sources, sheets, colors),
@@ -108,17 +117,13 @@ pub fn overlay(sources: [&Document; 2], registrations: impl IntoIterator<Item = 
     }
 }
 
-fn layered(sources: [&Document; 2], sheets: impl Iterator<Item = Result<(Registration, [Size; 2], Rect), PdfError>>, groups: [Group; 2]) -> Result<Document, PdfError> {
+fn layered(sources: [&Document; 2], sheets: impl Iterator<Item = Result<(Registration, [Size; 2], Size), PdfError>>, groups: [Group; 2]) -> Result<Document, PdfError> {
     let layouts = sheets
         .map(|sheet| {
-            let (registration, _, window) = sheet?;
-            let placements = [0, 1].map(|part| Placement {
-                source: (sources[part], registration.pages[part]),
-                transform: registration.transforms[part].then_translate(-window.origin().to_vec2()),
-                clip: registration.area.map(|_| window.size().to_rect()),
-                ..
-            });
-            Ok(Sheet { size: window.size(), placements: placements.into(), intent: Intent::Omit, .. })
+            let (registration, _, size) = sheet?;
+            let placements =
+                [0, 1].map(|part| Placement { source: (sources[part], registration.pages[part]), transform: registration.transforms[part], clip: registration.area.map(|_| size.to_rect()), .. });
+            Ok(Sheet { size, placements: placements.into(), intent: Intent::Omit, .. })
         })
         .collect::<Result<Vec<_>, PdfError>>()?;
     let (mut output, page_ids) = imposed(&NEVec::try_from_vec(layouts).ok_or(PdfError::NoPagePairs)?)?;
@@ -128,7 +133,7 @@ fn layered(sources: [&Document; 2], sheets: impl Iterator<Item = Result<(Registr
     Document::from_structure(output)
 }
 
-fn tinted(sources: [&Document; 2], sheets: impl Iterator<Item = Result<(Registration, [Size; 2], Rect), PdfError>>, colors: [OpaqueColor<Srgb>; 2]) -> Result<Document, PdfError> {
+fn tinted(sources: [&Document; 2], sheets: impl Iterator<Item = Result<(Registration, [Size; 2], Size), PdfError>>, colors: [OpaqueColor<Srgb>; 2]) -> Result<Document, PdfError> {
     let version = match sources.map(|document| document.as_ref().version()).into_iter().max() {
         Some(hayro_syntax::PdfVersion::Pdf20) => PdfVersion::Pdf20,
         _ => PdfVersion::default(),
@@ -150,11 +155,10 @@ fn tinted(sources: [&Document; 2], sheets: impl Iterator<Item = Result<(Registra
     Document::new(output.finish()?, None)
 }
 
-fn tint_sheet(output: &mut krilla::Document, (registration, sizes, window): (Registration, [Size; 2], Rect), inks: [(&PdfDocument, rgb::Color); 2]) -> Result<(), PdfError> {
+fn tint_sheet(output: &mut krilla::Document, (registration, sizes, sheet): (Registration, [Size; 2], Size), inks: [(&PdfDocument, rgb::Color); 2]) -> Result<(), PdfError> {
     let frames = [0, 1].try_map(|part| {
         let size = extent(sizes[part])?;
-        let transform = registration.transforms[part].then_translate(-window.origin().to_vec2());
-        let coefficients = transform.as_coeffs().map(f64::cast::<f32>);
+        let coefficients = registration.transforms[part].as_coeffs().map(f64::cast::<f32>);
         rasm_drawing::Placement::try_new(Affine::new(coefficients.map(f64::from)))?;
         let [xx, yx, xy, yy, tx, ty] = coefficients;
         let invalid = || PdfError::Area(sizes[part].to_rect());
@@ -162,7 +166,7 @@ fn tint_sheet(output: &mut krilla::Document, (registration, sizes, window): (Reg
         path.push_rect(geom::Rect::from_xywh(0.0, 0.0, size.width(), size.height()).ok_or_else(invalid)?);
         Ok::<_, PdfError>((size, path.finish().ok_or_else(invalid)?, Transform::from_row(xx, yx, xy, yy, tx, ty)))
     })?;
-    let mut page = output.start_page_with(PageSettings::new(extent(window.size())?));
+    let mut page = output.start_page_with(PageSettings::new(extent(sheet)?));
     let mut surface = page.surface();
     surface.push_blend_mode(BlendMode::Multiply);
     iter::zip(frames, iter::zip(registration.pages, inks)).for_each(|((size, path, transform), (index, (document, color)))| {

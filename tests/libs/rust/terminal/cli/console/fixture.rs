@@ -47,34 +47,25 @@ enum State {
 }
 
 #[derive(Serialize)]
-struct Nested {
-    title: &'static str,
-    dimension: Detail,
-    absent: Option<String>,
-    state: State,
-    labels: BTreeMap<&'static str, &'static str>,
-}
-
-struct Partial;
-
-impl Serialize for Partial {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where S: Serializer {
-        let mut map = serializer.serialize_map(Some(2))?;
-        map.serialize_entry("discard", &17)?;
-        Err(S::Error::custom("fixture deliberately refused the rest of the row"))
-    }
-}
-
-#[derive(Serialize)]
 #[serde(untagged)]
 enum Row {
     Named(Labeled<Arc<str>>),
-    Nested(Nested),
+    Nested {
+        title: &'static str,
+        dimension: Detail,
+        absent: Option<String>,
+        state: State,
+        labels: BTreeMap<&'static str, &'static str>,
+    },
     Tuple((u32, &'static str)),
-    Float { nan: f64, positive: f64, negative: f64 },
+    Float {
+        nan: f64,
+        positive: f64,
+        negative: f64,
+    },
     Map(BTreeMap<&'static str, Option<&'static str>>),
-    Partial(Partial),
+    #[serde(serialize_with = "partial")]
+    Partial,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -96,15 +87,23 @@ impl From<Failure> for sysexits::ExitCode {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+fn partial<S>(serializer: S) -> Result<S::Ok, S::Error>
+where S: Serializer {
+    let mut map = serializer.serialize_map(Some(2))?;
+    map.serialize_entry("discard", &17)?;
+    Err(S::Error::custom("fixture deliberately refused the rest of the row"))
+}
+
 fn records(Arguments { scenario, count, text }: Arguments) -> impl Stream<Item = Result<Row, Failure>> {
-    let named = |id, label: &str| Row::Named(Labeled { id, label: label.into() });
     let fixed = |rows| stream::iter(rows).right_stream();
+    let interrupted = |row| {
+        let named = |id, label: &str| Ok(Row::Named(Labeled { id, label: label.into() }));
+        fixed(vec![named(1, "before"), row, named(3, "after")])
+    };
     let rows = match scenario {
         Scenario::Rows | Scenario::Held => stream::iter(iter::repeat_n(Arc::<str>::from(text), count).enumerate().map(|(id, label)| Ok(Row::Named(Labeled { id, label })))).left_stream(),
         Scenario::Nested =>
-            fixed(vec![Ok(Row::Nested(Nested {
-                title: "梁", dimension: Detail { height: 42, units: "mm" }, absent: None, state: State::Ready { code: 7 }, labels: BTreeMap::from([("zone", "🟢")])
-            }))]),
+            fixed(vec![Ok(Row::Nested { title: "梁", dimension: Detail { height: 42, units: "mm" }, absent: None, state: State::Ready { code: 7 }, labels: BTreeMap::from([("zone", "🟢")]) })]),
         Scenario::Tuple => fixed(vec![Ok(Row::Tuple((2, "beam"))), Ok(Row::Tuple((19, "post")))]),
         Scenario::Nonfinite => fixed(vec![Ok(Row::Float { nan: f64::NAN, positive: f64::INFINITY, negative: f64::NEG_INFINITY })]),
         Scenario::Columns => fixed(
@@ -117,8 +116,8 @@ fn records(Arguments { scenario, count, text }: Arguments) -> impl Stream<Item =
             .map(|fields| Ok(Row::Map(fields)))
             .into(),
         ),
-        Scenario::Partial => fixed(vec![Ok(named(1, "before")), Ok(Row::Partial(Partial)), Ok(named(3, "after"))]),
-        Scenario::ItemFailure => fixed(vec![Ok(named(1, "before")), Err(Failure::Item), Ok(named(3, "after"))]),
+        Scenario::Partial => interrupted(Ok(Row::Partial)),
+        Scenario::ItemFailure => interrupted(Err(Failure::Item)),
     };
     rows.chain(stream::once(pending()).take(usize::from(matches!(scenario, Scenario::Held))))
 }

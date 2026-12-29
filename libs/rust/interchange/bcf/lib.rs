@@ -1,4 +1,4 @@
-#![feature(mut_restriction, try_blocks_heterogeneous)]
+#![feature(default_field_values, mut_restriction, try_blocks_heterogeneous)]
 
 // --- [MODULES] -------------------------------------------------------------------------
 

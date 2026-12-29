@@ -1,7 +1,7 @@
 use core::assert_matches;
 use core::panic::Location;
 
-use rayon::iter::{ParallelIterator, walk_tree_prefix};
+use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator, walk_tree_prefix};
 use typst::introspection::DocumentPosition;
 use typst::layout::{Frame, FrameItem};
 use typst::syntax::VirtualPath;
@@ -13,7 +13,7 @@ use typst_layout::{Page, PagedDocument};
 use typst_svg::SvgOptions;
 
 use crate::errors::Failure;
-use crate::fixture::{project, project_at};
+use crate::fixture::{frames, project, project_at};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -92,13 +92,7 @@ fn schedule_closes_a_nested_repeating_header_at_an_unheaded_group() -> Result<()
 }
 
 fn page_text(page: &Page) -> impl ParallelIterator<Item = &str> {
-    walk_tree_prefix(&page.frame, |frame| {
-        frame.items().filter_map(|(_, item)| match item {
-            FrameItem::Group(group) => Some(&group.frame),
-            _ => None,
-        })
-    })
-    .flat_map_iter(|frame| {
+    frames(page).flat_map_iter(|frame| {
         frame.items().filter_map(|(_, item)| match item {
             FrameItem::Text(text) => Some(text.text.as_str()),
             _ => None,
@@ -157,7 +151,7 @@ fn html_schedule_keeps_spanning_headers_and_only_authored_groups() -> Result<(),
     let span = |attribute| elements.iter().filter(|element| element.tag == tag::th).any(|element| element.attrs.get(attribute).is_some_and(|value| value == "2"));
     assert!(span(attr::rowspan) && span(attr::colspan));
     let html = document.html(&HtmlOptions::default())?;
-    let html = String::from_utf8_lossy(html.as_slice());
+    let html = str::from_utf8(&html)?;
     assert!(html.contains("<th colspan=\"3\">East</th>"));
     assert!(html.contains("<td colspan=\"3\">Adjustment C</td>"));
     assert!(html.contains("<td colspan=\"2\">Records</td><td>3</td>"));
@@ -297,7 +291,7 @@ fn html_tracks_preserve_native_spans_and_reflow_inside_authored_figures() -> Res
     project.revise_files(|files| files.layout("layout"))?;
     let document = project.compile::<HtmlDocument>()?;
     let html = document.html(&HtmlOptions::default())?;
-    let html = String::from_utf8_lossy(html.as_slice());
+    let html = str::from_utf8(&html)?;
     assert!(html.contains("<figcaption") && html.contains("Responsive plate"));
     assert!(html.contains("repeat(var(--columns),minmax(0,1fr))") && html.contains("grid-column:auto / span min(2,var(--columns))"));
     assert!(html.contains("grid-template-columns:30pt minmax(0,1fr) minmax(0,2fr)") && html.contains("grid-row:1 / span 2"));
@@ -308,12 +302,6 @@ fn html_tracks_preserve_native_spans_and_reflow_inside_authored_figures() -> Res
 
 #[test]
 fn intervals_scale_clipped_marks_and_preserve_visible_readouts() -> Result<(), Failure> {
-    fn children(frame: &Frame) -> impl DoubleEndedIterator<Item = &Frame> {
-        frame.items().filter_map(|(_, item)| match item {
-            FrameItem::Group(group) => Some(&group.frame),
-            _ => None,
-        })
-    }
     fn widths_on(frame: &Frame) -> impl Iterator<Item = f64> {
         frame.items().filter_map(|(_, item)| match item {
             FrameItem::Shape(shape, _) if matches!(&shape.fill, Some(Paint::Solid(color)) if color.to_hex() == "#206080") => Some(shape.bbox(false).size().x.to_pt()),
@@ -343,7 +331,7 @@ fn intervals_scale_clipped_marks_and_preserve_visible_readouts() -> Result<(), F
     let mut project = project_at("intervals.typ", source, Features::from_iter([Feature::Html]))?;
     project.revise_files(|files| files.layout("layout"))?;
     let paged = project.compile::<PagedDocument>()?;
-    let widths = paged.output.pages().iter().flat_map(|page| walk_tree_prefix(&page.frame, |frame| children(frame)).flat_map_iter(widths_on).collect::<Vec<_>>()).collect::<Vec<_>>();
+    let widths = paged.output.pages().par_iter().flat_map(frames).flat_map_iter(widths_on).collect::<Vec<_>>();
     assert_eq!(widths.len(), 4);
     let bounds = widths.into_iter().filter(|&width| width > 5.0).collect::<Vec<_>>();
     assert_eq!(bounds.len(), 2);
@@ -351,7 +339,7 @@ fn intervals_scale_clipped_marks_and_preserve_visible_readouts() -> Result<(), F
     assert!(bounds.iter().any(|width| (width - 98.7).abs() < 0.01));
 
     let web = project.compile::<HtmlDocument>()?.html(&HtmlOptions::default())?;
-    let html = String::from_utf8_lossy(web.as_slice());
+    let html = str::from_utf8(&web)?;
     assert!(html.contains("<strong>north</strong>") && html.contains("−1.00 µm") && html.contains("No observation"));
     assert!(html.contains("aria-hidden=\"true\"") && html.contains("width:calc(50% + 0.12em)"));
     assert!(html.contains("Reference 0 µm") && html.contains("Tolerance −2 µm–2 µm"));
@@ -375,19 +363,12 @@ fn measured_flow_keeps_records_together_and_fits_variants_without_scaling_semant
     let mut project = project(source)?;
     project.revise_files(|files| files.layout("document"))?;
     let pages = project.compile::<PagedDocument>()?;
-    let rows = pages.query::<usize>("<row>").ok()?;
-    let columns = rows
-        .iter()
-        .filter_map(|item| match item.position {
-            Some(DocumentPosition::Paged(position)) => Some((item.value, position.point.x)),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+    let columns = pages.query::<usize>("<row>").ok()?.into_iter().filter_map(|item| item.position?.as_paged().map(|position| (item.value, position.point.x))).collect::<Vec<_>>();
     assert_matches!(&columns, deref!([(0, first), (1, left), (2, right), (3, last)]) if first < last && left == right);
     assert_matches!(&pages.query::<f64>("<chosen>").ok()?, deref!([chosen]) if (chosen.value - 12.0).abs() < f64::EPSILON);
     assert!(pages.output.pages().iter().any(|page| page_text(page).any(|run| run == "Short")));
     let web = project.compile::<HtmlDocument>()?.html(&HtmlOptions::default())?;
-    let html = String::from_utf8_lossy(&web);
+    let html = str::from_utf8(&web)?;
     assert!(html.contains("Full title") && html.contains("Semantic heading") && !html.contains("Short"));
     Ok(())
 }
@@ -404,15 +385,7 @@ fn flow_keeps_constrained_pairs_on_one_page_in_reading_order() -> Result<(), Fai
     )?;
     project.revise_files(|files| files.layout("layout"))?;
     let document = project.compile::<PagedDocument>()?;
-    let positions = document
-        .query::<usize>("<row>")
-        .ok()?
-        .into_iter()
-        .filter_map(|item| match item.position {
-            Some(DocumentPosition::Paged(position)) => Some((item.value, position.page, position.point.x)),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+    let positions = document.query::<usize>("<row>").ok()?.into_iter().filter_map(|item| item.position?.as_paged().map(|position| (item.value, position.page, position.point.x))).collect::<Vec<_>>();
     itertools::assert_equal(positions.iter().map(|row| row.0), 0..16);
     assert!(positions.array_windows().all(|[(id, page, x), (_, next, y)]| page <= next && (![2, 7, 12].contains(id) || (page, x) == (next, y))));
     Ok(())
@@ -437,7 +410,7 @@ fn intervals_scale_dates_on_both_targets() -> Result<(), Failure> {
     assert!(print.output.pages().iter().any(|page| typst_svg::svg(page, &SvgOptions::default()).contains("fill=\"#206080\"")));
 
     let web = project.compile::<HtmlDocument>()?.html(&HtmlOptions::default())?;
-    let html = String::from_utf8_lossy(web.as_slice());
+    let html = str::from_utf8(&web)?;
     assert!(html.contains("2026-04-06") && html.contains("2026-04-01") && html.contains("2026-04-11"));
     assert!(html.contains("left:calc(50% - 0.22em)"));
     assert!(html.contains("dir=\"ltr\"") && html.matches("dir=\"auto\"").count() == 2);
@@ -500,7 +473,7 @@ fn diverging_bars_group_by_the_original_value_and_publish_ordered_intervals() ->
     let intervals = print.query::<[(i32, i32); 5]>("<bounds>").ok()?;
     assert_eq!(intervals[0].value, [(0, 3), (0, 4), (0, -1), (4, 6), (-1, -4)]);
     let web = project.compile::<HtmlDocument>()?.html(&HtmlOptions::default())?;
-    let html = String::from_utf8_lossy(&web);
+    let html = str::from_utf8(&web)?;
     assert!(html.contains("<svg") && html.contains("<td>B</td><td>4</td><td>6</td>"));
     assert!(html.contains("<td>A</td><td>−1</td><td>−4</td>"));
     Ok(())
@@ -648,7 +621,7 @@ fn network_exposes_the_same_route_as_print_graphics_and_accessible_web_content()
     let print = project.compile::<PagedDocument>()?;
     assert!(print.output.pages().iter().any(|page| page_text(page).any(|text| text == "Bypass")));
     let web = project.compile::<HtmlDocument>()?.html(&HtmlOptions::default())?;
-    let html = String::from_utf8_lossy(&web);
+    let html = str::from_utf8(&web)?;
     assert!(html.contains("Water bypasses the filter.") && html.contains("source → sink Bypass"));
     assert!(html.contains("<svg") && html.contains("aria-hidden=\"true\""));
     Ok(())

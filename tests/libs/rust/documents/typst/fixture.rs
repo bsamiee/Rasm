@@ -1,19 +1,23 @@
 use core::any::Any;
+use core::panic::Location;
 use std::io::{self, Read};
 use std::path::Path;
 
 use jiff::ZonedDateTime;
 use jiff::civil::datetime;
 use jiff::tz::{TimeZone, offset};
-use rasm_typst::files::{Cache, Files, project_id};
-use rasm_typst::{Project, fonts};
+use rasm_typst::files::{Cache, Files, Storage, project_id};
+use rasm_typst::{Project, Sources, TypstError, fonts};
+use rayon::iter::{ParallelIterator, walk_tree_prefix};
 use typst::diag::{PackageError, eco_format};
 use typst::foundations::Bytes;
+use typst::layout::{Frame, FrameItem};
 use typst::syntax::package::PackageSpec;
 use typst::syntax::{FileId, VirtualPath};
 use typst::{Features, Library, LibraryExt as _};
 use typst_kit::downloader::Downloader;
 use typst_kit::packages::{FsPackages, SystemPackages, UniversePackages};
+use typst_layout::{Page, PagedDocument};
 
 use crate::errors::Failure;
 
@@ -25,6 +29,24 @@ pub(super) fn project_at(path: &str, source: impl AsRef<str> + Send + Sync + 'st
     let main = file_id(path)?;
     let files = Files { overlay: [(main, Bytes::from_string(source))].into(), ..Files::default() };
     Ok(Project::from_library(Library::builder().with_features(features).build(), fonts::embedded(), Cache::new(files), main, clock()?))
+}
+
+#[track_caller]
+pub(super) fn failed_world(project: &Project<impl Storage>) -> Result<Box<Project<Sources>>, Failure> {
+    match project.compile::<PagedDocument>() {
+        Err(TypstError::Diagnostics { world: Some(world), .. }) => Ok(world),
+        Err(error) => Err(error.into()),
+        Ok(_) => Err(Failure::from(Location::caller())),
+    }
+}
+
+pub(super) fn frames(page: &Page) -> impl ParallelIterator<Item = &Frame> {
+    walk_tree_prefix(&page.frame, |frame| {
+        frame.items().filter_map(|(_, item)| match item {
+            FrameItem::Group(group) => Some(&group.frame),
+            _ => None,
+        })
+    })
 }
 
 pub(super) fn file_id(text: &str) -> Result<FileId, Failure> { Ok(project_id(VirtualPath::new(text)?)) }

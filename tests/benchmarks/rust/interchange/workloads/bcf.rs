@@ -7,7 +7,7 @@ use newtype_uuid::TypedUuid;
 use rasm_bcf::markup::{Topic, Viewpoint};
 use rasm_bcf::visualization::Projection;
 use rasm_bcf::{IfcGuid, Issues};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, digest, must};
 use strum::VariantArray as _;
 use uom::si::angle::degree;
 use uom::si::length::meter;
@@ -243,7 +243,7 @@ fn component_id(index: u32, shot: u32) -> Uuid { Uuid::from_u128(0x2000 + u128::
 pub(super) fn cases() -> impl Iterator<Item = Case> {
     Case::new(
         iproduct!(View::VARIANTS, TOPICS),
-        |(&view, topics)| Id::new("bcf-read", view.into(), Size::new(u64::from(topics), "topics")),
+        |(&view, topics)| Id::count("bcf-read", view.into(), topics, "topics"),
         |(&view, topics)| Review::archive(view, topics),
         |archive| Issues::read(Cursor::new(archive.source.as_slice())),
         |archive, found| {
@@ -255,7 +255,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     )
     .chain(Case::new(
         iproduct!(View::VARIANTS, TOPICS),
-        |(&view, topics)| Id::new("bcf-write", view.into(), Size::new(u64::from(topics), "topics")),
+        |(&view, topics)| Id::count("bcf-write", view.into(), topics, "topics"),
         |(&view, topics)| Review::archive(view, topics).read(),
         |held| held.source.write(Cursor::new(Vec::new())),
         |held, found| {
@@ -266,7 +266,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::per_call(
         iproduct!(Overlap::VARIANTS, TOPICS),
-        |(&overlap, topics)| Id::new("bcf-merge", overlap.into(), Size::new(u64::from(topics), "topics")),
+        |(&overlap, topics)| Id::count("bcf-merge", overlap.into(), topics, "topics"),
         |(&overlap, topics)| {
             let issues = Review::archive(View::Camera, topics).read().source;
             Exchange { held: Side::Held.stated(0, issues.clone()), incoming: Side::Incoming.stated(overlap.offset(topics), issues), overlap, topics }

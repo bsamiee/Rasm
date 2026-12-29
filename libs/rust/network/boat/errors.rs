@@ -8,6 +8,7 @@ use http::header::{RETRY_AFTER, ToStrError};
 use jiff::Timestamp;
 use reqwest::blocking::Response;
 use serde::Deserialize;
+use serde_with::{FromInto, PickFirst, serde_as};
 
 use crate::account::{EnvironmentUpgrade, StartWindow};
 
@@ -167,18 +168,13 @@ impl fmt::Display for Refusal {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Detail {
-    Code(String),
-    Fields(Box<Fields>),
-}
-
-#[derive(Deserialize)]
+#[serde_as]
+#[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Fields {
     code: Option<String>,
-    error: Option<Detail>,
+    #[serde_as(as = "Option<Box<PickFirst<(FromInto<String>, _)>>>")]
+    error: Option<Box<Self>>,
     details: Option<Box<Self>>,
     message: Option<String>,
     request_id: Option<String>,
@@ -190,26 +186,24 @@ struct Fields {
     action: Option<String>,
 }
 
+impl From<String> for Fields {
+    fn from(value: String) -> Self { Self { code: Some(value), ..Self::default() } }
+}
+
 impl ProviderError {
     pub(super) fn refused(response: Response) -> Self {
         let status = response.status();
         let seconds = |value| Duration::try_from_secs_f64(value).map_err(RetryError::from);
         let header = response.headers().get(RETRY_AFTER).map(|header| seconds(header.to_str()?.parse()?));
-        let (body, body_error) = match response.json::<Fields>() {
-            Ok(body) => (Some(body), None),
-            Err(error) => (None, Some(error.without_url())),
+        let (outer, body_error) = match response.json::<Fields>() {
+            Ok(body) => (body, None),
+            Err(error) => (Fields::default(), Some(error.without_url())),
         };
-        let outer = body.as_ref();
-        let (inner, legacy_code) = match outer.and_then(|field| field.error.as_ref()) {
-            Some(Detail::Fields(fields)) => (Some(fields.as_ref()), None),
-            Some(Detail::Code(code)) => (None, Some(code.as_str())),
-            None => (None, None),
-        };
-        let fields = [outer, inner, inner.and_then(|field| field.details.as_deref()), outer.and_then(|field| field.details.as_deref())];
+        let inner = outer.error.as_deref();
+        let fields = [Some(&outer), inner, inner.and_then(|field| field.details.as_deref()), outer.details.as_deref()];
         let read = || fields.into_iter().flatten();
         let text = |field: fn(&Fields) -> Option<&str>| read().filter_map(field).find(|value| !value.is_empty()).map(str::to_owned);
-        let code =
-            iter::chain([outer.and_then(|field| field.code.as_deref()), legacy_code].into_iter().flatten(), read().skip(1).filter_map(|field| field.code.as_deref())).find(|code| !code.is_empty());
+        let code = text(|field| field.code.as_deref());
         let message = text(|field| field.message.as_deref());
         let request_id = text(|field| field.request_id.as_deref());
         let body_delays = read().flat_map(|field| [field.retry_after_seconds, field.retry_after]).flatten().map(seconds);
@@ -218,7 +212,7 @@ impl ProviderError {
             Err(error) => (longest, problem.or(Some(error))),
         });
         let retryable = read().filter_map(|field| field.retryable).min();
-        let kind = match (code, status, retryable) {
+        let kind = match (code.as_deref(), status, retryable) {
             (Some("rate_limited"), ..) => ErrorKind::RateLimited { window: read().find_map(|field| field.window) },
             (Some("IP_RATE_LIMIT_EXCEEDED"), ..) => ErrorKind::RequestRateLimited,
             (Some("account_not_ready" | "resume_failed" | "snapshots_disabled" | "idempotency_key_reused"), ..) => ErrorKind::Conflict,
@@ -237,13 +231,11 @@ impl ProviderError {
             (Some("api_key_sandbox_forbidden"), ..) => ErrorKind::SandboxForbidden,
             (Some("api_key_expired"), ..) => ErrorKind::KeyExpired,
             (Some("api_key_org_mismatch" | "api_key_org_forbidden"), ..) => ErrorKind::OrganizationForbidden,
-            (other, ..) => match other.map(BusyReason::try_from) {
-                Some(Ok(reason)) => ErrorKind::Busy { reason },
-                Some(Err(strum::ParseError::VariantNotFound)) | None => status.into(),
-            },
+            (Some(value), ..) if let Ok(reason) = BusyReason::try_from(value) => ErrorKind::Busy { reason },
+            _ => status.into(),
         };
         let next_start_at = read().find_map(|field| field.next_start_at);
-        Self::Refused(Box::new(Refusal { kind, status, code: code.map(str::to_owned), message, request_id, retry_after, next_start_at, retryable, retry_error, body_error }))
+        Self::Refused(Box::new(Refusal { kind, status, code, message, request_id, retry_after, next_start_at, retryable, retry_error, body_error }))
     }
 
     #[must_use]
@@ -297,7 +289,7 @@ impl ProviderError {
     pub fn retry_create<Key>(&self, key: Key, next_key: impl FnOnce() -> Key) -> Option<Key> {
         let refusal = self.refusal().map(|refusal| &refusal.kind);
         let pending = refusal == Some(&ErrorKind::Busy { reason: BusyReason::IdempotencyInProgress });
-        (refusal == Some(&ErrorKind::AtCapacity)).then(next_key).or_else(|| (pending || self.is_transient() || matches!(self, Self::Decode(_))).then_some(key))
+        (refusal == Some(&ErrorKind::AtCapacity)).then(next_key).or_else(|| (pending || self.is_transient() || *self.kind() == ErrorKind::InvalidResponse).then_some(key))
     }
 
     #[must_use]

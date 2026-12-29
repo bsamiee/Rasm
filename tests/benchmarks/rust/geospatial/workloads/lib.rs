@@ -1,3 +1,5 @@
+#![feature(default_field_values)]
+
 use rasm_bench::Case;
 
 // --- [MODULES] -------------------------------------------------------------------------
@@ -8,4 +10,4 @@ mod weather;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-pub(crate) fn cases() -> impl Iterator<Item = Case> { site::cases().chain(solar::cases()).chain(weather::cases()) }
+pub fn cases() -> impl Iterator<Item = Case> { site::cases().chain(solar::cases()).chain(weather::cases()) }

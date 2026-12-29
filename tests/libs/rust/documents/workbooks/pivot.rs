@@ -4,7 +4,7 @@ use core::panic::Location;
 
 use arrow_array::cast::AsArray as _;
 use arrow_array::types::Int64Type;
-use formualizer_common::LiteralValue::{self, Array, Int, Text};
+use formualizer_common::LiteralValue::{self, Int};
 use formualizer_eval::engine::EvalConfig;
 use formualizer_eval::traits::SourceResolver as _;
 use formualizer_parse::parser::parse;
@@ -17,33 +17,24 @@ use rasm_workbooks::{Content, Field, FieldId, FieldKind, Link, ModelError, Recor
 use uuid::Uuid;
 
 use crate::errors::Failure;
+use crate::fixtures::{choices, multi_select, text};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const RUNS: SheetId = SheetId(Uuid::from_u128(1));
-const PLANTS: SheetId = SheetId(Uuid::from_u128(2));
-const PLANT: FieldId = FieldId(Uuid::from_u128(3));
-const LINE: FieldId = FieldId(Uuid::from_u128(4));
-const SHIFT: FieldId = FieldId(Uuid::from_u128(5));
-const FLAGS: FieldId = FieldId(Uuid::from_u128(6));
-const HOURS: FieldId = FieldId(Uuid::from_u128(7));
-const EAST: RecordId = RecordId(Uuid::from_u128(8));
-const WEST: RecordId = RecordId(Uuid::from_u128(9));
+ids!(SheetId, 1, RUNS, PLANTS);
+ids!(FieldId, 3, PLANT, LINE, SHIFT, FLAGS, HOURS);
+ids!(RecordId, 8, EAST, WEST);
 const RUN_IDS: [RecordId; 4] = [RecordId(Uuid::from_u128(10)), RecordId(Uuid::from_u128(11)), RecordId(Uuid::from_u128(12)), RecordId(Uuid::from_u128(13))];
-const NAME: FieldId = FieldId(Uuid::from_u128(14));
-const FEE: FieldId = FieldId(Uuid::from_u128(15));
-const CHARGE: FieldId = FieldId(Uuid::from_u128(16));
+ids!(FieldId, 14, NAME, FEE, CHARGE);
 
-fn text(value: &str) -> LiteralValue { Text(value.to_owned()) }
-
-fn measure(expression: &str, field: FieldId) -> Result<Compiled, Failure> { Ok(Formula { expression: expression.to_owned(), bindings: [("Duration".to_owned(), field)].into() }.compile()?) }
+fn measure(expression: &str, field: FieldId) -> Result<Compiled, Failure> { Ok(Formula::new(expression, [("Duration", field)]).compile()?) }
 
 fn factory() -> Result<Workspace, ModelError> {
     let runs = Sheet::new("Production runs", [
         (PLANT, Field::new("Plant", FieldKind::Link { sheet: PLANTS, many: false })),
         (LINE, Field::new("Line", FieldKind::Text)),
         (SHIFT, Field::new("Shift", FieldKind::Text)),
-        (FLAGS, Field::new("Flags", FieldKind::MultiSelect(["Routine", "Urgent"].map(|key| (key.to_owned(), key.to_owned())).into()))),
+        (FLAGS, multi_select("Flags", ["Routine", "Urgent"])),
         (HOURS, Field::new("Duration", FieldKind::Integer)),
         (CHARGE, Field::new("Charge", FieldKind::Lookup { relation: Link::Forward(PLANT).into(), field: FEE })),
     ]);
@@ -55,13 +46,12 @@ fn factory() -> Result<Workspace, ModelError> {
         edit.insert(PLANTS, EAST, [(NAME, text("Assembly")), (FEE, Int(90))])?;
         edit.insert(PLANTS, WEST, [(NAME, text("Assembly")), (FEE, Int(10))])?;
         core::iter::zip(RUN_IDS, [
-            (EAST, "A", "Day", &["Routine", "Urgent"][..], 8),
-            (WEST, "A", "Night", &["Urgent"][..], 20),
-            (EAST, "B", "Day", &["Routine"][..], 4),
-            (EAST, "A", "Day", &["Routine"][..], 10),
+            (EAST, "A", "Day", choices(["Routine", "Urgent"]), 8),
+            (WEST, "A", "Night", choices(["Urgent"]), 20),
+            (EAST, "B", "Day", choices(["Routine"]), 4),
+            (EAST, "A", "Day", choices(["Routine"]), 10),
         ])
         .try_for_each(|(id, (plant, line, shift, flags, hours))| {
-            let flags = Array(flags.iter().map(|flag| vec![text(flag)]).collect());
             edit.insert(RUNS, id, [(LINE, text(line)), (SHIFT, text(shift)), (FLAGS, flags), (HOURS, Int(hours))])?;
             edit.link(id, PLANT, plant)
         })
@@ -74,7 +64,7 @@ fn orders<'workspace>(grid: &mut Grid, revision: u64, selection: &Selection<'wor
     let pivot = selection.pivot(2, [("Setup", sum)])?;
     let total = &pivot.cells[&(0, 0)];
     grid.publish_selection("Orders", revision, selection)?;
-    let table = grid.engine().resolve_source_table("Orders")?;
+    let table = grid.engine.resolve_source_table("Orders")?;
     let batch = batches(selection, NonZero::<usize>::MAX)?.next().transpose()?.ok_or(Location::caller())?;
     let schema = batch.schema_ref();
     assert_eq!(schema.metadata().get(REVISION), Some(&pivot.revision.to_string()));
@@ -102,7 +92,7 @@ fn orders<'workspace>(grid: &mut Grid, revision: u64, selection: &Selection<'wor
     assert_eq!(total.records, expected.iter().map(|&(id, ..)| id).collect::<Vec<_>>());
     let records = (0..table.data_height()).map(|row| Ok((table.get_cell(row, "Charge")?, table.get_cell(row, "Duration")?))).collect::<Result<Vec<_>, Failure>>()?;
     assert_eq!(records, expected.iter().map(|&(_, charge, hours)| (Int(charge), Int(hours))).collect::<Vec<_>>());
-    let calculated = grid.engine_mut().evaluate_cell("Summary", 1, 1)?.ok_or(Location::caller())?;
+    let calculated = grid.engine.evaluate_cell("Summary", 1, 1)?.ok_or(Location::caller())?;
     assert_eq!(calculated.as_serial_number(), total.values[0].as_serial_number());
     Ok(pivot)
 }
@@ -117,20 +107,20 @@ fn overlapping_work_orders_keep_distinct_charges_through_price_and_view_changes(
         filter: Filter::Compare { field: FLAGS, comparison: Comparison::Contains, value: text("Urgent") },
         fields: Some(vec![CHARGE, HOURS]),
         group: vec![GroupBy::Value(LINE), GroupBy::Members(FLAGS), GroupBy::Members(PLANT)],
-        sort: vec![Sort { field: CHARGE, descending: true, blanks_first: false }],
+        sort: vec![Sort::descending(CHARGE)],
         ..View::default()
     };
-    let sum = Formula { expression: "=SUM(Fees)".to_owned(), bindings: [("Fees".to_owned(), CHARGE)].into() }.compile()?;
-    let share = Formula { expression: "=Part/Basis".to_owned(), bindings: [("Part".to_owned(), CHARGE), ("Basis".to_owned(), FEE)].into() }.compile()?;
+    let sum = Formula::new("=SUM(Fees)", [("Fees", CHARGE)]).compile()?;
+    let share = Formula::new("=Part/Basis", [("Part", CHARGE), ("Basis", FEE)]).compile()?;
     let mut grid = Grid::new(EvalConfig::default());
-    grid.engine_mut().set_cell_formula("Summary", 1, 1, parse("=SUM(Orders[Charge])")?)?;
+    grid.engine.set_cell_formula("Summary", 1, 1, parse("=SUM(Orders[Charge])")?)?;
     let initial = orders(&mut grid, 1, &view.select(&workspace, RUNS)?, &sum, &[(east, 90, 8), (west, 10, 20)])?.with_measure("Share of line".to_owned(), |entry| {
         share.evaluate_with(&workspace.evaluation(), |field| match field {
             CHARGE => entry.cell.values[0].clone(),
             _ => entry.row_parent.unwrap_or(entry.grand_total).values[0].clone(),
         })
     });
-    assert_eq!(initial.revision, workspace.revision());
+    assert_eq!(initial.revision, workspace.revision);
     assert_eq!(initial.column_keys[1], [Content::Links(&[EAST])]);
     assert_eq!(initial.column_keys[2], [Content::Links(&[WEST])]);
     let line = text("A");
@@ -221,7 +211,7 @@ fn one_axis_outline_keeps_blank_and_empty_text_keys_distinct() -> Result<(), Fai
 fn a_column_only_outline_distinguishes_no_members_blank_and_missing_links() -> Result<(), Failure> {
     let mut workspace = factory()?;
     let [first, second, ..] = RUN_IDS;
-    let no_flags = Array(Vec::new());
+    let no_flags = choices([]);
     workspace.edit(|edit| {
         edit.set(first, FLAGS, no_flags.clone())?;
         edit.set(second, FLAGS, LiteralValue::Empty)?;

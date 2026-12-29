@@ -33,6 +33,19 @@ pub enum Subsystem {
 }
 
 impl Subsystem {
+    fn port(&self, reference: usize, causality: Causality) -> Option<&Port> {
+        let direct = || self.as_ref().get(reference).filter(|port| port.causality == causality);
+        match self {
+            #[cfg(feature = "fmu")]
+            Self::Fmu(_) => direct(),
+            #[cfg(feature = "ode")]
+            Self::Network(instance) => match causality {
+                Causality::Output => instance.output(reference),
+                Causality::Input | Causality::Parameter => direct(),
+            },
+        }
+    }
+
     pub fn set(&mut self, values: impl IntoIterator<Item = (usize, f64)>) -> Result<(), NEVec<DynamicsError>> {
         let ports = self.as_ref();
         let (references, values) = values
@@ -181,13 +194,8 @@ pub fn trajectory(mut subsystems: Vec<Subsystem>, connections: &[Connection], gr
 }
 
 fn route(subsystems: &[Subsystem], connections: &[Connection], probes: &[Endpoint]) -> Result<(Vec<(usize, Route)>, Vec<Reading>, Vec<Connection>, usize), NEVec<DynamicsError>> {
-    let mut ports = HashMap::new();
-    subsystems.iter().enumerate().for_each(|(subsystem, model)| {
-        model.as_ref().iter().for_each(|port| {
-            ports.entry((Endpoint { subsystem, reference: port.reference }, port.causality)).or_insert(port);
-        });
-    });
-    let port = |endpoint, causality| ports.get(&(endpoint, causality)).copied().ok_or(DynamicsError::Endpoint { endpoint, causality });
+    let port =
+        |endpoint @ Endpoint { subsystem, reference }, causality| subsystems.get(subsystem).and_then(|model| model.port(reference, causality)).ok_or(DynamicsError::Endpoint { endpoint, causality });
     let couple = |connection @ Connection { source, target }: Connection| match Validated::from(port(source, Causality::Output)).map2(Validated::from(port(target, Causality::Input)), |exit, entry| {
         let conversion = exit.kind.conversion(entry.kind).ok_or_else(|| DynamicsError::Connection { connection, kinds: Box::new([exit.kind, entry.kind]) })?;
         Ok((exit, entry, conversion, None))

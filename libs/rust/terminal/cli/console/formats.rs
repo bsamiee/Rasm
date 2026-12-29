@@ -4,11 +4,10 @@ use core::task::Poll;
 use std::borrow::Cow;
 use std::io::{self, IsTerminal as _, Write as _};
 
-use anstream::{AutoStream, ColorChoice};
 use anstyle::Style;
 use clap::builder::Styles;
 use clap::{Args, ValueEnum};
-use comfy_table::{Cell, CellAlignment, ContentArrangement, Table, presets};
+use comfy_table::{Cell, ContentArrangement, Table, presets};
 use futures::future::{BoxFuture, Shared};
 use futures::{FutureExt as _, Stream, StreamExt as _, TryStreamExt as _, stream};
 use itertools::Itertools as _;
@@ -25,6 +24,7 @@ use tracing_subscriber::fmt::writer::EitherWriter;
 
 use super::cells::{self, Columns};
 use super::{OutputError, theme};
+use crate::command::stdout_styles;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -72,10 +72,7 @@ impl Options {
             None if terminal => Format::Text,
             None => Format::Jsonl,
         };
-        let header = match AutoStream::choice(&io::stdout()) {
-            ColorChoice::Never => Style::new(),
-            ColorChoice::Auto | ColorChoice::AlwaysAnsi | ColorChoice::Always => *styles.get_header(),
-        };
+        let header = *stdout_styles(styles).get_header();
         Output { format, paging: self.paging, header, stop: stop.boxed().shared(), terminal }
     }
 }
@@ -119,7 +116,18 @@ impl Output {
             let mut items = pin!(items.take_until(self.stop.clone()));
             let mut numbered = items.as_mut().enumerate();
             stream::poll_fn(|context| match numbered.poll_next_unpin(context) {
-                Poll::Ready(Some((row, item))) => Poll::Ready(Some(sink.accept(row, item, &mut failures))),
+                Poll::Ready(Some((row, item))) => {
+                    let failure = match item.map(|value| sink.record(row, &value)) {
+                        Err(error) => Ok(Some(error)),
+                        Ok(Ok(())) => Ok(None),
+                        Ok(Err(write @ OutputError::Write { .. })) => Err(write),
+                        Ok(Err(
+                            error @ (OutputError::Encode { .. } | OutputError::Column { .. } | OutputError::Document(_) | OutputError::Pager(_) | OutputError::Prompt(_) | OutputError::Worker(_)),
+                        )) => Ok(Some(E::from(error))),
+                    }?;
+                    failures.extend(failure);
+                    Poll::Ready(Some(Ok::<_, OutputError>(())))
+                }
                 Poll::Ready(None) => Poll::Ready(None),
                 Poll::Pending => {
                     sink.flush().map_err(OutputError::from)?;
@@ -161,22 +169,6 @@ impl<W: io::Write> Sink<W> {
         })
     }
 
-    fn accept<R, E>(&mut self, row: usize, item: Result<R, E>, failures: &mut Vec<E>) -> Result<(), OutputError>
-    where
-        R: Serialize,
-        E: From<OutputError>,
-    {
-        let failure = match item.map(|value| self.record(row, &value)) {
-            Err(error) => Ok(Some(error)),
-            Ok(Ok(())) => Ok(None),
-            Ok(Err(error @ OutputError::Write { .. })) => Err(error),
-            Ok(Err(error @ (OutputError::Encode { .. } | OutputError::Column { .. } | OutputError::Document(_) | OutputError::Pager(_) | OutputError::Prompt(_) | OutputError::Worker(_)))) =>
-                Ok(Some(E::from(error))),
-        }?;
-        failures.extend(failure);
-        Ok(())
-    }
-
     fn record(&mut self, row: usize, value: &impl Serialize) -> Result<(), OutputError> {
         let encode = |source: serde_json::Error| OutputError::Encode { row, source: source.into() };
         match self {
@@ -213,7 +205,7 @@ impl<W: io::Write> Sink<W> {
             }
             Self::Grid { table, columns } => {
                 columns.fill(value, row, false)?;
-                table.add_row(columns.fields.drain(..).map(|field| field.map_or_else(|| Cell::new("").set_alignment(CellAlignment::Left), Cell::from)));
+                table.add_row(columns.cells());
                 Ok(())
             }
         }

@@ -17,6 +17,7 @@ use rasm_processes_tests::Mode;
 use rasm_testing::process::isolated;
 #[cfg(unix)]
 use rstest::rstest;
+#[cfg(unix)]
 use tempfile::TempDir;
 use tokio::io::AsyncWriteExt as _;
 #[cfg(unix)]
@@ -44,10 +45,10 @@ fn fixture_shell(directory: &Path) -> io::Result<Command> {
 
 #[tokio::test]
 async fn watching_live_process_waits_for_actual_exit() -> Result<(), Failure> {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let mut child = peer(folder.path(), Mode::WaitInput)?.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+    let (_folder, mut command) = peer(Mode::WaitInput)?;
+    let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
     let pid = child.id().and_then(NonZero::new).ok_or(Location::caller())?;
-    let _reader = ready_reader(child.stdout.take().ok_or(Location::caller())?).await?;
+    let _reader = ready_reader(child.stdout.take()).await?;
     let mut watching = pin!(exited(pid));
     assert_pending!(futures::poll!(watching.as_mut()));
     child.stdin.take().ok_or(Location::caller())?.write_all(&[37]).await?;
@@ -64,8 +65,8 @@ async fn watching_live_process_waits_for_actual_exit() -> Result<(), Failure> {
 #[case::with_controlling_terminal(Mode::DetachTty, Stdio::piped())]
 #[tokio::test]
 async fn terminal_detach_succeeds_with_or_without_a_controlling_terminal(#[case] mode: Mode, #[case] stderr: Stdio) -> Result<(), Failure> {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let child = peer(folder.path(), mode)?.stdout(Stdio::null()).stderr(stderr).spawn()?;
+    let (_folder, mut command) = peer(mode)?;
+    let child = command.stdout(Stdio::null()).stderr(stderr).spawn()?;
     let output = timeout(BOUND, child.wait_with_output()).await??;
     assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stderr));
     Ok(())

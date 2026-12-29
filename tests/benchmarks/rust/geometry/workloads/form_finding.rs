@@ -8,7 +8,7 @@ use itertools::{Itertools as _, iproduct, izip};
 use nalgebra::{DMatrix, DVector, Point3, Vector3};
 use nlopt::Algorithm;
 use nonempty_collections::{NEBTreeMap, nebtm};
-use rasm_bench::{Case, Id, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refused, digest, must};
 use rasm_form_finding::inverse::{Goal, Measure, optima};
 use rasm_form_finding::relaxation::{Member, Response};
 use rasm_form_finding::{Network, Node, densities, relaxation};
@@ -115,7 +115,7 @@ fn placed([x, y]: [f64; 2], elevation: Option<f64>, load: Vector3<f64>) -> Node 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     Case::new(
         NETS,
-        |[width, height]| Id::new("relaxation", "cable-net", Size::new(u64::from(width) * u64::from(height), "nodes")),
+        |[width, height]| Id::count("relaxation", "cable-net", u64::from(width) * u64::from(height), "nodes"),
         |net @ [width, height]| {
             let axis = |length: u32| {
                 (0..length - 1).map(|coordinate| (f64::from(coordinate), (PI * f64::from(coordinate % PANEL) / f64::from(PANEL)).sin(), coordinate.is_multiple_of(PANEL))).chain([(
@@ -169,7 +169,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     )
     .chain(Case::new(
         NETS,
-        |[width, height]| Id::new("force-density", "cable-net", Size::new(u64::from(width) * u64::from(height), "nodes")),
+        |[width, height]| Id::count("force-density", "cable-net", u64::from(width) * u64::from(height), "nodes"),
         |net @ [width, height]| {
             let [across, along] = [width - 1, height - 1].map(|span| f64::from(span) / 2.0);
             let nodes = perimeter_supports(net, |x, y| 0.02 * (x - across) * (y - along));
@@ -201,7 +201,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         [[10_u32, 10], [100, 100]],
-        |[width, height]| Id::new("inverse-form", "multistart", Size::new(u64::from(width) * u64::from(height), "nodes")),
+        |[width, height]| Id::count("inverse-form", "multistart", u64::from(width) * u64::from(height), "nodes"),
         |net| {
             let (edges, groups): (Vec<_>, Vec<_>) = courses(net).unzip();
             let truth = DVector::from_iterator(groups.len(), groups.iter().map(|course| course.density()));

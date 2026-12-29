@@ -143,7 +143,7 @@ where F: Storage
         let mut project = self.editor();
         project.main = file;
         project.set_system("body", body);
-        project.revise([Change::Write { file, bytes: Some(Bytes::from_string("#sys.body")) }])?;
+        project.revise([Change::write(file, "#sys.body")])?;
         project.compile()
     }
 

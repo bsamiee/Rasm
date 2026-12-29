@@ -1,7 +1,9 @@
+use core::hash::Hash;
 use core::{iter, mem};
 use std::collections::HashSet;
 
 use formualizer_common::LiteralValue;
+use imbl::{HashMap, OrdSet};
 use indexmap::{IndexMap, IndexSet};
 use itertools::{Either, Itertools as _};
 
@@ -97,10 +99,10 @@ impl State {
         match relation.sort.as_slice() {
             [] if filter.is_unrestricted() => Either::Left(rows),
             sort => {
-                let sort = sort.iter().copied().map(|spec| spec.bind(schema.output(schema.known(spec.field)))).collect::<Vec<_>>();
+                let sort = sort.iter().copied().map(|spec| spec.bind(schema.output(spec.field, schema.known(spec.field)))).collect::<Vec<_>>();
                 let origins = filter.origin_fields().map(|field| (field, self.content_from((origin, &self.records[&origin]), (field, schema.known(field))))).collect::<IndexMap<_, _>>();
                 let rows = rows.map(move |row| (row, self.records[&row].as_ref())).filter(move |&row| select(row, &origins));
-                Either::Right(ordered(rows, &sort, move |row, column| self.value_from(row, column)).map(|(row, _)| row))
+                Either::Right(ordered(self, rows, &sort).map(|(row, _)| row))
             }
         }
     }
@@ -155,22 +157,12 @@ impl State {
     pub(super) fn detach(&mut self, id: RecordId, field: FieldId, record: &Record, next: Option<&Record>) {
         removed_links(record, field, next).for_each(|target| {
             let empty = self.incoming.get_mut(&target).is_some_and(|fields| {
-                let unused = fields.get_mut(&field).is_some_and(|sources| {
-                    sources.remove(&id);
-                    sources.is_empty()
-                });
-                unused.then(|| fields.remove(&field));
+                remove_row(fields, &field, id);
                 fields.is_empty()
             });
             empty.then(|| self.incoming.remove(&target));
         });
-        record.values.get(&field).zip(self.keys.get_mut(&field)).into_iter().for_each(|(value, keys)| {
-            let empty = keys.get_mut(value).is_some_and(|rows| {
-                rows.remove(&id);
-                rows.is_empty()
-            });
-            empty.then(|| keys.remove(value));
-        });
+        record.values.get(&field).zip(self.keys.get_mut(&field)).into_iter().for_each(|(value, keys)| remove_row(keys, value, id));
     }
 
     pub(super) fn attach(&mut self, id: RecordId, field: FieldId, definition: &Field, previous: Option<&Record>) -> Result<(), ModelError> {
@@ -194,6 +186,15 @@ impl State {
             }),
         }
     }
+}
+
+fn remove_row<K>(index: &mut HashMap<K, OrdSet<RecordId>>, key: &K, id: RecordId)
+where K: Clone + Eq + Hash {
+    let empty = index.get_mut(key).is_some_and(|rows| {
+        rows.remove(&id);
+        rows.is_empty()
+    });
+    empty.then(|| index.remove(key));
 }
 
 fn removed_links<'record>(record: &'record Record, field: FieldId, replacement: Option<&'record Record>) -> impl Iterator<Item = RecordId> + 'record {

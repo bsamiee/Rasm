@@ -164,23 +164,16 @@ impl Lowered {
         let beyond_first = |shifts: &[f32]| shifts.iter().skip(1).any(|&shift| shift != 0.0);
         let mut pitches = text.chunks().array_windows().map(|[above, below]| above.y().zip(below.y()).map(|(top, bottom)| bottom - top));
         let pitch = pitches.next();
-        let (stroked, styled, decorated) = spans
-            .clone()
-            .map(|(_, piece)| {
-                let decoration = piece.decoration();
-                (
-                    piece.stroke().is_some(),
-                    piece.small_caps() || !piece.apply_kerning() || !piece.font().variations().is_empty(),
-                    piece.letter_spacing() != 0.0
-                        || piece.word_spacing() != 0.0
-                        || [decoration.underline(), decoration.overline(), decoration.line_through()].iter().any(Option::is_some)
-                        || piece.baseline_shift().iter().any(|&shift| shift != BaselineShift::Baseline),
-                )
-            })
-            .reduce(|(stroke, style, decoration), (stroked, styled, decorated)| (stroke || stroked, style || styled, decoration || decorated))
-            .unwrap_or_default();
+        let stroked = spans.clone().any(|(_, piece)| piece.stroke().is_some());
+        let styled = spans.clone().any(|(_, piece)| piece.small_caps() || !piece.apply_kerning() || !piece.font().variations().is_empty());
+        let decorated = spans.clone().any(|(_, piece)| {
+            let decoration = piece.decoration();
+            piece.letter_spacing() != 0.0
+                || piece.word_spacing() != 0.0
+                || [decoration.underline(), decoration.overline(), decoration.line_through()].iter().any(Option::is_some)
+                || piece.baseline_shift().iter().any(|&shift| shift != BaselineShift::Baseline)
+        });
         let mixed = !spans
-            .clone()
             .map(|(part, piece)| {
                 (
                     part.anchor(),
@@ -403,11 +396,11 @@ pub(crate) fn draw(
             Ok(Graphics { elements: vec![Element::Clip { region, keep: Side::Inside, elements: elements.into() }], masks })
         })
     };
-    let replaced = |name: &Arc<str>| replacement.filter(|&(key, _)| key == name).map(|(_, content)| content);
+    let replaced = |name: &Arc<str>| replacement.filter(|&(key, _)| key == name).map(|(_, content)| content).or_else(|| slots.get(name));
     let unknown = slots
         .keys()
-        .filter(|name| replaced(name).is_none())
         .merge(replacement.map(|(name, _)| name))
+        .dedup()
         .filter(|&name| !definition.slots.contains_key(name))
         .map(|name| Err::<(), _>(DraftingError::Unknown { lookup: Lookup::Slot, name: name.clone() }))
         .collect::<Validated<(), _>>();
@@ -416,7 +409,7 @@ pub(crate) fn draw(
     let set = definition
         .slots
         .iter()
-        .map(|(name, slot)| within(&Subject::Named { lookup: Lookup::Slot, name: name.clone() }, validated(filled_slot(slot, replaced(name).or_else(|| slots.get(name))))))
+        .map(|(name, slot)| within(&Subject::Named { lookup: Lookup::Slot, name: name.clone() }, validated(filled_slot(slot, replaced(name)))))
         .collect::<Validated<Graphics, _>>();
     unknown.map3(validated(placed), set, |(), drawn, texts| [drawn, texts].into_iter().collect()).ok()
 }

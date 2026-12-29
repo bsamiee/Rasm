@@ -24,10 +24,10 @@ nuts-rs.workspace              = true
 proptest.workspace             = true
 rand.workspace                 = true
 rasm-stats.workspace           = true
+rasm-testing                   = { workspace = true, features = ["json"] }
 rayon.workspace                = true
 rstest.workspace               = true
 serde_json.workspace           = true
-serde_path_to_error.workspace  = true
 typed_floats.workspace         = true
 
 # --- [LINTS] ----------------------------------------------------------------------------

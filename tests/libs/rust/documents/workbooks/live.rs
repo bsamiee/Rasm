@@ -11,33 +11,26 @@ use crate::errors::Failure;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const PORTFOLIO: WorkbookId = WorkbookId(Uuid::from_u128(1));
-const PROJECTS: SheetId = SheetId(Uuid::from_u128(3));
-const INCIDENTS: SheetId = SheetId(Uuid::from_u128(4));
-const NAME: FieldId = FieldId(Uuid::from_u128(5));
-const NOTES: FieldId = FieldId(Uuid::from_u128(6));
-const PROJECT: FieldId = FieldId(Uuid::from_u128(7));
-const COUNT: FieldId = FieldId(Uuid::from_u128(8));
-const NORTH: RecordId = RecordId(Uuid::from_u128(9));
-const EAST: RecordId = RecordId(Uuid::from_u128(10));
-const WEST: RecordId = RecordId(Uuid::from_u128(11));
-const SOUTH: RecordId = RecordId(Uuid::from_u128(12));
-const SECOND: RecordId = RecordId(Uuid::from_u128(14));
-const THIRD: RecordId = RecordId(Uuid::from_u128(15));
-const SEVERITY: FieldId = FieldId(Uuid::from_u128(17));
+ids!(WorkbookId, 1, PORTFOLIO);
+ids!(SheetId, 3, PROJECTS);
+ids!(FieldId, 5, NAME, NOTES, PROJECT, COUNT);
+ids!(RecordId, 9, NORTH, EAST, WEST, SOUTH);
+ids!(RecordId, 14, SECOND, THIRD);
 
 fn workspace() -> Result<Workspace, ModelError> {
-    const REPORTS: WorkbookId = WorkbookId(Uuid::from_u128(2));
-    const FIRST: RecordId = RecordId(Uuid::from_u128(13));
+    let reports = WorkbookId(Uuid::from_u128(2));
+    let incident_sheet = SheetId(Uuid::from_u128(4));
+    let first = RecordId(Uuid::from_u128(13));
+    let severity = FieldId(Uuid::from_u128(17));
 
-    let count = FieldKind::Rollup { relation: Link::Reverse(PROJECT).into(), formula: Formula { expression: "=SUM(Severity)".into(), bindings: [("Severity".to_owned(), SEVERITY)].into() } };
+    let count = FieldKind::Rollup { relation: Link::Reverse(PROJECT).into(), formula: Formula::new("=SUM(Severity)", [("Severity", severity)]) };
     let projects = Sheet::new("Projects", [(NAME, Field::new("Project", FieldKind::Text)), (NOTES, Field::new("Notes", FieldKind::Text)), (COUNT, Field::new("Total severity", count))]);
-    let incidents = Sheet::new("Incidents", [(PROJECT, Field::new("Project", FieldKind::Link { sheet: PROJECTS, many: false })), (SEVERITY, Field::new("Severity", FieldKind::Integer))]);
-    let mut workspace = Workspace::new([(PORTFOLIO, Workbook::new("Portfolio", [(PROJECTS, projects)])), (REPORTS, Workbook::new("Risk register", [(INCIDENTS, incidents)]))])?;
+    let incidents = Sheet::new("Incidents", [(PROJECT, Field::new("Project", FieldKind::Link { sheet: PROJECTS, many: false })), (severity, Field::new("Severity", FieldKind::Integer))]);
+    let mut workspace = Workspace::new([(PORTFOLIO, Workbook::new("Portfolio", [(PROJECTS, projects)])), (reports, Workbook::new("Risk register", [(incident_sheet, incidents)]))])?;
     workspace.edit(|edit| {
         [(NORTH, "North"), (EAST, "East"), (WEST, "West"), (SOUTH, "South")].into_iter().try_for_each(|(id, name)| edit.insert(PROJECTS, id, [(NAME, Text(name.to_owned()))]))?;
-        [(FIRST, NORTH), (SECOND, NORTH), (THIRD, EAST)].into_iter().try_for_each(|(id, project)| {
-            edit.insert(INCIDENTS, id, [(SEVERITY, Int(1))])?;
+        [(first, NORTH), (SECOND, NORTH), (THIRD, EAST)].into_iter().try_for_each(|(id, project)| {
+            edit.insert(incident_sheet, id, [(severity, Int(1))])?;
             edit.link(id, PROJECT, project)
         })
     })?;
@@ -63,7 +56,7 @@ fn live_filter_and_sort_follow_computed_changes_in_another_workbook() -> Result<
     let mut data = workspace()?;
     let view = View {
         filter: Filter::Compare { field: COUNT, comparison: Comparison::Greater, value: Int(0) },
-        sort: vec![Sort { field: COUNT, descending: true, blanks_first: false }],
+        sort: vec![Sort::descending(COUNT)],
         group: vec![GroupBy::Value(COUNT)],
         fields: Some(vec![NAME, COUNT]),
         ..View::default()

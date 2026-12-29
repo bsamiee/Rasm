@@ -24,8 +24,7 @@ impl Pending {
         let table = schema.sheet(*sheet)?;
         let definition = |field| table.fields.get(&field).ok_or(ModelError::WrongField { sheet: *sheet, field });
         let scalar = |field, value: &mut LiteralValue| {
-            let spec = definition(field)?;
-            (!matches!(spec.kind, FieldKind::Link { .. })).ok_or(ModelError::Field { field, reason: crate::FieldViolation::ExpectedScalar })?;
+            let spec = definition(field)?.scalar(field)?;
             (!spec.kind.computed()).ok_or(ModelError::Field { field, reason: crate::FieldViolation::Computed })?;
             let input = core::mem::replace(value, LiteralValue::Empty);
             *value = spec.kind.normalized(input).ok_or(ModelError::Cell { record: id, field, reason: crate::CellViolation::Invalid })?;
@@ -89,7 +88,7 @@ impl<'workspace> Edit<'workspace> {
     }
 
     pub fn insert(&mut self, sheet: SheetId, id: RecordId, values: impl IntoIterator<Item = (FieldId, LiteralValue)>) -> Result<(), ModelError> {
-        self.create(id, Record { sheet, values: distinct(values)?, links: IndexMap::new() })
+        self.create(id, Record::new(sheet, distinct(values)?))
     }
 
     pub fn merge(&mut self, id: RecordId, mut patch: Record) -> Result<(), ModelError> {
@@ -257,6 +256,9 @@ pub(super) fn distinct(values: impl IntoIterator<Item = (FieldId, LiteralValue)>
 }
 
 impl Record {
+    #[must_use]
+    pub fn new(sheet: SheetId, values: impl Into<IndexMap<FieldId, LiteralValue>>) -> Self { Self { sheet, values: values.into(), links: IndexMap::new() } }
+
     fn publish(&self, previous: Option<&Self>, touched: Option<IndexSet<FieldId>>, publish: &mut impl FnMut(FieldId, Option<&Self>)) -> bool {
         match previous.zip(touched) {
             Some((old, mut fields)) => {

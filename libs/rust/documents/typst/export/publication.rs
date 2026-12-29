@@ -104,7 +104,7 @@ impl<S: Sink> Publication<S> {
         let mut report = Report::default();
         let mut directories = FxHashSet::default();
         let mut conflicts = FxHashSet::<&VirtualPath>::default();
-        plan.entries.keys().filter(|_| S::HIERARCHICAL).for_each(|path| {
+        S::HIERARCHICAL.then_some(plan.entries.keys()).into_iter().flatten().for_each(|path| {
             parents(path).for_each(|parent| match plan.entries.get_key_value(&parent) {
                 Some((other, _)) => conflicts.extend([path, other]),
                 None => {
@@ -120,8 +120,8 @@ impl<S: Sink> Publication<S> {
             .entries()
             .filter_map(|entry| {
                 let result = match entry.path {
-                    path if S::HIERARCHICAL && path.is_root() => Err(write_error(entry.path, io::ErrorKind::InvalidInput.into())),
-                    path if conflicts.contains(path) => Err(write_error(entry.path, io::ErrorKind::AlreadyExists.into())),
+                    path if S::HIERARCHICAL && path.is_root() => Err(Operation::Write.error(path, io::ErrorKind::InvalidInput)),
+                    path if conflicts.contains(path) => Err(Operation::Write.error(path, io::ErrorKind::AlreadyExists)),
                     _ => entry.fingerprint(),
                 };
                 match result {
@@ -129,16 +129,12 @@ impl<S: Sink> Publication<S> {
                     pending => Some(pending.map(|fingerprint| (entry, fingerprint))),
                 }
             })
-            .partition_map(|candidate| {
-                let blocker = match &candidate {
-                    Ok((entry, _)) if S::HIERARCHICAL => obstruction(entry.path),
-                    _ => None,
-                };
-                match (candidate, blocker) {
-                    (Ok((entry, fingerprint)), Some(path)) if reconcile => Either::Right((entry, fingerprint, path)),
-                    (Ok((entry, _)), Some(_)) => Either::Left(self.write(Err(write_error(entry.path, io::ErrorKind::AlreadyExists.into())))),
-                    (result, _) => Either::Left(self.write(result.and_then(|(entry, fingerprint)| Ok((entry.render()?, fingerprint))))),
-                }
+            .partition_map(|candidate| match candidate {
+                Ok((entry, fingerprint))
+                    if S::HIERARCHICAL
+                        && let Some(path) = obstruction(entry.path) =>
+                    reconcile.then_some((entry, fingerprint, path)).map_or_else(|| Either::Left(self.write(Err(Operation::Write.error(entry.path, io::ErrorKind::AlreadyExists)))), Either::Right),
+                result => Either::Left(self.write(result.and_then(|(entry, fingerprint)| Ok((entry.render()?, fingerprint))))),
             });
         direct.into_iter().for_each(|outcome| self.record(outcome, &mut report));
 
@@ -171,7 +167,7 @@ impl<S: Sink> Publication<S> {
                 Receipt::File(receipt) => Some(receipt),
                 Receipt::Directory(_) => None,
             });
-            self.sink.write(&file, previous, record).map_err(|source| write_error(&file.path, source)).map(|receipt| (file.path, receipt, fingerprint))
+            self.sink.write(&file, previous, record).map_err(|source| Operation::Write.error(&file.path, source)).map(|receipt| (file.path, receipt, fingerprint))
         });
         Write { created, output }
     }
@@ -210,7 +206,7 @@ impl<S: Sink> Publication<S> {
             let receipt = self.owned.get(path).filter(|(receipt, _)| collapse || matches!(receipt, Receipt::File(_)));
             let outcome = receipt.map(|(receipt, _)| self.retire_receipt(path, receipt)).transpose()?;
             match outcome {
-                Some(Retirement::Modified) => Err(TypstError::Publish { operation: Operation::Remove, path: path.clone(), source: io::ErrorKind::AlreadyExists.into() }),
+                Some(Retirement::Modified) => Err(Operation::Remove.error(path, io::ErrorKind::AlreadyExists)),
                 Some(state @ (Retirement::Removed | Retirement::Missing)) => {
                     self.owned.swap_remove(path);
                     report.retired.push((path.clone(), state));
@@ -231,24 +227,21 @@ impl<S: Sink> Publication<S> {
             })
             .collect::<Vec<_>>();
         stale.sort_by_cached_key(|(path, _)| Reverse(depth(path)));
-        let retired = stale
-            .into_iter()
-            .filter_map(|(path, receipt)| match self.sink.retire(path, receipt) {
-                Ok(outcome) => Some((path.clone(), outcome)),
-                Err(source) if source.kind() == io::ErrorKind::DirectoryNotEmpty => None,
-                Err(source) => {
-                    report.errors.push(TypstError::Publish { operation: Operation::Remove, path: path.clone(), source });
-                    None
-                }
-            })
-            .collect::<Vec<_>>();
-        let removed = retired.iter().map(|(path, _)| path).collect::<FxHashSet<_>>();
+        let start = report.retired.len();
+        report.retired.extend(stale.into_iter().filter_map(|(path, receipt)| match self.sink.retire(path, receipt) {
+            Ok(outcome) => Some((path.clone(), outcome)),
+            Err(source) if source.kind() == io::ErrorKind::DirectoryNotEmpty => None,
+            Err(source) => {
+                report.errors.push(Operation::Remove.error(path, source));
+                None
+            }
+        }));
+        let removed = report.retired[start..].iter().map(|(path, _)| path).collect::<FxHashSet<_>>();
         self.owned.retain(|path, _| !removed.contains(path));
-        report.retired.extend(retired);
     }
 
     fn retire_receipt(&self, path: &VirtualPath, receipt: &Receipt<S::File, S::Directory>) -> Result<Retirement, TypstError> {
-        self.sink.retire(path, receipt).map_err(|source| TypstError::Publish { operation: Operation::Remove, path: path.clone(), source })
+        self.sink.retire(path, receipt).map_err(|source| Operation::Remove.error(path, source))
     }
 }
 
@@ -262,4 +255,6 @@ fn parents(path: &VirtualPath) -> impl Iterator<Item = VirtualPath> { iter::succ
 
 fn depth(path: &VirtualPath) -> usize { path.get_without_slash().matches('/').count() }
 
-fn write_error(path: &VirtualPath, source: io::Error) -> TypstError { TypstError::Publish { operation: Operation::Write, path: path.clone(), source } }
+impl Operation {
+    fn error(self, path: &VirtualPath, source: impl Into<io::Error>) -> TypstError { TypstError::Publish { operation: self, path: path.clone(), source: source.into() } }
+}

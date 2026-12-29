@@ -1,14 +1,11 @@
 pub(crate) use errors::CommandError;
-use rasm_boat::SandboxClient;
-use rasm_ssh::Target;
 use rustix::process;
 
 use crate::cli::{Command, Task};
 use crate::errors::AppError;
 use crate::pool::Pool;
 use crate::project::Workspace;
-use crate::runner::{Host, Spec};
-use crate::state::{Member, Refusal, Requirements, Store};
+use crate::state::{Refusal, Requirements, Store};
 use crate::{Context, output, system};
 
 // --- [MODULES] -------------------------------------------------------------------------
@@ -33,7 +30,7 @@ mod sync;
 pub(crate) fn dispatch(ctx: &Context, command: Command) -> Result<u8, AppError> {
     match command {
         Command::Start => start::run(ctx),
-        Command::Run(args) => run::run(ctx, args),
+        Command::Run(args) => route::explicit(ctx, args),
         Command::Serve(args) => serve::run(ctx, args),
         Command::Fetch(args) => fetch::run(ctx, &args),
         Command::Status => status::run(ctx),
@@ -49,18 +46,10 @@ pub(crate) fn dispatch(ctx: &Context, command: Command) -> Result<u8, AppError> 
     }
 }
 
-impl Pool<'_> {
-    fn sandbox(&self, member: &Member) -> Option<SandboxClient> { member.id.as_ref().map(|id| self.provider.sandbox(id.clone())) }
-
-    fn host<'host>(&'host self, target: &'host Target, member: &'host Member, spec: Option<&'host Spec>) -> Host<'host> {
-        Host { target, sandbox: self.sandbox(member), spec, checkout: &self.project.checkout, member: &member.name }
-    }
-}
-
 fn supply(ctx: &Context, project: &str, revision: Option<&str>) -> Result<u8, AppError> {
     let store = Store::new(&ctx.paths, project);
     let refused = |error: AppError, requirements| {
-        let refusal = Refusal { at: system::now_ms(), message: error.message().to_owned(), requirements };
+        let refusal = Refusal { at: system::now_ms(), message: error.message.clone(), requirements };
         store.update(|pool| pool.refusal = Some(refusal)).err().map_or(error, AppError::from)
     };
     let run = |lock| {

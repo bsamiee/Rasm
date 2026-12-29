@@ -1,8 +1,8 @@
-use core::{iter, mem};
+use core::iter;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
-use hayro_syntax::object::dict::keys::{COUNT, DEST, DESTS, FIRST, LAST, NAMES, NEXT, OUTLINES, P, PAGE_LABELS, PARENT, PREV, S, ST};
+use hayro_syntax::object::dict::keys::{DEST, DESTS, NAMES, OUTLINES, P, PAGE_LABELS, S, ST};
 use itertools::Itertools as _;
 use lopdf::{Dictionary, Object, ObjectId, decode_text_string, text_string};
 use pdf_oxide::extractors::{PageLabelRange, PageLabelStyle};
@@ -10,8 +10,8 @@ use pdf_oxide::object::ObjectRef;
 use pdf_oxide::writer::{OutlineBuilder, OutlineDestination, OutlineItem};
 use validated::Validated;
 
-use crate::objects::trees::{self, Kind, Leaf, leaves};
-use crate::objects::{entry, nested, place, present, resolved};
+use crate::objects::trees::{self, Leaf};
+use crate::objects::{decoded, nested, place, present, resolved};
 use crate::{Document, PdfError, Refusal, Subject};
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -44,16 +44,16 @@ pub(crate) fn read_labels(structure: &lopdf::Document) -> Result<Vec<PageLabelRa
             .find(|kind| kind.to_name().map(str::as_bytes) == Some(name))
             .ok_or_else(|| lopdf::Error::Syntax(format!("unknown page label style /{}", String::from_utf8_lossy(name))))
     };
-    leaves(structure, structure.catalog()?.as_hashmap().get(PAGE_LABELS), Kind::Numbers)
+    trees::read_numbers(structure, structure.catalog()?.as_hashmap().get(PAGE_LABELS))
         .map(|leaf| {
             let Leaf { key, value, .. } = leaf?;
-            let page = usize::try_from(key.as_i64()?)?;
+            let page = usize::try_from(key)?;
             let settings = resolved(structure, value)?.as_dict()?;
             Ok(PageLabelRange {
                 start_page: page,
-                style: entry(structure, settings, S)?.map(|kind| style(kind.as_name()?)).transpose()?.unwrap_or(PageLabelStyle::None),
-                prefix: entry(structure, settings, P)?.map(decode_text_string).transpose()?,
-                start_value: entry(structure, settings, ST)?.map(Object::as_i64).transpose()?.map(u64::try_from).transpose()?.unwrap_or_else(|| UNCOVERED.start_value),
+                style: decoded(structure, settings, S, |kind| style(kind.as_name()?))?.unwrap_or(PageLabelStyle::None),
+                prefix: decoded(structure, settings, P, decode_text_string)?,
+                start_value: decoded(structure, settings, ST, Object::as_i64)?.map(u64::try_from).transpose()?.unwrap_or_else(|| UNCOVERED.start_value),
             })
         })
         .process_results(|ranges| ranges.sorted_by_key(|range| range.start_page).collect())
@@ -148,8 +148,8 @@ pub(crate) fn write(structure: &mut lopdf::Document, pages: &[ObjectId], navigat
     };
     let legacy =
         nested(structure, catalog, &[DESTS])?.into_iter().flat_map(Dictionary::iter).filter_map(|(name, value)| opened((name.clone(), value)).transpose()).collect::<Result<Dictionary, _>>()?;
-    let mut destinations = leaves(structure, directory.as_hashmap().get(DESTS), Kind::Names)
-        .filter_map(|leaf| leaf.and_then(|Leaf { key, value, .. }| opened((key.as_str()?.to_vec(), value))).transpose())
+    let mut destinations = trees::read_names(structure, directory.as_hashmap().get(DESTS))
+        .filter_map(|leaf| leaf.and_then(|Leaf { key, value, .. }| opened((key.to_vec(), value))).transpose())
         .collect::<Result<BTreeMap<_, _>, _>>()?;
 
     let explicit = |name: &str, encoded: &[u8]| {
@@ -215,7 +215,7 @@ pub(crate) fn write(structure: &mut lopdf::Document, pages: &[ObjectId], navigat
         .into_iter()
         .filter_map(|(name, page)| Some((name, page?)))
         .map(|(name, page)| {
-            let key = mem::take(text_string(&name).as_str_mut()?);
+            let key = trees::text_key(&name)?;
             Ok::<_, lopdf::Error>(explicit(&name, &key).is_none().then(|| (key, destination(page))))
         })
         .filter_map(Result::transpose)
@@ -228,22 +228,6 @@ pub(crate) fn write(structure: &mut lopdf::Document, pages: &[ObjectId], navigat
         .into_iter()
         .for_each(|(key, value)| place(written, key, value));
     Ok(())
-}
-
-pub(crate) fn linked(structure: &mut lopdf::Document, siblings: &[(ObjectId, i64)], parent: ObjectId) -> Result<(i64, [(&'static [u8], Option<Object>); 3]), lopdf::Error> {
-    let count = siblings.iter().enumerate().try_fold(0_i64, |count, (index, &(id, descendants))| {
-        let item = structure.get_dictionary_mut(id)?;
-        [
-            (PARENT, Some(parent.into())),
-            (PREV, index.checked_sub(1).and_then(|before| siblings.get(before)).map(|&(previous_id, _)| previous_id.into())),
-            (NEXT, siblings.get(index + 1).map(|&(next_id, _)| next_id.into())),
-        ]
-        .into_iter()
-        .for_each(|(key, value)| place(item, key, value));
-        Ok::<_, lopdf::Error>(count + descendants.max(0) + 1)
-    })?;
-    let [first, last] = [siblings.first(), siblings.last()].map(|item| item.map(|&(id, _)| id.into()));
-    Ok((count, [(FIRST, first), (LAST, last), (COUNT, (count != 0).then(|| count.into()))]))
 }
 
 #[stacksafe::stacksafe]

@@ -396,14 +396,11 @@ pub fn pieces<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, region: &Reg
         .chain([end])
         .array_windows()
         .filter_map(|[start, end]| {
-            sliced(polyline, [start, end], tolerance)
-                .map(|piece| {
-                    piece.map(|piece| {
-                        let (_, middle, _) = located(polyline, f64::midpoint(start, end));
-                        (piece, region.winding_number(Point2::new(middle.x, middle.y), tolerance))
-                    })
-                })
-                .transpose()
+            let piece = sliced(polyline, [start, end], tolerance).transpose()?;
+            Some(piece.map(|piece| {
+                let (_, middle, _) = located(polyline, f64::midpoint(start, end));
+                (piece, region.winding_number(Point2::new(middle.x, middle.y), tolerance))
+            }))
         })
         .collect()
 }

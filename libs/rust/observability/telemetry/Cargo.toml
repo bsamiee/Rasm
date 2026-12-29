@@ -26,7 +26,7 @@ export   = ["dep:derive_more", "dep:enum-map", "dep:nonempty-collections", "dep:
 logs     = ["dep:indexmap", "dep:jiff", "dep:serde", "dep:serde_json", "dep:serde_with", "dep:tracing-core", "dep:tracing-log", "dep:tracing-subscriber"]
 metrics  = ["dep:either", "dep:libproc", "dep:nix", "dep:sysinfo"]
 process  = ["dep:anstream", "dep:bytesize", "dep:clap", "dep:clap_builder", "dep:itertools", "dep:log", "dep:opentelemetry-instrumentation-tokio", "export", "logs", "metrics", "rotation", "tokio/rt"]
-rotation = ["dep:camino", "dep:either", "dep:file-id", "dep:fs-err", "dep:jiff", "dep:memchr", "dep:nutype"]
+rotation = ["dep:camino", "dep:either", "dep:file-id", "dep:fs-err", "dep:jiff", "dep:memchr", "dep:nutype", "dep:rasm-files"]
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -55,9 +55,10 @@ opentelemetry-otlp                           = { workspace = true, public = true
 opentelemetry-resource-detectors             = { workspace = true, optional = true }
 opentelemetry-semantic-conventions.workspace = true
 opentelemetry_sdk                            = { workspace = true, public = true, optional = true }
+rasm-files                                   = { workspace = true, optional = true }
 serde                                        = { workspace = true, optional = true }
 serde_json                                   = { workspace = true, optional = true }
-serde_with                                   = { workspace = true, optional = true, features = ["indexmap_2"] }
+serde_with                                   = { workspace = true, optional = true, features = ["hex", "indexmap_2"] }
 sysexits                                     = { workspace = true, public = true, optional = true }
 sysinfo                                      = { workspace = true, public = true, optional = true }
 thiserror                                    = { workspace = true, optional = true }
@@ -70,7 +71,7 @@ tracing-subscriber                           = { workspace = true, public = true
 validated                                    = { workspace = true, optional = true }
 
 [target."cfg(unix)".dependencies]
-nix = { workspace = true, optional = true }
+nix = { workspace = true, optional = true, features = ["resource"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libproc = { workspace = true, optional = true }

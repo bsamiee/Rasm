@@ -14,10 +14,7 @@
 
 - Platform counters include `p_cycles`, `p_core_ratio` and `energy_nj` on macOS and `cache_misses` and `branch_misses` on Linux
 - Nx compares local merge-base and working-tree executables using Criterion's sample JSON
-- Divan reports to the terminal. CodSpeed hosts regression results
-- Gungraun succeeds `iai` and `iai-callgrind`. The executor reads its Callgrind summary JSON from the current run
-- On macOS the driver reads resource usage counters. `darwin-kperf` depends on Apple's private performance frameworks
-- DHAT records allocation backtraces. `stats_alloc` reports allocation totals, and `peak_alloc` reports current and peak usage
+- The instructions profile reads Gungraun's Callgrind summary JSON from the current run
 
 ## [02]-[LAYOUT]
 
@@ -26,14 +23,15 @@ tests/
 ├── benchmarks/rust/<suite>/
 │   ├── Cargo.toml
 │   ├── <profile>.rs
-│   ├── workloads.rs
+│   ├── workloads/lib.rs
 │   ├── workloads/<area>.rs
 │   └── fixtures/
 └── support/rust/bench/
 ```
 
 - Each `rasm-bench-<suite>` declares one `[[bench]]` with `harness = false` per profile. Unrecognized names select `timing`
-- Each profile passes `workloads::cases()` to its driver. Group workloads by capability within their suite
+- The three profiles call the suite library’s `cases()`. Group workloads by capability under `workloads/`. Observability keeps its single workload module in `workloads.rs`
+- AI and terminal compile `workloads.rs` in each benchmark target. Their fixtures use the executable paths and temporary directory Cargo supplies to that target
 - Mathematics covers dependencies, layouts and networks. Terminal covers console, interactive and process cases
 - Product cases use Cargo artifact dependencies. Set `package.metadata.nx.host` in the [suite manifest](ai/Cargo.toml) to the owning host
 - Give each case a unique `<operation>/<regime>/<size>` ID in lowercase, such as `mesh-boolean/coplanar/49152-triangles`
@@ -48,7 +46,7 @@ tests/
 |  [01]   | `new`                           | Borrows a shared input                                                                       |
 |  [02]   | `mutating`                      | Mutates a fresh clone                                                                        |
 |  [03]   | `stateful`                      | Mutates state retained across calls                                                          |
-|  [04]   | `per_call`, `consumed_per_call` | Takes ownership of fresh setup state. The latter also hands the output to the check by value |
+|  [04]   | `per_call`                      | Takes ownership of fresh setup state and hands the output to the check by value              |
 |  [05]   | `warm_per_call`                 | Combines retained state with fresh per-call setup                                            |
 |  [06]   | `awaited`, `awaited_per_call`   | Runs a future on a runtime, with fresh call setup in the latter                              |
 
@@ -75,21 +73,21 @@ Each entry names the production change the case catches and the metric that firs
 
 ### [05.1]-[AI](ai/workloads.rs)
 
-- `derang` `breakpoint-edit`: breakpoints answer skips the `rasm_mcp::Report` budget and sends one row per held breakpoint (`wall_ns`)
+- `derang` `breakpoint-edit` skips the `rasm_mcp::report::Report` budget and sends one row per held breakpoint (`wall_ns`)
 - `mcp` `hub-request`: `Instrumentation::finish` builds the operation `Histogram` per request in place of its `LazyLock` (`instructions`)
-- `mcp` `report-layout`: `report::print` formats every row before the budget cuts them (`instructions`)
+- `mcp` `report-layout` detects `Cell::render` formatting the same rows again on each budget pass (`instructions`)
 - `mcp` `tool-arguments`: `ToolRoute` closure compiles `jsonschema::validator_for` per call in place of once per declaration (`instructions`)
-- `mcp_muxer` `muxer-relay`: `Relay::forward` admits a call only while `State::calls` is empty, serializing calls per upstream (`wall_ns`)
+- `mcp_muxer` `muxer-relay` detects `Generation::register` waiting for `Activity::callers` to empty, serializing calls per upstream (`wall_ns`)
 - `http` `serve`: `serve` wraps every exact-size body in a stream, dropping the `size_hint` guard (`wall_ns`)
 
-### [05.2]-[Data](data/workloads.rs)
+### [05.2]-[Data](data/workloads/lib.rs)
 
 - `arrow` `parquet-write`: `storage::write` pushes rows into the `ArrayBuilder` one record at a time in place of `extend` per chunk (`instructions`)
 - `arrow` `parquet-scan`: `conformed` casts every column of every batch, dropping the same-type shortcut (`instructions`)
 - `arrow` `parquet-lookup`: `storage::lookup` stops pruning pages by page-index bounds and decodes each page of a kept row group (`instructions`)
 - `arrow` `batch-decode`: `conformed` copies every `LargeList` through `take()`, dropping the `whole()` check (`instructions`)
 
-### [05.3]-[Documents](documents/workloads.rs)
+### [05.3]-[Documents](documents/workloads/lib.rs)
 
 - `pdf` `pdf-author` detects when `content::glyphs` rebuilds the same font for every `GlyphRun` (`instructions`)
 - `pdf` `pdf-render` detects when `Painter::draw` creates a fresh `RenderCache` for each page (`instructions`)
@@ -110,54 +108,54 @@ Each entry names the production change the case catches and the metric that firs
 - `workbooks` `workbook-edit/all-related` detects `State::related_rows` sorting all entries before summing them for one account (`instructions`)
 - `workbooks` `workbook-edit/wide` detects `Pending::normalize` rescanning unchanged fields when an entry moves between accounts (`instructions`)
 
-### [05.4]-[Geometry](geometry/workloads.rs)
+### [05.4]-[Geometry](geometry/workloads/lib.rs)
 
 - `form_finding` `relaxation`: `relaxation::equilibrium` drops the kinetic damping reset (`instructions`)
-- `form_finding` `force-density`: `densities::solved` rebuilds the symbolic LU per call (`instructions`)
-- `form_finding` `inverse-form`: `goals::optima` takes finite differences in place of the adjoint gradient (`instructions`)
+- `form_finding` `force-density` detects `densities::equilibrium` rebuilding the network's symbolic LU per call (`instructions`)
+- `form_finding` `inverse-form` detects `inverse::optima` computing finite differences for a gradient available from the adjoint (`instructions`)
 - `implicit_modeling` `sdf-sample`: `evaluate` builds a `ShapeBulkEval` per chunk (`map` in place of `map_init`) (`instructions`)
 - `implicit_modeling` `dual-contour`: interval pass in `meshing::mesh` subdivides straddling cells to leaf depth (`instructions`)
 - `implicit_modeling` `interval-bounds`: `bounds` evaluates straddling cells already inside the enclosure (`instructions`)
 - `implicit_modeling` `surface-project`: `project` samples every point per Newton step, not only active ones (`instructions`)
 - `mesh` `mesh-boolean`: `Solid::checked` runs the nesting check on every boolean result (`instructions`)
 - `mesh` `mesh-import`: `Solid::new` sends unrepaired imports through the robust rebuild path (`instructions`)
-- `mesh` `minkowski`: `booleans::minkowski` always runs `rebuild_with_rule`, not only on self-intersection (`instructions`)
+- `mesh` `minkowski` detects `csg::minkowski` running `rebuild_with_rule` even on results free of self-intersections (`instructions`)
 - `mesh` `mesh-reduce`: pinched edge pass in `reduction::reduce` scans or sorts per edge (`instructions`)
 - `mesh` `mesh-refine`: `refinement::refine` smooths the divided mesh in place of the coarse one (`instructions`)
 - `mesh` `mesh-section`: `sections::contours` transforms the solid into plane space per contour (`instructions`)
 - `mesh` `curvature`: `measures::curvature` rebuilds the merge or degree map per vertex (`instructions`)
 - `mesh` `shell-decompose`: `decompose` rebuilds the `WindingIndex` per void probe, dropping its cache and box prefilter (`instructions`)
 - `planar_geometry` `polyline-boolean`: `checked` scans all segment pairs in place of the spatial index (`instructions`)
-- `planar_geometry` `region-offset`: `offsets::offset` drops `aabb_index` or turns on self-intersection handling (`instructions`)
+- `planar_geometry` `region-offset` detects `offsets::offset_region` dropping `aabb_index` or turning on self-intersection handling (`instructions`)
 - `planar_geometry` `segment-intersections`: `paths::along` sums segment lengths per station in place of `Polyline::lengths` (`instructions`)
 - `planar_geometry` `cdt`: `Triangulation::new` inserts vertices and constraints one at a time in place of `try_bulk_load_cdt` (`instructions`)
-- `planar_geometry` `voronoi`: `cells::voronoi` clips each cell against every body in place of the index hits (`instructions`)
+- `planar_geometry` `voronoi` detects `Voronoi::clip` clipping every cell against bodies outside the index hits (`instructions`)
 - `proximity` `bvh-refit`: `Assembly::place` rebuilds the tree in place of partial update, refit, and incremental optimization (`instructions`)
-- `proximity` `ray-hits`: `rays::hits` stops bounding node cost by `cast_ray` and tests every leaf (`instructions`)
-- `proximity` `ray-occluded`: `rays::occluded` drops the leaf `intersects_local_ray` test (`instructions`)
-- `proximity` `clash`: `pairs::clashes` filters pair order after `query::contact`, computing each pair twice (`instructions`)
-- `proximity` `point-project`: `distances::project` drops the box distance lower bound (`instructions`)
-- `proximity` `point-contain`: `containing` ignores the tolerance in its leaf test (`instructions`)
+- `proximity` `ray-hits` tests every leaf when `RayQuery::first` stops pruning nodes by the nearest hit in `rays::query` (`instructions`)
+- `proximity` `ray-occluded` visits more leaves when `RayQuery::occluded` skips the node bounds test in `rays::query` (`instructions`)
+- `proximity` `clash` computes each pair twice when `contacts::clashes` filters pair order after `query::contact` (`instructions`)
+- `proximity` `point-project` visits more nodes when `projections::project` drops the box distance lower bound (`instructions`)
+- `proximity` `point-contain` ignores the tolerance in the leaf test of `projections::containing` (`instructions`)
 - `proximity` `kd-build`: `Cloud::new` builds the kd-tree on one thread (`wall_ns`)
-- `proximity` `point-cloud`: `points::normals` solves each neighborhood on one thread (`wall_ns`)
+- `proximity` `point-cloud` runs `Cloud::normals` on one thread (`wall_ns`)
 - `proximity` `icp`: plane `register` reruns neighbor search and normals per pair each iteration, skipping its cache (`instructions`)
 
-### [05.5]-[Geospatial](geospatial/workloads.rs)
+### [05.5]-[Geospatial](geospatial/workloads/lib.rs)
 
-- `site` `scale-factors`: `Crs::factors` builds its projections and `Distortion` per grid point (`instructions`)
-- `site` `survey`: `measure` builds `Geodesic::wgs84()` per course (`instructions`)
+- `site` `scale-factors` detects `Projection::factors` rebuilding its PROJ objects and ellipsoid metadata per grid point (`instructions`)
+- `site` `survey` detects `Boundary::courses` constructing `Geodesic::wgs84()` for every edge (`instructions`)
 - `solar` `incidence`: `Occlusion::incidence` allocates its array row-major, striding each column write (`cycles`)
-- `solar` `sky-view`: `Occlusion::exposed` casting `rays::crossings` in place of any-hit `rays::occluded` (`instructions`)
+- `solar` `sky-view` traverses `RayQuery::crossings` for opaque scenes when `Occlusion::expose` could stop at the first obstruction with `RayQuery::occluded` (`instructions`)
 - `solar` `solar-envelope`: `envelope` bulk-loads the edge `RTree` per cell in place of once per heading (`instructions`)
-- `solar` `sunlit-sampling`: `events::sampled` scans lit windows from the start in place of `partition_point` (`instructions`)
+- `solar` `sunlit-sampling` detects `events::samples` scanning lit windows from the start on each lookup (`instructions`)
 - `weather` `sky-matrix`: `sky::matrix` allocates radiance row-major, striding each hour column (`cycles`)
-- `weather` `irradiance`: `Occlusion::exposed` casts back-facing rays with a full reach (`instructions`)
+- `weather` `irradiance` spends more time in `Occlusion::expose` if back-facing rays get full reach (`instructions`)
 - `weather` `epw-read`: `epw::read` dates each row through a time zone lookup in place of the fixed offset (`instructions`)
 - `weather` `epw-write`: `epw::write` checks steps and dates rows through the time zone (`instructions`)
 - `weather` `typical-year`: `Hours::typical` ranks daily means by linear count in place of `partition_point` (`instructions`)
-- `weather` `grib-sample`: `gridded::read` rebuilds the `SamplingGrid` per message, skipping its cache (`instructions`)
+- `weather` `grib-sample` rebuilds the `SamplingGrid` for each message when `Sampler::sample` skips its cache (`instructions`)
 
-### [05.6]-[Graphics](graphics/workloads.rs)
+### [05.6]-[Graphics](graphics/workloads/lib.rs)
 
 - `drafting` `typeset`: `Typesetter::typeset` builds a parley layout context per call in place of reusing its own (`instructions`)
 - `drafting` `glyph-outline`: `Typesetter::shape` rebuilds the skrifa instance and `ScalerFont` per glyph (`instructions`)
@@ -177,23 +175,23 @@ Each entry names the production change the case catches and the metric that firs
 - `views` `shadows`: `shadows` outlines the viewer frame again when the view is not seamed (`instructions`)
 - `views` `sections`: `sections` runs `regions::boolean` per cap triangle in place of once per body (`instructions`)
 
-### [05.7]-[Interchange](interchange/workloads.rs)
+### [05.7]-[Interchange](interchange/workloads/lib.rs)
 
 - `bcf` `bcf-read`: `read` scans archive names linearly in place of the keyed map (`instructions`)
 - `bcf` `bcf-write`: `write` checks duplicate entries by scanning written pairs (`instructions`)
 - `bcf` `bcf-merge`: `merge` replaces held topics with `shift_remove_full` (`instructions`)
-- `dwg` `dwg-linework`: `linework::projected` pushes one layer per entity in place of merging runs (`instructions`)
-- `dwg` `dwg-layouts`: `linework::projected` deep-copies model entities per viewport in place of `get_entity_arc` (`instructions`)
-- `dwg` `dwg-drawing`: `linework::written` clones and replaces the DXF layer per element (`instructions`)
+- `dwg` `dwg-linework` detects `Projection::layers` creating one layer per entity when it can merge runs (`instructions`)
+- `dwg` `dwg-layouts` detects `layouts::project_pages` deep-copying model entities per viewport when `get_entity_arc` can share them (`instructions`)
+- `dwg` `dwg-drawing` detects `Authoring::author_layers` cloning and replacing the DXF layer per element (`instructions`)
 - `ifc` `ifcx-read`: `Path::from_str` allocates a `String` and `Arc<str>` per segment (`instructions`)
 - `ifc` `ifcx-compose`: `compose_partial` holds a second `Arc` to the root, so `make_mut` copies the path per node (`instructions`)
 - `ifc` `ifcx-relations`: `spatial::relations` decodes each child class again in place of the classified map (`instructions`)
 - `ifc` `ifcx-diff`: `edits::diff` clones every restated value before comparing (`instructions`)
 - `ifc` `ifcx-merge`: `edits::merge` finds nodes by linear scan in place of the flattened maps (`instructions`)
-- `ifc` `ifcx-instances`: `schemas::record` decodes meshes through a `serde_json::to_value` round trip (`instructions`)
+- `ifc` `ifcx-instances` detects `schemas::decode` decoding meshes through a `serde_json::to_value` round trip (`instructions`)
 - `ifc` `alignment-project`: `Alignment::samples` steps at the chord sagitta, multiplying `frame()` calls (`instructions`)
 
-### [05.8]-[Mathematics](mathematics/workloads.rs)
+### [05.8]-[Mathematics](mathematics/workloads/lib.rs)
 
 - `dependencies` `connect`: `connect` copies the acyclic trial graph per inserted edge in place of once per batch (`instructions`)
 - `dependencies` `invalidation`: `propagate` walks downstream again per node in place of reading its visit map (`instructions`)
@@ -205,22 +203,22 @@ Each entry names the production change the case catches and the metric that firs
 - `layout` `force-layout`: `force::layout` searches leaves linearly in place of the position map (`instructions`)
 - `layout` `layout-export`: `export::dot` runs `inv_arclen` on every segment, dropping the end shortcuts (`instructions`)
 - `networks` `centrality`: `geodesic` allocates totals per origin in place of reusing fold accumulators (`instructions`)
-- `networks` `catchment`: `paths::search` scans all settled labels for domination in place of the per-node arrivals (`instructions`)
+- `networks` `catchment` detects `Search::run` scanning every settled label when only arrivals at the current node can dominate it (`instructions`)
 - `networks` `route`: `route` scans every edge per hop in place of `graph.edges(from)` (`instructions`)
 - `networks` `max-flow`: `flows::Capacity` arithmetic validates each residual update (`instructions`)
 - `dynamic_simulation` `ode`: `assign` rebuilds the sparse Jacobian from triplets per evaluation (`instructions`)
 - `dynamic_simulation` `ode-gradient`: `Free::sens_mul_inplace` balancing twice, or the adjoint assembling stiffness per call (`instructions`)
 - `dynamic_simulation` `ode-sweep`: `ode::sweep` solves parameter columns sequentially (`wall_ns`)
-- `dynamic_simulation` `steady-state`: `lumped::steady` uses a dense LU in place of `sp_cholesky` (`instructions`)
+- `dynamic_simulation` `steady-state` detects `Network::steady` replacing sparse Cholesky factorization with dense LU (`instructions`)
 - `dynamic_simulation` `cosimulation`: `master::trajectory` rebuilds coupling lists per communication step (`instructions`)
 - `dynamic_simulation` `master`: `cosimulation::grouped` makes one FMI call per value reference in place of per type (`instructions`)
-- `dynamic_simulation` `rhs`: `Scratch::conduct` materializes the transposed incidence per call (`instructions`)
-- `numerical_analysis` `spline-fit`: `splines::grid` recomputes widths and secants per slope window (`instructions`)
-- `numerical_analysis` `spline-evaluate`: `splines::evaluate` finds pieces by linear scan in place of `partition_point` (`instructions`)
+- `dynamic_simulation` `rhs` detects `Network::conduct` materializing the transposed incidence matrix per call (`instructions`)
+- `numerical_analysis` `spline-fit` detects `Spline::grid` recomputing widths and secants per slope window (`instructions`)
+- `numerical_analysis` `spline-evaluate` detects `Spline::evaluate` replacing `partition_point` with a linear scan (`instructions`)
 - `numerical_analysis` `roots`: `roots::bracketed` hands `Toms748Root` a ULP tolerance in place of the caller's (`instructions`)
 - `numerical_analysis` `quadrature`: `quadrature::integrate` measures the parent piece again per split (`instructions`)
-- `numerical_analysis` `kriging-fit`: `scattered::krige` fills both covariance triangles (`instructions`)
-- `numerical_analysis` `kriging-predict`: `scattered::predict` solves each query column alone in place of one blocked solve (`cycles`)
+- `numerical_analysis` `kriging-fit` detects `Kriging::fit` filling both covariance triangles (`instructions`)
+- `numerical_analysis` `kriging-predict` detects `Kriging::predict` splitting a blocked solve into one solve per query column (`cycles`)
 - `numerical_analysis` `scattered-interpolate`: `scattered::query` builds `natural_neighbor()` per query in place of per worker (`instructions`)
 - `optimization` `lp`: `linear::allocation` bounds shares by constraint rows in place of variable bounds (`instructions`)
 - `optimization` `qp`: `conic::solve` builds a Clarabel solver per update in place of updating it (`instructions`)
@@ -229,8 +227,8 @@ Each entry names the production change the case catches and the metric that firs
 - `regression` `nonlinear-fit`: `minima` runs trust-region starts sequentially (`wall_ns`)
 - `regression` `covariance`: `uncertainty` forces the gram product for HC3 and Newey-West (`instructions`)
 - `signal_processing` `fft`: `transforms::spectrum` runs a complex FFT over zero imaginary parts (`instructions`)
-- `signal_processing` `welch`: `power::frames` plans an FFT per frame in place of once per estimate (`instructions`)
-- `signal_processing` `band-power`: `power::banded` sums with plain `+` in place of `algebraic_add`, losing vectorization (`cycles`)
+- `signal_processing` `welch` detects `WelchPlan::frames` replanning the FFT for every frame (`instructions`)
+- `signal_processing` `band-power` detects `Spectrum::banded` losing vectorization when plain `+` replaces `algebraic_add` (`cycles`)
 - `signal_processing` `iir`: `filters::filter` runs each biquad as a full pass in place of folding the cascade per sample (`cycles`)
 - `signal_processing` `convolution`: `convolution::convolve` uses direct convolution in place of `conv_fft_par` (`instructions`)
 - `signal_processing` `decay`: `Decay::new` sums the backward integral per sample (`instructions`)
@@ -244,7 +242,7 @@ Each entry names the production change the case catches and the metric that firs
 
 ### [05.9]-[Observability](observability/workloads.rs)
 
-- `telemetry` `json-event`: `Located::format_event` clones the resource value per record (`instructions`)
+- `telemetry` `json-event` detects `Located::on_event` cloning the resource value per record (`instructions`)
 - `telemetry` `otlp-batch`: `Providers::new` uses the simple exporter in place of the batch exporter (`instructions`)
 - `telemetry` `request-span`: `Call::finish` builds its histogram per call (`instructions`)
 
@@ -252,5 +250,5 @@ Each entry names the production change the case catches and the metric that firs
 
 - `process` `line-split`: `lines` copies each complete line before calling the reader, bypassing `ByteSlice::lines_with_terminator` (`instructions`)
 - `process` `spawn-reap`: `Group::reap` polls `try_wait` with a sleep in place of awaiting `wait` (`wall_ns`)
-- `console` `console-run`: `formats::written` flushes after every row in place of once per batch (`wall_ns`)
-- `tui` `tui-keys`: `session::batched` redraws after every input in place of once per batch (`wall_ns`)
+- `console` `console-run` detects `Output::rows` flushing each row individually within a batch (`wall_ns`)
+- `tui` `tui-keys` detects `Session::batch` redrawing after each input within a batch (`wall_ns`)

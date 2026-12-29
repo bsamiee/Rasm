@@ -3,6 +3,7 @@ use core::panic::Location;
 
 use rasm_typst::layout::partition::{Columns, Group};
 use rasm_typst::layout::with_context;
+use typst::diag::SourceResult;
 use typst::foundations::Context;
 use typst::introspection::EmptyIntrospector;
 use typst::layout::{Abs, Axes, Dir, Fragment, Frame, FrameItem, Point, Region, Regions, Rel, Size};
@@ -20,24 +21,19 @@ fn notice_keeps_a_quote_with_its_attribution_before_a_foldout() -> Result<(), Fa
     let columns = Columns { count: const { NonZero::new(2).unwrap() }, minimum: Rel::zero(), gutter: Abs::pt(12.0), gap: Abs::pt(2.0), direction: Dir::RTL, height: Some(Rel::one()) };
     let size = Size::new(Abs::pt(240.0), Abs::pt(80.0));
     let regions = Regions { size: Size::new(size.x, Abs::pt(42.0)), ..Regions::repeat(size, Axes::splat(false)) };
-    let entries = ["The estuary", "Tidal flats", "Low water", "Field notes", "Survey office", "High water", "Access", "East bank", "Map", "Legend"];
+    let entries = ["The estuary", "Tidal flats", "Low water", "Field notes", "Survey office", "High water", "Access", "East bank"];
+    let column_width = (size.x + columns.gutter) / f64::from(columns.count.get()) - columns.gutter;
     let measured = with_context::<Vec<Group>>(&issue, &EmptyIntrospector, &Context::none(), |layout| {
-        entries
-            .iter()
-            .map(|&entry| {
-                let width = match entry {
-                    "Map" => size.x,
-                    _ => Abs::pt(114.0),
-                };
-                let extent = Size::new(width, Abs::pt(20.0));
-                let mut record = Frame::soft(extent);
-                record.push_frame(Point::new(Abs::pt(4.0), Abs::pt(4.0)), layout.frame(&TextElem::packed(entry), Region::new(extent, Axes::splat(false)))?);
-                Ok(match entry {
-                    "Map" => Group::Band(Fragment::frame(record)),
-                    _ => Group::Column(record),
-                })
-            })
-            .collect()
+        let mut record = |entry: &'static str, width| -> SourceResult<Frame> {
+            let extent = Size::new(width, Abs::pt(20.0));
+            let mut frame = Frame::soft(extent);
+            frame.push_frame(Point::splat(Abs::pt(4.0)), layout.frame(&TextElem::packed(entry), Region::new(extent, Axes::splat(false)))?);
+            Ok(frame)
+        };
+        let notes = entries.try_map(|entry| record(entry, column_width).map(Group::Column))?;
+        let map = Group::Band(Fragment::frame(record("Map", size.x)?));
+        let legend = Group::Column(record("Legend", column_width)?);
+        Ok(notes.into_iter().chain([map, legend]).collect())
     })?;
     let plan = columns.allocate(regions, &measured.output, |cut| match cut.groups.start {
         4 => 5.0,

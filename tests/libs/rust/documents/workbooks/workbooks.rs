@@ -1,4 +1,12 @@
-#![feature(deref_patterns)]
+#![feature(deref_patterns, macro_metavar_expr)]
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+macro_rules! ids {
+    ($kind:ident, $first:literal, $($name:ident),+) => {
+        $(const $name: $kind = $kind(uuid::Uuid::from_u128($first + ${index()}));)+
+    };
+}
 
 // --- [MODULES] -------------------------------------------------------------------------
 

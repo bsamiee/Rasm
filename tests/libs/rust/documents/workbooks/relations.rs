@@ -3,35 +3,25 @@ use core::panic::Location;
 
 use formualizer_common::LiteralValue;
 use rasm_workbooks::formulas::Formula;
-use rasm_workbooks::{Field, FieldId, FieldKind, Link, ModelError, RecordId, Relation, Sheet, SheetId, Snapshot, Workbook, WorkbookId, Workspace};
+use rasm_workbooks::{Field, FieldId, FieldKind, Link, ModelError, RecordId, Relation, Sheet, SheetId, Workbook, WorkbookId, Workspace};
 use uuid::Uuid;
 
 use crate::errors::Failure;
+use crate::fixtures::{roundtrip, text};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const JOBS: SheetId = SheetId(Uuid::from_u128(1));
-const SITES: SheetId = SheetId(Uuid::from_u128(2));
-const BILLING: WorkbookId = WorkbookId(Uuid::from_u128(3));
-const TITLE: FieldId = FieldId(Uuid::from_u128(5));
-const SITE: FieldId = FieldId(Uuid::from_u128(6));
-const SITE_NAMES: FieldId = FieldId(Uuid::from_u128(7));
-const HOURS: FieldId = FieldId(Uuid::from_u128(8));
-const HOURLY: FieldId = FieldId(Uuid::from_u128(9));
-const COST: FieldId = FieldId(Uuid::from_u128(10));
-const TOTAL: FieldId = FieldId(Uuid::from_u128(11));
-const COUNT: FieldId = FieldId(Uuid::from_u128(12));
-const NORTH: RecordId = RecordId(Uuid::from_u128(13));
-const SOUTH: RecordId = RecordId(Uuid::from_u128(14));
-const DESIGN: RecordId = RecordId(Uuid::from_u128(15));
-const REVIEW: RecordId = RecordId(Uuid::from_u128(16));
+ids!(SheetId, 1, JOBS, SITES);
+ids!(WorkbookId, 3, BILLING);
+ids!(FieldId, 5, TITLE, SITE, SITE_NAMES, HOURS, HOURLY, COST, TOTAL, COUNT);
+ids!(RecordId, 13, NORTH, SOUTH, DESIGN, REVIEW);
 
 fn appointments() -> Result<Workspace, ModelError> {
     const DIRECTORY: WorkbookId = WorkbookId(Uuid::from_u128(4));
 
-    let costing = Formula { expression: "=Hours*Rate".into(), bindings: [("Hours".to_owned(), HOURS), ("Rate".to_owned(), HOURLY)].into() };
+    let costing = Formula::new("=Hours*Rate", [("Hours", HOURS), ("Rate", HOURLY)]);
     let assigned = Relation::from(Link::Reverse(SITE));
-    let sum = Formula { expression: "=SUM(Costs)".into(), bindings: [("Costs".to_owned(), COST)].into() };
+    let sum = Formula::new("=SUM(Costs)", [("Costs", COST)]);
     let jobs = Sheet::new("Work", [
         (SITE, Field::new("Location", FieldKind::Link { sheet: SITES, many: false })),
         (SITE_NAMES, Field::new("Names", FieldKind::Lookup { relation: Link::Forward(SITE).into(), field: TITLE })),
@@ -50,8 +40,7 @@ fn appointments() -> Result<Workspace, ModelError> {
         draft.insert(JOBS, REVIEW, [(HOURS, LiteralValue::Int(2))])?;
         draft.link(DESIGN, SITE, NORTH)?;
         draft.link(REVIEW, SITE, NORTH)?;
-        draft.insert(SITES, NORTH, [(TITLE, LiteralValue::Text("Shared label".to_owned()))])?;
-        draft.insert(SITES, SOUTH, [(TITLE, LiteralValue::Text("Shared label".to_owned()))])
+        [NORTH, SOUTH].into_iter().try_for_each(|site| draft.insert(SITES, site, [(TITLE, text("Shared label"))]))
     })?;
     Ok(data)
 }
@@ -69,13 +58,13 @@ fn relinking_uses_old_and_new_endpoints_and_updates_only_affected_rows() -> Resu
     let changes = data.edit(|draft| {
         draft.set_links(DESIGN, SITE, [SOUTH])?;
         draft.set(DESIGN, HOURS, LiteralValue::Int(4))?;
-        draft.set(SOUTH, TITLE, LiteralValue::Text("Southern".to_owned()))
+        draft.set(SOUTH, TITLE, text("Southern"))
     })?;
     assert_eq!(changes.cells.get(&COST).ok_or(Location::caller())?.iter().copied().collect::<Vec<_>>(), [DESIGN]);
     assert_eq!(changes.cells.get(&TOTAL).ok_or(Location::caller())?.len(), 2);
     assert_eq!(data.value(NORTH, TOTAL)?.as_serial_number(), Some(60.0));
     assert_eq!(data.value(SOUTH, TOTAL)?.as_serial_number(), Some(120.0));
-    assert_eq!(data.value(DESIGN, SITE_NAMES)?, &LiteralValue::Text("Southern".to_owned()));
+    assert_eq!(data.value(DESIGN, SITE_NAMES)?, &text("Southern"));
     assert_eq!(data.related(NORTH, &Link::Reverse(SITE).into())?, [REVIEW]);
     assert_eq!(first.value(NORTH, TOTAL)?.as_serial_number(), Some(150.0));
     assert_eq!(first.related(SOUTH, &Link::Reverse(SITE).into())?, []);
@@ -91,7 +80,7 @@ fn relinking_uses_old_and_new_endpoints_and_updates_only_affected_rows() -> Resu
 #[test]
 fn snapshot_roundtrip_rebinds_renamed_and_reordered_schema_without_persisting_derived_cells() -> Result<(), Failure> {
     let data = appointments()?;
-    let mut snapshot = crate::fixtures::decode::<Snapshot>(&serde_json::to_vec(&data.snapshot())?)?;
+    let mut snapshot = roundtrip(&data.snapshot())?;
     assert!(!snapshot.records[&DESIGN].values.contains_key(&COST));
     let jobs = &mut snapshot.books[&BILLING].sheets[&JOBS];
     jobs.fields[&HOURS].name = "Logged hours".into();

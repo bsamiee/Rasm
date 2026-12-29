@@ -1,18 +1,18 @@
 use core::str;
 
 use rasm_cli_tests::record::Labeled;
+use rasm_testing::fixtures::decoded;
 use rstest::rstest;
 use sysexits::ExitCode;
 
 use super::{csv_records, stdout};
 use crate::errors::Failure;
-use crate::json;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn json_array(bytes: &[u8]) -> Result<Vec<Labeled<&str>>, Failure> { json::read(bytes) }
+fn json_array(bytes: &[u8]) -> Result<Vec<Labeled<&str>>, Failure> { decoded(bytes).map_err(Failure::from) }
 
-fn json_lines(bytes: &[u8]) -> Result<Vec<Labeled<&str>>, Failure> { str::from_utf8(bytes)?.lines().map(|line| json::read(line.as_bytes())).collect() }
+fn json_lines(bytes: &[u8]) -> Result<Vec<Labeled<&str>>, Failure> { str::from_utf8(bytes)?.lines().map(|line| decoded(line.as_bytes())).collect::<Result<_, _>>().map_err(Failure::from) }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

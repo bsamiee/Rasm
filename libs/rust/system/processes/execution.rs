@@ -15,8 +15,6 @@ use tokio::io::AsyncWriteExt as _;
 use tokio::runtime::{Builder, Handle, TryCurrentError};
 use tokio::task::{self, JoinError};
 #[cfg(feature = "capture")]
-use tokio::time::error::Elapsed;
-#[cfg(feature = "capture")]
 use tokio::time::timeout;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -33,12 +31,8 @@ pub struct ProgramError {
 
 pub async fn blocking<T>(effect: impl FnOnce() -> T + Send + 'static) -> Result<T, JoinError>
 where T: Send + 'static {
-    let task = task::spawn_blocking(effect);
-    let _abort = DropGuard::new(task.abort_handle(), |handle| handle.abort());
-    task.await.or_else(|failure| match failure.try_into_panic() {
-        Ok(payload) => panic::resume_unwind(payload),
-        Err(cancelled) => Err(cancelled),
-    })
+    let mut task = DropGuard::new(task::spawn_blocking(effect), |task| task.abort());
+    (&mut *task).await.or_else(|failure| failure.try_into_panic().map(|payload| panic::resume_unwind(payload)))
 }
 
 pub fn output_with_input(command: &mut Command, stdout: Stdio, input: &[u8]) -> io::Result<Output> {
@@ -89,8 +83,5 @@ pub async fn capture_async(mut command: tokio::process::Command, stdout: Stdio, 
     let mut child = command.stdin(Stdio::piped()).stdout(stdout).stderr(Stdio::piped()).kill_on_drop(true).spawn()?;
     let mut stdin = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
     let feeding = async move { stdin.write_all(input).await };
-    match timeout(limit, future::join(child.wait_with_output(), feeding)).await {
-        Ok((output, written)) => captured(output, written).map(Some),
-        Err(Elapsed { .. }) => Ok(None),
-    }
+    timeout(limit, future::join(child.wait_with_output(), feeding)).await.ok().map(|(output, written)| captured(output, written)).transpose()
 }

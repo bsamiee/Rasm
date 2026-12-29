@@ -22,7 +22,7 @@ use crate::Context;
 use crate::cli::ServeArgs;
 use crate::errors::{AppError, EXIT_TOOL_FAILURE};
 use crate::output::{self, Named, Seconds};
-use crate::pool::{self, Pool, lease, wait};
+use crate::pool::{Pool, wait};
 use crate::signals::Interrupts;
 use crate::transport::{TransferError, forward_url, forwarding};
 
@@ -46,7 +46,6 @@ pub(super) fn hold(ctx: &Context, pool: &Pool<'_>, mut serve: ServeArgs) -> Resu
     let began = Instant::now();
     let reserved = mem::take(&mut serve.reserved);
     let (interrupted, held) = with_session(pool, None, "serve", |held, interrupts| {
-        held.taken.member.id.as_ref().ok_or(CommandError::MemberPending)?;
         let exposed = serve.exposed(held)?;
         let desktop_url = serve.desktop.then(|| desktop_link(held)).transpose()?;
         drop(reserved);
@@ -79,18 +78,17 @@ fn announce(ctx: &Context, held: &Connection<'_>, serve: &ServeArgs, exposed: &[
 
 fn hold_forwards(ctx: &Context, held: &Connection<'_>, interrupts: &Interrupts, serve: &ServeArgs, first: impl FnOnce()) -> Result<u8, AppError> {
     let pauses = || ExponentialBuilder::new().with_min_delay(Duration::from_millis(500)).with_max_delay(Duration::from_secs(20)).without_max_times().build().enumerate();
-    let (store, key, name) = (&held.pool.store, held.taken.target.alias.as_str(), &held.taken.member.name);
-    let published = |started| lease::set_started(store, key, started);
-    lease::serve(store, key, serve.service())?;
+    let name = &held.taken.member.name;
+    held.serve(serve.service())?;
     let probe = ServiceMonitor::new(interrupts, None, held);
     let executor = Handle::current();
     wait::settle((Some(first), pauses(), Instant::now()), &mut |(mut announce, attempts, lost_at)| {
         let connected = executor.block_on(probe.while_running(connect(held, interrupts, serve, || {
-            published(true)?;
+            held.set_started(true)?;
             announce.take().map_or_else(|| output::note("reconnected; forwarding again"), |announce| announce());
             Ok(())
         })));
-        let cleared = published(false);
+        let cleared = held.set_started(false);
         let (ready, end) = connected?;
         cleared?;
         let ended = core::fmt::from_fn(|out| match end {
@@ -160,15 +158,11 @@ async fn connect(held: &Connection<'_>, interrupts: &Interrupts, serve: &ServeAr
 }
 
 fn bring_up_again(held: &Connection<'_>) -> Result<(), AppError> {
-    let Pool { store, paths, provider, .. } = held.pool;
     let member = &held.taken.member;
-    let state = store.load()?;
+    let state = held.pool.store.load()?;
     state.find(&member.name).filter(|current| current.id != member.id).map_or_else(
         || {
-            drop(
-                pool::connect(paths, provider, held.taken.target.alias.as_str(), true)
-                    .inspect_err(|error| output::note(format_args!("could not bring {} up again ({error}); still trying", member.name))),
-            );
+            held.pool.connect(&held.taken.target).unwrap_or_else(|error| output::note(format_args!("could not bring {} up again ({error}); still trying", member.name)));
             Ok(())
         },
         |current| Err(CommandError::Replaced { gone: member.name.clone(), member: current.name.clone() }.into()),

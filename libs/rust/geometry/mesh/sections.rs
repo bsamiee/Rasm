@@ -57,7 +57,7 @@ pub fn trim<'solid>(solid: &'solid Solid, plane: &Isometry3<f64>, token: Option<
     fn originals(solid: &Solid) -> impl Iterator<Item = i32> { solid.0.as_impl().mesh_relation.mesh_id_transform.values().map(|relation| relation.original_id) }
 
     (!cancel::is_cancelled(token)).ok_or(MeshError::Kernel { operation: Operation::Trim, status: Error::Cancelled })?;
-    let (normal, bias): (Vector, _) = halfspace(plane);
+    let (normal, bias) = halfspace(plane);
     let epsilon = solid.0.get_epsilon();
     let bounds = solid.0.bounding_box();
     let [min, max] = [bounds.min, bounds.max].map(crate::solid::coordinates::<3, Vector>);
@@ -101,8 +101,7 @@ pub fn split(mesh: &TriMesh, plane: &Isometry3<f64>, epsilon: Option<StrictlyPos
     mesh.local_split(normal, bias, epsilon.map_or_default(f64::from))
 }
 
-fn halfspace<V>(plane: &Isometry3<f64>) -> (V, f64)
-where V: From<[f64; 3]> {
+fn halfspace(plane: &Isometry3<f64>) -> (Vector, f64) {
     let normal = plane.rotation * Vector3::z();
-    (crate::solid::coordinates(normal), normal.dot(&plane.translation.vector))
+    (Vector::from(normal), normal.dot(&plane.translation.vector))
 }

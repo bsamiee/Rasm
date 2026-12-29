@@ -67,8 +67,7 @@ pub(super) fn precise() -> Options {
 #[case::infinite(f64::INFINITY)]
 #[case::nan(f64::NAN)]
 fn invalid_capacity_is_reported_with_node(#[case] value: f64) {
-    let refused = rc_network(value, 2.0);
-    assert_matches!(refused, Err(errors) if matches!(errors.first(), DynamicsError::Capacity { node, .. } if node.index() == 1) && errors.len().get() == 1);
+    assert_matches!(rc_network(value, 2.0), Err(errors) if matches!(errors.as_ref(), [DynamicsError::Capacity { node, .. }] if node.index() == 1));
 }
 
 #[rstest]
@@ -78,10 +77,7 @@ fn invalid_capacity_is_reported_with_node(#[case] value: f64) {
 #[case::nan(f64::NAN)]
 #[case::subnormal(f64::MIN_POSITIVE / 2.0)]
 fn invalid_conductance_is_reported_with_edge(#[case] value: f64) {
-    assert_matches!(
-        rc_network(1.0, value),
-        Err(errors) if matches!(errors.first(), DynamicsError::Conductance { edge, .. } if edge.index() == 0) && errors.len().get() == 1
-    );
+    assert_matches!(rc_network(1.0, value), Err(errors) if matches!(errors.as_ref(), [DynamicsError::Conductance { edge, .. }] if edge.index() == 0));
 }
 
 #[test]
@@ -154,8 +150,7 @@ fn steady_series_conduction_with_nonzero_heat() -> Result<(), Failure> {
 fn steady_requires_boundary_in_each_component() -> Result<(), Failure> {
     let network = thermal_network([Node::Boundary, capacity(1.0), capacity(2.0), capacity(3.0)], [(0, 1, 1.0), (2, 3, 2.0)])?;
     let result = network.steady(Time::new::<second>(0.0), |_, _| (), |_, _| ());
-    assert_matches!(result, Err(DynamicsError::Floating { components }) if components.len().get() == 1
-        && components.first().iter().map(|node| node.index()).collect::<BTreeSet<_>>() == BTreeSet::from([2, 3]));
+    assert_matches!(result, Err(DynamicsError::Floating { components }) if matches!(components.as_ref(), [nodes] if nodes.iter().map(|node| node.index()).collect::<BTreeSet<_>>() == BTreeSet::from([2, 3])));
     Ok(())
 }
 
@@ -265,10 +260,10 @@ fn invalid_settings_are_accumulated() -> Result<(), Failure> {
     let refused = Network::problem(Cow::Borrowed(&network), Cow::Borrowed(&initial), Time::new::<second>(0.0), |_, _| (), |_, _| (), options);
     assert_matches!(refused.err(), Some(DynamicsError::Settings { settings }) if settings.len().get() == 6
         && settings.iter().any(|setting| matches!(setting, Setting::InitialTemperature { node } if node.index() == 1))
-        && settings.iter().any(|setting| matches!(setting, Setting::RelativeTolerance { quantity: Quantity::State, .. }))
-        && settings.iter().any(|setting| matches!(setting, Setting::AbsoluteTolerance { quantity: Quantity::State, .. }))
-        && settings.iter().any(|setting| matches!(setting, Setting::RelativeTolerance { quantity: Quantity::Sensitivity, .. }))
-        && settings.iter().any(|setting| matches!(setting, Setting::AbsoluteTolerance { quantity: Quantity::Sensitivity, .. }))
+        && [Quantity::State, Quantity::Sensitivity].into_iter().all(|required| {
+            settings.iter().any(|setting| matches!(setting, Setting::RelativeTolerance { quantity, .. } if *quantity == required))
+                && settings.iter().any(|setting| matches!(setting, Setting::AbsoluteTolerance { quantity, .. } if *quantity == required))
+        })
         && settings.iter().any(|setting| matches!(setting, Setting::Sensor { sensor, nodes: 2 } if sensor.index() == 2)));
     Ok(())
 }
@@ -302,10 +297,8 @@ fn adjoint_discrete_temperature_objectives(#[case] method: Method) -> Result<(),
     let first = 40.0 * f64::exp(-0.4) / 5.0;
     let at_three = 120.0 * f64::exp(-1.2) / 5.0;
     assert_eq!(gradient.shape(), (2, 2));
-    iter::zip(gradient.column_iter(), [2.0_f64.mul_add(at_three, first), first - at_three]).for_each(|(lane, conductance)| {
-        assert_abs_diff_eq!(lane[0], conductance, epsilon = 3.0e-3);
-        assert_abs_diff_eq!(lane[1], -0.4 * conductance, epsilon = 3.0e-3);
-    });
+    let expected = [2.0_f64.mul_add(at_three, first), first - at_three].map(|conductance| [conductance, -0.4 * conductance]);
+    assert_abs_diff_eq!(gradient.as_slice(), expected.as_flattened(), epsilon = 3.0e-3);
     Ok(())
 }
 

@@ -55,16 +55,7 @@ pub fn ink_bounds(frame: &Frame) -> Option<Rect> { project_frames([(frame, None)
 pub(super) fn item_ink(item: &FrameItem, transform: Transform, clip: Option<&Clip<'_>>) -> Option<Rect> {
     let bounds = |rect| Coverage::project(transform, clip, rect).map(|coverage| coverage.bounds());
     match item {
-        FrameItem::Text(text) => text
-            .glyphs
-            .iter()
-            .scan(Point::zero(), |cursor, glyph| {
-                let (next, ink) = glyph_bounds(text, glyph, *cursor);
-                *cursor = next;
-                Some(ink.and_then(bounds))
-            })
-            .flatten()
-            .reduce(union),
+        FrameItem::Text(text) => glyph_bounds(text, &text.glyphs, &mut Point::zero(), bounds),
         FrameItem::Shape(shape, _) => (shape.fill.is_some() || shape.stroke.is_some()).then(|| shape_bounds(shape)).and_then(bounds),
         FrameItem::Image(image, size, _) => image_ink(image, *size).and_then(bounds),
         FrameItem::Group(_) | FrameItem::Link(..) | FrameItem::Tag(_) => None,

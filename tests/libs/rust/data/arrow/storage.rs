@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use arrow::array::{ArrayRef, FixedSizeBinaryArray, Float64Array, Int32Array, ListArray, StringArray, TimestampNanosecondArray};
 use arrow::buffer::OffsetBuffer;
-use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
+use arrow::datatypes::{DataType, Field};
 use arrow::record_batch::RecordBatch;
 use bytes::Bytes;
 use futures::executor::block_on;
@@ -28,14 +28,10 @@ use crate::fixtures::{ItemUuid, Sample, assert_refused, parquet_batch};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, PartialEq, Deserialize, Record)]
 struct Projection {
     count: i64,
     note: Option<String>,
-}
-
-impl Record for Projection {
-    fn schema() -> SchemaRef { Arc::new(Schema::new(vec![Field::new("count", DataType::Int64, false), Field::new("note", DataType::Utf8, true)])) }
 }
 
 fn sample_strategy() -> impl Strategy<Value = Result<Sample, jiff::Error>> {
@@ -66,7 +62,7 @@ async fn write_honors_explicit_bloom_configuration_in_file_metadata() -> Result<
     let row = Sample { id: ItemUuid::from_bytes([91; 16]), recorded_at: Timestamp::UNIX_EPOCH, span: Length::new::<meter>(17.0), label: Some("row".to_owned()), tags: vec![] };
     let settings = WriterProperties::builder().set_column_bloom_filter_enabled(ColumnPath::from("id"), false).set_column_bloom_filter_enabled(ColumnPath::from("label"), true).build();
     let mut buffer = Vec::new();
-    let metadata = write::<Sample, _, _, RecordError>(&mut buffer, stream::iter([Ok(vec![row])]), Some(&settings)).await?;
+    let metadata = write::<Sample, RecordError>(&mut buffer, stream::iter([Ok(vec![row])]), Some(&settings)).await?;
     assert_eq!(metadata.row_group(0).column(0).bloom_filter_offset(), None);
     assert_matches!(metadata.row_group(0).column(3).bloom_filter_offset(), Some(_), "caller-selected non-UUID bloom filter is written");
     Ok(())
@@ -78,7 +74,7 @@ async fn write_produces_canonical_uuid_bytes_timestamp_quantity_and_nulls_for_ex
     let rows = [Sample { id: ItemUuid::from_bytes(id), recorded_at: "1970-01-01T00:00:00.123456789Z".parse()?, span: Length::new::<meter>(-3.75), label: None, tags: vec![12, -8] }];
 
     let mut bytes = Vec::new();
-    let metadata = write::<Sample, _, _, RecordError>(&mut bytes, stream::iter([Ok(&[][..]), Ok(rows.as_slice()), Ok(&[][..])]), None).await?;
+    let metadata = write::<Sample, RecordError>(&mut bytes, stream::iter([Ok(&[][..]), Ok(rows.as_slice()), Ok(&[][..])]), None).await?;
     assert_eq!(metadata.file_metadata().num_rows(), 1);
     assert_matches!(metadata.row_group(0).column(0).bloom_filter_offset(), Some(_), "default write creates UUID bloom filter");
     assert_eq!(metadata.row_group(0).column(3).bloom_filter_offset(), None);
@@ -101,7 +97,7 @@ async fn write_returns_failed_input_stream_item_unchanged() -> Result<(), Failur
     let column = "input failure";
     let rejected = Failure::Record(RecordError::KeyColumn { column: column.to_owned() });
     let chunks = stream::iter([Ok(Vec::<Sample>::new()), Err(rejected)]);
-    let got = write::<Sample, _, _, Failure>(&mut buffer, chunks, None).await;
+    let got = write::<Sample, Failure>(&mut buffer, chunks, None).await;
     assert_matches!(got, Err(Failure::Record(RecordError::KeyColumn { column: refused })) if refused == column);
     Ok(())
 }
@@ -112,7 +108,7 @@ async fn write_returns_failed_input_stream_item_unchanged() -> Result<(), Failur
 async fn read_projects_external_parquet_and_fills_missing_nullable_column() -> Result<(), Failure> {
     let batch = RecordBatch::try_from_iter([("discard", Arc::new(StringArray::from(vec!["a", "b"])) as ArrayRef), ("count", Arc::new(Int32Array::from(vec![-9, 31])) as ArrayRef)])?;
     let builder = ParquetRecordBatchStreamBuilder::new(parquet_batch(&batch, None)?.0).await?;
-    let got = read::<Projection, _>(builder)?.try_concat().await?;
+    let got = read::<Projection>(builder)?.try_concat().await?;
     assert_eq!(got, [Projection { count: -9, note: None }, Projection { count: 31, note: None }]);
     Ok(())
 }
@@ -121,7 +117,7 @@ async fn read_projects_external_parquet_and_fills_missing_nullable_column() -> R
 async fn read_refuses_schema_mismatch_eagerly() -> Result<(), Failure> {
     let batch = RecordBatch::try_from_iter([("count", Arc::new(Int32Array::from(vec![1, 2])) as ArrayRef), ("extra", Arc::new(StringArray::from(vec!["a", "b"])) as ArrayRef)])?;
     let builder = ParquetRecordBatchStreamBuilder::new(parquet_batch(&batch, None)?.0).await?;
-    assert_refused!(read::<Sample, _>(builder).map(|_| ()), [("id", RecordError::Absent), ("recorded_at", RecordError::Absent), ("span", RecordError::Absent), ("tags", RecordError::Absent)]);
+    assert_refused!(read::<Sample>(builder).map(|_| ()), [("id", RecordError::Absent), ("recorded_at", RecordError::Absent), ("span", RecordError::Absent), ("tags", RecordError::Absent)]);
     Ok(())
 }
 
@@ -134,9 +130,9 @@ fn parquet_preserves_row_order_across_uneven_and_empty_chunks(
     let chunks = chunks.into_iter().map(|chunk| chunk.into_iter().collect::<Result<Vec<_>, _>>()).collect::<Result<Vec<_>, _>>()?;
     let loaded = block_on(async {
         let mut buffer = Vec::new();
-        write::<Sample, _, _, RecordError>(&mut buffer, stream::iter(chunks.iter().map(|chunk| Ok(chunk.as_slice()))), None).await?;
+        write::<Sample, RecordError>(&mut buffer, stream::iter(chunks.iter().map(|chunk| Ok(chunk.as_slice()))), None).await?;
         let builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(Bytes::from(buffer))).await?;
-        read::<Sample, _>(builder)?.try_concat().await.map_err(Failure::from)
+        read::<Sample>(builder)?.try_concat().await.map_err(Failure::from)
     })?;
     prop_assert_eq!(loaded, chunks.into_iter().flatten().collect::<Vec<_>>());
     Ok(())

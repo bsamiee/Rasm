@@ -76,8 +76,7 @@ impl<'document> Review<'document> {
         anchors.iter().try_fold(None::<[usize; 2]>, |prior, anchor| {
             let pair = anchor.registration;
             prior.is_none_or(|[before, after]| pair.pages[0] > before && pair.pages[1] > after).ok_or(PdfError::AnchorOrder { pages: pair.pages })?;
-            let placed = pair.pages(documents)?;
-            area(pair.window(placed.map(|(_, _, bounds)| bounds))?)?;
+            area(pair.resolve(documents)?.1)?;
             Ok::<_, PdfError>(Some(pair.pages))
         })?;
         let [(before, before_failures), (after, after_failures)] = [0_usize, 1].map(|side| match pages(documents[side], 0..page_counts[side], alignment.reading_order) {

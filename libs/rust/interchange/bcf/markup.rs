@@ -8,6 +8,7 @@ use newtype_uuid::TypedUuid;
 use validated::Validated;
 use xot::Node;
 
+use crate::archive::EntryContents;
 use crate::issues::Document;
 use crate::visualization::{Image, Visualization};
 use crate::xml::{AndThen as _, Codec, GUID, Keyed, Keys, Reader, Writer, codec, holds_text, sides};
@@ -35,28 +36,28 @@ const VISUALIZATION_INFO: &str = "VisualizationInfo";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Topic {
-    pub files: Vec<File>,
+    pub files: Vec<File> = Vec::new(),
 
-    pub server_assigned_id: Option<Text>,
-    pub r#type: Option<Text>,
-    pub status: Option<Text>,
-    pub reference_links: Vec<Text>,
+    pub server_assigned_id: Option<Text> = None,
+    pub r#type: Option<Text> = None,
+    pub status: Option<Text> = None,
+    pub reference_links: Vec<Text> = Vec::new(),
     pub title: Text,
-    pub priority: Option<Text>,
-    pub index: Option<i32>,
+    pub priority: Option<Text> = None,
+    pub index: Option<i32> = None,
     pub labels: IndexSet<Text>,
 
     pub creation_date: Either<Timestamp, civil::DateTime>,
     pub creation_author: Text,
-    pub modified_date: Option<Either<Timestamp, civil::DateTime>>,
-    pub modified_author: Option<Text>,
+    pub modified_date: Option<Either<Timestamp, civil::DateTime>> = None,
+    pub modified_author: Option<Text> = None,
 
-    pub due_date: Option<Either<Timestamp, civil::DateTime>>,
-    pub assigned_to: Option<Text>,
-    pub stage: Option<Text>,
+    pub due_date: Option<Either<Timestamp, civil::DateTime>> = None,
+    pub assigned_to: Option<Text> = None,
+    pub stage: Option<Text> = None,
 
-    pub description: Option<Text>,
-    pub bim_snippet: Option<BimSnippet>,
+    pub description: Option<Text> = None,
+    pub bim_snippet: Option<BimSnippet> = None,
     pub document_references: IndexMap<TypedUuid<DocumentReference>, DocumentReference>,
     pub related_topics: IndexSet<TypedUuid<Self>>,
 
@@ -65,6 +66,21 @@ pub struct Topic {
 }
 
 impl Topic {
+    #[must_use]
+    pub fn new(title: Text, creation_date: Either<Timestamp, civil::DateTime>, creation_author: Text) -> Self {
+        Self {
+            title,
+            labels: IndexSet::new(),
+            creation_date,
+            creation_author,
+            document_references: IndexMap::new(),
+            related_topics: IndexSet::new(),
+            comments: IndexMap::new(),
+            viewpoints: IndexMap::new(),
+            ..
+        }
+    }
+
     #[must_use]
     pub fn merge_latest(self, other: Self) -> Self {
         let chronology = |held: Option<Either<Timestamp, civil::DateTime>>, stated: Option<Either<Timestamp, civil::DateTime>>| match (held, stated) {
@@ -84,7 +100,7 @@ impl Topic {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct File {
     pub ifc_project: Option<IfcGuid>,
     pub ifc_spatial_structure_element: Option<IfcGuid>,
@@ -119,7 +135,7 @@ impl<const EXTERNAL: bool> Codec for Resource<EXTERNAL> {
         let external = content.is_none();
         writer.attribute(writer.xot.parent(node).unwrap_or(node), &[], IS_EXTERNAL, &(external != EXTERNAL).then_some(external))?;
         reference.write(writer, node)?;
-        content.iter().try_for_each(|content| writer.file(reference, content, None, zip::CompressionMethod::Deflated))
+        content.iter().try_for_each(|content| writer.store(reference, EntryContents::Document(content)))
     }
 
     fn occurrence(reader: &Reader<'_>, node: Node) -> Option<Validated<Self, BcfError>> { holds_text(reader.xot, node).then(|| Self::read(reader, node)) }
@@ -128,30 +144,26 @@ impl<const EXTERNAL: bool> Codec for Resource<EXTERNAL> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentReference {
     pub target: Either<TypedUuid<Document>, Text>,
-    pub description: Option<Text>,
+    pub description: Option<Text> = None,
 }
 
 impl Codec for Either<TypedUuid<Document>, Text> {
     fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> {
         const REFERENCED: &str = "ReferencedDocument";
+        let legacy = reader.upgrade.map_or(Validated::Good(None), |upgrade| {
+            reader.element::<Option<Text>>(node, &[], REFERENCED).map2(reader.external(node), |target, external| target.map(|name| (name, external, upgrade)))
+        });
         reader
             .element::<Option<TypedUuid<Document>>>(node, &[], DOCUMENT_GUID)
-            .map4(
-                reader.element::<Option<Text>>(node, &[], URL),
-                reader.upgrade.map_or(Validated::Good(None), |_| reader.element::<Option<Text>>(node, &[], REFERENCED)),
-                reader.upgrade.map_or(Validated::Good(None), |_| reader.external(node)),
-                |guid, link, legacy, external| (guid, link, legacy, external),
-            )
-            .and_then(|target| {
-                Validated::from(match target {
-                    (Some(guid), None, None, _) => Ok(Self::Left(guid)),
-                    (None, Some(link), None, _) | (None, None, Some(link), Some(true)) => Ok(Self::Right(link)),
-                    (Some(_), Some(link), None, _) => Err(reader.refused(URL, Some(&link))),
-                    (None, None, Some(name), _) => reader.upgrade.ok_or_else(|| reader.refused(REFERENCED, None)).and_then(|upgrade| upgrade.attachment(reader, &name)).map(Self::Left),
-                    (_, _, Some(name), _) => Err(reader.refused(REFERENCED, Some(&name))),
-                    (None, None, None, _) => Err(reader.refused(DOCUMENT_GUID, None)),
-                })
+            .map3(reader.element::<Option<Text>>(node, &[], URL), legacy, |document, url, target| match (document, url, target) {
+                (Some(guid), None, None) => Ok(Self::Left(guid)),
+                (None, Some(link), None) | (None, None, Some((link, Some(true), _))) => Ok(Self::Right(link)),
+                (Some(_), Some(link), None) => Err(reader.refused(URL, Some(&link))),
+                (None, None, Some((name, _, upgrade))) => upgrade.attachment(reader, &name).map(Self::Left),
+                (_, _, Some((name, ..))) => Err(reader.refused(REFERENCED, Some(&name))),
+                (None, None, None) => Err(reader.refused(DOCUMENT_GUID, None)),
             })
+            .and_then(Validated::from)
     }
 
     fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
@@ -167,8 +179,8 @@ pub struct Comment {
     pub date: Either<Timestamp, civil::DateTime>,
     pub author: Text,
     pub remark: EitherOrBoth<Text, TypedUuid<Viewpoint>>,
-    pub modified_date: Option<Either<Timestamp, civil::DateTime>>,
-    pub modified_author: Option<Text>,
+    pub modified_date: Option<Either<Timestamp, civil::DateTime>> = None,
+    pub modified_author: Option<Text> = None,
 }
 
 impl Codec for EitherOrBoth<Text, TypedUuid<Viewpoint>> {
@@ -181,7 +193,7 @@ impl Codec for EitherOrBoth<Text, TypedUuid<Viewpoint>> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Viewpoint {
     pub visualization: Option<Visualization>,
     pub snapshot: Option<Image>,

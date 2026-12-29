@@ -17,7 +17,6 @@ use rasm_pdf::authoring::author;
 use rasm_pdf::editing::forms::{self, Finish, fill};
 use rasm_pdf::editing::redaction::{Redaction, apply, image_only};
 use rasm_pdf::editing::signing::{Authority, Level, sign};
-use rasm_pdf::proofs::Renderer;
 use rasm_pdf::{Document, PdfError, Subject};
 use rasn::der;
 use rasn::types::{Any, GeneralizedTime, Integer, ObjectIdentifier, OctetString, Oid, SetOf};
@@ -34,7 +33,7 @@ use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 use crate::errors::Failure;
-use crate::fixtures::{base_options, filled_layer, raster, raw_pages, raw_pdf, self_signed_credentials, simple_page, text_widget};
+use crate::fixtures::{base_options, filled_layer, page_image, raster, raw_pages, raw_pdf, self_signed_credentials, simple_page, text_widget};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -182,9 +181,8 @@ fn forms_fill_interactive_and_flattened_and_refuses_signed_documents() -> Result
         .collect::<Result<Vec<_>, _>>()?;
     let appearances = invoked.iter().flat_map(|content| &content.operations).filter(|op| op.operator == "Tj").flat_map(|op| &op.operands).map(Object::as_str).collect::<Result<Vec<_>, _>>()?;
     assert_eq!(appearances, [b"Locked".as_slice()], "flattened page operators: {page_ops:?}, invoked forms: {invoked:?}");
-    let raster = raster(72.0)?;
-    let pixels = Renderer::new(&flattened, &raster)?.render(0, None)?.image;
-    let source = Renderer::new(&doc, &raster)?.render(0, None)?.image;
+    let pixels = page_image(&flattened, 0)?;
+    let source = page_image(&doc, 0)?;
     assert_ne!(pixels, source, "flattened text appearance must be painted onto the page");
 
     let credentials = self_signed_credentials()?;
@@ -209,7 +207,7 @@ fn intersecting_forms_require_explicit_image_only_redaction() -> Result<(), Fail
     let redacted = image_only(&doc, [selected], &raster(144.0)?)?;
     assert_eq!(redacted.structure()?.revision_count(), 1);
     assert_eq!(rasm_pdf::layers::groups(&redacted)?.len(), 0);
-    let rendered = Renderer::new(&redacted, &raster(72.0)?)?.render(0, None)?.image;
+    let rendered = page_image(&redacted, 0)?;
     let inside = rendered.get_pixel(25, 25);
     assert!(inside[0] < 20 && inside[1] < 20 && inside[2] < 20, "redacted region filled black: {inside:?}");
     let outside = rendered.get_pixel(75, 75);
@@ -238,7 +236,7 @@ fn image_only_consumes_pending_marks_and_omits_prior_revisions() -> Result<(), F
     assert_eq!(redacted.structure()?.revision_count(), 1);
     assert_eq!(redacted.engine()?.extract_text(1)?.trim(), "");
     assert!(!redacted.bytes().windows(7).any(|bytes| bytes == b"Private"));
-    let image = Renderer::new(&redacted, &raster(72.0)?)?.render(0, None)?.image;
+    let image = page_image(&redacted, 0)?;
     assert_eq!(image.get_pixel(25, 65).0, [0, 0, 0, 255]);
     assert_eq!(image.get_pixel(25, 25).0, [255, 0, 0, 255]);
     Ok(())

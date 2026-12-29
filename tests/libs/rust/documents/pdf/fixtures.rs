@@ -2,6 +2,7 @@ use std::sync::{Arc, LazyLock};
 
 use color::OpaqueColor;
 use fontdb::{Database, Source};
+use image::RgbaImage;
 use krilla::metadata::Metadata;
 use kurbo::{Rect, Size};
 use linesweeper::FillRule;
@@ -16,7 +17,7 @@ use rasm_drawing::{Color, Element, PositiveLength, Resolution, Visibility};
 use rasm_pdf::Document;
 use rasm_pdf::authoring::Options;
 use rasm_pdf::conformance::OutputIntent;
-use rasm_pdf::proofs::Raster;
+use rasm_pdf::proofs::{Raster, Renderer};
 use typed_floats::as_const;
 use typed_floats::tf64::StrictlyPositiveFinite;
 use uom::si::f64::{Length, LinearNumberDensity};
@@ -125,14 +126,18 @@ pub(crate) fn cmyk_intent() -> Result<OutputIntent, Failure> {
 
 pub(crate) fn raster(dpi: f64) -> Result<Raster, Failure> { Ok(Raster { resolution: Resolution::try_new(LinearNumberDensity::new::<per_inch>(dpi))?, .. }) }
 
+pub(crate) fn page_image(document: &Document, index: usize) -> Result<RgbaImage, Failure> { Ok(Renderer::new(document, &raster(72.0)?)?.render(index, None)?.image) }
+
 // --- [DOCUMENTS]
 
 pub(crate) const RAW_SIZE: [f32; 2] = [200.0, 100.0];
 
-pub(crate) fn raw_pdf<const N: usize>(streams: [&[u8]; N]) -> Result<Document, Failure> {
+pub(crate) fn raw_pdf<const N: usize>(streams: [&[u8]; N]) -> Result<Document, Failure> { configured_pdf(RAW_SIZE, streams, |_, _| {}) }
+
+pub(crate) fn configured_pdf<const N: usize>(size: [f32; 2], streams: [&[u8]; N], configure: impl FnMut(usize, &mut pdf_writer::writers::Page<'_>)) -> Result<Document, Failure> {
     let mut pdf = Pdf::new();
     let mut ids = Ref::new(1);
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, streams, |_, _| {})?;
+    let (tree, _) = raw_pages(&mut pdf, &mut ids, size, streams, configure)?;
     pdf.catalog(ids.bump()).pages(tree);
     Ok(Document::new(pdf.finish(), None)?)
 }

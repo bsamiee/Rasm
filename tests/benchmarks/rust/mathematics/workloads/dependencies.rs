@@ -8,7 +8,7 @@ use petgraph::algo::is_cyclic_directed;
 use petgraph::data::{Element, FromElements as _};
 use petgraph::stable_graph::{EdgeIndex, NodeIndex, StableDiGraph};
 use petgraph::visit::{Dfs, EdgeRef as _, IntoEdgeReferences as _, Visitable as _, Walker as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, digest, must};
 use rasm_graphs::dependencies::critical::{Event, Float, Precedence, Schedule, schedule};
 use rasm_graphs::dependencies::cycles::{self, Torn};
 use rasm_graphs::dependencies::invalidation::{Outcome, propagate};
@@ -110,7 +110,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     let medium = [100_usize, 10_000];
     Case::mutating(
         iproduct!(Rewiring::VARIANTS, large),
-        |(&rewiring, count)| Id::new("connect", rewiring.into(), Size::new(count.strict_cast::<u64>(), "edges")),
+        |(&rewiring, count)| Id::count("connect", rewiring.into(), count, "edges"),
         |(&rewiring, count)| {
             let (inputs, offsets, replaced) = match rewiring {
                 Rewiring::Acyclic => (Inputs::Extend, [[0, 1], [0, 2]], 0),
@@ -141,7 +141,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     )
     .chain(Case::new(
         iproduct!(Spread::VARIANTS, large),
-        |(&spread, count)| Id::new("invalidation", spread.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
+        |(&spread, count)| Id::count("invalidation", spread.into(), count, "nodes"),
         |(&spread, count)| {
             let graph = spread.graph(count);
             let seeds = Vec::from_fn(
@@ -174,7 +174,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         medium,
-        |count| Id::new("transitive-reduction", "layered", Size::new(count.strict_cast::<u64>(), "nodes")),
+        |count| Id::count("transitive-reduction", "layered", count, "nodes"),
         |count| {
             let layers = count / WIDTH;
             let edges = iproduct!(0..count, [(1, 0, false), (1, 1, false), (2, 0, true)])
@@ -195,7 +195,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         large,
-        |count| Id::new("critical-path", "layered", Size::new(count.strict_cast::<u64>(), "nodes")),
+        |count| Id::count("critical-path", "layered", count, "nodes"),
         |count| {
             let layers = count / WIDTH;
             let durations = iter::once(2).chain(iter::repeat_n(1, WIDTH - 1)).cycle().take(count).map(|weight| Element::Node { weight });
@@ -216,7 +216,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         iproduct!(Component::VARIANTS, large),
-        |(&component, count)| Id::new("condensation", component.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
+        |(&component, count)| Id::count("condensation", component.into(), count, "nodes"),
         |(&component, count)| {
             let members = match component {
                 Component::Rings => RING,
@@ -255,7 +255,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::per_call(
         medium,
-        |count| Id::new("tear", "cyclic", Size::new(count.strict_cast::<u64>(), "nodes")),
+        |count| Id::count("tear", "cyclic", count, "nodes"),
         |count| {
             let edges = (0..count)
                 .zip(iter::repeat_n(1, CLOSING).chain([0]).cycle())

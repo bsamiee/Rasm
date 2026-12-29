@@ -28,7 +28,7 @@ use uom::si::length::{Units, foot, meter, point_computer};
 use uom::si::ratio::ratio;
 
 use crate::errors::Failure;
-use crate::fixtures::{RAW_SIZE, TOLERANCE, filled_layer, point_unit, raw_pages, raw_pdf};
+use crate::fixtures::{RAW_SIZE, TOLERANCE, configured_pdf, filled_layer, point_unit, raw_pages, raw_pdf};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -105,15 +105,11 @@ fn authored_measurement_uses_the_native_surface_transform() -> Result<(), Failur
 
 #[test]
 fn interleaved_calibration_keeps_units_order_and_page_geometry() -> Result<(), Failure> {
-    let mut pdf = Pdf::new();
-    let mut ids = Ref::new(1);
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [b"", b"", b""], |index, page| {
+    let document = configured_pdf(RAW_SIZE, [b"", b"", b""], |index, page| {
         (index == 1).then(|| {
             page.crop_box(pdf_writer::Rect::new(20.0, 10.0, 180.0, 90.0)).rotate(90).pair(Name(keys::USER_UNIT), 2.0_f32);
         });
     })?;
-    pdf.catalog(ids.bump()).pages(tree);
-    let document = Document::new(pdf.finish(), None)?;
     let area = Rect::new(0.0, 0.0, 120.0, 90.0);
     let reference = Line::new((10.0, 30.0), (90.0, 30.0));
     let metric = Calibration { area, reference, distance: PositiveLength::try_new(Length::new::<meter>(12.0))?, unit: Units::meter, name: Some("Metric"), .. };

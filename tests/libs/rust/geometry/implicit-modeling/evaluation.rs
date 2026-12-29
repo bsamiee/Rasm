@@ -127,13 +127,8 @@ fn missing_parameter_names_exact_unbound_variable() -> Result<(), Failure> {
 #[case::nonfinite_field_value(Tree::x().sqrt(), -1.0)]
 fn nonfinite_sample_reports_original_batch_index(#[case] tree: Tree, #[case] x: f64) {
     const INVALID_INDEX: usize = EVALUATION.batch.get() + 1;
-    let points = (0..20).map(|index| {
-        let coordinate = match index {
-            INVALID_INDEX => x,
-            finite => finite as f64,
-        };
-        Point3::new(coordinate, 0.0, 0.0)
-    });
+    let coordinates = (0..INVALID_INDEX).map(|index| index as f64).chain([x]).chain((INVALID_INDEX + 1..20).map(|index| index as f64));
+    let points = coordinates.map(|value| Point3::new(value, 0.0, 0.0));
     assert_matches!(sample::<f64>(&at_origin(tree), &EVALUATION, points), Err(ImplicitError::NotFinite { index: INVALID_INDEX }));
 }
 
@@ -141,16 +136,16 @@ fn nonfinite_sample_reports_original_batch_index(#[case] tree: Tree, #[case] x: 
 
 #[property_test(config = Config::with_cases(48))]
 fn place_is_equivariant_under_rigid_isometries(
-    #[strategy = (-4.0_f64..4.0, -4.0_f64..4.0, -4.0_f64..4.0)] translation: (f64, f64, f64),
-    #[strategy = (-3.0_f64..3.0, -3.0_f64..3.0, -3.0_f64..3.0)] rotation: (f64, f64, f64),
-    #[strategy = (-2.0_f64..2.0, -2.0_f64..2.0, -2.0_f64..2.0)] probe: (f64, f64, f64),
+    #[strategy = proptest::array::uniform3(-4.0_f64..4.0)] translation: [f64; 3],
+    #[strategy = proptest::array::uniform3(-3.0_f64..3.0)] rotation: [f64; 3],
+    #[strategy = proptest::array::uniform3(-2.0_f64..2.0)] probe: [f64; 3],
 ) -> proptest::test_runner::TestCaseResult {
     let (x, y, z) = Tree::axes();
     let tree = (x.clone() * 1.5_f32 + y * 0.7_f32 - z * 0.4_f32).sin() + x.square() * 0.2_f32;
     let base = Field { origin: Point3::new(0.5, -0.3, 0.2), tree };
-    let pose = Isometry3::new(Vector3::new(translation.0, translation.1, translation.2), Vector3::new(rotation.0, rotation.1, rotation.2));
+    let pose = Isometry3::new(translation.into(), rotation.into());
     let moved = base.place(pose);
-    let point = Point3::new(probe.0, probe.1, probe.2);
+    let point = Point3::from(probe);
     let (value, gradient) = sample::<(f64, Vector3<f64>)>(&Shape::from(base), &EVALUATION, [point])?[0];
     let (transformed_value, transformed_gradient) = sample::<(f64, Vector3<f64>)>(&Shape::from(moved), &EVALUATION, [pose * point])?[0];
     let expected_gradient = pose.rotation * gradient;

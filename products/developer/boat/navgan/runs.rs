@@ -99,7 +99,7 @@ pub(crate) struct Record {
     pub(crate) end: Option<End>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) hand_back: Option<String>,
-    pub(crate) exit_code: Option<i32>,
+    pub(crate) exit_code: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) error: Option<&'static str>,
 }
@@ -181,11 +181,11 @@ pub(crate) struct Supplied<'member> {
     steps: BTreeMap<String, StepRun>,
     pub(crate) starts_day_used: Option<u64>,
     pub(crate) starts_day_limit: Option<u64>,
-    pub(crate) error: Option<String>,
+    pub(crate) error: Option<&'member str>,
 }
 
 impl<'member> Supplied<'member> {
-    pub(crate) fn of(timing: Timing, project: &'member str, member: &'member Member, error: Option<String>, day: Option<WindowUsage>) -> Self {
+    pub(crate) fn of(timing: Timing, project: &'member str, member: &'member Member, error: Option<&'member str>, day: Option<WindowUsage>) -> Self {
         Self {
             timing,
             kind: RecordKind::Supply,

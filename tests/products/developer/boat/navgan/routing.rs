@@ -15,9 +15,7 @@ fn linked(setup: &Setup, name: &str, script: &str) -> io::Result<Command> {
     setup.scratch.tool(name, script)?;
     fs_err::create_dir(&links)?;
     symlink(env!("CARGO_BIN_FILE_NAVGAN"), &called)?;
-    let mut command = setup.command(called)?;
-    command.env("PATH", setup.scratch.search(Some(&links))?).env("NAVGAN_ROUTE", "1");
-    Ok(command)
+    setup.command(Some(&called))
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -26,7 +24,7 @@ fn linked(setup: &Setup, name: &str, script: &str) -> io::Result<Command> {
 fn a_local_prefix_skips_option_values_and_runs_without_a_sandbox() -> Result<(), Failure> {
     let setup = Setup::new("[run]\nlocal = [\"render format\"]\n")?;
     let mut command = linked(&setup, "render", "printf '%s\\n' \"${NAVGAN_MEMBER-local}\" \"$@\"")?;
-    let ran = Ran(command.args(["--color", "never", "format"]).output()?).succeeded();
+    let ran = Ran(command.args(["--color", "never", "format"]).output()?).exits(0);
     assert_eq!(ran.0.stdout, b"local\n--color\nnever\nformat\n");
     assert!(setup.boat.world().requests.is_empty(), "a local prefix contacted Boat");
     Ok(())

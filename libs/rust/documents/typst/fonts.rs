@@ -17,6 +17,7 @@ use validated::Validated;
 
 use crate::TypstError;
 use crate::layout::frame::{image_ink, project_frames};
+use crate::layout::geometry::union;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -111,13 +112,18 @@ where S: Clone + Default {
 
 // --- [GLYPH_BOUNDS]
 
-pub(crate) fn glyph_bounds(text: &TextItem, glyph: &Glyph, pen: Point) -> (Point, Option<Rect>) {
-    let offset = |x: Em, y: Em| pen + Point::new(x.at(text.size), -y.at(text.size));
-    let ink = glyph_ink(text, glyph).map(|rect| {
-        let position = offset(glyph.x_offset, glyph.y_offset);
-        Rect::new(position + rect.min.min(rect.max), position + rect.min.max(rect.max))
-    });
-    (offset(glyph.x_advance, glyph.y_advance), ink)
+pub(crate) fn glyph_bounds(text: &TextItem, glyphs: &[Glyph], pen: &mut Point, project: impl Fn(Rect) -> Option<Rect>) -> Option<Rect> {
+    glyphs
+        .iter()
+        .filter_map(|glyph| {
+            let origin = *pen;
+            let offset = |x: Em, y: Em| origin + Point::new(x.at(text.size), -y.at(text.size));
+            *pen = offset(glyph.x_advance, glyph.y_advance);
+            let rect = glyph_ink(text, glyph)?;
+            let position = offset(glyph.x_offset, glyph.y_offset);
+            project(Rect::new(position + rect.min.min(rect.max), position + rect.min.max(rect.max)))
+        })
+        .reduce(union)
 }
 
 fn glyph_ink(text: &TextItem, glyph: &Glyph) -> Option<Rect> {
