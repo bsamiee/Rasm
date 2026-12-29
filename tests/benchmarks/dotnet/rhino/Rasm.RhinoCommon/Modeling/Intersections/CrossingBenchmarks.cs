@@ -33,7 +33,7 @@ public class CrossingBenchmarks {
     public void Prepare() {
         bool paired = Density is ClashDensity.Paired;
         IO<Seq<Mesh>> setup =
-            from originals in Scopes.Acquired(IO.lift(() => toSeq(DeterministicFixtures.CreateClosedMeshBoxes(paired ? Meshes / 2 : Meshes, subdivisions: 2, perturbation: 0d))))
+            from originals in SceneSpec.CreateClosedMeshBoxes(paired ? Meshes / 2 : Meshes, subdivisions: 2, perturbation: 0d)
             from copies in paired
                 ? originals.MapM(static mesh => use(mesh.DuplicateMesh).Bind(copy =>
                     IO.lift(() => DigestValidator.Require(nameof(Density), copy.Translate(new Vector3d(0.75d, 0.5d, 0.25d)))).Map(_ => copy)))

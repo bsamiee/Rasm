@@ -196,7 +196,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            })
            from widget in snapshot.Targets.IsEmpty ? IO.pure(state.Echo) : Drawn(source, state, motion, state.Echo)
            from resolved in preparation.Prepare(widget.Scoped(), units.Tolerances, refreshed)
-           let projected = presence.Project(resolved)
+           let projected = presence.Project(resolved, units.Tolerances)
            select (Pressed(projected with { AwaitingSamples = projected.AwaitingSamples || resolved.AwaitingSamples }, source.Held, presence.StyleSheet), state);
 
     private static Widget Pressed(Widget widget, Option<Key> key, WidgetStyleSheet presence)

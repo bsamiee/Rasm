@@ -12,7 +12,7 @@ internal readonly record struct EdgeSide(int Face, Vector3d Normal, Vector3d Int
 internal sealed record EdgePiece(int Edge, Interval Span, Line Chord, EdgeSide First, Option<EdgeSide> Second) {
     internal Seq<EdgeSide> Sides => First.Cons(Second.ToSeq());
 
-    internal Seq<(int First, int Second)> Faces => Second.ToSeq().Map(other => (int.Min(First.Face, other.Face), int.Max(First.Face, other.Face)));
+    internal Option<(int First, int Second)> Faces => Second.Map(other => (int.Min(First.Face, other.Face), int.Max(First.Face, other.Face)));
 
     internal double Turn => Second.Map(other => Vector3d.VectorAngle(First.Normal, other.Normal)).IfNone(0d);
 
@@ -28,8 +28,8 @@ internal sealed record MeshFacets(Point3d[] Centers, Vector3d[] Normals, double[
            select new MeshFacets(read.Centers, read.Normals, read.Areas, seams.Bind(seam => Paired(tolerances.Angle, seam.Sides)
                .Map(pair => new EdgePiece(seam.Edge, default, seam.Chord, pair.First, pair.Second))).Strict());
 
-    internal static IEnumerable<Vector3d> AreaVectors(Mesh mesh) {
-        Point3d[] points = mesh.Vertices.ToPoint3dArray();
+    internal static IEnumerable<Vector3d> AreaVectors(Mesh mesh, Point3d[]? vertices = null) {
+        Point3d[] points = vertices ?? mesh.Vertices.ToPoint3dArray();
         return mesh.Faces.Select(face => Vector3d.CrossProduct(points[face.C] - points[face.A], points[face.D] - points[face.B]) / 2d);
     }
 

@@ -236,7 +236,7 @@ public sealed class MappingDeclarationRule() : CompilationStartAnalyzer(Descript
         MapperlySymbols mappers = host.Table(static start => new MapperlySymbols(start));
         if (mappers.MapperAttribute is null) return [];
 
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        LanguageExtSymbols package = LanguageExtSymbols.For(host);
         INamedTypeSymbol? unreachable = host.Type("T:System.Diagnostics.UnreachableException");
         string remedy = package.Kind is null
             ? "validate the source before the mapping"

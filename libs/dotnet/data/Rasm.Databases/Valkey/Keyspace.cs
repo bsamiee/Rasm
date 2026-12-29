@@ -1,6 +1,7 @@
 using Rasm.Storage.Serialization;
 using Rasm.Storage.Watching;
 using StackExchange.Redis;
+using SuperLinq;
 
 namespace Rasm.Databases.Valkey;
 
@@ -114,7 +115,7 @@ internal closed record Keyspace {
                 ],
                 Documents => [
                     key, channel, notice, publishCommand, condition, expectedRev, "HSET", expectedType, RedisValue.EmptyString,
-                    .. Enumerable.Range(0, s_document.Length * 2).Select(index => index % 2 is 0 ? s_document[index / 2] : put.Fields[index / 2]),
+                    .. s_document.Interleave(put.Fields),
                 ],
             },
             None: () => [key, channel, notice, publishCommand, condition, expectedRev, "DEL", expectedType, RedisValue.EmptyString]);

@@ -13,7 +13,7 @@ namespace Taraz.CSharp.ControlFlow;
 public sealed class DefaultComparisonRule() : CompilationStartAnalyzer(Descriptors.DefaultComparison) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         INamedTypeSymbol? numberBase = host.Type("T:System.Numerics.INumberBase`1");
-        string remedy = host.Table(static start => new LanguageExtSymbols(start)).Option is null
+        string remedy = LanguageExtSymbols.For(host).Option is null
             ? "return a nullable value from its producer and match `null`"
             : "return absence from its producer as `Option<A>` and match `None`";
         bool CanBeValueType(ITypeSymbol? type)

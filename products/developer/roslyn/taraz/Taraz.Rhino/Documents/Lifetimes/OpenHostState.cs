@@ -26,7 +26,7 @@ file sealed class ConduitState(CompilationStart host, INamedTypeSymbol conduit, 
     private IEnumerable<DrawFact> Facts(IMethodSymbol method, IOperation body, bool before, OperationBlockAnalysisContext block) {
         DataFlow? flow = null;
         DataFlow Paths() => flow ??= host.Flow(body, block.GetControlFlowGraph(body), block.CancellationToken);
-        IEnumerable<IInvocationOperation> calls = body.Descendants(static child => child is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
+        IEnumerable<IInvocationOperation> calls = body.Descendants(InSameFunction)
             .OfType<IInvocationOperation>().Where(call => (before ? pairs.Close(call.TargetMethod) is not null : pairs.Closings.Contains(call.TargetMethod))
                 && pairs.IsDrawCall(call, method, Paths(), before ? pairs.BeforeDraw : pairs.AfterDraw));
         return before

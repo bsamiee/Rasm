@@ -31,7 +31,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
     Func<Paintings.Asset, DisplayPipeline, Rectangle, Unit> present, object request) {
     private readonly record struct Caption(Primitive Source, Readout Text, Point3d At, Option<Vector3d> Along, WidgetAppearance Appearance);
     private readonly record struct Lettering(Primitive Source, LabelPlace Place, PlacedReadout Placed);
-    private readonly record struct Ruling(Primitive.Ruler Ruler, Seq<Point3d> Rail, Seq<Line> Ticks, Seq<Caption> Numbers);
+    private readonly record struct Ruling(Primitive.Ruler Ruler, Polyline Rail, Seq<Line> Ticks, Seq<Caption> Numbers);
 
     private readonly record struct Placement(WidgetPart Part, WidgetAppearance Appearance, Option<WidgetAppearance> Focused, double Reveal, Transform Model) {
         internal Option<Seq<Lettering>> Spaced { get; init; }
@@ -66,7 +66,6 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
     }
 
     private static readonly BoundingBox s_unit = new(-1d, -1d, -1d, 1d, 1d, 1d);
-    private const int Samples = 64;
     private readonly RhinoDoc _document = document;
     private readonly ILookup<object, WidgetPart> _sites = widget.Parts.Bind(static part => part.Group.ToSeq().Add(part))
         .DistinctBy(static part => (part.Identity, DisplayIdentity.Site.Of(part)))
@@ -90,7 +89,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
     internal bool Live(WidgetPart part)
         => Presence is { Visible: true, Enabled: true } && part.Enabled && part.Group.ForAll(static group => group.Enabled)
             && part.Input.Held.ForAll(static bound => bound.Settable)
-            && (part is { Input: not PartInput.Passive } or { Click.IsSome: true } or { Secondary.IsSome: true });
+            && part.Interactive;
 
     internal bool Accepts(RhinoViewport viewport, Func<WidgetPart, bool> accepts)
         => viewport.ParentView?.DisplayPipeline is { DpiScale: > 0f } pipeline
@@ -224,8 +223,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
             using PickContext pick = new() { View = viewport.ParentView, PickStyle = PickStyle.CrossingPick, PickLine = sight };
             Fin<Tolerances> units = Tolerance(viewport);
             return Ranked.First(Spaced(_spaced.Find(viewport.Id), Placed(viewport, dpi, evaluated, part => (accepts?.Invoke(part) ?? true)
-                    && (Live(part) || (observe && part is { Input: not PartInput.Passive } or { Click.IsSome: true } or { Secondary.IsSome: true }
-                        or { Step.IsSome: true } or { Scroll.IsSome: true } or { Tooltip.IsSome: true } or { Fields.IsEmpty: false }))))
+                    && (Live(part) || (observe && (part.Interactive || part.Tooltip.IsSome || part.Scrollable)))))
                 .Choose(row => Pick(row, viewport, screen, at, dpi, pick, pipeline, units)),
                 row => (row.Background, !Live(row.Part), row.Part.Rank.IfNone(int.MaxValue), row.Distance, row.Depth));
         }
@@ -424,7 +422,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
     private static DrawFrameStages Layer(Placement row, Primitive primitive)
         => primitive is Primitive.Label or Primitive.Image or Primitive.Inset or Primitive.Path { ScreenRectangle: true }
             || row.Appearance.Style.Depth == Some(WidgetDepth.Overlay) || (row.Appearance.Style.Depth.IsNone
-                && (row.Part.Frame is not PartFrame.Model || row.Appearance.Style.OccludedOpacity.Exists(static opacity => opacity >= 1d)))
+                && (row.Part.Frame is not PartFrame.Model || row.Appearance.Style.EffectiveOccludedOpacity >= 1d))
             ? DrawFrameStages.DrawOverlay : DrawFrameStages.PostDrawObjects;
 
     private Fin<Unicolour> Resolved(ColorBinding binding)
@@ -440,9 +438,11 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
             Primitive.Geometry { Value: Rhino.Geometry.Point point } => appearance.DrawMarker(pipeline, moved * point.Location).ThrowIfFail(),
             Primitive.Grip grip => Mark(pipeline, moved, grip.At.Value(evaluated), grip, appearance),
             Primitive.Path { Through: [var at] } => appearance.DrawMarker(pipeline, moved * at.Value(evaluated)).ThrowIfFail(),
-            Primitive.Ruler ruler => row.Rulers.Filter(held => ReferenceEquals(held.Ruler, ruler)).Iter(held =>
-                Stroke(pipeline, held.Rail, appearance).Iter(_ => appearance.Stroke.Filter(static ink => ink.A > 0)
-                    .Iter(ink => held.Ticks.Iter(tick => pipeline.DrawLine(tick.From, tick.To, ink))))),
+            Primitive.Ruler ruler => row.Rulers.Filter(held => ReferenceEquals(held.Ruler, ruler)).Iter(held => {
+                using PolylineCurve curve = new(held.Rail);
+                _ = appearance.StrokeCurve(pipeline, curve).Iter(_ => appearance.Stroke.Filter(static ink => ink.A > 0)
+                    .Iter(ink => held.Ticks.Iter(tick => pipeline.DrawLine(tick.From, tick.To, ink))));
+            }),
             Primitive.Label label when focused => Lettered(pipeline, label.Readout, moved * label.At.Value(evaluated), row.Places(label),
                 label.Along.Map(direction => moved * direction), appearance, focused),
             Primitive.Label => unit,
@@ -546,16 +546,10 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
                 or Primitive.Burst or Primitive.Inset or Primitive.Painting or Primitive.Image or Primitive.Object or Primitive.Grip or CameraPicture => unit,
         }, unit));
 
-    private static Fin<Unit> Stroke(DisplayPipeline pipeline, Seq<Point3d> points, WidgetAppearance appearance) {
-        using PolylineCurve curve = new(points);
-        return appearance.StrokeCurve(pipeline, curve);
-    }
-
     private static Unit Shaped(DisplayPipeline pipeline, Primitive.Shape shape, Color stroke, int width)
         => (shape.Kind switch {
             rhino_shape_kind.box => fun(() => pipeline.DrawBox(s_unit, stroke, width))(),
-            rhino_shape_kind.plane => fun(() => pipeline.DrawPolyline(
-                    Seq(new Point3d(-1d, -1d, 0d), new Point3d(1d, -1d, 0d), new Point3d(1d, 1d, 0d), new Point3d(-1d, 1d, 0d), new Point3d(-1d, -1d, 0d)), stroke, width))()
+            rhino_shape_kind.plane => fun(() => pipeline.DrawPolyline(new Rectangle3d(Plane.WorldXY, s_unit.Min, s_unit.Max).ToPolyline(), stroke, width))()
                 .Return(shape.Flags.HasFlag(rhino_shape_flags.normal_forward) ? fun(() => pipeline.DrawArrow(new Line(Point3d.Origin, Vector3d.ZAxis), stroke))() : unit)
                 .Return(shape.Flags.HasFlag(rhino_shape_flags.normal_backward) ? fun(() => pipeline.DrawArrow(new Line(Point3d.Origin, -Vector3d.ZAxis), stroke))() : unit),
             rhino_shape_kind.ellipsoid => fun(() => pipeline.DrawSphere(new Sphere(Point3d.Origin, 1d), stroke, width))(),
@@ -564,36 +558,38 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
             .Return(shape.Sweep.Map(sweep => Swept(pipeline, shape, sweep, stroke, width)).IfNone(unit));
 
     private static Unit Swept(DisplayPipeline pipeline, Primitive.Shape shape, (Interval Around, Interval Up) sweep, Color stroke, int width) {
-        return Lined(shape.Lines.Latitudes, shape.Stronger.Latitudes, static (line, along) => (Around: along, Up: line))
-            .Return(Lined(shape.Lines.Longitudes, shape.Stronger.Longitudes, static (line, along) => (Around: line, Up: along)));
+        Sphere sphere = new(Point3d.Origin, 1d);
+        return Lined(shape.Lines.Latitudes, shape.Stronger.Latitudes, sweep.Up, sweep.Around, sphere.LatitudeRadians)
+            .Return(Lined(shape.Lines.Longitudes, shape.Stronger.Longitudes, sweep.Around, sweep.Up, sphere.LongitudeRadians));
 
-        Unit Lined(int count, int stronger, Func<double, double, (double Around, double Up)> at) => Shares(count).Map(static (line, index) => (line, index)).Iter(row => pipeline.DrawPolyline(
-            Shares(Samples).Map(along => at(row.line, along)).Map(share => Spherical(sweep.Around.ParameterAt(share.Around), sweep.Up.ParameterAt(share.Up))),
-            stroke, stronger > 0 && row.index % stronger is 0 ? 2 * width : width));
+        Unit Lined(int count, int stronger, Interval across, Interval along, Func<double, Circle> circle)
+            => toSeq(Range(0, count)).Iter(index => {
+                Circle ring = circle(count > 1 ? across.ParameterAt(index / (count - 1d)) : across.Mid);
+                int weight = stronger > 0 && index % stronger is 0 ? 2 * width : width;
+                _ = double.Abs(along.Length) >= double.Tau ? fun(() => pipeline.DrawCircle(ring, stroke, weight))()
+                    : fun(() => pipeline.DrawArc(new Arc(ring, new Interval(along.Min, along.Max)), stroke, weight))();
+            });
     }
-
-    private static Seq<double> Shares(int count) => toSeq(Range(0, count)).Map(index => count > 1 ? index / (count - 1d) : 0.5d).Strict();
-
-    private static Point3d Spherical(double longitude, double latitude) => new(double.Cos(latitude) * double.Cos(longitude), double.Cos(latitude) * double.Sin(longitude), double.Sin(latitude));
 
     // --- [RULERS]
 
     private Option<Ruling> Ruled(DisplayPipeline pipeline, Placement row, Primitive.Ruler ruler, bool labeled) {
         ScalarScope evaluated = row.Appearance.Scope;
         (Scalar from, Scalar to) = ruler.Drawn.IfNone(() => ruler.Track.Domain);
-        (double start, double end) = (from.Value(evaluated), to.Value(evaluated));
-        return double.IsFinite(start) && double.IsFinite(end) ? ruler.Track.OnCurve(evaluated, curve =>
-                from frames in ruler.Track.Located(evaluated, curve, Shares(Samples).Map(share => double.Lerp(start, end, share)).Strict())
-                let rail = frames.Map(frame => row.Model * frame.Origin).Strict()
-                select Ticked(pipeline, row, ruler, (start, end), rail, curve, labeled)).ToOption()
+        Interval span = new(from.Value(evaluated), to.Value(evaluated));
+        return span.IsValid ? ruler.Track.OnCurve(evaluated, curve =>
+                from tolerances in Tolerance(pipeline.Viewport)
+                from points in ruler.Track.Rail(evaluated, curve, span, tolerances)
+                let rail = new Polyline(points.Map(point => row.Model * point))
+                select Ticked(pipeline, row, ruler, span, rail, curve, labeled)).ToOption()
             : None;
     }
 
-    private Ruling Ticked(DisplayPipeline pipeline, Placement row, Primitive.Ruler ruler, (double From, double To) span, Seq<Point3d> rail, Curve curve, bool labeled) {
-        bool scaled = pipeline.Viewport.GetWorldToScreenScale(rail[rail.Count / 2], out double pixels) && pixels > 0d;
+    private Ruling Ticked(DisplayPipeline pipeline, Placement row, Primitive.Ruler ruler, Interval span, Polyline rail, Curve curve, bool labeled) {
+        bool scaled = pipeline.Viewport.GetWorldToScreenScale(rail.PointAt(rail.SegmentCount / 2d), out double pixels) && pixels > 0d;
         double scale = row.Appearance.Pixels(1d);
-        double perValue = double.Abs(span.To - span.From) switch {
-            > 0d and var values => rail.Zip(rail.Tail, static (first, second) => first.DistanceTo(second)).Sum(static step => step) / values * pixels,
+        double perValue = double.Abs(span.Length) switch {
+            > 0d and var values => rail.Length / values * pixels,
             _ => double.PositiveInfinity,
         };
         Ruling drawn = new(ruler, rail, [], []);
@@ -614,7 +610,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
             : graduation.Marks.Exists(mark => double.Abs(mark.Value(scope) - value) <= double.Max(double.Abs(value), 1d) * 1e-9);
 
     private Ruling Marked(DisplayPipeline pipeline, Placement row, Ruling drawn, int ticksIndex, Option<int> labelsIndex,
-        (double From, double To) span, double perPoint, Curve curve, bool labeled) {
+        Interval span, double perPoint, Curve curve, bool labeled) {
         Primitive.Ruler ruler = drawn.Ruler;
         WidgetAppearance appearance = row.Appearance;
         ScalarScope evaluated = appearance.Scope;
@@ -623,15 +619,13 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
         Option<Graduation> labels = labelsIndex.Map(index => ruler.Graduations[index]);
         int end = labelsIndex.IfNone(ruler.Graduations.Count);
         Seq<Graduation> between = end > ticksIndex + 1 ? ruler.Graduations.Skip(ticksIndex + 1).Take(end - ticksIndex - 1).Strict() : [];
-        double low = double.Min(span.From, span.To);
-        double high = double.Max(span.From, span.To);
         Option<WidgetAppearance> tickLabel = labeled && ruler.Labeled
             ? Some(Shown.SheetFor(row.Part, Presence.StyleSheet)[WidgetRole.TickLabel, row.Part.Series])
                 .Map(tickBase => tickBase.ForState(evaluated.Resolved(row.Part)).Painted(evaluated, Resolved, appearance.Pixels(1d), Some(tickBase), row.Reveal))
             : None;
         Seq<double> marks = graduation.Marks.IsEmpty
             ? Stepped(graduation.Step, span)
-            : graduation.Marks.Map(mark => mark.Value(evaluated)).Filter(value => value >= low && value <= high).Strict();
+            : graduation.Marks.Map(mark => mark.Value(evaluated)).Filter(span.IncludesParameter).Strict();
         return ruler.Track.Located(evaluated, curve, marks).Map(frames => {
             Seq<(double Value, Plane Frame, Point3d At, Vector3d Across, bool Major)> placed = marks.Zip(frames, (value, frame) => (value, frame,
                 moved * frame.Origin, Across(pipeline, moved, frame, ruler.Facing), labelsIndex.Exists(index => index == ticksIndex || Carries(ruler.Graduations[index], value, evaluated)))).Strict();
@@ -649,12 +643,12 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
         }).IfFail(drawn);
     }
 
-    private static Seq<double> Stepped(double step, (double From, double To) span)
-        => (step, First: double.Ceiling(double.Min(span.From, span.To) / step), Last: double.Floor(double.Max(span.From, span.To) / step)) switch {
-            ( > 0d and < double.PositiveInfinity, >= long.MinValue and < long.MaxValue and var first, >= long.MinValue and < long.MaxValue and var last)
+    private static Seq<double> Stepped(double step, Interval span)
+        => span.IsValid && step is > 0d and < double.PositiveInfinity ? (First: double.Ceiling(span.Min / step), Last: double.Floor(span.Max / step)) switch {
+            ( >= long.MinValue and < long.MaxValue and var first, >= long.MinValue and < long.MaxValue and var last)
                 when first <= last => toSeq(Enumerable.Sequence((long)first, (long)last, 1L)).Map(index => index * step),
             _ => [],
-        };
+        } : [];
 
     private static Seq<double> Sided(RulerSide side) => Seq((rhino_ruler_flags.left, 1d), (rhino_ruler_flags.right, -1d)).Filter(row => side.Flags.HasFlag(row.Item1)).Map(static row => row.Item2);
 
@@ -679,7 +673,8 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
         double dpi = pipeline.DpiScale * Presence.EffectiveScale;
         RectangleF room = new(PointF.Empty, screen.Port.Size);
         Transform model = pipeline.ModelTransform;
-        Seq<(Line Line, RectangleF Box, double Weight)> lines = rows.Bind(row => Covers(screen, model * row.Model, row)).Strict();
+        Seq<(Line Line, RectangleF Box, double Weight)> lines = Tolerance(viewport).ToOption().ToSeq()
+            .Bind(units => rows.Bind(row => Covers(screen, model * row.Model, row, units))).Strict();
         Seq<(Placement Row, Plate Plate)> plates = rows.Bind(row => row.Part.Primitives.Choose(primitive =>
             primitive is Primitive.Path { ScreenRectangle: true } path && (row.Appearance.Fill.Exists(static color => color.A > 0)
                 || (row.Appearance.Width > 0f && row.Appearance.Stroke.Exists(static color => color.A > 0)))
@@ -723,7 +718,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
                 ? line.Length * double.Max(0d, double.Min(1d, span.Max) - double.Max(0d, span.Min)) : 0d;
     }
 
-    private Seq<(Line Line, RectangleF Box, double Weight)> Covers(ViewportScreen screen, Transform moved, Placement row) {
+    private static Seq<(Line Line, RectangleF Box, double Weight)> Covers(ViewportScreen screen, Transform moved, Placement row, Tolerances units) {
         ScalarScope evaluated = row.Appearance.Scope;
         return row.Appearance.Style.Cover.Filter(weight => weight > 0d && row.Appearance.Pen.IsSome).ToSeq().Bind(weight => row.Part.Primitives.Bind(Rails)
             .Bind(static rail => rail.Zip(rail.Tail)).Choose(step =>
@@ -734,15 +729,14 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
 
         Seq<Seq<Point3d>> Rails(Primitive primitive) => primitive switch {
             Primitive.Path { ScreenRectangle: true } => [],
-            Primitive.Path or Primitive.Sector => primitive.WithOutline(evaluated, _document.ModelAbsoluteTolerance, static outlines => outlines.Map(Rail).Strict(), Seq<Seq<Point3d>>()),
-            Primitive.Ruler ruler => ruler.Track.OnCurve(evaluated, static curve => Fin.Succ<Seq<Seq<Point3d>>>([Rail(curve)])).IfFail(Seq<Seq<Point3d>>()),
-            Primitive.Geometry { Value: Curve curve } => [Rail(curve)],
+            Primitive.Path or Primitive.Sector => primitive.WithOutline(evaluated, units.Absolute, outlines => outlines.Choose(Rail).Strict(), Seq<Seq<Point3d>>()),
+            Primitive.Ruler ruler => ruler.Track.OnCurve(evaluated, curve => Fin.Succ(Rail(curve).ToSeq())).IfFail(Seq<Seq<Point3d>>()),
+            Primitive.Geometry { Value: Curve curve } => Rail(curve).ToSeq(),
             Primitive.Geometry or Primitive.Built or Primitive.Shape or Primitive.Label or Primitive.Field or Primitive.Burst or Primitive.Inset or Primitive.Painting
                 or Primitive.Image or Primitive.Object or Primitive.Grip or CameraPicture => [],
         };
 
-        static Seq<Point3d> Rail(Curve curve)
-            => (curve.TryGetPolyline(out Polyline through) ? toSeq(through) : Shares(Samples).Map(share => curve.PointAt(curve.Domain.ParameterAt(share)))).Strict();
+        Option<Seq<Point3d>> Rail(Curve curve) => Primitive.Traced(curve, units.Absolute, units.Angle).Map(static line => toSeq(line).Strict());
     }
 
     private Seq<(LabelPlace Place, PlacedReadout Placed)> Options(RhinoViewport viewport, ViewportScreen screen, Readout readout, Point3d at,

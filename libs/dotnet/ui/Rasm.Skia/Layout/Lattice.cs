@@ -36,10 +36,12 @@ public sealed record TrackPartition : IInterpolated<TrackPartition> {
         ]);
     }
 
-    public static TrackPartition FromWidths(Seq<float> widths) {
+    public static TrackPartition FromWidths(Seq<float> widths) => Measured(widths).Partition;
+
+    internal static (TrackPartition Partition, double Extent) Measured(Seq<float> widths) {
         Seq<double> offsets = widths.Scan(0d, static (total, width) => total + (float.IsFinite(width) && width > 0f ? width : 0d)).Strict();
         double sum = offsets[^1];
-        return sum > 0d ? new(offsets.Map(edge => (float)(edge / sum)).Strict()) : Equal(offsets.Count - 1);
+        return (sum > 0d ? new(offsets.Map(edge => (float)(edge / sum)).Strict()) : Equal(offsets.Count - 1), sum);
     }
 
     public Seq<(float Start, float End)> Spans => Edges.Zip(Edges.Tail);
@@ -69,12 +71,38 @@ public sealed record TrackPartition : IInterpolated<TrackPartition> {
         : float.PositiveInfinity;
 }
 
-internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, Option<float> Line, Seq<Sizing> Tracks, Seq<Lattice.Cell> Cells) {
-    internal sealed record Cell(int Line, int Track, LayoutNode Layout) {
-        internal int Down { get; init; } = 1;
-        internal int Across { get; init; } = 1;
-    }
+internal sealed record GridCell<T>(int Line, int Track, T Item) where T : notnull {
+    internal TrackSpan Span { get; init; } = TrackSpan.Single;
+    internal int Band { get; init; } = Line;
+    internal int End => Line + Span.Rows;
 
+    internal static Seq<GridCell<T>> Packed(Seq<Seq<T>> rows, int count, Func<T, int, Option<TrackSpan>> span)
+        => rows.Fold((Free: HashMap<int, int>(), Line: 0, Track: 0, Band: 0, End: 0, Cells: Seq<GridCell<T>>()), (held, row) =>
+            row.Map(static (item, index) => (Item: item, Index: index))
+                .Fold(held.Track > 0 ? held with { Line = held.Line + 1, Track = 0 } : held, (state, entry) => {
+                    Option<TrackSpan> stated = span(entry.Item, entry.Index);
+                    TrackSpan size = stated.IfNone(TrackSpan.Single);
+                    int across = int.Clamp(size.Columns, 1, count);
+                    int last = count - across;
+                    (int line, int track) = state.Track <= last && Available(state.Track) <= state.Line
+                        ? (state.Line, state.Track)
+                        : Enumerable.Range(0, last + 1).Min(start => (int.Max(state.Line + (start < state.Track ? 1 : 0), Available(start)), start));
+                    int width = stated.IsNone && entry.Index == row.Count - 1
+                        ? Enumerable.Range(track, count - track).TakeWhile(column => Free(column) <= line).Count() : across;
+                    int height = int.Max(1, size.Rows);
+                    GridCell<T> cell = new(line, track, entry.Item) {
+                        Span = width == size.Columns && height == size.Rows ? size : new(width, height),
+                        Band = line >= state.End ? line : state.Band,
+                    };
+                    return (state.Free.AddOrUpdateRange(Enumerable.Range(track, width).Select(column => (column, cell.End))),
+                        line, track + width, cell.Band, int.Max(state.End, cell.End), state.Cells.Add(cell));
+
+                    int Available(int start) => Enumerable.Range(start, across).Max(Free);
+                    int Free(int column) => state.Free.Find(column).IfNone(0);
+                })).Cells;
+}
+
+internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, Option<float> Line, Seq<Sizing> Tracks, Seq<GridCell<LayoutNode>> Cells) {
     private static readonly Tracks s_singleTrack = new(Sizing.Fill);
 
     internal UnitPoint Align { get; init; }
@@ -89,31 +117,13 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
         int count = int.Max(1, columns.Count);
         Seq<Seq<LayoutNode>> rows = toSeq(grid.Rows.Offsets(0, static (start, cells) => start + cells.Count,
             (cells, start) => layout.Members.Skip(start).Take(cells.Count))).Strict();
-        Seq<Cell> cells = longest <= count && layout.Members.ForAll(static cell => cell.View.BoxSizing.Span.IsNone)
-            ? rows.Map((row, line) => row.Map((cell, track) => new Cell(line, track, cell) { Across = track == row.Count - 1 ? count - track : 1 })).Flatten().Strict()
-            : Spanned(rows, count);
-        return new(layout, PhysicalAxis.Vertical, cells.Map(static cell => cell.Line + cell.Down).Max(0), None, columns, cells) { Align = grid.Align };
+        Seq<GridCell<LayoutNode>> cells = longest <= count && layout.Members.ForAll(static cell => cell.View.BoxSizing.Span.IsNone)
+            ? rows.Map((row, line) => row.Map((cell, track) => new GridCell<LayoutNode>(line, track, cell) {
+                Span = track == row.Count - 1 && row.Count < count ? new(count - track, 1) : TrackSpan.Single,
+            })).Flatten().Strict()
+            : GridCell<LayoutNode>.Packed(rows, count, static (cell, _) => cell.View.BoxSizing.Span);
+        return new(layout, PhysicalAxis.Vertical, cells.Map(static cell => cell.End).Max(0), None, columns, cells) { Align = grid.Align };
     }
-
-    private static Seq<Cell> Spanned(Seq<Seq<LayoutNode>> rows, int count)
-        => rows.Fold((Taken: HashSet<(int Line, int Track)>(), Cursor: (Line: 0, Track: 0), Cells: Seq<Cell>()),
-            (held, row) => row.Map(static (cell, index) => (Cell: cell, Index: index))
-                .Fold(held with { Cursor = held.Cursor.Track > 0 ? (held.Cursor.Line + 1, 0) : held.Cursor }, (state, member) => {
-                    (int down, int across) = member.Cell.View.BoxSizing.Span.Map(span => (int.Max(1, span.Rows), int.Clamp(span.Columns, 1, count))).IfNone((1, 1));
-                    (int line, int track) = (from candidate in Enumerable.InfiniteSequence(state.Cursor.Line, 1)
-                                             let first = candidate == state.Cursor.Line ? state.Cursor.Track : 0
-                                             from column in Enumerable.Range(first, int.Max(0, count - across + 1 - first))
-                                             where !Covered(candidate, column, down, across).Exists(state.Taken.Contains)
-                                             select (candidate, column)).First();
-                    int wide = member.Index == row.Count - 1 && member.Cell.View.BoxSizing.Span.IsNone
-                        ? Enumerable.Range(track, count - track).TakeWhile(column => !state.Taken.Contains((line, column))).Count()
-                        : across;
-                    return (state.Taken.Union(Covered(line, track, down, wide)), (line, track + wide),
-                        state.Cells.Add(new Cell(line, track, member.Cell) { Down = down, Across = wide }));
-                })).Cells;
-
-    private static Seq<(int Line, int Track)> Covered(int line, int track, int down, int across)
-        => toSeq(from row in Enumerable.Range(line, down) from column in Enumerable.Range(track, across) select (row, column));
 
     // --- [TRACKS]
 
@@ -147,7 +157,7 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
     }
 
     private Seq<(int Index, int Span, LayoutNode Layout)> Spans(PhysicalAxis along)
-        => Cells.Map(cell => along == Axis ? (Index: cell.Line, Span: cell.Down, cell.Layout) : (Index: cell.Track, Span: cell.Across, cell.Layout));
+        => Cells.Map(cell => along == Axis ? (Index: cell.Line, Span: cell.Span.Rows, Layout: cell.Item) : (Index: cell.Track, Span: cell.Span.Columns, Layout: cell.Item));
 
     private static HashMap<int, float> Widest(Seq<(int Index, int Span, LayoutNode Layout)> spans, PhysicalAxis along)
         => toHashMap(spans.Filter(static span => span.Span is 1)
@@ -231,7 +241,7 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
             list.Keys.IsEmpty ? 0 : 1 + (list.Keys.Count - 1) / perLine, index.IsSome ? None : Some(extent),
             Sizes(across, perLine),
             layout.Members.Zip(layout.Ordinals.Map(ordinal => int.DivRem(ordinal, perLine)),
-                static (member, at) => new Cell(at.Quotient, at.Remainder, member))) { Align = list.Align };
+                static (member, at) => new GridCell<LayoutNode>(at.Quotient, at.Remainder, member))) { Align = list.Align };
     }
 
     internal static int PerLine(LayoutNode layout, View.List list)

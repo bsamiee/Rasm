@@ -52,7 +52,7 @@ public readonly union CurveShape(
             _ when curve.IsLinear(tolerance) => Some<CurveShape>(new Line(curve.PointAtStart, curve.PointAtEnd)),
             _ when curve.TryGetPolyline(out Polyline polygon) => Some<CurveShape>(polygon),
             _ when curve.TryGetCircle(out Circle circle, tolerance) => Some<CurveShape>(circle),
-            _ when curve.TryGetArc(out Arc arc, tolerance) => Some<CurveShape>(
+            _ when curve.TryGetArc(out Arc arc, tolerance) => Some(
                 curve.TryGetEllipse(out Ellipse exact) && double.Abs(exact.Radius1 - exact.Radius2) > tolerance ? Swept(curve, exact) : arc),
             _ when curve.TryGetEllipse(out Ellipse ellipse, tolerance) => Some(curve.IsClosed ? ellipse : Swept(curve, ellipse)),
             _ => curve.GetConicSectionType(out Point3d first, out Point3d second, out _) switch {

@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -10,8 +11,6 @@ namespace Rasm.Imaging.Film;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed partial record FilmBurn : IEffect<FilmBurn> {
-    private static readonly PixelExtent s_small = PixelExtent.Validated(256, 256).ThrowIfFail();
-
     public FilmStop Stop { get; init; } = FilmStop.Default;
 
     public FilmGauge Gauge { get; init; } = FilmGauge.Super8;
@@ -19,6 +18,8 @@ public sealed partial record FilmBurn : IEffect<FilmBurn> {
     public Option<Clip> Behind { get; init; }
 
     public NodaTime.Duration Still { get; init; } = NodaTime.Duration.FromSeconds(11);
+
+    [Range(1, int.MaxValue)] public int HeatSize { get; init; } = 256;
 
     public int Seed { get; init; }
 
@@ -41,13 +42,15 @@ public sealed partial record FilmBurn : IEffect<FilmBurn> {
            from heat in Heat(context, context.Numbered(run.Time - Stop.Stood(run.Time)), run, small => new FilmBurnFilter(this, small) { Heats = true })
            select new FilmBurnFilter(this, run) { Heat = heat };
 
-    internal static Fin<Option<Picture>> Heat(EffectContext context, int standing, FilmRun run, Func<FilmRun, ImageFilter> film) {
-        PixelExtent size = context.Canvas.Fitted(s_small);
-        return context.Shot.Filter(_ => context.Time.IsSome).Traverse(_ => context.Ahead(standing, Some(size))).As()
-            .Map(found => found.Filter(static held => held.Context.Window.IsNone).Map(Picture (held) => new Picture.Filtered(
-                held.Context.Extent == size ? held.Context.Decoded(held.Input) : new Picture.Filtered(held.Context.Decoded(held.Input), new ImageFilter.Scale(size, Resampling.Linear)),
-                film(new FilmRun(size, run.Time) { Reel = run.Reel }))));
-    }
+    internal Fin<Option<Picture>> Heat(EffectContext context, int standing, FilmRun run, Func<FilmRun, ImageFilter> film)
+        => from bound in PixelExtent.Validated(HeatSize, HeatSize)
+           let size = context.Canvas.Fitted(bound)
+           from found in context.Shot.Filter(_ => context.Time.IsSome).Traverse(_ => context.Ahead(standing, Some(size))).As()
+           select found.Filter(static held => held.Context.Window.IsNone).Map(Picture (held) => {
+               Picture light = held.Context.Decoded(held.Input);
+               return new Picture.Filtered(held.Context.Extent == size ? light : new Picture.Filtered(light, new ImageFilter.Scale(size, Resampling.Linear)),
+                   film(new FilmRun(size, run.Time) { Reel = run.Reel }));
+           });
 
     internal Fin<Picture> Laid(Picture passed, EffectContext context)
         => Behind.Traverse(clip => context.Clip(clip).Map(held => clip.At(context, held).Map(shown => held.Covering(shown.Index, context.Extent)))).As().Map(behind => behind.Flatten().Match(

@@ -27,6 +27,7 @@ public closed record ValkeyMode {
 
     public sealed record DurableKeyValue : ValkeyMode {
         public int PageSize { get; init; } = 256;
+        public int PruneBatchSize { get; init; } = 512;
     }
 }
 
@@ -59,7 +60,7 @@ public sealed record ValkeyAddress(string Configuration, ValkeyMode Mode, string
 
     protected override IO<StoreInterpreter> Connect(IO<Instant> now)
         => IO.lift(
-                (Fault.Unless(Mode is not ValkeyMode.DurableKeyValue { PageSize: < 1 }, StorageReason.Invalid, Mode),
+                (Fault.Unless(Mode is not (ValkeyMode.DurableKeyValue { PageSize: < 1 } or ValkeyMode.DurableKeyValue { PruneBatchSize: < 1 }), StorageReason.Invalid, Mode),
                     Fault.Unless(Enum.IsDefined(EvictionCheck), StorageReason.Invalid, EvictionCheck),
                     Fault.Unless(Enum.IsDefined(PubSub), StorageReason.Invalid, PubSub))
                 .Apply(static (_, _, _) => unit)
@@ -79,7 +80,7 @@ public sealed record ValkeyAddress(string Configuration, ValkeyMode Mode, string
                             connection)
                         .Map<StoreInterpreter>(tiered => new TieredCacheInterpreter(now, tiered, Some(tiered.DisposeAsync))),
                     ValkeyMode.DurableKeyValue durable => IO.pure<StoreInterpreter>(
-                        new ValkeyInterpreter(now, connection, durable.PageSize, new CommandScope.Direct(connection.Database))),
+                        new ValkeyInterpreter(now, connection, durable, new CommandScope.Direct(connection.Database))),
                 }
                 select interpreter)
             .MapFail(ValkeyConnection.Faulted);

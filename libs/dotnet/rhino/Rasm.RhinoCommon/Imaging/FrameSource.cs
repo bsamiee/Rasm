@@ -34,7 +34,7 @@ public sealed record FrameSample(Unicolour Color, float Stops, Option<UnitsNet.L
 
     public Option<Vector3> SceneRgb {
         get {
-            (double r, double g, double b) = Color.RgbLinear.Tuple;
+            (double r, double g, double b) = Color.RgbLinear;
             Vector3 rgb = new((float)r, (float)g, (float)b);
             return Conversions.Present(Color.Alpha.A > 0d && float.IsFinite(rgb.X) && float.IsFinite(rgb.Y) && float.IsFinite(rgb.Z), rgb);
         }

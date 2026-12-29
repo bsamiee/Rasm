@@ -19,28 +19,24 @@ namespace Rasm.Materials.Forming;
 // --- [OUTPUTS]
 
 public sealed record MaterialPlane(SurfaceTexture Texture, params Seq<TextureLane> Lanes) {
-    public MaterialPlane(SurfaceTexture texture, MaterialProperty property) : this(texture, Every(property)) { }
-
-    public static Seq<TextureLane> Every(MaterialProperty property)
-        => toSeq(Enumerable.Range(0, property.Lanes)).Map(lane => new TextureLane(property, lane)).Strict();
+    public MaterialPlane(SurfaceTexture texture, MaterialProperty property) : this(texture, TextureLane.Every(property)) { }
 
     public Option<(LampEmitter Emitter, float Adaptation)> Lamp { get; init; }
 
     internal unsafe material_plane Parameters(MaterialLibrary library, PinnedMemory pins) {
         material_plane plane = new() {
             texture = library.Address(Texture, pins), lane_count = (uint)Lanes.Count,
-            light = (shading_viewing_lamp*)Lamp.Map(lamp => (nint)pins.Of<shading_viewing_lamp>(new[] { new shading_viewing_lamp { emitter = lamp.Emitter.Parameters, adaptation = lamp.Adaptation } })).IfNone(0),
+            light = pins.Of(Lamp.Map(static lamp => new shading_viewing_lamp { emitter = lamp.Emitter.Parameters, adaptation = lamp.Adaptation }).ToNullable()),
         };
         Code(Lanes, plane.lanes);
         return plane;
     }
 
     internal static void Code(Seq<TextureLane> lanes, Span<material_lane> channels) {
-        lanes.Take(channels.Length).Map(Coded).ToArray().CopyTo(channels);
-
-        static material_lane Coded(TextureLane lane) {
+        for (int at = 0; at < int.Min(lanes.Count, channels.Length); at++) {
+            TextureLane lane = lanes[at];
             LevelRange range = lane.Range.IfNone(lane.Inverted ? new LevelRange(0f, 1f) : new LevelRange(0f, 0f));
-            return new() {
+            channels[at] = new() {
                 property = lane.Property, lane = (uint)lane.Index,
                 least = lane.Inverted ? range.High : range.Low, most = lane.Inverted ? range.Low : range.High,
             };
@@ -179,7 +175,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
     private IO<Unit> Edited(MaterialDesign design, Option<MaterialSurroundings> surroundings, Option<MaterialInstance> instance)
         => _session.Edited(design, instance, (address, program, owner, error) => {
             using PinnedMemory pins = new();
-            material_environment* around = (material_environment*)surroundings.Map(stated => (nint)pins.Of<material_environment>(new[] { stated.Parameters(Library, pins) })).IfNone(0);
+            material_environment* around = pins.Of(surroundings.Map(stated => stated.Parameters(Library, pins)).ToNullable());
             return Library.Table->bake_edit((material_bake*)address, program, owner, around, error);
         }, surroundings).Map(changed => changed ? Abandoned(_unfinished) : unit);
 

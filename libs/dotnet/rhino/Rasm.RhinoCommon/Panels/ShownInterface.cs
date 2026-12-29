@@ -68,7 +68,7 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
            from synced in refresh
            from mounted in IO.lift(() => ignore(host.Presented = refresh))
            from captured in area.Captured(session.Presented)
-           from pointed in HostEvent.Of(model.Pointed.Changed).PerTurn().Within(_ => model.Pointed.Read.Bind(session.PointScene))
+           from pointed in HostEvent.Of(model.Pointed.Changed).Signal(perTurn: true).Within(_ => model.Pointed.Read.Bind(session.PointScene))
            from seeded in model.Pointed.Read.Bind(session.PointScene)
            let sized = session.Presented
                .Bind(shown => shown.Panes.Find(static pane => pane.Plane == PanePlane.Docked).Match(
@@ -81,7 +81,7 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
            from measured in sized
            from resized in HostEvent.Of<EventArgs>(handler => control.SizeChanged += handler, handler => control.SizeChanged -= handler).Within(_ => sized)
            from changed in HostEvent.Of(session.Changed).Within(_ => refresh >> sized)
-           from aimed in HostEvent.Of(state.Changed).PerTurn().Within(_ => area.Aimed)
+           from aimed in HostEvent.Of(state.Changed).Signal(perTurn: true).Within(_ => area.Aimed)
            from scope in IO.env
            let shownInterface = new ShownInterface<TState>(session, model, control, area, dock, scope)
            from registered in when(panel.IsSome, declared.Register(doc)

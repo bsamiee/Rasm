@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using System.Reflection;
@@ -158,11 +157,9 @@ internal static class DerivedConversions {
 
     private static Seq<Conversion> Alternatives<T>(StateShape.Cases cases) where T : notnull
         => cases.Variants.Map((variant, index) => {
-            string explanation = Optional(variant.Shape.Source.AttributeProvider.GetCustomAttribute<DescriptionAttribute>(inherit: true))
-                .Map(static stated => stated.Description).IfNone(variant.Name);
             Fin<T> Made(object payload) => cases.Marshal(index, payload).ToFin(Fault.Of(RhinoReason.Mismatched, (typeof(T), variant.Name))).Bind(static made => Conversions.Cast<T>(made));
-            return (variant.Shape.Type.IsAssignableTo(typeof(T)) ? None : variant.Shape.Read(new Accepting<T>(explanation, Made)))
-                || Lead(variant.Shape).Bind(lead => lead.Shape.Read(new Accepting<T>(explanation, value => variant.Shape.Read(new Leading(lead.Key, value)).Bind(Made))));
+            return (variant.Shape.Type.IsAssignableTo(typeof(T)) ? None : variant.Shape.Read(new Accepting<T>(variant.Name, Made)))
+                || Lead(variant.Shape).Bind(lead => lead.Shape.Read(new Accepting<T>(variant.Name, value => variant.Shape.Read(new Leading(lead.Key, value)).Bind(Made))));
         }).Somes().Strict();
 
     private static Option<StateMember> Lead(StateShape payload)

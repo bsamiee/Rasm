@@ -19,23 +19,21 @@ namespace Rasm.RhinoCommon.Documents.Settings;
 
 public readonly union PreferenceSource(SettingsNode, DictionaryOwner, Func<string, Preference<Option<string>>>) {
     public static PreferenceSource Of(RhinoDoc doc, KeyName section)
-        => Text(name => new(
+        => new(name => new(
             UserText.Get(doc, name, Some(section)), text => Write(doc, name, text, Some(section)), DocumentEvents.UserTextChanged.In(doc).Signal()));
 
     public static PreferenceSource Of(RhinoDoc doc, ViewportTarget target)
-        => Text(name => Viewports.Member(
+        => new(name => Viewports.Member(
             doc, target, port => UserText.Get(port, name), (port, text) => Write(port, name, text) >> IO.lift(() => ignore(doc.Modified = true))));
 
     public static PreferenceSource Of(RhinoDoc doc, Guid id)
-        => Text(name => {
+        => new(name => {
             IO<RhinoObject> found = IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id)).OnMainThread;
             return new(
                 found.Bind(item => UserText.Get(item, name)),
                 text => found.Bind(item => Write(item, name, text)),
                 DocumentEvents.AttributesChanged.In(doc).Choose(args => Conversions.Present(args.RhinoObject.Id == id, unit)));
         });
-
-    private static PreferenceSource Text(Func<string, Preference<Option<string>>> open) => open;
 
     private static IO<Unit> Write(TextOwner owner, string name, Option<string> value, Option<KeyName> section = default)
         => UserText.Write(owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((name, value)), section);
@@ -78,7 +76,7 @@ public sealed class Preference<T> where T : notnull {
 
     public IO<IO<Unit>> Swap(T value) => Read.Bind(prior => Swap(prior, value));
 
-    private IO<IO<Unit>> Swap(T prior, T value)
+    internal IO<IO<Unit>> Swap(T prior, T value)
         => _same(prior, value)
             ? IO.pure(unitIO)
             : Preference.Exchange(Store(value), Read.Bind(current => _same(current, prior) ? unitIO : Store(prior)));
@@ -109,9 +107,9 @@ public sealed class Preference<T> where T : notnull {
                 : _layers.Exchange(static _ => []).Map(unit))).As().Map(unit)).OnMainThread.Uninterrupted;
 
     private static Seq<Layer> Without(Seq<Layer> layers, Atom<T> shown)
-        => layers.Map(static (layer, index) => (Layer: layer, Index: index)).Filter(row => ReferenceEquals(row.Layer.Shown, shown)).Head.Match(
+        => toSeq(layers.Index()).Find(row => ReferenceEquals(row.Item.Shown, shown)).Match(
             Some: row => layers.Take(row.Index).Concat(layers.Skip(row.Index + 1)
-                .Map((layer, position) => position is 0 ? layer with { Prior = row.Layer.Prior } : layer)).Strict(),
+                .Map((layer, position) => position is 0 ? layer with { Prior = row.Item.Prior } : layer)).Strict(),
             None: () => layers);
 }
 
@@ -179,7 +177,7 @@ public static class Preference {
         return new(
             recalled.Map(static held => held.State),
             state => Swap(members.Map(member => member.Keep(state))).Map(unit),
-            Monoid.combine(members.Map(static member => member.Changed)).PerTurn().Signal(),
+            Monoid.combine(members.Map(static member => member.Changed)).Signal(perTurn: true),
             refused: Some(recalled.Map(static held => held.Refused)));
     }
 
@@ -288,8 +286,8 @@ public static class Preference {
                    typed.Key,
                    state => stored.Read.Bind(value => IO.lift(typed.Written(state, value))),
                    state => typed.Read(state).Match(
-                       Some: value => (stored.Read.Map(static _ => true) | @catch(RhinoResults.NotCancelled, static _ => IO.pure(value: false)))
-                           .Bind(readable => readable ? stored.Swap(value) : Exchange(stored.Store(value), unitIO)),
+                       Some: value => (stored.Read.Map(Some) | @catch(RhinoResults.NotCancelled, static _ => IO.pure(Option<T>.None)))
+                           .Bind(prior => prior.Match(Some: held => stored.Swap(held, value), None: () => Exchange(stored.Store(value), unitIO))),
                        None: static () => IO.pure(unitIO)),
                    stored.Signal);
     }

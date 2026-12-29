@@ -162,26 +162,20 @@ public sealed record ImageFit(Func<SKRect, SKSize, SKRect> Fitted) {
 }
 
 public sealed record ImageRendering(SKSamplingOptions Magnification, SKSamplingOptions Minification) {
-    private static readonly SKSamplingOptions s_smooth = new(SKFilterMode.Linear, SKMipmapMode.Linear);
-    private static readonly SKSamplingOptions s_linear = new(SKFilterMode.Linear, SKMipmapMode.None);
-    private static readonly SKSamplingOptions s_nearest = new(SKFilterMode.Nearest, SKMipmapMode.None);
     private static readonly SKSamplingOptions s_anisotropy = new(maxAniso: 16);
 
-    public static readonly ImageRendering Auto = new(s_linear, s_smooth);
-    public static readonly ImageRendering HighQuality = new(new SKSamplingOptions(SKCubicResampler.Mitchell), s_smooth);
-    public static readonly ImageRendering CrispEdges = new(s_nearest, s_nearest);
-    public static readonly ImageRendering Pixelated = new(s_nearest, s_smooth);
-    public static readonly ImageRendering Sharp = new(s_linear, new SKSamplingOptions(SKCubicResampler.CatmullRom));
+    public static readonly ImageRendering Auto = new(new(SKFilterMode.Linear), new(SKFilterMode.Linear, SKMipmapMode.Linear));
+    public static readonly ImageRendering HighQuality = new(new(SKCubicResampler.Mitchell), Auto.Minification);
+    public static readonly ImageRendering CrispEdges = new(SKSamplingOptions.Default, SKSamplingOptions.Default);
+    public static readonly ImageRendering Pixelated = new(SKSamplingOptions.Default, Auto.Minification);
+    public static readonly ImageRendering Sharp = new(Auto.Magnification, new(SKCubicResampler.CatmullRom));
     public static readonly ImageRendering Anisotropic = new(s_anisotropy, s_anisotropy);
 
-    internal bool PrefersMipmaps(float density) => density < 0.75f && (Minification.Mipmap is not SKMipmapMode.None || Minification.IsAniso);
+    public Fraction MipmapBelow { get; init; } = Fraction.Create(0.75f);
 
-    internal static SKSamplingOptions WithoutMipmaps(SKSamplingOptions sampling)
-        => sampling switch {
-            { IsAniso: true } => s_linear,
-            { Mipmap: not SKMipmapMode.None } => new(sampling.Filter),
-            _ => sampling,
-        };
+    internal bool PrefersMipmaps(float density) => density < (float)MipmapBelow && (Minification.Mipmap is not SKMipmapMode.None || Minification.IsAniso);
+
+    internal SKSamplingOptions RasterMinification => Minification.IsAniso ? Auto.Minification : Minification;
 }
 
 public closed record ImageSource : IDisposable {
@@ -199,8 +193,6 @@ public closed record ImageSource : IDisposable {
     }
 
     public sealed record Encoded : ImageSource {
-        private const float ScaleSteps = 8f;
-
         public SKData Data { get; }
         public int FrameCount { get; }
         public SKEncodedOrigin Origin { get; }
@@ -218,27 +210,14 @@ public closed record ImageSource : IDisposable {
 
         public bool Animated => FrameCount > 1;
 
-        internal SKSizeI CanonicalSize(SKCodec codec, SKSizeI requested) {
-            int width = int.Clamp(requested.Width, 1, Info.Width);
-            int height = int.Clamp(requested.Height, 1, Info.Height);
-            float scale = (float)double.Max((double)width / Info.Width, (double)height / Info.Height);
-            return Seq(scale, float.Ceiling(scale * ScaleSteps) / ScaleSteps)
-                .Map(ratio => Oriented(Origin, codec.GetScaledDimensions(ratio)).Shown)
-                .Find(size => size.Width >= width && size.Height >= height)
-                .IfNone(Info.Size);
+        internal static (SKSizeI Shown, SKMatrix Matrix) Oriented(SKEncodedOrigin origin, SKSizeI stored) {
+            bool transpose = origin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
+            SKSizeI shown = transpose ? new(stored.Height, stored.Width) : stored;
+            bool mirrorX = origin is SKEncodedOrigin.TopRight or SKEncodedOrigin.BottomRight or SKEncodedOrigin.RightTop or SKEncodedOrigin.RightBottom;
+            bool mirrorY = origin is SKEncodedOrigin.BottomLeft or SKEncodedOrigin.BottomRight or SKEncodedOrigin.LeftBottom or SKEncodedOrigin.RightBottom;
+            SKMatrix oriented = SKMatrix.CreateScaleTranslation(mirrorX ? -1f : 1f, mirrorY ? -1f : 1f, mirrorX ? shown.Width : 0f, mirrorY ? shown.Height : 0f);
+            return (shown, transpose ? oriented.PreConcat(new SKMatrix(0f, 1f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)) : oriented);
         }
-
-        internal static (SKSizeI Shown, SKMatrix Matrix) Oriented(SKEncodedOrigin origin, SKSizeI stored)
-            => (origin, Transposed: new SKSizeI(stored.Height, stored.Width), Width: (float)stored.Width, Height: (float)stored.Height) switch {
-                (SKEncodedOrigin.TopRight, _, var width, _) => (stored, new(-1f, 0f, width, 0f, 1f, 0f, 0f, 0f, 1f)),
-                (SKEncodedOrigin.BottomRight, _, var width, var height) => (stored, new(-1f, 0f, width, 0f, -1f, height, 0f, 0f, 1f)),
-                (SKEncodedOrigin.BottomLeft, _, _, var height) => (stored, new(1f, 0f, 0f, 0f, -1f, height, 0f, 0f, 1f)),
-                (SKEncodedOrigin.LeftTop, var transposed, _, _) => (transposed, new(0f, 1f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)),
-                (SKEncodedOrigin.RightTop, var transposed, _, var height) => (transposed, new(0f, -1f, height, 1f, 0f, 0f, 0f, 0f, 1f)),
-                (SKEncodedOrigin.RightBottom, var transposed, var width, var height) => (transposed, new(0f, -1f, height, -1f, 0f, width, 0f, 0f, 1f)),
-                (SKEncodedOrigin.LeftBottom, var transposed, var width, _) => (transposed, new(0f, 1f, 0f, -1f, 0f, width, 0f, 0f, 1f)),
-                _ => (stored, SKMatrix.Identity),
-            };
     }
 
     private readonly RefCountDisposable _ownership;

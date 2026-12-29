@@ -29,7 +29,8 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
     public Option<string> Pattern { get; init; }
 
     public override View Build(BuildContext context) {
-        CalendarSystem system = Axis.Time.CalendarOf(Value.Formatted(context.Format).Culture);
+        CultureInfo culture = Value.Formatted(context.Format).Culture;
+        CalendarSystem system = Axis.Time.CalendarOf(culture);
         return Value switch {
             Bound<LocalDate> date => Dated(date, Clock.Dates, Min, Max),
             Bound<LocalTime> time => Dated(time, Clock.Times(cyclic: MinTime.IsNone && MaxTime.IsNone), Clock.Epoch, Clock.Epoch),
@@ -49,7 +50,7 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
                 (held, next) => clock.In(next, days.Get(held).Calendar), restored: bound.Restored)).IfNone(bound);
             return new DateEditor<TDate>(shown, clock, clock.In(seed, calendar).IfFail(seed),
                 In(first, calendar).Map(date => clock.At(date, MinTime.IfNone(LocalTime.Midnight))),
-                In(last, calendar).Map(date => clock.At(date, MaxTime.IfNone(LocalTime.MaxValue))), calendar, context).Drawn(Kind, Pattern);
+                In(last, calendar).Map(date => clock.At(date, MaxTime.IfNone(LocalTime.MaxValue))), calendar, culture).Drawn(Kind, Pattern);
         }
 
         View Interval(Bound<DateInterval> interval) {
@@ -73,10 +74,8 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
     }
 }
 
-file sealed record DateEditor<TDate>(Bound<TDate> Value, Clock<TDate> Clock, TDate Held, Option<TDate> Low, Option<TDate> High, CalendarSystem Calendar, BuildContext Context)
+file sealed record DateEditor<TDate>(Bound<TDate> Value, Clock<TDate> Clock, TDate Held, Option<TDate> Low, Option<TDate> High, CalendarSystem Calendar, CultureInfo Culture)
     where TDate : notnull, IComparable<TDate> {
-    private CultureInfo Culture { get; } = Value.Formatted(Context.Format).Culture;
-
     internal View Drawn(ControlKind kind, Option<string> stated) {
         IPattern<TDate> pattern = Clock.Pattern(stated, Culture, Held);
         TextField entry = TextField.Projected(Value, Displayed, (held, typed) => Clock.Pattern(stated, Culture, held.IfNone(Held)).Parse(QuantityFormat.DecimalDigits(typed)) switch {
@@ -227,8 +226,9 @@ file sealed record Clock<TDate>(
     internal Func<TDate, Seq<(IPattern<TDate> Pattern, Func<TDate, bool> Writes)>> Exact { get; init; } = static _ => [];
 
     internal IPattern<TDate> Pattern(Option<string> stated, CultureInfo culture, TDate basis) {
-        CompositePatternBuilder<TDate> patterns = new() { { Written(stated.IfNone(Formats[0]), culture, basis), static _ => true } };
-        Formats.Iter(format => patterns.Add(Written(format, culture, basis), static _ => false));
+        string primary = stated.IfNone(Formats[0]);
+        CompositePatternBuilder<TDate> patterns = new() { { Written(primary, culture, basis), static _ => true } };
+        Formats.Filter(format => !string.Equals(format, primary, StringComparison.Ordinal)).Iter(format => patterns.Add(Written(format, culture, basis), static _ => false));
         Exact(basis).Iter(exact => patterns.Add(exact.Pattern, held => stated.IsNone && exact.Writes(held)));
         return patterns.Build();
     }
@@ -240,7 +240,7 @@ file sealed record Clock<TDate>(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 file static class Clock {
-    internal static LocalDate Epoch { get; } = new(2000, 1, 1);
+    internal static LocalDate Epoch => LocalDatePattern.Iso.TemplateValue;
 
     internal static Clock<LocalDate> Dates { get; } = new(
         static (day, _) => day,

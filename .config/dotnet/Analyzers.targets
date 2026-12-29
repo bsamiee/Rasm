@@ -1,8 +1,6 @@
 <Project>
-    <ImportGroup Condition="'$(IsRoslynComponent)' != 'true'">
-        <Import Project="$(RepositoryRoot)products/developer/roslyn/taraz/Taraz.CSharp/buildTransitive/Taraz.CSharp.targets" />
-        <Import Project="$(RepositoryRoot)products/developer/roslyn/taraz/Taraz.Rhino/buildTransitive/Taraz.Rhino.targets" />
-    </ImportGroup>
+    <Import Project="$(RepositoryRoot)products/developer/roslyn/taraz/Taraz.CSharp/buildTransitive/Taraz.CSharp.targets" />
+    <Import Project="$(RepositoryRoot)products/developer/roslyn/taraz/Taraz.Rhino/buildTransitive/Taraz.Rhino.targets" Condition="'$(IsRoslynComponent)' != 'true'" />
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
@@ -22,8 +20,8 @@
                 or @(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))" />
     </ItemGroup>
 
-    <ItemGroup Label="Symbol Lists" Condition="'$(IsRoslynComponent)' != 'true'">
-        <AdditionalFiles Remove="@(AdditionalFiles->WithMetadataValue('DefiningProjectName', 'Taraz.CSharp'))"
+    <ItemGroup Label="Symbol Lists">
+        <AdditionalFiles Remove="@(AdditionalFiles->WithMetadataValue('DefiningProjectName', 'Taraz.CSharp')->WithoutMetadataValue('Filename', 'BannedSymbols'))"
             Condition="!@(ProjectReference->WithMetadataValue('OutputItemType', 'Analyzer')->AnyHaveMetadataValue('Filename', 'Taraz.CSharp'))" />
         <AdditionalFiles Remove="@(AdditionalFiles->WithMetadataValue('DefiningProjectName', 'Taraz.Rhino'))"
             Condition="!@(ProjectReference->WithMetadataValue('OutputItemType', 'Analyzer')->AnyHaveMetadataValue('Filename', 'Taraz.Rhino'))" />

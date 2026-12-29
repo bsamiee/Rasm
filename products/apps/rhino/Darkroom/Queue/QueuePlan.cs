@@ -33,14 +33,13 @@ internal closed record QueueTarget {
         public bool Quits { get; init; }
     }
 
-    private static Fin<OutputFolder> Jobs(OutputFolder folder)
-        => folder switch {
-            OutputFolder.Absolute { Folder: var held } => FolderPath.From(Path.Join(held.To(), s_jobs.To())).Map<OutputFolder>(static jobs => new OutputFolder.Absolute(jobs)),
+    public static Seq<QueueTarget> All(OutputCapture output) {
+        Fin<OutputFolder> jobs = output.Folder switch {
+            OutputFolder.Absolute { Folder: var held } => held.Subfolder([s_jobs]).Map<OutputFolder>(static folder => new OutputFolder.Absolute(folder)),
             OutputFolder.BesideDocument { Segments: var segments } => new OutputFolder.BesideDocument(segments.Add(s_jobs)),
         };
-
-    public static Seq<QueueTarget> All(OutputCapture output)
-        => [new Here(), new OtherRhino(), new OtherRhino { Quits = true }, .. Jobs(output.Folder).Map<QueueTarget>(static folder => new JobFile(folder)).ToSeq()];
+        return [new Here(), new OtherRhino(), new OtherRhino { Quits = true }, .. jobs.Map<QueueTarget>(static folder => new JobFile(folder)).ToSeq()];
+    }
 }
 
 internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> entries, Seq<FileOutput> outputs, Seq<RenderFinding> refusals) {
@@ -85,9 +84,9 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> en
                set.Output.Scoped(doc, current.Looks, grade.ActiveLook, grade.Stack, set.Date, set.Document).Map(static names => Some(names.Name))
            let views = set.Entries.Map((entry, index) => (Entry: entry, Index: index, Look: (entry.Look, entry.Grade, Frozen: set.Grades.Find(entry.Id)))).Strict()
            from grades in views.Map(static row => row.Look).Distinct().MapM(key =>
-               Recover(from resolved in IO.lift(key.Frozen.Match(Some: ViewWork.Decoded, None: () => current.Looks.Resolve(key.Look, grade.Stack, key.Grade)))
+               Recover(from resolved in IO.lift(key.Frozen.Match(Some: ViewWork.Effects.Decode, None: () => current.Looks.Resolve(key.Look, grade.Stack, key.Grade)))
                        from ready in LookLibrary.Ready(doc, resolved)
-                       from frozen in IO.lift(key.Frozen.Match(Some: Fin.Succ, None: () => ViewWork.Encoded(resolved)))
+                       from frozen in IO.lift(key.Frozen.Match(Some: Fin.Succ, None: () => ViewWork.Effects.Encode(resolved)))
                        select Fin.Succ((Grade: resolved, Frozen: frozen)), static error => error)
                    .Map(result => (key, result)))
            let graded = toHashMap(grades)

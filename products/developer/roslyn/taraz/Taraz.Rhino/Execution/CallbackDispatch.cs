@@ -23,7 +23,7 @@ internal sealed class CallbackDispatch(CompilationStart host, RhinoCommonSymbols
         => SkipConversions(condition) switch {
             IRecursivePatternOperation {
                 DeconstructionSubpatterns.IsEmpty: true,
-                PropertySubpatterns: [{ Member: var member, Pattern: IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: bool test } } }],
+                PropertySubpatterns: [{ Member: var member, Pattern: IConstantPatternOperation { Value.ConstantValue.Value: bool test } }],
             } when outcome => ThreadTest(member, test),
             var step when IsOneOf(TargetSymbol(step), rhino.IsOnMainThread) => outcome ? ExecutionThread.Interface : ExecutionThread.Worker,
             var step when outcome && IsOneOf(TargetSymbol(step), rhino.InvokeRequired) => ExecutionThread.Worker,

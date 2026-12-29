@@ -105,37 +105,34 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
         => from shot in Start.Shot.ToFin(Fault.Of(ImagingReason.Missing, nameof(EffectContext.Shot)))
            from opened in shot.Frame(frame, size)
            from whole in Start.Overview.Filter(_ => size.IsNone).Traverse(held => shot.Frame(frame, Some(held.Context.Extent))).As()
-           let start = opened.Context with {
+           from prepared in Replayed(opened.Input, opened.Context with {
                Overview = whole,
                Reads = Start.Reads,
                Denoiser = Start.Denoiser,
                Sweeps = size.IsSome ? None : Start.Sweeps,
                Shot = Start.Shot,
-               Solved = Start.Solved,
-               Images = Start.Images,
-               Luts = Start.Luts,
-               Clips = Start.Clips,
                Depth = size.IsSome ? None : opened.Context.Depth,
                Time = Some(NodaTime.Duration.FromSeconds(frame / shot.Rate)),
-               SourceColor = Some(opened.Context.SourceColor.IfNone((opened.Input, opened.Context.Encoding))),
-           }
-           from graph in Stepped(new EffectGraph(start, [], opened.Input, start), Applied)
-           select (graph.Root, graph.Found);
+           })
+           select prepared;
 
     private Fin<Option<(Picture Input, EffectContext Context)>> Surveyed()
-        => Start.Overview.Traverse(whole => {
-            EffectContext start = whole.Context with {
-                Shot = whole.Context.Shot || Start.Shot.Map(shot => shot with { Frame = (_, _) => (whole.Input, whole.Context) }),
-                Solved = Start.Solved,
-                Regions = whole.Context.Regions || Start.Regions,
-                Images = Start.Images,
-                Luts = Start.Luts,
-                Clips = Start.Clips,
-                Time = Start.Time,
-                SourceColor = Some(whole.Context.SourceColor.IfNone((whole.Input, whole.Context.Encoding))),
-            };
-            return Stepped(new EffectGraph(start, [], whole.Input, start), Applied).Map(static graph => (graph.Root, graph.Found));
-        }).As();
+        => Start.Overview.Traverse(whole => Replayed(whole.Input, whole.Context with {
+            Shot = whole.Context.Shot || Start.Shot.Map(shot => shot with { Frame = (_, _) => (whole.Input, whole.Context) }),
+            Regions = whole.Context.Regions || Start.Regions,
+            Time = Start.Time,
+        })).As();
+
+    private Fin<(Picture Input, EffectContext Context)> Replayed(Picture input, EffectContext context) {
+        EffectContext start = context with {
+            Solved = Start.Solved,
+            Images = Start.Images,
+            Luts = Start.Luts,
+            Clips = Start.Clips,
+            SourceColor = Some(context.SourceColor.IfNone((input, context.Encoding))),
+        };
+        return Stepped(new EffectGraph(start, [], input, start), Applied).Map(static graph => (graph.Root, graph.Found));
+    }
 
     private Seq<Effect> All => Chain.IsEmpty ? Steps.Map(static step => step.Effect) : Chain;
 

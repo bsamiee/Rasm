@@ -88,7 +88,7 @@ public static class EffectList {
            + DocumentEvents.UndoRedone.Choose(static change => Conversions.Present(change.Stepped, change.DocumentSerialNumber));
 
     public static HostEvent<Unit> Changed(RhinoDoc doc)
-        => Changes.Choose(serial => Conversions.Present(serial == doc.RuntimeSerialNumber, unit)).PerTurn().Signal();
+        => Changes.Choose(serial => Conversions.Present(serial == doc.RuntimeSerialNumber, unit)).Signal(perTurn: true);
 
     // --- [EDITS]
 

@@ -29,7 +29,10 @@ public sealed class GainMapReader : IDisposable {
     internal Vector4 Sample(CIImage image, int x, int y) {
         Vector4 pixel = default;
         int format = CIFormat.Rgbaf.GetConstant() ?? throw new InvalidOperationException(nameof(CIFormat.Rgbaf));
-        _context.RenderToBitmap(image, (nint)(&pixel), sizeof(Vector4), new CGRect(x, y, 1, 1), format, _linear);
+        unsafe {
+            _context.RenderToBitmap(image, (nint)(&pixel), sizeof(Vector4), new CGRect(x, y, 1, 1), format, _linear);
+        }
+
         return pixel;
     }
 

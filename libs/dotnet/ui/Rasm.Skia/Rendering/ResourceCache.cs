@@ -47,18 +47,26 @@ internal interface ICacheSlot : IDisposable {
     public Seq<(long Touched, long Bytes, Func<bool> Evict)> Entries { get; }
 }
 
-internal sealed class ResourcePool {
-    internal const int Capacity = 1024;
-    private const long MemoryShare = 64L;
-    private static readonly TimeSpan s_idle = TimeSpan.FromSeconds(30d);
+public sealed record RenderCachePolicy {
+    public static RenderCachePolicy Default { get; } = new();
 
-    private readonly long _budget = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / MemoryShare;
+    public int Capacity { get; init; } = 1024;
+    public long ByteBudget { get; init; } = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / 64L;
+    public NodaTime.Duration Idle { get; init; } = NodaTime.Duration.FromSeconds(30);
+    public int SubtreeNodes { get; init; } = 8;
+}
+
+internal sealed class ResourcePool : IDisposable {
+    private readonly CancellationTokenSource _shutdown = new();
     private long _bytes;
     private long _trimmed = long.MinValue;
     private long _frame = long.MinValue;
 
-    internal Seq<ICacheSlot> Slots { get; private set; }
+    internal ResourcePool(RenderCachePolicy policy) => (Policy, Stopping) = (policy, _shutdown.Token);
 
+    private Seq<ICacheSlot> Slots { get; set; }
+    internal RenderCachePolicy Policy { get; }
+    internal CancellationToken Stopping { get; }
     internal long Frame => Volatile.Read(ref _frame);
 
     internal void Join(ICacheSlot slot) => Slots = Slots.Add(slot);
@@ -68,13 +76,14 @@ internal sealed class ResourcePool {
     internal void Trim(NodaTime.Duration now) {
         long shown = Frame;
         Volatile.Write(ref _frame, long.Max(shown, long.CreateSaturating(now.ToInt128Nanoseconds() / NodaTime.NodaConstants.NanosecondsPerTick)));
-        long excess = Volatile.Read(ref _bytes) - _budget;
-        if (excess <= 0L && (Int128)shown - _trimmed < s_idle.Ticks)
+        long excess = Volatile.Read(ref _bytes) - Policy.ByteBudget;
+        Int128 idleTicks = Policy.Idle.ToInt128Nanoseconds() / NodaTime.NodaConstants.NanosecondsPerTick;
+        if (excess <= 0L && (Int128)shown - _trimmed < idleTicks)
             return;
 
         _trimmed = shown;
         foreach ((long touched, long bytes, Func<bool> evict) in Slots.Bind(static slot => slot.Entries).OrderBy(static held => held.Touched)) {
-            bool idle = (Int128)shown - touched >= s_idle.Ticks;
+            bool idle = (Int128)shown - touched >= idleTicks;
             if (!idle && (excess <= 0L || touched >= shown))
                 break;
 
@@ -82,6 +91,8 @@ internal sealed class ResourcePool {
                 excess -= bytes;
         }
     }
+
+    public void Dispose() => Disposables.DisposeAll([_shutdown.Cancel, _shutdown.Dispose, .. Slots.Map<Action>(static slot => slot.Dispose)]);
 }
 
 internal sealed class ResourceCache<TKey, TValue> : ICacheSlot where TKey : notnull where TValue : notnull {
@@ -95,22 +106,20 @@ internal sealed class ResourceCache<TKey, TValue> : ICacheSlot where TKey : notn
 
     private readonly Action<TValue>? _release;
     private readonly ResourcePool? _pool;
-    private readonly IScopedCache<TKey, Entry> _cache = new ConcurrentLruBuilder<TKey, Entry>()
-        .WithCapacity(ResourcePool.Capacity)
-        .AsScopedCache()
-        .WithAtomicGetOrAdd()
-        .Build();
+    private readonly IScopedCache<TKey, Entry> _cache;
     private bool _disposed;
 
     internal ResourceCache(Action<TValue>? release = null, ResourcePool? pool = null) {
         (_release, _pool) = (release, pool);
+        _cache = new ConcurrentLruBuilder<TKey, Entry>().WithCapacity((pool?.Policy ?? RenderCachePolicy.Default).Capacity).AsScopedCache().WithAtomicGetOrAdd().Build();
         pool?.Join(this);
     }
 
     public Seq<(long Touched, long Bytes, Func<bool> Evict)> Entries
         => toSeq(_cache).Choose(held => {
             using Lifetime<Entry>? lease = held.Value.TryCreateLifetime(out Lifetime<Entry>? live) ? live : null;
-            return Optional(lease).Map(static scope => scope.Value).Map(entry => {
+            return Optional(lease).Map(scope => {
+                Entry entry = scope.Value;
                 long touched = entry.Touched;
                 return (Touched: touched, entry.Bytes, Evict: (Func<bool>)(() => entry.Touched == touched && _cache.TryRemove(held.Key)));
             });

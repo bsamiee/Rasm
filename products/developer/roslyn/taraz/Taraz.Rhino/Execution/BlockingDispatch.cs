@@ -33,9 +33,9 @@ public sealed class BlockedReleaseRule() : CompilationStartAnalyzer(Descriptors.
                 && BaseTypesAndSelf(method.ContainingType).Where(IsInSource).SelectMany(static type => type.GetMembers(WellKnownMemberNames.DestructorName))
                     .Where(static member => member is IMethodSymbol { MethodKind: MethodKind.Destructor }).SelectMany(static destructor => destructor.DeclaringSyntaxReferences)
                     .SelectMany(declaration => host.Operation(declaration.GetSyntax(cancellation), cancellation)?
-                        .Descendants(static step => step is not (IAnonymousFunctionOperation or ILocalFunctionOperation)) ?? [])
+                        .Descendants(InSameFunction) ?? [])
                     .OfType<IInvocationOperation>().Any(call => call.Instance is IInstanceReferenceOperation && OverriddenMembersAndSelf(method).Any(target => IsSame(target, call.TargetMethod))
-                        && Argument(call, 0)?.ConstantValue is { HasValue: true, Value: false }));
+                        && Argument(call, 0)?.ConstantValue.Value is false));
 
         string? ReleaseName(IOperation wait, ISymbol container)
             => (CallGraph.EnclosingFunction(wait), container) switch {
@@ -62,7 +62,7 @@ public sealed class BlockedReleaseRule() : CompilationStartAnalyzer(Descriptors.
 
         bool IsUnlimited(IArgumentOperation argument)
             => argument.Parameter?.Type.SpecialType is SpecialType.System_Int32
-                ? argument.Value.ConstantValue is { HasValue: true, Value: Timeout.Infinite }
+                ? argument.Value.ConstantValue.Value is Timeout.Infinite
                 : !IsSame(argument.Parameter?.Type, duration) || IsOneOf(TargetSymbol(SkipConversions(argument.Value)), infinite);
 
         return [

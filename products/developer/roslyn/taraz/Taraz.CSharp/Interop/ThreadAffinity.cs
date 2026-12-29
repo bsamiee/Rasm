@@ -64,11 +64,8 @@ public sealed class DesktopAfterStaRule() : CompilationStartAnalyzer(Descriptors
                     ? library.Option(entryPoint).Value is string name ? name : declaration.Name
                 : null;
 
-        static IEnumerable<IInvocationOperation> DirectCalls(IOperation body)
-            => body.Descendants(static operation => operation is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).OfType<IInvocationOperation>();
-
         bool AttachesDesktop(IOperation body, bool followHelpers, CancellationToken cancellation)
-            => DirectCalls(body).ToImmutableArray() is var calls
+            => body.Descendants(InSameFunction).OfType<IInvocationOperation>().ToImmutableArray() is var calls
             && calls.FirstOrDefault(step => EntryName(step.TargetMethod) is "SetThreadDesktop"
                 || (followHelpers && host.Declaration(step.TargetMethod, cancellation, step.SemanticModel) is { } helper
                     && AttachesDesktop(helper, followHelpers: false, cancellation))) is { } attach
@@ -80,14 +77,14 @@ public sealed class DesktopAfterStaRule() : CompilationStartAnalyzer(Descriptors
                 => operation is IInvocationOperation { Instance: { } thread, Arguments: [{ Value.ConstantValue.Value: (int)ApartmentState.STA }] } call
                     && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
                     && (ReferencedSymbol(thread) is IFieldSymbol or IPropertySymbol
-                        ? ContainingBody(call).Descendants(static node => node is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
+                        ? ContainingBody(call).Descendants(InSameFunction)
                             .OfType<IObjectCreationOperation>()
                             .Where(creation => creation.Parent is ISimpleAssignmentOperation assignment
                                 && IsSame(ReferencedSymbol(assignment.Target), ReferencedSymbol(thread))
                                 && flow.Reaches(creation, call, static _ => false))
                         : flow.ReachingDefinitions(thread).OfType<IObjectCreationOperation>())
                         .Where(creation => IsSame(creation.Type, call.TargetMethod.ContainingType))
-                        .Select(static creation => creation.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 0)?.Value)
+                        .Select(static creation => Argument(creation, 0))
                         .OfType<IOperation>()
                         .SelectMany(start => (SkipConversions(start) is IDelegateCreationOperation { Target: var target }
                             ? [target] : flow.ReachingDefinitions(start))

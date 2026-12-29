@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
@@ -13,8 +12,6 @@ namespace Rasm.Materials.Interchange;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record TextureMatch(string Source, string Material) {
-    private const string Archive = ".zip";
-
     public Option<string> Layer { get; init; }
 
     public Option<TextureFile> Format { get; init; }
@@ -42,13 +39,13 @@ public sealed record TextureMatch(string Source, string Material) {
 
     // --- [RECOGNITION]
 
-    internal static IO<Seq<TextureMatch>> Of(Seq<string> files)
-        => from held in files.Distinct().MapM(static file => file.EndsWith(Archive, StringComparison.OrdinalIgnoreCase) ? Entries(file) : IO.pure(Seq(new TextureMatch(file, "") {
+    internal static IO<Seq<TextureMatch>> Of(Seq<string> files, PixelExtent grid)
+        => from held in files.Distinct().MapM(static file => TextureSet.Separate.Holds(file) ? Entries(file) : IO.pure(Seq(new TextureMatch(file, "") {
             Folder = Path.GetFileName(Path.GetFullPath(Path.Combine(file, ".."))),
         })))
            from layered in held.Flatten().Filter(static match => PictureFile.Extensions.Contains(Path.GetExtension(match.Source))).MapM(static match => match.Layers)
-           from read in Named(layered.Flatten().Strict()).MapM(static match => match.Format.IsSome && match.Assumed.IsEmpty ? IO.pure(match)
-               : match.Picture(color: false).Map(match.Measured) | @catch(static error => !error.Is(Errors.Cancelled), _ => IO.pure(match)))
+           from read in Named(layered.Flatten().Strict()).MapM(match => match.Format.IsSome && match.Assumed.IsEmpty ? IO.pure(match)
+               : match.Picture(color: false).Map(picture => match.Measured(picture, grid)) | @catch(static error => !error.Is(Errors.Cancelled), _ => IO.pure(match)))
            select Joined(read);
 
     private static IO<Seq<TextureMatch>> Entries(string path)
@@ -90,10 +87,11 @@ public sealed record TextureMatch(string Source, string Material) {
             && earlier[ending].Any(static file => file.Channels.Exists(static lane => lane.Stored.Property is MaterialProperty.Base));
     }
 
-    private TextureMatch Measured(PixelFrame picture) {
-        TextureMatch read = Format.IsSome ? this : PictureReading.Kind(picture).Match(
+    private TextureMatch Measured(PixelFrame picture, PixelExtent grid) {
+        PictureReading reading = PictureReading.Of(picture.Size, grid, index => picture[index]);
+        TextureMatch read = Format.IsSome ? this : reading.Kind().Match(
             Some: kind => this with { Format = Some(kind.File), Assumed = kind.Assumed, IsMeasured = true }, None: () => this);
-        return read.Assumed.IsEmpty ? read : PictureReading.PointsDown(picture).Match(Some: read.Facing, None: () => read);
+        return read.Assumed.IsEmpty ? read : reading.PointsDown().Match(Some: read.Facing, None: () => read);
     }
 
     private TextureMatch Facing(bool down) => this with {
@@ -214,74 +212,60 @@ internal sealed partial record TextureName(Seq<(string Text, int Start, bool Alo
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class PictureReading {
-    private const int Cells = 512;
+internal sealed record PictureReading(ImmutableArray<Vector4> Values, int Across, int Down, float Aspect) {
+    internal static PictureReading Of(PixelExtent size, PixelExtent grid, Func<int, Vector4> sample) {
+        (int across, int down) = (int.Min(grid.Width, size.Width), int.Min(grid.Height, size.Height));
+        return new([.. ParallelEnumerable.Range(0, across * down).AsOrdered().Select(index => Mean(index % across, index / across))], across, down, (float)size.Height / size.Width);
 
-    private sealed record Coarse(ImmutableArray<Vector4> Values, int Across, int Down, float Aspect) {
-        internal static Coarse Of(PixelFrame picture) {
-            (int across, int down) = (int.Min(Cells, picture.Size.Width), int.Min(Cells, picture.Size.Height));
-            return new([.. ParallelEnumerable.Range(0, across * down).AsOrdered().Select(index => Mean(index % across, index / across))], across, down, (float)picture.Size.Height / picture.Size.Width);
-
-            Vector4 Mean(int x, int y) {
-                (int left, int right) = (Edge(x, across, picture.Size.Width), Edge(x + 1, across, picture.Size.Width));
-                (int top, int bottom) = (Edge(y, down, picture.Size.Height), Edge(y + 1, down, picture.Size.Height));
-                Vector4 sum = Vector4.Zero;
-                foreach (Vector4 texel in picture.View.Span[top..bottom, left..right])
-                    sum += texel;
-                return sum / ((right - left) * (bottom - top));
-            }
-
-            static int Edge(int cell, int cells, int size) => (int)((long)cell * size / cells);
+        Vector4 Mean(int x, int y) {
+            (int left, int right) = (Edge(x, across, size.Width), Edge(x + 1, across, size.Width));
+            (int top, int bottom) = (Edge(y, down, size.Height), Edge(y + 1, down, size.Height));
+            Vector4 sum = Vector4.Zero;
+            for (int row = top; row < bottom; row++)
+                for (int column = left; column < right; column++)
+                    sum += sample(row * size.Width + column);
+            return sum / ((right - left) * (bottom - top));
         }
 
-        internal Vector2 Slope(int x, int y) {
-            Vector4 normal = this[x, y] * 2f - Vector4.One;
-            return new Vector2(-normal.X, normal.Y) / float.Max(normal.Z, 0.05f);
-        }
-
-        internal Vector4 this[int x, int y] => Values[y * Across + x];
-
-        internal (float Together, float First, float Second) Compared(Func<int, int, (Vector2 First, Vector2 Second)> pair) {
-            Vector3 whole = ParallelEnumerable.Range(1, int.Max(0, Down - 2)).Select(y => Enumerable.Range(1, int.Max(0, Across - 2)).Aggregate(Vector3.Zero, (sum, x) => {
-                (Vector2 first, Vector2 second) = pair(x, y);
-                return sum + new Vector3(Vector2.Dot(first, second), first.LengthSquared(), second.LengthSquared());
-            })).Aggregate(Vector3.Zero, static (held, next) => held + next);
-            return (whole.X, whole.Y, whole.Z);
-        }
+        static int Edge(int cell, int cells, int length) => (int)((long)cell * length / cells);
     }
 
-    internal static Option<(TextureFile File, Seq<TextureLane> Assumed)> Kind(PixelFrame picture) {
-        Coarse coarse = Coarse.Of(picture);
-        float faced = coarse.Values.Average(static texel => float.Abs((texel.AsVector3() * 2f - Vector3.One).Length() - 1f) + (texel.Z < 0.5f ? 1f : 0f));
-        float chroma = coarse.Values.Average(static texel => float.Max(texel.X, float.Max(texel.Y, texel.Z)) - float.Min(texel.X, float.Min(texel.Y, texel.Z)));
-        return (faced, chroma) switch {
-            ( < 0.1f, _) => TextureFile.Of(MaterialProperty.GeometryNormal).Head.Map(static file => (File: file, Assumed: Seq(file.Channels[1]))),
-            (_, > 0.02f) => TextureFile.Of(MaterialProperty.Color).Head.Map(static file => (File: file, Assumed: Seq<TextureLane>())),
-            _ => None,
-        };
+    private Vector4 this[int x, int y] => Values[y * Across + x];
+
+    private Vector2 Slope(int x, int y) {
+        Vector4 normal = this[x, y] * 2f - Vector4.One;
+        return new Vector2(-normal.X, normal.Y) / float.Max(normal.Z, 0.05f);
     }
 
-    internal static Option<bool> PointsDown(PixelFrame picture) {
-        Coarse normals = Coarse.Of(picture);
-        (float together, float across, float down) = normals.Compared((x, y) => (
-            new Vector2(normals.Slope(x, y + 1).X - normals.Slope(x, y - 1).X, 0f), new Vector2(normals.Slope(x + 1, y).Y - normals.Slope(x - 1, y).Y, 0f)));
-        float share = together / float.Max(float.Sqrt(across * down), float.Epsilon);
+    private (float Share, float Alike) Compared(Func<int, int, (Vector2 First, Vector2 Second)> pair) {
+        Vector3 whole = ParallelEnumerable.Range(1, int.Max(0, Down - 2)).Select(y => Enumerable.Range(1, int.Max(0, Across - 2)).Aggregate(Vector3.Zero, (sum, x) => {
+            (Vector2 first, Vector2 second) = pair(x, y);
+            return sum + new Vector3(Vector2.Dot(first, second), first.LengthSquared(), second.LengthSquared());
+        })).Aggregate(Vector3.Zero, static (held, next) => held + next);
+        return (whole.X / float.Max(whole.Z, float.Epsilon), whole.X / float.Max(float.Sqrt(whole.Y * whole.Z), float.Epsilon));
+    }
+
+    internal Option<(TextureFile File, Seq<TextureLane> Assumed)> Kind()
+        => Values.Average(static texel => float.Abs((texel.AsVector3() * 2f - Vector3.One).Length() - 1f) + (texel.Z < 0.5f ? 1f : 0f)) < 0.1f
+            ? TextureFile.Of(MaterialProperty.GeometryNormal).Head.Map(static file => (File: file, Assumed: Seq(file.Channels[1])))
+            : Values.Average(static texel => float.Max(texel.X, float.Max(texel.Y, texel.Z)) - float.Min(texel.X, float.Min(texel.Y, texel.Z))) > 0.02f
+                ? TextureFile.Of(MaterialProperty.Color).Head.Map(static file => (File: file, Assumed: Seq<TextureLane>()))
+                : None;
+
+    internal Option<bool> PointsDown() {
+        float share = Compared((x, y) => (
+            new Vector2(Slope(x, y + 1).X - Slope(x, y - 1).X, 0f), new Vector2(Slope(x + 1, y).Y - Slope(x - 1, y).Y, 0f))).Alike;
         return float.Abs(share) > 0.02f ? Some(share < 0f) : None;
     }
 
-    internal static Option<float> Relief(Seq<TexturePicture> pictures)
-        => (pictures.Find(static picture => picture.Match.Holds(MaterialProperty.GeometryNormal)), pictures.Find(static picture => picture.Match.Holds(MaterialProperty.Height))).Apply(static (normals, heights) => {
+    internal static Option<float> Relief(Seq<TexturePicture> pictures, PixelExtent grid, (WrapMode Across, WrapMode Down) edges)
+        => (pictures.Find(static picture => picture.Match.Holds(MaterialProperty.GeometryNormal)), pictures.Find(static picture => picture.Match.Holds(MaterialProperty.Height))).Apply((normals, heights) => {
             bool down = normals.Match.Lanes.Exists(static lane => lane.Inverted);
-            Coarse facing = Coarse.Of(normals.Values);
-            Coarse raised = Coarse.Of(new PixelFrame(default, normals.Values.Size, normals.Values.Size, new PixelContent.Values(), block => {
-                Func<int, Vector4> sample = MaterialMaps.Resized(heights.Values, normals.Values.Size, (WrapMode.Periodic, WrapMode.Periodic));
-                Span<Vector4> texels = MemoryMarshal.Cast<float, Vector4>(block);
-                for (int index = 0; index < texels.Length; index++)
-                    texels[index] = sample(index);
-            }));
+            PixelExtent size = normals.Values.Size;
+            PictureReading facing = Of(size, grid, index => normals.Values[index]);
+            PictureReading raised = Of(size, grid, MaterialMaps.Resized(heights.Values, size, edges));
             int component = heights.Match.Lanes.TakeWhile(static lane => lane.Property is not MaterialProperty.Height).Count;
-            (float together, float slopes, float steps) = facing.Compared((x, y) => (facing.Slope(x, y) * new Vector2(1f, down ? -1f : 1f), new Vector2(
+            return facing.Compared((x, y) => (facing.Slope(x, y) * new Vector2(1f, down ? -1f : 1f), new Vector2(
                 (raised[x + 1, y] - raised[x - 1, y])[component] * raised.Across / 2f, (raised[x, y + 1] - raised[x, y - 1])[component] * raised.Down / (2f * raised.Aspect))));
-            return (Share: together / float.Max(steps, float.Epsilon), Alike: together / float.Max(float.Sqrt(slopes * steps), float.Epsilon));
         }).As().Filter(static found => float.Abs(found.Alike) > 0.2f).Map(static found => found.Share);
 }

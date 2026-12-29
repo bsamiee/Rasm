@@ -18,32 +18,6 @@ namespace Rasm.Skia.AppKit;
 
 [Register]
 internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
-    private static readonly HashMap<string, (ConsoleKey Ltr, ConsoleKey Rtl, KeyModifiers Modifiers)> s_navigation =
-        toHashMap(Seq<(string Name, ConsoleKey Ltr, ConsoleKey Rtl, KeyModifiers Modifiers)>(
-            ("moveLeft", ConsoleKey.LeftArrow, ConsoleKey.LeftArrow, KeyModifiers.None),
-            ("moveRight", ConsoleKey.RightArrow, ConsoleKey.RightArrow, KeyModifiers.None),
-            ("moveBackward", ConsoleKey.LeftArrow, ConsoleKey.RightArrow, KeyModifiers.None),
-            ("moveForward", ConsoleKey.RightArrow, ConsoleKey.LeftArrow, KeyModifiers.None),
-            ("moveUp", ConsoleKey.UpArrow, ConsoleKey.UpArrow, KeyModifiers.None),
-            ("moveDown", ConsoleKey.DownArrow, ConsoleKey.DownArrow, KeyModifiers.None),
-            ("moveWordLeft", ConsoleKey.LeftArrow, ConsoleKey.LeftArrow, KeyModifiers.Option),
-            ("moveWordRight", ConsoleKey.RightArrow, ConsoleKey.RightArrow, KeyModifiers.Option),
-            ("moveWordBackward", ConsoleKey.LeftArrow, ConsoleKey.RightArrow, KeyModifiers.Option),
-            ("moveWordForward", ConsoleKey.RightArrow, ConsoleKey.LeftArrow, KeyModifiers.Option),
-            ("moveToLeftEndOfLine", ConsoleKey.LeftArrow, ConsoleKey.LeftArrow, KeyModifiers.Primary),
-            ("moveToRightEndOfLine", ConsoleKey.RightArrow, ConsoleKey.RightArrow, KeyModifiers.Primary),
-            ("moveToBeginningOfLine", ConsoleKey.Home, ConsoleKey.Home, KeyModifiers.None),
-            ("moveToEndOfLine", ConsoleKey.End, ConsoleKey.End, KeyModifiers.None),
-            ("moveParagraphBackward", ConsoleKey.UpArrow, ConsoleKey.UpArrow, KeyModifiers.Option),
-            ("moveParagraphForward", ConsoleKey.DownArrow, ConsoleKey.DownArrow, KeyModifiers.Option),
-            ("moveToBeginningOfDocument", ConsoleKey.UpArrow, ConsoleKey.UpArrow, KeyModifiers.Primary),
-            ("moveToEndOfDocument", ConsoleKey.DownArrow, ConsoleKey.DownArrow, KeyModifiers.Primary),
-            ("pageUp", ConsoleKey.PageUp, ConsoleKey.PageUp, KeyModifiers.None),
-            ("pageDown", ConsoleKey.PageDown, ConsoleKey.PageDown, KeyModifiers.None))
-            .Bind(static entry => Seq(
-                ($"{entry.Name}:", (entry.Ltr, entry.Rtl, entry.Modifiers)),
-                ($"{entry.Name}AndModifySelection:", (entry.Ltr, entry.Rtl, entry.Modifiers | KeyModifiers.Shift)))));
-
     private readonly Option<(NSView Pane, Func<InputEvent, bool> Sent, Func<NSEvent, bool> Struck)> _held;
     private bool _settled;
 
@@ -201,52 +175,70 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
         }
     }
 
-    private bool DispatchedSelector(TextSession session, string name)
-        => s_navigation.Find(name).Match(
-            Some: command => Pressed(command.Ltr != command.Rtl && session.Geometry.Exists(geo => geo.CaretAt(session.Selection.Focus, session.Selection.Affinity).IsRtl)
-                ? command.Rtl : command.Ltr, command.Modifiers),
-            None: () => Command(session, name));
-
-    private bool Pressed(ConsoleKey key, KeyModifiers modifiers = KeyModifiers.None)
-        => Sent(new InputEvent.Pressed(key) { Modifiers = modifiers });
-
-    private bool Command(TextSession session, string name) {
+    private bool DispatchedSelector(TextSession session, string selector) {
+        const string Modify = "AndModifySelection:";
+        bool extends = selector.EndsWith(Modify, StringComparison.Ordinal);
+        KeyModifiers shift = extends ? KeyModifiers.Shift : KeyModifiers.None;
         int caret = session.Selection.Focus;
         bool editable = !session.ReadOnly;
+
+        bool Pressed(KeyEquivalent key, KeyModifiers modifiers = KeyModifiers.None) => Sent(new InputEvent.Pressed(key) { Modifiers = modifiers | shift });
+
+        bool Reversed() => session.Geometry.Exists(geo => geo.CaretAt(caret, session.Selection.Affinity).IsRtl);
+
         (int Start, int End) Paragraph() => TextBoundaries.ParagraphAt(session.Selection.Text, caret);
-        return name switch {
-            "scrollPageUp:" => Pressed(ConsoleKey.PageUp),
-            "scrollPageDown:" => Pressed(ConsoleKey.PageDown),
-            "moveToBeginningOfParagraph:" => Moved(session, Paragraph().Start, ConsoleKey.Home),
-            "moveToBeginningOfParagraphAndModifySelection:" => Moved(session, Paragraph().Start, ConsoleKey.Home, extends: true),
-            "moveToEndOfParagraph:" => Moved(session, Paragraph().End, ConsoleKey.End),
-            "moveToEndOfParagraphAndModifySelection:" => Moved(session, Paragraph().End, ConsoleKey.End, extends: true),
-            "deleteBackward:" or "deleteBackwardByDecomposingPreviousCharacter:" when editable => Pressed(ConsoleKey.Backspace),
-            "deleteForward:" when editable => Pressed(ConsoleKey.Delete),
-            "deleteWordBackward:" when editable => Pressed(ConsoleKey.Backspace, KeyModifiers.Option),
-            "deleteWordForward:" when editable => Pressed(ConsoleKey.Delete, KeyModifiers.Option),
-            "deleteToBeginningOfLine:" when editable => Pressed(ConsoleKey.Backspace, KeyModifiers.Primary),
-            "deleteToBeginningOfParagraph:" when editable => Deleted(session, (Paragraph().Start, caret)),
-            "deleteToEndOfLine:" when editable => Deleted(session, (caret, session.Geometry.Map(geo => geo.LineRange(caret, session.AffinityAt(caret)).End).IfNone(() => Paragraph().End))),
-            "deleteToEndOfParagraph:" when editable => Deleted(session, (caret, int.Max(Paragraph().End, int.Min(caret + 1, session.Selection.Length)))),
-            "insertNewline:" when editable => Pressed(ConsoleKey.Enter),
-            "insertLineBreak:" or "insertNewlineIgnoringFieldEditor:" when editable => session.Rules.Lines > 1
+
+        bool Moved(int to, ConsoleKey line) => session.Rules.Lines > 1
+            ? Sent(new InputEvent.Act(session.Field, session.Selection.WithRange(extends ? session.Selection.Anchor : to, to)))
+            : Pressed(line);
+
+        return selector is [.., ':'] && selector.AsSpan()[..^(extends ? Modify.Length : 1)] switch {
+            "moveLeft" => Pressed(ConsoleKey.LeftArrow),
+            "moveRight" => Pressed(ConsoleKey.RightArrow),
+            "moveBackward" => Pressed(Reversed() ? ConsoleKey.RightArrow : ConsoleKey.LeftArrow),
+            "moveForward" => Pressed(Reversed() ? ConsoleKey.LeftArrow : ConsoleKey.RightArrow),
+            "moveUp" => Pressed(ConsoleKey.UpArrow),
+            "moveDown" => Pressed(ConsoleKey.DownArrow),
+            "moveWordLeft" => Pressed(ConsoleKey.LeftArrow, KeyModifiers.Option),
+            "moveWordRight" => Pressed(ConsoleKey.RightArrow, KeyModifiers.Option),
+            "moveWordBackward" => Pressed(Reversed() ? ConsoleKey.RightArrow : ConsoleKey.LeftArrow, KeyModifiers.Option),
+            "moveWordForward" => Pressed(Reversed() ? ConsoleKey.LeftArrow : ConsoleKey.RightArrow, KeyModifiers.Option),
+            "moveToLeftEndOfLine" => Pressed(ConsoleKey.LeftArrow, KeyModifiers.Primary),
+            "moveToRightEndOfLine" => Pressed(ConsoleKey.RightArrow, KeyModifiers.Primary),
+            "moveToBeginningOfLine" => Pressed(ConsoleKey.Home),
+            "moveToEndOfLine" => Pressed(ConsoleKey.End),
+            "moveParagraphBackward" => Pressed(ConsoleKey.UpArrow, KeyModifiers.Option),
+            "moveParagraphForward" => Pressed(ConsoleKey.DownArrow, KeyModifiers.Option),
+            "moveToBeginningOfDocument" => Pressed(ConsoleKey.UpArrow, KeyModifiers.Primary),
+            "moveToEndOfDocument" => Pressed(ConsoleKey.DownArrow, KeyModifiers.Primary),
+            "moveToBeginningOfParagraph" => Moved(Paragraph().Start, ConsoleKey.Home),
+            "moveToEndOfParagraph" => Moved(Paragraph().End, ConsoleKey.End),
+            "pageUp" => Pressed(ConsoleKey.PageUp),
+            "pageDown" => Pressed(ConsoleKey.PageDown),
+            _ when extends => false,
+            "scrollPageUp" => Pressed(ConsoleKey.PageUp),
+            "scrollPageDown" => Pressed(ConsoleKey.PageDown),
+            "deleteBackward" or "deleteBackwardByDecomposingPreviousCharacter" when editable => Pressed(ConsoleKey.Backspace),
+            "deleteForward" when editable => Pressed(ConsoleKey.Delete),
+            "deleteWordBackward" when editable => Pressed(ConsoleKey.Backspace, KeyModifiers.Option),
+            "deleteWordForward" when editable => Pressed(ConsoleKey.Delete, KeyModifiers.Option),
+            "deleteToBeginningOfLine" when editable => Pressed(ConsoleKey.Backspace, KeyModifiers.Primary),
+            "deleteToBeginningOfParagraph" when editable => Deleted(session, (Paragraph().Start, caret)),
+            "deleteToEndOfLine" when editable => Deleted(session, (caret, session.Geometry.Map(geo => geo.LineRange(caret, session.AffinityAt(caret)).End).IfNone(() => Paragraph().End))),
+            "deleteToEndOfParagraph" when editable => Deleted(session, (caret, int.Max(Paragraph().End, int.Min(caret + 1, session.Selection.Length)))),
+            "insertNewline" when editable => Pressed(ConsoleKey.Enter),
+            "insertLineBreak" or "insertNewlineIgnoringFieldEditor" when editable => session.Rules.Lines > 1
                 ? Sent(session.Stamp(new InputEvent.Inserted("\n")))
                 : Pressed(ConsoleKey.Enter),
-            "insertTab:" => Pressed(ConsoleKey.Tab),
-            "insertBacktab:" => Pressed(ConsoleKey.Tab, KeyModifiers.Shift),
-            "cancelOperation:" => Pressed(ConsoleKey.Escape),
-            "selectAll:" => Sent(new InputEvent.Pressed('a') { Modifiers = KeyModifiers.Primary }),
-            "undo:" when editable && session.CanUndo => Sent(new InputEvent.Pressed('z') { Modifiers = KeyModifiers.Primary }),
-            "redo:" when editable && session.CanRedo => Sent(new InputEvent.Pressed('z') { Modifiers = KeyModifiers.Primary | KeyModifiers.Shift }),
+            "insertTab" => Pressed(ConsoleKey.Tab),
+            "insertBacktab" => Pressed(ConsoleKey.Tab, KeyModifiers.Shift),
+            "cancelOperation" => Pressed(ConsoleKey.Escape),
+            "selectAll" => Pressed('a', KeyModifiers.Primary),
+            "undo" when editable && session.CanUndo => Pressed('z', KeyModifiers.Primary),
+            "redo" when editable && session.CanRedo => Pressed('z', KeyModifiers.Primary | KeyModifiers.Shift),
             _ => false,
         };
     }
-
-    private bool Moved(TextSession session, int to, ConsoleKey line, bool extends = false)
-        => session.Rules.Lines > 1
-            ? Sent(new InputEvent.Act(session.Field, session.Selection.WithRange(extends ? session.Selection.Anchor : to, to)))
-            : Pressed(line, extends ? KeyModifiers.Shift : KeyModifiers.None);
 
     private bool Deleted(TextSession session, (int Start, int End) reach)
         => (session.Selection.HasSelection ? session.Selection.Range : reach) is var (start, end) && end > start

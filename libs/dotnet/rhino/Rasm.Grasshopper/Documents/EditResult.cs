@@ -32,15 +32,15 @@ internal static class EditTransaction {
         (Effects.ExpireDisplay, Effects.ExpireDisplay | Effects.InvalidateDisplay, static target => target.OnDisplayChanged(), static document => document.Display.UpdateDisplay()),
     ];
 
-    internal static IO<EditResult> Performed(Document document, VerbNoun name, Seq<DocumentEdit> edits, EnvIO environment, bool apart = false) {
+    internal static IO<EditResult> Performed(Document document, VerbNoun name, Seq<DocumentEdit> edits, EnvIO environment, bool apart = false, Option<Node> replaced = default) {
         Fin<EditResult> Recorded(ActionList actions, Seq<HashMap<Guid, Guid>> merges)
             => from active in environment.Token.IsCancellationRequested ? Fin.Fail<Unit>(Errors.Cancelled) : unit
                from record in Try.lift(() => Optional(actions.ToRecord(name)).Map(entry => apart && document.Undo.FirstUndo is { } last && entry.Extends(last.Record)
                    ? new Record(name, [.. actions.Actions.Select(static action => action is ObjectAction target ? new GestureAction(target, Guid.NewGuid()) : action)])
                    : entry)).Run()
                from published in record.Match(
-                   Some: entry => Published(document, entry, actions),
-                   None: static () => new EditResult([], None))
+                   Some: entry => Published(document, entry, actions, replaced),
+                   None: () => replaced.Iter(document.Undo.Remove).Return(new EditResult([], None)))
                select published with { Merges = merges, ActionCount = actions.Count };
 
         IO<Unit> Reverted(ActionList actions)
@@ -55,7 +55,7 @@ internal static class EditTransaction {
                 .Bind(merges => IO.lift(() => Recorded(actions, merges)).OnMainThread), Reverted);
     }
 
-    private static Fin<EditResult> Published(Document document, Record record, ActionList actions) {
+    private static Fin<EditResult> Published(Document document, Record record, ActionList actions, Option<Node> replaced) {
         History history = document.Undo;
         Node? before = history.FirstUndo;
         Fin<Unit> added = Try.lift(() => {
@@ -65,10 +65,11 @@ internal static class EditTransaction {
         Node? node = history.FirstUndo;
         return added.IsFail && ReferenceEquals(before, node)
             ? added.Map(static _ => new EditResult([], None))
-            : Finished(document, history, record, actions, added, node);
+            : Finished(document, history, record, actions, added, node, replaced);
     }
 
-    private static EditResult Finished(Document document, History history, Record record, ActionList actions, Fin<Unit> added, Node? node) {
+    private static EditResult Finished(Document document, History history, Record record, ActionList actions, Fin<Unit> added, Node? node, Option<Node> replaced) {
+        _ = replaced.Iter(history.Remove);
         (AutoSaveReason reason, Seq<Guid> placed) = toSeq(actions.Actions).Fold(
             (Reason: AutoSaveReason.Unspecified, Placed: Seq<Guid>()),
             static (held, action) => (

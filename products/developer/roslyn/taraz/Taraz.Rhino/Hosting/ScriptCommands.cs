@@ -53,7 +53,7 @@ public sealed class ScriptedMemberRule() : CompilationStartAnalyzer(Descriptors.
             new AnalyzerAction.MemberReference(sdk.Edits.Scripts, (operation, _)
                 => operation is IInvocationOperation call
                     && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Type.SpecialType is SpecialType.System_Boolean)
-                        is { Value.ConstantValue: { HasValue: true, Value: false } }
+                        is { Value.ConstantValue.Value: false }
                     && call.Arguments.Where(static argument => argument.Parameter?.Type.SpecialType is SpecialType.System_String)
                         .OrderBy(static argument => argument.Parameter?.Ordinal).ToImmutableArray() is [{ Value: var script }, .. var history]
                     && history.All(static argument => argument.Value.ConstantValue is { HasValue: true, Value: "" or null })
@@ -74,12 +74,12 @@ public sealed class ScriptedMemberRule() : CompilationStartAnalyzer(Descriptors.
 
     private static IEnumerable<string> TextParts(IOperation script)
         => SkipConversions(script) switch {
-            { ConstantValue: { HasValue: true, Value: string text } } => [text],
+            { ConstantValue.Value: string text } => [text],
             IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, OperatorMethod: null, Type.SpecialType: SpecialType.System_String } concatenation
                 => TextParts(concatenation.LeftOperand).Concat(TextParts(concatenation.RightOperand)),
             IInterpolatedStringOperation interpolation => interpolation.Parts.Select(static part => part switch {
                 IInterpolatedStringTextOperation { Text.ConstantValue.Value: string text } => text,
-                IInterpolationOperation { Alignment: null, FormatString: null, Expression.ConstantValue: { HasValue: true, Value: string text } } => text,
+                IInterpolationOperation { Alignment: null, FormatString: null, Expression.ConstantValue.Value: string text } => text,
                 _ => $"{Unknown}",
             }),
             _ => [$"{Unknown}"],

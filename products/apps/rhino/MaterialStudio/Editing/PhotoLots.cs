@@ -1,5 +1,4 @@
 using MaterialStudio.Library;
-using MaterialStudio.Repairs;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
@@ -47,7 +46,7 @@ internal sealed record PhotoLots(Seq<PaletteColor> Found, Seq<PaletteColor> Lots
         => (from region in state.Bench.Gallery.Photo
             from photo in state.Photo
             select IO.lift(() => from seen in photo.Look(region)
-                                 from wall in WallMatch.Read(photo, region, seen, state.Finish.Map(static finish => RepairEvent.Present(finish.Design)).Filter(static years => years > 0d).IfNone(state.Bench.Delivery.Oldest))
+                                 from wall in WallMatch.Read(photo, region, seen, state.Age.Filter(static years => years > 0d).IfNone(state.Bench.Delivery.Oldest))
                                  select Of(seen.Palette.Joined().Colors, Blend.Joints(state), wall))).Match(
             Some: read => read.OffMainThread.Bind(lots => StudioPanel.Interface.Ask(state.Document,
                 new Question<PhotoLots>("Lots from the photo", lots, Rows, lots.Wall.IsSome

@@ -326,7 +326,7 @@ public closed record Figure : IInterpolated<Figure> {
 
         public Curve(Samples samples) : this(samples.Indexed, samples) { }
 
-        public Curve(AxisRange domain, Func<float, float> function) : this(domain, new Samples(domain, function)) { }
+        public Curve(AxisRange domain, Func<float, float> function, int samples = 256) : this(domain, new Samples(domain, function, int.Max(2, samples))) { }
 
         private protected override Option<(AxisRange Domain, Samples Values)> Sampled => (Domain, Samples);
 

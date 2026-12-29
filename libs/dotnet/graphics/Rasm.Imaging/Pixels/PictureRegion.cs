@@ -1,7 +1,6 @@
 using System.Drawing;
 using System.Numerics;
 using CommunityToolkit.HighPerformance;
-using CommunityToolkit.HighPerformance.Helpers;
 using Rasm.Imaging.Color;
 
 namespace Rasm.Imaging.Pixels;
@@ -9,25 +8,6 @@ namespace Rasm.Imaging.Pixels;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PictureRegion {
-    private readonly struct Averaging(PixelFrame picture, Func<Vector4, Vector4> light, Matrix4x4 seen, PixelExtent extent, int taps, Vector4[] texels) : IAction {
-        public void Invoke(int i) {
-            (int row, int column) = int.DivRem(i, extent.Width);
-            ReadOnlySpan2D<Vector4> pixels = picture.View.Span;
-            Vector2 corner = new((float)column * taps + 0.5f, (float)row * taps + 0.5f);
-            Vector2 whole = new((float)extent.Width * taps, (float)extent.Height * taps);
-            Vector4 sum = Vector4.Zero;
-            for (int tap = 0; tap < taps * taps; tap++) {
-                (int down, int across) = int.DivRem(tap, taps);
-                Vector4 at = Vector4.Transform((corner + new Vector2(across, down)) / whole, seen);
-                (int x, int y) = (int.CreateSaturating(float.Floor(at.X / at.W - picture.Origin.X)), int.CreateSaturating(float.Floor(at.Y / at.W - picture.Origin.Y)));
-                Vector4 color = x >= 0 && x < pixels.Width && y >= 0 && y < pixels.Height ? light(pixels[y, x]) : Vector4.Zero;
-                sum += color * new Vector4(new Vector3(color.W), 1f);
-            }
-
-            texels[i] = sum.W > 0f ? new Vector4(sum.AsVector3() / sum.W, sum.W / (taps * taps)) : Vector4.Zero;
-        }
-    }
-
     private PictureRegion(FrameQuad corners, float proportion) => (Corners, Proportion) = (corners, proportion);
 
     public FrameQuad Corners { get; }
@@ -99,9 +79,23 @@ public sealed record PictureRegion {
             (float widest, float tallest) = Sides(float.Max);
             float footprint = float.Max(widest / extent.Width, tallest / extent.Height);
             int taps = (int)float.Clamp(float.Ceiling(footprint < 2f ? 2f * footprint : footprint), 1f, 64f);
-            Vector4[] texels = new Vector4[extent.Width * extent.Height];
-            ParallelHelper.For(0, texels.Length, new Averaging(picture, light, Corners.Homography, extent, taps, texels), 1 << 10);
-            return new PixelFrame(default, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, linear), texels);
+            Vector2 whole = extent.Point(new Vector2(taps));
+            Matrix4x4 seen = Corners.Homography;
+            return new PixelFrame(default, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, linear), index => {
+                (int row, int column) = int.DivRem(index, extent.Width);
+                ReadOnlySpan2D<Vector4> pixels = picture.View.Span;
+                Vector2 corner = new((float)column * taps + 0.5f, (float)row * taps + 0.5f);
+                Vector4 sum = Vector4.Zero;
+                for (int tap = 0; tap < taps * taps; tap++) {
+                    (int down, int across) = int.DivRem(tap, taps);
+                    Vector4 at = Vector4.Transform((corner + new Vector2(across, down)) / whole, seen);
+                    (int x, int y) = (int.CreateSaturating(float.Floor(at.X / at.W - picture.Origin.X)), int.CreateSaturating(float.Floor(at.Y / at.W - picture.Origin.Y)));
+                    Vector4 color = x >= 0 && x < pixels.Width && y >= 0 && y < pixels.Height ? light(pixels[y, x]) : Vector4.Zero;
+                    sum += color * new Vector4(new Vector3(color.W), 1f);
+                }
+
+                return sum.W > 0f ? new Vector4(sum.AsVector3() / sum.W, sum.W / (taps * taps)) : Vector4.Zero;
+            });
         }
     }
 }

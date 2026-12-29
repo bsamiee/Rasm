@@ -131,7 +131,7 @@ public sealed record ShapePrimitive(ShapeKind Kind, FieldPlacement Placement, Sh
 
     private Vector2 Half(PixelExtent extent) => Scale(extent) * new Vector2(Width, Height);
 
-    private float Scale(PixelExtent extent) => LongSide ? (float)int.Max(extent.Width, extent.Height) / extent.ShortSide : 1f;
+    private float Scale(PixelExtent extent) => LongSide ? extent.Across(1f) : 1f;
 
     private float Span => Kind == ShapeKind.Ellipse || Kind == ShapeKind.Ring ? 1f + float.Abs(Taper) + float.Abs(Bend) : 1f;
 
@@ -167,17 +167,15 @@ public sealed record ShapePrimitive(ShapeKind Kind, FieldPlacement Placement, Sh
 
     public UnitRect Bounds(PixelExtent extent) {
         (Vector2 center, Vector2 reach) = (Placement.Center.Vector, Half(extent) * new Vector2(Span, 1f) * extent.ShortSide / new Vector2(extent.Width, extent.Height));
-        return new UnitRect(Within(center - reach), Within(center + reach));
+        return new UnitRect(UnitPoint.Clamped(center - reach), UnitPoint.Clamped(center + reach));
     }
 
     public Fin<ShapePrimitive> Filling(UnitRect area, PixelExtent extent) {
         Vector2 reach = Vector2.Abs(area.High.Vector - area.Low.Vector) * new Vector2(extent.Width, extent.Height) / (2f * Scale(extent)) / new Vector2(Span, 1f);
         return from width in ShortSideLength.Of(reach.X, extent)
                from height in ShortSideLength.Of(reach.Y, extent)
-               select this with { Width = width, Height = height, Placement = Placement with { Center = Within((area.Low.Vector + area.High.Vector) / 2f) } };
+               select this with { Width = width, Height = height, Placement = Placement with { Center = UnitPoint.Clamped((area.Low.Vector + area.High.Vector) / 2f) } };
     }
-
-    private static UnitPoint Within(Vector2 at) => new(Fraction.Clamped(at.X), Fraction.Clamped(at.Y));
 }
 
 public sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
@@ -205,12 +203,10 @@ public sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
                : torn.Through(Edge(fill, Field.Light(Outline)));
 
     private Response<Vector4> Edge(Vector4 fill, Vector4 ink) {
-        const int Steps = 8;
         float band = float.Max(Feather.Share, float.ScaleB(1f, -16));
         (float near, float far) = (OutlineOffset.Share, OutlineOffset.Share + OutlineWidth.Share);
-        Seq<float> bends = toSeq(new[] { 0f, near, far }.SelectMany(edge => new[] { edge - band / 2f, edge + band / 2f }).Order()).Strict();
-        return new((bends.Zip(bends.Tail).Bind(static span => toSeq(Range(0, Steps)).Map(step => float.Lerp(span.First, span.Second, (float)step / Steps))) + Seq(bends[^1]))
-            .Map(at => new Knot<Vector4>(at, Color(at))).Strict()) { Blend = ResponseBlend.Linear };
+        Seq<float> bends = toSeq(new[] { 0f, near, far }.SelectMany(edge => new[] { edge - band / 2f, edge + band / 2f }).Distinct().Order());
+        return new(Field.Interpolated(bends.Map(at => new Knot<Vector4>(at, Color(at))), (_, _, at) => Some(Color((float)at)))) { Blend = ResponseBlend.Linear };
 
         Vector4 Color(float at) {
             float line = Covered(at - far) - Covered(at - near);

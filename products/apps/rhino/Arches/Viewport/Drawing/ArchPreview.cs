@@ -124,11 +124,11 @@ internal static class ArchPreview {
         };
         return style.Of(new Primitive.Built(bay, conditions => conditions.Quality == Quality.Draft
             ? Scopes.Transfer(static () => new Mesh(), mesh => IO.lift(() => {
-            ArchGeometry.Shown(bay).Iter(row => row.Stones.Iter(stone => Append(mesh, stone.Outline, row.Bay.Inward)));
-            mesh.Unweld(RhinoMath.DefaultAngleTolerance, modifyNormals: true);
-            mesh.Normals.ComputeNormals();
-            return Seq<GeometryBase>(mesh);
-        }))
+                ArchGeometry.Shown(bay).Iter(row => row.Stones.Iter(stone => Append(mesh, stone.Outline, row.Bay.Inward)));
+                mesh.Unweld(RhinoMath.DefaultAngleTolerance, modifyNormals: true);
+                mesh.Normals.ComputeNormals();
+                return Seq<GeometryBase>(mesh);
+            }))
             : (from stones in Scopes.Acquired(ArchGeometry.Stones(conditions, bay))
                from meshes in Scopes.Acquired(Scopes.Transfer(stones.Values.Map(piece => new Tessellation.Meshed().Run(conditions, piece))))
                from joined in new MeshCombination.Joined().Single(conditions, meshes.Bind(static batch => batch.Values))

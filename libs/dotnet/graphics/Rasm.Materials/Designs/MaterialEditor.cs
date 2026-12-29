@@ -325,7 +325,7 @@ public static class MaterialEditor {
         Field<MaterialDesign, T> Own<T>(Field<MaterialDesign, T> field) where T : notnull => new(field.Member with { Section = step.Section(place), Help = place.Parameter.Meaning }) { Face = field.Face };
 
         Field<MaterialDesign, Driven<T>> Driven<T>(MaterialValue<T> value, Domain<T> domain, Option<Func<T, Item<T>>> face) where T : notnull {
-            Field<MaterialDesign, Driven<T>> field = new(new Property<MaterialDesign, Driven<T>>(MaterialPath.KeyOf(key, path), title, design => design.Step(key).Bind(now => value.In(now, path))) {
+            Field<MaterialDesign, Driven<T>> field = new(new Property<MaterialDesign, Driven<T>>(MaterialPath.KeyOf(key, path), title, design => design.Step(key).Bind(now => now.Numbers(path)).Bind(value.In)) {
                 Section = step.Section(place),
                 Help = place.Parameter.Meaning,
                 Domain = design => domain.Driven(design.Step(key).ToSeq().Bind(now => Drivers(now, path, place.Parameter, measures))),
@@ -337,7 +337,12 @@ public static class MaterialEditor {
                     Shown = design => design.Step(key).Bind(now => now.Origin(path)) == Some(MaterialOrigin.Earlier),
                 }],
             };
-            return face.Match(Some: faced => field with { Face = (_, held) => new Item<Driven<T>>(faced(held.Value).Name) { Note = faced(held.Value).Note } }, None: () => field);
+            return face.Fold(field, static (current, faced) => current with {
+                Face = (_, held) => {
+                    Item<T> item = faced(held.Value);
+                    return new Item<Driven<T>>(item.Name) { Note = item.Note };
+                }
+            });
         }
 
         Field<MaterialDesign> Flagged(MaterialCase held)
@@ -348,9 +353,9 @@ public static class MaterialEditor {
             => Own(Row.Of<MaterialDesign, string>(title,
                 design => from now in design.Step(key)
                           from number in now.Lanes(path).Bind(static lanes => lanes.Head)
-                          select number is 0d ? "" : MaterialPath.Called(names(now).At((int)number - 1).Flatten(), (int)number - 1),
+                          select number is 0d ? "" : MaterialRows.Entry(names(now).At((int)number - 1).Flatten(), (int)number - 1),
                 (design, name) => design.Edit(MaterialPath.Numbered(name).Match(Some: number => MaterialEdit.Json(at, () => JsonValue.Create(number)), None: () => MaterialEdit.Set(at, name))),
-                design => new Domain<string>.Offered(["", .. design.Step(key).Map(now => names(now).Map(MaterialPath.Called)).IfNone([])]), MaterialPath.KeyOf(key, path)) with {
+                design => new Domain<string>.Offered(["", .. design.Step(key).Map(now => names(now).Map(MaterialRows.Entry)).IfNone([])]), MaterialPath.KeyOf(key, path)) with {
                 Face = (_, name) => new Item<string>(name.Length is 0 ? none : MaterialPath.Numbered(name).Map(static number => number.ToString(CultureInfo.InvariantCulture)).IfNone(name)),
             });
 

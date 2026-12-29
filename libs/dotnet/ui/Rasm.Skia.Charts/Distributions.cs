@@ -92,16 +92,16 @@ public sealed record Histogram {
 file sealed class Isolines(PlotFrame frame, Figure.Field field, bool lines, float least) {
     private const int Corners = 4;
 
-    private static readonly (int From, int To)[][] s_parted = [.. Enumerable.Range(0, 1 << Corners).Select(static shape => Cuts(shape, Corners - 1))];
-    private static readonly (int From, int To)[][] s_joined = [.. Enumerable.Range(0, 1 << Corners).Select(static shape => Cuts(shape, 1))];
+    private static readonly ((int From, int To)[] Separate, (int From, int To)[] Joined)[] s_cuts = [.. Enumerable.Range(0, 1 << Corners).Select(static shape => {
+        (int From, int To)[] cuts = [.. from edge in Enumerable.Range(0, Corners)
+            where Corner(shape, edge) && !Corner(shape, edge + 1)
+            select (edge, Enumerable.Range(1, Corners - 1).Select(step => (edge + Corners - step) % Corners).First(prior => !Corner(shape, prior)))];
+        (int From, int To)[] joined = cuts is [var first, var second] ? [(first.From, second.To), (second.From, first.To)] : cuts;
+        return (cuts, joined);
+    })];
 
     private readonly int _width = field.Columns + 2;
     private readonly float[] _heights = Padded(field, lines);
-
-    private static (int From, int To)[] Cuts(int shape, int turn)
-        => [.. from leaving in Enumerable.Range(0, Corners)
-               where Corner(shape, leaving) && !Corner(shape, leaving + 1)
-               select (leaving, Enumerable.Range(1, Corners - 1).Select(step => (leaving + turn * step) % Corners).First(edge => !Corner(shape, edge) && Corner(shape, edge + 1)))];
 
     private static bool Corner(int shape, int corner) => ((shape >> (corner % Corners)) & 1) is 1;
 
@@ -141,8 +141,8 @@ file sealed class Isolines(PlotFrame frame, Figure.Field field, bool lines, floa
                let node = row * _width + column
                let shape = Inside(node, threshold) | (Inside(node + 1, threshold) << 1)
                    | (Inside(node + _width + 1, threshold) << 2) | (Inside(node + _width, threshold) << 3)
-               where shape is > 0 and < 15 && (!lines || (float.IsFinite(_heights[node]) && float.IsFinite(_heights[node + 1])
-                   && float.IsFinite(_heights[node + _width]) && float.IsFinite(_heights[node + _width + 1])))
+               where !lines || (float.IsFinite(_heights[node]) && float.IsFinite(_heights[node + 1])
+                   && float.IsFinite(_heights[node + _width]) && float.IsFinite(_heights[node + _width + 1]))
                from cut in Cut(node, shape, threshold)
                let start = Crossed(node, cut.From, threshold)
                let end = Crossed(node, cut.To, threshold)
@@ -152,13 +152,11 @@ file sealed class Isolines(PlotFrame frame, Figure.Field field, bool lines, floa
     private int Inside(int node, float threshold) => float.IsFinite(_heights[node]) && _heights[node] >= threshold ? 1 : 0;
 
     private (int From, int To)[] Cut(int node, int shape, double threshold) {
-        return (shape is 5 or 10 && Joins() ? s_joined : s_parted)[shape];
-
-        bool Joins() {
-            double primary = (_heights[node] - threshold) * (_heights[node + _width + 1] - threshold);
-            double secondary = (_heights[node + 1] - threshold) * (_heights[node + _width] - threshold);
-            return double.IsFinite(primary) && double.IsFinite(secondary) && (shape is 5 ? primary >= secondary : secondary >= primary);
-        }
+        if (s_cuts[shape].Separate.Length < 2) return s_cuts[shape].Separate;
+        double primary = (_heights[node] - threshold) * (_heights[node + _width + 1] - threshold);
+        double secondary = (_heights[node + 1] - threshold) * (_heights[node + _width] - threshold);
+        return double.IsFinite(primary) && double.IsFinite(secondary) && (Corner(shape, 0) ? primary >= secondary : secondary >= primary)
+            ? s_cuts[shape].Joined : s_cuts[shape].Separate;
     }
 
     private SKPoint Crossed(int node, int edge, float threshold) {
@@ -187,7 +185,6 @@ file sealed class Isolines(PlotFrame frame, Figure.Field field, bool lines, floa
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Distributions {
-    private const double Tail = 3d;
     private static readonly double s_gaussianSupport = double.Sqrt(-2d * double.Log(double.BitIncrement(1d) - 1d));
     private static readonly Vector2 s_half = new(0.5f);
 
@@ -197,7 +194,8 @@ internal static class Distributions {
         => from _ in (Fault.Unless(count > 1, ChartReason.Range, count), Fault.Unless(ordered.Length > 0, ChartReason.Empty, ordered.Length)).Apply(static (_, _) => unit).As()
            from smoothing in bandwidth.Match(Some: static held => held, None: () => Silverman(ordered))
            let width = (double)(float)smoothing
-           from across in domain.Match(Some: static held => held, None: () => AxisRange.Validated((float)(ordered[0] - Tail * width), (float)(ordered[^1] + Tail * width)))
+           let tail = width * double.Sqrt(2d * double.Log(count))
+           from across in domain.Match(Some: static held => held, None: () => AxisRange.Validated((float)(ordered[0] - tail), (float)(ordered[^1] + tail)))
            let estimate = kernel.Match<Func<double, float>>(
                Some: weigh => at => (float)KernelDensity.Estimate(at, width, ordered, weigh),
                None: () => at => (float)Gaussian(ordered, at, width))

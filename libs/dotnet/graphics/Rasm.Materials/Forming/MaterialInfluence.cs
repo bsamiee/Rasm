@@ -30,8 +30,6 @@ public sealed record MaterialInfluence(SurfaceTexture Steps, MapPlacement Placem
     double Greatest,
     double Share,
     Option<Rectangle> Bounds) : IDisposable {
-    private const double Part = 1d / 20d;
-
     public bool IsEmpty => Bounds.IsNone;
 
     public void Dispose() => Steps.Dispose();
@@ -53,6 +51,6 @@ public sealed record MaterialInfluence(SurfaceTexture Steps, MapPlacement Placem
             held.Found.greatest, held.Found.covered > 0u ? (double)held.Found.marked / held.Found.covered : 0d,
             held.Found.marked > 0u ? Some(Rectangle.FromLTRB((int)held.Found.low.x, (int)held.Found.low.y, (int)held.Found.high.x, (int)held.Found.high.y)) : None));
 
-    public static IO<MaterialInfluence> Of(MaterialRaster raster, string place, VisibleStep? least = null, double part = Part)
+    public static IO<MaterialInfluence> Of(MaterialRaster raster, string place, VisibleStep? least = null, double part = 1d / 20d)
         => IO.lift(() => raster.Design.Moved(place, part)).Bind(moved => Between(raster, moved.Design, least, moved.Times));
 }

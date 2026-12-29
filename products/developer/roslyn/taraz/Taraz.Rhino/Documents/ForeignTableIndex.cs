@@ -18,13 +18,6 @@ public sealed class ForeignTableIndexRule() : CompilationStartAnalyzer(Descripto
         INamedTypeSymbol? archivedDefinition = host.Type("T:Rhino.DocObjects.InstanceDefinitionGeometry");
         ImmutableArray<IMethodSymbol> archiveAdditions = GetMethods(archiveDefinitions, "Add", "AddLinked")
             .RemoveAll(static method => method.ReturnType.SpecialType is not SpecialType.System_Int32);
-        ImmutableArray<ISymbol> instanceIndexes = host.Members(
-            "M:Rhino.FileIO.File3dmInstanceDefinitionTable.FindIndex(System.Int32)",
-            "M:Rhino.FileIO.File3dmObjectTable.AddInstanceObject(System.Int32,Rhino.Geometry.Transform)",
-            "M:Rhino.FileIO.File3dmObjectTable.AddInstanceObject(System.Int32,Rhino.Geometry.Transform,Rhino.DocObjects.ObjectAttributes)",
-            "M:Rhino.DocObjects.Tables.ObjectTable.AddInstanceObject(System.Int32,Rhino.Geometry.Transform)",
-            "M:Rhino.DocObjects.Tables.ObjectTable.AddInstanceObject(System.Int32,Rhino.Geometry.Transform,Rhino.DocObjects.ObjectAttributes)",
-            "M:Rhino.DocObjects.Tables.ObjectTable.AddInstanceObject(System.Int32,Rhino.Geometry.Transform,Rhino.DocObjects.ObjectAttributes,Rhino.DocObjects.HistoryRecord,System.Boolean)");
         ImmutableArray<ISymbol> members = [
             .. sdk.TableTypes.SelectMany(static table => table.GetMembers()),
             .. host.Members("T:Rhino.DocObjects.ObjectAttributes", "T:Rhino.DocObjects.Layer", "T:Rhino.DocObjects.SectionStyle",
@@ -38,12 +31,18 @@ public sealed class ForeignTableIndexRule() : CompilationStartAnalyzer(Descripto
                     || member.Name.StartsWith("Find", StringComparison.Ordinal) || member.Name.StartsWith("Add", StringComparison.Ordinal)
                     || member.Name.StartsWith("Create", StringComparison.Ordinal))))),
         ];
-        ImmutableArray<ISymbol> consumers = [.. instanceIndexes, .. members.Where(static member => !member.IsStatic && member switch {
-            IMethodSymbol { MethodKind: MethodKind.Ordinary } method => method.Parameters.Any(IsPosition),
-            IPropertySymbol { IsIndexer: true, Parameters: [{ Type.SpecialType: SpecialType.System_Int32 }] } => true,
-            IPropertySymbol { SetMethod: not null, Type.SpecialType: SpecialType.System_Int32 } => IsIndexName(member.Name),
-            _ => false,
-        }).Where(member => !IsOneOf(member, instanceIndexes))];
+        ILookup<ISymbol, int> positions = (
+            from method in members.Concat(host.Members("O:Rhino.FileIO.File3dmInstanceDefinitionTable.FindIndex", "O:Rhino.FileIO.File3dmObjectTable.AddInstanceObject")).OfType<IMethodSymbol>()
+            where method is { IsStatic: false, MethodKind: MethodKind.Ordinary }
+            from parameter in method.Parameters
+            where IsPosition(parameter)
+            select (Method: method, parameter.Ordinal)).ToLookup(static ISymbol (row) => row.Method, static row => row.Ordinal, DeclarationComparer.s_shared);
+        ImmutableArray<ISymbol> consumers = [
+            .. positions.Select(static group => group.Key),
+            .. members.OfType<IPropertySymbol>().Where(static property => !property.IsStatic
+                && (property is { IsIndexer: true, Parameters: [{ Type.SpecialType: SpecialType.System_Int32 }] }
+                    || (property is { SetMethod: not null, Type.SpecialType: SpecialType.System_Int32 } && IsIndexName(property.Name)))),
+        ];
 
         bool IsIndex(ISymbol member) => OverriddenMembersAndSelf(member).Any(indexes.Contains);
         bool IsTable(ISymbol member) => sdk.Tables.Contains(member) || IsOneOf(member, archiveTables);
@@ -74,9 +73,9 @@ public sealed class ForeignTableIndexRule() : CompilationStartAnalyzer(Descripto
 
         IEnumerable<IOperation> UsedIndexes(IOperation operation)
             => operation switch {
-                IInvocationOperation call when IsOneOf(call.TargetMethod, instanceIndexes) && Argument(call, 0) is { } index => [index],
-                IInvocationOperation call => call.Arguments.Where(static argument => !argument.IsImplicit && argument.Parameter is { } parameter && IsPosition(parameter))
-                    .Select(static argument => argument.Value),
+                IInvocationOperation call when OverriddenMembersAndSelf(call.TargetMethod).FirstOrDefault(positions.Contains) is { } contract
+                    => call.Arguments.Where(argument => !argument.IsImplicit && argument.Parameter is { } parameter && positions[contract].Contains(parameter.Ordinal))
+                        .Select(static argument => argument.Value),
                 IPropertyReferenceOperation { Property.IsIndexer: true, Arguments: [{ Value: var index }] } => [index],
                 IPropertyReferenceOperation { Parent: ISimpleAssignmentOperation assignment } when assignment.Target == operation => [assignment.Value],
                 _ => [],
@@ -84,7 +83,7 @@ public sealed class ForeignTableIndexRule() : CompilationStartAnalyzer(Descripto
 
         static ImmutableArray<IOperation> Positions(IOperation value, DataFlow flow)
             => value.Type?.SpecialType is SpecialType.System_Int32 ? [value]
-                : flow.ReachingDefinitions(value) is [var source] ? RhinoCommonSymbols.InitializedElements(source) : [];
+                : flow.ReachingDefinitions(value) is [var source] ? InitializedElements(source) : [];
 
         return [
             new AnalyzerAction.MemberReference(consumers, (operation, analysis)

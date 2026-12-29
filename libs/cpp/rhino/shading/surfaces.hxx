@@ -9,6 +9,7 @@
 #include "graphics/materials/texel.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/primitives.h"
+#include "surfaces.h"
 
 #ifndef __METAL_VERSION__
 extern "C" {
@@ -16,7 +17,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { rhino_shading_most_maps = 12, rhino_shading_most_lights = 16, rhino_shading_most_planes = 32 };
+enum { rhino_shading_most_lights = 16, rhino_shading_most_planes = 32 };
 
 enum : uint32_t { rhino_shading_absent = 0xFFFFFFFFU };
 

@@ -305,7 +305,7 @@ internal static class MaterialComparison {
             .Map(place => MaterialPath.Inside(step.Called(place.Path), outer));
     }
 
-    private static Seq<string> Entries(MaterialStep step, string list) => step.Names(list).Map(static (name, index) => name.Map(static called => $".{called}").IfNone(() => MaterialPath.Called(None, index))).Strict();
+    private static Seq<string> Entries(MaterialStep step, string list) => step.Names(list).Map(static (name, index) => name.Map(static called => $".{called}").IfNone(() => MaterialRows.Entry(None, index))).Strict();
 
     private sealed record Valued(MaterialDesign From, MaterialDesign To, Field<MaterialDesign> Other, Func<string, string, (string Here, string There, Loan Loan, bool Seeds)> Places)
         : FieldReader<MaterialDesign, Option<MaterialDifference>> {

@@ -70,7 +70,7 @@ public static class PictureHandles {
 
         public WidgetPart Pick(StateEdit edit, Option<Key> key = default)
             => new(sheet.Outline()) {
-                Input = sheet.HasArea ? new PartInput.Press(edit) { Key = key } : new PartInput.Passive(),
+                Input = sheet.HasArea ? new PartInput.Press(edit) { Key = key } : PartInput.Idle,
                 Style = new WidgetStyle { Fill = Some(WidgetPaint.Transparent), Stroke = Some(WidgetPaint.Transparent) },
             };
 

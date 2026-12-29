@@ -310,8 +310,8 @@ public closed record Axis : IInterpolated<Axis> {
         });
 
     private static Span<float> Shifted(Seq<(float From, float To)> stops, Span<float> shares)
-        => stops.IsEmpty ? shares : shares.Projected(stops, static (held, share) => {
-            int next = int.Clamp(held.Count(stop => stop.From <= share), 1, held.Count - 1);
+        => stops.IsEmpty ? shares : shares.Projected(stops.Strict(), static (held, share) => {
+            int next = int.Clamp(~held.AsSpan().BinarySearch((share, float.PositiveInfinity)), 1, held.Count - 1);
             ((float low, float start), (float high, float end)) = (held[next - 1], held[next]);
             return (float)(start + ((double)share - low) / ((double)high - low) * ((double)end - start));
         });

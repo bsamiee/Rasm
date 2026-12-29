@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Numerics;
 using LanguageExt.ClassInstances;
 using MaterialStudio.Editing;
+using MaterialStudio.Repairs;
 using MaterialStudio.Surfaces;
 using Rasm.Drafting;
 using Rasm.Drafting.Linework;
@@ -27,6 +28,7 @@ using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Materials;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.Units;
+using Rasm.RhinoCommon.Widgets.Interactions;
 using Rasm.Skia.Panels;
 using Rasm.Traversals;
 using Rhino;
@@ -37,7 +39,7 @@ namespace MaterialStudio.Delivery;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record SampleLayout(SheetBounds Field, bool Aged) {
+file sealed record SampleLayout(SheetBounds Field, Seq<double> Years) {
     private static readonly UnitsNet.Length s_gap = UnitsNet.Length.FromMillimeters(6);
     private static readonly UnitsNet.Length s_heading = UnitsNet.Length.FromMillimeters(16);
 
@@ -45,7 +47,7 @@ internal sealed record SampleLayout(SheetBounds Field, bool Aged) {
 
     internal static UnitsNet.Length Leading { get; } = Lettering * 1.6m;
 
-    private UnitsNet.Length Side => Aged ? UnitsNet.UnitMath.Min((Field.Width - s_gap * 2) / 3, Field.Height * 0.22m) : UnitsNet.Length.Zero;
+    private UnitsNet.Length Side => Years.IsEmpty ? UnitsNet.Length.Zero : UnitsNet.UnitMath.Min((Field.Width - s_gap * (Years.Count - 1)) / Years.Count, Field.Height * 0.22m);
 
     private SheetBounds Foot => Field with { Top = Field.Bottom + Field.Height * 0.2m };
 
@@ -53,55 +55,66 @@ internal sealed record SampleLayout(SheetBounds Field, bool Aged) {
 
     internal SheetBounds Notes => Foot with { Right = Section.Left - s_gap };
 
-    internal Seq<SheetBounds> Ages
-        => toSeq(Enumerable.Range(0, Aged ? 3 : 0)).Map(index => Field.Left + (Side + s_gap) * index)
-            .Map(left => new SheetBounds(left, Foot.Top + s_gap + Leading, left + Side, Foot.Top + s_gap + Leading + Side)).Strict();
+    internal Seq<(double Year, SheetBounds Bounds)> Ages {
+        get {
+            UnitsNet.Length side = Side;
+            UnitsNet.Length bottom = Foot.Top + s_gap + Leading;
+            return Years.Map((year, index) => {
+                UnitsNet.Length left = Field.Left + (side + s_gap) * index;
+                return (year, new SheetBounds(left, bottom, left + side, bottom + side));
+            }).Strict();
+        }
+    }
 
     internal SheetBounds Sample
-        => Field with { Bottom = Foot.Top + s_gap + (Aged ? Leading + Side + s_gap : UnitsNet.Length.Zero) + s_gap * 2, Top = Field.Top - s_heading };
+        => Field with { Bottom = Foot.Top + s_gap * 3 + (Years.IsEmpty ? UnitsNet.Length.Zero : Leading + Side + s_gap), Top = Field.Top - s_heading };
 }
 
-internal sealed record AgedDesign(MaterialDesign Design, Seq<(string Place, Seq<double> Years)> Controls) {
-    private const string Clock = "years";
-
-    internal double Now => Controls.Bind(static control => control.Years).Max(0d);
+internal sealed class AgedDesign(MaterialDesign design, Seq<(string Place, Seq<double> Years)> controls) {
+    internal double Now { get; } = controls.Bind(static control => control.Years).Max(0d);
+    internal bool Changes => !controls.IsEmpty;
 
     internal static AgedDesign Of(MaterialDesign design) {
-        return new(design, (design.Step(Clock).Bind(static step => Read(step, nameof(field_value.value))).ToSeq() + design.Steps.Bind(step => {
-            Seq<string> driven = design.Fields.Bind(field => step.Following(field.Key)).Strict();
-            return step.Ages.Filter(path => !driven.Exists(held => string.Equals(held, path, StringComparison.Ordinal))).Choose(path => Read(step, path));
+        return new(design, (design.Step(RepairPlan.Years).Bind(static step => Read(step, nameof(field_value.value))).ToSeq() + design.Steps.Bind(step => {
+            Seq<(string Path, string Field)> driven = step.Reads;
+            return step.Ages.Filter(path => !driven.Exists(held => string.Equals(held.Path, path, StringComparison.Ordinal))).Choose(path => Read(step, path));
         })).Strict());
 
         static Option<(string Place, Seq<double> Years)> Read(MaterialStep step, string path) => step.Lanes(path).Map(lanes => ($"{step.Key}.{path}", lanes));
     }
 
     internal Fin<MaterialDesign> After(double years)
-        => Design.Edit([.. Controls.Map(control => MaterialEdit.Set(control.Place, control.Years.Map(held => double.Max(0d, held + years - Now)).Strict()))]);
+        => design.Edit([.. controls.Map(control => MaterialEdit.Set(control.Place, control.Years.Map(held => double.Max(0d, held + years - Now)).Strict()))]);
 }
 
 internal sealed record JointSection(UnitsNet.Length Width, Seq<(double Across, double Height)> Points) {
-    private const int Steps = 240;
-    private const double Reach = 1.5;
-    private const int Coarsest = 512;
-    private const int Finest = 4_096;
-
     private static readonly UnitsNet.Length s_detail = UnitsNet.Length.FromMillimeters(0.5m);
 
-    internal double Depth => Points.Map(static point => point.Height).Max(double.NegativeInfinity) - Points[Points.Count / 2].Height;
+    internal double Top => Points.Map(static point => point.Height).Max(double.NegativeInfinity);
+
+    internal double Depth => Top - Points[Points.Count / 2].Height;
+
+    internal DrawingScale Magnified(SheetBounds at)
+        => ScaleSeries.Iso5455.Fit(at.Width, UnitsNet.Length.FromMeters(Quantities.Exact(Points[^1].Across - Points[0].Across))).IfNone(DrawingScale.Full);
 
     internal static IO<Option<JointSection>> Read(RhinoDoc doc, MaterialFinish finish, Option<DesignMaterial> last, Seq<LayoutJoint> joints) {
-        int texels = int.Clamp((int)BitOperations.RoundUpToPowerOf2((uint)double.Ceiling((finish.Width / s_detail).ToDouble())), Coarsest, Finest);
-        return toSeq(joints.Filter(static joint => joint.Width > 0d).OrderByDescending(static joint => double.Abs(joint.Line.End.Real - joint.Line.Start.Real) - double.Abs(joint.Line.End.Imaginary - joint.Line.Start.Imaginary))).Head
+        int texels = (int)BitOperations.RoundUpToPowerOf2((uint)double.Clamp(double.Ceiling((finish.Width / s_detail).ToDouble()), 512d, 4_096d));
+        return Optional(joints.Filter(static joint => joint is { Width: > 0d, Line.Length: > 0d })
+                .MaxBy(static joint => double.Abs(joint.Line.End.Real - joint.Line.Start.Real) - double.Abs(joint.Line.End.Imaginary - joint.Line.Start.Imaginary)))
             .Traverse(joint => last.Match(
                     Some: static held => held.Maps(MaterialProperty.CoatHeight),
                     None: () => finish.Maps(texels, [MaterialProperty.CoatHeight], Some(doc)))
                 .Map(maps => Of(joint, maps, maps.Pitch.Map(pitch => pitch * maps.Extent.Width).IfNone(finish.Formed).Meters.ToDouble(), finish.Scale))).As()
-            .Map(static read => read.Filter(static section => section.Points.Count > Steps));
+            .Map(static read => read.Flatten());
     }
 
-    private static JointSection Of(LayoutJoint joint, MaterialMaps maps, double formed, double scale) {
-        return new JointSection(UnitsNet.Length.FromMeters(Quantities.Exact(joint.Width * scale)), toSeq(Range(0, Steps + 1)).Map(step => (2d * step / Steps - 1d) * Reach * joint.Width)
-            .Choose(off => maps.Sample(Texel((joint.Line.At(0.5d) + off * joint.Line.Normal(0.5d)) / formed), MaterialProperty.CoatHeight).Map(height => (off * scale, height.X * scale))).Strict());
+    private static Option<JointSection> Of(LayoutJoint joint, MaterialMaps maps, double formed, double scale) {
+        (Complex center, Complex normal) = (joint.Line.At(0.5d), joint.Line.Normal(0.5d));
+        double reach = 1.5d * joint.Width;
+        int side = int.Max(1, (int)double.Ceiling(reach / formed * double.Hypot(normal.Real * maps.Extent.Width, normal.Imaginary * maps.Extent.Height)));
+        return toSeq(Range(-side, 2 * side + 1)).Map(step => step * reach / side)
+            .Traverse(off => maps.Sample(Texel((center + off * normal) / formed), MaterialProperty.CoatHeight).Map(height => (off * scale, height.X * scale))).As()
+            .Map(points => new JointSection(UnitsNet.Length.FromMeters(Quantities.Exact(joint.Width * scale)), points));
 
         System.Drawing.Point Texel(Complex share) => new(Wrapped(share.Real, maps.Extent.Width), Wrapped(1d - share.Imaginary, maps.Extent.Height));
 
@@ -143,9 +156,6 @@ internal static class SampleSheet {
     private const int Widest = 4_096;
     private const uint Samples = 256u;
 
-    private static readonly Seq<UnitsNet.Length> s_metric = Seq(10, 50, 100, 500, 1_000, 5_000).Map(static step => UnitsNet.Length.FromMillimeters(step)).Strict();
-    private static readonly Seq<UnitsNet.Length> s_imperial = Seq(1, 6, 12, 60, 120).Map(static step => UnitsNet.Length.FromInches(step)).Strict();
-
     private static UnitsNet.Length Thin { get; } = LineGroup.Group035.Width(LineWeight.Narrow).Width;
 
     private static UnitsNet.Length Thick { get; } = LineGroup.Group035.Width(LineWeight.Wide).Width;
@@ -171,7 +181,7 @@ internal static class SampleSheet {
         },
         Row.Of(Property.Of(static (StudioState state) => state.Bench.Delivery.Oldest) with { Domain = static _ => new Domain<int>.Measured(Scale.Count.Above(0d)) }) with {
             Name = "Years in the last state",
-            Shown = static state => state.Finish.Exists(static finish => !AgedDesign.Of(finish.Design).Controls.IsEmpty),
+            Shown = static state => state.Finish.Exists(static finish => AgedDesign.Of(finish.Design).Changes),
             Help = "The sheet shows the material as laid, after a third of these years, and after all of them.",
         },
         Row.Run<StudioState>("Reference Panel…", static state => Agreement.Of(state).ToFin(Fault.Of(RhinoReason.Missing, nameof(Agreement)))
@@ -179,7 +189,13 @@ internal static class SampleSheet {
             Shown = static state => Agreement.Of(state).IsSome,
             Help = "Record who agreed to the approved state and how to compare deliveries with it. These words belong to this approval in this model.",
         },
-        Row.Run<StudioState>("Save Sample Sheet…", static state => MaterialFiles.Formed(state, finish => Saved(state, finish))) with {
+        Row.Run<StudioState>("Save Sample Sheet…", static state => MaterialFiles.Formed(state, finish =>
+            (from file in MaterialFiles.Ask(state.Document, FileChoice.Save, "Save Sample Sheet", ".pdf")
+             from print in IO.lift(PagePrint.Validated(PrintPaper.Of(state.Bench.Delivery.Sheet), state.Bench.Delivery.Density))
+             from page in Drawn(state, finish, print)
+             from saved in Captures.Save(state.Document, file, page)
+             from shown in FileViewer.Reveal(Seq(file))
+             select shown).Bracket())) with {
             Help = "A PDF with the material at the print scale over a ruler, three ages, the joint in section, the mix, counts and sources. Print it at actual size.",
         },
         Row.Run<StudioState>("Print Sample Sheet…", static state => MaterialFiles.Formed(state, finish => Chosen(state, finish))) with {
@@ -188,22 +204,10 @@ internal static class SampleSheet {
 
     // --- [SHEET]
 
-    private static Sheet Asked(DeliverySettings asked) => new(asked.Paper, asked.Orientation);
-
     private static IO<PageCapture> Drawn(StudioState state, MaterialFinish finish, PagePrint print)
         => from design in DesignMaterial.Resolve(finish.Design, state.Document)
-           from marks in Marks(state, finish with { Design = design }, Asked(state.Bench.Delivery))
+           from marks in Marks(state, finish with { Design = design })
            select new PageCapture(print, marks);
-
-    private static IO<Unit> Saved(StudioState state, MaterialFinish finish) {
-        Sheet sheet = Asked(state.Bench.Delivery);
-        return (from file in MaterialFiles.Ask(state.Document, FileChoice.Save, "Save Sample Sheet", ".pdf")
-                from print in IO.lift(PagePrint.Validated(PrintPaper.Of(sheet), state.Bench.Delivery.Density))
-                from page in Drawn(state, finish, print)
-                from saved in Captures.Save(state.Document, file, page)
-                from shown in FileViewer.Reveal(Seq(file))
-                select shown).Bracket();
-    }
 
     // --- [PRINTER]
 
@@ -218,7 +222,7 @@ internal static class SampleSheet {
            select sent;
 
     private static IO<Unit> Sent(StudioState state, MaterialFinish finish, Printer printer) {
-        Sheet sheet = Asked(state.Bench.Delivery);
+        Sheet sheet = state.Bench.Delivery.Sheet;
         return (from papers in printer.Papers
                 from actual in IO.lift(ScaleSeries.Validated([DrawingScale.Full], static _ => None))
                 from print in IO.lift(PagePrint.Fitted(sheet.Extent, sheet.DrawingSpace, papers, actual, state.Bench.Delivery.Density)
@@ -228,16 +232,17 @@ internal static class SampleSheet {
                 select printed).Bracket();
     }
 
-    private static IO<Seq<PageMark>> Marks(StudioState state, MaterialFinish finish, Sheet sheet)
-        => Marks(state, finish, sheet, None) | @catch(RhinoResults.NotCancelled, error => MaterialFiles.LastFormed(state).Bind(last => last.Match(
-            Some: held => Marks(state, finish, sheet, Some(held)),
+    private static IO<Seq<PageMark>> Marks(StudioState state, MaterialFinish finish)
+        => Marks(state, finish, None) | @catch(RhinoResults.NotCancelled, error => MaterialFiles.LastFormed(state).Bind(last => last.Match(
+            Some: held => Marks(state, finish, Some(held)),
             None: () => IO.fail<Seq<PageMark>>(error))));
 
-    private static IO<Seq<PageMark>> Marks(StudioState state, MaterialFinish finish, Sheet sheet, Option<DesignMaterial> last) {
+    private static IO<Seq<PageMark>> Marks(StudioState state, MaterialFinish finish, Option<DesignMaterial> last) {
         DeliverySettings asked = state.Bench.Delivery;
         AgedDesign aged = AgedDesign.Of(finish.Design);
-        SampleLayout layout = new(sheet.DrawingSpace.Inset(UnitsNet.Length.FromMillimeters(5)), last.IsNone && !aged.Controls.IsEmpty);
-        Seq<double> years = Seq(0d, asked.Oldest / 3d, asked.Oldest);
+        SampleLayout layout = new(asked.Sheet.DrawingSpace.Inset(UnitsNet.Length.FromMillimeters(5)), last.IsNone && aged.Changes ? [0d, asked.Oldest / 3d, asked.Oldest] : []);
+        Seq<(double Year, SheetBounds Bounds)> ages = layout.Ages;
+        (Seq<PageMark> ruler, Seq<(UnitsNet.Length At, string Name)> labels) = Ruler(state, asked.Printed, layout.Sample);
         return from bond in finish.Design.Controls<material_units>().IsEmpty ? IO.pure(Option<Fin<MaterialPieces>>.None)
             : MaterialPieces.Of(finish.Design, new LayoutRequest { Tile = Some((finish.Formed, finish.Formed)) }).OffMainThread.Map(static read => Some(Fin.Succ(read)))
                 | @catch(RhinoResults.NotCancelled, static error => IO.pure(Some(Fin.Fail<MaterialPieces>(error))))
@@ -250,19 +255,19 @@ internal static class SampleSheet {
                from font in IO.lift(() => state.Document.DimStyles.Current.Font).OnMainThread
                let lettered = fun((string said, UnitsNet.Length x, UnitsNet.Length top) => Text(font, said, x, top, SampleLayout.Lettering))
                from sample in Picture(state.Document, finish, asked, layout.Sample, last)
-               from states in layout.Ages.Zip(years).MapM(row => IO.lift(aged.After(row.Second)).Bind(design => Picture(state.Document, finish with { Design = design }, asked, row.First)))
+               from states in ages.MapM(row => IO.lift(aged.After(row.Year)).Bind(design => Picture(state.Document, finish with { Design = design }, asked, row.Bounds)))
                from texts in IO.lift((
                    Seq(Text(font, state.Title, layout.Field.Left, layout.Field.Top, SampleLayout.Lettering * 2),
                        lettered(Heading(state, finish, asked, aged, last.IsSome), layout.Field.Left, layout.Field.Top - SampleLayout.Leading * 2),
                        Printed(font, layout.Field))
-                   + layout.Ages.Zip(years).Map(row => lettered(Aged(row.Second), row.First.Left, row.First.Bottom - SampleLayout.Lettering * 0.6m))
+                   + ages.Map(row => lettered(Aged(row.Year), row.Bounds.Left, row.Bounds.Bottom - SampleLayout.Lettering * 0.6m))
                    + section.Map(held => lettered(
                        LocalText.Write("Joint, {width} wide and {depth} deep, at {scale}", ("width", state.Units.Format(held.Width)),
-                           ("depth", state.Units.Format(UnitsNet.Length.FromMeters(Quantities.Exact(held.Depth)))), ("scale", DeliverySettings.Named(state.Units, Magnified(held, layout.Section)))),
+                           ("depth", state.Units.Format(UnitsNet.Length.FromMeters(Quantities.Exact(held.Depth)))), ("scale", DeliverySettings.Named(state.Units, held.Magnified(layout.Section)))),
                        layout.Section.Left, layout.Section.Bottom - SampleLayout.Lettering * 0.6m)).ToSeq()
                    + Noted(finish.Design.State.Filter(_ => last.IsNone).ToSeq() + approval + Notes(state, finish, bond, wall), layout.Notes, lettered)
-                   + Ruled(state, asked.Printed, layout.Sample).Map(tick => lettered(tick.Name, tick.At, layout.Sample.Bottom - UnitsNet.Length.FromMillimeters(5)))).Traverse(identity).As())
-               select (sample.Cons(states) + Ruler(state, asked.Printed, layout.Sample) + section.Map<PageMark>(held => Profile(held, layout.Section)).ToSeq() + texts).Strict();
+                   + labels.Map(tick => lettered(tick.Name, tick.At, layout.Sample.Bottom - UnitsNet.Length.FromMillimeters(5)))).Traverse(identity).As())
+               select (sample.Cons(states) + ruler + section.Map<PageMark>(held => Profile(held, layout.Section)).ToSeq() + texts).Strict();
     }
 
     private static string Heading(StudioState state, MaterialFinish finish, DeliverySettings asked, AgedDesign aged, bool last)
@@ -297,17 +302,19 @@ internal static class SampleSheet {
         => from maps in formed.Maps(MaterialProperty.Base)
            from pitch in IO.lift(maps.Pitch.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialMaps.Pitch))))
            from colors in IO.lift(() => maps.Evaluate(new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.LinearSrgb), MaterialProperty.Base, [], static (_, color) => color with { W = 1f })).OffMainThread
-           from blank in IO.lift(() => PixelFrame.Row(new Vector4[extent.Width * extent.Height], colors.Content, extent.Width))
            let step = width.Meters.ToDouble() / (pitch.Meters.ToDouble() * extent.Width)
-           from laid in IO.lift(() => blank.Sampled(colors.Content, Repeated(colors, extent, step))).OffMainThread
+           from laid in IO.lift(() => Repeated(colors, extent, step)).OffMainThread
            select laid;
 
-    private static Func<int, Vector4> Repeated(PixelFrame picture, PixelExtent extent, double step) {
+    private static PixelFrame Repeated(PixelFrame picture, PixelExtent extent, double step) {
         int taps = int.Max(1, (int)double.Ceiling(step));
-        return index => {
+        return new PixelFrame(default, extent, extent, picture.Content, Sample);
+
+        Vector4 Sample(int index) {
             (int row, int column) = int.DivRem(index, extent.Width);
-            return Enumerable.Range(0, taps * taps).Aggregate(Vector4.Zero, (sum, tap) => sum + Between((column + (tap % taps + 0.5d) / taps) * step, (row - extent.Height + (tap / taps + 0.5d) / taps) * step)) / (taps * taps);
-        };
+            return taps is 1 ? Between((column + 0.5d) * step, (row - extent.Height + 0.5d) * step)
+                : Enumerable.Range(0, taps * taps).Aggregate(Vector4.Zero, (sum, tap) => sum + Between((column + (tap % taps + 0.5d) / taps) * step, (row - extent.Height + (tap / taps + 0.5d) / taps) * step)) / (taps * taps);
+        }
 
         Vector4 Between(double across, double down) {
             (int left, int top) = ((int)double.Floor(across - 0.5d), (int)double.Floor(down - 0.5d));
@@ -322,36 +329,28 @@ internal static class SampleSheet {
 
     // --- [RULER]
 
-    private static Seq<UnitsNet.Length> Steps(StudioState state) => DeliverySettings.Series(state.Units) == ScaleSeries.Architectural ? s_imperial : s_metric;
-
-    private static UnitsNet.Length Step(StudioState state, DrawingScale scale, UnitsNet.Length apart)
-        => Steps(state) switch { var steps => steps.Find(step => scale.ToPaper(step) >= apart).IfNone(steps[^1]) };
-
-    private static Seq<(UnitsNet.Length At, UnitsNet.Length Length)> Ticks(DrawingScale scale, UnitsNet.Length step, SheetBounds over)
-        => toSeq(Enumerable.Range(0, (int)(over.Width / scale.ToPaper(step)).ToDouble() + 1)).Map(index => (over.Left + scale.ToPaper(step) * index, step * index)).Strict();
-
-    private static Seq<(UnitsNet.Length At, string Name)> Ruled(StudioState state, DrawingScale scale, SheetBounds over)
-        => Ticks(scale, Step(state, scale, UnitsNet.Length.FromMillimeters(20)), over).Filter(tick => tick.At + UnitsNet.Length.FromMillimeters(12) <= over.Right)
-            .Map(tick => (tick.At, state.Units.Format(tick.Length))).Strict();
-
-    private static Seq<PageMark> Ruler(StudioState state, DrawingScale scale, SheetBounds over) {
+    private static (Seq<PageMark> Marks, Seq<(UnitsNet.Length At, string Name)> Labels) Ruler(StudioState state, DrawingScale scale, SheetBounds over) {
         UnitsNet.Length line = over.Bottom - UnitsNet.Length.FromMillimeters(1);
-        return Seq(Marked(UnitsNet.Length.FromMillimeters(4), 1.5m), Marked(UnitsNet.Length.FromMillimeters(20), 3m)).Flatten()
-            .Add(new PageMark.Line((over.Left, line), (over.Right, line), Color.Black, Thin)).Strict();
+        Seq<(UnitsNet.Length At, UnitsNet.Length Length)> major = Ticks(20);
+        return ((Marked(Ticks(4), 1.5m) + Marked(major, 3m)).Add(new PageMark.Line((over.Left, line), (over.Right, line), Color.Black, Thin)).Strict(),
+            major.Filter(tick => tick.At + UnitsNet.Length.FromMillimeters(12) <= over.Right).Map(tick => (tick.At, state.Units.Format(tick.Length))).Strict());
 
-        Seq<PageMark> Marked(UnitsNet.Length apart, decimal millimeters)
-            => Ticks(scale, Step(state, scale, apart), over).Map<PageMark>(tick =>
-                new PageMark.Line((tick.At, line), (tick.At, line - UnitsNet.Length.FromMillimeters(millimeters)), Color.Black, Thin));
+        Seq<(UnitsNet.Length At, UnitsNet.Length Length)> Ticks(int apart) {
+            double minimum = Quantities.As(scale.ToModel(UnitsNet.Length.FromMillimeters(apart)), state.Units.Length);
+            UnitsNet.Length step = Quantities.From(Graduation.Linear(state.Units, minimum).Step, state.Units.Length);
+            UnitsNet.Length pitch = scale.ToPaper(step);
+            return toSeq(Range(0, (int)(over.Width / pitch).ToDouble() + 1)).Map(index => (over.Left + pitch * index, step * index)).Strict();
+        }
+
+        Seq<PageMark> Marked(Seq<(UnitsNet.Length At, UnitsNet.Length Length)> ticks, decimal millimeters)
+            => ticks.Map<PageMark>(tick => new PageMark.Line((tick.At, line), (tick.At, line - UnitsNet.Length.FromMillimeters(millimeters)), Color.Black, Thin));
     }
 
     // --- [JOINT]
 
-    private static DrawingScale Magnified(JointSection section, SheetBounds at)
-        => ScaleSeries.Iso5455.Fit(at.Width, section.Width * 3).IfNone(DrawingScale.Full);
-
     private static PageMark.Line Profile(JointSection section, SheetBounds at) {
-        DrawingScale scale = Magnified(section, at);
-        double top = section.Points.Map(static point => point.Height).Max(double.NegativeInfinity);
+        DrawingScale scale = section.Magnified(at);
+        double top = section.Top;
         Seq<(UnitsNet.Length X, UnitsNet.Length Y)> edge = section.Points.Map(point => (
             (at.Left + at.Right) / 2 + scale.ToPaper(UnitsNet.Length.FromMeters(Quantities.Exact(point.Across))),
             UnitsNet.UnitMath.Max(at.Bottom, at.Top - scale.ToPaper(UnitsNet.Length.FromMeters(Quantities.Exact(top - point.Height)))))).Strict();

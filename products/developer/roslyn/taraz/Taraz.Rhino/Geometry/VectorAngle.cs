@@ -38,7 +38,7 @@ public sealed class VectorAngleRule() : CompilationStartAnalyzer(Descriptors.Vec
                 => operation is IInvocationOperation {
                     Arguments: [{ Value: IInvocationOperation clamp }],
                     Parent: IConditionalOperation { Condition: IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd, OperatorMethod: null } both, WhenFalse: { } failure } choice,
-                } && choice.WhenTrue == operation && failure.ConstantValue is { HasValue: true, Value: double value } && value.Equals(unset) && IsOneOf(clamp.TargetMethod, clamps)
+                } && choice.WhenTrue == operation && failure.ConstantValue.Value is double value && value.Equals(unset) && IsOneOf(clamp.TargetMethod, clamps)
                     && Argument(clamp, 1) is { } lower && ConstantNumber(lower) is -1d && Argument(clamp, 2) is { } upper && ConstantNumber(upper) is 1d
                     && Unitized(both.LeftOperand) is { } first && Unitized(both.RightOperand) is { } second && !IsSame(first, second)
                     && Argument(clamp, 0) is { } dot && DotProduct(dot, first, second) && !IsCapturedAsSyntax(choice, host)

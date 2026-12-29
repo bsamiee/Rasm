@@ -112,7 +112,7 @@ public sealed class CatchAllArmRule() : CompilationStartAnalyzer(Descriptors.Cov
     private static bool ReturnsSubject(ISwitchExpressionOperation choice, ISwitchExpressionArmOperation arm)
         => IsDerivedFrom(arm.Value, choice.Value, arm.Pattern is IDeclarationPatternOperation declaration ? declaration.DeclaredSymbol : null)
         || (SkipConversions(choice.Value) is IPropertyReferenceOperation { Property: var property, Instance: var receiver, Arguments.IsEmpty: true }
-            && arm.Value.DescendantsAndSelf(static value => value is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
+            && arm.Value.DescendantsAndSelf(InSameFunction)
                 .OfType<IPropertyReferenceOperation>().Any(read => IsSame(read.Property, property) && read.Arguments.IsEmpty && IsSameValue(read.Instance, receiver)));
 
     // --- [ENUMS]

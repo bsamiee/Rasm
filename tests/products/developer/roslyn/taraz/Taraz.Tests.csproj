@@ -11,33 +11,14 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
-        <PackageReference Include="CommunityToolkit.HighPerformance" AdditionalReference="true" />
-        <PackageReference Include="Grasshopper2" IncludeAssets="compile" AdditionalReference="true" />
-        <PackageReference Include="HyperJet" AdditionalReference="true" />
-        <PackageReference Include="LanguageExt.Core" AdditionalReference="true" />
-        <PackageReference Include="MathNet.Numerics" AdditionalReference="true" />
         <PackageReference Include="Microsoft.CodeAnalysis.Analyzer.Testing" />
         <PackageReference Include="Microsoft.CodeAnalysis.CodeFix.Testing" />
         <PackageReference Include="Microsoft.CodeAnalysis.Common" />
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp.CodeFix.Testing" />
         <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.Common" />
-        <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" AdditionalReference="true" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
-        <PackageReference Include="NodaTime" AdditionalReference="true" />
-        <PackageReference Include="QuikGraph" AdditionalReference="true" />
-        <PackageReference Include="RhinoCommon" IncludeAssets="compile" AdditionalReference="true" />
-        <PackageReference Include="Riok.Mapperly" AdditionalReference="true" ExcludeAssets="analyzers" GeneratePathProperty="true" PrivateAssets="all" />
-        <PackageReference Include="SixLabors.ImageSharp" IncludeAssets="compile" AdditionalReference="true" />
-        <PackageReference Include="SkiaSharp" IncludeAssets="compile" AdditionalReference="true" />
-        <PackageReference Include="Supercluster.KDTree.Net" AdditionalReference="true" />
-        <PackageReference Include="SuperLinq" AdditionalReference="true" />
-        <PackageReference Include="System.Drawing.Common" IncludeAssets="compile" AdditionalReference="true" />
-        <PackageReference Include="System.IO.Hashing" AdditionalReference="true" />
-        <PackageReference Include="System.Numerics.Tensors" AdditionalReference="true" />
-        <PackageReference Include="Thinktecture.Runtime.Extensions" AdditionalReference="true" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.SourceGenerator" ExcludeAssets="analyzers" GeneratePathProperty="true" PrivateAssets="all" />
-        <PackageReference Include="UnitsNet" AdditionalReference="true" />
     </ItemGroup>
 
     <ItemGroup Label="Projects">
@@ -46,6 +27,11 @@
     </ItemGroup>
 
     <ItemGroup Label="Compiler Fixtures">
+        <_FixturePackage Include="CommunityToolkit.HighPerformance;HyperJet;LanguageExt.Core;MathNet.Numerics;Microsoft.IO.RecyclableMemoryStream;NodaTime;QuikGraph;Supercluster.KDTree.Net;SuperLinq;System.IO.Hashing;System.Numerics.Tensors;Thinktecture.Runtime.Extensions;UnitsNet" />
+        <_FixturePackage Include="Grasshopper2;RhinoCommon;SixLabors.ImageSharp;SkiaSharp;System.Drawing.Common" IncludeAssets="compile" />
+        <_FixturePackage Include="Riok.Mapperly" ExcludeAssets="analyzers" GeneratePathProperty="true" PrivateAssets="all" />
+        <PackageReference Include="@(_FixturePackage)" />
+
         <_FixturePack Include="Microsoft.NETCore.App.Ref" NuGetPackageId="%(Identity)" NuGetPackageVersion="$(DotNetRuntimeVersion)" Folder="ref/$(ToolTargetFramework)" Group="Runtime" />
         <_FixturePack Include="NETStandard.Library" NuGetPackageId="%(Identity)" NuGetPackageVersion="2.0.3" Folder="build/netstandard2.0/ref" Group="Standard" />
 
@@ -77,7 +63,7 @@
         <GetPackageDirectory Items="@(_FixturePack)" PackageFolders="@(AssetsFilePackageFolder)">
             <Output TaskParameter="Output" ItemName="_ResolvedFixturePack" />
         </GetPackageDirectory>
-        <JoinItems Left="@(ResolvedCompileFileDefinitions)" LeftKey="NuGetPackageId" Right="@(PackageReference->WithMetadataValue('AdditionalReference', 'true'))" ItemSpecToUse="Left">
+        <JoinItems Left="@(ResolvedCompileFileDefinitions)" LeftKey="NuGetPackageId" Right="@(_FixturePackage)" ItemSpecToUse="Left">
             <Output TaskParameter="JoinResult" ItemName="_AdditionalReference" />
         </JoinItems>
         <JoinItems Left="@(Analyzer)" LeftKey="Filename" Right="@(AdditionalAnalyzer)" ItemSpecToUse="Left">

@@ -14,21 +14,21 @@ namespace Rasm.RhinoCommon.PlugIns;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Registration {
-    internal sealed record Scan(Type Type, IO<Unit> Prepared, Scanner Scanner) : Registration;
+    private sealed record Scan(Type Type, IO<Unit> Prepared, Func<Assembly, Guid, IO<Unit>> Install) : Registration;
 
-    internal sealed record Direct(Func<PlugIn, IO<Unit>> Install) : Registration;
+    private sealed record Direct(Func<PlugIn, IO<Unit>> Install) : Registration;
 
     private static readonly Ref<HashSet<Guid>> s_userData = Ref(HashSet<Guid>());
 
     // --- [SCANNED]
 
-    public static Registration Content<T>(Option<IO<Unit>> prepared = default) where T : RenderContent => new Scan(typeof(T), prepared.IfNone(unitIO), Scanner.Contents);
+    public static Registration Content<T>(Option<IO<Unit>> prepared = default) where T : RenderContent => new Scan(typeof(T), prepared.IfNone(unitIO), Contents);
 
-    public static Registration Effect<T>(Option<IO<Unit>> prepared = default) where T : PostEffect => new Scan(typeof(T), prepared.IfNone(unitIO), Scanner.Effects);
+    public static Registration Effect<T>(Option<IO<Unit>> prepared = default) where T : PostEffect => new Scan(typeof(T), prepared.IfNone(unitIO), Effects);
 
-    public static Registration LightManager<T>() where T : LightManagerSupport, new() => new Scan(typeof(T), unitIO, Scanner.Providers);
+    public static Registration LightManager<T>() where T : LightManagerSupport, new() => new Scan(typeof(T), unitIO, Providers);
 
-    public static Registration DisplayMode<T>() where T : RealtimeDisplayModeClassInfo, new() => new Scan(typeof(T), unitIO, Scanner.Modes);
+    public static Registration DisplayMode<T>() where T : RealtimeDisplayModeClassInfo, new() => new Scan(typeof(T), unitIO, Modes);
 
     // --- [DIRECT]
 
@@ -63,28 +63,25 @@ public closed record Registration {
     // --- [REGISTRATION]
 
     public static IO<Unit> Register(PlugIn plugIn, params Seq<Registration> rows)
-        => toSeq(rows.OfType<Scan>().GroupBy(static row => row.Scanner))
+        => toSeq(rows.OfType<Scan>().GroupBy(static row => row.Install))
             .IterM(group => toSeq(group).IterM(static row => row.Prepared)
-                >> group.Key.Register(plugIn.Id, new ScannedAssembly([.. group.Select(static row => row.Type).Distinct()])))
+                >> group.Key(new ScannedAssembly([.. group.Select(static row => row.Type).Distinct()]), plugIn.Id))
             >> toSeq(rows.OfType<Direct>()).IterM(row => row.Install(plugIn));
-}
 
-[SmartEnum]
-internal sealed partial class Scanner {
-    public static readonly Scanner Contents = new(static (owner, assembly) => Registered(assembly, owner, RenderContent.RegisterContent));
-    public static readonly Scanner Effects = new(static (owner, assembly) => Registered(assembly, owner, PostEffect.RegisterPostEffect));
-    public static readonly Scanner Providers = new(static (owner, assembly) => IO.lift(() => LightManagerSupport.RegisterProviders(assembly, owner)));
-    public static readonly Scanner Modes = new(static (owner, assembly) =>
-        (from accepted in Scopes.Acquired(
-             IO.lift(() => Conversions.Rows(RealtimeDisplayMode.RegisterDisplayModes(assembly, owner)).Map(static mode => mode.GetType()).Strict()),
-             registered => unless(registered.IsEmpty,
-                 IO.lift(() => RealtimeDisplayMode.UnregisterDisplayModes(new ScannedAssembly([.. registered]), owner))).As())
-         let missing = toSeq(assembly.GetExportedTypes().Except(accepted)).Strict()
-         from complete in IO.lift(Fault.Unless(missing.IsEmpty, RhinoReason.Declined, missing))
-         select unit).Scoped());
+    private static IO<Unit> Contents(Assembly assembly, Guid owner) => Registered(assembly, owner, RenderContent.RegisterContent);
 
-    [UseDelegateFromConstructor]
-    public partial IO<Unit> Register(Guid owner, Assembly assembly);
+    private static IO<Unit> Effects(Assembly assembly, Guid owner) => Registered(assembly, owner, PostEffect.RegisterPostEffect);
+
+    private static IO<Unit> Providers(Assembly assembly, Guid owner) => IO.lift(() => LightManagerSupport.RegisterProviders(assembly, owner));
+
+    private static IO<Unit> Modes(Assembly assembly, Guid owner)
+        => (from accepted in Scopes.Acquired(
+                IO.lift(() => Conversions.Rows(RealtimeDisplayMode.RegisterDisplayModes(assembly, owner)).Map(static mode => mode.GetType()).Strict()),
+                registered => unless(registered.IsEmpty,
+                    IO.lift(() => RealtimeDisplayMode.UnregisterDisplayModes(new ScannedAssembly([.. registered]), owner))).As())
+            let missing = toSeq(assembly.GetExportedTypes().Except(accepted)).Strict()
+            from complete in IO.lift(Fault.Unless(missing.IsEmpty, RhinoReason.Declined, missing))
+            select unit).Scoped();
 
     private static IO<Unit> Registered(Assembly assembly, Guid id, Func<Assembly, Guid, Type[]?> register)
         => IO.lift(() => toSeq(assembly.GetExportedTypes().Except(register(assembly, id) ?? [])).Strict() switch {

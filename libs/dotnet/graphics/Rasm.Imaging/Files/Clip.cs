@@ -1,7 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.IO.Hashing;
-using System.Text.RegularExpressions;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
@@ -14,8 +13,8 @@ namespace Rasm.Imaging.Files;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed partial record Clip(string Source) : IDomains<Clip> {
-    internal const double PicturesPerSecond = 24d;
+public sealed record Clip(string Source) : IDomains<Clip> {
+    public const double PicturesPerSecond = 24d;
 
     public static Seq<DomainRule<Clip>> Domains { get; } = [
         DomainRule.Of(static (Clip state) => state.Source, static _ => EffectFiles.Picture with { Kinds = EffectFiles.Picture.Kinds.Add(("Movie", Movies)) }),
@@ -56,17 +55,14 @@ public sealed partial record Clip(string Source) : IDomains<Clip> {
 
     public IO<FileMetadata> Metadata() => Open(Source).Map(static held => held.Metadata);
 
-    [GeneratedRegex(@"^(?<name>.*?)(?<number>\d+)$", RegexOptions.CultureInvariant)]
-    private static partial Regex Numbering { get; }
-
     private static Seq<string> Movies => OperatingSystem.IsMacOSVersionAtLeast(26) ? AppleMovies.Extensions : [];
 
     internal static IO<PictureSequence> Open(string path)
         => OperatingSystem.IsMacOSVersionAtLeast(26) && Movies.Exists(extension => extension.Equals(Path.GetExtension(path), StringComparison.OrdinalIgnoreCase))
             ? AppleMovies.Open(path)
             : from files in IO.lift(() => Numbered(path))
-              from first in PictureFile.Open(files[0], static image => image.Pixels(new()).Map(pixels => (pixels.Extent, image.Metadata)))
-              select Sequenced(first.Extent, PicturesPerSecond, files.Length, first.Metadata, index => files[index], index => PictureFile.Streamed(files[index], new()));
+              from first in PictureFile.Open(files.File(0), static image => image.Pixels(new()).Map(pixels => (pixels.Extent, image.Metadata)))
+              select Sequenced(first.Extent, PicturesPerSecond, files.Count, first.Metadata, files.File, index => PictureFile.Streamed(files.File(index), new()));
 
     internal static PictureSequence Sequenced(PixelExtent extent, double rate, int count, FileMetadata metadata, Func<int, string> file, Func<int, IO<PixelReader>> opened)
         => new(extent, rate, index => new Picture.Image(new PixelSource.Deferred(
@@ -75,16 +71,21 @@ public sealed partial record Clip(string Source) : IDomains<Clip> {
             opened(index).Bind(pixels => IO.lift(Fault.Unless(pixels.Extent == extent, ImagingReason.Mismatch, (file(index), pixels.Extent, extent))
                 .Map(_ => pixels.Converted(ColorEncoding.LinearSrgb))))))) { Count = count, Metadata = metadata };
 
-    private static ImmutableArray<string> Numbered(string path) {
-        return Numbering.Match(Path.GetFileNameWithoutExtension(path)) is { Success: true } parts && Path.GetDirectoryName(Path.GetFullPath(path)) is { } folder
-            ? Filled([.. toSeq(Directory.EnumerateFiles(folder, $"*{Path.GetExtension(path)}")).Choose(file => Number(file, parts.Groups["name"].Value)).OrderBy(static row => row.Number)])
-            : [path];
+    private static (int Count, Func<int, string> File) Numbered(string path) {
+        string stem = Path.GetFileNameWithoutExtension(path);
+        int start = stem.AsSpan().LastIndexOfAnyExceptInRange('0', '9') + 1;
+        Map<int, string> frames = start < stem.Length && Path.GetDirectoryName(Path.GetFullPath(path)) is { } folder
+            ? Map<int, string>().AddOrUpdateRange(toSeq(Directory.EnumerateFiles(folder, $"*{Path.GetExtension(path)}")).Choose(Number))
+            : [];
+        return (from first in frames.Min
+                from last in frames.Max
+                select (checked(last.Key - first.Key + 1), (Func<int, string>)(index => frames.FindExactOrPredecessor(first.Key + index).Map(static row => row.Value).IfNone(first.Value))))
+            .IfNone((1, _ => path));
 
-        static Option<(string File, int Number)> Number(string file, string name)
-            => Numbering.Match(Path.GetFileNameWithoutExtension(file)) is { Success: true } found && string.Equals(found.Groups["name"].Value, name, StringComparison.Ordinal)
-                && int.TryParse(found.Groups["number"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out int number) ? Some((file, number)) : None;
-
-        static ImmutableArray<string> Filled((string File, int Number)[] rows)
-            => [.. rows.Zip(rows.Skip(1).Select(static next => next.Number).Append(rows[^1].Number + 1), static (row, next) => Enumerable.Repeat(row.File, next - row.Number)).SelectMany(identity)];
+        Option<(int, string)> Number(string file) {
+            ReadOnlySpan<char> name = Path.GetFileNameWithoutExtension(file.AsSpan());
+            return name.StartsWith(stem.AsSpan(0, start), StringComparison.Ordinal)
+                && int.TryParse(name[start..], NumberStyles.None, CultureInfo.InvariantCulture, out int number) ? Some((number, file)) : None;
+        }
     }
 }

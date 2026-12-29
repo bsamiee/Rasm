@@ -63,7 +63,7 @@ public sealed class KeptFrameTests(Studio studio) {
             from noted in KeptFrames.Choose(job.Job.Id, back)
             from read in KeptFrames.Chosen(job.Job.Id, shot.Id)
             select (again, back, last, read)).OnMainThread);
-        RunReading run = new(Some(new ViewRun(job.Work.Run, [job with { Frames = [(0, rendered)] }])), [], []);
+        RunReading run = new(Some(new ViewRun(job.Work.Run, [job with { Kept = job.Kept.With(rendered) }])), [], []);
 
         Assert.Equal((Some(restored), kept[0].Written), (newest, restored.Written));
         Assert.Equal(Some(rendered), run.Generation(shot.Id, 0));

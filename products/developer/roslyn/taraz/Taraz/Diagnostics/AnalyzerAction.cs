@@ -21,7 +21,7 @@ internal closed record AnalyzerAction {
 
     internal sealed record NamedType(Func<INamedTypeSymbol, ScopeAnalyzer<SymbolAnalysisContext>?> Open) : AnalyzerAction;
 
-    internal sealed record CompilationEnd(Func<ScopeAnalyzer<CompilationAnalysisContext>> Open) : AnalyzerAction;
+    internal sealed record CompilationEnd(ScopeAnalyzer<CompilationAnalysisContext> Scope) : AnalyzerAction;
 }
 
 internal abstract class ScopeAnalyzer<TEnd> {

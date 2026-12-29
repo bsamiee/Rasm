@@ -90,11 +90,11 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
                 return (all.Choose(static step => step.Name.Map(name => (Key: name, Step: step))) + all.Map(static step => (Key: step.Place, Step: step)))
                     .DistinctBy(static row => row.Key, StringComparer.Ordinal).ToFrozenDictionary(static row => row.Key, static row => row.Step, StringComparer.Ordinal);
             });
-            Images = toSeq(new ReadOnlySpan<material_image>(Graph->images, (int)Graph->image_count).ToArray())
+            Images = Seq(new ReadOnlySpan<material_image>(Graph->images, (int)Graph->image_count))
                 .Map(static image => new MaterialImage(MaterialLibrary.Text(image.place), MaterialLibrary.Text(image.path), image.color is not 0u) {
                     Page = (int)image.page, Layer = MaterialLibrary.Text(image.layer) is { Length: > 0 } layer ? Some(layer) : None,
                 }).Strict();
-            States = toSeq(new ReadOnlySpan<material_variant>(Graph->variants, (int)Graph->variant_count).ToArray())
+            States = Seq(new ReadOnlySpan<material_variant>(Graph->variants, (int)Graph->variant_count))
                 .Map(static state => (MaterialLibrary.Text(state.name), MaterialRefusal.Approval(state.approved))).Strict();
         }
 
@@ -266,7 +266,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     // --- [EDITING]
 
     public Fin<MaterialDesign> Edit(params ReadOnlySpan<MaterialEdit> edits) {
-        MaterialEdit edit = toSeq(edits.ToArray()).Fold(MaterialEdit.Empty, static (held, next) => held + next);
+        MaterialEdit edit = Seq(edits).Fold(MaterialEdit.Empty, static (held, next) => held + next);
         return Collected.Match(
             Some: held => this with { Collected = Some(held + edit) },
             None: () => Shown.Match(

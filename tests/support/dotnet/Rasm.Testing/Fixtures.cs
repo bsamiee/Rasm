@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Xunit;
 using Xunit.Sdk;
 using Xunit.v3;
@@ -10,7 +9,7 @@ namespace Rasm.Testing;
 public sealed record Fixture<T>(T Value, Func<TestResult, IO<Unit>> Settle);
 
 public sealed class Fixtures : INotifyTestLifecycleAsync {
-    private readonly ConcurrentDictionary<ITest, ConcurrentStack<Func<TestResult, IO<Unit>>>> _taken = new();
+    private ImmutableDictionary<ITest, Seq<Func<TestResult, IO<Unit>>>> _taken = [];
 
     public static IO<Fixture<DirectoryInfo>> Folder { get; } = IO.lift(static () => {
         TemporaryFolder folder = new();
@@ -20,17 +19,17 @@ public sealed class Fixtures : INotifyTestLifecycleAsync {
     // --- [LIFECYCLE]
 
     public ValueTask OnTestStartingAsync(IXunitTest test) {
-        _ = _taken.TryAdd(test, new());
+        _ = ImmutableInterlocked.TryAdd(ref _taken, test, []);
         return ValueTask.CompletedTask;
     }
 
     public ValueTask OnTestFinishedAsync(IXunitTest test)
-        => _taken.TryRemove(test, out ConcurrentStack<Func<TestResult, IO<Unit>>>? settlements) ? SettledAsync(settlements) : ValueTask.CompletedTask;
+        => ImmutableInterlocked.TryRemove(ref _taken, test, out Seq<Func<TestResult, IO<Unit>>> settlements) ? SettledAsync(settlements) : ValueTask.CompletedTask;
 
-    private static async ValueTask SettledAsync(ConcurrentStack<Func<TestResult, IO<Unit>>> settlements) {
+    private static async ValueTask SettledAsync(Seq<Func<TestResult, IO<Unit>>> settlements) {
         TestResult result = TestContext.Current.TestState?.Result ?? TestResult.NotRun;
         ExceptionAggregator failures = ExceptionAggregator.Create();
-        while (settlements.TryPop(out Func<TestResult, IO<Unit>>? settle))
+        foreach (Func<TestResult, IO<Unit>> settle in settlements)
             await failures.RunAsync(async () => _ = await settle(result).RunAsync(CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
 
         failures.ThrowIfFaulted();
@@ -42,14 +41,15 @@ public sealed class Fixtures : INotifyTestLifecycleAsync {
 
     public async ValueTask<T> TakeAsync<T>(Func<CancellationToken, ValueTask<Fixture<T>>> open) {
         ITestContext context = TestContext.Current;
-        (ITest test, ConcurrentStack<Func<TestResult, IO<Unit>>> settlements) = context.Test is { } running && _taken.TryGetValue(running, out ConcurrentStack<Func<TestResult, IO<Unit>>>? held)
-            ? (running, held)
-            : throw new InvalidOperationException(
-                $"{typeof(T).Name} fixture taken outside a running test. Take it inside the test body.");
+        ITest test = context.Test is { } running && Volatile.Read(ref _taken).ContainsKey(running)
+            ? running
+            : throw new InvalidOperationException($"{typeof(T).Name} fixture taken outside a running test. Take it inside the test body.");
         Fixture<T> opened = await open(context.CancellationToken).ConfigureAwait(false);
-        settlements.Push(opened.Settle);
-        if (!_taken.ContainsKey(test))
-            await SettledAsync(settlements).ConfigureAwait(false);
+        bool registered = ImmutableInterlocked.Update(ref _taken, static (active, entry) => active.TryGetValue(entry.Test, out Seq<Func<TestResult, IO<Unit>>> held)
+            ? active.SetItem(entry.Test, entry.Settle.Cons(held))
+            : active, (Test: test, opened.Settle));
+        if (!registered)
+            await SettledAsync([opened.Settle]).ConfigureAwait(false);
 
         context.CancellationToken.ThrowIfCancellationRequested();
         return opened.Value;

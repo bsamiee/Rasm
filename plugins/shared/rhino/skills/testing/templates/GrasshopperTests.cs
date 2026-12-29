@@ -45,7 +45,8 @@ public sealed class SlabVolumeComponentTests : IClassFixture<Grasshopper2Session
 
     [Fact]
     public async Task VolumeOutputMatchesExtrusion() {
-        var (phase, errors, volumes) = await Solve(new Rectangle3d(Plane.WorldXY, 4, 2).ToNurbsCurve(), 0.5);
+        using NurbsCurve outline = new Rectangle3d(Plane.WorldXY, 4, 2).ToNurbsCurve();
+        var (phase, errors, volumes) = await Solve(outline, 0.5);
         Assert.Equal(SolutionPhase.Completed, phase);
         Assert.Empty(errors);
         Assert.Equal(4.0, Assert.Single(volumes), 1e-6);
@@ -53,7 +54,8 @@ public sealed class SlabVolumeComponentTests : IClassFixture<Grasshopper2Session
 
     [Fact]
     public async Task OpenOutlineRaisesErrorAndNoVolume() {
-        var (phase, errors, volumes) = await Solve(new LineCurve(Point3d.Origin, new Point3d(1, 0, 0)), 0.5);
+        using LineCurve outline = new(Point3d.Origin, new Point3d(1, 0, 0));
+        var (phase, errors, volumes) = await Solve(outline, 0.5);
         Assert.Equal(SolutionPhase.Completed, phase);
         Assert.Equal("No slab", Assert.Single(errors));
         Assert.Empty(volumes);

@@ -34,9 +34,10 @@ public sealed record SceneChanges {
 
     public bool IsEmpty => this == None;
 
-    public bool Relights
-        => Workflow.IsSome || Settings.IsSome || Skylight.IsSome || Sun.IsSome || Ground.IsSome || Display.IsSome
-        || !DynamicLights.IsEmpty || !Environments.IsEmpty || !Lights.IsEmpty || !ClippingPlanes.IsEmpty;
+    internal bool LightingChanged => Workflow.IsSome || Settings.IsSome || Skylight.IsSome || Sun.IsSome
+        || !DynamicLights.IsEmpty || !Environments.IsEmpty || !Lights.IsEmpty;
+
+    public bool Relights => LightingChanged || Ground.IsSome || Display.IsSome || !ClippingPlanes.IsEmpty;
 
     public SceneChanges Combine(SceneChanges later)
         => ReferenceEquals(later, None) ? this : ReferenceEquals(this, None) ? later : new() {
@@ -87,7 +88,8 @@ public sealed record SceneGround(
         => Transform.Diagonal(1d / Span(TextureScale.X), 1d / Span(TextureScale.Y), 1d) * Transform.Rotation(-double.DegreesToRadians(TextureRotation), Point3d.Origin)
             * Transform.Translation(-TextureOffset.X, -TextureOffset.Y, 0d);
 
-    public bool Shows(Point3d eye, Vector3d back, bool parallel) => Enabled && !IsShadowOnly && (ShowUnderside || (parallel ? back.Z : eye.Z - Altitude) > 0d);
+    public bool Shows(Point3d eye, Vector3d back, bool parallel, bool includeShadows = false)
+        => Enabled && (includeShadows || !IsShadowOnly) && (ShowUnderside || (parallel ? back.Z : eye.Z - Altitude) > 0d);
 
     private static double Span(double scale) => scale > 0d ? scale : 1d;
 }

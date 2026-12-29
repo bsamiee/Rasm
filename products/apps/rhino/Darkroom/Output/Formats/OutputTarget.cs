@@ -28,13 +28,11 @@ namespace Darkroom.Output.Formats;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal closed record OutputTarget {
-    private sealed record Carried(Property<OutputTarget> Setting, OutputTarget From, OutputTarget Into) : IShapeReader<OutputTarget> {
+    private sealed record Carried(Property<OutputTarget> Source, Property<OutputTarget> Target, OutputTarget From, OutputTarget Into) : IShapeReader<OutputTarget> {
         public OutputTarget Read<T>() where T : notnull
-            => (from setting in Optional(Setting as Property<OutputTarget, T>)
-                from held in From.Settings.Find(other => other.Key == setting.Key).Bind(static other => Optional(other as Property<OutputTarget, T>))
-                from value in held.Read(From)
-                from made in setting.Written(Into, value).ToOption()
-                select made).IfNone(Into);
+            => Source is Property<OutputTarget, T> source && Target is Property<OutputTarget, T> target
+                ? source.Read(From).Bind(value => target.Written(Into, value).ToOption()).IfNone(Into)
+                : Into;
     }
 
     public Guid Recipe { get; init; }
@@ -42,7 +40,7 @@ internal closed record OutputTarget {
 
     private static readonly Seq<RenderChannel> s_standard = toSeq(MatteKind.Items)
         .Map<RenderChannel>(static matte => new RenderChannel.Standard(matte.Channel))
-        .Add(new RenderChannel.Standard(RenderWindow.StandardChannels.DistanceFromCamera));
+        .Add(RenderGuide.Depth.Channel);
 
     private static readonly Seq<RenderChannel> s_auxiliary = toSeq(RenderGuide.Items).Map<RenderChannel>(static role => role.Channel)
         + RenderChannel.Standards.Filter(static channel => channel.Wireframe).Map<RenderChannel>(static channel => channel);
@@ -53,24 +51,13 @@ internal closed record OutputTarget {
         public static Seq<DomainRule<Flat>> Domains { get; } = [
             DomainRule.Of(static (Flat target) => target.Depth, static target => target.OfferedDepths),
             DomainRule.Of(static (Flat target) => target.Quality, static _ => ImageFormat.Qualities),
-            DomainRule.Of(static (Flat target) => target.Color, static _ => Seq(JpegColor.Ycbcr444, JpegColor.Ycbcr422, JpegColor.Ycbcr420, JpegColor.Luminance)),
         ];
 
         public OutputDepth Depth { get; init; } = Kind == ImageFormat.Avif ? OutputDepth.UInt10 : OutputDepth.UInt8;
         public bool Alpha { get; init; }
-        public int Quality { get; init; } = Kind == ImageFormat.Avif ? 90 : 95;
+        public int Quality { get; init; } = Kind == ImageFormat.Avif ? 90 : ImageFormat.Quality;
         public JpegColor Color { get; init; } = JpegColor.Ycbcr420;
         public bool RunLength { get; init; }
-
-        internal Seq<string> Fixed
-            => [
-                nameof(Kind),
-                .. Conversions.Present(Kind.Depths.Count is 1, nameof(Depth)).ToSeq(),
-                .. Conversions.Present(!Kind.Holds.HasFlag(ImageFacts.Alpha), nameof(Alpha)).ToSeq(),
-                .. Conversions.Present(!Kind.Lossy, nameof(Quality)).ToSeq(),
-                .. Conversions.Present(Kind != ImageFormat.Jpeg, nameof(Color)).ToSeq(),
-                .. Conversions.Present(Kind != ImageFormat.Targa, nameof(RunLength)).ToSeq(),
-            ];
     }
 
     internal sealed record Exr(OutputDepth Depth, bool Alpha = false) : OutputTarget, IDomains<Exr> {
@@ -106,12 +93,7 @@ internal closed record OutputTarget {
             new Flat(ImageFormat.Jpeg), new Flat(ImageFormat.Heic), new Flat(ImageFormat.Avif),
             new GainMap(ImageFormat.Heic), new GainMap(ImageFormat.Avif), new GainMap(ImageFormat.Jpeg), new Flat(ImageFormat.Bmp), new Flat(ImageFormat.Targa)];
 
-    public OutputTarget Format()
-        => Offered.Find(kind => (kind, this) switch {
-            (Flat first, Flat second) => first.Kind == second.Kind,
-            (GainMap first, GainMap second) => first.Container == second.Container,
-            _ => kind.GetType() == GetType(),
-        }).IfNone(this);
+    public OutputTarget Format() => Offered.Find(kind => kind.GetType() == GetType() && kind.FileFormat == FileFormat).IfNone(this);
 
     private ImageFormat FileFormat
         => this switch {
@@ -135,13 +117,17 @@ internal closed record OutputTarget {
     // --- [EDITS]
 
     internal Seq<Property<OutputTarget>> Settings
-        => Property.Derived(this).Filter(setting => setting.Settable && !(this switch {
-            Flat flat => flat.Fixed,
-            Exr { HasLayers: false } => [nameof(Exr.Mattes)],
-            Exr { ExtraLayers: false } => [nameof(Exr.ExtraLayers)],
-            GainMap => [nameof(GainMap.Container)],
-            Exr or Dng or Layered => [],
-        } + Seq(nameof(Recipe), nameof(Omitted))).Exists(name => setting.Key == new Key.Named(name)));
+        => Property.Derived(this).Filter(setting => setting.Settable && (setting.Key is not Key.Named { Name: var name } || (this, name) switch {
+            (_, nameof(Recipe) or nameof(Omitted)) or (Flat, nameof(Flat.Kind)) or (GainMap, nameof(GainMap.Container)) => false,
+            (Flat flat, nameof(Flat.Depth)) => flat.OfferedDepths.Count > 1,
+            (Flat flat, nameof(Flat.Alpha)) => flat.Kind.Holds.HasFlag(ImageFacts.Alpha),
+            (Flat flat, nameof(Flat.Quality)) => flat.Kind.Lossy,
+            (Flat flat, nameof(Flat.Color)) => flat.Kind == ImageFormat.Jpeg,
+            (Flat flat, nameof(Flat.RunLength)) => flat.Kind == ImageFormat.Targa,
+            (Exr exr, nameof(Exr.Mattes)) => exr.HasLayers,
+            (Exr exr, nameof(Exr.ExtraLayers)) => !exr.HasLayers || exr.ExtraLayers,
+            (Flat or Exr or Dng or Layered or GainMap, _) => true,
+        }));
 
     public Seq<OutputDepth> OfferedDepths
         => this switch {
@@ -160,7 +146,8 @@ internal closed record OutputTarget {
 
     public OutputTarget Retyped(OutputTarget kind)
         => Format() == kind.Format() ? this
-            : kind.Settings.Fold(kind, (made, setting) => setting.Open(new Carried(setting, this, made))) with { Recipe = Recipe };
+            : kind.Settings.AsEnumerable().Join(Settings, static target => target.Key, static source => source.Key, static (target, source) => (target, source))
+                .Aggregate(kind, (made, pair) => pair.target.Open(new Carried(pair.source, pair.target, this, made))) with { Recipe = Recipe };
 
     internal bool HighRange => this is GainMap || (this is Flat { Kind.Lossy: true } && BitDepth != OutputDepth.UInt8);
 
@@ -174,20 +161,14 @@ internal closed record OutputTarget {
 
     public Seq<LayerKey> Layers(EffectChain stack, Option<Seq<RenderChannel>> channels = default)
         => this switch {
-            Exr { HasLayers: true } exr => Seq<LayerKey>(new LayerKey.Beauty(), new LayerKey.Raw())
-                + Guides(channels.IfNone(s_standard), exr.Mattes, ids: exr.Reader.IsSome, inverse: true, position: exr.Position),
-            Exr => Seq<LayerKey>(new LayerKey.Beauty()),
+            Exr { HasLayers: true } => Seq<LayerKey>(new LayerKey.Beauty(), new LayerKey.Raw()),
             Layered layered => layered.Mode.Map(
                 byEffect: stack.Effects.Filter(effect => effect.Runs && effect.Kind.Stage != EffectStage.Formation && !stack.IsBase(effect))
                     .Map<LayerKey>(static effect => new LayerKey.Effect(effect.Id)),
                 byStage: Seq<LayerKey>(new LayerKey.Stage(EffectStage.Display), new LayerKey.Stage(EffectStage.SceneLight)),
-                mattesOnly: Seq<LayerKey>()).Add(new LayerKey.Raw())
-                + Guides(channels.IfNone(s_standard), mattes: true, ids: layered.Mode != LayeredMode.MattesOnly,
-                        inverse: layered.Mode != LayeredMode.MattesOnly, position: layered.Position && layered.Mode != LayeredMode.MattesOnly)
-                    .Filter(key => layered.Mode != LayeredMode.MattesOnly
-                        || key is LayerKey.Matte or LayerKey.Channel { Source: RenderChannel.Standard { Channel: RenderWindow.StandardChannels.DistanceFromCamera } }),
-            Flat or Dng or GainMap => Seq<LayerKey>(new LayerKey.Beauty()),
-        };
+                mattesOnly: Seq<LayerKey>()).Add(new LayerKey.Raw()),
+            Flat or Exr or Dng or GainMap => Seq<LayerKey>(new LayerKey.Beauty()),
+        } + (SupportsLayers ? Guides(channels.IfNone(s_standard)) : []);
 
     public Seq<LayerKey> IncludedLayers(EffectChain stack, Option<Seq<RenderChannel>> channels = default)
         => Layers(stack, channels).Filter(key => !SupportsLayers || !Omitted.Contains(key));
@@ -202,7 +183,7 @@ internal closed record OutputTarget {
         EffectStage preferred = display ? EffectStage.Display : EffectStage.SceneLight;
         return pictures.Filter(layer => layer switch {
             LayerKey.Stage stage => stage.Value == preferred,
-            LayerKey.Effect effect => display || stack.Effects.Exists(held => held.Id == effect.Id && held.Kind.Stage == EffectStage.SceneLight),
+            LayerKey.Effect effect => display || stack.Find(effect.Id).Exists(static held => held.Kind.Stage == EffectStage.SceneLight),
             LayerKey.Beauty or LayerKey.Raw or LayerKey.Channel or LayerKey.Matte or LayerKey.InverseDepth or LayerKey.Position => false,
         }).Last || pictures.Last;
     }
@@ -210,17 +191,20 @@ internal closed record OutputTarget {
     internal Seq<LayerKey> UnavailableGuides(EffectChain stack, Seq<RenderChannel> channels)
         => IncludedLayers(stack).Filter(key => Supplies(key).Exists(channel => !channels.Exists(held => held == channel)));
 
-    private static Seq<LayerKey> Guides(Seq<RenderChannel> available, bool mattes, bool ids, bool inverse, bool position)
-        => available.Bind(channel => channel switch {
-            RenderChannel.Standard { Channel: RenderWindow.StandardChannels.ObjectIds or RenderWindow.StandardChannels.MaterialIds } index =>
-                (ids ? Seq<LayerKey>(new LayerKey.Channel(index)) : Seq<LayerKey>())
-                + toSeq(MatteKind.Items).Filter(kind => mattes && kind.Channel == index.Channel).Map<LayerKey>(static kind => new LayerKey.Matte(kind)),
-            RenderChannel.Standard { Channel: RenderWindow.StandardChannels.DistanceFromCamera } depth => [new LayerKey.Channel(depth),
-                .. Conversions.Present<LayerKey>(inverse, new LayerKey.InverseDepth()).ToSeq(),
+    private Seq<LayerKey> Guides(Seq<RenderChannel> available) {
+        bool ids = this is Exr { Reader.IsSome: true } || (this is Layered && UsesGrade);
+        bool position = UsesGrade && this is Exr { Position: true } or Layered { Position: true };
+        return available.Bind(channel => channel switch {
+            RenderChannel.Standard index when MatteKind.Items.FirstOrDefault(kind => kind.Channel == index.Channel) is { } matte => [
+                .. Conversions.Present<LayerKey>(ids, new LayerKey.Channel(index)).ToSeq(),
+                .. Conversions.Present<LayerKey>(this is not Exr { Mattes: false }, new LayerKey.Matte(matte)).ToSeq()],
+            RenderChannel.Standard depth when depth == RenderGuide.Depth.Channel => [new LayerKey.Channel(depth),
+                .. Conversions.Present<LayerKey>(UsesGrade, new LayerKey.InverseDepth()).ToSeq(),
                 .. Conversions.Present<LayerKey>(position, new LayerKey.Position()).ToSeq()],
-            RenderChannel.Standard standard when s_auxiliary.Exists(held => held == standard) => Seq<LayerKey>(new LayerKey.Channel(standard)),
+            RenderChannel.Standard standard when UsesGrade && s_auxiliary.Exists(held => held == standard) => Seq<LayerKey>(new LayerKey.Channel(standard)),
             RenderChannel.Standard or RenderChannel.Custom => [],
         });
+    }
 
     public long EstimatedBytes(PixelExtent extent, EffectChain stack, Option<Seq<RenderChannel>> channels = default) {
         int color = (this is Layered or Flat { Alpha: true } or Exr { Alpha: true } ? 4 : 3) * BitDepth.Bits;
@@ -332,20 +316,21 @@ internal closed record OutputTarget {
     // --- [LAYER_PICTURES]
 
     internal IO<PixelFrame> Proof(RenderedView print, EffectChain stack, Option<UnitsNet.Length> width, LayerKey key, Option<DifferenceGain> difference = default) {
+        ImageFormation formation = stack.Formation;
         return (this, key) switch {
             (Exr exr, LayerKey.Beauty or LayerKey.Raw) => Raster(print, stack.Through(EffectStage.SceneLight), width, exr.Depth, graph => ExrPicture(graph, key)).Bind(Whole),
             (Layered layered, LayerKey.Effect effect) when difference.IsSome => Raster(print, stack, width, layered.Depth, graph =>
                 from gain in difference.ToFin(Fault.Of(FinishingReason.Missing, effect))
                 from current in graph.Until(effect.Id)
                 from previous in current.Without(effect.Id)
-                from before in Formed(previous.Root, previous.Context, stack.Formation)
-                from after in Formed(current.Root, current.Context, stack.Formation)
+                from before in Formed(previous.Root, previous.Context, formation)
+                from after in Formed(current.Root, current.Context, formation)
                 let brighter = after.Pass.Converted(after.Encoding, ColorEncoding.Srgb)
                 let reference = before.Pass.Converted(before.Encoding, ColorEncoding.Srgb)
                 select ((Picture)new Picture.Positional(brighter, new PositionalOperation.Difference(new Measurement.Difference(new Picture.Retained(reference)), gain)), ColorEncoding.Srgb)).Bind(Whole),
-            (Layered layered, LayerKey.Raw or LayerKey.Effect or LayerKey.Stage) => Raster(print, layered.Mode == LayeredMode.MattesOnly ? EffectChain.Empty : stack, width, layered.Depth, graph =>
+            (Layered layered, LayerKey.Raw or LayerKey.Effect or LayerKey.Stage) => Raster(print, layered.UsesGrade ? stack : EffectChain.Empty, width, layered.Depth, graph =>
                 TiffImages(layered, stack, graph).Find(row => row.Key == key).ToFin(Fault.Of(FinishingReason.Missing, key))
-                    .Bind(row => TiffPicture(stack.Formation, row, layered.Depth.Levels.IsSome, TiffEncoding(layered, stack.Formation, graph.Start.Display, graph.Start.Encoding)))).Bind(Whole),
+                    .Bind(row => TiffPicture(formation, row, layered.Depth.Levels.IsSome, TiffEncoding(layered, formation, graph.Start.Display, graph.Start.Encoding)))).Bind(Whole),
             (_, LayerKey.Matte or LayerKey.InverseDepth or LayerKey.Position or LayerKey.Channel) => GuideProof(),
             _ => Rendered(print, stack, width).Bind(static drawn => Whole(drawn.Pixels)),
         };
@@ -356,7 +341,7 @@ internal closed record OutputTarget {
                from guides in GuidePictures(print, working, [key])
                from guide in IO.lift(guides.Head.ToFin(Fault.Of(FinishingReason.Missing, key)))
                from shown in Whole(this is Layered layered
-                   ? guide.Layer.Converted(TiffEncoding(layered, stack.Formation, run.Display, ColorEncoding.Linear(working))) : guide.Layer.Layer.Pixels)
+                   ? guide.Layer.Converted(TiffEncoding(layered, formation, run.Display, ColorEncoding.Linear(working))) : guide.Layer.Layer.Pixels)
                select shown;
     }
 
@@ -377,7 +362,7 @@ internal closed record OutputTarget {
 
     private static IO<PictureFile> TiffDocument(RenderedView print, EffectChain stack, Option<UnitsNet.Length> width, Layered layered) {
         ImageFormation formation = stack.Formation;
-        return from drawn in Drawn(print, layered.Mode == LayeredMode.MattesOnly ? EffectChain.Empty : stack, width, layered.Depth, graph => {
+        return from drawn in Drawn(print, layered.UsesGrade ? stack : EffectChain.Empty, width, layered.Depth, graph => {
             ColorEncoding encoding = TiffEncoding(layered, formation, graph.Start.Display, graph.Start.Encoding);
             Seq<(LayerKey Key, Picture Pass, EffectContext Context)> images = TiffImages(layered, stack, graph).Filter(row => !layered.Omitted.Contains(row.Key)).Strict();
             return images.Traverse(row => TiffPicture(formation, row, layered.Depth.Levels.IsSome, encoding)).As()

@@ -44,10 +44,11 @@ public readonly union PostgresSource(string, NpgsqlDataSource);
 
 public readonly union DecisionTarget(StreamKey, EventTagQuery);
 
-internal readonly record struct WalFence(long SystemId, int TimelineId, NpgsqlLogSequenceNumber Lsn);
+internal sealed record WalFence(long SystemId, int TimelineId, NpgsqlLogSequenceNumber Lsn);
 
 public sealed record PostgresConnections(PostgresSource Direct, Option<PostgresSource> Pooled = default, Option<PostgresSource> Read = default) {
     public Option<string> Replication { get; init; }
+    public Schedule Reconnect { get; init; } = Schedule.exponential(TimeSpan.FromMilliseconds(100)) | Schedule.maxDelay(TimeSpan.FromSeconds(30));
 
     internal Fin<string> Subscriber(string application)
         => (Replication || Direct switch { string connection => Some(connection), NpgsqlDataSource => Option<string>.None })
@@ -64,6 +65,8 @@ public sealed record PostgresLimits {
     public NodaTime.Duration Lock { get; init; } = NodaTime.Duration.FromSeconds(5);
     public NodaTime.Duration IdleInTransaction { get; init; } = NodaTime.Duration.FromSeconds(30);
     public NodaTime.Duration Transaction { get; init; } = NodaTime.Duration.FromMinutes(1);
+    public long MinimumMaintenanceBytes { get; init; } = 1 << 20;
+    public int MaximumWastePercent { get; init; } = 50;
 }
 
 public sealed record PostgresAddress(PostgresConnections Connections) : StoreAddress, IHostedStoreAddress {
@@ -78,6 +81,7 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
     public Option<TimeProvider> Clock { get; init; }
     public bool ServerClock { get; init; } = true;
     internal Option<ILoggerFactory> Loggers { get; init; }
+    internal string Channel => PostgresSources.Bounded($"{DatabaseSchema}.notices");
 
     TelemetryPlan IHostedStoreAddress.Telemetry => new([s_events.ActivitySource.Name], [s_events.Meter.Name], Postgres: true);
 
@@ -87,10 +91,10 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
 
     internal NpgsqlDataSource DataSource(string connection, SqlAccess access) {
         string name = $"{DatabaseSchema} {access}";
-        NpgsqlConnectionStringBuilder defaults = access switch {
-            SqlAccess.Direct => new() { ApplicationName = name, KeepAlive = 30, MaxAutoPrepare = 64 },
-            SqlAccess.Write => new() { ApplicationName = name, MaxAutoPrepare = 0 },
-            SqlAccess.Read => new() { ApplicationName = name, MaxAutoPrepare = 64 },
+        NpgsqlConnectionStringBuilder defaults = new() {
+            ApplicationName = name,
+            KeepAlive = access is SqlAccess.Direct ? 30 : 0,
+            MaxAutoPrepare = access is SqlAccess.Write ? 0 : 64,
         };
         NpgsqlDataSourceBuilder builder = new($"{defaults.ConnectionString};{connection}") { Name = name };
         _ = builder.UseVector();

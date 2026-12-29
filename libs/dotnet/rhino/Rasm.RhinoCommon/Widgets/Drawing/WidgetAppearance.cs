@@ -36,9 +36,8 @@ internal sealed class WidgetAppearance {
         Halo = InkOf(style.Halo, idle.Bind(static held => held.Halo));
         Width = Pixels(style.Width.Map(value => value.Value(scope)).IfNone(0d) * style.WidthFactor.IfNone(1d));
         Pen = Stroked(Stroke, style.Dash, Halo, Pixels(style.HaloWidth.IfNone(0d)));
-        double hidden = style.OccludedOpacity.IfNone(style.Depth == Some(WidgetDepth.XRay) ? 0.30d : 0d);
         Underlay = style.Depth == Some(WidgetDepth.Overlay) ? None
-            : Stroked(Stroke.Map(color => Faded(color, hidden)), style.OccludedDash | style.Dash, None, 0f);
+            : Stroked(Stroke.Map(color => Faded(color, style.EffectiveOccludedOpacity)), style.OccludedDash | style.Dash, None, 0f);
     }
 
     internal WidgetStyle Style { get; }

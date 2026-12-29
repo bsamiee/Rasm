@@ -187,10 +187,11 @@ public closed record CurveEdit : GeometryEdit {
         => Step.Then<Curve>(curve =>
             from inflections in IO.lift(Spacing.Inflections.On(conditions.Tolerances, curve))
             from smooth in IO.lift(Fault.Unless(inflections.IsEmpty, RhinoReason.Invalid, inflections.Count))
+            let degree = curve.Degree
             from bent in IO.lift(Calls.Each(toSeq(Enumerable.Range(0, curve.SpanCount).Select(curve.SpanDomain)), (span, index) =>
                 Spacing.Measured(curve, span.T0, span.T1).Bind(length =>
-                    Fault.Unless(Seq(0.25, 0.5, 0.75).ForAll(share
-                        => curve.CurvatureAt(span.ParameterAt(share)).Length * length > RhinoMath.ZeroTolerance), RhinoReason.Invalid, span, index))))
+                    Fault.Unless(Enumerable.Range(1, degree).All(step =>
+                        curve.CurvatureAt(span.ParameterAt(step / (degree + 1d))).Length * length > RhinoMath.ZeroTolerance), RhinoReason.Invalid, span, index))))
             from maxima in IO.lift(Spacing.CurvatureMaxima.On(conditions.Tolerances, curve))
             from breaks in IO.lift(new Spacing.Discontinuities { Kind = Continuity.G2_continuous }.On(conditions.Tolerances, curve))
             from traced in CurveForm.Traced(conditions,

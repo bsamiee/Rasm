@@ -58,6 +58,7 @@ public sealed record ArchRing(
     double Crown,
     double Depth = 0d) {
     public const int MaximumStones = 99;
+    internal const double DefaultSlope = double.Pi / 3d;
 
     public ArcCorner Corner { get; init; } = ArcCorner.Extended;
 
@@ -80,7 +81,7 @@ public sealed record ArchRing(
     public double Level { get; init; }
 
     [Display(Name = "Abutment")]
-    public double Slope { get; init; } = double.Pi / 3d;
+    public double Slope { get; init; } = DefaultSlope;
 
     [Display(Name = "Wall courses")]
     public double CourseHeight { get; init; }

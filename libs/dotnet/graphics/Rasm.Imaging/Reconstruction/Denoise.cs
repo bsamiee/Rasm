@@ -30,20 +30,19 @@ public sealed record Denoise(DenoiseQuality Quality = DenoiseQuality.High) : IEf
         => InputScale.IsSome ? None : Some<Func<PixelReader, IRenderer, IO<Denoise>>>((picture, _) => Scale(picture).Map(scale => this with { InputScale = scale }));
 
     private static IO<float> Scale(PixelReader picture)
-        => from size in IO.lift(PixelExtent.Validated((picture.Extent.Width + 15) / 16, (picture.Extent.Height + 15) / 16))
-           from blocks in IO.lift(picture.Reduced(size))
+        => from blocks in IO.lift(picture.Reduced(picture.Extent.Reduced(16)))
            from means in blocks.Read(blocks.Window)
            let luminance = picture.Content.Encoding.Map(static stated => stated.Gamut).IfNone(Gamut.StandardRgb).Luminance
-           select (float)double.Exp2(-Enumerable.Range(0, size.Width * size.Height).Select(index => Vector3.Dot(luminance, means[index].AsVector3()))
+           select (float)double.Exp2(-Enumerable.Range(0, (int)means.View.Length).Select(index => Vector3.Dot(luminance, means[index].AsVector3()))
                .Where(static mean => mean is > 1e-8f and < float.PositiveInfinity).Select(static mean => double.Log2(mean / Metering.MiddleGray)).DefaultIfEmpty().Average());
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         HashMap<PlaneRole, Picture> found = context.Guides.Intersect(Guides.Roles);
         return context.Rendering ? Option<EffectResult>.None
-            : context.Smaller(input, Reduction, smaller => new Picture.Denoised(smaller(input), new DenoiseFilter<Picture>(DenoiseKind.Beauty, Quality) {
+            : Some<EffectResult>(context.Smaller(input, Reduction, (reduced, smaller) => new Picture.Denoised(reduced, new DenoiseFilter<Picture>(DenoiseKind.Beauty, Quality) {
                 Guides = found.Find(PlaneRole.Albedo).Map(albedo => (smaller(albedo), found.Find(PlaneRole.Normal).Map(smaller))), Prefilter = Prefilter, MemoryBudgetMiB = MemoryBudgetMiB,
                 InputScale = InputScale.IfNone(0f),
-            })).Map(static cleaned => Some<EffectResult>(cleaned));
+            })));
     }
 }
 

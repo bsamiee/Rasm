@@ -25,7 +25,7 @@ public class UnusedRowsBenchmarks {
     public void Prepare()
         => _scope = RhinoBenchHost.OpenSession(RhinoBenchHost.HeadlessDocument, (document, cancellation) => {
             SceneSpec scene = new(CurveCount: Curves, BlockDefinitionCount: Blocks, InstancesPerBlock: 0);
-            _ = RhinoBenchHost.Run(IO.lift(() => DeterministicFixtures.PopulateScene(document, scene, cancellation)).OnMainThread, cancellation);
+            _ = RhinoBenchHost.Run(IO.lift(() => scene.Populate(document, cancellation)).OnMainThread, cancellation);
             _read = UnusedRows.Read(document);
             Counted(RhinoBenchHost.Run(_read, cancellation));
         }, Cancellation).Scope;

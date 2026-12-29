@@ -32,8 +32,6 @@ internal sealed record PictureCopies(Seq<Picture> Pictures) {
 internal sealed record PlannedResource(uint Role, Option<IMTLResource> Object, bool Filled) {
     internal ulong Offset { get; init; }
     internal ulong Version { get; init; }
-
-    internal ulong Bit => 1UL << (int)Role;
 }
 
 internal sealed record PlannedWindow(Option<int> Across, Option<int> Down, int Step, uint Earlier,
@@ -51,7 +49,7 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
 
     internal static unsafe PlannedOperation Of<T, TRole>(string planner, Func<PinnedMemory, T> record, Seq<TRole> written, Seq<(TRole Role, PlannedSource Source)> read = default)
         where T : unmanaged where TRole : unmanaged, Enum
-        => new(planner, NativeMethods.Export(planner), pins => (nint)pins.Of<T>(new[] { record(pins) }), written.Map(Number).Strict(), read.Map(static row => (Number(row.Role), row.Source)).Strict());
+        => new(planner, NativeMethods.Export(planner), pins => (nint)pins.Of<T>(record(pins)), written.Map(Number).Strict(), read.Map(static row => (Number(row.Role), row.Source)).Strict());
 
     internal static PlannedOperation Of<T, TRole>(string planner, Func<PinnedMemory, T> record, TRole written, Seq<(TRole Role, PlannedSource Source)> read = default)
         where T : unmanaged where TRole : unmanaged, Enum => Of(planner, record, Seq(written), read);
@@ -68,11 +66,18 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
 
     // --- [RUNS]
 
+    internal static (nint Address, IDisposable Owner) Pinned(Func<PinnedMemory, nint> record) {
+        PinnedMemory pins = new();
+        try {
+            return (record(pins), pins);
+        } catch {
+            pins.Dispose();
+            throw;
+        }
+    }
+
     internal KernelRun Run(PixelExtent extent, Option<UInt128> version, params Seq<KernelOutput> outputs)
-        => new(new KernelPlan(Library, Planner, extent, () => {
-            PinnedMemory pins = new();
-            return (Record(pins), pins);
-        }) {
+        => new(new KernelPlan(Library, Planner, extent, () => Pinned(Record)) {
             ShaderResource = ShaderResource,
             Reads = Read.Choose(static row => Resource(row.Source).Map(resource => (row.Role, resource))).Strict(), Reached = Reached.Choose(Resource).Strict(), Writes = Written, Version = version, Kept = Kept,
             Mipmapped = Read.Filter(static row => row.Source is PictureCopies { Mipmapped: true }).Map(static row => row.Role).Strict(),
@@ -95,9 +100,9 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
 
     internal Fin<PixelExtent> Made(PixelExtent whole) => Resizes ? Asked(Size.IfNone(whole)).Bind(window => window.Size.ToFin(Fault.Of(MetalReason.Missing, Written))) : whole;
 
-    internal static scheduling_request Request(PixelExtent size, Seq<PlannedResource> resources)
-        => resources.Fold(new scheduling_request { width = (uint)size.Width, height = (uint)size.Height }, static (held, resource) => resource.Filled
-            ? held with { held = held.held | resource.Bit } : held with { wanted = held.wanted | resource.Bit });
+    internal static scheduling_request Request(PixelExtent size, Seq<(uint Role, bool Filled)> roles, ulong kept = 0UL)
+        => roles.Fold(new scheduling_request { width = (uint)size.Width, height = (uint)size.Height, kept = kept }, static (request, role) => role.Filled
+            ? request with { held = request.held | (1UL << (int)role.Role) } : request with { wanted = request.wanted | (1UL << (int)role.Role) });
 
     internal unsafe Fin<PlannedWindow> Asked(PixelExtent size, ulong kept = 0UL) {
         delegate* unmanaged[Cdecl]<void*, scheduling_request*, void*, nuint, scheduling_refusal*, nuint> plan
@@ -105,7 +110,7 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
         using PinnedMemory pins = new();
         void* record = (void*)Record(pins);
         Seq<uint> filled = Read.Filter(row => row.Source is not (Option<Picture> { IsNone: true } or Option<IMTLTexture> { IsNone: true } or PictureCopies { Pictures.IsEmpty: true }) && !Beside.Exists(role => role == row.Role)).Map(static row => row.Role) + Prepared;
-        scheduling_request request = Request(size, filled.Map(static role => new PlannedResource(role, None, Filled: true)) + Written.Map(static role => new PlannedResource(role, None, Filled: false))) with { kept = kept };
+        scheduling_request request = Request(size, filled.Map(static role => (role, true)) + Written.Map(static role => (role, false)), kept);
         scheduling_refusal refusal = default;
         nuint bytes = plan(record, &request, null, 0, &refusal);
         void* storage = NativeMemory.AlignedAlloc(bytes, alignment: 16);
@@ -139,16 +144,14 @@ internal sealed unsafe class PlannedCall(PlannedOperation operation, PixelExtent
         ignore(resources.Iter(resource => _roles[resource.Role] = new graphics_resource {
             @object = (void*)resource.Object.Map(static held => (nint)held.Handle).IfNone(0), offset = resource.Offset, version = dated ? resource.Version : 0UL,
         }));
-        return _pins.Of<graphics_operation>(new[] {
-            new graphics_operation {
-                planner = (delegate* unmanaged[Cdecl]<void*, scheduling_request*, void*, nuint, scheduling_refusal*, nuint>)operation.Planner,
-                record = (void*)operation.Record(_pins),
-                shaders = (graphics_shaders*)Held(Shaders.Map(static shaders => shaders.Native)),
-                request = PlannedOperation.Request(size, resources),
-                resources = _pins.Of<graphics_resource>(_roles), resource_count = (nuint)_roles.Length,
-                reached = (void**)_pins.Of<nint>(Reached.Map(static held => (nint)held.Handle).ToArray()), reached_count = (nuint)Reached.Count,
-                stream = (graphics_stream*)Held(Stream.Map(static stream => stream.Native)),
-            },
+        return _pins.Of<graphics_operation>(new graphics_operation {
+            planner = (delegate* unmanaged[Cdecl]<void*, scheduling_request*, void*, nuint, scheduling_refusal*, nuint>)operation.Planner,
+            record = (void*)operation.Record(_pins),
+            shaders = (graphics_shaders*)Held(Shaders.Map(static shaders => shaders.Native)),
+            request = PlannedOperation.Request(size, resources.Map(static resource => (resource.Role, resource.Filled))),
+            resources = _pins.Of<graphics_resource>(_roles), resource_count = (nuint)_roles.Length,
+            reached = (void**)_pins.Of<nint>(Reached.Map(static held => (nint)held.Handle).ToArray()), reached_count = (nuint)Reached.Count,
+            stream = (graphics_stream*)Held(Stream.Map(static stream => stream.Native)),
         });
     }
 
@@ -186,12 +189,6 @@ public sealed record RefusedPlace(object Subject) {
 internal static class PlannedResults {
     extension(IMTLResource made) {
         internal Option<T> As<T>() where T : class, IMTLResource => Optional(made as T ?? Runtime.GetINativeObject<T>(made.Handle, owns: false));
-    }
-}
-
-internal static unsafe class PinnedOptions {
-    extension(PinnedMemory pins) {
-        internal T* Of<T>(Option<T> record) where T : unmanaged => pins.Of(record.Map(static held => (ReadOnlyMemory<T>)new[] { held }).IfNone(default(ReadOnlyMemory<T>)));
     }
 }
 

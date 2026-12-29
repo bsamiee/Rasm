@@ -14,7 +14,7 @@ public sealed class MutableStateRule() : CompilationStartAnalyzer(Descriptors.Mu
     private const string ImmutableCollection = "an `init` accessor and expose an immutable collection";
 
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        Mutations collections = host.Table(static start => new Mutations(start));
+        Mutations collections = Mutations.For(host);
         string staticRemedy = collections.CellWrites.IsEmpty
             ? "`static readonly` immutable values, or return next state from each operation"
             : "`static readonly` immutable values, return next state from each operation, or share an `Atom` its owner creates once";

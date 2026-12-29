@@ -121,7 +121,7 @@ internal closed record Change(string Place) {
                 stage = pins.Text(stage), record = pins.Of(record), size = (nuint)record.Length,
                 entries = pins.Of<material_entry>(entries), entry_count = (nuint)entries.Length,
             };
-            return Stated(material_edit_kind.node, pins.Of<material_node>(new[] { node }), 1);
+            return Stated(material_edit_kind.node, pins.Of<material_node>(node), 1);
         }
     }
 }
@@ -133,8 +133,7 @@ internal closed record StageStart {
 
     internal static StageStart Of(MaterialPreset preset) => new Listed(preset.Record, preset.Name);
 
-    internal static StageStart Of<TRecord>(TRecord record) where TRecord : unmanaged
-        => new Given(typeof(TRecord), [.. MemoryMarshal.AsBytes(new ReadOnlySpan<TRecord>(in record))]);
+    internal static StageStart Of<TRecord>(TRecord record) where TRecord : unmanaged => new Given(typeof(TRecord), [.. MaterialPath.Bytes(in record)]);
 
     internal static StageStart Of(MaterialRecord record, Option<MaterialPreset> preset)
         => new Listed(record.Name, (preset || record.Presets.Head).Map(static held => held.Name));

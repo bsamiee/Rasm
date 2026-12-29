@@ -129,5 +129,5 @@ public sealed class TypeNameTextRule() : CompilationStartAnalyzer(Descriptors.Ty
     }
 
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
-        => host.Type(typeof(Type)) is { } type ? [new AnalyzerAction.CompilationEnd(() => new TypeNames(host, type, host.Table(static start => new LanguageExtSymbols(start))))] : [];
+        => host.Type(typeof(Type)) is { } type ? [new AnalyzerAction.CompilationEnd(new TypeNames(host, type, LanguageExtSymbols.For(host)))] : [];
 }

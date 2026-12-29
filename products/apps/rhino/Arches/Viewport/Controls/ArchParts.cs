@@ -357,7 +357,7 @@ internal static class ArchParts {
     private static Seq<Handle> Strip(Bound<bool> _, Arch arch, RingSection section, WidgetState<ArchState> state) {
         Bound<bool> strip = state.Of(ArchParameters.StripOut);
         Scalar laid = strip.Number();
-        double width = RingOrders.Thickness(section.Ring, (RingOrders.Of(section.Ring) with { EdgeStrip = true }).Strip.ToSeq());
+        double width = RingOrders.Of(section.Ring).StripWidth;
         return [
             Pulled(strip, arch, section, 1.75d, (0d, width), "Pull outward for a strip along the opening", Bar(0d, 8d), Arrow(-20d, -5d)).Gripped(grip => grip with {
                 Readout = Some((((Readout)"Strip along the opening").Shown(laid) + ((Readout)"No strip").Shown(1d - laid)).Weighted(Font.FontWeight.Semibold)),
@@ -588,18 +588,18 @@ internal static class ArchParts {
         Typed(ArchParameters.Keystone) with { Offered = static state => state.Arch.Ring.IsSome },
         Typed(ArchParameters.Joint) with { Offered = static state => state.Arch.Ring.IsSome },
         RingPart(ArchParameters.Rings, static (_, arch, section, state) => [
-            Pulled(state.Of(ArchParameters.RingsOut), arch, section, 1.5d, RingOrders.Reach(section.Ring, count => RingOrders.Of(section.Ring) with { Rings = count }),
+            Pulled(state.Of(ArchParameters.RingsOut), arch, section, 1.5d, RingOrders.Of(section.Ring).PerRing,
                 "Pull outward to add rings", Arrow(8d, 32d)),
         ]) with { Follows = static state => Readout.Of($"{Readout.Length(state.Ring)} thick") },
         Typed(ArchParameters.RingStep) with { Offered = static state => state.Arch.Ring.Exists(static ring => RingOrders.Of(ring).Rings > 1) },
         RingPart(ArchParameters.HeadersDeep, static (_, arch, section, state) => [
-            Pulled(state.Of(ArchParameters.HeadersOut), arch, section, 1.25d, RingOrders.Reach(section.Ring, count => RingOrders.Of(section.Ring) with { Rings = 1, HeadersDeep = count }),
+            Pulled(state.Of(ArchParameters.HeadersOut), arch, section, 1.25d, (RingOrders.Of(section.Ring) with { Rings = 1 }).PerHeader,
                 "Pull outward to make every ring a header deeper", Bar(0d, 8d), Arrow(0d, 18d)),
         ]) with { Follows = static state => Readout.Of($"{Readout.Length(state.Ring)} thick") },
         Typed(ArchParameters.WholeBricks) with { Offered = static state => state.Arch.Ring.IsSome },
         RingPart(ArchParameters.EdgeStrip, Strip) with {
             Follows = static state => RingOrders.Of(state.Stone) is { EdgeStrip: true } orders
-                ? Readout.Of($"{Readout.Length(RingOrders.Thickness(state.Stone, orders.Strip.ToSeq()))} wide") : new Readout(),
+                ? Readout.Of($"{Readout.Length(orders.StripWidth)} wide") : new Readout(),
         },
         RingPart(ArchParameters.CourseHeight, static (height, arch, section, _) => {
             Point3d at = arch.Span.Start - arch.Span.Frame.XAxis * section.Ring.Foot * arch.Length;

@@ -18,9 +18,8 @@ public readonly record struct DataPoint(int Index, Vector2 Value) {
 }
 
 public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
-    private const int Shift = 6;
     private readonly Lazy<ImmutableArray<float>> _items;
-    private readonly Option<(AxisRange Domain, Func<float, float> Read)> _source;
+    private readonly Option<(AxisRange Domain, Func<float, float> Read, int Count)> _source;
     private readonly Lazy<bool[]> _finite;
     private readonly Lazy<(int Low, int High)[]> _blocks;
     private readonly Lazy<(DataExtent Extent, int FiniteCount)> _extent;
@@ -30,20 +29,24 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
 
     public Option<Func<float, float>> Function => _source.Map(static source => source.Read);
 
-    public Samples(ReadOnlyMemory<float> values) : this(Canonicalized(values.ToArray()), None) { }
+    public Samples(ReadOnlyMemory<float> values) : this(values.ToArray()) { }
 
-    internal Samples(AxisRange domain, Func<float, float> read)
-        : this(new(() => Canonicalized(Generate.LinearSpacedMap(256, 0d, 1d, share => read((float)double.Lerp(domain.From, domain.To, share)))).Value), Some((domain, read))) { }
+    private Samples(float[] owned) : this(new(Canonicalized(owned)), None) { }
 
-    private Samples(Lazy<ImmutableArray<float>> items, Option<(AxisRange Domain, Func<float, float> Read)> source) {
+    internal Samples(AxisRange domain, Func<float, float> read, int count)
+        : this(new(() => Canonicalized(Generate.LinearSpacedMap(count, domain.From, domain.To, at => read((float)at)))), Some((domain, read, count))) { }
+
+    private Samples(Lazy<ImmutableArray<float>> items, Option<(AxisRange Domain, Func<float, float> Read, int Count)> source) {
         (_items, _source) = (items, source);
         _finite = new(() => {
             bool[] finite = new bool[Items.Length];
             TensorPrimitives.IsFinite(Items.AsSpan(), finite);
             return finite;
         });
-        _blocks = new(() => [.. Enumerable.Range(0, (Items.Length + (1 << Shift) - 1) >> Shift)
-            .Select(block => Scan(block << Shift, int.Min(Items.Length, (block + 1) << Shift)))]);
+        _blocks = new(() => {
+            int width = BlockSize;
+            return [.. Enumerable.Range(0, Items.Length / width).Select(block => Scan(block * width, (block + 1) * width))];
+        });
         _extent = new(() => DataExtent.Measured(Items.AsSpan()));
         _hash = new(() => {
             HashCode code = default;
@@ -53,11 +56,9 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
         });
     }
 
-    public static Samples Of<T>(IEnumerable<T> values) where T : INumberBase<T> => Owned([.. values.Select(static value => float.CreateSaturating(value))]);
+    public static Samples Of<T>(IEnumerable<T> values) where T : INumberBase<T> => new([.. values.Select(static value => float.CreateSaturating(value))]);
 
-    public static implicit operator Samples(float level) => Owned([level]);
-
-    private static Samples Owned(float[] values) => new(Canonicalized(values), None);
+    public static implicit operator Samples(float level) => new([level]);
 
     public DataExtent Extent => _extent.Value.Extent;
 
@@ -81,11 +82,11 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
 
     internal static float Canonical(float value) => value switch { float.NaN => float.NaN, 0f => 0f, _ => value };
 
-    private static Lazy<ImmutableArray<float>> Canonicalized(float[] owned) {
+    private static ImmutableArray<float> Canonicalized(float[] owned) {
         foreach (ref float value in owned.AsSpan())
             value = Canonical(value);
 
-        return new(ImmutableCollectionsMarshal.AsImmutableArray(owned));
+        return ImmutableCollectionsMarshal.AsImmutableArray(owned);
     }
 
     // --- [INTERPOLATION]
@@ -97,13 +98,13 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
                 select new Samples(domain, at => {
                     double share = ((double)at - domain.From) / ((double)domain.To - domain.From);
                     return float.Lerp(Shared(start, share), Shared(end, share), progress);
-                })) || Some(to).Filter(other => !float.IsNaN(progress) && other.Items.Length == Items.Length).Map(other => {
+                }, int.Max(start.Count, end.Count))) || Some(to).Filter(other => !float.IsNaN(progress) && other.Items.Length == Items.Length).Map(other => {
                     float[] blended = new float[Items.Length];
                     TensorPrimitives.Lerp(Items.AsSpan(), other.Items.AsSpan(), progress, blended);
-                    return Owned(blended);
+                    return new Samples(blended);
                 });
 
-        static float Shared((AxisRange Domain, Func<float, float> Read) source, double share) => source.Read((float)double.Lerp(source.Domain.From, source.Domain.To, share));
+        static float Shared((AxisRange Domain, Func<float, float> Read, int Count) source, double share) => source.Read((float)double.Lerp(source.Domain.From, source.Domain.To, share));
     }
 
     public float Distance(Samples to) {
@@ -122,7 +123,7 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
             float[] placed = [.. Items];
             held.Fractions(placed);
             TensorPrimitives.MultiplyAdd(placed, 0f, Items.AsSpan(), placed);
-            return Owned(placed);
+            return new Samples(placed);
         }).IfNone(this);
 
     internal Option<float> At(int index) => index switch { >= 0 when index < Items.Length => Items[index], >= 0 when Items.Length is 1 => Items[0], _ => None };
@@ -258,10 +259,13 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
         return index >= 0 ? Some((index, Items[index])) : None;
     }
 
+    private int BlockSize => int.Max(1, (int)double.Sqrt(Items.Length));
+
     private (int Low, int High) Spread(int start, int end) {
-        (int first, int last) = ((start + (1 << Shift) - 1) >> Shift, end >> Shift);
+        int width = BlockSize;
+        (int first, int last) = (start > 0 ? (start - 1) / width + 1 : 0, end / width);
         if (first >= last) return Scan(start, end);
-        (int Low, int High) extremes = Joined(Scan(start, first << Shift), Scan(last << Shift, end));
+        (int Low, int High) extremes = Joined(Scan(start, first * width), Scan(last * width, end));
         foreach ((int Low, int High) block in _blocks.Value.AsSpan(first..last)) extremes = Joined(extremes, block);
         return extremes;
     }
@@ -278,14 +282,9 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
     }
 
     private (int Low, int High) Joined((int Low, int High) one, (int Low, int High) other) {
-        int Pick(int left, int right, bool minimum) => (left, right) switch {
-            ( < 0, _) => right,
-            (_, < 0) => left,
-            _ => Items[left].CompareTo(Items[right]) switch {
-                0 => int.Min(left, right),
-                < 0 => minimum ? left : right,
-                _ => minimum ? right : left,
-            },
+        int Pick(int left, int right, bool minimum) => left < 0 ? right : right < 0 ? left : Items[left].CompareTo(Items[right]) switch {
+            0 => int.Min(left, right),
+            var order => (order < 0) == minimum ? left : right,
         };
         return (Pick(one.Low, other.Low, minimum: true), Pick(one.High, other.High, minimum: false));
     }

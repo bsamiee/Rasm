@@ -87,7 +87,7 @@ internal sealed class ThreadAccess(CompilationStart host, RhinoCommonSymbols rhi
             var taker when rhino.Workers.Contains(taker) => (ExecutionThread.Worker, taker),
             var raised when operation is IEventAssignmentOperation { EventReference: IEventReferenceOperation { Instance: { } source } }
                 && (IsOneOf(raised, _timerElapsed) ? !Synchronized(source, operation, flow()) : IsOneOf(raised, rhino.Watchers) && flow().ReachingDefinitions(source).Any(origin
-                    => origin is IObjectCreationOperation { Constructor: var constructor, Arguments: [{ Value.ConstantValue: { HasValue: true, Value: true } }] }
+                    => origin is IObjectCreationOperation { Constructor: var constructor, Arguments: [{ Value.ConstantValue.Value: true }] }
                     && IsOneOf(constructor, _watcherConstructor))) => (ExecutionThread.Worker, raised),
             _ => null,
         };
@@ -141,9 +141,8 @@ internal sealed class ThreadAccess(CompilationStart host, RhinoCommonSymbols rhi
             ? state : null;
 
     private static (ExecutionThread Thread, ISymbol? Worker) Resumptions(ImmutableArray<(ExecutionThread Thread, ISymbol? Worker)> paths)
-        => paths.Select(static path => path.Thread).Distinct().ToImmutableArray() switch {
-            [] => (ExecutionThread.Unknown, null),
-            [_] => paths[0],
+        => paths switch {
+            [var first, ..] when paths.All(path => path.Thread == first.Thread) => first,
             _ when paths.FirstOrDefault(static path => path.Worker is not null).Worker is { } worker => (ExecutionThread.Uncaptured, worker),
             _ => (ExecutionThread.Unknown, null),
         };
@@ -290,9 +289,10 @@ internal sealed class ThreadAccess(CompilationStart host, RhinoCommonSymbols rhi
                     .Where(path => path.Edge.CallsBase && IsOneOf(path.Edge.Member, grasshopper.Compute))
                     .Select(static path => path.State).Distinct();
 
+        ImmutableArray<(INamedTypeSymbol Type, IMethodSymbol Method)> implementations = [.. graph.Implementations(grasshopper.Compute)];
         return [
-            .. graph.Implementations(grasshopper.Compute).Where(static entry => IsInSource(entry.Method)).Select(entry => ((ISymbol)entry.Method, worker)),
-            .. from entry in graph.Implementations(grasshopper.Compute)
+            .. implementations.Where(static entry => IsInSource(entry.Method)).Select(entry => ((ISymbol)entry.Method, worker)),
+            .. from entry in implementations
                from state in Enter(entry.Method)
                from contract in grasshopper.Hooks.Concat(grasshopper.OutputHooks).OfType<IMethodSymbol>()
                let method = MemberDispatch.Implementation(entry.Type, contract)

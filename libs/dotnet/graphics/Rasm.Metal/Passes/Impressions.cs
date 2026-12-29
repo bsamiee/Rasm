@@ -180,7 +180,7 @@ internal static unsafe class Impressions {
             return proof with {
                 plates = chain.Record.IsEmpty ? proof.plates : new() { first = (imaging_print_plate*)pins.Of(chain.Record), count = (uint)print.Plates.Count },
                 fields = chain.Bytes.IsEmpty ? null : pins.Of(chain.Bytes),
-                setter = pins.Of(exposed.Map(static held => held.Setter.Parameters(first_column: (uint)held.First.X, first_row: (uint)held.First.Y))),
+                setter = pins.Of(exposed.Map(static held => held.Setter.Parameters(first_column: (uint)held.First.X, first_row: (uint)held.First.Y)).ToNullable()),
             };
         }, written, read + chain.Pictures.Map(static (picture, index) => (Role: imaging_print_role.followed + (uint)index, Source: new PlannedSource(picture)))).Following(sheet.Motion.IsSome && print.Slack > 0f && !sheet.Rows.IsEmpty) with { Size = view.Extent },
             (print, view, sheet.Middle, sheet.Size, sheet.Pixels, sheet.Impression, (seconds, field), exposed, time, chain.Record, chain.Bytes));

@@ -8,6 +8,7 @@ using Rasm.Storage.Serialization;
 using Rasm.Storage.Watching;
 using Rasm.Traversals;
 using StackExchange.Redis;
+using SuperLinq;
 
 namespace Rasm.Databases.Valkey;
 
@@ -34,8 +35,8 @@ internal closed record CommandScope(IRespKeyspaceTarget Target) {
     }
 }
 
-internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connection, int pageSize, CommandScope commands) : StoreInterpreter(now) {
-    private const int PruneBatchLimit = 512;
+internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connection, ValkeyMode.DurableKeyValue mode, CommandScope commands) : StoreInterpreter(now) {
+    private static readonly Comparer<byte[]> s_keyOrder = Comparer<byte[]>.Create(static (left, right) => left.AsSpan().SequenceCompareTo(right));
 
     internal const StoreCapabilities Supported = StoreCapabilities.WriteTransaction | StoreCapabilities.InteractiveTransaction
         | StoreCapabilities.Batch | StoreCapabilities.Documents | StoreCapabilities.DeleteDocument
@@ -64,8 +65,8 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
         => commands is not CommandScope.Direct
             ? IO.fail<TResult>(Fault.Of(StorageReason.Invalid, (Engine: typeof(ValkeyInterpreter), Scope: scope)))
             : scope switch {
-                Scope.Batch => connection.RunBatch(batch => plan(new ValkeyInterpreter(Now, connection, pageSize, batch))),
-                Scope.WriteTransaction { Isolation: IsolationLevel.ReadCommitted } => Transacted(open => plan(new ValkeyInterpreter(Now, connection, pageSize, open))),
+                Scope.Batch => connection.RunBatch(batch => plan(new ValkeyInterpreter(Now, connection, mode, batch))),
+                Scope.WriteTransaction { Isolation: IsolationLevel.ReadCommitted } => Transacted(open => plan(new ValkeyInterpreter(Now, connection, mode, open))),
                 Scope.WriteTransaction or Scope.ReadTransaction => IO.fail<TResult>(Fault.Of(StorageReason.Unsupported, (Scope: scope, Capabilities))),
             };
 
@@ -74,7 +75,7 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
             .Unless(commands is CommandScope.Direct, StorageReason.Invalid, (Engine: typeof(ValkeyInterpreter), Isolation: isolation))
             .Bind(_ => Fault.Unless(isolation is IsolationLevel.ReadCommitted, StorageReason.Unsupported, (Engine: typeof(ValkeyInterpreter), Isolation: isolation)))
             .Map(_ => Execution.Direct(Transacted<TResult>(
-                open => Execution.Direct(work(new ValkeyInterpreter(Now, connection, pageSize, open))))));
+                open => Execution.Direct(work(new ValkeyInterpreter(Now, connection, mode, open))))));
 
     private IO<TResult> Transacted<TResult>(Func<CommandScope.Transaction, Fin<Execution<TResult>>> plan)
         => IO.lift(() => new CommandScope.Transaction(connection.Database.BeginTransaction())).Using(
@@ -194,9 +195,6 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
         Option<byte[]> bound = page.After.Map(static key => Encoding.UTF8.GetBytes(key));
         Option<byte[]> after = bound.Filter(held => encoded.ForAll(bytes => held.AsSpan().SequenceCompareTo(bytes) >= 0));
         RedisValue start = (after || encoded).Map(static bytes => (RedisValue)bytes).IfNone(RedisValue.Null);
-        int initialChunk = commands is CommandScope.Transaction
-            ? page.Limit.Map(limit => Math.Min(limit, pageSize)).IfNone(pageSize)
-            : page.Limit.Map(limit => Math.Min(Math.Max(limit, 16), pageSize)).IfNone(pageSize);
         IO<Seq<TRow>> read =
             from cells in IO.lift(() => commands is CommandScope.Transaction open ? open.Cells.Value : HashMap<(Keyspace Space, string Key), RedisValue[]>())
             from pending in IO.lift(toSeq(cells.AsIterable())
@@ -204,15 +202,26 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
                 .Traverse(entry => pendingOf(entry.Key.Key, entry.Value))
                 .As())
             from live in +Monad.recur(
-                (Cursor: start, Exclude: after.IsSome ? Exclude.Start | stop : stop, Found: Seq<TRow>(), Chunk: initialChunk),
+                (Cursor: start, Exclude: after.IsSome ? Exclude.Start | stop : stop, Found: Seq<TRow>(), Chunk: Requested(0)),
                 state => NextPage(state, cells))
-            let staged = pending.Somes().Map(row => (Row: row, Key: Encoding.UTF8.GetBytes(keyOf(row))))
+            let staged = pending.Somes().Map(Keyed)
                 .Filter(row => encoded.ForAll(bytes => row.Key.AsSpan().StartsWith(bytes)) && bound.ForAll(bytes => row.Key.AsSpan().SequenceCompareTo(bytes) > 0))
-                .OrderBy(static row => row.Key, Comparer<byte[]>.Create(static (left, right) => left.AsSpan().SequenceCompareTo(right)))
-            let rows = commands is CommandScope.Transaction ? Merged(live, staged, keyOf) : live.AsEnumerable()
+                .OrderBy(static row => row.Key, s_keyOrder)
+            let rows = pending.IsEmpty ? live.AsEnumerable()
+                : live.AsEnumerable().Select(Keyed).SortedMergeBy(static row => row.Key, s_keyOrder, staged).Select(static row => row.Row)
             select toSeq(page.Limit.Fold(rows, static (found, count) => found.Take(count))).Strict();
         IO<Seq<TRow>> result = read.MapFail(ValkeyConnection.Faulted);
         return commands is CommandScope.Batch ? Execution.Deferred(IO.pure(result)) : Execution.Direct(result);
+
+        (TRow Row, byte[] Key) Keyed(TRow row) => (row, Encoding.UTF8.GetBytes(keyOf(row)));
+
+        int Requested(int found, int scanned = 1, int live = 1)
+            => page.Limit.Map(limit => commands switch {
+                CommandScope.Transaction => int.Min(limit - found, mode.PageSize),
+                CommandScope.Direct or CommandScope.Batch => live is 0
+                    ? mode.PageSize
+                    : (int)long.Min(mode.PageSize, ((long)(limit - found) * scanned + live - 1) / live),
+            }).IfNone(mode.PageSize);
 
         IO<Next<(RedisValue Cursor, Exclude Exclude, Seq<TRow> Found, int Chunk), Seq<TRow>>> NextPage(
             (RedisValue Cursor, Exclude Exclude, Seq<TRow> Found, int Chunk) state,
@@ -226,45 +235,16 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
                    .Bracket()
                let candidates = toSeq(keys).Filter(key => !cells.ContainsKey((space, key))).Strict()
                from rows in candidates.IsEmpty ? IO.pure((Live: Seq<TRow>(), Ghosts: Seq<RedisValue>())) : verify(candidates)
-               from pruned in iff(!rows.Ghosts.IsEmpty, Pruned(space, rows.Ghosts), IO.pure(unit))
+               from pruned in rows.Ghosts.AsEnumerable().Chunk(mode.PruneBatchSize).IterM(chunk => IO.liftVAsync(async env => {
+                   RedisKey[] stale = [space.Index, .. chunk.Select(ghost => (RedisKey)space.Stored(ghost.ToString()))];
+                   using RespResult reply = await connection.EvaluateAsync(Keyspace.PruneSource, stale, chunk, env.Token).ConfigureAwait(false);
+                   return unit;
+               }))
                let found = state.Found + rows.Live
-               let nextChunk = commands is CommandScope.Transaction
-                   ? page.Limit.Map(limit => Math.Min(Math.Max(limit - found.Count, 1), pageSize)).IfNone(pageSize)
-                   : rows.Live.Count < candidates.Count
-                       ? Math.Min(pageSize, Math.Max(state.Chunk * 2, 16))
-                       : state.Chunk
                select keys.Length < state.Chunk || page.Limit.Exists(limit => found.Count >= limit)
                    ? Next.Done<(RedisValue Cursor, Exclude Exclude, Seq<TRow> Found, int Chunk), Seq<TRow>>(found)
-                   : Next.Loop<(RedisValue Cursor, Exclude Exclude, Seq<TRow> Found, int Chunk), Seq<TRow>>((keys[^1], Exclude.Start | stop, found, nextChunk));
-    }
-
-    private static IEnumerable<TRow> Merged<TRow>(Seq<TRow> live, IEnumerable<(TRow Row, byte[] Key)> staged, Func<TRow, string> keyOf) {
-        using IEnumerator<(TRow Row, byte[] Key)> overlay = staged.GetEnumerator();
-        bool pending = overlay.MoveNext();
-        foreach (TRow row in live) {
-            byte[]? key = pending ? Encoding.UTF8.GetBytes(keyOf(row)) : null;
-            while (pending && overlay.Current.Key.AsSpan().SequenceCompareTo(key) < 0) {
-                yield return overlay.Current.Row;
-                pending = overlay.MoveNext();
-            }
-
-            yield return row;
-        }
-
-        while (pending) {
-            yield return overlay.Current.Row;
-            pending = overlay.MoveNext();
-        }
-    }
-
-    private IO<Unit> Pruned(Keyspace space, Seq<RedisValue> ghosts) {
-        return ghosts.AsEnumerable().Chunk(PruneBatchLimit).IterM(chunk => IO.liftVAsync(env => DiscardAsync(chunk, env.Token)));
-
-        async ValueTask<Unit> DiscardAsync(RedisValue[] chunk, CancellationToken token) {
-            RedisKey[] keys = [space.Index, .. chunk.Select(ghost => (RedisKey)space.Stored(ghost.ToString()))];
-            using RespResult result = await connection.EvaluateAsync(Keyspace.PruneSource, keys, chunk, token).ConfigureAwait(false);
-            return unit;
-        }
+                   : Next.Loop<(RedisValue Cursor, Exclude Exclude, Seq<TRow> Found, int Chunk), Seq<TRow>>(
+                       (keys[^1], Exclude.Start | stop, found, Requested(found.Count, keys.Length, rows.Live.Count)));
     }
 
     // --- [VALUES]

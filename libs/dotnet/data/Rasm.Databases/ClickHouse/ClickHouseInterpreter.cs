@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Linq.Expressions;
-using System.Runtime.CompilerServices;
 using ClickHouse.Driver;
 using ClickHouse.Driver.ADO.Parameters;
 using ClickHouse.Driver.Copy;
@@ -204,8 +203,9 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
                                     : RunMutation(typeof(TRow), db => DeleteKeyed(db, keys, rows)),
         });
 
-    internal Fin<Execution<long>> AppendVersioned<TRow>(Seq<TRow> rows, Option<Scope> scope, bool tombstones, [CallerMemberName] string operation = "") where TRow : class
+    internal Fin<Execution<long>> AppendVersioned<TRow>(Seq<TRow> rows, Option<Scope> scope, bool tombstones) where TRow : class
         => from allowed in Fault.Unless(scope.ForAll(static held => held is Scope.Batch), StorageReason.Unsupported, (Engine: typeof(ClickHouseInterpreter), Row: typeof(TRow), Scope: scope))
+           let operation = tombstones ? WriteMode.Delete : WriteMode.Upsert
            from writable in Writable<TRow>(operation)
            from layout in ReplacingLayout<TRow>(operation)
            from versioned in Fault.Unless(layout.Version.IsSome && (!tombstones || layout.Deleted.IsSome),
@@ -218,7 +218,7 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
            from insert in Inserted(rows)
            select insert;
 
-    private Fin<Seq<ColumnDescriptor>> ValidReplacementKeys<TRow>(object mode, ReplacementLayout layout) where TRow : class {
+    private Fin<Seq<ColumnDescriptor>> ValidReplacementKeys<TRow>(WriteMode mode, ReplacementLayout layout) where TRow : class {
         Seq<ColumnDescriptor> keys = database.Mapping.GetEntityDescriptor(typeof(TRow)).PrimaryKey;
         Seq<string> names = keys.Map(static key => key.ColumnName);
         Seq<string> order = layout.SortKey.Map(static key => key.ColumnName);
@@ -269,12 +269,12 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
     // --- [MUTATIONS]
 
     protected override Fin<Execution<long>> UpdateRows<TRow>(Filter<TRow> where, Seq<FieldUpdate<TRow>> updates, Option<Scope> scope)
-        => (Writable<TRow>(nameof(UpdateRows)), Unbatched<TRow>(nameof(UpdateRows), scope), SqlTables.Update(database.Mapping, where, updates, Counted))
+        => (Writable<TRow>(WriteMode.Update), Unbatched<TRow>(WriteMode.Update, scope), SqlTables.Update(database.Mapping, where, updates, Counted))
             .Apply((_, _, update) => RunMutation(typeof(TRow), update))
             .As();
 
     protected override Fin<Execution<long>> DeleteRows<TRow>(Filter<TRow> where, Option<Scope> scope)
-        => (Writable<TRow>(nameof(DeleteRows)), Unbatched<TRow>(nameof(DeleteRows), scope), SqlTables.Delete(database.Mapping, where, Counted))
+        => (Writable<TRow>(WriteMode.Delete), Unbatched<TRow>(WriteMode.Delete, scope), SqlTables.Delete(database.Mapping, where, Counted))
             .Apply((_, _, delete) => RunMutation(typeof(TRow), delete))
             .As();
 
@@ -292,32 +292,20 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
             .As();
     }
 
-    internal Fin<Execution<ClickHouseMutationOutcome>> MutateUpdate<TRow>(Filter<TRow> where, Seq<FieldUpdate<TRow>> updates, ClickHouseMutationMode mode,
-        Option<string> queryId, Option<Scope> scope) where TRow : class
-        => (Writable<TRow>(nameof(MutateUpdate)),
-                Unbatched<TRow>(nameof(MutateUpdate), scope),
-                Fault.Unless(Enum.IsDefined(mode) && !updates.IsEmpty && queryId.ForAll(static id => !string.IsNullOrWhiteSpace(id)),
-                    StorageReason.Invalid, (Row: typeof(TRow), Mode: mode, Updates: updates.Count, QueryId: queryId)),
-                SqlTables.Update(database.Mapping, where, updates))
-            .Apply((_, _, _, update) => RunMutation<TRow>(mode, queryId, update))
+    internal Fin<Execution<ClickHouseMutationOutcome>> Mutate<TRow>(Filter<TRow> where, Option<Seq<FieldUpdate<TRow>>> updates, ClickHouseMutationMode mode,
+        Option<string> queryId, Option<Scope> scope) where TRow : class {
+        WriteMode operation = updates.IsSome ? WriteMode.Update : WriteMode.Delete;
+        return (Writable<TRow>(operation),
+                Unbatched<TRow>(operation, scope),
+                Fault.Unless(Enum.IsDefined(mode) && updates.ForAll(static fields => !fields.IsEmpty) && queryId.ForAll(static id => !string.IsNullOrWhiteSpace(id)),
+                    StorageReason.Invalid, (Row: typeof(TRow), Mode: mode, Updates: updates.Map(static fields => fields.Count), QueryId: queryId)),
+                updates.Match(Some: fields => SqlTables.Update(database.Mapping, where, fields), None: () => SqlTables.Delete(database.Mapping, where)))
+            .Apply((_, _, _, body) => ExecuteMutation<TRow>(queryId, id => database.Rows(Some(id), Some(mode)).Using(body)
+                .Map<ClickHouseMutationOutcome>(_ => mode is ClickHouseMutationMode.SubmitAsync
+                    ? new ClickHouseMutationOutcome.Submitted(id)
+                    : new ClickHouseMutationOutcome.Completed(id, mode))))
             .As();
-
-    internal Fin<Execution<ClickHouseMutationOutcome>> MutateDelete<TRow>(Filter<TRow> where, ClickHouseMutationMode mode, Option<string> queryId, Option<Scope> scope)
-        where TRow : class
-        => (Writable<TRow>(nameof(MutateDelete)),
-                Unbatched<TRow>(nameof(MutateDelete), scope),
-                Fault.Unless(Enum.IsDefined(mode) && queryId.ForAll(static id => !string.IsNullOrWhiteSpace(id)),
-                    StorageReason.Invalid, (Row: typeof(TRow), Mode: mode, QueryId: queryId)),
-                SqlTables.Delete(database.Mapping, where))
-            .Apply((_, _, _, delete) => RunMutation<TRow>(mode, queryId, delete))
-            .As();
-
-    private Execution<ClickHouseMutationOutcome> RunMutation<TRow>(ClickHouseMutationMode mode, Option<string> queryId, Func<DataConnection, IO<long>> body)
-        where TRow : class
-        => ExecuteMutation<TRow>(queryId, id => database.Rows(Some(id), Some(mode)).Using(body)
-            .Map<ClickHouseMutationOutcome>(_ => mode is ClickHouseMutationMode.SubmitAsync
-                ? new ClickHouseMutationOutcome.Submitted(id)
-                : new ClickHouseMutationOutcome.Completed(id, mode)));
+    }
 
     private static Execution<ClickHouseMutationOutcome> ExecuteMutation<TRow>(Option<string> queryId, Func<string, IO<ClickHouseMutationOutcome>> execute)
         => Execution.Direct(queryId.Match(Some: IO.pure, None: static () => IO.lift(static () => Guid.CreateVersion7().ToString("N")))

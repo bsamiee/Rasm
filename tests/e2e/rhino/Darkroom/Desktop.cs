@@ -94,8 +94,10 @@ internal sealed class Desktop : IDisposable {
         using ZipArchive package = ZipFile.OpenRead(archive);
         ZipArchiveEntry[] entries = [.. package.Entries.Where(static entry => entry.Name.Length > 0).OrderBy(static entry => entry.FullName, StringComparer.Ordinal)];
         string[] files = [.. entries.Select(static entry => entry.FullName)];
-        Assert.All([published, installed], location => Assert.Equal(files, Directory.EnumerateFiles(location, "*", SearchOption.AllDirectories)
-            .Select(path => Path.GetRelativePath(location, path)).Order(StringComparer.Ordinal), StringComparer.Ordinal));
+        JsonElement manifest = JsonElement.Parse(File.ReadAllBytes(Path.Combine(published, "yak-files.json")));
+        Assert.Equal(files, manifest.GetProperty("mac").EnumerateArray().Select(static path => path.GetString()).Order(StringComparer.Ordinal), StringComparer.Ordinal);
+        Assert.Equal(files, Directory.EnumerateFiles(installed, "*", SearchOption.AllDirectories)
+            .Select(path => Path.GetRelativePath(installed, path)).Order(StringComparer.Ordinal), StringComparer.Ordinal);
         Assert.All(entries, entry => {
             using Stream contents = entry.Open();
             string digest = Convert.ToHexString(SHA256.HashData(contents));

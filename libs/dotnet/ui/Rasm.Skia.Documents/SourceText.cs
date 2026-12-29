@@ -1,4 +1,5 @@
 using System.Globalization;
+using Meziantou.Framework;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -20,8 +21,6 @@ namespace Rasm.Skia.Documents;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class SourceText {
-    private const int ScriptBlock = 7;
-
     private readonly int[] _starts;
     private readonly int[] _ends;
 
@@ -29,7 +28,7 @@ internal sealed class SourceText {
     internal int Count => _starts.Length;
     internal string this[int part] => Content[_starts[part].._ends[part]];
     internal string Scripts => field ??= string.Concat(Content.EnumerateRunes().Where(static rune => !rune.IsAscii)
-        .DistinctBy(static rune => rune.Value >> ScriptBlock).Select(static rune => rune.ToString()).Prepend("0"));
+        .DistinctBy(static rune => UnicodeBlocks.GetBlock(rune)).Select(static rune => rune.ToString()).Prepend("0"));
     internal Interaction.Choose Lines => field ??= new(toSeq(Range(0, Count)).Map(CodeView.LineKey).Strict());
 
     private SourceText(string content, Seq<(int Start, int End)> parts)
@@ -115,7 +114,7 @@ internal sealed class Reader {
     // --- [FOLDS]
 
     internal Folding Folded(HashMap<int, int> folds, Func<int, Key> keyOf, Option<Bound<HashSet<Key>>> stated, Option<int> seen, Func<int, IO<Unit>> leaves, bool starts = false) {
-        HashSet<Key> turned = (stated.Map(static bound => bound.Value) || _layout.Map(static layout => layout.Value.Map(static held => held.Unfolded))).Bind(identity).IfNone([]);
+        HashSet<Key> turned = stated.Match(Some: static bound => bound.Value, None: () => _layout.Bind(static layout => layout.Value).Map(static held => held.Unfolded)).IfNone([]);
         return new(folds, folds.Filter((row, end) => Closes(row) && !Holds(row, end)), row => folds.Find(row).Bind(end => Holds(row, end)
             ? Some((Closes(row) ? unitIO : Turn(row).IfNone(unitIO)) >> leaves(row)) : Turn(row)));
 

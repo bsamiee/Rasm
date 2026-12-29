@@ -7,6 +7,7 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Interactions;
+using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Collections;
 
@@ -31,6 +32,9 @@ internal sealed class CollectionItem<T> where T : notnull {
         => (Item, _contents, _cells, Match) = (item, contents, cells, contents.Matched.Bind(read => read(item)));
 
     internal bool Answers => _contents.Asked.Terms.IsEmpty || Match.IsSome || _contents.Asked.Matches(Index.Texts, _contents.Format.Culture);
+
+    internal float BodyHeight(BuildContext context)
+        => Face.Body.Sum(group => group.Rows.Count * context.Theme.Control + (group.Name.IsSome ? context.Length(StyleRole.Header, LengthProperty.Extent) : 0f));
 }
 
 internal sealed record CollectionContents<T>(Func<T, Item<T>> Face, Func<T, Key> Identity, Func<T, bool> Holds, Search Asked, QuantityFormat Format) where T : notnull {
@@ -94,9 +98,6 @@ internal sealed class CollectionRows<T>(Seq<CollectionSection<T>> sections) wher
     internal Seq<T> Found => Sections.Bind(static section => section.Found);
 
     internal Option<T> Find(Key key) => ByKey.Find(key).Map(static entry => entry.Row.Item.Item);
-
-    internal CollectionRows<T> Only(Func<T, bool> kept)
-        => new(Sections.Map(section => section with { Rows = section.Rows.Filter(row => kept(row.Item.Item)).Strict() }).Strict()) { Ranked = Ranked };
 }
 
 internal sealed record OutlineRow<T>(T Item, Key Key, Option<bool> Expanded) where T : notnull {

@@ -24,6 +24,7 @@ using Rhino.DocObjects;
 using Rhino.Geometry.Intersect;
 using Rhino.Render;
 using Rhino.UI;
+using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.Materials.Metal;
 
@@ -39,8 +40,6 @@ internal sealed class ModelScene {
     }
 
     private sealed record Lying(Guid Mesh, int Channel, Transform Repeat, Transform Frame);
-
-    private sealed record Part(MeshBody Body, Point3d At);
 
     private sealed record Stated(float Gamma, HashMap<uint, uint> Worn, Option<uint> Floor, HashMap<RenderSettings.EnvironmentUsage, SceneEnvironment> Environments) {
         internal HashSet<SceneEnvironment> Skies => toHashSet(Environments.Values);
@@ -66,10 +65,7 @@ internal sealed class ModelScene {
         internal (Color4f Top, Color4f Bottom) Behind { get; init; } = (Color4f.Black, Color4f.Black);
     }
 
-    private const int Rest = 8;
-    private const uint Coarse = 512u;
     private const uint Mean = 16u;
-    private const float White = 100f;
 
     private static SceneSurroundings Dark => SceneSurroundings.Backdrop.Even(Vector3.Zero);
 
@@ -255,10 +251,9 @@ internal sealed class ModelScene {
 
     private IO<Model> Changed(Model held, RenderPass pass) {
         SceneChanges changes = pass.Changes;
-        Option<uint> settling = pass.Number < Rest ? None : toSeq(held.Covers.AsIterable()).Find(static row => row.Value.Finer.IsSome).Map(static row => row.Key);
-        bool relights = changes.Workflow.IsSome || changes.Settings.IsSome || changes.Skylight.IsSome || changes.Sun.IsSome
-            || !changes.Environments.IsEmpty || !changes.Lights.IsEmpty || !changes.DynamicLights.IsEmpty;
-        bool grounded = (changes.Ground | held.Ground).Exists(ground => (ground with { IsShadowOnly = false }).Shows(pass.Camera.Frame.Origin, pass.Camera.Frame.ZAxis, pass.Camera.Lens is CameraLens.Parallel));
+        Option<uint> settling = pass.Number < _sampling.Step ? None : toSeq(held.Covers.AsIterable()).Find(static row => row.Value.Finer.IsSome).Map(static row => row.Key);
+        bool relights = changes.LightingChanged;
+        bool grounded = (changes.Ground | held.Ground).Exists(ground => ground.Shows(pass.Camera.Frame.Origin, pass.Camera.Frame.ZAxis, pass.Camera.Lens is CameraLens.Parallel, includeShadows: true));
         bool reshapes = grounded != held.Grounded || changes.Workflow.IsSome || changes.Ground.IsSome || settling.IsSome || !changes.Meshes.IsEmpty || !changes.Instances.IsEmpty
             || !changes.Materials.IsEmpty || !changes.Transforms.IsEmpty || !changes.ClippingPlanes.IsEmpty;
         return !relights && !reshapes ? IO.pure(held)
@@ -355,20 +350,20 @@ internal sealed class ModelScene {
                    select (Shown(clips.Fold(Seq(Set(laid.IfNone(shape.Body), shape.Middle, stretch)), Cut), cover.Shown, 0, turn)
                        + faces.Bind(row => Shown(row.Parts, cover.Section, row.Index + 1, turn))).Strict();
 
-            Part Set(MeshBody body, Point3d middle, Matrix4x4 stretch) {
+            (MeshBody Body, Point3d At) Set(MeshBody body, Point3d middle, Matrix4x4 stretch) {
                 Point3d at = placement * middle;
-                return new(body with { Frame = stretch * body.Frame, Origin = Metric(at) }, at);
+                return (body with { Frame = stretch * body.Frame, Origin = Metric(at) }, at);
             }
 
-            Seq<Part> Cut(Seq<Part> parts, SceneClip clip) {
+            Seq<(MeshBody Body, Point3d At)> Cut(Seq<(MeshBody Body, Point3d At)> parts, SceneClip clip) {
                 Vector3 normal = Within(clip.Plane.ZAxis, placement);
                 return parts.Bind(part => {
                     float height = (float)((part.At - clip.Plane.Origin) * clip.Plane.ZAxis);
-                    return (part.Body.Behind(new(normal, height)).ToSeq() + clip.Depth.Bind(depth => part.Body.Behind(new(-normal, (float)depth - height))).ToSeq()).Map(body => part with { Body = body });
+                    return (part.Body.Behind(new(normal, height)).ToSeq() + clip.Depth.Bind(depth => part.Body.Behind(new(-normal, (float)depth - height))).ToSeq()).Map(body => (body, part.At));
                 }).Strict();
             }
 
-            Seq<SceneShape> Shown(Seq<Part> parts, SceneMaterial material, int cut, Rhino.Geometry.Quaternion turn)
+            Seq<SceneShape> Shown(Seq<(MeshBody Body, Point3d At)> parts, SceneMaterial material, int cut, Rhino.Geometry.Quaternion turn)
                 => parts.Map(part => new SceneShape(new SceneForm.Mesh(part.Body), material) {
                     Object = id, Cut = uint.Min((uint)cut, 15u), Turn = new((float)turn.B, (float)turn.C, (float)turn.D, (float)turn.A),
                 });
@@ -437,7 +432,7 @@ internal sealed class ModelScene {
     private static Cover Plain() => Even(MaterialValues.Of(material_texel.Unformed));
 
     private static Cover Even(MaterialValues values) {
-        SceneMaterial.Even even = new(values.With(MaterialProperty.Emission, lane: 3, White * values.Texel.Values(MaterialProperty.Emission).W));
+        SceneMaterial.Even even = new(values.With(MaterialProperty.Emission, lane: 3, (float)DynamicRange.Standard.WhiteLuminance * values.Texel.Values(MaterialProperty.Emission).W));
         return new(even, even);
     }
 
@@ -504,8 +499,8 @@ internal sealed class ModelScene {
         => from design in DesignMaterial.Resolve(finish.Design, _start.Document)
            from repeat in IO.lift(() => finish.Projected(finish.Formed).Local(_start.Document))
            let whole = new SceneMaterial.Formed(design) { Depth = finish.Depth, Extent = Some((finish.Formed, finish.Formed)), Texels = Some((uint)finish.Texels) }
-           let waits = finish.Texels > Coarse && _start.Target is RenderTarget.Viewport { ForCapture: false }
-           select new Cover(waits ? whole with { Texels = Some(Coarse) } : whole, whole with { Texels = Some(Mean) }) {
+           let waits = finish.Texels > MaterialBake.PreviewTexels && _start.Target is RenderTarget.Viewport { ForCapture: false }
+           select new Cover(waits ? whole with { Texels = Some((uint)MaterialBake.PreviewTexels) } : whole, whole with { Texels = Some(Mean) }) {
                Finer = Conversions.Present(waits, (SceneMaterial)whole), Lies = Some((finish.MappingChannel, repeat)),
            };
 
@@ -539,14 +534,13 @@ internal sealed class ModelScene {
                        Light = new SceneLighting(skylit ? seen.Find(RenderSettings.EnvironmentUsage.Skylighting).IfNone(Dark) : Dark, (sun.ToSeq() + toSeq(lamps.Values)).Map(lamp => lamp(held.Gamma)).Strict()) {
                            Reflection = seen.Find(RenderSettings.EnvironmentUsage.Reflection),
                            Background = backdrop ? seen.Find(RenderSettings.EnvironmentUsage.Background) : Some(Dark),
-                           Unit = Some(UnitsNet.Length.FromMeters(1)), White = UnitsNet.Luminance.FromCandelasPerSquareMeter(White),
+                           Unit = Some(UnitsNet.Length.FromMeters(1)), White = UnitsNet.Luminance.FromCandelasPerSquareMeter(DynamicRange.Standard.WhiteLuminance),
                        },
                    },
                };
     }
 
     private Option<Func<float, SceneLamp>> Lamp(Light light) {
-        const float Facing = 3.2f;
         const float Panel = 4.3f;
         const float Tube = 10f;
         const float Least = 0.005f;
@@ -556,8 +550,8 @@ internal sealed class ModelScene {
         Vector3 toward = Vector3.Normalize(along);
         (UnitsNet.Angle sun, UnitsNet.Angle ball) = (UnitsNet.Angle.FromDegrees(light.Radius / 2d), UnitsNet.Angle.FromRadians(double.Asin(double.Min(radius, 1d))));
         (Vector3 across, Vector3 up) = (Half(light.Width), Half(light.Length));
-        Option<Func<Vector3, SceneLamp>> made = light switch { { IsSunLight: true } or { IsDirectionalLight: true } => Of(shone => EffectLamp.Facing(new Vector4(-toward, 0f), Facing * shone, sun)),
-            { IsPointLight: true } => Of(shone => EffectLamp.Facing(new Vector4(at, 1f), Facing * shone, ball)),
+        Option<Func<Vector3, SceneLamp>> made = light switch { { IsSunLight: true } or { IsDirectionalLight: true } => Of(shone => EffectLamp.Facing(new Vector4(-toward, 0f), SkyLighting.Facing * shone, sun)),
+            { IsPointLight: true } => Of(shone => EffectLamp.Facing(new Vector4(at, 1f), SkyLighting.Facing * shone, ball)),
             { IsSpotLight: true } => Spot(light.SpotAngleRadians, light.HotSpot),
             { IsRectangularLight: true } => Of(shone => new EffectLamp.Face(at + across + up, across, Vector3.Dot(Vector3.Cross(across, up), toward) < 0f ? -up : up, Panel / (4f * Vector3.Cross(across, up).Length()) * shone)),
             { IsLinearLight: true } => Of(shone => new EffectLamp.Tube(at, at + along, UnitsNet.Length.FromMeters(float.Max(across.Length(), Least)), Tube * shone)),
@@ -571,7 +565,7 @@ internal sealed class ModelScene {
 
         Option<Func<Vector3, SceneLamp>> Spot(double angle, double hot) {
             float face = float.Max(radius, Least);
-            return Of(shone => EffectLamp.Aimed(at, at + toward, new Vector2(2f * face), Facing / (float.Pi * face * face) * shone) with {
+            return Of(shone => EffectLamp.Aimed(at, at + toward, new Vector2(2f * face), SkyLighting.Facing / (float.Pi * face * face) * shone) with {
                 Round = true,
                 Beam = Some(UnitsNet.Angle.FromRadians(2d * angle)),
                 Blend = (float)(1d - hot),

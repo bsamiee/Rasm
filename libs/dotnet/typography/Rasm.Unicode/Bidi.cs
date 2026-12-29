@@ -24,6 +24,12 @@ public sealed class Bidi {
 
     public Bidi(string text, CultureInfo culture, TextDirection direction = TextDirection.Auto, Seq<(int Start, int End, TextDirection Direction)> isolates = default) {
         (_text, _levels) = (text, new byte[text.Length]);
+        if (isolates.IsEmpty && (direction is TextDirection.LeftToRight || (direction is TextDirection.Auto && !culture.TextInfo.IsRightToLeft))
+            && !UnicodeBidi.MayRequireBidi(text)) {
+            (_ends, _bases, _leftToRight) = ([text.Length], [0], true);
+            return;
+        }
+
         _ends = [.. Enumerable.Range(1, int.Max(0, text.Length - 1))
             .Where(end => IsSeparator(text[end - 1]) && (text[end - 1] is not '\r' || text[end] is not '\n')), text.Length];
         _bases = [.. _ends.Prepend(0).Zip(_ends, (first, end) => Resolved(first, end, culture, direction, isolates))];
@@ -37,6 +43,8 @@ public sealed class Bidi {
     // --- [RESOLUTION]
 
     private byte Resolved(int first, int end, CultureInfo culture, TextDirection direction, Seq<(int Start, int End, TextDirection Direction)> isolates) {
+        if (isolates.IsEmpty)
+            return Resolve(_text.AsSpan(first..end), _levels.AsSpan(first..end));
         int last = end;
         while (last > first && IsSeparator(_text[last - 1]))
             last--;
@@ -47,21 +55,38 @@ public sealed class Bidi {
                 TextDirection.RightToLeft => '\u2067',
                 TextDirection.Auto => '\u2068',
             })).Strict();
-        string marked = spans.Fold(_text[first..end], static (text, span) => text.Insert(span.Open, char.ToString(span.Mark)).Insert(span.Close, char.ToString(PopDirectionalIsolate)));
+        if (spans.IsEmpty)
+            return Resolve(_text.AsSpan(first..end), _levels.AsSpan(first..end));
+        Seq<(int At, char Mark)> marks = spans.Bind(static span => Seq((span.Open, span.Mark), (span.Close, PopDirectionalIsolate))).Strict();
+        string marked = string.Create(end - first + marks.Count, (Text: _text.AsMemory(first..end), Marks: marks), static (target, input) => {
+            ReadOnlySpan<char> remaining = input.Text.Span;
+            int offset = 0;
+            foreach ((int at, char mark) in input.Marks) {
+                remaining[..(at - offset)].CopyTo(target[offset..]);
+                remaining = remaining[(at - offset)..];
+                target[at] = mark;
+                offset = at + 1;
+            }
+
+            remaining.CopyTo(target[offset..]);
+        });
         byte[] levels = new byte[marked.Length];
-        int level = UnicodeBidi.ResolveLevels(marked, direction switch {
-            TextDirection.LeftToRight => UnicodeBidiDirection.LeftToRight,
-            TextDirection.RightToLeft => UnicodeBidiDirection.RightToLeft,
-            TextDirection.Auto when culture.TextInfo.IsRightToLeft && UnicodeBidi.GetParagraphLevel($"{marked}{PopDirectionalIsolate}\u200F") is 1 => UnicodeBidiDirection.RightToLeft,
-            TextDirection.Auto => UnicodeBidiDirection.Auto,
-        }, levels);
+        byte level = Resolve(marked, levels);
         int source = 0;
-        foreach (int mark in spans.Bind(static span => Seq(span.Open, span.Close)).Add(levels.Length)) {
+        foreach (int mark in marks.Map(static mark => mark.At).Add(levels.Length)) {
             levels.AsSpan(source..mark).CopyTo(_levels.AsSpan(first));
             (first, source) = (first + mark - source, mark + 1);
         }
 
-        return (byte)level;
+        return level;
+
+        byte Resolve(ReadOnlySpan<char> text, Span<byte> destination)
+            => (byte)UnicodeBidi.ResolveLevels(text, direction switch {
+                TextDirection.LeftToRight => UnicodeBidiDirection.LeftToRight,
+                TextDirection.RightToLeft => UnicodeBidiDirection.RightToLeft,
+                TextDirection.Auto when culture.TextInfo.IsRightToLeft && UnicodeBidi.GetParagraphLevel($"{text}{PopDirectionalIsolate}\u200F") is 1 => UnicodeBidiDirection.RightToLeft,
+                TextDirection.Auto => UnicodeBidiDirection.Auto,
+            }, destination);
     }
 
     // --- [LEVELS]
@@ -81,6 +106,8 @@ public sealed class Bidi {
     }
 
     public Seq<(int Start, int End, byte Level)> Runs(int start, int end) {
+        if (_leftToRight && start < end)
+            return [(start, end, 0)];
         List<(int Start, int End, byte Level)> runs = [];
         ReadOnlySpan<byte> levels = _levels.AsSpan((start - _start)..(end - _start));
         while (!levels.IsEmpty) {

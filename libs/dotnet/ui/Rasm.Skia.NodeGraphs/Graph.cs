@@ -104,16 +104,17 @@ internal sealed record Slot(GraphNode Node, Port Port, bool Output, int Index) {
 
 public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
     private sealed class Lookup(Graph graph, Seq<Slot> slots) {
-        internal ILookup<Key, GraphNode> Nodes { get; } = graph.Nodes.ToLookup(static node => node.Key);
-        internal ILookup<PortKey, Slot> Slots { get; } = slots.ToLookup(static slot => slot.Key);
-        internal Lazy<ILookup<Key, Slot>> Identities { get; } = new(() => slots.ToLookup(static slot => slot.Key.Identity));
-        internal ILookup<Key, Wire> Wires { get; } = graph.Wires.ToLookup(static wire => wire.Identity);
+        internal HashMap<Key, GraphNode> Nodes { get; } = toHashMap(graph.Nodes.Map(static node => (node.Key, node)));
+        internal HashMap<PortKey, Slot> Slots { get; } = toHashMap(slots.Map(static slot => (slot.Key, slot)));
+        internal Lazy<HashMap<Key, Slot>> Identities { get; } = new(() => toHashMap(slots.Map(static slot => (slot.Key.Identity, slot))));
+        internal HashMap<Key, Wire> Wires { get; } = toHashMap(graph.Wires.Map(static wire => (wire.Identity, wire)));
         internal ILookup<PortKey, Wire> WiresByPort { get; } = Incidence(graph.Wires, static port => port);
         internal ILookup<Key, Wire> WiresByNode { get; } = Incidence(graph.Wires, static port => port.Node);
         internal HashMap<Key, uint> Types { get; } = toHashMap(slots.Map(static slot => slot.Port.Type).Distinct()
             .Map(static (type, index) => (type, (uint)index)));
         internal Lazy<IBidirectionalGraph<Key, SEquatableEdge<Key>>> Topology { get; } = new(() => {
-            ILookup<Key, SEquatableEdge<Key>> edges = graph.Wires.Filter(wire => graph.FindNode(wire.From.Node).IsSome && graph.FindNode(wire.To.Node).IsSome)
+            HashMap<Key, GraphNode> nodes = graph.Held.Nodes;
+            ILookup<Key, SEquatableEdge<Key>> edges = graph.Wires.Filter(wire => nodes.ContainsKey(wire.From.Node) && nodes.ContainsKey(wire.To.Node))
                 .Map(static wire => new SEquatableEdge<Key>(wire.From.Node, wire.To.Node)).Distinct().ToLookup(static edge => edge.Source);
             return graph.Nodes.Map(static node => node.Key).Distinct().ToBidirectionalGraph(key => edges[key], allowParallelEdges: false).ToArrayBidirectionalGraph();
         });
@@ -148,11 +149,11 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
 
     // --- [READS]
 
-    public Option<GraphNode> FindNode(Key key) => toSeq(Held.Nodes[key]).Head;
+    public Option<GraphNode> FindNode(Key key) => Held.Nodes.Find(key);
 
     public Option<Port> FindPort(PortKey key) => FindSlot(key).Map(static slot => slot.Port);
 
-    public Option<Wire> FindWire(Key identity) => toSeq(Held.Wires[identity]).Head;
+    public Option<Wire> FindWire(Key identity) => Held.Wires.Find(identity);
 
     public Option<NodeFrame> FindFrame(Key key) => Frames.Find(frame => frame.Key == key);
 
@@ -172,9 +173,9 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
                 ? new Key.Named($"{name} {number}") : new Key.Ordinal(number).Under(key))
             .Prepend(key).First(free => FindNode(free).IsNone && FindWire(free).IsNone && FindFrame(free).IsNone);
 
-    internal Option<Slot> FindSlot(PortKey key) => toSeq(Held.Slots[key]).Head;
+    internal Option<Slot> FindSlot(PortKey key) => Held.Slots.Find(key);
 
-    internal Option<Slot> SlotAt(Key identity) => toSeq(Held.Identities.Value[identity]).Head;
+    internal Option<Slot> SlotAt(Key identity) => Held.Identities.Value.Find(identity);
 
     internal bool IsLoose(Wire wire) => FindPort(wire.To).ForAll(static port => !port.Required);
 

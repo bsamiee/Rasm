@@ -17,9 +17,9 @@ namespace Taraz.CSharp.Collections;
 public sealed class EmptySequenceRule() : CompilationStartAnalyzer(Descriptors.EmptySequence) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         INamedTypeSymbol? enumerable = host.Type(typeof(Enumerable));
-        INamedTypeSymbol? seq = host.Table(static start => new LanguageExtSymbols(start)).Seq;
+        INamedTypeSymbol? seq = LanguageExtSymbols.For(host).Seq;
         INamedTypeSymbol? emptyException = host.Type(typeof(InvalidOperationException));
-        Mutations mutations = host.Table(static start => new Mutations(start));
+        Mutations mutations = Mutations.For(host);
         ImmutableArray<IMethodSymbol> elements = GetMethods(enumerable, nameof(Enumerable.First), nameof(Enumerable.Last), nameof(Enumerable.Single));
         ImmutableArray<IMethodSymbol> extremes = GetMethods(enumerable, nameof(Enumerable.Min), nameof(Enumerable.Max), "MinBy", "MaxBy");
         ImmutableArray<IMethodSymbol> any = GetMethods(enumerable, nameof(Enumerable.Any));

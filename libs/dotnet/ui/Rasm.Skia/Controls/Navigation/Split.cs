@@ -18,7 +18,8 @@ public sealed record Split(PhysicalAxis Along, Seq<View> Panes, Bound<Seq<Factor
     public override View Build(BuildContext context) {
         Seq<Factor> weights = Weights.Value.Filter(held => held.Count == Panes.Count).IfNone(() => Panes.Map(static _ => Factor.Unit));
         TrackPartition partition = TrackPartition.FromWidths(weights.Map(static weight => (float)weight));
-        View panes = new Flex(Along, Panes.Zip(partition.Widths, Sized).Intersperse(Divider(Along)).Strict()) { Gap = Gap.Row }.Grown();
+        View panes = new Flex(Along, Panes.Zip(partition.Widths, (pane, width) => pane.Resized(Along, new Sizing.Share(Fraction.Clamped(width))))
+            .Intersperse(Divider(Along)).Strict()) { Gap = Gap.Row }.Grown();
         return Panes.Count switch {
             0 => new Layers(),
             1 => panes,
@@ -32,17 +33,11 @@ public sealed record Split(PhysicalAxis Along, Seq<View> Panes, Bound<Seq<Factor
                 }.Stretched(Along.Cross),
             }.Drawn(new PlotPlane.Track(Along, Along.Map(horizontal: AxisRange.Unit, vertical: new AxisRange(1f, 0f))), panes),
         };
-
-        View Sized(View pane, float width) {
-            Sizing.Share share = new(Fraction.Clamped(width));
-            return pane with { BoxSizing = Along.Map(horizontal: pane.BoxSizing with { Width = share }, vertical: pane.BoxSizing with { Height = share }) };
-        }
     }
 }
 
 public sealed record ResizeHandle(Bound<HashMap<Key, float>> Sizes, Key Subject, float Length, (float Least, float Most) Limits) : View.Component {
-    private const float Step = 8f;
-
+    public StyleLength Step { get; init; } = Gap.Inner;
     public string Name { get => field ?? Sizes.Name; init; }
     public PhysicalAxis Along { get; init; } = PhysicalAxis.Horizontal;
     public Option<float> Rest { get; init; }
@@ -56,6 +51,7 @@ public sealed record ResizeHandle(Bound<HashMap<Key, float>> Sizes, Key Subject,
         float Held(float length) => float.Clamp(length, least, most);
 
         View Drawn(AxisRange range) {
+            float stride = context.Theme.Points(Step);
             Bound<float> length = Sizes.Focused(held => held.Find(Subject).Map(Held) || Some(Held(Length)), (held, next) => held.AddOrUpdate(Subject, Held(next))) with {
                 Key = Subject,
                 Name = Name,
@@ -65,7 +61,7 @@ public sealed record ResizeHandle(Bound<HashMap<Key, float>> Sizes, Key Subject,
             return new Interaction.Drag<float>(length, Grips.Along(Along, Lens.identity<float>()) with {
                 Placed = None,
                 Adjusted = Some((float held, Key _, Adjustment change) => Some(Held(change switch {
-                    Adjustment.Step step => held + step.Count * (float)step.StepSize.Factor * Step,
+                    Adjustment.Step step => held + step.Count * (float)step.StepSize.Factor * stride,
                     Adjustment.End end => end.Sign < 0 ? least : most,
                     double number => (float)number,
                 }))),

@@ -26,7 +26,9 @@ internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
     internal static DateTimeZone Zone => BclDateTimeZone.FromTimeZoneInfo(Clock.LocalTimeZone);
     internal static LocalDate Today => Clock.GetLocalNow().DateTime.ToLocalDateTime().Date;
 
-    public static PlugInDefinition Definition { get; } = new() {
+    public static PlugInDefinition Definition => s_definition.Value;
+
+    private static readonly Lazy<PlugInDefinition> s_definition = new(static () => new PlugInDefinition {
         Registered = [RenderRegistrations.DefinedEffect<GradeEffect>()],
         Views = [FinishingPanel.Definition, PlugInSettings.Page],
         Commands = [FinishingPanel.Interface.Open, Overlays.Command, .. GradeCommands.All, OutputCapture.Command, OutputExport.Command, LightingSetups.Command, ViewportStyleEditor.Command, SceneLighting.Command, CameraCommands.Camera, QueueCommands.Queue],
@@ -39,5 +41,5 @@ internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
             FinishingPanel.Interface.Follow(QueueInspection.Observe), QueueRun.Follow, SkyLighting.Stored,
             DocumentEvents.Each(static doc => SkyLighting.Follow(doc)),
         ],
-    };
+    });
 }

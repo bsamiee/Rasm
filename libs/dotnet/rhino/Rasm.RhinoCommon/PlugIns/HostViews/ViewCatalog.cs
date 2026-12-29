@@ -40,7 +40,8 @@ internal sealed record ViewCatalog(Seq<HostView> Rows) {
         => from panels in IO.lift(() => Conversions.Unique(Listed<HostView.Panel>(), static panel => panel.Id))
            from fallback in iff(panels.Exists(static panel => panel.Presentation.Icon.IsNone),
                IO.lift(static () => Session.Assembly.Map(IconResource.PlugIn)), IO.pure(Option<IconResource>.None)).As()
-           from registered in RegisterAll(panels, (panel, plugIn) => Placed(panel, panel.Presentation.Icon | fallback, plugIn))
+           from registered in when(!panels.IsEmpty, IO.lift(static () => Session.PlugIn)
+               .Bind(plugIn => Calls.Each(panels.Map(panel => Placed(panel, panel.Presentation.Icon | fallback, plugIn)))).Map(unit)).As().OnMainThread
            let byId = toHashMap(panels.Map(static panel => (panel.Id, panel)))
            from notifications in Optional(Application.Instance).Filter(_ => !byId.IsEmpty).Traverse(app =>
                HostEvent.Of<NotificationEventArgs>(h => app.NotificationActivated += h, h => app.NotificationActivated -= h)
@@ -66,10 +67,6 @@ internal sealed record ViewCatalog(Seq<HostView> Rows) {
 
     internal static IO<Unit> ObjectPages(ObjectPropertiesPageCollection collection)
         => Loaded<HostView.PropertiesPage>().Bind(listed => IO.lift(() => listed.Iter(page => collection.Add(new DefinedPropertiesPage(page)))));
-
-    private static IO<Unit> RegisterAll<T>(Seq<T> views, Func<T, Rhino.PlugIns.PlugIn, IO<Unit>> register) where T : HostView
-        => when(!views.IsEmpty, IO.lift(static () => Session.PlugIn)
-            .Bind(plugIn => Calls.Each(views.Map(view => register(view, plugIn)))).Map(static _ => unit)).As().OnMainThread;
 
     private static IO<Unit> Register(HostView view, Action register)
         => IO.lift(register).MapFail(error => error.HasException<ArgumentException>()

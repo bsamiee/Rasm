@@ -2,11 +2,9 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using LanguageExt.ClassInstances;
-using Microsoft.Extensions.DependencyInjection;
 using OpenTelemetry;
 using OpenTelemetry.Context;
 using OpenTelemetry.Context.Propagation;
-using OpenTelemetry.Trace;
 
 namespace Rasm.Telemetry;
 
@@ -24,7 +22,7 @@ public sealed class PropagatorScope : IDisposable {
     public TextMapPropagator Propagator => _entry.Value;
     internal static TextMapPropagator Current => Propagators.DefaultTextMapPropagator;
 
-    internal static PropagatorScope Install(TextMapPropagator propagator) {
+    public static PropagatorScope Install(TextMapPropagator propagator) {
         lock (s_gate) {
             TextMapPropagator previous = Current;
             Sdk.SetDefaultTextMapPropagator(propagator);
@@ -77,12 +75,6 @@ public static class ProcessEnvironment {
         }
     }
 
-    public static PropagatorScope UsePropagator(TextMapPropagator propagator) => PropagatorScope.Install(propagator);
-
-    public static IServiceCollection RegisterPropagator(IServiceCollection services, TextMapPropagator propagator)
-        => services.AddSingleton(propagator)
-            .ConfigureOpenTelemetryTracerProvider((_, builder) => builder.AddInstrumentation(() => UsePropagator(propagator)));
-
     public static IReadOnlyDictionary<string, string?> Encode(
         PropagationContext context, Option<string> program = default, Option<TextMapPropagator> propagator = default, bool includeUnset = false) {
         TextMapPropagator active = propagator.IfNone(static () => Propagator);
@@ -95,12 +87,9 @@ public static class ProcessEnvironment {
         return outgoing.AsReadOnly();
     }
 
-    public static Unit Inject(IDictionary<string, string?> environment, Option<string> program = default)
-        => Inject(environment, program, Current);
-
     public static Unit Inject(
-        IDictionary<string, string?> environment, Option<string> program, PropagationContext context, Option<TextMapPropagator> propagator = default) {
-        foreach ((string key, string? value) in Encode(context, program, propagator, includeUnset: true))
+        IDictionary<string, string?> environment, Option<string> program = default, Option<PropagationContext> context = default, Option<TextMapPropagator> propagator = default) {
+        foreach ((string key, string? value) in Encode(context.IfNone(static () => Current), program, propagator, includeUnset: true))
             _ = value is null ? ignore(environment.Remove(key)) : ignore(environment[key] = value);
         return unit;
     }

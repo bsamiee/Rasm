@@ -12,7 +12,7 @@ public sealed record StandardName : IComparable<StandardName> {
 
     private StandardName(NamingStandard standard, string text, Seq<(System.Range Slot, Option<int> Rank)> parts, Option<string> prefix = default) {
         (Standard, Text, _parts) = (standard, text, parts);
-        Series = (standard, prefix.IfNone(() => text[..parts.Take(standard.SequenceAt).Fold(0, static (end, part) => int.Max(end, part.Slot.End.Value))]));
+        Series = (standard, prefix.IfNone(() => text[..parts.Take(standard.SequenceAt).Map(static part => part.Slot.End.Value).Max(0)]));
         Place = standard.SequenceAt < parts.Count ? parts[standard.SequenceAt].Rank.Map(value => (Series, value)) : None;
         _hashCode = HashCode.Combine(standard, StringComparer.Ordinal.GetHashCode(text));
     }

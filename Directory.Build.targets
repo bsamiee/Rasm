@@ -53,6 +53,7 @@
 
     <ItemDefinitionGroup Label="Project Outputs">
         <TargetPathWithTargetPlatformMoniker SupportedPlatforms="$(SupportedPlatforms)" />
+        <NativeLibrary RuntimeIdentifiers="$([MSBuild]::Unescape('$(NativeRuntimeIdentifiers)'))" />
     </ItemDefinitionGroup>
 
     <ItemDefinitionGroup Label="Compile References" Condition="'$(CopyLocalLockFileAssemblies)' != 'true' and '$(IsRoslynComponent)' != 'true'">
@@ -70,7 +71,7 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Implicit Usings" Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net8.0'))">
+    <ItemGroup Label="Implicit Usings" Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', '$(RuntimeTargetFramework)'))">
         <Using Remove="System.Collections.Generic" />
         <Using Include="System.Collections.Frozen;System.Collections.Immutable" />
     </ItemGroup>
@@ -126,13 +127,9 @@
     </ItemGroup>
 
     <ItemGroup Label="Platform References">
-        <_DirectMacOSRef Include="@(PackageReference->WithMetadataValue('Identity', 'Microsoft.macOS.Ref.net10.0_26.0'))"
-            Exclude="@(PackageReference->WithMetadataValue('AdditionalReference', 'true'))" />
-        <Reference Include="$(_MacOSReference)" Private="false" Condition="'@(_DirectMacOSRef)' != '' and '$(_MacOSReference)' != ''" />
-        <_DirectWindowsDesktopRef Include="@(PackageReference->WithMetadataValue('Identity', 'Microsoft.WindowsDesktop.App.Ref'))"
-            Exclude="@(PackageReference->WithMetadataValue('AdditionalReference', 'true'))" />
-        <WindowsDesktopReference Include="PresentationCore;PresentationFramework;System.Windows.Forms;WindowsBase" Exclude="@(Reference->'%(Filename)')" />
-        <Reference Include="@(WindowsDesktopReference->'$(_WindowsDesktopReferenceDirectory)%(Identity).dll')" Private="false" Condition="'@(_DirectWindowsDesktopRef)' != '' and '$(_WindowsDesktopReferenceDirectory)' != ''" />
+        <Reference Include="$(_MacOSReference)" Private="false" Condition="'$(_MacOSReference)' != '' and @(PackageReference->AnyHaveMetadataValue('Identity', 'Microsoft.macOS.Ref.net10.0_26.0'))" />
+        <WindowsDesktopReference Include="PresentationCore;PresentationFramework;System.Windows.Forms;WindowsBase" Exclude="@(Reference->'%(Filename)')" Condition="'$(_WindowsDesktopReferenceDirectory)' != ''" />
+        <Reference Include="@(WindowsDesktopReference->'$(_WindowsDesktopReferenceDirectory)%(Identity).dll')" Private="false" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Microsoft.WindowsDesktop.App.Ref'))" />
     </ItemGroup>
 
     <ItemGroup Label="Package Assets">
@@ -147,14 +144,13 @@
         <NativeLibrary Update="@(_BoundLibrary)" MethodClassName="%(_BoundLibrary.MethodClassName)" />
         <NativeLibrary Update="@(NativeLibrary->HasMetadata('MethodClassName'))" BindingDigest="$(_BindingOutputDir)%(MethodClassName).digest" />
         <NxOutput Include="@(NativeLibrary->HasMetadata('BindingDigest')->'%(BindingDigest)'->Distinct())" />
-        <NativeLibrary Update="@(NativeLibrary)" NxImplicitDependency="$([MSBuild]::ValueOrDefault('%(NxImplicitDependency)', '%(Identity)'))" RuntimeIdentifiers="$([MSBuild]::ValueOrDefault('%(RuntimeIdentifiers)', '$(NativeRuntimeIdentifiers)'))" PipelineArchive="%(Identity).mtl4archive" />
-        <_NativeFile Include="@(NativeLibrary->'%(NxImplicitDependency)/lib%(Identity).dylib')" RuntimeIdentifier="$(MacOSRuntimeIdentifier)" />
-        <_NativeFile Include="@(NativeLibrary->'%(NxImplicitDependency)/lib%(Identity).so')" RuntimeIdentifier="linux-arm64" />
-        <_NativeFile Include="@(NativeLibrary->'%(NxImplicitDependency)/lib%(Identity).so')" RuntimeIdentifier="linux-x64" />
-        <_NativeFile Include="@(NativeLibrary->'%(NxImplicitDependency)/%(Identity).dll')" RuntimeIdentifier="win-arm64" />
-        <_NativeFile Include="@(NativeLibrary->'%(NxImplicitDependency)/%(Identity).dll')" RuntimeIdentifier="win-x64" />
-        <_NativeFile Update="@(_NativeFile)" Shipped="$([System.String]::Copy('%(RuntimeIdentifiers)').Contains('%(RuntimeIdentifier)'))" Folder="$([System.String]::Copy('%(RuntimeIdentifier)').Replace('$(NETCoreSdkRuntimeIdentifier)', '$(NativePreset)'))" /> <!-- A library this machine builds lies under its preset, one built elsewhere under its runtime identifier -->
-        <NativeAsset Include="@(_NativeFile->WithMetadataValue('Shipped', 'True')->'$(NativeOutputRoot)%(Folder)/%(Identity)')" />
+        <NativeLibrary Update="@(NativeLibrary)" LibraryName="%(Identity)" NxImplicitDependency="$([MSBuild]::ValueOrDefault('%(NxImplicitDependency)', '%(Identity)'))" />
+        <_NativeRuntime Include="@(NativeLibrary->Metadata('RuntimeIdentifiers'))" RuntimeIdentifier="%(Identity)" Folder="%(Identity)" />
+        <_NativeRuntime Update="$(NETCoreSdkRuntimeIdentifier)" Folder="$(NativePreset)" />
+        <_NativeRuntime Update="$(MacOSRuntimeIdentifier)" LibraryFile="lib%(LibraryName).dylib" PipelineArchive="%(LibraryName).mtl4archive" />
+        <_NativeRuntime Update="$(LinuxRuntimeIdentifiers)" LibraryFile="lib%(LibraryName).so" />
+        <_NativeRuntime Update="$(WindowsRuntimeIdentifiers)" LibraryFile="%(LibraryName).dll" />
+        <NativeAsset Include="@(_NativeRuntime->'$(NativeOutputRoot)%(Folder)/%(NxImplicitDependency)/%(LibraryFile)')" />
 
         <NxImplicitDependency Include="@(NativeAsset->'%(NxImplicitDependency)')" ReferenceOutputAssembly="false" Private="$([MSBuild]::ValueOrDefault('$(CopyLocalLockFileAssemblies)', 'false'))" Configuration="$([System.Text.RegularExpressions.Regex]::Replace('$(NativePreset)', '^xcode.*', ''))" /> <!-- Projects that run copy the library, and a compile reads its headers alone -->
         <ProjectReferenceTargets Include="Build;Publish;GetNativeAssets" Targets="GetNativeAssets" SkipNonexistentTargets="true" />

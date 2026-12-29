@@ -125,7 +125,7 @@ public sealed partial record CodedVideo : IEffect<CodedVideo> {
 
     private Fin<StreamFrame> Frame(int number, PixelExtent size, EffectContext context) {
         int first = context.Numbered(Opening);
-        double rate = context.Shot.Map(static shot => shot.Rate).IfNone(Files.Clip.PicturesPerSecond);
+        double rate = context.Rate;
         return StreamFrame.Keys(context, Clip.ToSeq(), number + 1, Moment).Bind(keys => {
             return Built(number);
 

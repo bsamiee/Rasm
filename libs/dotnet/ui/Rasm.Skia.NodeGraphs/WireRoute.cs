@@ -25,8 +25,6 @@ public sealed partial class RouteMode {
 }
 
 public sealed class WireRoute {
-    private const int SamplesPerSpan = 16;
-
     private readonly Seq<Vector2> _walked;
     private readonly LineString _line;
 
@@ -40,26 +38,33 @@ public sealed class WireRoute {
 
     internal WireRoute(Seq<Vector2> points, bool isCubic, float hitWidth) {
         (Points, IsCubic, HitWidth) = (points, isCubic, hitWidth);
-        _walked = Sampled(SamplesPerSpan);
+        _walked = Sampled(None);
         _line = new LineString([.. _walked.Map(static at => new Coordinate(at.X, at.Y))]);
         (Envelope box, Coordinate middle) = (_line.EnvelopeInternal, new LengthIndexedLine(_line).ExtractPoint(_line.Length * 0.5d));
         (Bounds, Middle) = (new((float)box.MinX, (float)box.MinY, (float)box.MaxX, (float)box.MaxY), new Vector2((float)middle.X, (float)middle.Y));
     }
 
-    public Seq<Vector2> Polyline(int samplesPerSpan = SamplesPerSpan) => samplesPerSpan is SamplesPerSpan ? _walked : Sampled(samplesPerSpan);
+    public Seq<Vector2> Polyline(Option<int> samplesPerSpan = default) => samplesPerSpan.IsSome ? Sampled(samplesPerSpan) : _walked;
 
-    private Seq<Vector2> Sampled(int samplesPerSpan) {
-        int samples = int.Max(2, samplesPerSpan);
+    private Seq<Vector2> Sampled(Option<int> samplesPerSpan) {
         return !IsCubic ? Points : [
             Points[0],
             .. from span in Enumerable.Range(0, (Points.Count - 1) / 3)
                let start = span * 3
-               let control = (A: Points[start], B: Points[start + 1], C: Points[start + 2], D: Points[start + 3])
+               let curve = new CubicBezierSegment(At(start), At(start + 1), At(start + 2), At(start + 3))
+               let samples = int.Max(2, samplesPerSpan.IfNone(() => Segments(curve)))
                from step in Enumerable.Range(1, samples)
-               let t = step / (float)samples
-               let u = 1f - t
-               select u * u * u * control.A + 3f * u * u * t * control.B + 3f * u * t * t * control.C + t * t * t * control.D,
+               let point = step == samples ? curve.End : curve[step / (double)samples]
+               select new Vector2((float)point.X, (float)point.Y),
         ];
+
+        Microsoft.Msagl.Core.Geometry.Point At(int index) => new(Points[index].X, Points[index].Y);
+
+        int Segments(CubicBezierSegment curve) {
+            double acceleration = double.Max(curve.SecondDerivative(0d).Length, curve.SecondDerivative(1d).Length);
+            double tolerance = double.Max(double.Min(HitWidth, 1d) * 0.5d, acceleration * (float.BitIncrement(1f) - 1f));
+            return int.CreateSaturating(double.Ceiling(double.Sqrt(acceleration / (8d * tolerance))));
+        }
     }
 
     public float DistanceTo(Vector2 point)
@@ -71,7 +76,7 @@ internal sealed class WireRouter(Seq<PlacedPort> ports, Seq<(Key Owner, SKRect B
         internal Seq<Vector2> Stops {
             get {
                 Seq<Vector2> stated = [.. Wire.Waypoints.Filter(Figure.Placeable), End.At];
-                return stated.Fold(Seq(Start.At), (stops, at) => stops.Last.Exists(last => Vector2.Distance(last, at) <= Clearance / 1024f) ? stops : stops.Add(at));
+                return stated.Fold(Seq(Start.At), static (stops, at) => stops[^1] == at ? stops : stops.Add(at));
             }
         }
 
@@ -81,9 +86,9 @@ internal sealed class WireRouter(Seq<PlacedPort> ports, Seq<(Key Owner, SKRect B
     }
 
     private readonly Lock _gate = new();
-    private readonly HashMap<PortKey, PlacedPort> _byKey = toHashMap(ports.Map(static port => (port.Key, port)));
+    internal HashMap<PortKey, PlacedPort> Ports { get; } = toHashMap(ports.Map(static port => (port.Key, port)));
     private readonly SpatialIndex<Key> _obstacles = SpatialIndex.Of(obstacles.Map(static box => (box.Bounds, box.Owner)));
-    private readonly Dictionary<(bool Avoids, float Clearance), (RectilinearEdgeRouter Router, HashMap<PortKey, FloatingPort> Ends)> _routers = [];
+    private readonly Dictionary<(bool Avoids, float Clearance, float Width), (RectilinearEdgeRouter Router, HashMap<PortKey, FloatingPort> Ends)> _routers = [];
 
     // --- [ROUTES]
 
@@ -99,8 +104,8 @@ internal sealed class WireRouter(Seq<PlacedPort> ports, Seq<(Key Owner, SKRect B
 
         Option<Course> Plotted(Wire wire) {
             (float clearance, float hitWidth) = layout.WireSize(wire);
-            return from start in _byKey.Find(wire.From)
-                   from end in pointer.Map(at => start with { At = at, Outward = Normalized(start.At - at, -start.Outward) }) || _byKey.Find(wire.To)
+            return from start in Ports.Find(wire.From)
+                   from end in pointer.Map(at => start with { At = at, Outward = Normalized(start.At - at, -start.Outward) }) || Ports.Find(wire.To)
                    select new Course(wire, wire.Routing.IfNone(layout.Routing), start, end, pointer, clearance, hitWidth);
         }
     }
@@ -142,22 +147,22 @@ internal sealed class WireRouter(Seq<PlacedPort> ports, Seq<(Key Owner, SKRect B
                 Cornered(group.Key.Avoids, group.Key.Clearance, toSeq(group).Strict(), token)
                     .Partition(path => !group.Key.Avoids || IsClear(path.Points, path.Course.Pointer));
             (Seq<Course> narrower, Seq<Course> refused) = blocked.Map(static path => path.Course with { Clearance = path.Course.Clearance * 0.5f })
-                .Partition(static course => course.Clearance >= course.HitWidth * 0.5f);
+                .Partition(static course => course.Clearance > 0f && course.Clearance >= course.HitWidth * 0.5f);
             return clear.Map(static path => path.Course.Drawn(path.Points, cubic: false)) + Squared(narrower, token)
                 + refused.Map(static course => course.Refused(GraphReason.Blocked));
         }).Strict();
 
     private Seq<(Course Course, Seq<Vector2> Points)> Cornered(bool avoids, float clearance, Seq<Course> courses, CancellationToken token) {
         lock (_gate) {
-            if (!_routers.TryGetValue((avoids, clearance), out (RectilinearEdgeRouter Router, HashMap<PortKey, FloatingPort> Ends) cached)) {
-                cached = Built(avoids, clearance);
-                _routers.Add((avoids, clearance), cached);
+            float width = courses.Max(static course => course.HitWidth);
+            if (!_routers.TryGetValue((avoids, clearance, width), out (RectilinearEdgeRouter Router, HashMap<PortKey, FloatingPort> Ends) cached)) {
+                cached = Built(avoids, clearance, width);
+                _routers.Add((avoids, clearance, width), cached);
             }
 
             (RectilinearEdgeRouter router, HashMap<PortKey, FloatingPort> ends) = cached;
             Seq<(Course Course, Seq<(Vector2 To, EdgeGeometry Edge)> Legs)> plans = courses.Map(course => (course, Legs(course))).Strict();
             Seq<EdgeGeometry> edges = plans.Bind(static plan => plan.Legs.Map(static leg => leg.Edge)).Strict();
-            router.EdgeSeparation = courses.Fold(0f, static (widest, course) => float.Max(widest, course.HitWidth));
             edges.Iter(router.AddEdgeGeometryToRoute);
             try {
                 if (!edges.IsEmpty)
@@ -200,11 +205,10 @@ internal sealed class WireRouter(Seq<PlacedPort> ports, Seq<(Key Owner, SKRect B
             return !_obstacles.QueryEntries(span).Exists(entry => entry.Bounds.IntersectsWith(span) && !pointer.Exists(at => entry.Bounds.Contains(at)));
         });
 
-    private (RectilinearEdgeRouter Router, HashMap<PortKey, FloatingPort> Ends) Built(bool avoids, float clearance) {
-        (_, float hitWidth) = layout.WireSize();
+    private (RectilinearEdgeRouter Router, HashMap<PortKey, FloatingPort> Ends) Built(bool avoids, float clearance, float hitWidth) {
         Seq<(Key Owner, Shape Shape)> boxes = !avoids ? [] : obstacles.Map(static box => (box.Owner, new Shape(CurveFactory.CreateRectangle(
             new Rectangle(box.Bounds.Left, box.Bounds.Top, box.Bounds.Right, box.Bounds.Bottom))))).Strict();
-        HashMap<Key, Shape> owned = boxes.Fold(HashMap<Key, Shape>(), static (map, box) => map.TryAdd(box.Owner, box.Shape));
+        HashMap<Key, Shape> owned = toHashMap(boxes);
         Seq<(PortKey Key, Shape Shape, FloatingPort End)> ends = ports.Map(port => {
             Shape shape = avoids ? owned[port.Owner] : new Shape(Inward(port, hitWidth));
             FloatingPort end = new(Inward(port, hitWidth / 256f), new(port.At.X, port.At.Y));

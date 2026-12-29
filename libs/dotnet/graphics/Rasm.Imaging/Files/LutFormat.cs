@@ -87,14 +87,13 @@ public sealed partial class LutFormat {
         let head = $"{CspLut}\n{(parts.Lattice.IsSome ? Csp3D : Csp1D)}\n\n{MetadataBegin}\n{name}\n{MetadataEnd}\n\n"
         select Seq(0, 1, 2).Bind(channel => {
             (float low, float high) = (bounds.Low[channel], bounds.High[channel]);
-            (float[] inputs, float[] outputs) = parts.Curve.Filter(_ => parts.Lattice.IsSome).Match(
-                Some: shaper => (
-                    Generate.LinearSpacedMap(shaper.Length, shaper.DomainMinimum[channel], shaper.DomainMaximum[channel], static value => (float)value),
-                    System.Array.ConvertAll(shaper.Channel(channel).ToArray(), value => (value - low) / (high - low))),
-                None: () => ([low, high], [0f, 1f]));
+            (float[] inputs, Func<int, float> output) = parts.Curve.Filter(_ => parts.Lattice.IsSome).Match<(float[], Func<int, float>)>(
+                Some: shaper => (Generate.LinearSpacedMap(shaper.Length, shaper.DomainMinimum[channel], shaper.DomainMaximum[channel], static value => (float)value),
+                    at => (shaper.Data[3 * at + channel] - low) / (high - low)),
+                None: () => ([low, high], static at => at));
             return Seq(
                 new Section(string.Create(CultureInfo.InvariantCulture, $"{(channel is 0 ? head : "")}{inputs.Length}\n"), inputs.Length, inputs.Length, at => inputs[at]),
-                new Section("", outputs.Length, outputs.Length, at => outputs[at]));
+                new Section("", inputs.Length, inputs.Length, output));
         })
         + (parts.Lattice.Map(static lattice => Section.Of(string.Create(CultureInfo.InvariantCulture, $"\n{lattice.Size} {lattice.Size} {lattice.Size}\n"), lattice))
             | parts.Curve.Map(static curve => Section.Of(string.Create(CultureInfo.InvariantCulture, $"\n{curve.Length}\n"), curve))).ToSeq(), shaped: true);
@@ -240,9 +239,8 @@ public sealed partial class LutFormat {
            from stated in (
                    scan.Stated(Version, static value => value is "1" ? Some(unit) : None),
                    scan.Stated(From, Interval),
-                   scan.Stated(Length, Single<int>).Bind(static length => length.ToFin(Fault.Of(ImagingReason.Missing, Length))),
-                   scan.Stated(Components, static value => Single<int>(value).Filter(static width => width is 1 or 2 or 3))
-                       .Bind(static width => width.ToFin(Fault.Of(ImagingReason.Missing, Components))))
+                   scan.Required(Length, Single<int>),
+                   scan.Required(Components, static value => Single<int>(value).Filter(static width => width is 1 or 2 or 3)))
                .Apply(static (_, domain, length, width) => (Domain: domain.IfNone(s_unitDomain), Length: length, Width: width))
                .As()
            from rows in scan.Table(0, stated.Width, stated.Length)
@@ -317,7 +315,7 @@ public sealed partial class LutFormat {
            let ramp = Quantized(parts.Curve.Match(Some: static curve => curve.Channel(0).ToArray(),
                None: () => Generate.LinearSpacedMap(lattice.Size, 0d, 1d, static value => (float)value)), mesh)
            where parts.Curve.IsNone || Inferred(TensorPrimitives.Max(ramp)) == Some(OutputDepth.UInt16.Bits)
-           let codes = Quantized(Transposed(lattice.Data.ToArray(), lattice.Size, 1f), depth.Levels)
+           let codes = Quantized(Transposed(lattice.Data, lattice.Size), depth.Levels)
            select Seq(
                new Section(legible.IsSome ? "" : string.Create(CultureInfo.InvariantCulture, $"{Mesh} {int.Log2(lattice.Size - 1)} {depth.Bits}\n"),
                    ramp.Length, ramp.Length, at => ramp[at]),
@@ -398,12 +396,12 @@ public sealed partial class LutFormat {
                 from rows in scan.Table(0, width, Cubed(mesh.Size))
                 from counted in Fault.Unless(!numbered || Enumerable.Range(0, rows.Length / width).All(row => rows[width * row] == row), ImagingReason.Malformed, key)
                 let colors = numbered ? Rows(rows.Length / width, (row, channel) => rows[width * row + 1 + channel]) : rows
-                from table in Lattice(mesh.Size, Ordered(colors, mesh.Size, redFirst, 1f / mesh.Peak), s_unitDomain)
+                from table in Lattice(mesh.Size, Scaled(redFirst ? colors : Transposed(colors, mesh.Size), 1f / mesh.Peak), s_unitDomain)
                 select ColorTransform.Of(mesh.Before.ToSeq().Add(table)),
             (table, name) =>
                 from lattice in UnitLattice(table)
                 where levels.IsNone || !lattice.Data.ContainsAnyExceptInRange(0f, 1f)
-                let ordered = Ordered(lattice.Data.ToArray(), lattice.Size, redFirst, 1f)
+                let ordered = redFirst ? lattice.Data.ToArray() : Transposed(lattice.Data, lattice.Size)
                 let values = levels.Map(held => Quantized(ordered, held)).IfNone(ordered)
                 select Seq(new Section(head(name, lattice.Size), values.Length / 3 * width, width,
                     at => (Row: at / width, Column: at % width + 3 - width) switch { (var row, < 0) => row, var (row, column) => values[3 * row + column] })));
@@ -417,8 +415,6 @@ public sealed partial class LutFormat {
             from codes in scan.Required("out", static text => Single<int>(text).Filter(static count => count >= 2))
             select (size, codes - 1f, Option<ColorTransform>.None),
             static (_, size) => string.Create(CultureInfo.InvariantCulture, $"channel 3d\nin {Cubed(size)}\nout {ushort.MaxValue + 1}\nformat lut\nvalues red green blue\n"), numbered: true);
-
-    private static float[] Ordered(float[] values, int edge, bool redFirst, float scale) => redFirst ? Scaled(values, scale) : Transposed(values, edge, scale);
 
     private static float[] Scaled(float[] values, float scale) {
         TensorPrimitives.Multiply(values, scale, values);
@@ -435,7 +431,7 @@ public sealed partial class LutFormat {
            from bytes in Optional(lut.Element("data")).ToFin(Fault.Of(ImagingReason.Missing, "data"))
                .Bind(static held => Try.lift(() => Convert.FromHexString(Unquoted(held.Value))).Run().MapFail(static error => Fault.Of(ImagingReason.Malformed, "data", inner: error)))
            from complete in Fault.Unless(bytes.Length == 3 * sizeof(float) * Cubed(size), ImagingReason.Miscounted, (bytes.Length, size))
-           from table in Lattice(size, MemoryMarshal.Cast<byte, float>(bytes).ToArray(), s_unitDomain)
+           from table in Lattice(size, bytes.AsMemory().Cast<byte, float>(), s_unitDomain)
            select table;
 
     private static string Unquoted(string text) => string.Concat(text.Where(static letter => letter is not '"' && !char.IsWhiteSpace(letter)));
@@ -647,12 +643,11 @@ public sealed partial class LutFormat {
 
     internal static float[] Rows(int length, Func<int, int, float> value) => [.. Enumerable.Range(0, 3 * length).Select(at => value(at / 3, at % 3))];
 
-    internal static float[] Transposed(float[] values, int edge, float scale) {
+    internal static float[] Transposed(ReadOnlySpan<float> values, int edge, float scale = 1f) {
         float[] reordered = GC.AllocateUninitializedArray<float>(values.Length);
-        _ = Parallel.For(0, edge * edge, run => MemoryMarshal.Cast<float, Vector3>(values.AsSpan()).AsSpan2D(edge, edge * edge).GetColumn(run % edge * edge + run / edge)
-            .CopyTo(MemoryMarshal.Cast<float, Vector3>(reordered.AsSpan(3 * run * edge, 3 * edge))));
-        TensorPrimitives.Multiply(reordered, scale, reordered);
-        return reordered;
+        ReadOnlyTensorSpan<Vector3> cube = new(MemoryMarshal.Cast<float, Vector3>(values), [edge, edge, edge], [1, edge, (nint)edge * edge]);
+        cube.FlattenTo(MemoryMarshal.Cast<float, Vector3>(reordered.AsSpan()));
+        return scale is 1f ? reordered : Scaled(reordered, scale);
     }
 
     // --- [TEXT]

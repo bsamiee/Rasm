@@ -22,7 +22,7 @@ namespace Rasm.Materials.Metal;
 
 // --- [LAMPS]
 
-[SupportedOSPlatform("macos26.0")]
+[SupportedOSPlatform("macos27.0")]
 public sealed record SceneLamp(EffectLamp Lamp) {
     public Option<Picture> Picture { get; init; }
     public Option<Picture> Profile { get; init; }
@@ -31,7 +31,7 @@ public sealed record SceneLamp(EffectLamp Lamp) {
     public static implicit operator SceneLamp(EffectLamp lamp) => new(lamp);
 }
 
-[SupportedOSPlatform("macos26.0")]
+[SupportedOSPlatform("macos27.0")]
 public sealed record SceneMask(LampMask Mask) {
     public Option<Picture> Picture { get; init; }
 
@@ -40,7 +40,7 @@ public sealed record SceneMask(LampMask Mask) {
 
 // --- [SURROUNDINGS]
 
-[SupportedOSPlatform("macos26.0")]
+[SupportedOSPlatform("macos27.0")]
 public closed record SceneSurroundings {
     public sealed record Backdrop(Studio Light) : SceneSurroundings {
         public static Backdrop Even(Vector3 radiance) => new(LightingSetup.Unlit.Room with { Sky = radiance, Ground = 1f });
@@ -59,7 +59,7 @@ public closed record SceneSurroundings {
     }
 }
 
-[SupportedOSPlatform("macos26.0")]
+[SupportedOSPlatform("macos27.0")]
 public sealed record SceneLighting(SceneSurroundings Surroundings, params Seq<SceneLamp> Lamps) {
     public static Seq<Preset<SceneLighting>> Presets { get; } = LightingSetup.Presets.Map(static preset => preset.Map(static setup => Of(setup))).Strict();
 
@@ -110,7 +110,7 @@ public sealed record SceneLighting(SceneSurroundings Surroundings, params Seq<Sc
         };
 }
 
-[SupportedOSPlatform("macos26.0")]
+[SupportedOSPlatform("macos27.0")]
 internal sealed unsafe class NativeLighting : IDisposable {
     private delegate Fin<T> RigCall<T>(material_light_sources* rig);
 
@@ -189,7 +189,7 @@ internal sealed unsafe class NativeLighting : IDisposable {
                     masks = new() { first = pins.Of<shading_light_mask>(masks.ToArray()), count = (uint)masks.Count },
                     emitters = new() { first = pins.Of<shading_lamp>(emitters), count = (uint)emitters.Length },
                     gain = rig.Gain, size = rig.Unit.Map(static unit => (float)unit.Meters).IfNone(0f), side = rig.Side.IfNone(0u), filtered_side = rig.FilteredSide.IfNone(0u),
-                }).Bind(shared => call(pins.Of<material_light_sources>(new[] { shared })));
+                }).Bind(shared => call(pins.Of<material_light_sources>(shared)));
 
         Fin<material_surroundings> Map(SceneSurroundings scene) => scene switch {
             SceneSurroundings.Backdrop backdrop => new material_surroundings { backdrop = backdrop.Light.Parameters(), gain = rig.Gain, enabled = 1 },

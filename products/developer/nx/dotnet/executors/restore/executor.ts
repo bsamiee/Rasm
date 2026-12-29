@@ -56,7 +56,7 @@ const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, 
     const directory = NxWorkspace.dataDirectory(root, 'msbuild');
     const record = join(directory, 'restored.json');
     yield* NxRuntime.lock(`${record}.lock`);
-    const sdk = yield* MsbuildAnalyzer.sdkVersion(root);
+    const { version, cli } = yield* MsbuildAnalyzer.sdk(root);
     const restored = Option.getOrElse(Option.flatMap(yield* NxWorkspace.readOptional(record), decodeRestored), Record.empty<string, string>);
     const planned = Record.values(taskGraph?.tasks ?? {}).map(Struct.get('target'));
     const own = projectName === undefined ? planned : [{ project: projectName, configuration: configurationName }];
@@ -73,7 +73,7 @@ const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, 
         ({ inputs }: ReturnType<typeof find>[string]) => {
             const files = inputs.filter(Predicate.isString).map((input) => [input, hashes.getOrInsertComputed(input, () => hashFile(resolve(root, input.replace('{workspaceRoot}/', '').replaceAll('\\', ''))))]);
             const environment = inputs.flatMap((input) => (!Predicate.isString(input) && 'env' in input ? [[input.env, process.env[input.env]]] : []));
-            return hashObject([sdk, files, environment]);
+            return hashObject([version, files, environment]);
         };
     const current = read();
     const pending = (rows: ReturnType<typeof find>) =>
@@ -86,12 +86,12 @@ const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, 
     const needed = Array.flatMapNullishOr(Record.values(rows), ({ subject }) => subject.workloads);
     const workloads = { ids: Array.dedupe(needed.flatMap(Struct.get('ids'))), sources: Array.dedupe(needed.flatMap(Struct.get('sources'))), pins: Array.dedupe(needed.flatMap(Struct.get('pins'))) };
     const installed = Formatter.formatJson(workloads);
-    const pinned = hashObject([sdk, workloads.pins.map((file) => hashFile(resolve(root, file)))]);
+    const pinned = hashObject([version, workloads.pins.map((file) => hashFile(resolve(root, file)))]);
     const installs = workloads.ids.length > 0 && (words !== undefined || restored[installed] !== pinned);
     yield* installs
         ? Effect.scoped(
               Effect.flatMap(fs.makeTempDirectoryScoped(), (TMPDIR) =>
-                  runProcess(['dotnet', 'workload', 'install', ...workloads.ids, ...workloads.pins.flatMap((file) => ['--from-rollback-file', file]), ...workloads.sources.flatMap((source) => ['--source', source])], { cwd: root, env: { ...MsbuildAnalyzer.environment, TMPDIR }, stdout: 'inherit', stderr: 'inherit' }),
+                  runProcess([...cli, 'workload', 'install', ...workloads.ids, ...workloads.pins.flatMap((file) => ['--from-rollback-file', file]), ...workloads.sources.flatMap((source) => ['--source', source])], { cwd: root, env: { ...MsbuildAnalyzer.environment, TMPDIR }, stdout: 'inherit', stderr: 'inherit' }),
               ),
           )
         : Effect.void;
@@ -109,7 +109,7 @@ const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, 
                               files.map((path) => ({ path, buildConfiguration: UndefinedOr.map(configuration, (name) => ({ configuration: name })) })),
                           ),
                       );
-            yield* runProcess(['dotnet', 'restore', subject, ...(changed ? ['--force'] : []), ...(configuration === undefined ? [] : [`-p:Configuration=${configuration}`]), ...(words ?? [])], {
+            yield* runProcess([...cli, 'restore', subject, ...(changed ? ['--force'] : []), ...(configuration === undefined ? [] : [`-p:Configuration=${configuration}`]), ...(words ?? [])], {
                 cwd: resolve(root, SOLUTIONS.has(posix.extname(project)) ? posix.dirname(project) : '.'),
                 env: MsbuildAnalyzer.environment,
                 stdout: 'inherit',

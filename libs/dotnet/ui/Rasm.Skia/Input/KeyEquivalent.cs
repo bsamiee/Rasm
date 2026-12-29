@@ -136,41 +136,36 @@ public sealed record ModifierConvention {
 
     internal bool ExtendsSelection(KeyModifiers modifiers) => Normalize(modifiers).Includes(Extend);
 
-    public string Format(KeyModifiers modifiers)
-        => string.Concat(Signs.Filter(sign => Normalize(modifiers).Includes(sign.Flag)).Map(static sign => sign.Sign));
+    public string Format(KeyModifiers modifiers) {
+        KeyModifiers normalized = Normalize(modifiers);
+        return string.Concat(Signs.Filter(sign => normalized.Includes(sign.Flag)).Map(static sign => sign.Sign));
+    }
 
     internal Option<(CaretDirection Direction, TextGranularity By, bool Extend)> TextMoveFor(InputAction act, KeyModifiers modifiers) {
         KeyModifiers normalized = Normalize(modifiers);
         return act.Toward.Map(toward => {
             bool horizontal = toward.Along == PhysicalAxis.Horizontal;
-            (CaretDirection arrow, CaretDirection reading) = (horizontal, toward.Sign > 0) switch {
-                (true, true) => (CaretDirection.Right, CaretDirection.Forward),
-                (true, false) => (CaretDirection.Left, CaretDirection.Backward),
-                (false, true) => (CaretDirection.Down, CaretDirection.Forward),
-                (false, false) => (CaretDirection.Up, CaretDirection.Backward),
-            };
+            CaretDirection arrow = toward.Sign > 0
+                ? toward.Along.Map(horizontal: CaretDirection.Right, vertical: CaretDirection.Down)
+                : toward.Along.Map(horizontal: CaretDirection.Left, vertical: CaretDirection.Up);
             (CaretDirection direction, TextGranularity by) = toward.Granularity.Map(
-                step: (arrow, (horizontal, normalized.Includes(Line), normalized.Includes(Word)) switch {
-                    (true, true, _) => TextGranularity.Line,
-                    (false, true, _) => TextGranularity.Document,
-                    (true, false, true) => TextGranularity.Word,
-                    (false, false, true) => TextGranularity.Paragraph,
-                    (_, false, false) => TextGranularity.Character,
-                }),
+                step: (arrow, Step(normalized, horizontal)),
                 page: (arrow, TextGranularity.Page),
-                end: (reading, horizontal && !normalized.Includes(KeyModifiers.Primary) ? TextGranularity.Line : TextGranularity.Document));
+                end: (toward.Sign > 0 ? CaretDirection.Forward : CaretDirection.Backward,
+                    horizontal && !normalized.Includes(KeyModifiers.Primary) ? TextGranularity.Line : TextGranularity.Document));
             return (direction, by, normalized.Includes(Extend));
         });
     }
 
-    internal TextEditCommand.Delete DeleteFor(KeyModifiers modifiers, bool forward) {
-        KeyModifiers normalized = Normalize(modifiers);
-        return new(forward ? CaretDirection.Forward : CaretDirection.Backward, (normalized.Includes(Line), normalized.Includes(Word)) switch {
-            (true, _) => TextGranularity.Line,
-            (false, true) => TextGranularity.Word,
+    internal TextEditCommand.Delete DeleteFor(KeyModifiers modifiers, bool forward)
+        => new(forward ? CaretDirection.Forward : CaretDirection.Backward, Step(Normalize(modifiers), horizontal: true));
+
+    private TextGranularity Step(KeyModifiers normalized, bool horizontal)
+        => (normalized.Includes(Line), normalized.Includes(Word)) switch {
+            (true, _) => horizontal ? TextGranularity.Line : TextGranularity.Document,
+            (false, true) => horizontal ? TextGranularity.Word : TextGranularity.Paragraph,
             (false, false) => TextGranularity.Character,
-        });
-    }
+        };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

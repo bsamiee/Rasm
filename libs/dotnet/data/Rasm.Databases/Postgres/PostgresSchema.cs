@@ -83,7 +83,7 @@ internal sealed class PostgresSchema(Seq<TablePlan> tables, PostgresAddress addr
     internal static PostgresqlObjectName Raiser(PostgresAddress address) => new(address.DatabaseSchema, "raise_notices", SchemaUtils.IdentifierUsage.Function);
 
     private static Function Raising(PostgresAddress address) {
-        string channel = SqlCheck.Literal(PostgresSources.Channel(address));
+        string channel = SqlCheck.Literal(address.Channel);
         string body = $$"""
             CREATE OR REPLACE FUNCTION {{Raiser(address)}}() RETURNS trigger LANGUAGE plpgsql AS $function$
             DECLARE scope text; body text;
@@ -175,7 +175,7 @@ internal sealed class PostgresSchema(Seq<TablePlan> tables, PostgresAddress addr
     }
 
     internal ILookup<CheckPhase, string> Checks(Instant at, string database, ISchemaObject[] declared) {
-        string feed = PostgresSources.Channel(address);
+        string feed = address.Channel;
         Seq<SqlCheck> checks = [
             .. Tables.Bind(table => table.Periods(at).Ahead),
             .. Tables.Bind(static table => table.Checks),

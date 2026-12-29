@@ -84,13 +84,13 @@ internal static class ComputeJson {
     internal static Fin<byte[]> Written(object value, int rhinoVersion)
         => Try.lift(() => JsonSerializer.SerializeToUtf8Bytes(value, Options(rhinoVersion))).Run().MapFail(error => Fault.Of(RhinoReason.Unwritable, value.GetType(), inner: error));
 
-    internal static int Release(object? value)
-        => value switch {
+    internal static int Release(IEnumerable<object?> values)
+        => values.Aggregate(0, static (release, value) => int.Max(release, value switch {
             RhinoArchive { Version: var version } => version < 50 ? version : version / 10,
-            IEnumerable<RhinoArchive> archives => archives.Max(static archive => (int?)Release(archive)) ?? 0,
-            object?[] many => many.Max(static item => (int?)Release(item)) ?? 0,
+            object?[] nested => Release(nested),
+            IEnumerable<RhinoArchive> archives => Release(archives),
             _ => 0,
-        };
+        }));
 
     // --- [READING]
 

@@ -34,7 +34,7 @@ public sealed class ThrowingFactoryRule() : CompilationStartAnalyzer(Descriptors
             "M:System.IUtf8SpanParsable`1.Parse(System.ReadOnlySpan{System.Byte},System.IFormatProvider)");
         private readonly ConcurrentDictionary<INamedTypeSymbol, bool> _validations = new(SymbolEqualityComparer.Default);
         private readonly ConcurrentDictionary<INamedTypeSymbol, BigInteger?> _minimums = new(SymbolEqualityComparer.Default);
-        private readonly NonnegativeValues _bounds = host.Table(static start => new NonnegativeValues(start));
+        private readonly NonnegativeValues _bounds = NonnegativeValues.For(host);
 
         internal bool Accepts(IOperation operation, INamedTypeSymbol owner, DataFlow flow, CancellationToken token)
             => operation is IInvocationOperation { Arguments: [{ Value: var value }] } && IsInSource(owner)
@@ -83,7 +83,7 @@ public sealed class ThrowingFactoryRule() : CompilationStartAnalyzer(Descriptors
             => _validations.GetOrAdd(owner.OriginalDefinition, type => IsInSource(type)
                 ? GetMethods(type, ThinktectureSymbols.ValidationHookName).Any(hook => hook.PartialImplementationPart is { Parameters: [var error, ..] } implementation
                     && _generated.ValidationHook(implementation) is not null && host.Declaration(implementation, token) is { } body
-                    && body.Descendants(static operation => operation is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).Any(operation => operation switch {
+                    && body.Descendants(InSameFunction).Any(operation => operation switch {
                         IThrowOperation => true,
                         IInvocationOperation { TargetMethod: var called } => Raises(called),
                         ISimpleAssignmentOperation { Target: var target, Value: var value } when IsSame(Variable(target), error) => !IsNullConstant(value),
@@ -101,7 +101,7 @@ public sealed class ThrowingFactoryRule() : CompilationStartAnalyzer(Descriptors
         if (generated.ValueObjectAttribute is null) return [];
 
         Raisers raisers = host.Table(static start => new Raisers(start));
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        LanguageExtSymbols package = LanguageExtSymbols.For(host);
         ImmutableArray<ISymbol> sequenceConstructors = host.Members(
             "O:LanguageExt.Prelude.Seq", "O:LanguageExt.Prelude.List",
             "O:System.Collections.Immutable.ImmutableArray.Create", "O:System.Collections.Immutable.ImmutableList.Create",

@@ -35,6 +35,7 @@ public static class SkyLighting {
     private sealed record Shine(PixelFrame Around, Seq<EffectLamp.Distant> Lamps, float Exposed);
 
     private const int Fine = 2_048;
+    internal const float Facing = 3.2f;
 
     private static readonly ContentData<Sky> s_weather = new(new Guid(0x0d0a8f8b, 0x0af2, 0x405c, 0xac, 0xf2, 0x37, 0x7a, 0x49, 0xaf, 0xcd, 0x92), (JsonTypeInfo<Sky>)EffectCatalog.Standard.Info.Options.GetTypeInfo(typeof(Sky)));
 
@@ -158,7 +159,6 @@ public static class SkyLighting {
            select (file, Strength(gain * shine.Lamps.Head.Map(static lamp => Luminous(Falling(lamp))).IfNone(0f), moment.Sun, gamma), shown);
 
     private static double Strength(float falling, Color color, float gamma) {
-        const float Facing = 3.2f;
         Color4f light = Color4f.ApplyGamma(new Color4f(color), gamma);
         float whole = Facing * Luminous(new Vector3(light.R, light.G, light.B));
         return whole > 0f ? falling / whole : 0d;

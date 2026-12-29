@@ -31,14 +31,11 @@ public sealed partial class MaterialOrigin {
 internal sealed record MaterialValue<T>(Func<T, Seq<double>> Lanes, Func<Seq<double>, Option<T>> Of) where T : notnull {
     internal bool Counts { get; init; }
 
-    internal Option<Driven<T>> In(MaterialStep step, string path)
-        => from numbers in step.Numbers(path)
-           from value in Of(numbers.Lanes)
-           select new Driven<T>(value) {
-               Followed = (numbers.Curves.Filter(static curve => curve.InUse) + numbers.Curves.Filter(static curve => !curve.InUse))
-                   .Map(curve => new Following<T>(curve.Driver, Response(curve))).Strict(),
-               Follows = numbers.Curves.Exists(static curve => curve.InUse),
-           };
+    internal Option<Driven<T>> In(StepNumbers numbers)
+        => Of(numbers.Lanes).Map(value => new Driven<T>(value) {
+            Followed = numbers.Curves.Map(curve => new Following<T>(curve.Driver, Response(curve))).Strict(),
+            Follows = numbers.Curves.Head.Exists(static curve => curve.InUse),
+        });
 
     internal Response<T> Response(StepCurve curve)
         => new(curve.Knots.Choose(knot => Of(knot.Value).Map(value => new Knot<T>(knot.At, value))).Strict()) { Blend = curve.Blend, Measure = curve.Measure };
@@ -47,9 +44,9 @@ internal sealed record MaterialValue<T>(Func<T, Seq<double>> Lanes, Func<Seq<dou
 
     internal Option<MaterialDesign> Unset(MaterialDesign design, string step, string path, T wanted)
         => from now in design.Step(step)
-           where now.Standard(path).Bind(lanes => Of(lanes)) == Some(wanted)
+           where now.Standard(path).Bind(Of) == Some(wanted)
            from back in design.Edit(MaterialEdit.Remove(MaterialPath.Joined(step, path))).ToOption()
-           where back.Step(step).Bind(held => In(held, path)) == Some(new Driven<T>(wanted))
+           where back.Step(step).Bind(held => held.Numbers(path)).Bind(In) == Some(new Driven<T>(wanted))
            select back;
 
     internal MaterialEdit Set(string place, T value) => Counts ? MaterialEdit.Json(place, () => Json(value)) : MaterialEdit.Set(place, Lanes(value));
@@ -102,11 +99,11 @@ public sealed class MaterialControl<T> where T : unmanaged {
             Write = Some<Func<MaterialDesign, T, Fin<MaterialDesign>>>((design, value) =>
                 (from held in Held(design)
                  from own in _value
-                 where own.In(held.Step, held.Path).Exists(static driven => driven.Followed.IsEmpty)
+                 where held.Step.Numbers(held.Path).Exists(static numbers => numbers.Curves.IsEmpty)
                  from back in own.Unset(design, Step, held.Path, value)
                  select back).Match(
                     Some: static back => back,
-                    None: () => design.Edit(Read(design).Filter(_ => _value.IsNone).Match(Some: held => Between(held, value), None: () => Set(value))))),
+                    None: () => design.Edit(_value.IsSome ? Set(value) : Read(design).Match(Some: held => Between(held, value), None: () => Set(value))))),
         };
 
     public Seq<MaterialPreset> Presets => _listing.Presets<T>();
@@ -122,10 +119,11 @@ public sealed class MaterialControl<T> where T : unmanaged {
 
     // --- [READING]
 
-    public Option<T> Read(MaterialDesign design) => In(design).Map(static held => held.Value);
+    public Option<T> Read(MaterialDesign design)
+        => Held(design).Bind(held => _value.Match(Some: value => held.Step.Lanes(held.Path).Bind(value.Of), None: () => held.Step.Record<T>(held.Path)));
 
     public Option<Driven<T>> In(MaterialDesign design)
-        => Held(design).Bind(held => _value.Match(Some: value => value.In(held.Step, held.Path), None: () => held.Step.Record<T>(held.Path).Map(static record => new Driven<T>(record))));
+        => Held(design).Bind(held => _value.Match(Some: value => held.Step.Numbers(held.Path).Bind(value.In), None: () => held.Step.Record<T>(held.Path).Map(static record => new Driven<T>(record))));
 
     public Option<T> Standard(MaterialDesign design)
         => Held(design).Bind(held => _value.Match(Some: value => held.Step.Standard(held.Path).Bind(value.Of), None: () => held.Step.Usual<T>(held.Path)));
@@ -162,7 +160,7 @@ public sealed class MaterialControl<T> where T : unmanaged {
     // --- [EDITS]
 
     public MaterialEdit Set(T value)
-        => At(place => _value.Match(Some: held => held.Set(place, value), None: () => MaterialEdit.Of(new Change.Node(place, typeof(T), _name, [.. MaterialPath.Bytes(value)]))));
+        => At(place => _value.Match(Some: held => held.Set(place, value), None: () => MaterialEdit.Of(new Change.Node(place, typeof(T), _name, [.. MaterialPath.Bytes(in value)]))));
 
     public MaterialEdit Set(Driven<T> value) => Driving((place, held) => held.Set(place, value));
 
@@ -173,7 +171,7 @@ public sealed class MaterialControl<T> where T : unmanaged {
     public MaterialEdit Set(PixelFrame picture) => At(place => MaterialEdit.Set(place, picture));
 
     public MaterialEdit Follow(string field, params ReadOnlySpan<(double At, T Value)> knots)
-        => Follow(field, new Response<T>(toSeq(knots.ToArray()).Map(static knot => new Knot<T>(knot.At, knot.Value)).Strict()));
+        => Follow(field, new Response<T>(Seq(knots).Map(static knot => new Knot<T>(knot.At, knot.Value)).Strict()));
 
     public MaterialEdit Follow(string field, Response<T> response, Option<FieldLane> lane = default, FieldReach reach = default)
         => Driving((place, held) => MaterialEdit.Stated(place, held.Followed(Some((field, lane, reach)), response)));
@@ -191,7 +189,7 @@ public sealed class MaterialControl<T> where T : unmanaged {
 
     private MaterialEdit Between(T start, T end)
         => _listing.Record(typeof(T).Name).ToSeq().Bind(_listing.Places).Filter(static place => !place.IsList)
-            .Choose(place => from before in place.Read(MaterialPath.Bytes(start)) from after in place.Read(MaterialPath.Bytes(end)) where before != after select (place.Path, Lanes: toSeq(after)))
+            .Choose(place => from before in place.Read(MaterialPath.Bytes(in start)) from after in place.Read(MaterialPath.Bytes(in end)) where before != after select (place.Path, Lanes: after))
             .Fold(MaterialEdit.Empty, (held, change) => held + At(place => MaterialEdit.Set($"{place}.{change.Path}", change.Lanes)));
 }
 
@@ -221,10 +219,15 @@ public sealed class MaterialRows {
     public MaterialControl<TRow> Row<TRow>(string row) where TRow : unmanaged
         => new(_listing, Step, _path.Map(path => row.StartsWith('[') ? path + row : $"{path}.{row}"), Some(row).Filter(static name => !name.StartsWith('[')));
 
-    public MaterialEdit Set<TRow>(params ReadOnlySpan<TRow> rows) where TRow : unmanaged => Filled(toSeq(rows.ToArray()).Map(static row => (Option<string>.None, row)).Strict());
+    public MaterialControl<TRow> Row<TRow>(long index) where TRow : unmanaged
+        => new(_listing, Step, _path.Map(path => string.Create(CultureInfo.InvariantCulture, $"{path}[{index}]")), None);
+
+    public static string Entry(Option<string> name, int index) => name.IfNone(() => string.Create(CultureInfo.InvariantCulture, $"[{index}]"));
+
+    public MaterialEdit Set<TRow>(params ReadOnlySpan<TRow> rows) where TRow : unmanaged => Filled(Seq(rows).Map(static row => (Option<string>.None, row)).Strict());
 
     public MaterialEdit Set<TRow>(params ReadOnlySpan<(string Name, TRow Row)> rows) where TRow : unmanaged
-        => Filled(toSeq(rows.ToArray()).Map(static row => (Some(row.Name), row.Row)).Strict());
+        => Filled(Seq(rows).Map(static row => (Some(row.Name), row.Row)).Strict());
 
     public MaterialEdit Add<TRow>(string name, TRow row) where TRow : unmanaged => MaterialEdit.At(Place, place => StageStart.Of(row).Entered($"{place}[]", name));
 
@@ -241,13 +244,11 @@ public sealed class MaterialRows {
             return new(Key, Titled, design => Weighed(design, static (step, place) => step.Lanes(place))) {
                 Section = [Step],
                 Default = Some(Standard),
-                Write = Some<Func<MaterialDesign, Shares, Fin<MaterialDesign>>>((design, shares) => design.Edit(Standard(design).Map(static usual => usual.Weights) == Some(shares.Weights) ? Unweigh(shares.Rows.Count) : Weigh(shares))),
+                Write = Some<Func<MaterialDesign, Shares, Fin<MaterialDesign>>>((design, shares) => design.Edit(Standard(design).Map(static usual => usual.Weights) == Some(shares.Weights)
+                    ? Weighing(static (place, _) => MaterialEdit.Remove(place), shares.Weights) : Weigh(shares))),
             };
 
             Option<Shares> Standard(MaterialDesign design) => Weighed(design, static (step, place) => step.Standard(place));
-
-            MaterialEdit Unweigh(int count)
-                => Weighing(static (place, _) => MaterialEdit.Remove(place), toSeq(Enumerable.Repeat(0d, count)));
 
             Option<Shares> Weighed(MaterialDesign design, Func<MaterialStep, string, Option<Seq<double>>> read)
                 => from weight in Weight.ToOption()
@@ -278,7 +279,7 @@ public sealed class MaterialRows {
             from step in design.Step(Step)
             from letter in Letter.ToOption()
             from columns in step.Lanes(MaterialPath.Beside(path, Columns)).Bind(static lanes => lanes.Head)
-            let names = step.Names(MaterialPath.Beside(path, letter.List)).Map(MaterialPath.Called).Strict()
+            let names = step.Names(MaterialPath.Beside(path, letter.List)).Map(Entry).Strict()
             select new CellGrid<string>((int)columns, [.. step.Each(path, letter.Name).Map(number => MaterialLibrary.Text(names.At(int.Max(0, (int)number - 1)).Filter(_ => number > 0d)))])) {
             Section = [Step],
             Write = Some<Func<MaterialDesign, CellGrid<string>, Fin<MaterialDesign>>>((design, drawing) =>
@@ -368,14 +369,15 @@ internal static class MaterialValue {
     internal static MaterialValue<Seq<double>> Lanes(MaterialParameter.Valued parameter) => new(identity, static lanes => Some(lanes)) { Counts = Named(parameter) };
 
     internal static MaterialValue<Unicolour> Color(MaterialParameter.Color color)
-        => new(value => toSeq(color.To(value)), static lanes => lanes.Count >= 3 ? Some(MaterialParameter.Color.From(toArray(lanes))) : None);
+        => new(color.To, static lanes => lanes.Count >= 3 ? Some(MaterialParameter.Color.From(lanes)) : None);
 
-    internal static MaterialValue<MaterialCase> Case(MaterialParameter.Choice choice) => new(static held => [held.Value], lanes => choice.Cases.Find(held => Seq((double)held.Value) == lanes));
+    internal static MaterialValue<MaterialCase> Case(MaterialParameter.Choice choice)
+        => new(static held => [held.Value], lanes => lanes is [var value] ? choice.Cases.Find(held => held.Value == value) : None);
 
     internal static Option<MaterialValue<T>> Of<T>(MaterialPlace place) where T : unmanaged
         => from valued in place.Parameter is MaterialParameter.Valued held ? Some(held) : None
-           let count = place.Lane.IsSome ? 1 : int.Min(valued.Lanes, Unsafe.SizeOf<T>() / valued.Scalar.Size)
-           select new MaterialValue<T>(value => toSeq(valued.Read(MaterialPath.Bytes(value), count)), lanes => {
+           let count = int.Min(place.Lanes, Unsafe.SizeOf<T>() / valued.Scalar.Size)
+           select new MaterialValue<T>(value => valued.Read(MaterialPath.Bytes(in value), count), lanes => {
                T value = default;
                _ = valued.Write(lanes.Take(count).AsSpan(), MemoryMarshal.AsBytes(new Span<T>(ref value)));
                return value;
@@ -413,8 +415,6 @@ internal static class MaterialPath {
 
     // --- [ENTRIES]
 
-    internal static string Called(Option<string> name, int index) => name.IfNone(() => string.Create(CultureInfo.InvariantCulture, $"[{index}]"));
-
     internal static Option<int> Numbered(string name) => name switch {
         "" => Some(0),
         ['[', .. var index, ']'] => parseInt(index).Map(static at => at + 1),
@@ -425,7 +425,7 @@ internal static class MaterialPath {
 
     internal static bool Names<TRecord>(MaterialRecord record) where TRecord : unmanaged => string.Equals(record.Name, typeof(TRecord).Name, StringComparison.Ordinal);
 
-    internal static byte[] Bytes<T>(T value) where T : unmanaged => MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value)).ToArray();
+    internal static ReadOnlySpan<byte> Bytes<T>(in T value) where T : unmanaged => MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value));
 
     internal static Fin<MaterialPlace> Of<TStage, TControl>(MaterialListing listing, MaterialMember<TStage, TControl> member) where TStage : unmanaged where TControl : unmanaged {
         TStage stage = default;

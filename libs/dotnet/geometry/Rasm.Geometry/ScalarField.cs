@@ -9,6 +9,7 @@ namespace Rasm.Geometry;
 public enum Combination { Union, Intersection }
 
 public closed record ScalarField {
+    private const double GradientStep = 1e-6d;
 
     // --- [PRIMITIVES]
 
@@ -27,7 +28,7 @@ public closed record ScalarField {
             (var value, var gradient) => gradient.Norm switch { 0d => value, var norm => value / norm },
         };
 
-        public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d)
+        public override Vector3D<double> Gradient(Vector3D<double> point, double step = GradientStep)
             => Evaluate(point).Gradient is var gradient && gradient.IsFinite && gradient.IsNonZero ? gradient.Unit : gradient;
 
         private (double Value, Vector3D<double> Gradient) Evaluate(Vector3D<double> point) {
@@ -42,7 +43,7 @@ public closed record ScalarField {
 
         public override double Distance(Vector3D<double> point) => Value;
 
-        public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d) => default;
+        public override Vector3D<double> Gradient(Vector3D<double> point, double step = GradientStep) => default;
     }
 
     public sealed record HalfSpace : ScalarField {
@@ -54,7 +55,7 @@ public closed record ScalarField {
 
         public override double Distance(Vector3D<double> point) => (point / 2d - Origin / 2d).Dot(Normal) * 2d;
 
-        public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d) => Normal;
+        public override Vector3D<double> Gradient(Vector3D<double> point, double step = GradientStep) => Normal;
 
         [MethodShape]
         public static Fin<HalfSpace> Validated(Vector3D<double> origin, Vector3D<double> normal)
@@ -67,16 +68,9 @@ public closed record ScalarField {
 
         public override double Distance(Vector3D<double> point) => Extent.SignedDistance(point);
 
-        public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d) {
-            static double AxisSign(double coord, double max, double outside)
-                => outside > 0d ? coord > max ? outside : -outside : 0d;
-
+        public override Vector3D<double> Gradient(Vector3D<double> point, double step = GradientStep) {
             Vector3D<double> reach = Extent.Reach(point);
-            Vector3D<double> outside = reach.Upper(default);
-            Vector3D<double> exterior = new(
-                AxisSign(point.X, Extent.Max.X, outside.X),
-                AxisSign(point.Y, Extent.Max.Y, outside.Y),
-                AxisSign(point.Z, Extent.Max.Z, outside.Z));
+            Vector3D<double> exterior = point - point.Upper(Extent.Min).Lower(Extent.Max);
             Vector3D<double> center = Extent.Center;
             return exterior.Norm switch {
                 > 0d and < double.PositiveInfinity and var length => exterior / length,
@@ -92,8 +86,8 @@ public closed record ScalarField {
     }
 
     public sealed record Capsule : ScalarField {
-        private readonly Vector3D<double> _segment;
-        private readonly double _lengthSquared;
+        private readonly Vector3D<double> _axis;
+        private readonly double _length;
 
         public Vector3D<double> Start { get; }
 
@@ -103,19 +97,19 @@ public closed record ScalarField {
 
         private Capsule(Vector3D<double> start, Vector3D<double> end, double radius) {
             (Start, End, Radius) = (start, end, radius);
-            _segment = end - start;
-            _lengthSquared = _segment.Dot(in _segment);
+            _axis = (end - start).Direction;
+            _length = (end - start).Dot(in _axis);
         }
 
         internal override double Steepness => 1d;
 
         public override double Distance(Vector3D<double> point) => OffsetFromAxis(point).Norm - Radius;
 
-        public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d) => OffsetFromAxis(point).Direction;
+        public override Vector3D<double> Gradient(Vector3D<double> point, double step = GradientStep) => OffsetFromAxis(point).Direction;
 
         private Vector3D<double> OffsetFromAxis(Vector3D<double> point)
-            => _lengthSquared is > 0d and < double.PositiveInfinity
-                ? point - (Start + double.Clamp((point - Start).Dot(in _segment) / _lengthSquared, 0d, 1d) * _segment)
+            => _length is > 0d and < double.PositiveInfinity
+                ? point - (Start + double.Clamp((point - Start).Dot(in _axis) / _length, 0d, 1d) * (End - Start))
                 : point - Start;
 
         public override Option<Bounds> BoundsAt(double level = 0d) => Bounds.Of(Start.Lower(End), Start.Upper(End)).Inflated(Radius + double.Max(level, 0d)).ToOption();
@@ -144,7 +138,7 @@ public closed record ScalarField {
             return double.Hypot(double.Max(radial, 0d), double.Max(axial, 0d)) + double.Min(double.Max(radial, axial), 0d);
         }
 
-        public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d) {
+        public override Vector3D<double> Gradient(Vector3D<double> point, double step = GradientStep) {
             (Vector3D<double> offset, double radial, double axial, Vector3D<double> normal) = SectionAt(point - Base);
             Vector3D<double> radialDirection = offset.IsNonZero ? offset.Unit : default;
             return (radial > 0d && axial > 0d, radial >= axial) switch {
@@ -185,7 +179,7 @@ public closed record ScalarField {
             return double.Hypot(radial.Norm - Major, axial) - Minor;
         }
 
-        public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d) {
+        public override Vector3D<double> Gradient(Vector3D<double> point, double step = GradientStep) {
             (Vector3D<double> radial, double axial) = AxialOffset(point - Center, Axis);
             return ((radial.IsNonZero ? (radial.Norm - Major) * radial.Unit : default) + axial * Axis).Direction;
         }
@@ -221,7 +215,7 @@ public closed record ScalarField {
 
         public override double Distance(Vector3D<double> point) => -Field.Distance(point);
 
-        public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d) => -Field.Gradient(point, step);
+        public override Vector3D<double> Gradient(Vector3D<double> point, double step = GradientStep) => -Field.Gradient(point, step);
     }
 
     public sealed record Combined : ScalarField {
@@ -241,12 +235,13 @@ public closed record ScalarField {
         private Combined(Seq<ScalarField> operands, Combination combination, double blend) {
             (Operands, Combination, Blend) = (operands, combination, blend);
             bool united = combination is Combination.Union;
-            Seq<(ScalarField Field, Bounds Extent)> bounded = operands.Choose(static field => field.BoundsAt().Map(extent => (field, extent))).Strict();
+            Seq<(ScalarField Field, Option<Bounds> Extent)> fields = operands.Map(static field => (field, field.BoundsAt())).Strict();
+            Seq<(ScalarField Field, Bounds Extent)> bounded = fields.Choose(static row => row.Extent.Map(extent => (row.Field, extent))).Strict();
             Seq<(ScalarField Field, Bounds Extent)> leaves = united ? bounded.Filter(static row => row.Field.Steepness > 0d).Strict() : [];
             _tree = leaves.IsEmpty ? null : new FieldTree([.. leaves]);
-            _scanned = [.. united ? operands.Filter(static field => field.Steepness <= 0d || field.BoundsAt().IsNone) : operands];
-            Steepness = united && bounded.Count < operands.Count ? 0d
-                : bounded.Map(static row => row.Field.Steepness).Fold(bounded.IsEmpty ? 0d : double.PositiveInfinity, double.Min) / (united || bounded.Count < 2 ? 1d : double.Sqrt(3d));
+            _scanned = [.. united ? fields.Filter(static row => row.Field.Steepness <= 0d || row.Extent.IsNone).Map(static row => row.Field) : operands];
+            Steepness = bounded.IsEmpty || (united && bounded.Count < operands.Count) ? 0d
+                : bounded.Min(static row => row.Field.Steepness) / (united || bounded.Count < 2 ? 1d : double.Sqrt(3d));
             Lipschitz = operands.Map(static operand => operand.Lipschitz).Max(0d);
         }
 
@@ -280,7 +275,7 @@ public closed record ScalarField {
             return Sign * (overlap > 0d ? double.FusedMultiplyAdd(-0.25d * overlap, overlap / Blend, found.First) : found.First);
         }
 
-        public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d) {
+        public override Vector3D<double> Gradient(Vector3D<double> point, double step = GradientStep) {
             Nearest found = Measured(point);
             double share = Overlap(found) is > 0d and var overlap ? overlap / (2d * Blend) : 0d;
             Vector3D<double> near = found.Near?.Gradient(point, step) ?? default;
@@ -306,7 +301,7 @@ public closed record ScalarField {
 
         public override double Distance(Vector3D<double> point) => Field.Distance(point) - Amount.Distance(point);
 
-        public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d) => Field.Gradient(point, step) - Amount.Gradient(point, step);
+        public override Vector3D<double> Gradient(Vector3D<double> point, double step = GradientStep) => Field.Gradient(point, step) - Amount.Gradient(point, step);
 
         public override Option<Bounds> BoundsAt(double level = 0d) => Amount is Constant amount ? Field.BoundsAt(level + amount.Value) : None;
     }
@@ -318,7 +313,7 @@ public closed record ScalarField {
 
         public override double Distance(Vector3D<double> point) => double.Abs(Field.Distance(point)) - Thickness.Distance(point) / 2d;
 
-        public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d)
+        public override Vector3D<double> Gradient(Vector3D<double> point, double step = GradientStep)
             => (Field.Distance(point) >= 0d ? Field.Gradient(point, step) : -Field.Gradient(point, step)) - 0.5d * Thickness.Gradient(point, step);
 
         public override Option<Bounds> BoundsAt(double level = 0d) => Thickness is Constant thickness ? Field.BoundsAt(level + thickness.Value / 2d) : None;
@@ -347,7 +342,7 @@ public closed record ScalarField {
 
         public override double Distance(Vector3D<double> point) => _scale * Field.Distance(_inverse.Apply(point));
 
-        public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d)
+        public override Vector3D<double> Gradient(Vector3D<double> point, double step = GradientStep)
             => _scale * Map.ApplyNormal(Field.Gradient(_inverse.Apply(point), step / _scale));
 
         public override Option<Bounds> BoundsAt(double level = 0d) => Field.BoundsAt(level / _scale).Bind(bounds => bounds.Transformed(Map).ToOption());
@@ -374,7 +369,7 @@ public closed record ScalarField {
 
         public override double Distance(Vector3D<double> point) => Nearby(point).Distance;
 
-        public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d) => Field.Gradient(Nearby(point).At, step);
+        public override Vector3D<double> Gradient(Vector3D<double> point, double step = GradientStep) => Field.Gradient(Nearby(point).At, step);
 
         private (double Distance, Vector3D<double> At) Nearby(Vector3D<double> point) {
             Vector3D<double> local = new(Wrapped(point.X, Spacing.X), Wrapped(point.Y, Spacing.Y), Wrapped(point.Z, Spacing.Z));
@@ -414,10 +409,10 @@ public closed record ScalarField {
 
     public virtual Option<Bounds> BoundsAt(double level = 0d) => None;
 
-    public virtual Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d) {
+    public virtual Vector3D<double> Gradient(Vector3D<double> point, double step = GradientStep) {
         double extent = point.Extent;
         double stride = extent is > 0d and < double.PositiveInfinity && step is not 0d
-            ? double.CopySign(double.Max(double.Abs(step), double.ScaleB(1d, double.ILogB(extent) - 52)), step)
+            ? double.CopySign(double.Max(double.Abs(step), extent is double.MaxValue ? extent - double.BitDecrement(extent) : double.BitIncrement(extent) - extent), step)
             : step;
         Vector3D<double> k0 = new(1d, -1d, -1d);
         Vector3D<double> k1 = new(-1d, -1d, 1d);
@@ -427,7 +422,7 @@ public closed record ScalarField {
             + k2 * Distance(point + stride * k2) + k3 * Distance(point + stride * k3)) / (4d * stride);
     }
 
-    public Option<Vector3D<double>> Normal(Vector3D<double> point, double step = 1e-6d)
+    public Option<Vector3D<double>> Normal(Vector3D<double> point, double step = GradientStep)
         => Gradient(point, step) is var gradient && gradient.Norm is > 0d and < double.PositiveInfinity and var length
             ? Some(gradient / length)
             : None;
@@ -442,7 +437,7 @@ public closed record ScalarField {
 
     public Fin<Option<(double Distance, Vector3D<double> Point, Vector3D<double> Normal)>> Trace(
         Vector3D<double> origin, Vector3D<double> direction, ParameterSpan range,
-        double tolerance = 1e-6d, int maxSteps = 256, double stepFactor = 1d, double gradientStep = 1e-6d)
+        double tolerance = 1e-6d, int maxSteps = 256, double stepFactor = 1d, double gradientStep = GradientStep)
         => (Fault.Unless(origin.IsFinite, GeometryReason.OutOfRange, origin),
             Fault.Unless(direction.IsFinite && direction.IsNonZero, GeometryReason.Degenerate, direction),
             Fault.Unless(stepFactor is > 0d and <= 1d, GeometryReason.OutOfRange, stepFactor),
@@ -467,7 +462,7 @@ public closed record ScalarField {
                        select (distance, point, Normal(point, gradientStep).IfNone(-heading));
             }).As();
 
-    public Fin<Vector3D<double>> Project(Vector3D<double> point, double tolerance = 1e-9d, int maxSteps = 32, double gradientStep = 1e-6d)
+    public Fin<Vector3D<double>> Project(Vector3D<double> point, double tolerance = 1e-9d, int maxSteps = 32, double gradientStep = GradientStep)
         => (Fault.Unless(point.IsFinite, GeometryReason.OutOfRange, point), Refinement(tolerance, maxSteps, gradientStep))
             .Apply((_, _) => Range(0, maxSteps).FoldWhile((At: point, Done: false), (state, _) =>
                 Distance(state.At) is var d && double.IsFinite(d) && double.Abs(d) > tolerance

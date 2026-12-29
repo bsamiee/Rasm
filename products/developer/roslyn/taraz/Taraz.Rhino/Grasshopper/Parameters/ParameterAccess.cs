@@ -10,9 +10,9 @@ namespace Taraz.Rhino.Grasshopper.Parameters;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-file sealed record Slot(ImmutableArray<ISymbol> Accesses, ITypeSymbol? Item) {
+file sealed record Slot(ImmutableArray<IFieldSymbol> Accesses, ITypeSymbol? Item) {
     internal Slot Merge(Slot other)
-        => new(Accesses.SequenceEqual(other.Accesses, SymbolEqualityComparer.Default) ? Accesses : [], SymbolEqualityComparer.Default.Equals(Item, other.Item) ? Item : null);
+        => new(Accesses.SequenceEqual<IFieldSymbol>(other.Accesses, SymbolEqualityComparer.Default) ? Accesses : [], SymbolEqualityComparer.Default.Equals(Item, other.Item) ? Item : null);
 }
 
 file sealed record Layout(ImmutableArray<Slot> Slots, bool Complete = true) {
@@ -31,9 +31,9 @@ file sealed class ParameterLayouts(CompilationStart host, GrasshopperSymbols sdk
 
     private readonly INamedTypeSymbol? _typedParameter = host.Type("T:Grasshopper2.Parameters.Parameter`1");
 
-    private readonly ImmutableArray<ISymbol> _treeAccess = host.Members("F:Grasshopper2.Parameters.Access.Tree");
+    private readonly ImmutableArray<IFieldSymbol> _treeAccess = [.. host.Members("F:Grasshopper2.Parameters.Access.Tree").OfType<IFieldSymbol>()];
 
-    private readonly ImmutableArray<ISymbol> _itemAccess = host.Members("F:Grasshopper2.Parameters.Access.Item");
+    private readonly ImmutableArray<IFieldSymbol> _itemAccess = [.. host.Members("F:Grasshopper2.Parameters.Access.Item").OfType<IFieldSymbol>()];
 
     private readonly ImmutableArray<ISymbol> _topological = host.Members("O:Grasshopper2.Components.InputAdder.AddTopological");
 
@@ -43,10 +43,9 @@ file sealed class ParameterLayouts(CompilationStart host, GrasshopperSymbols sdk
 
     private readonly ImmutableArray<ISymbol> _accessOverrides = host.Members("O:Grasshopper2.Parameters.AbstractParameter.OverrideAccess");
 
-    internal Slot? At(IMethodSymbol process, ImmutableArray<ISymbol> declarations, int index, CancellationToken token)
-        => BaseTypesAndSelf(process.ContainingType).SelectMany(type => declarations.SelectMany(declaration => type.GetMembers(declaration.Name))).OfType<IMethodSymbol>()
-            .FirstOrDefault(method => OverriddenMembersAndSelf(method).Any(overridden => IsOneOf(overridden, declarations))) is { Parameters: [var adder] }
-                ? Compute(adder.OriginalDefinition, [], token).Slots.ElementAtOrDefault(index) : null;
+    internal Slot? At(IMethodSymbol process, ImmutableArray<IMethodSymbol> declarations, int index, CancellationToken token)
+        => declarations.Select(declaration => MemberDispatch.Implementation(process.ContainingType, declaration)).OfType<IMethodSymbol>()
+            .FirstOrDefault(IsInSource) is { Parameters: [var adder] } ? Compute(adder.OriginalDefinition, [], token).Slots.ElementAtOrDefault(index) : null;
 
     private Layout Compute(IParameterSymbol adder, ImmutableArray<ISymbol> callers, CancellationToken token)
         => _layouts.TryGetValue(adder, out Layout? cached) ? cached
@@ -110,12 +109,12 @@ file sealed class ParameterLayouts(CompilationStart host, GrasshopperSymbols sdk
             IOperation? argument = call.Arguments.FirstOrDefault(input => IsSame(input.Parameter?.Type, sdk.Parameter))?.Value;
             ImmutableArray<IOperation> parameters = argument is null ? [] : Origins(argument);
             ImmutableArray<IArgumentOperation> inputs = parameters is [IObjectCreationOperation creation] && InAssemblyOf(creation.Constructor, sdk.Parameter) ? creation.Arguments : call.Arguments;
-            ImmutableArray<ISymbol> declared = IsOneOf(call.TargetMethod, _topological) ? _treeAccess : IsOneOf(call.TargetMethod, _random) ? _itemAccess
-                : inputs.FirstOrDefault(input => IsSame(input.Parameter?.Type, _access))?.Value.ConstantValue is { HasValue: true, Value: { } constant }
+            ImmutableArray<IFieldSymbol> declared = IsOneOf(call.TargetMethod, _topological) ? _treeAccess : IsOneOf(call.TargetMethod, _random) ? _itemAccess
+                : inputs.FirstOrDefault(input => IsSame(input.Parameter?.Type, _access))?.Value.ConstantValue.Value is { } constant
                     ? [.. sdk.Accesses.Select(static row => row.Access).Where(access => Equals(access.ConstantValue, constant))] : [];
-            ImmutableArray<ISymbol> accesses = parameters.Prepend(call).SelectMany(parameter => overrides[parameter.Syntax]).ToImmutableArray() switch {
+            ImmutableArray<IFieldSymbol> accesses = parameters.Prepend(call).SelectMany(parameter => overrides[parameter.Syntax]).ToImmutableArray() switch {
                 [] => declared,
-                [{ ConstantValue: { HasValue: true, Value: { } value } }] when sdk.Variations.TryGetValue(value, out ImmutableArray<ISymbol> options) => options.IsEmpty ? declared : options,
+                [{ ConstantValue.Value: { } value }] when sdk.Variations.TryGetValue(value, out ImmutableArray<IFieldSymbol> options) => options.IsEmpty ? declared : options,
                 _ => [],
             };
             ITypeSymbol? type = parameters is [var source] ? source.Type : argument is null ? call.Type : SkipConversions(argument).Type;
@@ -134,34 +133,37 @@ public sealed class MismatchedAccessRule() : CompilationStartAnalyzer(Descriptor
         ImmutableArray<IMethodSymbol> items = GetMethods(sdk.DataAccess, "GetItem");
         ImmutableArray<IMethodSymbol> plane = GetMethods(sdk.DataAccess, "GetPointsInPlane");
         ImmutableArray<ISymbol> levels = host.Members("F:Grasshopper2.Parameters.Access.Item", "F:Grasshopper2.Parameters.Access.Twig");
-        return sdk.DataAccess is null ? [] : [Rule(input: true), Rule(input: false)];
+        return sdk.DataAccess is null ? [] : [.. Rules(input: true), .. Rules(input: false)];
 
-        AnalyzerAction Rule(bool input) {
+        IEnumerable<AnalyzerAction> Rules(bool input) {
             string direction = input ? "Inputs" : "Outputs";
-            ImmutableArray<ISymbol> declarations = host.Members($"O:Grasshopper2.Components.Component.Add{direction}", $"O:Grasshopper2.Components.ModularComponent.Add{direction}");
+            ImmutableArray<IMethodSymbol> declarations = [
+                .. host.Members($"O:Grasshopper2.Components.Component.Add{direction}", $"O:Grasshopper2.Components.ModularComponent.Add{direction}")
+                    .OfType<IMethodSymbol>().Where(static method => !method.IsSealed),
+            ];
             ImmutableArray<IMethodSymbol> tests = GetMethods(sdk.DataAccess, input ? "AccessIn" : "AccessOut");
             ImmutableArray<(IFieldSymbol Access, ImmutableArray<IMethodSymbol> Methods)> rows = [.. sdk.Accesses.Select(row => (row.Access, input ? row.Reads : row.Writes))];
-            ILookup<ISymbol, (IFieldSymbol Access, int Ordinal)> contracts = (
+            return (
                 from row in rows
                 from method in row.Methods.Where(static method => method.Parameters is [{ Type.SpecialType: SpecialType.System_Int32 }, ..])
                     .Concat(input && IsOneOf(row.Access, levels) ? plane : [])
                 select (Member: OriginalDeclaration(method), row.Access, Ordinal: IsOneOf(method, plane) ? levels.IndexOf(row.Access, 0, SymbolEqualityComparer.Default) : 0))
-                .ToLookup(static row => row.Member, static row => (row.Access, row.Ordinal), DeclarationComparer.s_shared);
-            return new AnalyzerAction.MemberReference([.. contracts.Select(static group => group.Key)], (operation, analysis)
+                .GroupBy(static row => row.Member, DeclarationComparer.s_shared)
+                .Select(contract => Rule(contract.Key, contract.ToLookup(static row => row.Ordinal, static row => row.Access)));
+
+            AnalyzerAction Rule(ISymbol contract, ILookup<int, IFieldSymbol> slots) => new AnalyzerAction.MemberReference([contract], (operation, analysis)
                 => operation is IInvocationOperation { Instance: { } receiver } call && analysis.ContainingSymbol is IMethodSymbol { Parameters: [var data, ..] } method
                     && OverriddenMembersAndSelf(method).Any(member => IsOneOf(member, sdk.Processes) || IsSame(member, sdk.BatchProcess))
-                    && OverriddenOrImplementedMembers(call.TargetMethod).FirstOrDefault(contracts.Contains) is { } member
                     && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow && flow.ReachingDefinitions(receiver) is { IsEmpty: false } origins
                     && (IsSame(data.Type, sdk.DataAccess) ? origins.All(origin => IsSame(Variable(origin), data))
                         : data.Type is IArrayTypeSymbol array && IsSame(array.ElementType, sdk.DataAccess) && origins.All(origin => FromBatch(origin, data, flow)))
-                    ? contracts[member].GroupBy(static contract => contract.Ordinal, static contract => contract.Access)
-                        .SelectMany(slot => Argument(call, slot.Key)?.ConstantValue.Value is int and >= 0 and var index
-                            ? Mismatch(call, method, index, slot, flow, analysis.CancellationToken) : [])
+                    ? slots.SelectMany(slot => Argument(call, slot.Key)?.ConstantValue.Value is int and >= 0 and var index
+                        ? Mismatch(call, method, index, slot, flow, analysis.CancellationToken) : [])
                     : []);
 
             IEnumerable<Diagnostic> Mismatch(IInvocationOperation call, IMethodSymbol process, int index, IEnumerable<IFieldSymbol> accepted, DataFlow flow, CancellationToken cancellation)
                 => layouts.At(process, declarations, index, cancellation) switch {
-                    { } slot when slot.Accesses.OfType<IFieldSymbol>().FirstOrDefault(access => !accepted.Contains(access, SymbolEqualityComparer.Default)
+                    { } slot when slot.Accesses.FirstOrDefault(access => !accepted.Contains(access, SymbolEqualityComparer.Default)
                         && !flow.Guarded(call, (condition, outcome) => Excludes(condition, outcome, access, call, index, tests, flow))) is { } required
                         && (slot.Accesses.Length is 1 ? rows.First(row => IsSame(row.Access, required)).Methods.FirstOrDefault() : tests.FirstOrDefault()) is { } preferred
                         => [Diagnostic.Create(Descriptors.MismatchedAccess, NameLocation(call), call.TargetMethod.Name, index, required.Name, preferred.Name)],
@@ -177,11 +179,8 @@ public sealed class MismatchedAccessRule() : CompilationStartAnalyzer(Descriptor
     }
 
     private static bool FromBatch(IOperation value, IParameterSymbol data, DataFlow flow)
-        => (value switch {
-            IArrayElementReferenceOperation { ArrayReference: var array, Indices: [{ ConstantValue.Value: int and >= 0 }] } => array,
-            IVariableDeclaratorOperation { Parent: IForEachLoopOperation { Collection: var batch } } => batch,
-            _ => null,
-        }) is { } source && flow.ReachingDefinitions(source) is [var origin] && IsSame(Variable(origin), data)
+        => (value is not IArrayElementReferenceOperation read || read.Indices is [{ ConstantValue.Value: int and >= 0 }])
+        && RhinoCommonSymbols.SourceCollection(value) is { } source && flow.ReachingDefinitions(source) is [var origin] && IsSame(Variable(origin), data)
         && References(source, data).SelectMany(flow.Copies).All(static copy => ExplicitParent(copy) switch {
             IArrayElementReferenceOperation element when element.ArrayReference == copy => !IsWrite(element),
             IForEachLoopOperation loop when loop.Collection == copy => true,
@@ -191,7 +190,7 @@ public sealed class MismatchedAccessRule() : CompilationStartAnalyzer(Descriptor
 
     private static bool Excludes(IOperation condition, bool outcome, IFieldSymbol access, IInvocationOperation call, int index, ImmutableArray<IMethodSymbol> tests, DataFlow flow) {
         bool Matches(IOperation test, IOperation constant, bool equal)
-            => constant.ConstantValue is { HasValue: true, Value: { } value } && Equals(value, access.ConstantValue) != equal
+            => constant.ConstantValue.Value is { } value && Equals(value, access.ConstantValue) != equal
             && flow.ReachingDefinitions(test) is { IsEmpty: false } origins && origins.All(origin => origin is IInvocationOperation inspection && IsOneOf(inspection.TargetMethod, tests)
                 && Argument(inspection, 0)?.ConstantValue.Value is int slot && slot == index && SameIteration(inspection.Instance, call.Instance, flow));
         return condition switch {

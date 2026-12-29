@@ -50,7 +50,7 @@ public sealed record ValueHistory(Seq<HistoryEntry> Done, Seq<HistoryEntry> Undo
 
     public ValueHistory Followed(ValueDiff taken)
         => (Undone.Head.Filter(entry => entry.Diff == taken).Map(entry => Redo(entry.Serial))
-            | Done.Head.Filter(entry => entry.Diff == taken.Inverse()).Map(entry => Undo(entry.Serial))).IfNone(this);
+            || Done.Head.Filter(entry => entry.Diff == taken.Inverse()).Map(entry => Undo(entry.Serial))).IfNone(this);
 
     public Option<ValueSet> Toward(long serial) {
         Seq<HistoryEntry> steps = Done.TakeWhile(entry => entry.Serial >= serial).Strict();

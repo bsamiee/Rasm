@@ -85,7 +85,7 @@ public sealed record HostPanel(Guid Id) {
 
     public HostEvent<bool> Shown(RhinoDoc doc)
         => (Changed.In(doc).Signal() + DocumentEvents.Activated.In(doc).Signal())
-            .PerTurn().Choose(_ => Visibility(doc, isSelectedTab: true).ToOption());
+            .Signal(perTurn: true).Choose(_ => Visibility(doc, isSelectedTab: true).ToOption());
 
     // --- [CHANGES]
 
@@ -163,7 +163,7 @@ internal abstract class PanelControl : HostFrame, IPanel, IHelp {
         (_view, _host, _serial) = (view, view.Host, Optional(document).Map(static open => open.RuntimeSerialNumber).IfNone(0u));
         view.MinimumSize.Iter(size => MinimumSize = size);
         ignore(Session.Run((_host.IsApplication
-            ? DocumentEvents.Activated.Signal().PerTurn().Within(_ => when(RhinoDoc.ActiveDoc is not null, Hosted.Reopened).As())
+            ? DocumentEvents.Activated.Signal(perTurn: true).Within(_ => when(RhinoDoc.ActiveDoc is not null, Hosted.Reopened).As())
             : DocumentEvents.Closing.In(document).Within(_ => Closing(_serial, documentClosing: true))).Scoped(Hosted.Scope)));
     }
 

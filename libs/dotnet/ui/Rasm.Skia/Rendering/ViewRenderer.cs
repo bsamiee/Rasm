@@ -20,7 +20,6 @@ public sealed record ViewRenderer {
     private static readonly SKSurfaceProperties s_scaled = new(SKSurfacePropsFlags.UseDeviceIndependentFonts, SKPixelGeometry.Unknown);
     private static readonly ConditionalWeakTable<SKColorSpace, SKColorSpace> s_encoded = [];
     private static readonly ConditionalWeakTable<SKColorSpace, SKColorSpace> s_linear = [];
-    private static readonly SKSamplingOptions s_sampling = new(SKFilterMode.Linear);
 
     private readonly Mount _mount;
     private readonly Option<Key> _region;
@@ -30,6 +29,7 @@ public sealed record ViewRenderer {
     public Seq<PresentedPane> Panes { get; }
     public Option<SKImage> Behind { get; init; }
     public bool Linear { get; init; }
+    public RenderCachePolicy Cache { get; init; } = RenderCachePolicy.Default;
 
     public SKSize Size => Bounds.Size;
 
@@ -60,7 +60,7 @@ public sealed record ViewRenderer {
     public (ViewRenderer Next, IO<Unit> Work) At(NodaTime.Duration time) => Stepped(_mount.Advance(time), unitIO);
 
     private (ViewRenderer Next, IO<Unit> Work) Stepped((Mount Next, Dispatch Dispatch) step, IO<Unit> before)
-        => (new ViewRenderer(step.Next, _region) { Behind = Behind, Linear = Linear }, step.Dispatch.Effects.Fold(before, static (prior, next) => prior >> next));
+        => (new ViewRenderer(step.Next, _region) { Behind = Behind, Linear = Linear, Cache = Cache }, step.Dispatch.Effects.Fold(before, static (prior, next) => prior >> next));
 
     // --- [FORMATS]
 
@@ -133,7 +133,7 @@ public sealed record ViewRenderer {
                         raster.Scale(scale);
                         return PaneRenderer.Painted(raster, cache, resources, Seq(pane), Bounds, Behind);
                     }).Map(flat => flat.Using(held => {
-                        canvas.DrawImage(held, SKRect.Create(info.Width / scale, info.Height / scale), s_sampling);
+                        canvas.DrawImage(held, SKRect.Create(info.Width / scale, info.Height / scale), ImageRendering.Auto.Magnification);
                         return unit;
                     }))
                     : PaneRenderer.Painted(canvas, cache, resources, Seq(pane), Bounds, Behind, scale)).As());
@@ -150,7 +150,7 @@ public sealed record ViewRenderer {
                 return Fault.Of(SkiaReason.Refused, (Size, scale));
 
             SKImageInfo info = Format(format, pixels);
-            using PaintCache cache = new(new PaintDevice.Raster(), info, s_scaled, detached);
+            using PaintCache cache = new(new PaintDevice.Raster(), info, s_scaled, new ResourcePool(Cache), detached);
             using ResourceLease resources = new();
             return render(info, cache, resources);
         }

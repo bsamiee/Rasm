@@ -68,9 +68,9 @@ public sealed record ViewConduit(RhinoDoc Document) {
                from drawn in HostEvent.Of(owner.Graphics).Within(_ => Redrawn(scene.Update(owner.Managed) >> Refresh(handlers)))
                from looked in HostEvent.Of(owner.Looks).Within(_ => Refresh(handlers))
                from restyled in (DocumentEvents.SelectionChanged.In(owner.Document).Choose(_ => owner.Looking(static held => held.Selection is not SelectionFilter.Any))
-                   + DocumentEvents.BlocksChanged.In(owner.Document).Choose(_ => owner.Looking(static held => !held.Objects.IsEmpty))).PerTurn().Within(_ => Refresh(handlers, again: true))
-               from viewed in when(!owner.Bound.IsEmpty, Changes(owner.Document).PerTurn().Within(_ => Refresh(handlers))).As()
-               from split in owner.Side.Traverse(side => HostEvent.Of(side.Line).PerTurn().Within(_ => Redrawn(Split(side)))).As()
+                   + DocumentEvents.BlocksChanged.In(owner.Document).Choose(_ => owner.Looking(static held => !held.Objects.IsEmpty))).Signal(perTurn: true).Within(_ => Refresh(handlers, again: true))
+               from viewed in when(!owner.Bound.IsEmpty, Changes(owner.Document).Signal(perTurn: true).Within(_ => Refresh(handlers))).As()
+               from split in owner.Side.Traverse(side => HostEvent.Of(side.Line).Signal(perTurn: true).Within(_ => Redrawn(Split(side)))).As()
                select unit;
 
         private IO<Unit> Refresh(ConduitHandlers handlers, bool again = false)
@@ -106,8 +106,7 @@ public sealed record ViewConduit(RhinoDoc Document) {
 
     private static HostEvent<Unit> Changes(RhinoDoc doc)
         => Viewports.Changed(doc).Signal()
-            + (DocumentEvents.ObjectAdded.In(doc) + DocumentEvents.ObjectDeleted.In(doc)
-                + DocumentEvents.ObjectUndeleted.In(doc) + DocumentEvents.ObjectPurged.In(doc))
+            + (DocumentEvents.ObjectChanges(doc) + DocumentEvents.ObjectPurged.In(doc))
                 .Choose(static args => Conversions.Present(args.TheObject is DetailViewObject, unit))
             + DocumentEvents.ObjectReplaced.In(doc)
                 .Choose(args => Conversions.Present(doc.Objects.FindId(args.Added.Id) is DetailViewObject

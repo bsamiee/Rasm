@@ -5,19 +5,6 @@ using System.Runtime.CompilerServices;
 
 namespace Rasm.Diagnostics;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public sealed record ErrorCause(string Message, Option<Exception> Exception);
-
-public sealed record SpanOptions {
-    public ActivityKind Kind { get; init; } = ActivityKind.Internal;
-    public Option<ActivityContext> Parent { get; init; }
-    public Seq<KeyValuePair<string, object?>> Tags { get; init; }
-    public Seq<ActivityLink> Links { get; init; }
-    public Option<DateTimeOffset> StartTime { get; init; }
-    public Option<Action<Activity>> Enrich { get; init; }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static partial class ErrorDiagnostics {
@@ -44,8 +31,9 @@ public static partial class ErrorDiagnostics {
 
         public IEnumerable<Error> CausalChain() => Traverse(error, static item => item.Inner);
 
-        public Seq<ErrorCause> Causes()
-            => Describe(error, includeExceptionMessages: true).Map(static cause => new ErrorCause(cause.Message, cause.Exception)).Strict();
+        public Seq<(string Message, Option<Exception> Exception)> Causes(bool includeExceptionChain = true)
+            => toSeq(Traverse(error, static item => item.IsExceptional ? None : item.Inner)
+                .Select(item => (includeExceptionChain && item.IsExceptional ? item.Messages() : item.Message, item.Exception))).Strict();
 
         public string Messages()
             => error is not ManyErrors && error.Inner.IsNone
@@ -77,18 +65,10 @@ public static partial class ErrorDiagnostics {
             ActivityContext parent = default,
             IEnumerable<KeyValuePair<string, object?>>? tags = null,
             IEnumerable<ActivityLink>? links = null,
-            DateTimeOffset startTime = default)
-            => effect.InSpan(() => source.StartActivity(operation, kind, parent, tags, links, startTime));
-
-        public IO<T> Span<T>(string operation, SpanOptions options, IO<T> effect)
-            => effect.InSpan(
-                () => source.StartActivity(operation,
-                    options.Kind,
-                    options.Parent.IfNone(default(ActivityContext)),
-                    options.Tags.IsEmpty ? null : options.Tags,
-                    options.Links.IsEmpty ? null : options.Links,
-                    options.StartTime.IfNone(default(DateTimeOffset))),
-                options.Enrich.ValueUnsafe());
+            DateTimeOffset startTime = default,
+            Action<Activity>? enrich = null,
+            Action<Activity, Fin<T>>? complete = null)
+            => effect.InSpan(() => source.StartActivity(operation, kind, parent, tags, links, startTime), enrich, complete);
     }
 
     extension<T>(IO<T> effect) {
@@ -128,10 +108,6 @@ public static partial class ErrorDiagnostics {
                 Errors.None, static (prior, next) => next.IsEmpty ? prior : next, static pair => !pair.State.IsEmpty && !IsCanceled(pair.State))
             : error;
 
-    private static Seq<(string Message, Option<Exception> Exception)> Describe(Error error, bool includeExceptionMessages)
-        => toSeq(Traverse(error, static item => item.IsExceptional ? None : item.Inner)
-            .Select(item => (includeExceptionMessages && item.IsExceptional ? item.Messages() : item.Message, item.Exception)));
-
     private static IEnumerable<Error> Traverse(Error error, Func<Error, Option<Error>> inner)
         => LanguageExt.List.unfold(Seq(error), pending => pending.Head.Map(item => (item, item switch {
             ManyErrors many => many.Errors + pending.Tail,
@@ -153,7 +129,7 @@ public static partial class ErrorDiagnostics {
             .. tags?.Where(static tag => tag.Key is not (FunctionNameTag or ErrorTypeTag or ErrorMessageTag or ErrorIndexTag or "{OriginalFormat}")) ?? [],
             .. primary is IFault fault ? fault.Index.Map(static index => KeyValuePair.Create<string, object?>(ErrorIndexTag, index)).AsEnumerable() : [],
         ]);
-        Seq<(string Message, Option<Exception> Exception)> causes = Describe(error, includeExceptionMessages: span is not null);
+        Seq<(string Message, Option<Exception> Exception)> causes = error.Causes(includeExceptionChain: span is not null);
         Seq<Exception> exceptions = causes.Choose(static cause => cause.Exception);
         _ = Optional(span).Iter(recording => {
             _ = recording.SetStatus(ActivityStatusCode.Error, string.Join(Environment.NewLine, causes.Map(static cause => cause.Message))).SetTag(ErrorTypeTag, type);

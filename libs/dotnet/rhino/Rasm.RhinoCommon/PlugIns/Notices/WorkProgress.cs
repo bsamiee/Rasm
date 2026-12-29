@@ -91,6 +91,6 @@ public static class WorkProgress {
 
     private static IO<Unit> Follow(Preference<IO<Unit>> display, HostEvent<Unit> changed, IO<Unit> start, IO<Unit> draw) {
         IO<Unit> show = start >> draw;
-        return display.Held(show) >> changed.PerTurn().Within(_ => display.Read.Bind(current => when(ReferenceEquals(current, show), draw).As()));
+        return display.Held(show) >> changed.Signal(perTurn: true).Within(_ => display.Read.Bind(current => when(ReferenceEquals(current, show), draw).As()));
     }
 }

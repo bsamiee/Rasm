@@ -12,11 +12,11 @@ namespace Rasm.Databases.Postgres;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal readonly record struct ReplicationIdentity(string SystemId, uint Timeline, string Slot);
+internal sealed record ReplicationIdentity(string SystemId, uint Timeline, string Slot);
 
 internal sealed class PostgresListener : IAsyncDisposable {
     private readonly NpgsqlDataSource _direct;
-    private readonly string _channel;
+    private readonly PostgresAddress _address;
     private readonly IO<Instant> _now;
     private readonly Lock _lifecycle = new();
     private readonly CancellationTokenSource _stop = new();
@@ -26,12 +26,10 @@ internal sealed class PostgresListener : IAsyncDisposable {
     private Task? _loop;
     private Task? _stopping;
 
-    internal PostgresListener(NpgsqlDataSource direct, string channel, IO<Instant> now) {
-        (_direct, _channel, _now) = (direct, channel, now);
+    internal PostgresListener(NpgsqlDataSource direct, PostgresAddress address, IO<Instant> now) {
+        (_direct, _address, _now) = (direct, address, now);
         _notices = new Event<Fin<Option<string>>>(ref _raise);
     }
-
-    internal static Schedule Reconnecting { get; } = Schedule.exponential(TimeSpan.FromMilliseconds(100)) | Schedule.maxDelay(TimeSpan.FromSeconds(30));
 
     internal IO<Source<ChangeNotice>> Listen(string channel)
         => from notices in _notices.Subscribe()
@@ -66,13 +64,13 @@ internal sealed class PostgresListener : IAsyncDisposable {
         IO<Unit> session = PostgresSources.Opened(_direct).Using(connection =>
                 from direct in PostgresSources.VerifyDirect(connection)
                 from heard in IO.lift(() => connection.Notification += (_, notice) => _raise(Some(notice.Payload)))
-                from listened in IO.lift(() => new NpgsqlCommand($"LISTEN {PostgresSources.Quote(_channel)}", connection))
+                from listened in IO.lift(() => new NpgsqlCommand($"LISTEN {PostgresSources.Quote(_address.Channel)}", connection))
                     .Using(static command => IO.liftAsync(env => command.ExecuteNonQueryAsync(env.Token)))
                 from first in IO.lift(_ready.TrySetResult)
                 from missed in unless(first, IO.lift(() => _raise(Option<string>.None))).As()
                 from waited in IO.liftAsync(env => connection.WaitAsync(env.Token).ToUnit()).Repeat(Schedule.Forever)
                 select unit)
-            .RetryWhile(Reconnecting, static error => error.Is(Errors.TimedOut) || error.Exception.Exists(static thrown => thrown is NpgsqlException { IsTransient: true }))
+            .RetryWhile(_address.Connections.Reconnect, static error => error.Is(Errors.TimedOut) || error.Exception.Exists(static thrown => thrown is NpgsqlException { IsTransient: true }))
             .IfFail(error => _stop.IsCancellationRequested && StorageReason.IsCancelled(error)
                 ? IO.lift(() => ignore(_ready.TrySetCanceled(_stop.Token)))
                 : IO.lift(() => {
@@ -101,22 +99,22 @@ internal sealed class PostgresListener : IAsyncDisposable {
     }
 }
 
-internal sealed class PostgresFeed(LogicalReplicationConnection connection, string channel, string slot, ReplicationIdentity identity, CancellationToken token)
+internal sealed class PostgresFeed(LogicalReplicationConnection connection, string channel, ReplicationIdentity identity, CancellationToken token)
     : IAsyncDisposable {
     private readonly LogicalReplicationConnection _connection = connection;
     private readonly IAsyncEnumerator<PgOutputReplicationMessage> _messages = connection
-        .StartReplication(new PgOutputReplicationSlot(slot), new PgOutputReplicationOptions(channel, PgOutputProtocolVersion.V4, messages: true), token)
+        .StartReplication(new PgOutputReplicationSlot(identity.Slot), new PgOutputReplicationOptions(channel, PgOutputProtocolVersion.V4, messages: true), token)
         .GetAsyncEnumerator(token);
     private readonly Atom<Instant> _committed = Atom(Instant.MinValue);
     private int _pendingAck;
 
     internal ReplicationIdentity Identity { get; } = identity;
 
-    internal static Source<ChangeNotice> Followed(Func<Option<ReplicationIdentity>, IO<PostgresFeed>> connect, Seq<string> channels, Func<Error, Error> faulted)
+    internal static Source<ChangeNotice> Followed(Func<Option<ReplicationIdentity>, IO<PostgresFeed>> connect, Seq<string> channels, Schedule reconnect, Func<Error, Error> faulted)
         => new(SourceT
             .liftIO<IO, (Ref<Option<PostgresFeed>> Open, Ref<Option<ReplicationIdentity>> Established)>(
                 use(static () => (Open: Ref(Option<PostgresFeed>.None), Established: Ref(Option<ReplicationIdentity>.None)), static state => Closed(state.Open)))
-            .Bind(state => SourceT.foreverM(Next(state.Open, state.Established, connect).MapFail(faulted)
+            .Bind(state => SourceT.foreverM(Next(state.Open, state.Established, connect, reconnect).MapFail(faulted)
                     .Map(found => found.ToSeq().Bind(notice => channels
                         .Filter(held => notice.Channel.Length is 0 || string.Equals(held, notice.Channel, StringComparison.Ordinal))
                         .Map(held => notice with { Channel = held }))))
@@ -124,12 +122,12 @@ internal sealed class PostgresFeed(LogicalReplicationConnection connection, stri
                 .Bind(static pending => pending.FoldMap(Source.pure).runSource)));
 
     private static IO<Option<ChangeNotice>> Next(Ref<Option<PostgresFeed>> open, Ref<Option<ReplicationIdentity>> established,
-        Func<Option<ReplicationIdentity>, IO<PostgresFeed>> connect) {
+        Func<Option<ReplicationIdentity>, IO<PostgresFeed>> connect, Schedule reconnect) {
         return open.ValueIO
             .Bind(held => held.Match(Some: IO.pure, None: () => established.ValueIO.Bind(connect).Transferring(Publish)))
             .Bind(static feed => feed.Read())
             .IfFail(error => Closed(open).Bind(_ => IO.fail<Option<ChangeNotice>>(error)))
-            .RetryWhile(PostgresListener.Reconnecting, static error => error.Is(Errors.Closed) || error.Exception.Exists(static thrown => thrown is NpgsqlException {
+            .RetryWhile(reconnect, static error => error.Is(Errors.Closed) || error.Exception.Exists(static thrown => thrown is NpgsqlException {
                 IsTransient: true,
             } and not PostgresException { SqlState: PostgresErrorCodes.ConfigurationLimitExceeded or PostgresErrorCodes.ObjectNotInPrerequisiteState }));
 
@@ -147,7 +145,7 @@ internal sealed class PostgresFeed(LogicalReplicationConnection connection, stri
            from notice in _messages.Current switch {
                BeginMessage { TransactionCommitTimestamp: var at } => _committed.SwapIO(_ => Instant.FromDateTimeUtc(at)).Map(static _ => Option<ChangeNotice>.None),
                LogicalDecodingMessage { Prefix: var prefix, Data: var data }
-                   when string.Equals(prefix, channel, StringComparison.Ordinal) || string.Equals(prefix, slot, StringComparison.Ordinal) =>
+                   when string.Equals(prefix, channel, StringComparison.Ordinal) || string.Equals(prefix, Identity.Slot, StringComparison.Ordinal) =>
                    (from reader in use(() => new StreamReader(data, leaveOpen: true))
                     from payload in IO.liftAsync(env => reader.ReadToEndAsync(env.Token))
                     select Some(PostgresListener.Read(Some(payload), _committed.Value))).Bracket(),

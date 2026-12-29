@@ -1,5 +1,6 @@
 #if !WINDOWS
 using Rasm.RhinoCommon.Display.Cameras;
+using Rhino.Display;
 #endif
 using System.Drawing;
 using System.Runtime.InteropServices;
@@ -54,7 +55,7 @@ public sealed class DepthReadingTests(Fixtures fixtures) {
             from solids in SteppedScene.Solids
             from projection in use(IO.lift(() => plan.Projection()))
             from value in DepthReading.Read(new DepthSource.Computed(projection, [(73u, solids.Block, None), (19u, solids.Slab, None)], plan.Pixels) {
-                Region = Some(s_crop), Workers = Some(2),
+                Region = Some(s_crop), Facing = CullFaceMode.DrawFrontFaces, Workers = Some(2),
             }, read)
             select value);
     }

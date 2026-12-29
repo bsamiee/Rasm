@@ -337,9 +337,14 @@ public sealed record ContentSerializer(FileExtension FileExtension, RenderConten
 }
 
 public sealed record ContentData<T>(Guid Key, JsonTypeInfo<T> Format) where T : notnull {
-    private IO<rhino_content_data_key> Keyed => IO.lift(() => Session.Product.Map(product => new rhino_content_data_key { plugin = product, key = Key }));
+    private IO<rhino_content_data_key> Keyed => IO.lift(() =>
+        from product in Session.Product
+        from identified in Fault.Unless(Key != Guid.Empty, RhinoReason.Invalid, Key)
+        select new rhino_content_data_key { plugin = product, key = Key });
 
-    public IO<Unit> Register => Keyed.Bind(key => IO.lift(() => Native.Value<byte>(Key, _ => NativeMethods.rhino_content_data_register(key))).OnMainThread).Map(static _ => unit);
+    public IO<Unit> Register => Keyed.Bind(key => Native.Available
+        ? IO.lift(() => Native.Value<byte>(Key, _ => NativeMethods.rhino_content_data_register(key))).OnMainThread.Map(static _ => unit)
+        : unitIO);
 
     public IO<Option<T>> Read(RenderContent content)
         => from key in Keyed
@@ -359,14 +364,28 @@ public sealed record ContentData<T>(Guid Key, JsonTypeInfo<T> Format) where T : 
                 None: () => Put(content, key, bytes))
             select unit).OnMainThread;
 
+    private static string FieldName(rhino_content_data_key key) => $"{key.plugin:N}-{key.key:N}";
+
     private static unsafe IO<Option<Seq<byte>>> Held(RenderContent content, rhino_content_data_key key)
-        => IO.lift(() => Native.Rows<byte, byte>(key.key, identity, rows => NativeMethods.rhino_content_data_read((CRhRdkContent*)content.CppPointer, key, *rows), content).Map(static bytes => Some(bytes))
-            .BindFail(static error => error.Only(RhinoReason.Missing) ? Option<Seq<byte>>.None : error)).OnMainThread;
+        => IO.lift(() => Native.Available
+            ? Native.Rows<byte, byte>(key.key, identity, rows => NativeMethods.rhino_content_data_read((CRhRdkContent*)content.CppPointer, key, *rows), content).Map(static bytes => Some(bytes))
+                .BindFail(static error => error.Only(RhinoReason.Missing) ? Option<Seq<byte>>.None : error)
+            : content.Fields.TryGetValue(FieldName(key), out byte[] value) ? Some(toSeq(value)) : Option<Seq<byte>>.None).OnMainThread;
 
     private static unsafe IO<RenderContent> Put(RenderContent content, rhino_content_data_key key, Option<Seq<byte>> bytes)
-        => IO.lift(() => Native.Value<byte>(key.key, _ => bytes.Match(
-            Some: held => Native.Pinned<byte, rhino_status>(held.ToArray(), data => NativeMethods.rhino_content_data_write((CRhRdkContent*)content.CppPointer, key, data, (nuint)held.Count)),
-            None: () => NativeMethods.rhino_content_data_remove((CRhRdkContent*)content.CppPointer, key)), content)).Map(_ => content).OnMainThread;
+        => Native.Available
+            ? IO.lift(() => Native.Value<byte>(key.key, _ => bytes.Match(
+                Some: held => Native.Pinned<byte, rhino_status>(held.ToArray(), data => NativeMethods.rhino_content_data_write((CRhRdkContent*)content.CppPointer, key, data, (nuint)held.Count)),
+                None: () => NativeMethods.rhino_content_data_remove((CRhRdkContent*)content.CppPointer, key)), content)).Map(_ => content).OnMainThread
+            : Contents.Changed(content, Contents.Context(content), [Step.Write<RenderContent>(target => {
+                string name = FieldName(key);
+                return bytes.Match(
+                    Some: held => target.Fields.ContainsField(name)
+                        ? IO.lift(() => target.Fields.Set(name, [.. held]))
+                        : (Scopes.Acquired(IO.lift(() => target.BeginCreateDynamicFields(automatic: true)), _ => IO.lift(target.EndCreateDynamicFields))
+                            >> Calls.Accepted(() => target.CreateDynamicField(name, localName: "", englishName: "", held.ToArray(), minValue: null, maxValue: null, sectionId: 0))).Bracket(),
+                    None: () => IO.lift(() => target.Fields.RemoveField(name)));
+            })]).OnMainThread;
 }
 
 file sealed class DefinedContentSerializer(ContentSerializer row)

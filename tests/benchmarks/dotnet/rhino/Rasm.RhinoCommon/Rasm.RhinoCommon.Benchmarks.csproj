@@ -16,13 +16,10 @@
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Editing/Rasm.Editing.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Traversals/Rasm.Traversals.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/typography/Rasm.Typography/Rasm.Typography.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Fixtures">
-        <Compile Include="../../../../support/dotnet/RhinoHost/DisplayBenchHarness.cs" Link="Host/%(Filename)%(Extension)" />
+        <Compile Include="../../../../support/dotnet/RhinoHost/DisplayBenchHarness.cs" LinkBase="Host" />
     </ItemGroup>
 </Project>

@@ -26,8 +26,7 @@ internal sealed record Pin(ProjectElement Element, string Written, VersionRange 
     public Seq<string> Ids => Packages.Map(static package => package.Id);
 
     public bool Admits(NuGetVersion version)
-        => new VersionRange(version, includeMinVersion: true, Range.MaxVersion, Range.IsMaxInclusive).Satisfies(version)
-            && !(version.IsPrerelease && Range is { IsMaxInclusive: false, MaxVersion: { IsPrerelease: false } bound } && version.Version == bound.Version);
+        => Range.MaxVersion is not { } bound || (Range.IsMaxInclusive ? version <= bound : version < bound && (bound.IsPrerelease || version.Version != bound.Version));
 
     public string Spelled(NuGetVersion version)
         => Optional(Range.MinVersion?.OriginalVersion)
@@ -57,40 +56,32 @@ internal static partial class Catalog {
 
     public static IO<int> Upgrade(string root, string solution, Option<string> workloads, bool dry)
         => from pins in IO.lift(() => Pinned(solution))
-           from manifests in IO.lift(() => workloads.Map(Manifests).IfNone(Seq<Manifest>()))
+           from rollback in IO.lift(() => workloads.Map(static file => (File: file, Content: JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(file)))))
+           let manifests = rollback.ToSeq().Bind(static doc => toSeq(doc.Content.EnumerateObject()))
+               .Choose(static entry => entry.Value.GetString() is { } written && written.Split('/') is [var version, var band] && NuGetVersion.TryParse(version, out NuGetVersion? parsed)
+                   ? Some(new Manifest(entry.Name, written, parsed, band))
+                   : None)
            from released in Released(root, (pins.Bind(static pin => pin.Ids) + manifests.Map(static manifest => manifest.Package)).Distinct())
            let ranked = pins.Map(pin => (Pin: pin, Candidates: Ranked(pin, released))).Strict()
            from settled in IO.lift(() => Settled(ranked, released))
-           from moved in IO.lift(() => Written(ranked.Choose(held => settled.Find(held.Pin.Element).Filter(version => held.Candidates.Last.Exists(current => version != current)).Map(version => (held.Pin, Spelled: held.Pin.Spelled(version)))), dry))
-           from rolled in IO.lift(() => workloads.Map(file => Rolled(file, manifests.Choose(manifest => Newest(manifest, released).Map(version => (Manifest: manifest, Spelled: manifest.Spelled(version)))), dry)).IfNone(0))
-           select moved | rolled;
-
-    private static Seq<Manifest> Manifests(string file) {
-        using JsonDocument document = JsonDocument.Parse(File.ReadAllText(file));
-        return toSeq(document.RootElement.EnumerateObject())
-            .Choose(static entry => entry.Value.GetString() is { } written && written.Split('/') is [var version, var band] && NuGetVersion.TryParse(version, out NuGetVersion? parsed)
-                ? Some(new Manifest(entry.Name, written, parsed, band))
-                : None)
-            .Strict();
-    }
+           from moved in IO.lift(() => Written(pins.Choose(pin => settled.Find(pin.Element).Filter(version => version != pin.Range.MinVersion).Map(version => (pin, pin.Spelled(version)))), dry))
+           let changes = manifests.Choose(manifest => Newest(manifest, released).Map(version => (Manifest: manifest, Spelled: manifest.Spelled(version))))
+           from rolled in IO.lift(() => {
+               changes.Iter(static move => Console.Out.WriteLine($"{move.Manifest.Id}: {move.Manifest.Written} -> {move.Spelled}"));
+               rollback.Filter(_ => !dry && !changes.IsEmpty).Iter(doc => {
+                   Dictionary<string, string> versions = changes.AsEnumerable().ToDictionary(static move => move.Manifest.Id, static move => move.Spelled, StringComparer.Ordinal);
+                   File.WriteAllText(doc.File, JsonSerializer.Serialize(doc.Content.EnumerateObject().ToDictionary(static entry => entry.Name, entry => versions.TryGetValue(entry.Name, out string? version) ? version : entry.Value.GetString(), StringComparer.Ordinal)));
+               });
+           })
+           select 0;
 
     private static Option<NuGetVersion> Newest(Manifest manifest, HashMap<string, HashMap<NuGetVersion, IPackageSearchMetadata>> released) {
         Option<DateTimeOffset> prior = Release(released, manifest.Package, manifest.Version).Bind(static found => Optional(found.Published));
-        return toSeq(released.Find(manifest.Package).ToSeq()
+        return Optional(released.Find(manifest.Package).ToSeq()
                 .Bind(static versions => versions.Values.ToSeq())
                 .Filter(found => found.Identity.Version > manifest.Version && Admitted(found, prior))
-                .Map(static found => found.Identity.Version)
                 .AsEnumerable()
-                .OrderDescending())
-            .Head;
-    }
-
-    private static int Rolled(string file, Seq<(Manifest Manifest, string Spelled)> moves, bool dry) {
-        Optional(moves.Fold(File.ReadAllText(file), static (held, move) => held.Replace($"\"{move.Manifest.Written}\"", $"\"{move.Spelled}\"", StringComparison.Ordinal)))
-            .Filter(_ => !dry && !moves.IsEmpty)
-            .Iter(rolled => File.WriteAllText(file, rolled));
-        moves.Iter(static move => Console.Out.WriteLine($"{move.Manifest.Id}: {move.Manifest.Written} -> {move.Spelled}"));
-        return 0;
+                .Max(static found => found.Identity.Version));
     }
 
     private static bool Admitted(IPackageSearchMetadata found, Option<DateTimeOffset> prior)
@@ -100,7 +91,7 @@ internal static partial class Catalog {
         EvaluationContext context = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared);
         using ProjectCollection collection = new();
         Project Load(string path, ImmutableDictionary<string, string> properties)
-            => Project.FromFile(path, new ProjectOptions { GlobalProperties = properties, ProjectCollection = collection, EvaluationContext = context });
+            => Project.FromFile(path, new ProjectOptions { GlobalProperties = properties, ProjectCollection = collection, EvaluationContext = context, LoadSettings = ProjectLoadSettings.DoNotEvaluateElementsWithFalseCondition });
         Seq<(ProjectElement Element, string Written, string Id, Option<Consumer> Consumer)> read =
             from project in Workspace.SolutionProjects(SolutionFile.Parse(solution))
             let outer = Load(project, Workspace.Defaults)
@@ -218,12 +209,11 @@ internal static partial class Catalog {
         return toHashMap(toSeq(solved).Choose(static row => row.Value.Head.Map(version => (row.Key, version))));
     }
 
-    private static int Written(Seq<(Pin Pin, string Spelled)> moves, bool dry) {
+    private static void Written(Seq<(Pin Pin, string Spelled)> moves, bool dry) {
         toSeq(moves.AsEnumerable().GroupBy(static move => move.Pin.Element.ContainingProject, static move => (move.Pin.Element.Location, move.Pin.Written, move.Spelled)))
             .Filter(_ => !dry)
             .Iter(static file => File.WriteAllText(file.Key.FullPath, Aligned(Edited(File.ReadAllText(file.Key.FullPath, file.Key.Encoding), file)), file.Key.Encoding));
         moves.Iter(static move => Console.Out.WriteLine($"{string.Join(", ", move.Pin.Ids)}: {move.Pin.Written} -> {move.Spelled}"));
-        return 0;
     }
 
     private static string Aligned(string text) {

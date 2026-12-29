@@ -16,7 +16,7 @@ namespace Rasm.Skia.Charts.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[SupportedOSPlatform("macos26.0")]
+[SupportedOSPlatform("macos27.0")]
 public sealed class ChartBuffers(TexturePool pool) : IDisposable {
     private readonly Dictionary<object, BufferLease> _held = [];
 
@@ -105,10 +105,13 @@ public sealed class ChartBuffers(TexturePool pool) : IDisposable {
            let main = new PlotColumns(line.Samples.Items.Length, across, up)
            select drawing.Reduced([main, .. below.Map(values => main with { Up = values }).ToSeq()], stream: Some<object>((this, series.Key)));
 
-    private Fin<PlotColumn> Positions(Samples samples, AxisRange domain)
-        => domain.From is 0f && samples.Spacing(domain) is 1d ? PlotColumn.Index
-            : Held((domain, samples.Items.Length), () => pool.Leased<float>([.. Enumerable.Range(0, samples.Items.Length).Select(index => (float)(domain.From + index * samples.Spacing(domain)))]))
-                .Bind(buffer => PlotColumn.Of<float>(buffer, samples.Items.Length));
+    private Fin<PlotColumn> Positions(Samples samples, AxisRange domain) {
+        int count = samples.Items.Length;
+        double spacing = samples.Spacing(domain);
+        return domain.From is 0f && spacing is 1d ? PlotColumn.Index
+            : Held((domain, count), () => pool.Leased<float>([.. Enumerable.Range(0, count).Select(index => (float)(domain.From + index * spacing))]))
+                .Bind(buffer => PlotColumn.Of<float>(buffer, count));
+    }
 
     public Fin<PlotColumn> Column(Samples samples)
         => samples.Items.Length is 1 ? PlotColumn.Constant(samples.Items[0])

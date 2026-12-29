@@ -60,8 +60,7 @@ internal static class KeptFrames {
 
     internal static Option<long> Revision(Guid entry) => s_latest.Value.Find(entry).Map(static frame => frame.Generation);
 
-    public static IO<FolderPath> Folder
-        => QueueSettings.Read.Bind(static settings => settings.Location).Bind(static folder => IO.lift(() => folder.Subfolder([s_kept])));
+    public static IO<FolderPath> Folder => QueueSettings.Read.Bind(static settings => settings.Location(s_kept));
 
     public static IO<long> Bytes
         => Scanned(static folder => new DirectoryInfo(folder.To()) switch {
@@ -166,7 +165,7 @@ internal static class KeptFrames {
            from scope in IO.lift(NamePart.From(frame.Entry.ToString("N")))
            from file in IO.lift(Choices(folder, job, frame.Entry))
            from written in FilePublication.Serialized(new FolderAddress(folder), scope,
-               FilePublication.Read(file, s_choices).Bind(held => FilePublication.Write(file, held.IfNone(static () => new ViewFrames([])).With(frame), s_choices)).Uninterrupted)
+               FilePublication.Read(file, s_choices).Bind(held => FilePublication.Write(file, held.IfNone(ViewFrames.Empty).With(frame), s_choices)).Uninterrupted)
            from notified in s_published.SwapIO(_ => Some(frame))
            select unit;
 

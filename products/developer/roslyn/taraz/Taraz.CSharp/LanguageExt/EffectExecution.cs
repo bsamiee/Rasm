@@ -14,7 +14,7 @@ namespace Taraz.CSharp.LanguageExt;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class LiftedContinuationRule() : CompilationStartAnalyzer(Descriptors.LiftedContinuation) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        LanguageExtSymbols package = LanguageExtSymbols.For(host);
         if (package.Prelude is null) return [];
 
         ImmutableArray<IMethodSymbol> lifts = GetMethods(package.IOModule, "lift");
@@ -89,7 +89,7 @@ public sealed class LiftedContinuationRule() : CompilationStartAnalyzer(Descript
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class FinInEffectRule() : CompilationStartAnalyzer(Descriptors.FinInEffect) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        LanguageExtSymbols package = LanguageExtSymbols.For(host);
         if (package.Prelude is null) return [];
 
         bool IsFailureResult(ITypeSymbol? type)
@@ -136,7 +136,7 @@ public sealed class FinInEffectRule() : CompilationStartAnalyzer(Descriptors.Fin
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ThrownFailureInLiftRule() : CompilationStartAnalyzer(Descriptors.ThrownFailureInLift) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        LanguageExtSymbols package = LanguageExtSymbols.For(host);
         if (package.Prelude is null) return [];
 
         INamedTypeSymbol? fallible = host.Type("T:LanguageExt.Traits.Fallible`2");
@@ -200,7 +200,7 @@ public sealed class ThrownFailureInLiftRule() : CompilationStartAnalyzer(Descrip
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class DiscardedValueRule() : CompilationStartAnalyzer(Descriptors.DiscardedValue) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        LanguageExtSymbols package = LanguageExtSymbols.For(host);
         if (package.Prelude is null) return [];
 
         bool DropsFirstValue(IMethodSymbol method)

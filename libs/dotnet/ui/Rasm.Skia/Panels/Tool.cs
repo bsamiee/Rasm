@@ -14,7 +14,9 @@ using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
+using Rasm.Traversals;
 using SkiaSharp;
+using SuperLinq;
 
 namespace Rasm.Skia.Panels;
 
@@ -107,17 +109,15 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
             Seq<(bool Divides, View View)> lines = Owner.Layout.Lines.Choose(parts => Line(parts).Map(view => (Divides: parts.ForAll(PanelPart.Divider.Equals), view))).Strict();
             View page = new Flex(PhysicalAxis.Vertical, lines.Zip(lines.Tail.Map(static next => !next.Divides).Add(value: false), static (line, continues) => (line.View, Kept: !line.Divides || continues))
                 .Filter(static line => line.Kept).Map(static line => line.View)) { Gap = Owner.Layout.Gap }.Grown();
-            bool narrow = Context.Width > 0f && Context.Width < Context.Theme.Control * 10f;
-            Option<View> sided = from stated in Owner.Layout.SwitcherSide
-                                 let side = narrow && stated.Axis == PhysicalAxis.Horizontal ? Side.Top : stated
-                                 from tools in Switched(side.Axis.Cross)
-                                 select Beside(side, tools);
+            Option<View> sided = Owner.Layout.SwitcherSide.Filter(_ => Tools.Count > 1).Map(side => side.Axis == PhysicalAxis.Horizontal
+                ? new Fitted(Beside(side), Beside(Side.Top)).Grown() : Beside(side));
             return sided.IfNone(page) with {
                 Style = Owner.Declared.Style(Owner.State),
                 Accessibility = new() { Role = AccessibilityRole.Group, Label = Some(Tool.Name).Filter(static name => name.Length > 0), Help = Tool.Help },
             };
 
-            View Beside(Side side, View tools) {
+            View Beside(Side side) {
+                View tools = Switched(side.Axis.Cross);
                 Seq<View> parts = side == Side.Leading || side == Side.Top ? [tools, page] : [page, tools];
                 return new Flex(side.Axis, parts).Grown();
             }
@@ -150,8 +150,8 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
         private Option<View> Stated(PanelPart part, bool alone)
             => part.Switch(
                 (Drawing: this, Alone: alone),
-                switcher: static held => held.Drawing.Owner.Layout.SwitcherSide.IsSome ? None
-                    : held.Drawing.Switched(PhysicalAxis.Horizontal).Map(static tools => tools.Stretched(PhysicalAxis.Horizontal)),
+                switcher: static held => held.Drawing.Owner.Layout.SwitcherSide.IsSome || held.Drawing.Tools.Count < 2 ? None
+                    : Some(held.Drawing.Switched(PhysicalAxis.Horizontal).Stretched(PhysicalAxis.Horizontal)),
                 search: static _ => None,
                 heading: static held => Some(held.Drawing.Tool.Heading.Bind(heading => held.Drawing.Owner.State.Targets.Head.Map(heading))
                     .IfNone(() => new Heading(held.Drawing.Tool.Name) { Help = held.Drawing.Tool.Help }).Stretched(PhysicalAxis.Horizontal)),
@@ -163,15 +163,15 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
 
         // --- [PARTS]
 
-        private Option<View> Switched(PhysicalAxis axis)
-            => Tools.Count < 2 ? None : Some<View>(Owner.Layout.Switcher is Arrangement.List
+        private View Switched(PhysicalAxis axis)
+            => Owner.Layout.Switcher is Arrangement.List
                 ? new Menu<TState>(Tools.Map<Row<TState>>(tool => (Row.Run<TState>(tool.Name, _ => Owner.Open.Settable
                     ? Owner.Open.Write(EditPhase.Commit, tool.Key) : Fault.Of(EditingReason.ReadOnly, Owner.Open.Key)) with { Key = tool.Key, Help = tool.Help }).Styled(icon: tool.Icon)), Owner.State)
                 : new Tabs(Tools.Map(static tool => new Destination(tool.Key, new Item<Key>(tool.Name) { Note = tool.Help }.Styled(icon: tool.Icon))), Owner.Open with { Value = Tool.Key }) {
                     Axis = axis,
                     Labels = Owner.Layout.Switcher is Arrangement.Icons ? LabelPresentation.IconOnly : LabelPresentation.Adaptive,
                     Style = StyleRole.Switcher,
-                });
+                };
 
         private Option<View> Field(bool collapses)
             => Owner.Query.Filter(query => Owner.State.Targets.Head.ForAll(state => Tool.Search.Shown(state, query.Value))).Map<View>(query => new TextField(query) {
@@ -214,49 +214,37 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
         private View Content {
             get {
                 Form<TState> form = Form;
-                return Tool.Drawn.Map(draw => draw(form)).IfNone(() => {
-                    Seq<Group<TState>> groups = Tool.Groups.Filter(form.Shown).Strict();
-                    return new PanelPage(Filter.Terms.IsEmpty && PanelPage.Columns(Context, Owner.Layout.Column, groups.Count) > 1
-                        ? groups.Map<View>(group => form with { Groups = [group], SharedColumns = Tool.Key }) : [form]) { ColumnWidth = Owner.Layout.Column };
-                }) with { Key = Tool.Key };
+                return Tool.Drawn.Map(draw => draw(form)).IfNone(() => new PanelPage(form, Owner.Layout.Column)) with { Key = Tool.Key };
             }
         }
     }
-}
 
-internal sealed record PanelPage(Seq<View> Sections) : View.Component {
-    internal Option<Sizing> ColumnWidth { get; init; }
-
-    public override View Build(BuildContext context)
-        => (Columns(context, ColumnWidth, Sections.Count) switch {
-            1 => (View)new Scroll(PhysicalAxis.Vertical, Stacked(Sections)),
-            var columns => new Flex(PhysicalAxis.Horizontal, Balanced(context, Sections, columns).Map(View (column) => new Scroll(PhysicalAxis.Vertical, Stacked(column)) {
-                BoxSizing = new BoxSizing(ColumnWidth.IfNone(Sizing.Fill), Sizing.Fill),
-            })) { Gap = Gap.Group },
-        }).Grown();
-
-    private static View Stacked(Seq<View> views)
-        => views is [var only] ? only : new Flex(PhysicalAxis.Vertical, views) { Align = UnitPoint.Start, Gap = Gap.Group }.Stretched(PhysicalAxis.Horizontal);
-
-    // --- [COLUMNS]
-
-    internal static int Columns(BuildContext context, Option<Sizing> width, int sections)
-        => width.Map(stated => stated.Based(0f, context.Width, context.Theme)).Filter(static least => least > 0f).Map(least => {
+    private sealed record PanelPage(Form<TState> Form, Option<Sizing> Column) : Component {
+        public override View Build(BuildContext context) {
             float gap = context.Theme.Points(Gap.Group);
-            return int.Clamp(int.CreateSaturating((context.Width + gap) / (least + gap)), 1, int.Max(1, sections));
-        }).IfNone(1);
+            int capacity = Column.Filter(_ => Form.Filter.Terms.IsEmpty).Map(stated => stated.Based(0f, context.Width, context.Theme))
+                .Filter(static least => least > 0f).Map(least => int.CreateSaturating((context.Width + gap) / (least + gap))).IfNone(1);
+            Seq<Group<TState>> groups = capacity > 1 ? Form.Groups.Filter(Form.Shown).Strict() : [];
+            int columns = int.Min(capacity, groups.Count);
+            return columns > 1 ? Balanced() : new Scroll(PhysicalAxis.Vertical, Form).Grown();
 
-    private static Seq<Seq<View>> Balanced(BuildContext context, Seq<View> sections, int columns) {
-        float gap = context.Theme.Points(Gap.Group);
-        SKSize room = new((context.Width - gap * (columns - 1)) / columns, float.PositiveInfinity);
-        Seq<float> ends = sections.Map(section => context.Measure(section, room).Height + gap).Scan(0f, static (sum, height) => sum + height).Strict();
-        Seq<(View View, float Start, float End)> placed = sections.Zip(ends.Zip(ends.Tail), static (view, span) => (view, span.First, span.Second)).Strict();
-        return toSeq((from start in ends from end in ends where end > start select end - start).AsEnumerable().Order())
-            .Map(Filled).Find(filled => filled.Count <= columns).IfNone([sections]);
+            View Balanced() {
+                Seq<View> sections = groups.Map<View>(group => Form with { Groups = [group], SharedColumns = Key }).Strict();
+                SKSize room = new((context.Width - gap * (columns - 1)) / columns, float.PositiveInfinity);
+                Seq<float> heights = sections.Map(section => context.Measure(section, room).Height + gap).Strict();
+                Seq<float> ends = heights.Scan(0f, static (sum, height) => sum + height).Strict();
+                float height = Sequences.LowerBound(heights.Max(0f), ends[^1], limit => Edges(limit).Take(columns + 1).Last == Some(sections.Count));
+                Seq<int> edges = Edges(height).Strict();
+                return new Flex(PhysicalAxis.Horizontal, edges.Zip(edges.Tail, (start, end) => Scrolled(sections.Skip(start).Take(end - start)))) { Gap = Gap.Group }.Grown();
 
-        Seq<Seq<View>> Filled(float most)
-            => placed.Fold((Columns: Seq<Seq<View>>(), Start: 0f), (held, section) => held.Columns.IsEmpty || section.End - held.Start > most
-                ? (held.Columns.Add([section.View]), section.Start)
-                : (held.Columns.Init.Add(held.Columns[^1].Add(section.View)), held.Start)).Columns;
+                Seq<int> Edges(float limit) => toSeq(SuperEnumerable.Generate(0, start => int.Max(start + 1, ends.AsSpan().UpperBound(ends[start] + limit) - 1))
+                    .TakeUntil(end => end == sections.Count));
+
+                View Scrolled(Seq<View> views) => new Scroll(PhysicalAxis.Vertical, views is [var only] ? only
+                    : new Flex(PhysicalAxis.Vertical, views) { Align = UnitPoint.Start, Gap = Gap.Group }.Stretched(PhysicalAxis.Horizontal)) {
+                    BoxSizing = new BoxSizing(Column.IfNone(Sizing.Fill), Sizing.Fill),
+                };
+            }
+        }
     }
 }

@@ -8,11 +8,6 @@ namespace Taraz.Rhino.Geometry;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class GeometryArguments(CompilationStart start, RhinoCommonSymbols sdk) : ArgumentAnalysis(start) {
-    private static readonly ImmutableArray<(string Check, string Prerequisite)> s_prerequisites = [
-        ("M:Rhino.Geometry.Brep.IsValidGeometry(System.String@)", "M:Rhino.Geometry.Brep.IsValidTopology(System.String@)"),
-        ("M:Rhino.Geometry.Brep.IsValidTolerancesAndFlags(System.String@)", "M:Rhino.Geometry.Brep.IsValidGeometry(System.String@)"),
-    ];
-
     internal IEnumerable<AnalyzerAction> Actions() => [.. Shapes(), .. Transforms()];
 
     private IEnumerable<AnalyzerAction> Shapes() {
@@ -22,18 +17,13 @@ internal sealed class GeometryArguments(CompilationStart start, RhinoCommonSymbo
         ImmutableArray<ISymbol> verticalPlanes = Host.Members("P:Rhino.Geometry.Plane.WorldYZ", "P:Rhino.Geometry.Plane.WorldZX");
         INamedTypeSymbol? curveConstraint = Host.Type("T:Rhino.Geometry.Brep.CurveConstraint");
         ISymbol? continuityField = Host.Members("F:Rhino.Geometry.Brep.CurveConstraint.Continuity").SingleOrDefault();
-        ImmutableArray<ISymbol> higherContinuities = Host.Members(
-            "F:Rhino.Geometry.Continuity.C1_continuous", "F:Rhino.Geometry.Continuity.C2_continuous", "F:Rhino.Geometry.Continuity.G1_continuous",
-            "F:Rhino.Geometry.Continuity.G2_continuous", "F:Rhino.Geometry.Continuity.C1_locus_continuous", "F:Rhino.Geometry.Continuity.C2_locus_continuous",
-            "F:Rhino.Geometry.Continuity.G1_locus_continuous", "F:Rhino.Geometry.Continuity.G2_locus_continuous");
+        ImmutableArray<ISymbol> higherContinuities = continuityField is IFieldSymbol continuity
+            ? [.. continuity.Type.GetMembers().Where(static level => level is IFieldSymbol { IsConst: true, Name: ['C' or 'G', '1' or '2', '_', .. var kind] }
+                && kind is "continuous" or "locus_continuous")]
+            : [];
         ImmutableArray<ISymbol> validityTests = Host.Members("P:Rhino.Runtime.CommonObject.IsValid", "O:Rhino.Runtime.CommonObject.IsValidWithLog");
         ImmutableArray<ISymbol> legacySweeper = Host.Members("P:Rhino.Geometry.SweepTwoRail.UseLegacySweeper");
-        ImmutableDictionary<ISymbol, ISymbol> prerequisites = (
-            from row in s_prerequisites
-            from check in Host.Members(row.Check)
-            from prerequisite in Host.Members(row.Prerequisite)
-            select (Check: check, Prerequisite: prerequisite))
-            .ToImmutableDictionary(static row => row.Check, static row => row.Prerequisite, SymbolEqualityComparer.Default);
+        ImmutableArray<ISymbol> geometryTests = Host.Members("M:Rhino.Geometry.Brep.IsValidGeometry(System.String@)");
         ImmutableArray<ISymbol> sweeps = [
             .. sdk.Sweeps.OfType<IMethodSymbol>().Where(method => legacySweeper.Any(flag => IsSame(flag.ContainingType, method.ContainingType))
                 && method.Parameters is [_, _, _, var first, var second, ..] && SymbolEqualityComparer.Default.Equals(first.Type, second.Type)),
@@ -85,13 +75,17 @@ internal sealed class GeometryArguments(CompilationStart start, RhinoCommonSymbo
                 => call.Instance is { } sweeper && legacySweeper is [var legacy]
                     && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 3 or 4) is { } rail
                     && flow() is var dataFlow && dataFlow.ReachingDefinitions(sweeper) is [IObjectCreationOperation creation]
-                    && AssignedValues(dataFlow, call, creation, legacy).All(static value => value.ConstantValue is { HasValue: true, Value: false })
+                    && AssignedValues(dataFlow, call, creation, legacy).All(static value => value.ConstantValue.Value is false)
                     ? [Ignored(call, rail.Syntax, $"{legacy.Name} = true")]
                     : []),
-            Check<IInvocationOperation>([.. prerequisites.Keys], (call, flow)
-                => call.Instance is { } brep && prerequisites.TryGetValue(OriginalDeclaration(call.TargetMethod), out ISymbol? prerequisite)
-                    && flow() is var dataFlow
-                    && ContainingBody(call).Descendants().OfType<IInvocationOperation>()
+            .. from stage in new[] {
+                   (Tests: geometryTests, Previous: Host.Members("M:Rhino.Geometry.Brep.IsValidTopology(System.String@)")),
+                   (Tests: Host.Members("M:Rhino.Geometry.Brep.IsValidTolerancesAndFlags(System.String@)"), Previous: geometryTests),
+               }
+               from prerequisite in stage.Previous
+               select Check<IInvocationOperation>(stage.Tests, (call, flow)
+                => call.Instance is { } brep && flow() is var dataFlow
+                    && ContainingBody(call).Descendants(InSameFunction).OfType<IInvocationOperation>()
                         .Where(test => IsSame(test.TargetMethod, prerequisite) && dataFlow.SameOrigin(test.Instance, brep, static _ => true)).ToImmutableArray() is var tests
                     && !tests.Any(static test => ExplicitParent(test) is IArgumentOperation) && (!tests.IsEmpty || (dataFlow.ReachingDefinitions(brep) is { IsEmpty: false } origins
                         && origins.All(origin => origin is IInvocationOperation or IObjectCreationOperation && InAssemblyOf(TargetSymbol(origin), call.TargetMethod.ContainingType))))
@@ -108,7 +102,7 @@ internal sealed class GeometryArguments(CompilationStart start, RhinoCommonSymbo
                     ? from continuity in (
                           from curves in internalConstraints
                           from source in dataFlow.ReachingDefinitions(curves.Value)
-                          from item in RhinoCommonSymbols.InitializedElements(source)
+                          from item in InitializedElements(source)
                           select HigherContinuity(dataFlow, operation, item)).OfType<IOperation>()
                       select Ignored(operation, continuity.Syntax, "the curve is an edge constraint. Internal curves constrain position", continuity)
                     : []),
@@ -119,10 +113,6 @@ internal sealed class GeometryArguments(CompilationStart start, RhinoCommonSymbo
         ISymbol? lowCorner = Host.Members("P:Rhino.Geometry.BoundingBox.Min").SingleOrDefault();
         ISymbol? highCorner = Host.Members("P:Rhino.Geometry.BoundingBox.Max").SingleOrDefault();
         ImmutableArray<ISymbol> pointProducts = Host.Members("M:Rhino.Geometry.Transform.op_Multiply(Rhino.Geometry.Transform,Rhino.Geometry.Point3d)");
-        ImmutableArray<ISymbol> axisChanges = Host.Members(
-            "O:Rhino.Geometry.Transform.Rotation", "O:Rhino.Geometry.Transform.RotationZYX", "O:Rhino.Geometry.Transform.RotationZYZ",
-            "O:Rhino.Geometry.Transform.PlaneToPlane", "O:Rhino.Geometry.Transform.ChangeBasis", "O:Rhino.Display.RhinoViewport.GetTransform",
-            "O:Rhino.Geometry.Transform.Mirror", "O:Rhino.Geometry.Transform.Shear", "O:Rhino.Geometry.Transform.PlanarProjection", "O:Rhino.Geometry.Transform.ProjectAlong");
         INamedTypeSymbol? planeType = Host.Type("T:Rhino.Geometry.Plane");
         ImmutableArray<ISymbol> planeTransforms = Host.Members("M:Rhino.Geometry.Plane.Transform(Rhino.Geometry.Transform)");
         ImmutableArray<ISymbol> mirrors = Host.Members("O:Rhino.Geometry.Transform.Mirror");
@@ -132,6 +122,11 @@ internal sealed class GeometryArguments(CompilationStart start, RhinoCommonSymbo
             "T:Rhino.Geometry.Curve", "T:Rhino.Geometry.ArcCurve", "T:Rhino.Geometry.PolyCurve", "T:Rhino.Geometry.Surface", "T:Rhino.Geometry.RevSurface");
         ImmutableArray<ISymbol> distortions = Host.Members(
             "O:Rhino.Geometry.Transform.Shear", "O:Rhino.Geometry.Transform.PlanarProjection", "O:Rhino.Geometry.Transform.ProjectAlong");
+        ImmutableArray<ISymbol> axisChanges = [
+            .. mirrors, .. distortions,
+            .. Host.Members("O:Rhino.Geometry.Transform.Rotation", "O:Rhino.Geometry.Transform.RotationZYX", "O:Rhino.Geometry.Transform.RotationZYZ",
+                "O:Rhino.Geometry.Transform.PlaneToPlane", "O:Rhino.Geometry.Transform.ChangeBasis", "O:Rhino.Display.RhinoViewport.GetTransform"),
+        ];
         ImmutableArray<ISymbol> planeScales = Host.Members("M:Rhino.Geometry.Transform.Scale(Rhino.Geometry.Plane,System.Double,System.Double,System.Double)");
         ImmutableArray<ISymbol> deformability = Host.Members("M:Rhino.Geometry.GeometryBase.MakeDeformable", "P:Rhino.Geometry.GeometryBase.IsDeformable");
 
@@ -154,13 +149,12 @@ internal sealed class GeometryArguments(CompilationStart start, RhinoCommonSymbo
                 .OfType<double>().Distinct().Skip(1).Any();
 
         return [
-            Check<IOperation>(Host.Members("M:Rhino.Geometry.BoundingBox.#ctor(Rhino.Geometry.Point3d,Rhino.Geometry.Point3d)"), (operation, flow)
-                => operation is IObjectCreationOperation box && box.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 0)?.Value is { } low
-                    && box.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 1)?.Value is { } high && flow() is var dataFlow
+            Check<IObjectCreationOperation>(Host.Members("M:Rhino.Geometry.BoundingBox.#ctor(Rhino.Geometry.Point3d,Rhino.Geometry.Point3d)"), (box, flow)
+                => Argument(box, 0) is { } low && Argument(box, 1) is { } high && flow() is var dataFlow
                     && TransformedCorner(dataFlow, low, lowCorner) is { } minimum && TransformedCorner(dataFlow, high, highCorner) is { } maximum
                     && dataFlow.SameOrigin(minimum.Transform, maximum.Transform, static _ => true) && dataFlow.SameOrigin(minimum.Box, maximum.Box, static _ => true)
                     && dataFlow.ReachingDefinitions(minimum.Transform).Any(origin => origin is IParameterReferenceOperation || IsOneOf(TargetSymbol(origin), axisChanges))
-                    ? [Ignored(operation, low.Syntax, "the transform keeps the axes. `BoundingBox.Transform` bounds all eight corners")]
+                    ? [Ignored(box, low.Syntax, "the transform keeps the axes. `BoundingBox.Transform` bounds all eight corners")]
                     : []),
             Check<IOperation>(Host.Members(
                 "O:Rhino.DocObjects.Tables.ObjectTable.AddClippingPlane", "O:Rhino.FileIO.File3dmObjectTable.AddClippingPlane",
@@ -176,8 +170,7 @@ internal sealed class GeometryArguments(CompilationStart start, RhinoCommonSymbo
                     ? [Ignored(operation, clip.Syntax, "the mirrored plane is flipped, as `Plane.Transform` rebuilds its normal from the mirrored axes", clip)]
                     : []),
             Check<IOperation>(Host.Members("M:Rhino.UI.RotationGripUserInterfaceObject.#ctor(Rhino.Geometry.Plane,System.Double)"), (operation, flow)
-                => CallGraph.Arguments(operation).FirstOrDefault(static argument => argument.Parameter?.Ordinal is 1)?.Value is { } radius
-                    && SkipConversions(radius) is not ILiteralOperation && flow() is var dataFlow
+                => Argument(operation, 1) is { } radius && SkipConversions(radius) is not ILiteralOperation && flow() is var dataFlow
                     && dataFlow.ReachingDefinitions(radius).Any(origin => IsWorldDistance(origin, dataFlow))
                     ? [Ignored(operation, radius.Syntax, "the distance is in pixels", radius)]
                     : []),

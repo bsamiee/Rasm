@@ -35,7 +35,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         using IMTLLibrary library = Assert.IsType<IMTLLibrary>(host.Device.CreateLibrary(data, out _), exactMatch: false);
 
         Assert.All(Enum.GetValues<ShaderFunction>(), shader => {
-            PixelKernel kernel = KernelRecord.Kernel(shader);
+            ProgramKey kernel = FramePresenter.Programs[shader];
             Assert.Same(shaders, kernel.Library);
             using IMTLFunction function = Assert.IsType<IMTLFunction>(library.CreateFunction(kernel.Entry), exactMatch: false);
             Assert.Equal(shader is ShaderFunction.ImagingPresentFragment or ShaderFunction.ImagingPresentSectionedFragment

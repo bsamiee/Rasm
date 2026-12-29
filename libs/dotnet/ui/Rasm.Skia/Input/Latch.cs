@@ -8,16 +8,12 @@ namespace Rasm.Skia.Input;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal closed record Latch {
+internal closed record Latch(Seq<Key> Owner) {
     internal sealed record Tracking(Seq<Key> Owner, Option<(Gesture Gesture, Track Track)> Active) : Latch(Owner);
 
     internal sealed record Scroll(Seq<Key> Owner) : Latch(Owner) {
         internal bool Active { get; init; }
     }
-
-    internal Seq<Key> Owner { get; }
-
-    private Latch(Seq<Key> owner) => Owner = owner;
 
     internal bool Live
         => this switch {
@@ -39,8 +35,8 @@ internal closed record Latch {
 
     internal bool Owned(HitMap map)
         => Owner.Head.Exists(pane => !map.Inert(pane)) && this switch {
-            Tracking tracking => map.EnabledInteractionAt(tracking.Owner).IsSome,
-            Scroll scroll => map.ScrollerAt(scroll.Owner).IsSome,
+            Tracking => map.EnabledInteractionAt(Owner).IsSome,
+            Scroll => map.ScrollerAt(Owner).IsSome,
         };
 
     internal static Mount Received(Mount mount, Key pane, EditPhase phase, SKPoint at, Gesture input, NodaTime.Duration now) {

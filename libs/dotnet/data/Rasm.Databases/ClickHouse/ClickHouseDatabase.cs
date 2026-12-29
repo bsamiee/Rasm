@@ -25,37 +25,22 @@ file sealed class CommandOptionsInterceptor(Option<string> queryId, Option<Click
     }
 }
 
-internal sealed class ClickHouseDatabase : IAsyncDisposable {
-    private readonly DataOptions _rows;
-    private readonly bool _ownsSource;
+internal sealed class ClickHouseDatabase(ClickHouseDataSource source, bool ownsSource, MappingSchema mapping, StoreSchema schema,
+    HashMap<Type, TableLayout> layouts, int keyBatchSize, int insertBatchSize, bool writable) : IAsyncDisposable {
+    private readonly DataOptions _rows = new DataOptions().UseMappingSchema(mapping).UseConnectionFactory(ClickHouseTypes.Provider, _ => source.CreateConnection());
     private int _disposed;
 
-    internal ClickHouseDatabase(ClickHouseDataSource source, bool ownsSource, MappingSchema mapping, StoreSchema schema, HashMap<Type, TableLayout> layouts,
-        int keyBatchSize, int insertBatchSize, bool writable)
-        => (Source, _ownsSource, Mapping, Schema, Layouts, KeyBatchSize, InsertBatchSize, Writable, _rows) = (
-            source,
-            ownsSource,
-            mapping,
-            schema,
-            layouts,
-            keyBatchSize,
-            insertBatchSize,
-            writable,
-            new DataOptions().UseMappingSchema(mapping).UseConnectionFactory(ClickHouseTypes.Provider, _ => source.CreateConnection()));
+    internal ClickHouseDataSource Source { get; } = source;
 
-    internal ClickHouseDataSource Source { get; }
+    internal MappingSchema Mapping { get; } = mapping;
 
-    internal MappingSchema Mapping { get; }
+    internal StoreSchema Schema { get; } = schema;
 
-    internal StoreSchema Schema { get; }
+    internal HashMap<Type, TableLayout> Layouts { get; } = layouts;
 
-    internal HashMap<Type, TableLayout> Layouts { get; }
+    internal int KeyBatchSize { get; } = keyBatchSize;
 
-    internal int KeyBatchSize { get; }
-
-    internal int InsertBatchSize { get; }
-
-    internal bool Writable { get; }
+    internal bool Writable { get; } = writable;
 
     internal IO<DataConnection> Rows(Option<string> queryId = default, Option<ClickHouseMutationMode> mode = default)
         => IO.lift(() => new DataConnection(queryId.IsNone && mode.IsNone
@@ -74,7 +59,7 @@ internal sealed class ClickHouseDatabase : IAsyncDisposable {
 
     internal Fin<IO<long>> CopyStream<TRow>(IAsyncEnumerable<TRow> rows) where TRow : class
         => Insertion<TRow>().Map(insert => IO.lift(static () => Guid.CreateVersion7().ToString("N")).Bind(queryId =>
-            Effects.FoldWhileM<TRow[], (long Rows, int Blocks), long>(rows.Chunk(InsertBatchSize), (0L, 0), (held, chunk) => {
+            Effects.FoldWhileM<TRow[], (long Rows, int Blocks), long>(rows.Chunk(insertBatchSize), (0L, 0), (held, chunk) => {
                 string id = string.Create(CultureInfo.InvariantCulture, $"{queryId}-{held.Blocks + 1}");
                 return IO.liftVAsync(env => IO.liftAsync(() => insert(chunk, id, env.Token))
                     .Map(count => Next.Loop<(long Rows, int Blocks), long>((held.Rows + count, held.Blocks + 1)))
@@ -89,20 +74,20 @@ internal sealed class ClickHouseDatabase : IAsyncDisposable {
 
     private Fin<Func<IEnumerable<TRow>, string, CancellationToken, Task<long>>> Insertion<TRow>() where TRow : class {
         EntityDescriptor entity = Mapping.GetEntityDescriptor(typeof(TRow));
-        ColumnDescriptor[] writable = [.. entity.Columns.Where(static column => !column.SkipOnInsert)];
+        ColumnDescriptor[] columns = [.. entity.Columns.Where(static column => !column.SkipOnInsert)];
         return from table in ClickHouseTypes.TableName(entity)
-               from columns in toSeq(writable).Traverse(static column => ClickHouseTypes.ValidateIdentifier(column.ColumnName)).As()
-               from nonEmpty in Fault.Unless(writable.Length > 0, StorageReason.Invalid, (Row: typeof(TRow), Columns: columns))
-               select Prepared(table, [.. columns]);
+               from names in toSeq(columns).Traverse(static column => ClickHouseTypes.ValidateIdentifier(column.ColumnName)).As()
+               from nonEmpty in Fault.Unless(!names.IsEmpty, StorageReason.Invalid, (Row: typeof(TRow), Columns: names))
+               select Prepared(table, [.. names]);
 
         Func<IEnumerable<TRow>, string, CancellationToken, Task<long>> Prepared(string table, string[] fields)
             => (rows, queryId, token) => Source.GetClient().InsertBinaryAsync(table, fields,
-                rows.Select(row => writable.Select(column => column.GetProviderValue(row)).ToArray()),
-                new InsertOptions { BatchSize = InsertBatchSize, QueryId = queryId }, token);
+                rows.Select(row => columns.Select(column => column.GetProviderValue(row)).ToArray()),
+                new InsertOptions { BatchSize = insertBatchSize, QueryId = queryId }, token);
     }
 
     public ValueTask DisposeAsync()
-        => Interlocked.Exchange(ref _disposed, 1) is 0 && _ownsSource
+        => Interlocked.Exchange(ref _disposed, 1) is 0 && ownsSource
             ? Source.DisposeAsync()
             : ValueTask.CompletedTask;
 }

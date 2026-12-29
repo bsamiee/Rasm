@@ -10,8 +10,8 @@ namespace Taraz.CSharp.Numerics;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class CheckedRangeFoldRule() : CompilationStartAnalyzer(Descriptors.CheckedRangeFold) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        NonnegativeValues values = host.Table(static start => new NonnegativeValues(start));
-        NumericTypes integers = host.Table(static start => new NumericTypes(start));
+        NonnegativeValues values = NonnegativeValues.For(host);
+        NumericTypes integers = NumericTypes.For(host);
         bool CannotWrap(DataFlow flow, IOperation value, CancellationToken cancellation)
             => (integers.Integer(value.Type) is { Signed: true } && values.IsNonnegative(flow, value, cancellation))
                 || (value is IBinaryOperation { OperatorKind: BinaryOperatorKind.Subtract, LeftOperand: var start, RightOperand: var end }
@@ -33,7 +33,7 @@ public sealed class CheckedRangeFoldRule() : CompilationStartAnalyzer(Descriptor
         => SkipConversions(operand) switch {
             IConversionOperation { IsChecked: true, IsImplicit: false, OperatorMethod: null, ConstantValue.HasValue: false, Operand: var source, Type: var target }
                 when integers.Integer(source.Type) is { Signed: true } input
-                && integers.Integer(target) is { Signed: false, Width: >= 32 } output && output.Width >= input.Width => source,
+                && integers.Integer(target) is { Signed: false, Bytes: >= sizeof(uint) } output && output.Bytes >= input.Bytes => source,
             IBinaryOperation {
                 OperatorKind: BinaryOperatorKind.Subtract, OperatorMethod: null, IsChecked: true, IsLifted: false, RightOperand.ConstantValue.HasValue: true,
                 Type.SpecialType: SpecialType.System_UInt32 or SpecialType.System_UInt64 or SpecialType.System_UIntPtr,

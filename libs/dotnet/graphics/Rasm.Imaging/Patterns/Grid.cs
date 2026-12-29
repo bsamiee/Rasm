@@ -42,7 +42,7 @@ public sealed record Grid(
     Unicolour CellColor,
     Unicolour AlternateColor,
     int Seed = 0) : IEffect<Grid> {
-    private const float Rise = 0.8660254f;
+    private static readonly float s_rise = float.Sqrt(3f) / 2f;
 
     public static Grid Default { get; } = new(
         GridPattern.Lines, FieldPlacement.Default, ShortSideLength.Create(1f / 8f), Factor.Unit, 0f, new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d, 0.48d),
@@ -83,7 +83,7 @@ public sealed record Grid(
         (bool dotted, bool alternating) = (Pattern == GridPattern.Dots, Pattern == GridPattern.Checker);
         Vector4 cell = Field.Light(CellColor);
         float whole = Pattern.Map(
-            lines: 1f, checker: 1f, brick: 1f, dots: float.Hypot(1f, (float)Aspect * (SquashPeriod > 0 ? float.Max((float)Squash, 1f) : 1f)), hexagon: 2f * Rise, triangle: 1f / (2f * Rise));
+            lines: 1f, checker: 1f, brick: 1f, dots: float.Hypot(1f, (float)Aspect * (SquashPeriod > 0 ? float.Max((float)Squash, 1f) : 1f)), hexagon: 2f * s_rise, triangle: 1f / (2f * s_rise));
         float scale = (dotted ? 2f : 1f) / Cell;
         field_placement place = Placement.Laid(extent);
         Option<(Field Across, Field Up)> pull = Warp.Map(warp => warp.Drawn(extent, seed));
@@ -108,9 +108,9 @@ public sealed record Grid(
                 .Following(static (ref grid) => ref grid.place.origin.X, move.Across + place.origin.X)
                 .Following(static (ref grid) => ref grid.place.origin.Y, place.origin.Y - move.Up));
             ornament = widths.Fold(ornament, (held, width) => held.Following(static (ref grid) => ref grid.strap.width, Field.Min(width * scale, whole)));
-            return Pattern == GridPattern.Hexagon ? Celled(new Vector2(1.5f, Rise), new Vector2(0f, 2f * Rise), Even(6, Vector2.Zero, 0d))
+            return Pattern == GridPattern.Hexagon ? Celled(new Vector2(1.5f, s_rise), new Vector2(0f, 2f * s_rise), Even(6, Vector2.Zero, 0d))
                 : Pattern == GridPattern.Triangle ? Celled(
-                    Vector2.UnitX, new Vector2(0.5f, Rise), Even(3, new Vector2(0.5f, Rise / 3f), 7d / 6d), Even(3, new Vector2(1f, Rise * 2f / 3f), 1d / 6d))
+                    Vector2.UnitX, new Vector2(0.5f, s_rise), Even(3, new Vector2(0.5f, s_rise / 3f), 7d / 6d), Even(3, new Vector2(1f, s_rise * 2f / 3f), 1d / 6d))
                 : ornament;
 
             RecordField<field_ornament> Celled(Vector2 along, Vector2 up, params Seq<Seq<shading_ornament_corner>> cells)
@@ -184,29 +184,25 @@ public sealed record Stripes(
                None: () => phase.Through(Waved(colors)));
 
     private Response<Vector4> Waved(Response<Vector4> colors) {
-        const int Samples = 128;
         Seq<Knot<Vector4>> knots = colors.Knots;
         return colors with {
             Knots = Profile switch {
                 WaveProfile.Sawtooth => knots,
                 WaveProfile.Square => [knots[0] with { At = 0d }, knots[0] with { At = 1d - (float)Duty }, knots[^1] with { At = 1d - (float)Duty }, knots[^1] with { At = 1d }],
                 WaveProfile.Triangle => There(knots.Map(static knot => knot with { At = knot.At / 2d })),
-                WaveProfile.Sine => There(knots.Zip(knots.Tail).Bind(static span => Rising(span.First, span.Second)) + knots.Last.ToSeq().Map(static knot => knot with { At = Turn(knot.At) })),
+                WaveProfile.Sine => There(Field.Interpolated(knots.Map(static knot => knot with { At = Turn(knot.At) }), Rising)),
             },
         };
 
         static Seq<Knot<Vector4>> There(Seq<Knot<Vector4>> rising) => (rising + rising.Rev().Map(static knot => knot with { At = 1d - knot.At })).Strict();
 
-        static double Turn(double level) => double.AcosPi(1d - 2d * double.Clamp(level, 0d, 1d)) / 2d;
+        static double Turn(double level) => double.AsinPi(double.Sqrt(double.Clamp(level, 0d, 1d)));
 
-        static Seq<Knot<Vector4>> Rising(Knot<Vector4> low, Knot<Vector4> high) {
-            (double start, double end) = (Turn(low.At), Turn(high.At));
-            int steps = int.Max((int)double.Ceiling((end - start) * Samples), 1);
-            return toSeq(Range(0, steps)).Map(step => {
-                double turn = double.Lerp(start, end, (double)step / steps);
-                double level = (1d - double.CosPi(2d * turn)) / 2d;
-                return step is 0 ? low with { At = start } : new Knot<Vector4>(turn, Vector4.Lerp(low.Value, high.Value, (float)((level - low.At) / (high.At - low.At))));
-            });
+        static Option<Vector4> Rising(Knot<Vector4> low, Knot<Vector4> high, double turn) {
+            double start = Level(low.At);
+            return Vector4.Lerp(low.Value, high.Value, (float)((Level(turn) - start) / (Level(high.At) - start)));
+
+            static double Level(double at) => double.Pow(double.SinPi(at), 2d);
         }
     }
 }

@@ -21,7 +21,7 @@ public sealed record WidgetPresence(bool Visible, bool Enabled, double Scale, Wi
     public static readonly WidgetPresence Shown = new(Visible: true, Enabled: true, Scale: 1d, WidgetStyleSheet.Empty);
 
     public bool Waits { get; init; }
-    public Func<Widget, Widget> Project { get; init; } = identity;
+    public Func<Widget, Tolerances, Widget> Project { get; init; } = static (widget, _) => widget;
     public double EffectiveScale => double.IsFinite(Scale) ? double.Max(Scale, 0.25d) : Shown.Scale;
 }
 
@@ -77,7 +77,7 @@ public static class WidgetSource {
                 (HostEvent.Of(objects.States(doc).Changed)
                         + DocumentEvents.ObjectReplaced.In(doc).Choose(args => Conversions.Present(args.Deleted.Id == id || args.Added.Id == id, unit))
                         + (multipart ? HostEvent.Empty<Unit>() : HostEvent.Of(installed).Signal()))
-                    .PerTurn().Distinct(static _ => unit, _ => Current().Map(static row => (row.Owner.RuntimeSerialNumber, row.Target))).Signal().Feed,
+                    .Signal(perTurn: true).Distinct(static _ => unit, _ => Current().Map(static row => (row.Owner.RuntimeSerialNumber, row.Target))).Feed,
                 commit => commit.Selection.Exists(static keys => keys.IsEmpty) ? unitIO
                     : IO.lift(() => {
                         Option<(RhinoObject Owner, Entry<TState> Target)> target = Current();

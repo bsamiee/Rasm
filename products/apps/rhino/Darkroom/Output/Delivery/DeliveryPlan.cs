@@ -82,7 +82,7 @@ internal sealed record RenderedFrames(Option<EncodedBytes> Grade, HashMap<int, K
 internal sealed record DeliveryView(QueuedRender Entry, Fin<FileOutput> Output, Fin<EffectChain> Look, Option<RenderedFrames> Rendered) {
     internal Seq<string> Caption { get; init; }
 
-    internal Fin<EffectChain> Grade => Rendered.Bind(static run => run.Grade).Match(Some: ViewWork.Decoded, None: () => Look);
+    internal Fin<EffectChain> Grade => Rendered.Bind(static run => run.Grade).Match(Some: ViewWork.Effects.Decode, None: () => Look);
 
     internal IO<Seq<KeptGeneration>> Kept
         => Rendered.Match(
@@ -136,7 +136,6 @@ internal sealed record DeliveryPlan(DeliveryRequest Request, Guid Key, FolderPat
     private sealed record Recipe(FolderPath Folder, OutputCapture Capture, EncodedBytes Stack, Option<CameraView> Lens,
         Seq<(KeptGeneration Frame, Option<EncodedBytes> Grade)> Frames, Seq<((NamePart Stem, OutputName Name) Name, Option<PrintResolution> Print)> Files, Seq<(Seq<string> Caption, PrintResolution Print)> Proofs);
 
-    private static readonly StoreCodec<EffectChain> s_chain = EffectCatalog.Standard.Info;
     private static readonly StoreCodec<Recipe> s_recipe = RhinoJson.Info<Recipe>();
 
     private HashMap<Guid, Fin<EffectChain>> Grades { get; init; }
@@ -237,9 +236,9 @@ internal sealed record DeliveryPlan(DeliveryRequest Request, Guid Key, FolderPat
     }
 
     private static Fin<Guid> KeyOf(DeliveryRequest request, FolderPath folder, Option<CameraView> lens, HashMap<Guid, Fin<EffectChain>> grades, Seq<PlannedFile> files)
-        => from stack in s_chain.Encode(request.Stack)
+        => from stack in ViewWork.Effects.Encode(request.Stack)
            from frames in files.Choose(static file => file.Frame).Distinct().Traverse(frame => grades.Find(frame.Entry).Bind(static grade => grade.ToOption())
-               .Traverse(s_chain.Encode).As().Map(grade => (frame, grade))).As()
+               .Traverse(ViewWork.Effects.Encode).As().Map(grade => (frame, grade))).As()
            from content in s_recipe.Encode(new Recipe(folder, request.Capture, stack, lens, frames,
                files.Map(static file => (file.Name, file is PlannedFile.Print print ? Some(print.Resolution) : None)).Strict(),
                request.Capture.Proof.IsSome ? request.Views.Map(view => (view.Caption, view.Entry.Print.IfNone(request.Print))).Strict() : []))

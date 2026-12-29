@@ -270,25 +270,21 @@ file sealed record EffectSubstitution(EffectPair Pair) : Difference<EffectChain>
     }
 }
 
-file sealed record EffectOrder : Difference<EffectChain> {
-    private readonly Seq<EffectPair> _before;
-    private readonly Seq<EffectPair> _after;
-
-    internal EffectOrder(Seq<EffectPair> before, Seq<EffectPair> after) : base(new Key.Named("Order"), ["Order"]) => (_before, _after) = (before, after);
-
+file sealed record EffectOrder(Seq<EffectPair> Before, Seq<EffectPair> After) : Difference<EffectChain>(new Key.Named("Order"), ["Order"]) {
     public override (Option<string> From, Option<string> To) Values(QuantityFormat format) {
-        return (Listed(_before), Listed(_after));
+        return (Listed(Before), Listed(After));
 
         string Listed(Seq<EffectPair> pairs) => format.Listed(pairs.Map(static pair => pair.After.Kind.Name));
     }
 
     public override Option<double> Share(EffectChain state)
-        => Some(_after.Choose(pair => pair.In(state)).Map(static held => held.Id).Strict()).Filter(static held => held.Count > 1)
-            .Map(wanted => state.Effects.Map(static held => held.Id).Filter(id => wanted.Exists(held => held == id)) == wanted ? 1d : 0d);
+        => Some(After.Choose(pair => pair.In(state)).Map(static held => held.Id).Strict()).Filter(static held => held.Count > 1)
+            .Map(wanted => state.Effects.Map(static held => held.Id).Filter(wanted.ToFrozenSet().Contains) == wanted ? 1d : 0d);
 
     protected override Func<EffectChain, Fin<EffectChain>> Moved(EffectChain state, double by) {
-        Seq<Guid> wanted = (by > 0d ? _after : _before).Choose(pair => pair.In(state)).Map(static held => held.Id).Strict();
-        return chain => chain.Edited(effect => wanted.Exists(id => id == effect.Id), wanted.Choose(chain.Find));
+        Seq<Guid> wanted = (by > 0d ? After : Before).Choose(pair => pair.In(state)).Map(static held => held.Id).Strict();
+        FrozenSet<Guid> selected = wanted.ToFrozenSet();
+        return chain => chain.Edited(effect => selected.Contains(effect.Id), wanted.Choose(chain.Find));
     }
 }
 

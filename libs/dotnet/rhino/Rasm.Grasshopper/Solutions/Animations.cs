@@ -7,6 +7,7 @@ using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon;
+using Rasm.Traversals;
 using Rhino;
 
 namespace Rasm.Grasshopper.Solutions;
@@ -143,9 +144,7 @@ public sealed class AnimationEvaluation {
                       select consumed);
 
     public IO<Unit> Evaluate(IEnumerable<int> indices, Func<AnimationFrame, Document, SolutionReport, IO<Unit>> consume)
-        => use(indices.GetEnumerator).Bind(rows => Monad.recur(unit, _ =>
-            IO.lift(rows.MoveNext).Bind(found => found ? Seek(rows.Current, consume).Map(static _ => Next.Loop<Unit, Unit>(unit))
-                : IO.pure(Next.Done<Unit, Unit>(unit)))).As()).Bracket();
+        => indices.IterM(index => Seek(index, consume)).Bracket();
 
     public IO<Unit> Scrub(ChannelReader<int> requests, Func<AnimationFrame, Document, SolutionReport, IO<Unit>> present)
         => Monad.recur(unit, state =>

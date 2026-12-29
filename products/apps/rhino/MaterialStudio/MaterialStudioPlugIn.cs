@@ -16,11 +16,11 @@ internal abstract class MaterialStudioPlugIn : IDefined<PlugInDefinition> {
     public static PlugInDefinition Definition { get; } = new() {
         Logger = PlugInTelemetry.Logger(),
         Views = [StudioPanel.Definition],
-        Registered = OperatingSystem.IsMacOS()
+        Registered = FormedView.Available
             ? DesignMaterial.Registered(TimeProvider.System, Some(FormedView.Renderer.Forming)).Add(RenderRegistrations.Viewport<FormedView.Renderer>())
             : DesignMaterial.Registered(TimeProvider.System),
         Commands = [StudioPanel.Command, Building.ApplyDesign],
-        Startup = OperatingSystem.IsMacOS() ? [FormedView.Renderer.Register] : [],
+        Startup = FormedView.Available ? [FormedView.Renderer.Register] : [],
         Stored = [Building.Stored],
         Load = [SavedDesigns.Load, Building.Load, DocumentEvents.Each(static doc => UnfoldedPlacement.Follow(doc, "Lay the New Faces"))],
         Toolbars = new RuiFile { Toolbars = [new ToolbarDefinition(StudioPanel.Command.Presentation, [[StudioPanel.Command.Item()]])] },

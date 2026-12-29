@@ -14,29 +14,29 @@
         "resolved": "5.0.0-beta-78.p1adbc611",
         "contentHash": "hFJpQ4Y4GZfJXjLvvhXLnm5ZeAoqP3bSrO/41/CnIoMlG1P6J/0r6KBUnv9rrrE\u002BimGIalgSdXyrPqm9wLg1Cw=="
       },
+      "MathNet.Numerics": {
+        "type": "Direct",
+        "requested": "[6.0.0-beta2, )",
+        "resolved": "6.0.0-beta2",
+        "contentHash": "ew55vr5MqCEokG0jRsndoRSPNxdDvSgGwhWyxEFhzc8EuGn3TNtSGKRppCcpHnwXtjFiUvFBN\u002BBBo75yrdKOrQ=="
+      },
       "Meziantou.Analyzer": {
         "type": "Direct",
-        "requested": "[3.0.362, )",
-        "resolved": "3.0.362",
-        "contentHash": "/HeB5mHXr5oL0TjU/96jCDMh7KDNrmxJQbSSeActdpv\u002B4wK6NfB\u002BHPwEXPAr5fG44V/3BYm3VdjTJXYPwvyORQ=="
+        "requested": "[3.0.366, )",
+        "resolved": "3.0.366",
+        "contentHash": "PpIuZApgYT\u002BmGQAiRukt28OVAP2SYwUNmSezlBqPCXNBdwmdg8FiFVuZPSN0XQN1\u002BbACD\u002BlP6eGDO1gUDuyUjg=="
       },
       "Meziantou.Polyfill": {
         "type": "Direct",
-        "requested": "[1.0.177, )",
-        "resolved": "1.0.177",
-        "contentHash": "TAyxkkuL9TQKKnGj3U3eghSXQkHnZ/cRAMbVb3d7LZnhyty3R3vij\u002BvzBpZkBA5yi8/VJgpt2Qs0toEf017SDQ=="
+        "requested": "[1.0.179, )",
+        "resolved": "1.0.179",
+        "contentHash": "ighz1dbslqt2MKASbq3BFvc3W2SyhzQFeOB6lo0FUeDv7oVmBLVkoh0TIlcupJggkq1JmZn/rxIrAkl8E3BK0w=="
       },
       "Microsoft.CodeAnalysis.BannedApiAnalyzers": {
         "type": "Direct",
         "requested": "[5.6.0, )",
         "resolved": "5.6.0",
         "contentHash": "Kcobt3pnOdO0A\u002B6CKiMHZdTEluJpsfxiV20axtZdmfBQnDmiWTKPJADlgAfdTuKNAnVarrkJa0UEGwuOo91muw=="
-      },
-      "Microsoft.macOS.Ref.net10.0_26.0": {
-        "type": "Direct",
-        "requested": "[26.0.11017, )",
-        "resolved": "26.0.11017",
-        "contentHash": "LpFdOvwwe\u002BdvXxQQaud0gnCSOgDOcOgWlKxFBkK3/uUSRDprhauoM7q6Ycsmx0G9yLGTBCS2oQXqyaJptdX6bw=="
       },
       "Microsoft.VisualStudio.Threading.Analyzers": {
         "type": "Direct",
@@ -58,9 +58,9 @@
       },
       "NodaTime": {
         "type": "Direct",
-        "requested": "[3.3.7, )",
-        "resolved": "3.3.7",
-        "contentHash": "4Rc3zup1sZqtlcgkWZOsjoVbhm\u002BRkDvxrFDJfIxi7nr32ZgzVW\u002BzCTBr827\u002BKG/4r5owpchUjqx8tO4K2ZtpOw=="
+        "requested": "[3.3.9, )",
+        "resolved": "3.3.9",
+        "contentHash": "m7Ojjtg/95dhIeWe6Jz69xZs8aE7\u002B3LM8c2V5wpChaug\u002B3EO83uhC6cIitA8wqDeyYTauaNUW45p0xO9c8q0DA=="
       },
       "RhinoCommon": {
         "type": "Direct",
@@ -73,9 +73,9 @@
       },
       "Roslynator.Analyzers": {
         "type": "Direct",
-        "requested": "[5.1.0, )",
-        "resolved": "5.1.0",
-        "contentHash": "hNU0wdJkQpr3VUAYwOboaIReWSLKmKH6kybXggES3dLZ9J9vtfVsZvCRyl7QMaKgsOMgjPwVc9BiUCth\u002BtmefQ=="
+        "requested": "[5.1.1, )",
+        "resolved": "5.1.1",
+        "contentHash": "lFppVWAiTJexpalVIBajH9A1zltVqcmke3cugu59PEGO0DMr4VrfOzW0ZlUs8a8hsFojbgUQF/aqltTzMjnewA=="
       },
       "SkiaSharp": {
         "type": "Direct",
@@ -115,17 +115,17 @@
       },
       "Wacton.Unicolour": {
         "type": "Direct",
-        "requested": "[8.0.0, )",
-        "resolved": "8.0.0",
-        "contentHash": "BOTEJsSzwVGM4ovknAtOwY0SlfHQ2C4rjEhVPX6JeshVYzxr3iJiDHH4e\u002BjX0iSujgqHuByOudIrXiHMgQabWA=="
+        "requested": "[9.0.0, )",
+        "resolved": "9.0.0",
+        "contentHash": "/Ey0D2Xx507juB5kr0xZYKvHyKtD54fgawHVPJtoVSBj4hdQsnCjRhrWxRfNAFw5m5Mr9EYVhgnzPrtas80cIw=="
       },
       "Wacton.Unicolour.Datasets": {
         "type": "Direct",
-        "requested": "[5.0.0, )",
-        "resolved": "5.0.0",
-        "contentHash": "as/MNZG8GXeU14Jbm6YQ4Z6mA0K6V6TYFJ2ZE/j7J6OqAGYdGpiQVNWyaQSRb9\u002BvmArLtuP4Oj5ysADrVLhqvA==",
+        "requested": "[5.0.1, )",
+        "resolved": "5.0.1",
+        "contentHash": "p22qjyw6BQzz8m1SPvNyg60talpLZZ1yzij/sd6y8SFPzBLSGIz5fLM0lJMGjZnSo9SoYQMVtryjJS3V0ytOZg==",
         "dependencies": {
-          "Wacton.Unicolour": "8.0.0"
+          "Wacton.Unicolour": "9.0.0"
         }
       },
       "bblanchon.PDFium.Linux": {
@@ -219,7 +219,7 @@
         "dependencies": {
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
-          "NodaTime": "[3.3.7, )",
+          "NodaTime": "[3.3.9, )",
           "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Unicode": "[0.1.0, )",
@@ -237,18 +237,18 @@
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "MessageFormat": "[8.0.1, )",
           "NCalc.Core": "[7.7.0, )",
-          "NodaTime": "[3.3.7, )",
+          "NodaTime": "[3.3.9, )",
           "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
-          "SuperLinq": "[6.5.0, )",
+          "SuperLinq": "[6.6.0, )",
           "System.Numerics.Tensors": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )",
           "UnitsNet.Serialization.SystemTextJson": "[6.0.0-pre021, )",
-          "Wacton.Unicolour": "[8.0.0, )",
-          "Wacton.Unicolour.Datasets": "[5.0.0, )"
+          "Wacton.Unicolour": "[9.0.0, )",
+          "Wacton.Unicolour.Datasets": "[5.0.1, )"
         }
       },
       "rasm.geometry": {
@@ -274,13 +274,13 @@
           "BitFaster.Caching": "[2.6.1, )",
           "BitMiracle.LibTiff.NET": "[2.4.660, )",
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
-          "Egami": "[1.7.0, )",
-          "Egami.Formats.Extended": "[1.7.0, )",
-          "Egami.Heic": "[1.7.0, )",
+          "Egami": "[1.8.0, )",
+          "Egami.Formats.Extended": "[1.8.0, )",
+          "Egami.Heic": "[1.8.0, )",
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "Microsoft.macOS.Ref.net10.0_26.0": "[26.0.11017, )",
-          "NodaTime": "[3.3.7, )",
+          "NodaTime": "[3.3.9, )",
           "PDFtoImage": "[6.1.0, )",
           "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Diagnostics": "[0.1.0, )",
@@ -300,8 +300,8 @@
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "TinyEXR.NET": "[1.3.0, )",
           "UnitsNet": "[6.0.0-pre021, )",
-          "Wacton.Unicolour": "[8.0.0, )",
-          "Wacton.Unicolour.Datasets": "[5.0.0, )"
+          "Wacton.Unicolour": "[9.0.0, )",
+          "Wacton.Unicolour.Datasets": "[5.0.1, )"
         }
       },
       "rasm.masonry": {
@@ -312,7 +312,7 @@
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Geometry": "[0.1.0, )",
-          "SuperLinq": "[6.5.0, )",
+          "SuperLinq": "[6.6.0, )",
           "System.IO.Hashing": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
@@ -326,7 +326,7 @@
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
           "Microsoft.VisualStudio.Threading.Only": "[18.13.4, )",
           "Microsoft.macOS.Ref.net10.0_26.0": "[26.0.11017, )",
-          "NodaTime": "[3.3.7, )",
+          "NodaTime": "[3.3.9, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Editing": "[0.1.0, )",
           "Rasm.Geometry": "[0.1.0, )",
@@ -340,8 +340,8 @@
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )",
-          "Wacton.Unicolour": "[8.0.0, )",
-          "Wacton.Unicolour.Datasets": "[5.0.0, )"
+          "Wacton.Unicolour": "[9.0.0, )",
+          "Wacton.Unicolour.Datasets": "[5.0.1, )"
         }
       },
       "rasm.metal": {
@@ -352,7 +352,7 @@
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "Microsoft.macOS.Ref.net10.0_26.0": "[26.0.11017, )",
-          "NodaTime": "[3.3.7, )",
+          "NodaTime": "[3.3.9, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Editing": "[0.1.0, )",
           "Rasm.Geometry": "[0.1.0, )",
@@ -365,7 +365,7 @@
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "TinyEXR.NET": "[1.3.0, )",
           "UnitsNet": "[6.0.0-pre021, )",
-          "Wacton.Unicolour": "[8.0.0, )"
+          "Wacton.Unicolour": "[9.0.0, )"
         }
       },
       "rasm.rhinocommon": {
@@ -388,7 +388,7 @@
           "Microsoft.Win32.SystemEvents": "[10.0.16, )",
           "Microsoft.macOS.Ref.net10.0_26.0": "[26.0.11017, )",
           "NetTopologySuite": "[2.6.0, )",
-          "NodaTime": "[3.3.7, )",
+          "NodaTime": "[3.3.9, )",
           "OpenTelemetry": "[1.20.1, 1.21.0-0)",
           "OpenTelemetry.Api.ProviderBuilderExtensions": "[1.20.1, 1.21.0-0)",
           "OpenTelemetry.Resources.OperatingSystem": "[1.20.1-beta.1, 1.21.0-0)",
@@ -414,7 +414,7 @@
           "RhinoCommon": "[9.4.26361.15291-daily, 9.5.0)",
           "Riok.Mapperly": "[5.0.0-next.15, )",
           "SkiaSharp": "[4.159.0, )",
-          "SuperLinq": "[6.5.0, )",
+          "SuperLinq": "[6.6.0, )",
           "System.Drawing.Common": "[10.0.16, )",
           "System.IO.Hashing": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
@@ -422,7 +422,7 @@
           "UUIDNext": "[4.2.4, )",
           "UltimateOrb.Private.IgnoresAccessChecksTo": "[1.0.1, )",
           "UnitsNet": "[6.0.0-pre021, )",
-          "Wacton.Unicolour": "[8.0.0, )",
+          "Wacton.Unicolour": "[9.0.0, )",
           "ini-parser-netstandard": "[2.5.3, )"
         }
       },
@@ -437,7 +437,7 @@
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "Microsoft.Win32.SystemEvents": "[10.0.16, )",
           "NetTopologySuite": "[2.6.0, )",
-          "NodaTime": "[3.3.7, )",
+          "NodaTime": "[3.3.9, )",
           "PolyType": "[2.0.0-rc.4, )",
           "ProjNET": "[2.1.0, )",
           "Rasm.Diagnostics": "[0.1.0, )",
@@ -450,7 +450,7 @@
           "SkiaSharp.NativeAssets.Linux": "[4.159.0, )",
           "SkiaSharp.Resources": "[4.159.0, )",
           "SkiaSharp.Skottie": "[4.159.0, )",
-          "SuperLinq": "[6.5.0, )",
+          "SuperLinq": "[6.6.0, )",
           "Svg.Animation": "[6.0.0, )",
           "Svg.Custom": "[6.0.0, )",
           "Svg.Model": "[6.0.0, )",
@@ -460,8 +460,8 @@
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )",
-          "Wacton.Unicolour": "[8.0.0, )",
-          "Wacton.Unicolour.Datasets": "[5.0.0, )"
+          "Wacton.Unicolour": "[9.0.0, )",
+          "Wacton.Unicolour.Datasets": "[5.0.1, )"
         }
       },
       "rasm.skia.appkit": {
@@ -469,7 +469,7 @@
         "dependencies": {
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
           "Microsoft.macOS.Ref.net10.0_26.0": "[26.0.11017, )",
-          "NodaTime": "[3.3.7, )",
+          "NodaTime": "[3.3.9, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Editing": "[0.1.0, )",
           "Rasm.Skia": "[0.1.0, )",
@@ -477,7 +477,7 @@
           "Rasm.Typography": "[0.1.0, )",
           "Rasm.Unicode": "[0.1.0, )",
           "SkiaSharp": "[4.159.0, )",
-          "Wacton.Unicolour": "[8.0.0, )"
+          "Wacton.Unicolour": "[9.0.0, )"
         }
       },
       "rasm.skia.nodegraphs": {
@@ -508,11 +508,11 @@
           "LanguageExt.Parsec": "[5.0.0-beta-78, )",
           "LanguageExt.Streaming": "[5.0.0-beta-78, )",
           "Nerdbank.MessagePack": "[1.5.70-alpha, )",
-          "NodaTime": "[3.3.7, )",
+          "NodaTime": "[3.3.9, )",
           "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
-          "SuperLinq": "[6.5.0, )",
+          "SuperLinq": "[6.6.0, )",
           "System.Formats.Cbor": "[11.0.1, )",
           "System.IO.Hashing": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
@@ -549,7 +549,7 @@
         "type": "Project",
         "dependencies": {
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
-          "NodaTime": "[3.3.7, )",
+          "NodaTime": "[3.3.9, )",
           "NodaTime.Serialization.SystemTextJson": "[1.4.0, )",
           "QuikGraph": "[2.5.0, )"
         }
@@ -570,7 +570,7 @@
           "SkiaSharp": "[4.159.0, )",
           "SkiaSharp.HarfBuzz": "[4.159.0, )",
           "SkiaSharp.NativeAssets.Linux": "[4.159.0, )",
-          "SuperLinq": "[6.5.0, )"
+          "SuperLinq": "[6.6.0, )"
         }
       },
       "rasm.unicode": {
@@ -579,7 +579,7 @@
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
           "Meziantou.Framework.Unicode": "[2.0.21, )",
           "Meziantou.Framework.Unicode.Dictionaries": "[1.0.10, )",
-          "SuperLinq": "[6.5.0, )"
+          "SuperLinq": "[6.6.0, )"
         }
       },
       "BitFaster.Caching": {
@@ -608,26 +608,26 @@
       },
       "Egami": {
         "type": "CentralTransitive",
-        "requested": "[1.7.0, )",
-        "resolved": "1.7.0",
-        "contentHash": "9I0aqynrvPmJ6Hr4tM9VABVKFogg0gZtnUbbKzawhpw0uAIUTxACEWQXRez3ZFYjmXIyQLTe7zM96zffnnUHVg=="
+        "requested": "[1.8.0, )",
+        "resolved": "1.8.0",
+        "contentHash": "T1Mf2aHXMTTr2eN1OTuQTzfUIXQtWYLqCO5Mp8tvoOYGCBNpPZpKLDv\u002BQfJqgV3u31a5buN54UzF1mehtBMbQg=="
       },
       "Egami.Formats.Extended": {
         "type": "CentralTransitive",
-        "requested": "[1.7.0, )",
-        "resolved": "1.7.0",
-        "contentHash": "v0vK2lXTeLaPQqdjkxu91Dt3/Ho3sI/S8KYQYzFF14kNmvWW46td0Stp7TS2dW66JsKjGplHM7YdUfDfhe972w==",
+        "requested": "[1.8.0, )",
+        "resolved": "1.8.0",
+        "contentHash": "2HR\u002BSSfnVfu9wmqL7fsI7Ewh7Op7ysjoKlixauImvouQUp3HjnSqh9y5j6zgVewxxplGZu2fZJ9c0uklBykhrQ==",
         "dependencies": {
-          "Egami": "[1.7.0]"
+          "Egami": "[1.8.0]"
         }
       },
       "Egami.Heic": {
         "type": "CentralTransitive",
-        "requested": "[1.7.0, )",
-        "resolved": "1.7.0",
-        "contentHash": "TaxEuBjArjNWM5Q0ovP0aXd3PYX/siWVRS2ZrQAenQK5BuopOz3ss3h2axKHNFQ83Si0/6DofalVQxfPUSVSvw==",
+        "requested": "[1.8.0, )",
+        "resolved": "1.8.0",
+        "contentHash": "JnNjbT1mmkcT/FVaZF2eDoW1u5ij1EMjsRsA2/3wDOQWLes39AI0KA6ssZJ2d5YYr7hwg4TJptb1QXcQpftn8A==",
         "dependencies": {
-          "Egami": "[1.7.0]"
+          "Egami": "[1.8.0]"
         }
       },
       "GraphShape": {
@@ -724,12 +724,6 @@
         "dependencies": {
           "linq2db.Analyzers": "6.6.0"
         }
-      },
-      "MathNet.Numerics": {
-        "type": "CentralTransitive",
-        "requested": "[6.0.0-beta2, )",
-        "resolved": "6.0.0-beta2",
-        "contentHash": "ew55vr5MqCEokG0jRsndoRSPNxdDvSgGwhWyxEFhzc8EuGn3TNtSGKRppCcpHnwXtjFiUvFBN\u002BBBo75yrdKOrQ=="
       },
       "MessageFormat": {
         "type": "CentralTransitive",
@@ -955,6 +949,12 @@
           "Microsoft.Extensions.ObjectPool": "10.0.16",
           "Microsoft.Extensions.Options": "10.0.16"
         }
+      },
+      "Microsoft.macOS.Ref.net10.0_26.0": {
+        "type": "CentralTransitive",
+        "requested": "[26.0.11017, )",
+        "resolved": "26.0.11017",
+        "contentHash": "LpFdOvwwe\u002BdvXxQQaud0gnCSOgDOcOgWlKxFBkK3/uUSRDprhauoM7q6Ycsmx0G9yLGTBCS2oQXqyaJptdX6bw=="
       },
       "Microsoft.VisualStudio.Threading.Only": {
         "type": "CentralTransitive",
@@ -1243,9 +1243,9 @@
       },
       "SuperLinq": {
         "type": "CentralTransitive",
-        "requested": "[6.5.0, )",
-        "resolved": "6.5.0",
-        "contentHash": "/HEDn6VqCAI7LTuDFLubNBzKIm758tmpFfRIRD7eFZjhBmWHSzGB4ga1Iq2W6ZsnZv8LcuVBIrA\u002BhOE\u002BzJkFHA=="
+        "requested": "[6.6.0, )",
+        "resolved": "6.6.0",
+        "contentHash": "TdMr0a9t6/VB5BUoWHXITTueUov62HbKu9Uv0KrQl/jevTYl3f0GbuCrRzKW9JRPqUXYEDXsCjSaVUNyGhPOTQ=="
       },
       "Svg.Animation": {
         "type": "CentralTransitive",

@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Numerics.Tensors;
 using MathNet.Numerics;
 
@@ -16,73 +17,54 @@ public closed record ScaleCurve {
 
     public sealed record Periodic(double Period) : ScaleCurve;
 
-    private const int Block = 128;
+    public double Warped(double value) => Transform(value, inverse: false);
 
-    public double Warped(double value) {
+    public double Unwarped(double warped) => Transform(warped, inverse: true);
+
+    public void Warp(Span<double> values) => Transform(values, inverse: false);
+
+    public void Unwarp(Span<double> warped) => Transform(warped, inverse: true);
+
+    private double Transform(double value, bool inverse) {
         Span<double> single = [value];
-        Warp(single);
+        Transform(single, inverse);
         return single[0];
     }
 
-    public double Unwarped(double warped) {
-        Span<double> single = [warped];
-        Unwarp(single);
-        return single[0];
-    }
-
-    public void Warp(Span<double> values) {
+    private void Transform(Span<double> values, bool inverse) {
         switch (this) {
             case Linear:
             case Periodic:
                 break;
             case Log { Base: > 0d and not 1d and < double.PositiveInfinity and var radix }:
-                TensorPrimitives.Log(values, values);
-                TensorPrimitives.Divide(values, double.Log(radix), values);
+                if (inverse)
+                    TensorPrimitives.Pow(radix, values, values);
+                else
+                    TensorPrimitives.Log(values, radix, values);
+
                 break;
             case SymmetricLog { Threshold: > 0d and < double.PositiveInfinity and var threshold }:
-                foreach (ref double value in values) value = double.CopySign(SpecialFunctions.Log1p(double.Abs(value) / threshold), value);
+                foreach (ref double value in values)
+                    value = double.CopySign(inverse ? threshold * SpecialFunctions.Expm1(double.Abs(value)) : SpecialFunctions.Log1p(double.Abs(value) / threshold), value);
                 break;
             case Power { Exponent: > 0d and < double.PositiveInfinity and var exponent }:
-                Raise(values, exponent);
+                double power = inverse ? 1d / exponent : exponent;
+                Span<double> room = stackalloc double[Vector<double>.Count];
+                while (!values.IsEmpty) {
+                    Span<double> signed = values[..int.Min(room.Length, values.Length)];
+                    Span<double> magnitudes = room[..signed.Length];
+                    TensorPrimitives.Abs(signed, magnitudes);
+                    TensorPrimitives.Pow(magnitudes, power, magnitudes);
+                    TensorPrimitives.CopySign(magnitudes, signed, signed);
+                    values = values[signed.Length..];
+                }
+
                 break;
             case Log:
             case SymmetricLog:
             case Power:
                 values.Fill(double.NaN);
                 break;
-        }
-    }
-
-    public void Unwarp(Span<double> warped) {
-        switch (this) {
-            case Linear:
-            case Periodic:
-                break;
-            case Log { Base: > 0d and not 1d and < double.PositiveInfinity and var radix }:
-                TensorPrimitives.Pow(radix, warped, warped);
-                break;
-            case SymmetricLog { Threshold: > 0d and < double.PositiveInfinity and var threshold }:
-                foreach (ref double value in warped) value = double.CopySign(threshold * SpecialFunctions.Expm1(double.Abs(value)), value);
-                break;
-            case Power { Exponent: > 0d and < double.PositiveInfinity and var exponent }:
-                Raise(warped, 1d / exponent);
-                break;
-            case Log:
-            case SymmetricLog:
-            case Power:
-                warped.Fill(double.NaN);
-                break;
-        }
-    }
-
-    private static void Raise(Span<double> values, double exponent) {
-        Span<double> room = stackalloc double[int.Min(values.Length, Block)];
-        for (int start = 0; start < values.Length; start += Block) {
-            Span<double> signed = values[start..int.Min(values.Length, start + Block)];
-            Span<double> magnitudes = room[..signed.Length];
-            TensorPrimitives.Abs(signed, magnitudes);
-            TensorPrimitives.Pow(magnitudes, exponent, magnitudes);
-            TensorPrimitives.CopySign(magnitudes, signed, signed);
         }
     }
 }

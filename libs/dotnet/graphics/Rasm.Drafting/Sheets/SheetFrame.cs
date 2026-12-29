@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Rasm.Drafting.Linework;
 using Rasm.Drafting.Materials;
+using Rasm.Unicode;
 using UnitsNet;
 
 namespace Rasm.Drafting.Sheets;
@@ -114,7 +115,7 @@ public sealed record SheetFrame {
         UnitsNet.Length.FromMillimeters(20), UnitsNet.Length.FromMillimeters(10), LineWidth.Width070, LineWidth.Width035, ZoneGrid.Iso5457,
         (UnitsNet.Length.FromMillimeters(10), LineWidth.Width070), (UnitsNet.Length.FromMillimeters(10), UnitsNet.Length.FromMillimeters(5))) { Source = Publication.Iso5457.At("4.2 to 4.5") };
     public static readonly SheetFrame JisZ8311 = new(
-        UnitsNet.Length.FromMillimeters(20), new(UnitsNet.Length.FromMillimeters(10), (UnitsNet.Length.FromMillimeters(420), UnitsNet.Length.FromMillimeters(20))),
+        UnitsNet.Length.FromMillimeters(20), new(UnitsNet.Length.FromMillimeters(10), (SheetSize.A2.Sides.Short, UnitsNet.Length.FromMillimeters(20))),
         LineWidth.Width050, LineWidth.Width050, ZoneGrid.JisZ8311, (UnitsNet.Length.FromMillimeters(5), LineWidth.Width050)) { Source = Publication.JisZ8311.At("6, 7 and 10") };
     public static readonly SheetFrame AsmeY14 = new(
         UnitsNet.Length.FromInches(0.5m), UnitsNet.Length.FromInches(0.5m), LineGroup.Asme.Wide, LineGroup.Asme.Narrow, ZoneGrid.AsmeY14) { Source = Publication.AsmeY14Part1.At("Table 4-1 and 5.6") };
@@ -147,16 +148,18 @@ public sealed record DrawingMarks(
     Seq<DrawingLabel> Labels = default,
     Seq<(HatchFill Fill, Seq<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>> Outlines)> Fills = default,
     Seq<(string Name, DrawingMarks Sample)> Key = default) {
-    public DrawingMarks Ruled() => this with {
-        Strokes = Strokes + Fills.Bind(static area => area.Fill is HatchFill.Lined { Pen: var pen } lined
+    public DrawingMarks Ruled(Option<LineWidth> fallback = default) => this with {
+        Strokes = Strokes + Fills.Bind(area => area.Fill is HatchFill.Lined { Pen: var pen } lined
             ? lined.Lines(area.Outlines).Map(line => (
-                Style: new StrokeStyle(LineType.Continuous, pen.IfNone(LineWidth.Width025)) { Rounded = line[0] == line[^1] }, Points: line)) : []),
+                Style: new StrokeStyle(LineType.Continuous, (pen || fallback).IfNone(LineWidth.Width025)) { Rounded = line[0] == line[^1] }, Points: line)) : []),
         Fills = Fills.Filter(static area => area.Fill is not HatchFill.Lined),
     };
 
-    public Option<SheetBounds> Bounds
-        => (Strokes.Bind(static stroke => stroke.Points) + Fills.Bind(static area => area.Outlines.Flatten()) + Labels.Bind(static label => {
-            UnitsNet.Length width = label.Height * label.Text.Length * 0.7m;
+    public Option<SheetBounds> Bounds => Measured(static label => label.Height * (TextBoundaries.Graphemes(label.Text).Count - 1) * 0.7m);
+
+    public Option<SheetBounds> Measured(Func<DrawingLabel, UnitsNet.Length> advance)
+        => (Strokes.Bind(static stroke => stroke.Points) + Fills.Bind(static area => area.Outlines.Flatten()) + Labels.Bind(label => {
+            UnitsNet.Length width = advance(label);
             UnitsNet.Length left = label.At.X - label.Anchor switch { LabelAnchor.Left => UnitsNet.Length.Zero, LabelAnchor.Center => width / 2, LabelAnchor.Right => width };
             return Seq((X: left, Y: label.At.Y - label.Height / 2), (X: left + width, Y: label.At.Y + label.Height / 2));
         })).Fold(Option<SheetBounds>.None, static (held, at) => Some(held.Match(

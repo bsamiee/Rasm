@@ -101,11 +101,9 @@ public static class Appearance {
                      select unit,
             Some(SettingsNode.Application.Saved));
 
-    private static readonly SettingsNode s_autocomplete = SettingsNode.Options.Child("Appearance");
+    public static Preference<bool> AutocompleteCommands { get; } = Preference.Of(SettingsNode.Appearance, new Key.Named(nameof(AutocompleteCommands)), fallback: true);
 
-    public static Preference<bool> AutocompleteCommands { get; } = Preference.Of(s_autocomplete, new Key.Named(nameof(AutocompleteCommands)), fallback: true);
-
-    public static Preference<bool> FuzzyAutocomplete { get; } = Preference.Of(s_autocomplete, new Key.Named(nameof(FuzzyAutocomplete)), fallback: true);
+    public static Preference<bool> FuzzyAutocomplete { get; } = Preference.Of(SettingsNode.Appearance, new Key.Named(nameof(FuzzyAutocomplete)), fallback: true);
 
     private static IO<Unit> CommandMode(string option)
         => (from eligible in IO.lift(static () => (

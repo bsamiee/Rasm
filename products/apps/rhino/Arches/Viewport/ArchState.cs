@@ -22,10 +22,10 @@ internal sealed record ProfileMenu(ArchFamily Family, Option<Guid> Viewport = de
 
 internal sealed record ArchesShown(Seq<(Guid Owner, Arch Arch)> All, double Metres, HashMap<Guid, (Arch Arch, Seq<Guid> Parts)> Selected, Option<(Guid Owner, ArchFamily Family)> Primary);
 
-internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, double Metres, Arch Placed) {
-    public ArchState(Arch arch, Seq<(Key Id, Arch Bay)> beside, double metres) : this(arch, beside, metres, arch) { }
-
-    private Arch Stored { get; init; } = Placed;
+internal sealed record ArchState(Arch Placed, Seq<(Key Id, Arch Bay)> Beside, double Metres) {
+    private Option<Arch> Stored { get; init; }
+    private Option<Arch> Edited { get; init; }
+    public Arch Arch { get => Edited.IfNone(Placed); init => Edited = value == Placed ? None : Some(value); }
     public Guid Owner { get; private init; }
     public Seq<Guid> Parts { get; private init; }
     public bool Touched { get; init; } = true;
@@ -131,7 +131,7 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
             },
             None: () => Fitted(Arch with { Span = span })));
 
-    private ArchState Bay(Arch one) => this with { Arch = one, Placed = one, Stored = one };
+    private ArchState Bay(Arch one) => this with { Placed = one, Edited = None, Stored = None };
 
     private Fin<ArchState> Within(Key target, Commit<ArchState> commit, Seq<int> bays)
         => Arch.Varied(bays.Map<(int, Func<Arch, Fin<Arch>>)>(bay => (bay, one => commit.Change(target, Bay(one)).Map(static next => next.Arch))).Strict()).Map(With);
@@ -156,7 +156,7 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
         StateSource<(Guid Owner, Arch State)> arches = ArchObjects.Definition.Owned(doc, touched);
         HostEvent<Unit> nearby = (HostEvent.Of(ArchObjects.Definition.States(doc).Changed) + ArchSnap.Changed
             + DocumentEvents.PropertiesChanged.In(doc).Signal() + DocumentEvents.AttributesChanged.In(doc).Signal() + DocumentEvents.SelectionChanged.In(doc).Signal()
-            + DocumentEvents.UnitsChanged.In(doc).Signal() + DocumentEvents.LayersChanged.In(doc).Signal()).PerTurn().Signal();
+            + DocumentEvents.UnitsChanged.In(doc).Signal() + DocumentEvents.LayersChanged.In(doc).Signal()).Signal(perTurn: true);
         IO<Seq<Guid>> scope = touched.Match(Some: static id => IO.pure(Seq(id)), None: () => arches.Read.Map(static rows => rows.Map(static row => row.Owner)));
         StateSource<bool> thrust = StateSource.Of(
             scope.Map(ids => ids.Exists(pinned.Value.Contains)),
@@ -172,11 +172,11 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
             (one, read) => {
                 (Arch current, Seq<Guid> parts) = read.Selected.Find(one.Owned.Owner).IfNone((one.Owned.State, Seq(one.Owned.Owner)));
                 return new ArchState(current, Nearest(current, read.All), read.Metres) {
-                    Owner = one.Owned.Owner, Parts = parts, Stored = one.Owned.State, Touched = touched.ForAll(one.Owned.Owner.Equals),
+                    Owner = one.Owned.Owner, Parts = parts, Stored = Some(one.Owned.State), Touched = touched.ForAll(one.Owned.Owner.Equals),
                     Thrust = one.Thrust, Menu = one.Menu, Primary = read.Primary,
                 };
             },
-            static state => ((state.Owner, state.Arch == state.Placed ? state.Stored : state.Arch), state.Thrust, state.Menu));
+            static state => ((state.Owner, (state.Edited || state.Stored).IfNone(state.Placed)), state.Thrust, state.Menu));
     }
 
     public static Seq<(Key Id, Arch Bay)> Nearest(Arch arch, Seq<(Guid Owner, Arch Arch)> all) {

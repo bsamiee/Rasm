@@ -30,8 +30,7 @@ public class MaterialRasterBenchmarks {
         EnvIO scope = EnvIO.New(token: CancellationToken.None);
         _scope = scope;
         PixelExtent size = PixelExtent.Validated(PictureSide, PictureSide).ThrowIfFail();
-        PixelFrame picture = new PixelFrame(default, size, size, new PixelContent.Values(), static _ => { })
-            .Sampled(new PixelContent.Values(), static index => new Vector4((float)(index % PictureSide) / (PictureSide - 1)));
+        PixelFrame picture = new(default, size, size, new PixelContent.Values(), static index => new Vector4((float)(index % PictureSide) / (PictureSide - 1)));
         material_texture texture = new() {
             color = Vector128.Create(0.5f, 0.25f, 0.125f, 1f), ior = 1.5f,
             film_ior = MaterialPresets.material_texture_photograph.Read(static (ref material_texture stage) => ref stage.film_ior).ToFin().ThrowIfFail(),

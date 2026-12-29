@@ -13,7 +13,7 @@ namespace Taraz.CSharp.ControlFlow;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class QueryBindRule() : CompilationStartAnalyzer(Descriptors.QueryBind) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        IAssemblySymbol? effects = host.Table(static start => new LanguageExtSymbols(start)).Prelude?.ContainingAssembly;
+        IAssemblySymbol? effects = LanguageExtSymbols.For(host).Prelude?.ContainingAssembly;
         INamedTypeSymbol? enumerable = host.Type(typeof(Enumerable));
         return [
             new AnalyzerAction.Syntax([SyntaxKind.QueryExpression], (node, analysis)

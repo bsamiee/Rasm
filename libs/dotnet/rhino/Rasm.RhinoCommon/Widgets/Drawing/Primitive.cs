@@ -329,6 +329,12 @@ public closed record Primitive {
             Geometry or Built or Sector or Path or Ruler or Shape or Label or Field or Burst or Inset.Texture or Painting or Object or Grip or CameraPicture => [],
         };
 
+    internal static Option<Polyline> Traced(Curve curve, double tolerance, double angle) {
+        bool found = curve.TryGetPolyline(out Polyline exact);
+        using PolylineCurve? sampled = found ? null : curve.ToPolyline(tolerance, angle, 0d, 0d);
+        return Optional(found ? exact : sampled?.ToPolyline());
+    }
+
     internal T WithOutline<T>(ScalarScope scope, double tolerance, Func<Seq<Curve>, T> use, T absent) {
         return this switch {
             Path path => Drawn(path),

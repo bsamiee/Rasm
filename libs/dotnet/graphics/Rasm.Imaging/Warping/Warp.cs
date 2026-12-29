@@ -104,7 +104,7 @@ public sealed record Warp {
     public Option<EffectResult> Result => Still ? None : Some<EffectResult>(new EffectResult.Movement(this));
 
     public Warp In(EffectContext context)
-        => this with { Window = context.Window.Map(held => (held.Extent, new Rectangle(held.Origin.X, held.Origin.Y, context.Extent.Width, context.Extent.Height))) };
+        => this with { Window = context.Region };
 
     public Option<EffectReach> Reach(EffectContext context)
         => Still ? new EffectReach(0) : context.Reach(new STMap(this with { Window = None }, context.Canvas));

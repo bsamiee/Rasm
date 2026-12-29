@@ -37,7 +37,7 @@ public static class ImageNetworks {
     private static unsafe PlannedOperation Stated(ImageNetwork network, Seq<Picture> guides, Seq<imaging_neural_role> targets, Option<Picture> picture, Option<imaging_neural_grade> grade)
         => PlannedOperation.Of(nameof(Planners.imaging_neural_plan), pins => new imaging_neural_network {
             layers = pins.Of<imaging_neural_layer>(network.Layers.Map(static layer => layer.Parameters()).ToArray()), layer_count = (nuint)network.Layers.Count,
-            weights = pins.Of(network.Weights), weight_count = (nuint)network.Weights.Length, grade = pins.Of(grade),
+            weights = pins.Of(network.Weights), weight_count = (nuint)network.Weights.Length, grade = pins.Of(grade.ToNullable()),
         }, targets, [
             (imaging_neural_role.picture, picture),
             .. guides.Take(InternalMetalTypes.imaging_neural_pictures).Map(static (guide, index) => (imaging_neural_role.guide + (uint)index, new PlannedSource(guide))),

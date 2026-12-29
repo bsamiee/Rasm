@@ -28,11 +28,14 @@ public static class Effects {
 
         public IO<Seq<TResult>> MapM<TResult>(int workers, Func<TItem, IO<TResult>> step)
             => IO.liftVAsync(async scope => {
-                TItem[] rows = [.. items];
-                TResult[] results = new TResult[rows.Length];
-                await Parallel.ForEachAsync(Enumerable.Range(0, rows.Length), new ParallelOptions { MaxDegreeOfParallelism = workers, CancellationToken = scope.Token },
-                    async (index, _) => results[index] = await step(rows[index]).RunAsync(scope).ConfigureAwait(false)).ConfigureAwait(true);
-                return toSeq(results).Strict();
+                Seq<TItem> rows = toSeq(items).Strict();
+                TResult[] results = new TResult[rows.Count];
+                await Parallel.ForEachAsync(Enumerable.Range(0, rows.Count), new ParallelOptions { MaxDegreeOfParallelism = workers, CancellationToken = scope.Token },
+                    async (index, token) => {
+                        using EnvIO worker = EnvIO.New(scope.Resources, token, scope.Source, scope.SyncContext);
+                        results[index] = await step(rows[index]).RunAsync(worker).ConfigureAwait(false);
+                    }).ConfigureAwait(true);
+                return toSeq(results);
             });
 
         public IO<Unit> IterM(Func<TItem, IO<Unit>> step) => items.FoldM(unit, (_, item) => step(item));
@@ -43,9 +46,12 @@ public static class Effects {
         public IO<Seq<TItem>> FilterM(Func<TItem, IO<bool>> predicate)
             => items.ChooseM(item => predicate(item).Map(keep => keep ? Some(item) : None));
 
+        public IO<Option<TResult>> PickM<TResult>(Func<TItem, IO<Option<TResult>>> step)
+            => items.FoldWhileM(Option<TResult>.None, (absent, item) => step(item)
+                .Map<Next<Option<TResult>, Option<TResult>>>(found => found.IsSome ? Pure(found) : Loop(absent)));
+
         public IO<Option<TItem>> FindM(Func<TItem, IO<bool>> predicate)
-            => items.FoldWhileM(Option<TItem>.None, (absent, item) => predicate(item)
-                .Map<Next<Option<TItem>, Option<TItem>>>(matched => matched ? Pure(Some(item)) : Loop(absent)));
+            => items.PickM(item => predicate(item).Map(keep => keep ? Some(item) : None));
 
         public IO<bool> ExistsM(Func<TItem, IO<bool>> predicate) => items.FindM(predicate).Map(static found => found.IsSome);
 

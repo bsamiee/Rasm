@@ -6,6 +6,7 @@
         <Description>Metal pass encoding, pass graphs, filter, convolution, sorting, statistics, and quantization passes on an Apple silicon GPU</Description>
 
         <BenchHost>metal</BenchHost>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

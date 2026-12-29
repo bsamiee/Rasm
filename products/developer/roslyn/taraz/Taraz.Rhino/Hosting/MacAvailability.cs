@@ -87,7 +87,7 @@ public sealed class MacGuardRule() : CompilationStartAnalyzer(Descriptors.MacGua
                 IInvocationOperation { Arguments: [var argument] } call when IsOneOf(call.TargetMethod, platformTests)
                     => IsOneOf(TargetSymbol(SkipConversions(argument.Value)), outcome ? otherPlatforms : macPlatforms),
                 IInvocationOperation call when (IsOneOf(call.TargetMethod, nameTests) || IsOneOf(call.TargetMethod, versionTests))
-                    && Argument(call, 0)?.ConstantValue is { HasValue: true, Value: string name }
+                    && Argument(call, 0)?.ConstantValue.Value is string name
                     => outcome ? !Platform(name).IsMac : Platform(name).IsEveryMac && IsOneOf(call.TargetMethod, nameTests),
                 var test when TargetSymbol(test) is { } member => IsOneOf(member, outcome ? otherTests : sdk.MacTests)
                     || (outcome ? IsMacExcluded(member, supportedGuard, unsupportedGuard) : Platforms(member, supportedGuard).Any(static platform => platform.IsEveryMac)),
@@ -140,7 +140,7 @@ public sealed class MacGuardRule() : CompilationStartAnalyzer(Descriptors.MacGua
         bool IsBroken(ISymbol member, IOperation site, DataFlow flow)
             => (!IsOneOf(member, documentOpens) || IsUnreadyDocument(site, flow))
             && (!IsOneOf(member, floatingViews) || site is not ISimpleAssignmentOperation { Value: var assigned }
-                || (flow.ReachingDefinitions(assigned) is { IsEmpty: false } values && values.All(static origin => origin.ConstantValue is { HasValue: true, Value: false })))
+                || (flow.ReachingDefinitions(assigned) is { IsEmpty: false } values && values.All(static origin => origin.ConstantValue.Value is false)))
             && !IsSelectedByTest(member, site, flow) && !flow.Guarded(site, (condition, outcome) => ProvesSafe(member, condition, outcome));
 
         return [

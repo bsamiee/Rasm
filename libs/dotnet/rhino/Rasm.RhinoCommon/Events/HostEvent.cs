@@ -38,7 +38,8 @@ public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subsc
 
     public HostEvent<TOut> Choose<TOut>(Func<TArgs, Seq<TOut>> pick) => new(Label, deliver => Subscribe(args => pick(args).Iter(deliver)));
 
-    public HostEvent<Unit> Signal() => Choose(static _ => Some(unit));
+    public HostEvent<Unit> Signal(bool perTurn = false)
+        => perTurn ? PerTurn(unit, static (_, _) => unit) : new(Label, deliver => Subscribe(_ => deliver(unit)));
 
     public HostEvent<TArgs> Distinct<TKey, TMark>(Func<TArgs, TKey> key, Func<TArgs, TMark> mark) where TKey : notnull
         => new(Label, deliver => atomIO((Marks: HashMap<TKey, TMark>(), Fresh: false)).Bind(seen => Choose(args => {

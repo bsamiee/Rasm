@@ -13,24 +13,11 @@
 
     <ItemGroup Label="Packages">
         <PackageReference Include="BitFaster.Caching" />
-        <PackageReference Include="LanguageExt.Core" />
-        <PackageReference Include="MathNet.Numerics" />
-        <PackageReference Include="NodaTime" />
-        <PackageReference Include="SkiaSharp" />
-        <PackageReference Include="Thinktecture.Runtime.Extensions" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
-        <PackageReference Include="UnitsNet" />
-        <PackageReference Include="Wacton.Unicolour" />
     </ItemGroup>
 
     <ItemGroup Label="Projects">
-        <ProjectReference Include="../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Editing/Rasm.Editing.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/construction/Rasm.Masonry/Rasm.Masonry.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Drafting/Rasm.Drafting.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/construction/Rasm.Masonry/Rasm.Masonry.csproj" />
     </ItemGroup>
 </Project>

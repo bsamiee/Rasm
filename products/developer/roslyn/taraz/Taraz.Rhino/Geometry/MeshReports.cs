@@ -35,7 +35,7 @@ internal sealed class MeshReports(CompilationStart start, RhinoCommonSymbols sdk
             => from argument in launch.Arguments
                where argument.Parameter?.Type.TypeKind is TypeKind.Delegate
                from task in flow.ReachingDefinitions(argument.Value).OfType<IAnonymousFunctionOperation>()
-               from call in task.Body.Descendants(static child => child is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).OfType<IInvocationOperation>()
+               from call in task.Body.Descendants(InSameFunction).OfType<IInvocationOperation>()
                where operations.Contains(call.TargetMethod)
                select call;
 
@@ -45,7 +45,7 @@ internal sealed class MeshReports(CompilationStart start, RhinoCommonSymbols sdk
             bool Joined(IOperation step)
                 => step is IAwaitOperation wait && flow.ReachingDefinitions(wait.Operation,
                     step => step is IInvocationOperation call && IsOneOf(call.TargetMethod, sdk.Awaiters) ? call.Instance : null) is [var task] && Launch(task);
-            return AssignedValues(flow, site, storage, request).Any(static value => value.ConstantValue is { HasValue: true, Value: true })
+            return AssignedValues(flow, site, storage, request).Any(static value => value.ConstantValue.Value is true)
                 && flow.Before(site, step => step.Syntax == storage.Syntax || Launch(step) || Joined(step)).Nearest.Any(Launch);
         }
 
@@ -62,7 +62,7 @@ internal sealed class MeshReports(CompilationStart start, RhinoCommonSymbols sdk
                 ? flow.Before(read, step => step is IInvocationOperation call && Uses(flow, call, creation)).Nearest switch {
                     { IsEmpty: true } => [Ignored(read, read.Syntax, "the options are passed to a mesh operation with the report enabled", subject: creation.Syntax)],
                     var calls when calls.All(call => call is IInvocationOperation operation && operations.Contains(operation.TargetMethod)
-                        && AssignedValues(flow, call, creation, request).All(static value => value.ConstantValue is { HasValue: true, Value: false }))
+                        && AssignedValues(flow, call, creation, request).All(static value => value.ConstantValue.Value is false))
                             => [Ignored(read, read.Syntax, $"{request.Name} = true", subject: creation.Syntax)],
                     _ => [],
                 } : [];
@@ -70,7 +70,7 @@ internal sealed class MeshReports(CompilationStart start, RhinoCommonSymbols sdk
         bool IsObserver(IOperation value)
             => value switch {
                 IDefaultValueOperation or { ConstantValue: { HasValue: true, Value: null } } => false,
-                IObjectCreationOperation { Type: { } type, Arguments: [] or [{ Value.ConstantValue: { HasValue: true, Value: false } }] } when IsSame(type, token) => false,
+                IObjectCreationOperation { Type: { } type, Arguments: [] or [{ Value.ConstantValue.Value: false }] } when IsSame(type, token) => false,
                 _ => !IsOneOf(TargetSymbol(value), none),
             };
 
@@ -81,8 +81,8 @@ internal sealed class MeshReports(CompilationStart start, RhinoCommonSymbols sdk
             Check<IPropertyReferenceOperation>([.. requests.Keys], (read, flow)
                 => read.Instance is { } options && ReadsOutput(read) && requests.TryGetValue(read.Property, out ISymbol? request) ? Unrequested(read, request, options, flow()) : []),
             Check<IInvocationOperation>(Host.Members("M:Rhino.Geometry.Mesh.Reduce(Rhino.Geometry.ReduceMeshParameters,System.Boolean)"), (call, flow)
-                => Argument(call, 0) is { } parameters && Argument(call, 1) is { } threaded && threaded.ConstantValue is not { HasValue: true, Value: false }
-                    && flow() is var state && state.ReachingDefinitions(threaded) is { IsEmpty: false } modes && modes.All(static mode => mode.ConstantValue is { HasValue: true, Value: true })
+                => Argument(call, 0) is { } parameters && Argument(call, 1) is { } threaded && threaded.ConstantValue.Value is not false
+                    && flow() is var state && state.ReachingDefinitions(threaded) is { IsEmpty: false } modes && modes.All(static mode => mode.ConstantValue.Value is true)
                     && state.ReachingDefinitions(parameters) is [IObjectCreationOperation options]
                     ? from observer in observers
                       let writes = PropertyWrites(state, call, options, observer)

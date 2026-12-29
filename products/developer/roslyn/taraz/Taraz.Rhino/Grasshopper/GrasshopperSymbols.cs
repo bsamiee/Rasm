@@ -111,12 +111,12 @@ internal sealed class GrasshopperSymbols(CompilationStart host) {
     internal ImmutableArray<ISymbol> AccessVariability { get; } = host.Members(
         "P:Grasshopper2.Parameters.IParameter.AccessVariability", "P:Grasshopper2.Parameters.AbstractParameter.AccessVariability");
 
-    internal ImmutableDictionary<object, ImmutableArray<ISymbol>> Variations
+    internal ImmutableDictionary<object, ImmutableArray<IFieldSymbol>> Variations
         => field ??= (from variant in host.Type("T:Grasshopper2.Parameters.AccessVariability")?.GetMembers().OfType<IFieldSymbol>() ?? []
                       where variant.ConstantValue is not null
                       let levels = variant.Name.Split(["And"], StringSplitOptions.None)
-                      select (Value: variant.ConstantValue, Accesses: ImmutableArray.CreateRange<ISymbol>(
-                          Accesses.Select(static row => row.Access).Where(access => levels.Contains($"{access.Name}s", StringComparer.Ordinal)))))
+                      select (Value: variant.ConstantValue, Accesses: Accesses.Select(static row => row.Access)
+                          .Where(access => levels.Contains($"{access.Name}s", StringComparer.Ordinal)).ToImmutableArray()))
             .ToImmutableDictionary(static row => row.Value, static row => row.Accesses);
 
     internal ImmutableArray<ISymbol> TreeProperties(params ImmutableArray<string> names)

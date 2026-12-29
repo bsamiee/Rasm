@@ -62,7 +62,7 @@ public sealed class SceneQueue : ChangeQueue {
            from changed in when(policy.NotifyChanges,
                (Contents.Changes.In(doc).Choose(static change => Conversions.Present(change.Kind is RenderContentKind.Environment, unit))
                    + RenderEvents.EnvironmentChosen.In(doc).Signal())
-               .PerTurn().Within(_ => queue.Rehashed(doc) >> queue.Drain)).As()
+               .Signal(perTurn: true).Within(_ => queue.Rehashed(doc) >> queue.Drain)).As()
            select queue;
 
     public static IO<SceneQueue> Of(CreatePreviewEventArgs request, QueuePolicy policy, Option<IO<Unit>> wake = default)

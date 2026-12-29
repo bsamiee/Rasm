@@ -155,7 +155,7 @@ public sealed record CellGrid<T>(int Columns, ImmutableArray<T> Cells) where T :
     }
 
     public CellGrid<T> Shifted(CellPlace by)
-        => Arranged(Columns, Rows, at => Cells[Index(new(Wrapped(at.Column - by.Column, Columns), Wrapped(at.Row - by.Row, Rows)))]);
+        => Arranged(Columns, Rows, at => Cells[Index(new(Wrapped((long)at.Column - by.Column, Columns), Wrapped((long)at.Row - by.Row, Rows)))]);
 
     public CellGrid<T> Resized(int columns, int rows, T ground)
         => Arranged(int.Max(1, columns), int.Max(1, rows), at => At(at).IfNone(ground));
@@ -191,7 +191,7 @@ public sealed record CellGrid<T>(int Columns, ImmutableArray<T> Cells) where T :
     private static CellGrid<T> Arranged(int columns, int rows, Func<CellPlace, T> cell)
         => new(columns, [.. Enumerable.Range(0, columns * rows).Select(at => cell(new(at % columns, at / columns)))]);
 
-    private static int Wrapped(int at, int length) => (at % length + length) % length;
+    private static int Wrapped(long at, int length) => (int)((at % length + length) % length);
 }
 
 [SmartEnum]
@@ -252,16 +252,16 @@ public sealed record CellPen<T>(T Kind) where T : notnull {
         CellSpan part = Symmetry.Squares ? chosen with { Columns = side, Rows = side } : chosen;
         bool shares = SharesLine && Symmetry.Mirrors;
         return at => {
-            CellPlace from = at - part.First;
-            (int down, int row, int course) = Placed(from.Row, part.Rows, Symmetry.Tiles.Count);
-            (int across, int column, _) = Placed(from.Column - course * Step, part.Columns, Symmetry.Tiles[0].Count);
+            (int down, int row, long course) = Placed((long)at.Row - part.First.Row, part.Rows, Symmetry.Tiles.Count);
+            (int across, int column, _) = Placed((long)at.Column - part.First.Column - course * Step, part.Columns, Symmetry.Tiles[down].Count);
             return part.First + Symmetry.Tiles[down][across].Source(new(column, row), part);
         };
 
-        (int Tile, int Place, int Course) Placed(int from, int length, int tiles) {
-            int period = tiles is 1 ? length : shares && length > 1 ? 2 * length - 2 : 2 * length;
-            int within = (from % period + period) % period;
-            return within < length ? (0, within, (from - within) / period) : (1, within - length + (shares && length > 1 ? 1 : 0), (from - within) / period);
+        (int Tile, int Place, long Course) Placed(long from, int length, int tiles) {
+            int stride = shares && tiles > 1 && length > 1 ? length - 1 : length;
+            long period = (long)stride * tiles;
+            long offset = (from % period + period) % period;
+            return ((int)(offset / stride), (int)(offset % stride), (from - offset) / period);
         }
     }
 }

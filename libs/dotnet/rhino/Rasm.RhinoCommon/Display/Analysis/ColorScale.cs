@@ -78,14 +78,14 @@ public closed record ColorScale {
                select Read();
 
         Func<double, int> Read() {
-            int[] colors = s_tables.GetValue(ramp, static held => [.. Enumerable.Range(0, Steps).Select(step => At(held, step / (Steps - 1d)))]);
+            int[] colors = ramp is ColorRamp.Stepped ? [] : s_tables.GetValue(ramp, static held => [.. Enumerable.Range(0, Steps).Select(step => At(held, step / (Steps - 1d)))]);
             (int missing, int below, int above) = (Missing.ToArgb(), At(ramp, double.NegativeInfinity), At(ramp, double.PositiveInfinity));
             bool turns = scale.Curve is ScaleCurve.Periodic;
             return value => (RhinoMath.IsValidDouble(value) ? (scale.Curve.Warped(turns ? scale.Nearest(value).At : value) - start) / span : double.NaN) switch {
                 double.NaN => missing,
                 < 0d => below,
                 > 1d => above,
-                var share => colors[(int)double.Round(share * (Steps - 1), MidpointRounding.ToEven)],
+                var share => colors.Length is 0 ? At(ramp, share) : colors[(int)double.Round(share * (colors.Length - 1), MidpointRounding.ToEven)],
             };
         }
 

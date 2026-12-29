@@ -22,8 +22,6 @@ public sealed record MaterialMaps {
         public void Invoke(int i) => line(region.Y + i, region.X, new Span<Vector4>(pixels + (long)i * region.Width, region.Width));
     }
 
-    private const int BlockTexels = 64;
-
     private readonly ImmutableArray<PropertyPlane> _stored;
     private readonly HashSet<int> _stated;
     private readonly material_texel _least;
@@ -181,20 +179,22 @@ public sealed record MaterialMaps {
         => Holds(property) ? Covering(property).Stream : Stream(new PixelContent.Values(), property, [], static (_, value) => value);
 
     public PixelReader Stream(PixelContent content, MaterialProperty input, Seq<MaterialProperty> others, Func<material_texel, Vector4, Vector4> value) {
-        Action<int, int, Span<Vector4>> line = Lines(input, others, value);
+        Action<int, int, Span<Vector4>> line = Lines(input, others, value).Fill;
         return new(Extent, Window, content, region => IO.lift(() => Framed(region, content, line)));
     }
 
-    public Fin<PixelFrame> Evaluate(PixelContent content, MaterialProperty input, Seq<MaterialProperty> others, Func<material_texel, Vector4, Vector4> value, bool compact = false)
-        => compact && Sources(input, others).IsEmpty ? PixelFrame.Row([value(Values.Texel, Values.Texel.Values(input))], content) : Framed(Window, content, Lines(input, others, value));
+    public Fin<PixelFrame> Evaluate(PixelContent content, MaterialProperty input, Seq<MaterialProperty> others, Func<material_texel, Vector4, Vector4> value, bool compact = false) {
+        (bool uniform, Action<int, int, Span<Vector4>> fill) = Lines(input, others, value);
+        return compact && uniform ? PixelFrame.Row([value(Values.Texel, Values.Texel.Values(input))], content) : Framed(Window, content, fill);
+    }
 
     public LaneRange Range(MaterialProperty input, Seq<MaterialProperty> others, Func<material_texel, Vector4, Vector4> value) {
-        if (Sources(input, others).IsEmpty) {
+        (bool uniform, Action<int, int, Span<Vector4>> evaluated) = Lines(input, others, value);
+        if (uniform) {
             Vector4 constant = value(Values.Texel, Values.Texel.Values(input));
             return new(constant, constant);
         }
 
-        Action<int, int, Span<Vector4>> evaluated = Lines(input, others, value);
         return ParallelEnumerable.Range(Window.Y, Window.Height).Select(y => {
             using SpanOwner<Vector4> line = SpanOwner<Vector4>.Allocate(Window.Width);
             evaluated(y, Window.X, line.Span);
@@ -202,33 +202,30 @@ public sealed record MaterialMaps {
         }).Aggregate(static (held, next) => held.Joined(next));
     }
 
-    private Seq<PropertyPlane> Sources(MaterialProperty input, Seq<MaterialProperty> others) {
-        Option<PropertyPlane> given = Given(input);
-        HashSet<int> lanes = toHashSet((given.IsSome ? others : input.Cons(others)).Bind(static property => property.Sources).Bind(static source => toSeq(source.Floats)));
-        return given.ToSeq() + toSeq(_stored).Filter(plane => plane.Property.Floats.Any(lanes.Contains)).Strict();
-    }
-
-    private Option<PropertyPlane> Given(MaterialProperty property) => property.Channel.Derived ? Plane(property) : None;
-
-    private Action<int, int, Span<Vector4>> Lines(MaterialProperty input, Seq<MaterialProperty> others, Func<material_texel, Vector4, Vector4> value) {
-        ImmutableArray<LaneSamples> given = Given(input).Map(static plane => plane.Samples).IfNone([]);
-        ImmutableArray<LaneSamples> held = [.. Sources(input, others).Filter(static plane => !plane.Channel.Derived)
+    private (bool Uniform, Action<int, int, Span<Vector4>> Fill) Lines(MaterialProperty input, Seq<MaterialProperty> others, Func<material_texel, Vector4, Vector4> value) {
+        ImmutableArray<LaneSamples> given = input.Channel.Derived ? Plane(input).Map(static plane => plane.Samples).IfNone([]) : [];
+        HashSet<int> lanes = toHashSet((given.IsEmpty ? input.Cons(others) : others).Bind(static property => property.Sources).Bind(static source => toSeq(source.Floats)));
+        ImmutableArray<LaneSamples> held = [.. toSeq(_stored).Filter(plane => plane.Property.Floats.Any(lanes.Contains))
             .Bind(static plane => toSeq(plane.Samples).Map(samples => samples with { Lane = (int)plane.Property + samples.Lane }))];
-        return (y, x, values) => {
+        return (given.IsEmpty && held.IsEmpty, (y, x, values) => {
             ImmutableArray<LaneSamples> crossed = [.. held.Where(samples => samples.Crosses(y))];
-            using SpanOwner<material_texel> texels = SpanOwner<material_texel>.Allocate(BlockTexels);
-            using SpanOwner<Vector4> signals = SpanOwner<Vector4>.Allocate(BlockTexels, AllocationMode.Clear);
-            for (int start = 0; start < values.Length; start += BlockTexels) {
-                Span<material_texel> block = texels.Span[..int.Min(BlockTexels, values.Length - start)];
+            int width = int.Min(int.Max(1, PropertyPlane.BlockBytes / Unsafe.SizeOf<material_texel>()), values.Length);
+            using SpanOwner<material_texel> texels = SpanOwner<material_texel>.Allocate(width);
+            if (!given.IsEmpty)
+                values.Clear();
+            for (int start = 0; start < values.Length; start += width) {
+                Span<material_texel> block = texels.Span[..int.Min(width, values.Length - start)];
+                Span<Vector4> signals = values.Slice(start, block.Length);
                 block.Fill(Values.Texel);
                 foreach (LaneSamples samples in crossed)
                     samples.Read(y, x + start, MemoryMarshal.Cast<material_texel, float>(block).AsSpan2D(block.Length, Unsafe.SizeOf<material_texel>() / sizeof(float)), samples.Lane);
                 foreach (LaneSamples samples in given)
-                    samples.Read(y, x + start, MemoryMarshal.Cast<Vector4, float>(signals.Span[..block.Length]).AsSpan2D(block.Length, 4), samples.Lane);
+                    samples.Read(y, x + start, MemoryMarshal.Cast<Vector4, float>(signals).AsSpan2D(block.Length, Unsafe.SizeOf<Vector4>() / sizeof(float)), samples.Lane);
                 for (int at = 0; at < block.Length; at++)
-                    values[start + at] = value(block[at], given.IsEmpty ? block[at].Values(input) : signals.Span[at]);
+                    signals[at] = value(block[at], given.IsEmpty ? block[at].Values(input) : signals[at]);
             }
-        };
+        }
+        );
     }
 
     private Fin<PixelFrame> Framed(Rectangle region, PixelContent content, Action<int, int, Span<Vector4>> line)
@@ -247,7 +244,7 @@ public sealed record MaterialMaps {
             Seq<PropertyPlane> lowered = toSeq(given.Bind(static plane => MaterialTexels.Derivations[plane.Property].Inverse.Map(row => (Derived: plane.Property, row.Property, row.Value)))
                 .Filter(row => Plane(row.Property).IsNone && (row.Property is not MaterialProperty.Conductor || States(MaterialProperty.BaseMetalness)))
                 .DistinctBy(static row => row.Property)).Map(row => {
-                    Action<int, int, Span<Vector4>> line = Lines(row.Derived, row.Derived.Sources, row.Value);
+                    Action<int, int, Span<Vector4>> line = Lines(row.Derived, row.Derived.Sources, row.Value).Fill;
                     return PropertyPlane.Of([row.Property.Channel], Extent, Window, (y, x, block) => line(y, x, block.GetRowSpan(0)))[0];
                 }).Strict();
             return given.IsEmpty ? this : Holding(Values, toSeq(Planes).Filter(static plane => !plane.Channel.Derived) + lowered).Valid;

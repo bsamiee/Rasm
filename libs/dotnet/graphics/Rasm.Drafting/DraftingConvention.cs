@@ -53,7 +53,7 @@ public sealed record DraftingConvention {
 
     public static readonly DraftingConvention Iso = new() {
         Name = "ISO", Sizes = SheetSize.Iso, Frame = SheetFrame.Iso5457,
-        Lines = new(LineGroup.Group050, (UnitsNet.Length.FromMillimeters(420), LineGroup.Group070)),
+        Lines = new(LineGroup.Group050, (SheetSize.A2.Sides.Short, LineGroup.Group070)),
         Lettering = Lettering.As1100, Dimensions = DimensionRule.Iso129, Scales = ScaleSeries.Iso5455, Revisions = RevisionScheme.Iso7200, LayerNames = NamingStandard.Iso13567,
         TitleBlocks = Some<SizeTable<TitleBlockForm>>(TitleBlockForm.Iso7200Compact), Plants = [PlantSymbol.Iso11091, PlantSymbol.Iso11091Shrub],
     };
@@ -71,7 +71,7 @@ public sealed record DraftingConvention {
     public static readonly DraftingConvention Asme = new() {
         Name = "ASME", Sizes = SheetSize.Ansi, Frame = SheetFrame.AsmeY14, Lines = LineGroup.Asme, Lettering = Lettering.AsmeY14,
         Dimensions = DimensionRule.AsmeY14, Scales = ScaleSeries.Iso5455, Revisions = RevisionScheme.AsmeY14,
-        TitleBlocks = new SizeTable<TitleBlockForm>(TitleBlockForm.AsmeSmall, (UnitsNet.Length.FromInches(17), TitleBlockForm.AsmeLarge)),
+        TitleBlocks = new SizeTable<TitleBlockForm>(TitleBlockForm.AsmeSmall, (SheetSize.AnsiC.Sides.Short, TitleBlockForm.AsmeLarge)),
     };
     public static readonly DraftingConvention Ncs = new() {
         Name = "US National CAD Standard", Sizes = SheetSize.Architectural, Frame = SheetFrame.Ncs, Lines = LineGroup.Ncs, Lettering = Lettering.Ncs,

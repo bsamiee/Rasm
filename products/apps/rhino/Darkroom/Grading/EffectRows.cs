@@ -90,8 +90,6 @@ internal static class EffectRows {
 
     internal static Seq<Effect> Visible(Workspace workspace) => workspace.Stack.Effects.Filter(effect => Listed(workspace, effect)).Rev();
 
-    internal static Key DifferenceKey(Effect effect) => new Key.Named(nameof(EffectDifference)).Under(Item.KeyOf(effect.Id));
-
     internal static Key ProofKey(Effect effect) => new Key.Named(nameof(RenderPicture.Proof)).Under(Item.KeyOf(effect.Id));
 
     internal static ItemPicture.Live Proof(Workspace workspace, Effect effect)
@@ -100,9 +98,9 @@ internal static class EffectRows {
             return RenderPicture.Proof(workspace, workspace.Stack.Applied(new EffectEdit.Replace(enabled)), enabled, size);
         });
 
-    private static WorkspaceView Shut(WorkspaceView view, Guid effect)
+    private static WorkspaceView Disclosed(WorkspaceView view, Guid effect, bool open)
         => view with {
-            Open = view.Open.Filter(id => id != effect),
+            Open = open ? view.Open.Add(effect) : view.Open.Filter(id => id != effect),
             Preview = view.Preview.Filter(preview => preview is not PicturePreview.Layer layer || layer.Id != effect),
         };
 
@@ -133,7 +131,7 @@ internal static class EffectRows {
                 string power = Wording.Write(culture, effect.On ? "Picture.ToggleOff" : "Picture.ToggleOn", ("effect", effect.Kind.Name));
                 string disclosure = Wording.Write(culture, open ? "Picture.Shut" : "Picture.Open");
                 IO<Unit> ToggleSettings(Effect held)
-                    => Workspace.Write(workspace.Document, view => view.Open.Exists(id => id == held.Id) ? Shut(view, held.Id) : Shut(view, held.Id) with { Open = view.Open.Add(held.Id) });
+                    => Workspace.Write(workspace.Document, view => Disclosed(view, held.Id, !view.Open.Exists(id => id == held.Id)));
                 Fraction ink = effect.On ? Fraction.MaxValue : Fraction.Create(0.55f);
                 View name = new View.Flex(PhysicalAxis.Horizontal,
                     new View.Layers { Style = new(StyleRole.Chevron) { States = open ? [StyleState.Chosen] : [] } },
@@ -212,7 +210,7 @@ internal static class EffectRows {
 
     internal static Command<Effect>.Run Remove(Workspace workspace)
         => Row.Run<Effect>(Wording.Write(LocalText.Culture, "Picture.Remove"), held => workspace.Apply(new EffectEdit.Remove(held.Id))
-            >> Workspace.Write(workspace.Document, view => Shut(view, held.Id))).Styled(icon: Overlays.IconFor("Remove")) with {
+            >> Workspace.Write(workspace.Document, view => Disclosed(view, held.Id, open: false))).Styled(icon: Overlays.IconFor("Remove")) with {
             Emphasis = Emphasis.Destructive,
         };
 

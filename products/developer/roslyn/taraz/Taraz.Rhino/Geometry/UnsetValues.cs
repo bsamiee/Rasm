@@ -100,7 +100,7 @@ public sealed class UnsetSentinelRule() : CompilationStartAnalyzer(Descriptors.U
         IEnumerable<IOperation> TestedValues(DataFlow flow, IOperation test)
             => test switch {
                 IInvocationOperation { Arguments: [{ Value: var tested }] }
-                    when FirstAncestor<IAnonymousFunctionOperation>(test, static _ => true) is { Symbol.Parameters: [var element] } predicate
+                    when FirstAncestor<IAnonymousFunctionOperation>(test) is { Symbol.Parameters: [var element] } predicate
                         && IsSame(Variable(SkipConversions(tested)), element) => SequenceElements(flow, predicate),
                 IInvocationOperation { Arguments: [{ Value: var tested }] } => [tested],
                 IMethodReferenceOperation => SequenceElements(flow, test),
@@ -146,7 +146,7 @@ public sealed class UnsetSentinelRule() : CompilationStartAnalyzer(Descriptors.U
         => origin is IInvocationOperation map && IsOneOf(map.TargetMethod, projections) && Argument(map, 1) is { } selector
             && Lambda(selector) is { } projection && SingleOperation(projection.Body) is { } projected
             ? [projected]
-            : RhinoCommonSymbols.InitializedElements(origin);
+            : InitializedElements(origin);
 
     private static ImmutableArray<IOperation> EligibleOperands(IOperation operation) {
         ImmutableArray<IOperation> operands = operation switch {

@@ -42,7 +42,7 @@ public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.R
         private readonly INamedTypeSymbol? _libraryImport = host.Type("T:System.Runtime.InteropServices.LibraryImportAttribute");
         private readonly Disposal _disposal = host.Table(static start => new Disposal(start));
         private readonly Ownership _ownership = host.Table(static start => new Ownership(start));
-        private readonly INamedTypeSymbol? _unit = host.Table(static start => new LanguageExtSymbols(start)).Unit;
+        private readonly INamedTypeSymbol? _unit = LanguageExtSymbols.For(host).Unit;
         private readonly INamedTypeSymbol? _exception = host.Type(typeof(Exception));
         private readonly INamedTypeSymbol? _doesNotReturn = host.Type("T:System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute");
         private readonly INamedTypeSymbol? _doesNotReturnIf = host.Type("T:System.Diagnostics.CodeAnalysis.DoesNotReturnIfAttribute");
@@ -54,8 +54,8 @@ public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.R
             "O:System.Runtime.CompilerServices.ConditionalWeakTable`2.GetOrAdd",
             "O:System.Runtime.CompilerServices.ConditionalWeakTable`2.TryAdd");
 
-        private readonly Mutations _mutations = host.Table(static start => new Mutations(start));
-        private readonly LanguageExtSymbols _package = host.Table(static start => new LanguageExtSymbols(start));
+        private readonly Mutations _mutations = Mutations.For(host);
+        private readonly LanguageExtSymbols _package = LanguageExtSymbols.For(host);
 
         internal override ImmutableArray<OperationKind> Kinds => s_kinds;
 
@@ -83,7 +83,7 @@ public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.R
                 { Parent: IInvocationOperation { TargetMethod: var method } }
                     when (method.ReturnType.SpecialType is SpecialType.System_Boolean || SymbolEqualityComparer.Default.Equals(method.ReturnType, argument.Parameter?.Type)
                             || Mutations.TakesDelegate(method))
-                        && argument.Value.DescendantsAndSelf(static node => node is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).FirstOrDefault(value => IsCreation(value, analysis.CancellationToken)) is { } creation
+                        && argument.Value.DescendantsAndSelf(InSameFunction).FirstOrDefault(value => IsCreation(value, analysis.CancellationToken)) is { } creation
                     => new RetryFact.Creation(Diagnostic.Create(Descriptors.RetriedEffect, argument.Syntax.GetLocation(), DisplayName(method), creation.Syntax)),
                 _ => null,
             };
@@ -91,7 +91,7 @@ public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.R
         private RetryFact.Creation? TransactionRetry(IOperation operation, OperationAnalysisContext analysis)
             => operation is IInvocationOperation { Arguments: [var argument] } transaction && _package.IsTransactionCallback(argument)
                 && _package.EvaluatesHere(transaction) && Lambda(argument.Value) is { Symbol: { IsAsync: false } callback, Body: var body }
-                && body.Descendants(static step => step is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).ToImmutableArray() is var steps
+                && body.Descendants(InSameFunction).ToImmutableArray() is var steps
                 && steps.Where(_mutations.IsTransactionalWrite).ToImmutableArray() is { IsEmpty: false } writes
                 && host.Flow(body, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
                 && steps.FirstOrDefault(step => !_mutations.IsTransactionalWrite(step) && EffectOf(step, analysis) is { } effect && effect.Leaves(callback, callback)
@@ -210,5 +210,5 @@ public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.R
                 && implementations.All(row => EffectSites(CallGraph.Node(row.Method)).Any());
     }
 
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) => [new AnalyzerAction.CompilationEnd(() => new Retries(host))];
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) => [new AnalyzerAction.CompilationEnd(new Retries(host))];
 }

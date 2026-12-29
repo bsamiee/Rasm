@@ -9,18 +9,16 @@ namespace Taraz.Rhino.Grasshopper.Solutions;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class ComponentThreading(CompilationStart host, GrasshopperSymbols grasshopper) {
-    private readonly ImmutableDictionary<object, ExecutionThread> _modes = (grasshopper.InterfaceThread?.ContainingType.GetMembers()
-            .OfType<IFieldSymbol>().Where(static field => field.HasConstantValue && field.ConstantValue is not null) ?? [])
-        .GroupBy(static field => field.ConstantValue!)
-        .ToImmutableDictionary(static fields => fields.Key,
-            fields => fields.Any(field => IsSame(field, grasshopper.InterfaceThread)) ? ExecutionThread.Interface : ExecutionThread.Worker);
+    private readonly ImmutableDictionary<object, ExecutionThread> _modes = (grasshopper.InterfaceThread?.ContainingType.GetMembers().OfType<IFieldSymbol>() ?? [])
+        .Select(static field => field.ConstantValue).OfType<object>().Distinct()
+        .ToImmutableDictionary(static mode => mode, mode => Equals(mode, grasshopper.InterfaceThread?.ConstantValue) ? ExecutionThread.Interface : ExecutionThread.Worker);
 
     internal IEnumerable<Observation> Facts(OperationBlockAnalysisContext block)
         => block.OwningSymbol switch {
             IFieldSymbol field when IsModeField(field)
                 => block.OperationBlocks.OfType<IFieldInitializerOperation>().Select(initial => Mode(field, initial.Value)),
             IMethodSymbol { MethodKind: MethodKind.StaticConstructor } constructor when constructor.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(IsModeField)
-                => block.OperationBlocks.Select(Root).Distinct().SelectMany(static root => root.DescendantsAndSelf(static step => step is not (IAnonymousFunctionOperation or ILocalFunctionOperation)))
+                => block.OperationBlocks.Select(Root).Distinct().SelectMany(static root => root.DescendantsAndSelf(InSameFunction))
                     .OfType<ISimpleAssignmentOperation>().Select(write => write.Target is IFieldReferenceOperation { Field: var field } && IsModeField(field) ? Mode(field, write.Value) : null)
                     .OfType<Observation.Mode>(),
             IMethodSymbol { IsStatic: false } method when (method.MethodKind is MethodKind.Constructor && InheritsFrom(method.ContainingType, grasshopper.Component))
@@ -35,7 +33,7 @@ internal sealed class ComponentThreading(CompilationStart host, GrasshopperSymbo
 
     private Observation.Mode Mode(ISymbol owner, IOperation value)
         => value switch {
-            { ConstantValue: { HasValue: true, Value: { } mode } } => new(owner, _modes.GetValueOrDefault(mode, ExecutionThread.Unknown)),
+            { ConstantValue.Value: { } mode } => new(owner, _modes.GetValueOrDefault(mode, ExecutionThread.Unknown)),
             IFieldReferenceOperation { Field: var field } when IsModeField(field) => new(owner, ExecutionThread.Unknown, field),
             _ => new(owner, ExecutionThread.Unknown),
         };
@@ -46,7 +44,7 @@ internal sealed class ComponentThreading(CompilationStart host, GrasshopperSymbo
                 ? initializer.DescendantsAndSelf().OfType<IInvocationOperation>().Where(static call => call.TargetMethod.MethodKind is MethodKind.Constructor)
                     .Take(1).Select(call => new Observation.Constructor(method, call.TargetMethod))
                 : [],
-            .. root.DescendantsAndSelf(static step => step is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).Any(WritesMode)
+            .. root.DescendantsAndSelf(InSameFunction).Any(WritesMode)
                 ? FinalModes(method, root, host.Flow(root, block.GetControlFlowGraph(body), block.CancellationToken))
                 : [],
         ];

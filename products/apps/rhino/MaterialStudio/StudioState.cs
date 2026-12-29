@@ -254,6 +254,7 @@ internal sealed record StudioState {
     internal string Title => Edited.Title;
     internal Option<MaterialEntry> Stored => Held.Entry;
     internal Option<MaterialFinish> Finish => Edited.Finish;
+    internal Option<double> Age => Finish.Bind(static finish => RepairPlan.Clock(finish.Design)).Map(static clock => (double)clock.value.X);
     internal Option<PhysicalMaterial> Physical => Edited.Physical;
     internal Option<ViewLine> Split => Bench.Compared.Bind(static held => held.Split);
     internal Option<MaterialTarget> Beside => Bench.Compared.Bind(static held => held.Beside);
@@ -305,7 +306,7 @@ internal sealed record StudioState {
     internal static StateSource<StudioState> Source(RhinoDoc doc) {
         Session session = Mounted(doc);
         IO<Entry<StudioState>> read = session.Read.Map(static state => new Entry<StudioState>(state.Identity, state));
-        return new(read.Map(static target => Seq(target)), session.Changes.PerTurn().Signal().Feed,
+        return new(read.Map(static target => Seq(target)), session.Changes.Signal(perTurn: true).Feed,
             commit => (from held in read
                        from next in IO.lift(() => commit.Selection.Filter(keys => !keys.Contains(held.Key)).Match(
                            Some: static keys => Fault.Of(RhinoReason.Missing, keys),
@@ -336,7 +337,7 @@ internal sealed record StudioState {
                                    Some: next => half.Preview.Show(next.Appearance, next.Target, next.Placement, state.Side(half.Other)),
                                    None: () => half.Preview.Clear))
                            select unit
-               from followed in (session.Changes + HostEvent.Of(session.Drafting).Signal() + HostEvent.Of(view.Changed).Signal()).PerTurn().Within(_ => shown)
+               from followed in (session.Changes + HostEvent.Of(session.Drafting).Signal() + HostEvent.Of(view.Changed).Signal()).Signal(perTurn: true).Within(_ => shown)
                from opened in shown
                from closed in Scopes.Released(session.Visible.SwapIO(static _ => false).Map(unit))
                select unit;

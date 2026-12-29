@@ -221,7 +221,7 @@ public sealed partial class ArchType {
         Marking = SettingOut.Spanned,
     };
     public static readonly ArchType Triangular = new(nameof(Triangular), ArchFamily.Gothic, "Two straight sides leaning on each other",
-        static (_, _, rise) => ArchProfile.Of(StruckArcs.Triangular(rise))) {
+        static (_, _, rise) => ArchProfile.Of([ArcTurn.Line(new(0d, rise))])) {
         Apart = true,
         Rises = Range(s_lowest, s_endless,
             new ArchName("Triangular, square at the crown", 0.5) { Persian = "پوشش مثلثی", Spellings = ["چپری", "chapari", "triangular-headed arch", "straight-lined pointed arch"], Source = ArchSource.Bloxam },
@@ -250,7 +250,7 @@ public sealed partial class ArchType {
         Pin = static (rise, _) => Some(new Complex(ArchProfile.Foot.Real / 2d, rise / 2d)),
         Marking = static profile => [
             SettingOut.Chord(profile),
-            new Mark.Point(new(ArchProfile.Foot.Real / 2d, profile.Rise / 2d)) { Subject = MarkSubject.ReturnMidway },
+            new Mark.Point(profile.Arcs[0].End) { Subject = MarkSubject.ReturnMidway },
         ],
     };
     public static readonly ArchType Inflexed = new(nameof(Inflexed), ArchFamily.Ogee, "Two hollow arcs rising to a point, their centers above the arch",
@@ -270,9 +270,9 @@ public sealed partial class ArchType {
         Called = [new("Tented") { Spellings = ["draped arch", "Vorhangbogen", "curtain arch"] }],
         Marking = static profile => [
             SettingOut.Chord(profile),
-            new Mark.Trace(new(-0.5, profile.Rise), new(0.5, profile.Rise)) { Line = MarkLine.Extension, Whole = true },
-            new Mark.Trace(new(-0.5, profile.Rise), new(-0.75, profile.Rise / 2d)) { Line = MarkLine.Extension },
-            new Mark.Point(new(-0.25, profile.Rise / 2d)) { Subject = MarkSubject.MiddleOfSide },
+            new Mark.Trace(profile.Arcs[1].Center, -Complex.Conjugate(profile.Arcs[1].Center)) { Line = MarkLine.Extension, Whole = true },
+            new Mark.Trace(profile.Arcs[1].Center, profile.Arcs[0].Center) { Line = MarkLine.Extension },
+            new Mark.Point(profile.Arcs[0].End) { Subject = MarkSubject.MiddleOfSide },
         ],
     };
 
@@ -283,9 +283,9 @@ public sealed partial class ArchType {
         static (_, _, _) => ArchProfile.Of(StruckArcs.Haunched(ArchProfile.Foot / 2d, new(0d, -s_equilateral / 2d)))) {
         Called = [new("Basket handle") { Persian = "دسته زنبیلی", Spellings = ["پانیز", "paniz", "dasteh zanbili", "arc en anse de panier", "three-centered arch"], Source = ArchSource.Bond }],
         Marking = static profile => [
-            SettingOut.Across(-0.25),
+            SettingOut.Across(profile.Arcs[0].Center),
             SettingOut.Opening(profile.Arcs[1]),
-            new Mark.Angle(-0.25, double.Pi * 2d / 3d, double.Pi),
+            new Mark.Angle(profile.Arcs[0].Center, (profile.Arcs[0].End - profile.Arcs[0].Center).Phase, double.Pi),
         ],
     };
     public static readonly ArchType Depressed = new(nameof(Depressed), ArchFamily.ThreeCentered, "Three arcs at a chosen rise below half the span",
@@ -300,8 +300,7 @@ public sealed partial class ArchType {
         Rises = Range((0.14, MasonryReason.CentersMiss), (0.5, MasonryReason.HalfEllipse), s_fourth, s_third),
         Usual = 1d / 3d,
         Marking = static profile => [
-            new Mark.Trace(toSeq(Generate.LinearSpacedMap(61, 0d, 1d,
-                t => new Complex(double.CosPi(t) / 2d, profile.Rise * double.SinPi(t))))) { Line = MarkLine.Extension, Whole = true },
+            new Mark.Trace(new ProfileLine.Ellipse(profile.Rise).Sampled(2d, 0d)) { Line = MarkLine.Extension, Whole = true },
         ],
     };
     public static readonly ArchType Sasanian = new(nameof(Sasanian), ArchFamily.ThreeCentered, "Haunches struck from the opposite foot and rounded over, higher than half the span",
@@ -326,10 +325,10 @@ public sealed partial class ArchType {
         ],
     };
     public static readonly ArchType Keel = new(nameof(Keel), ArchFamily.FourCentered, "Flared feet and round arcs meeting in a point", static (_, _, _) => ArchProfile.Of([
-        new ArcTurn.To(new(-0.5, 0.25), new(-0.25, 0.25)), new ArcTurn.To(new(0.25, 0.25), StruckArcs.Apex(new(0.25, 0.25), 0.5))])) {
-        Marking = static _ => [
-            new Mark.Trace(new(-0.25, 0.25), new(0.25, 0.25)) { Line = MarkLine.Guide, Whole = true, Subject = MarkSubject.EquilateralTriangle },
-            new Mark.Trace(ArchProfile.Foot, new(-0.5, 0.25)) { Line = MarkLine.Extension },
+        new ArcTurn.To(new(-0.5, 0.25), new(-0.25, 0.25)), StruckArcs.Crown(new(0.25, 0.25), new(-0.25, 0.25))])) {
+        Marking = static profile => [
+            new Mark.Trace(profile.Arcs[0].End, profile.Arcs[1].Center) { Line = MarkLine.Guide, Whole = true, Subject = MarkSubject.EquilateralTriangle },
+            new Mark.Trace(ArchProfile.Foot, profile.Arcs[0].Center) { Line = MarkLine.Extension },
         ],
     };
 

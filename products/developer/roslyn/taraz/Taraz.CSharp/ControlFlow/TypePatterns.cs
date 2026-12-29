@@ -46,6 +46,8 @@ internal static class TypePatterns {
     internal static IEnumerable<IPatternOperation> Components(IPatternOperation pattern)
         => pattern.DescendantsAndSelf(static node => node is INegatedPatternOperation or IBinaryPatternOperation).OfType<IPatternOperation>();
 
-    internal static IEnumerable<IPatternOperation> Alternatives(IPatternOperation pattern)
-        => pattern is IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either ? Alternatives(either.LeftPattern).Concat(Alternatives(either.RightPattern)) : [pattern];
+    internal static IEnumerable<IPatternOperation> Alternatives(IPatternOperation pattern) {
+        static bool IsChoice(IOperation part) => part is IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or };
+        return pattern.DescendantsAndSelf(IsChoice).OfType<IPatternOperation>().Where(static part => !IsChoice(part));
+    }
 }

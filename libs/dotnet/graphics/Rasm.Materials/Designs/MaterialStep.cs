@@ -19,6 +19,8 @@ public sealed unsafe class MaterialStep {
     private readonly MaterialDesign.Held _design;
     private readonly material_node* _node;
     private readonly Lazy<bool> _earlier;
+    private readonly Seq<(string Place, string Alias)> _aliases;
+    private readonly Seq<(field_control Control, bool InUse)> _controls;
 
     public string Place { get; }
 
@@ -60,9 +62,14 @@ public sealed unsafe class MaterialStep {
         const string FieldPrefix = "fields.";
         _node = node;
         (_design, Stage, Place) = (design, stage, MaterialLibrary.Text(node->place));
-        Entries = toSeq(new ReadOnlySpan<material_entry>(node->entries, (int)node->entry_count).ToArray())
+        Entries = Seq(new ReadOnlySpan<material_entry>(node->entries, (int)node->entry_count))
             .Map(static entry => new MaterialEntry(MaterialLibrary.Text(entry.place), Given(entry.name), Given(entry.@base), Given(entry.source))).Strict();
-        Stated = toSeq(new ReadOnlySpan<nint>(node->stated, (int)node->stated_count).ToArray()).Map(static place => MaterialLibrary.Text((sbyte*)place)).Strict();
+        Stated = Seq(new ReadOnlySpan<nint>(node->stated, (int)node->stated_count)).Map(static place => MaterialLibrary.Text((sbyte*)place)).Strict();
+        _aliases = Entries.Choose(static entry => from name in entry.Name
+                                                  from list in Some(entry.Place.LastIndexOf('[')).Filter(static at => at > 0)
+                                                  select (entry.Place, Alias: $"{entry.Place[..list]}.{name}")).Strict();
+        _controls = (Seq(new ReadOnlySpan<field_control>(node->controls, (int)node->control_count)).Map(static control => (Control: control, InUse: true))
+            + Seq(new ReadOnlySpan<field_control>(node->held, (int)node->held_count)).Map(static control => (Control: control, InUse: false))).Strict();
         Name = Entries.Find(static entry => entry.Place.Length is 0).Bind(static entry => entry.Name)
             || Some(Place.LastIndexOf(FieldPrefix, StringComparison.Ordinal)).Filter(static at => at >= 0)
                 .Map(at => Place[(at + FieldPrefix.Length)..]).Filter(static name => !name.AsSpan().ContainsAny('.', '['));
@@ -76,13 +83,13 @@ public sealed unsafe class MaterialStep {
 
     // --- [RECORDS]
 
-    public Option<TRecord> Record<TRecord>(string path = "") where TRecord : unmanaged => Record<TRecord>(path, _node->record);
+    public Option<TRecord> Record<TRecord>(string path = "") where TRecord : unmanaged => _design.Retained(() => Record<TRecord>(path, _node->record));
 
     private Option<TRecord> Record<TRecord>(string path, void* record) where TRecord : unmanaged
-        => record is null ? None : _design.Retained(() => (path switch {
+        => record is null ? None : (path switch {
             "" => Some((nint)record).Filter(_ => MaterialPath.Names<TRecord>(Stage)),
             _ => Placed(path).Filter(place => Listing.Inside(place.Parameter).Exists(MaterialPath.Names<TRecord>)).Bind(place => Address((nint)record, place)),
-        }).Map(static at => *(TRecord*)at));
+        }).Map(static at => *(TRecord*)at);
 
     public Option<MaterialEntry> Entry(string path) {
         string place = Numbered(path);
@@ -130,18 +137,13 @@ public sealed unsafe class MaterialStep {
     private Option<string> Case(string path)
         => from place in Placed(path)
            from choice in place.Parameter is MaterialParameter.Choice held ? Some(held) : None
-           from value in Lanes(path).Bind(static lanes => lanes.Head)
+           from value in _design.Retained(() => Read((nint)_node->record, place)).Bind(static lanes => lanes.Head)
            from named in choice.Cases.Find(held => held.Value == (long)value)
            select named.Name;
 
-    internal string Numbered(string path) => Aliases.Fold(path, static (held, entry) => MaterialPath.Moved(held, entry.Alias, entry.Place));
+    internal string Numbered(string path) => _aliases.Fold(path, static (held, entry) => MaterialPath.Moved(held, entry.Alias, entry.Place));
 
-    internal string Called(string path) => Aliases.Rev().Fold(path, static (held, entry) => MaterialPath.Moved(held, entry.Place, entry.Alias));
-
-    private Seq<(string Place, string Alias)> Aliases
-        => Entries.Choose(static entry => from name in entry.Name
-                                          from list in Some(entry.Place.LastIndexOf('[')).Filter(static at => at > 0)
-                                          select (entry.Place, Alias: $"{entry.Place[..list]}.{name}"));
+    internal string Called(string path) => _aliases.Rev().Fold(path, static (held, entry) => MaterialPath.Moved(held, entry.Place, entry.Alias));
 
     internal Seq<string> Section(MaterialPlace place)
         => Title.Cons(place.Around.Rev().Map(outer => outer.Entry.Bind(_ => Entry(outer.Path)).Bind(static entry => entry.Name).IfNone(outer.Parameter.Title))).Strict();
@@ -150,10 +152,10 @@ public sealed unsafe class MaterialStep {
 
     // --- [CONTROLS]
 
-    public Option<Seq<double>> Lanes(string path) => Numbers(path).Map(static held => held.Lanes);
+    public Option<Seq<double>> Lanes(string path) => _design.Retained(() => Placed(path).Bind(place => Read((nint)_node->record, place)));
 
     public Option<Seq<double>> Standard(string path)
-        => _node->standard is null ? None : _design.Retained(() => Placed(path).Bind(place => Read((nint)_node->standard, place)));
+        => _design.Retained(() => _node->standard is null ? None : Placed(path).Bind(place => Read((nint)_node->standard, place)));
 
     public bool States(string path) {
         string held = Numbered(path);
@@ -167,28 +169,30 @@ public sealed unsafe class MaterialStep {
             _ => MaterialOrigin.Earlier,
         });
 
-    internal Option<TRecord> Usual<TRecord>(string path) where TRecord : unmanaged => Record<TRecord>(path, _node->standard);
+    internal Option<TRecord> Usual<TRecord>(string path) where TRecord : unmanaged => _design.Retained(() => Record<TRecord>(path, _node->standard));
 
     internal Option<(MaterialEdit Edit, double Times)> Moved(string path, double part) {
         return from numbers in Numbers(path)
                from parameter in numbers.Place.Parameter is MaterialParameter.Valued valued ? Some(valued) : None
-               from moved in numbers.Divided ? Joined(numbers.Lanes.Map((_, lane) => Moved(string.Create(CultureInfo.InvariantCulture, $"{path}[{lane}]"), part)).Somes().Strict()) : Whole(parameter)
+               from moved in numbers.Divided ? Joined(numbers.Lanes.Map((_, lane) => Moved(string.Create(CultureInfo.InvariantCulture, $"{path}[{lane}]"), part)).Somes().Strict()) : Whole(numbers, parameter)
                select moved;
 
         static Option<(MaterialEdit Edit, double Times)> Joined(Seq<(MaterialEdit Edit, double Times)> lanes)
             => lanes.IsEmpty ? None : Some((lanes.Fold(MaterialEdit.Empty, static (held, lane) => held + lane.Edit), lanes.Map(static lane => lane.Times).Max(1d)));
 
-        Option<(MaterialEdit Edit, double Times)> Whole(MaterialParameter.Valued parameter)
-            => from held in MaterialValue.Lanes(parameter).In(this, path)
-               let curve = held.Following.Map(following => following.Response.Knots.IsEmpty ? following with { Response = Through(parameter, held.Value.Count) } : following)
-               from moved in parameter.Moved(curve.Map(static following => following.Response.Knots.Map(static knot => knot.Value).Strict()).IfNone([held.Value]), part)
-               select (MaterialValue.Lanes(parameter).Set($"{Key}.{path}", curve.Match(
-                   Some: following => held with {
-                       Followed = (following with {
-                           Response = following.Response with { Knots = following.Response.Knots.Zip(moved.Values, static (knot, value) => knot with { Value = value }).Strict() },
-                       }).Cons(held.Followed.Tail).Strict(),
-                   },
-                   None: () => held with { Value = moved.Values[0] })), moved.Times);
+        Option<(MaterialEdit Edit, double Times)> Whole(StepNumbers numbers, MaterialParameter.Valued parameter) {
+            MaterialValue<Seq<double>> value = MaterialValue.Lanes(parameter);
+            return from held in value.In(numbers)
+                   let curve = held.Following.Map(following => following.Response.Knots.IsEmpty ? following with { Response = Through(parameter, held.Value.Count) } : following)
+                   from moved in parameter.Moved(curve.Map(static following => following.Response.Knots.Map(static knot => knot.Value).Strict()).IfNone([held.Value]), part)
+                   select (value.Set($"{Key}.{path}", curve.Match(
+                       Some: following => held with {
+                           Followed = (following with {
+                               Response = following.Response with { Knots = following.Response.Knots.Zip(moved.Values, static (knot, value) => knot with { Value = value }).Strict() },
+                           }).Cons(held.Followed.Tail).Strict(),
+                       },
+                       None: () => held with { Value = moved.Values[0] })), moved.Times);
+        }
 
         static Response<Seq<double>> Through(MaterialParameter.Valued parameter, int lanes)
             => new(Seq(parameter.Low.IfNone(0d), parameter.High.IfNone(1d)).Map(end => new Knot<Seq<double>>(end, toSeq(Enumerable.Repeat(end, lanes)).Strict())).Strict()) { Blend = ResponseBlend.Linear };
@@ -221,10 +225,10 @@ public sealed unsafe class MaterialStep {
 
     public Seq<string> Following(string field) => Reads.Filter(read => string.Equals(read.Field, field, StringComparison.Ordinal)).Map(static read => read.Path).Distinct().Strict();
 
-    internal Seq<(string Path, string Field)> Reads
-        => _design.Retained(() => (Controls.Filter(static held => held.InUse).Choose(held => from path in Path(held.Control)
-                                                                                             from source in Counted(_design.Fields, held.Control.field)
-                                                                                             select (Path: path, Field: source.Key))
+    public Seq<(string Path, string Field)> Reads
+        => _design.Retained(() => (_controls.Filter(static held => held.InUse).Choose(held => from path in Path(held.Control)
+                                                                                              from source in Counted(_design.Fields, held.Control.field)
+                                                                                              select (Path: path, Field: source.Key))
             + Held.Filter(static place => place is { IsList: false, Parameter: MaterialParameter.Guide or MaterialParameter.Field }).Map(static place => place.Path)
                 .Choose(path => (Response(path).Filter(static held => held.Curve.InUse).Bind(static held => FieldDriver.Read(held.Curve.Driver)).Map(static driver => driver.Field)
                     || Lanes(path).Bind(static lanes => lanes.Head).Bind(number => Counted(_design.Fields, (uint)number)).Map(static source => source.Key))
@@ -235,11 +239,7 @@ public sealed unsafe class MaterialStep {
             .Choose(path => Lanes(path).Bind(static lanes => lanes.Head).Bind(number => Counted(Earlier, (uint)number)).Map(stage => (Path: path, Field: stage.Key))).Strict();
 
     internal Seq<string> Keeping(Func<string, bool> fields)
-        => _design.Retained(() => Controls.Filter(held => Counted(_design.Fields, held.Control.field).Exists(step => fields(step.Key))).Choose(held => Path(held.Control)).Distinct().Strict());
-
-    private Seq<(field_control Control, bool InUse)> Controls
-        => toSeq(new ReadOnlySpan<field_control>(_node->controls, (int)_node->control_count).ToArray()).Map(static control => (Control: control, InUse: true))
-            + toSeq(new ReadOnlySpan<field_control>(_node->held, (int)_node->held_count).ToArray()).Map(static control => (Control: control, InUse: false));
+        => _design.Retained(() => _controls.Filter(held => Counted(_design.Fields, held.Control.field).Exists(step => fields(step.Key))).Choose(held => Path(held.Control)).Distinct().Strict());
 
     private Option<string> Path(field_control control) {
         int size = (int)control.lanes * control.scalar.Size;
@@ -262,14 +262,14 @@ public sealed unsafe class MaterialStep {
         Seq<MaterialPlace> lists = place.Around.Filter(static outer => outer.Parameter is MaterialParameter.Rows).Strict();
         (uint list, uint row) = lists switch { [] => (0u, 0u), [var outer] => ((uint)outer.Offset + 1u, (uint)outer.Entry.IfNone(0)), _ => (uint.MaxValue, 0u) };
         return place.Parameter is MaterialParameter.Valued valued
-            ? Controls.Filter(held => held.Control.rows == list && held.Control.row == row)
+            ? _controls.Filter(held => held.Control.rows == list && held.Control.row == row)
                 .Map(held => (held.Control, held.InUse, First: ((int)held.Control.offset - place.Offset) / valued.Scalar.Size))
-                .Filter(held => held.First < (place.Lane.IsSome ? 1 : valued.Lanes) && held.First + held.Control.lanes > 0).Strict()
+                .Filter(held => held.First < place.Lanes && held.First + held.Control.lanes > 0).Strict()
             : [];
     }
 
     private static StepCurve Curve(Key driver, field_response response, int first, int lanes, bool inUse)
-        => new(driver, toSeq(new ReadOnlySpan<field_knot>(response.knots.first, (int)response.knots.count).ToArray())
+        => new(driver, Seq(new ReadOnlySpan<field_knot>(response.knots.first, (int)response.knots.count))
                 .Map(knot => (At: (double)knot.at, Value: toSeq(Enumerable.Range(first, lanes)).Map(lane => (double)knot.value[lane]).Strict())).Strict(),
             ResponseBlend.Get(response.blend.ToString()), ResponseMeasure.Get(response.measure.ToString()), inUse);
 
@@ -308,7 +308,6 @@ public sealed unsafe class MaterialStep {
 
     private Option<Seq<double>> Read(nint record, MaterialPlace place)
         => from valued in place.Parameter is MaterialParameter.Valued held ? Some(held) : None
-           from start in Start(record, place)
-           from lanes in place.Read(new ReadOnlySpan<byte>((void*)start, place.Offset + (place.Lane.IsSome ? 1 : valued.Lanes) * valued.Scalar.Size))
-           select toSeq(lanes).Strict();
+           from at in Address(record, place)
+           select valued.Read(new ReadOnlySpan<byte>((void*)at, place.Lanes * valued.Scalar.Size), place.Lanes);
 }

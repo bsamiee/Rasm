@@ -13,7 +13,7 @@ namespace Taraz.CSharp.Collections;
 public sealed class FoldedSumRule() : CompilationStartAnalyzer(Descriptors.FoldedSum) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         INamedTypeSymbol? enumerable = host.Type(typeof(Enumerable));
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        LanguageExtSymbols package = LanguageExtSymbols.For(host);
         return [
             new AnalyzerAction.Operation([OperationKind.Invocation], (operation, analysis)
                 => operation is IInvocationOperation {

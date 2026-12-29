@@ -4,6 +4,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Skies;
 using Rasm.Imaging.Volumes;
 using Rasm.Metal;
@@ -20,21 +21,8 @@ namespace Darkroom.Grading;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class SolvedMatter {
-    private sealed class Share(Action<double> said) : IProgress<double> {
-        public void Report(double value) => said(value);
-    }
-
-    private sealed record Setting(Option<Vector3> Surface, Vector3 Eye, Vector3 Ahead, NodaTime.Duration Frame) {
-        internal static Setting Of(Option<Workspace> room) {
-            NodaTime.Duration frame = NodaTime.Duration.FromNanoseconds((long)(1e9d / room.Bind(static held => held.Chosen).Bind(static entry => entry.Series).Map(static series => series.Rate).IfNone(24d)));
-            return room.Bind(held => held.Picture.Frame.Map(shown => {
-                double meters = LengthUnit.Scale(shown.Camera.Unit, in LengthUnit.Meters);
-                Vector3 Metric(Vector3d at) => new((float)(meters * at.X), (float)(meters * at.Y), (float)(meters * at.Z));
-                Vector3d ahead = shown.Camera.Target - shown.Camera.Frame.Origin;
-                return new Setting(shown.SurfaceAt(held.View.Spot).Map(at => Metric((Vector3d)at)), Metric((Vector3d)shown.Camera.Frame.Origin),
-                    Metric(new Vector3d(ahead.X, ahead.Y, 0d) / (meters * double.Max(double.Hypot(ahead.X, ahead.Y), RhinoMath.ZeroTolerance))), frame);
-            })).IfNone(() => new Setting(None, Vector3.Zero, Vector3.UnitY, frame));
-        }
+    private sealed class Share(Effect effect) : IProgress<double> {
+        public void Report(double value) => Said(effect, value < 1d ? Some(Fin.Succ(double.Floor(10d * value) / 10d)) : None);
     }
 
     private sealed record Refusal(Effect Effect, Seq<Effect> Asked, Error Reason, IO<Unit> Again) {
@@ -46,11 +34,7 @@ internal static class SolvedMatter {
     }
 
     private const int Cells = 96;
-    private const int Worlds = 6;
     private const int Refusals = 16;
-    private const ulong HistoryShare = 32;
-    private const float Gravity = 9.81f;
-    private const float SourceShare = 0.12f;
     private const float SourceDensity = 0.01f;
     private const float SmokeWarmth = 60f;
     private const float FlameWarmth = 900f;
@@ -58,18 +42,15 @@ internal static class SolvedMatter {
     private const double EmberLife = 12d;
     private const float CloudWarmth = 10f;
     private const float CloudWater = 0.001f;
-    private const float CloudEdge = 0.1f;
-    private const float CloudSpacings = 3f;
-    private const int Thermals = 9;
-    private static readonly NodaTime.Duration s_cloudFrame = NodaTime.Duration.FromMilliseconds(250);
-    private static readonly NodaTime.Duration s_seaStart = NodaTime.Duration.FromSeconds(12);
+    private const int CloudSpacings = 3;
+    private static readonly FluidScene s_fluid = new();
 
     private static readonly Atom<HashMap<Effect, Fin<double>>> s_states = Atom(HashMap<Effect, Fin<double>>());
     private static readonly Atom<Seq<Refusal>> s_refused = Atom(Seq<Refusal>());
     private static readonly Atom<long> s_returns = Atom(0L);
     private static readonly Ref<bool> s_trying = Ref(value: false);
     private static readonly Lazy<Fin<SceneCache>> s_scenes = new(static () => GradeEffect.Renderer
-        .Map(static renderer => new SceneCache(renderer, Worlds, renderer.Device.RecommendedMaxWorkingSetSize / HistoryShare)).RunSafe());
+        .Map(static renderer => new SceneCache(renderer, capacity: 6, history: renderer.Device.RecommendedMaxWorkingSetSize / 32)).RunSafe());
 
     // --- [SUPPLY]
 
@@ -86,7 +67,7 @@ internal static class SolvedMatter {
 
     private static IO<Unit> Retried
         => (from busy in use(s_trying.Exchange(static _ => true), static busy => unless(busy, s_trying.Exchange(static _ => false).Map(unit)).As())
-            from missed in IO.lift(() => s_refused.Value.Filter(_ => !busy).Strict())
+            from missed in IO.lift(() => busy ? Seq<Refusal>() : s_refused.Value)
             from tried in missed.Head.Traverse(last => missed.Tail.Filter(held => held.Holds(held.Effect, last.Asked))
                 .Fold(last.Again, static (tried, next) => tried | @catch(static error => error.HasReason(MetalReason.OutOfMemory), _ => next.Again)) >> Returning).As()
             select unit).Bracket()
@@ -99,23 +80,22 @@ internal static class SolvedMatter {
     internal static IO<EffectContext> Shown(EffectChain chain, EffectContext context) => Supplied(chain, context, shown: true);
 
     private static IO<EffectContext> Supplied(EffectChain chain, EffectContext context, bool shown) {
-        Seq<(Effect Effect, Func<IProgress<double>, IO<Func<EffectContext, EffectSupply>>> Solve)> solves = chain.Effects.Filter(static effect => effect.Runs)
-            .Choose(effect => Solving(effect, context).Map(solve => (Effect: effect, Solve: solve))).Strict();
+        Seq<(Effect Effect, IO<Func<EffectContext, EffectSupply>> Solve)> solves = chain.Effects.Filter(static effect => effect.Runs)
+            .Choose(effect => Solving(effect, context, Some<IProgress<double>>(new Share(effect))).Map(solve => (Effect: effect, Solve: solve))).Strict();
         Seq<Effect> asked = solves.Map(static row => row.Effect).Strict();
         return solves.MapM(row => Reported(row.Effect, asked, context, shown, row.Solve).Map(made => (row.Effect.Id, Fin.Succ(made)))
                 | @catch(RhinoResults.NotCancelled, error => IO.pure((row.Effect.Id, Fin.Fail<Func<EffectContext, EffectSupply>>(error)))))
             .Map(made => context with { Solved = toHashMap(made) });
     }
 
-    private static Option<Func<IProgress<double>, IO<Func<EffectContext, EffectSupply>>>> Solving(Effect effect, EffectContext context, bool clears = true) {
+    private static Option<IO<Func<EffectContext, EffectSupply>>> Solving(Effect effect, EffectContext context, Option<IProgress<double>> progress = default, bool clears = true) {
         return effect switch {
-            Effect<VolumeScene> { State: var scene } => scene.Volumes.Exists(static volume => volume.Form is VolumeForm.Sprites) ? Some(Sparked(scene)) : Filled(scene),
-            Effect<Sky> { State: var sky } => Flowing(sky.Clock, sky.Clouds.Choose(deck => deck.Body is CloudVolume body
-                ? Some(((int)body.Grid, FluidQuantity.Smoke, 1f, Flow(deck, body, Interval(sky.Clock)))) : None)),
-            Effect<Sea> { State: { Waves: var waves } sea } => waves.Map<Func<IProgress<double>, IO<Func<EffectContext, EffectSupply>>>>(number => progress =>
+            Effect<VolumeScene> { State: var scene } => Filled(scene),
+            Effect<Sky> { State: var sky } => Flowing(sky.Clock, Decks(sky).Map(static deck => (deck.Number, FluidQuantity.Smoke, 1f, deck.Flow))),
+            Effect<Sea> { State: { Waves: var waves } sea } => waves.Map(number =>
                 from scenes in IO.lift(static () => s_scenes.Value)
-                from at in scenes.Sea(Water(sea, context), sea.Clock.At(context).Held, Some(progress), clears)
-                select new Func<EffectContext, EffectSupply>(shown => new EffectSupply { Seas = toSeq(Range(0, number)).Map(_ => at(sea.Clock.At(shown).Held)).Strict() })),
+                from at in scenes.Sea(Water(sea, context), sea.Clock.At(context).Held, progress, clears)
+                select new Func<EffectContext, EffectSupply>(shown => new EffectSupply { Seas = [.. Enumerable.Repeat(at(sea.Clock.At(shown).Held), number)] })),
             _ => None,
         };
 
@@ -126,31 +106,38 @@ internal static class SolvedMatter {
             return numbers.Choose(row => row.Number.Map(number => (number, row.Quantity, row.Gain, flow))).Strict();
         }
 
-        Option<Func<IProgress<double>, IO<Func<EffectContext, EffectSupply>>>> Filled(VolumeScene scene) => Flowing(scene.Clock, scene.Volumes.Bind(volume => Read(volume, Flow(scene, volume))));
-
-        Func<IProgress<double>, IO<Func<EffectContext, EffectSupply>>> Sparked(VolumeScene scene)
-            => progress =>
-                from burning in IO.lift((from solve in Filled(scene) from fire in Burning(scene) select (Solve: solve, Fire: fire)).ToFin(Wording.Reason(LocalText.Culture, "Solved.NoFire")))
-                from given in burning.Solve(progress)
+        Option<IO<Func<EffectContext, EffectSupply>>> Filled(VolumeScene scene) {
+            Seq<(Volume Volume, SolvedScene.Flow Flow)> flows = Flows(scene);
+            Option<IO<Func<EffectContext, EffectSupply>>> filled = Flowing(scene.Clock, flows.Bind(static row => Read(row.Volume, row.Flow)));
+            return scene.Volumes.Exists(static volume => volume.Form is VolumeForm.Sprites) ? Some(
+                from burning in IO.lift((from solve in filled from fire in flows.Find(static row => row.Volume.Burning.IsSome)
+                                         select (Solve: solve, Fire: fire.Volume, fire.Flow)).ToFin(Wording.Reason(LocalText.Culture, "Solved.NoFire")))
+                from given in burning.Solve
                 from scenes in IO.lift(static () => s_scenes.Value)
-                from embers in scenes.Sprites(Flow(scene, burning.Fire), [ParticleLook.Ember with { Emissivity = ParticleLook.Ember.Emissivity.Value / (float)scene.White.CandelasPerSquareMeter }],
-                    scene.Clock.At(context).Held, Some(progress), clears)
+                from embers in scenes.Sprites(burning.Flow, [ParticleLook.Ember with { Emissivity = ParticleLook.Ember.Emissivity.Value / (float)scene.White.CandelasPerSquareMeter }],
+                    scene.Clock.At(context).Held, progress, clears)
                 select new Func<EffectContext, EffectSupply>(shown => {
                     EffectSupply supply = given(shown);
                     return supply with { Embers = Some<Func<VolumeScene, Picture, EffectContext, Fin<Picture>>>((drawn, over, at) => drawn.With(burning.Fire, embers, supply.Volumes, over, at)) };
-                });
+                })) : filled;
+        }
 
-        Option<Func<IProgress<double>, IO<Func<EffectContext, EffectSupply>>>> Flowing(
+        Option<IO<Func<EffectContext, EffectSupply>>> Flowing(
             EffectClock clock, Seq<(int Number, FluidQuantity Quantity, float Gain, SolvedScene.Flow Flow)> asked)
-            => Some(asked.Strict()).Filter(static rows => !rows.IsEmpty).Map<Func<IProgress<double>, IO<Func<EffectContext, EffectSupply>>>>(rows => progress =>
+            => Some(asked.Strict()).Filter(static rows => !rows.IsEmpty).Map(rows =>
                 from scenes in IO.lift(static () => s_scenes.Value)
-                from solved in rows.MapM(row => scenes.Volume(row.Flow, row.Quantity, clock.At(context).Held, Some(progress), clears).Map(at => (row.Number, row.Gain, At: at)))
-                let given = toSeq(Range(1, solved.Fold(0, static (most, row) => int.Max(most, row.Number)))).Choose(number => solved.Find(row => row.Number == number) || solved.Head).Strict()
-                select new Func<EffectContext, EffectSupply>(shown => new EffectSupply { Volumes = given.Map(row => row.At(clock.At(shown).Held).Spread(row.Gain)).Strict() }));
+                let now = clock.At(context).Held
+                from solved in rows.MapM(row => scenes.Volume(row.Flow, row.Quantity, now, progress, clears).Map(at => (row.Number, row.Gain, At: at)))
+                let indexed = solved.ToLookup(static row => row.Number)
+                let given = toSeq(Range(1, solved.Fold(0, static (most, row) => int.Max(most, row.Number)))).Map(number => indexed[number].FirstOrDefault(solved[0])).Strict()
+                select new Func<EffectContext, EffectSupply>(shown => {
+                    NodaTime.Duration time = clock.At(shown).Held;
+                    return new EffectSupply { Volumes = given.Map(row => row.At(time).Spread(row.Gain)).Strict() };
+                }));
     }
 
-    private static IO<T> Reported<T>(Effect effect, Seq<Effect> asked, EffectContext context, bool shown, Func<IProgress<double>, IO<T>> solve) {
-        return IO.lift(() => s_refused.Value.Find(held => shown && held.Holds(effect, asked)))
+    private static IO<T> Reported<T>(Effect effect, Seq<Effect> asked, EffectContext context, bool shown, IO<T> solve) {
+        return IO.lift(() => shown ? s_refused.Value.Find(held => held.Holds(effect, asked)) : None)
             .Bind(refused => refused.Match(Some: held => Missed(held).Bind(_ => Omitted(held.Reason)), None: Solved));
 
         IO<Unit> Missed(Refusal refusal)
@@ -158,14 +145,12 @@ internal static class SolvedMatter {
                 ? refusal.Cons(held.Filter(row => !ReferenceEquals(row, refusal))).Strict() : held).Map(unit)).As();
 
         IO<T> Solved()
-            => ((from made in solve(new Share(share => Said(share < 1d ? Some(Fin.Succ(double.Floor(10d * share) / 10d)) : None)))
-                 from said in IO.lift(() => Said(None))
-                 from settled in Settled()
+            => ((from made in solve
+                 from said in IO.lift(() => Said(effect, None))
+                 from settled in when(!shown && s_refused.Value.Exists(held => held.Holds(effect, asked)), Returning).As()
                  select made)
                 | @catch(RhinoResults.NotCancelled, error => Failed(error).Bind(_ => Omitted(error))))
-            .Ensuring(IO.lift(() => s_states.Value.Find(effect).Exists(static held => held.IsSucc) ? Said(None) : unit));
-
-        IO<Unit> Settled() => when(!shown && s_refused.Value.Exists(held => held.Holds(effect, asked)), Returning).As();
+            .Ensuring(IO.lift(() => s_states.Value.Find(effect).Exists(static held => held.IsSucc) ? Said(effect, None) : unit));
 
         IO<T> Omitted(Error error)
             => IO.fail<T>(Error.New(Wording.Write(LocalText.Culture, "Solved.Omitted", ("effect", effect.Kind.Name), ("reason", Reason(error, new QuantityFormat(LocalText.Culture)))), error));
@@ -174,15 +159,16 @@ internal static class SolvedMatter {
             bool cramped = error.HasReason(MetalReason.OutOfMemory);
             return unless(s_refused.Value.Exists(held => held.Effect.Id == effect.Id) || s_states.Value.Find(effect).Exists(static held => held.IsFail), IO.lift(() => Session.Failed(error))).As()
                 >> when(cramped, s_refused.SwapIO(held => new Refusal(effect, asked, error, Again()).Cons(held.Filter(row => !row.Holds(effect, asked))).Take(Refusals).Strict()).Map(unit)).As()
-                >> IO.lift(() => Said(Conversions.Present(!cramped, Fin.Fail<double>(error))));
+                >> IO.lift(() => Said(effect, Conversions.Present(!cramped, Fin.Fail<double>(error))));
         }
 
         IO<Unit> Again()
             => Solving(effect, new EffectContext(context.Extent, context.Working, context.Display) { Time = context.Time, Camera = context.Camera }, clears: false)
-                .Map(static retried => retried(new Share(static _ => { })).Map(static _ => unit)).IfNone(unitIO);
-
-        Unit Said(Option<Fin<double>> state) => ignore(s_states.Swap(held => state.Match(Some: next => held.AddOrUpdate(effect, next), None: () => held.Remove(effect))));
+                .Map(static retried => retried.Map(unit)).IfNone(unitIO);
     }
+
+    private static Unit Said(Effect effect, Option<Fin<double>> state)
+        => ignore(s_states.Swap(held => state.Match(Some: next => held.AddOrUpdate(effect, next), None: () => held.Remove(effect))));
 
     internal static Option<(string Text, bool Refused)> Note(Effect effect, QuantityFormat format) {
         return s_states.Value.Find(effect).Map(state => state.Match(
@@ -199,42 +185,44 @@ internal static class SolvedMatter {
 
     internal static bool SolvesAnew(Effect first, Effect second)
         => (first, second) switch {
-            (Effect<VolumeScene> { State: var before }, Effect<VolumeScene> { State: var after }) => Flows(before) != Flows(after),
-            (Effect<Sky> { State: var before }, Effect<Sky> { State: var after }) => Decks(before) != Decks(after),
+            (Effect<VolumeScene> { State: var before }, Effect<VolumeScene> { State: var after }) => Flows(before).Map(static row => row.Flow) != Flows(after).Map(static row => row.Flow),
+            (Effect<Sky> { State: var before }, Effect<Sky> { State: var after }) => Decks(before).Map(static row => row.Flow) != Decks(after).Map(static row => row.Flow),
             (Effect<Sea> { State: { Waves.IsSome: true } before }, Effect<Sea> { State: var after }) => (before.Wind, before.Fetch, before.Look.Depth, before.Clock) != (after.Wind, after.Fetch, after.Look.Depth, after.Clock),
             _ => false,
         };
 
     // --- [SCENES]
 
-    private static NodaTime.Duration Interval(EffectClock clock) => clock.Hold.Map(static hold => (NodaTime.Duration)hold).IfNone(static () => NodaTime.Duration.FromSeconds(1d / 24d));
+    private static NodaTime.Duration Interval(EffectClock clock)
+        => clock.Hold.Map(static hold => (NodaTime.Duration)hold).IfNone(static () => NodaTime.Duration.FromSeconds(1d / Clip.PicturesPerSecond));
 
-    private static Seq<SolvedScene.Flow> Flows(VolumeScene scene) => scene.Volumes.Filter(static volume => volume.Density.IsSome).Map(volume => Flow(scene, volume)).Strict();
+    private static Seq<(Volume Volume, SolvedScene.Flow Flow)> Flows(VolumeScene scene) {
+        NodaTime.Duration interval = Interval(scene.Clock);
+        Option<Volume> fire = scene.Volumes.Exists(static volume => volume.Form is VolumeForm.Sprites) ? scene.Volumes.Find(static volume => volume.Burning.IsSome) : None;
+        return scene.Volumes.Filter(static volume => volume.Density.IsSome || volume.Burning.IsSome || volume.Temperature.IsSome)
+            .Map(volume => (volume, Flow(volume, interval) with { Carried = fire.Filter(held => held.Density == volume.Density).Map(Embers) })).Strict();
+    }
 
-    private static Option<Volume> Burning(VolumeScene scene) => scene.Volumes.Find(static volume => volume.Burning.IsSome);
-
-    private static Seq<SolvedScene.Flow> Decks(Sky sky) => sky.Clouds.Choose(deck => deck.Body is CloudVolume body ? Some(Flow(deck, body, Interval(sky.Clock))) : None).Strict();
+    private static Seq<(int Number, SolvedScene.Flow Flow)> Decks(Sky sky) {
+        NodaTime.Duration interval = Interval(sky.Clock);
+        return sky.Clouds.Choose(deck => deck.Body is CloudVolume body ? Some(((int)body.Grid, Flow(deck, body, interval))) : None).Strict();
+    }
 
     private static Vector3 Size(Volume volume) => new((float)volume.SizeX.Meters, (float)volume.SizeY.Meters, (float)volume.SizeZ.Meters);
 
     private static float Longest(Vector3 size) => float.Max(size.X, float.Max(size.Y, size.Z));
 
-    private static float SourceRadius(Vector3 size) => SourceShare * float.Min(size.X, size.Z);
+    private static float SourceRadius(Vector3 size) => 0.12f * float.Min(size.X, size.Z);
 
     private static NodaTime.Duration Risen(Vector3 size, float radius, float warmth)
-        => NodaTime.Duration.FromSeconds(double.Ceiling(double.Max(4d, 1.5d * size.Y / double.Sqrt(Gravity * warmth / AmbientFluid.Air.Temperature.Kelvins.ToDouble() * radius))));
+        => NodaTime.Duration.FromSeconds(double.Ceiling(double.Max(4d, 1.5d * size.Y / double.Sqrt(s_fluid.Gravity.Length() * warmth / AmbientFluid.Air.Temperature.Kelvins.ToDouble() * radius))));
 
     private static SimulationDomain Box(Vector3 size)
         => new(size) { Origin = new Vector3(-size.X / 2f, 0f, -size.Z / 2f), Lower = (DomainSide.Open, DomainSide.Closed, DomainSide.Open), Upper = (DomainSide.Open, DomainSide.Open, DomainSide.Open) };
 
-    private static SolvedScene.Flow Flow(VolumeScene scene, Volume volume)
-        => Flow(volume, Interval(scene.Clock)) with {
-            Carried = scene.Volumes.Exists(static held => held.Form is VolumeForm.Sprites) ? Burning(scene).Filter(fire => fire.Density == volume.Density).Map(Embers) : None,
-        };
-
     private static (ParticleDesign Design, uint Capacity) Embers(Volume fire) {
         double rate = double.Clamp(EmberRate * double.Pow(fire.Flame.Width.Meters.ToDouble(), 2d), 1d, 1 << 12);
-        Vector3 weight = fire.Inward(new Vector3(0f, 0f, -Gravity));
+        Vector3 weight = fire.Inward(s_fluid.Gravity);
         return (ParticleDesign.Embers with {
             Sources = [new ParticleSource.Emitted(SimulationShape.Ball(Vector3.Zero, fire.Flame.Width / 2d), ParticleEmission.Steady with { Rate = UnitsNet.Frequency.FromPerSecond(rate) }, ParticleBirth.Ember)],
             Forces = ParticleDesign.Embers.Forces.Map(force => force switch {
@@ -254,10 +242,13 @@ internal static class SolvedMatter {
         float radius = SourceRadius(size);
         AmbientFluid air = AmbientFluid.Air with { Temperature = volume.Air };
         SimulationShape bed = SimulationShape.Ball(Vector3.Zero, volume.Flame.Width / 2d);
-        Option<Fuel> fuel = Conversions.Present(volume.Burning.IsSome, Fire.Presets.Find(named => named.Value with { Brightness = volume.Fire.Brightness } == volume.Fire)
+        Option<Fuel> fuel = volume.Burning.Map(_ => Fire.Presets.Find(named => named.Value with { Brightness = volume.Fire.Brightness } == volume.Fire)
             .Bind(static named => Fuel.Presets.Find(burned => string.Equals(burned.Key, named.Key, StringComparison.Ordinal))).Map(static burned => burned.Value).IfNone(Fuel.Wood));
-        return new(Box(size), new FluidResolution(UnitsNet.Length.FromMeters(Longest(size) / int.Max(volume.NoiseCells, 1))) { Steps = 16u }, new FluidScene {
-            Medium = air, Gravity = volume.Inward(new Vector3(0f, 0f, -Gravity)), Wind = volume.Inward(volume.Wind), Fuel = fuel,
+        return new(Box(size), new FluidResolution(UnitsNet.Length.FromMeters(Longest(size) / int.Max(volume.NoiseCells, 1))) { Steps = 16u }, s_fluid with {
+            Medium = air,
+            Gravity = volume.Inward(s_fluid.Gravity),
+            Wind = volume.Inward(volume.Wind),
+            Fuel = fuel,
             Sources = fuel.Match(
                 Some: burned => Seq(
                     new FluidSource(bed) { Supply = FluidSupply.Total.Burner(volume.Flame.Height, volume.Flame.Width, burned) },
@@ -267,10 +258,11 @@ internal static class SolvedMatter {
     }
 
     private static SolvedScene.Flow Flow(CloudDeck deck, CloudVolume body, NodaTime.Duration interval) {
+        const int Thermals = CloudSpacings * CloudSpacings;
         Vector3 size = new((float)body.SizeX.Meters, (float)deck.Depth.Meters, (float)body.SizeZ.Meters);
         float radius = SourceRadius(size);
-        return new(Box(size), new FluidResolution(UnitsNet.Length.FromMeters(Longest(size) / Cells)), new FluidScene {
-            Gravity = new Vector3(0f, -Gravity, 0f),
+        return new(Box(size), new FluidResolution(UnitsNet.Length.FromMeters(Longest(size) / Cells)), s_fluid with {
+            Gravity = -Vector3.UnitY * s_fluid.Gravity.Length(),
             Sources = toSeq(Range(0, Thermals)).Map(index => {
                 (float across, float along) = float.SinCos(deck.Seed + index * float.Pi * (3f - float.Sqrt(5f)));
                 float share = 0.36f * float.Sqrt(index / (float)Thermals);
@@ -299,15 +291,13 @@ internal static class SolvedMatter {
     internal static Option<Property<Effect, bool>> Switch(Effect effect, Option<Workspace> room) {
         return effect switch {
             Effect<VolumeScene> { State.Volumes.IsEmpty: false } => Some(Of<VolumeScene>(static scene => scene.Volumes.ForAll(static volume => volume.Density.IsSome || volume.Form is VolumeForm.Sprites), (scene, on) => on
-                ? Started(scene with {
-                    Volumes = Sparking(scene.Volumes.Fold((Made: Seq<Volume>(), Next: 1), (held, volume) => {
-                        Volume made = volume.Form is VolumeForm.Sprites ? volume : Numbered(volume, held.Next);
-                        return (held.Made.Add(made), held.Next + (made.Burning.IsSome ? 3 : made.Density.IsSome ? 1 : 0));
-                    }).Made)
-                })
+                ? Started(scene)
                 : scene with { Volumes = scene.Volumes.Filter(static volume => volume.Form is not VolumeForm.Sprites).Map(Freed).Strict(), Clock = Stopped(scene.Clock) })),
             Effect<Sky> => Some(Of<Sky>(static sky => sky.Clouds.Exists(static deck => deck.Body is CloudVolume), (sky, on) => on ? Clouded(sky) : sky with { Clouds = sky.Clouds.Map(Rising).Strict(), Clock = Stopped(sky.Clock) })),
-            Effect<Sea> => Some(Of<Sea>(static sea => sea.Waves.IsSome, (sea, on) => sea with { Waves = Conversions.Present(on, 1), Clock = on ? Running(sea.Clock, s_seaStart, Setting.Of(room).Frame) : Stopped(sea.Clock) })),
+            Effect<Sea> => Some(Of<Sea>(static sea => sea.Waves.IsSome, (sea, on) => sea with {
+                Waves = Conversions.Present(on, 1),
+                Clock = on ? Running(sea.Clock, NodaTime.Duration.FromSeconds(12), Frame()) : Stopped(sea.Clock),
+            })),
             _ => None,
         };
 
@@ -317,17 +307,32 @@ internal static class SolvedMatter {
                 Write = Some<Func<Effect, bool, Fin<Effect>>>((held, on) => held is Effect<T> own ? own with { State = written(own.State, on) } : Fault.Of(FinishingReason.Missing, held.Id)),
             };
 
-        VolumeScene Started(VolumeScene scene)
-            => scene with {
-                Clock = Running(scene.Clock, scene.Volumes.Filter(static volume => volume.Density.IsSome).Map(static volume => volume.Burning.IsSome ? Risen(Size(volume), (float)volume.Flame.Width.Meters / 2f, FlameWarmth)
-                    : Risen(Size(volume), SourceRadius(Size(volume)), SmokeWarmth)).Fold(NodaTime.Duration.Zero, NodaTime.Duration.Max), Setting.Of(room).Frame),
+        NodaTime.Duration Frame()
+            => NodaTime.Duration.FromSeconds(1d / room.Bind(static held => held.Chosen).Bind(static entry => entry.Series).Map(static series => series.Rate).IfNone(Clip.PicturesPerSecond));
+
+        static Vector3 Metric(Point3d at, LengthUnit unit) {
+            double meters = LengthUnit.Scale(in unit, in LengthUnit.Meters);
+            return new((float)(meters * at.X), (float)(meters * at.Y), (float)(meters * at.Z));
+        }
+
+        VolumeScene Started(VolumeScene scene) {
+            Option<Vector3> surface = room.Bind(held => held.Picture.Frame.Bind(shown => shown.SurfaceAt(held.View.Spot).Map(at => Metric(at, shown.Camera.Unit))));
+            Seq<Volume> volumes = scene.Volumes.Fold((Made: Seq<Volume>(), Next: 1), (held, volume) => {
+                Volume made = volume.Form is VolumeForm.Sprites ? volume : Numbered(volume, held.Next, surface);
+                return (held.Made.Add(made), held.Next + (made.Burning.IsSome ? 3 : made.Density.IsSome ? 1 : 0));
+            }).Made;
+            NodaTime.Duration start = volumes.Filter(static volume => volume.Density.IsSome).Map(static volume => {
+                Vector3 size = Size(volume);
+                return volume.Burning.IsSome ? Risen(size, (float)volume.Flame.Width.Meters / 2f, FlameWarmth) : Risen(size, SourceRadius(size), SmokeWarmth);
+            }).Fold(NodaTime.Duration.Zero, NodaTime.Duration.Max);
+            return scene with {
+                Volumes = volumes.Exists(static volume => volume.Burning.IsSome) && !volumes.Exists(static volume => volume.Form is VolumeForm.Sprites) ? volumes.Add(Volume.Embers) : volumes,
+                Clock = Running(scene.Clock, start, Frame()),
             };
+        }
 
-        static Seq<Volume> Sparking(Seq<Volume> volumes)
-            => volumes.Exists(static volume => volume.Burning.IsSome) && !volumes.Exists(static volume => volume.Form is VolumeForm.Sprites) ? volumes.Add(Volume.Embers) : volumes;
-
-        Volume Numbered(Volume volume, int number) {
-            Volume placed = volume with { Floor = volume.Floor == Vector3.Zero ? Setting.Of(room).Surface.IfNone(volume.Floor) : volume.Floor, NoiseCells = volume.NoiseCells > 1 ? volume.NoiseCells : Cells };
+        static Volume Numbered(Volume volume, int number, Option<Vector3> surface) {
+            Volume placed = volume with { Floor = volume.Floor == Vector3.Zero ? surface.IfNone(volume.Floor) : volume.Floor, NoiseCells = volume.NoiseCells > 1 ? volume.NoiseCells : Cells };
             (UnitsNet.Length width, UnitsNet.Length height) = (volume.Flame.Width, volume.Flame.Height);
             UnitsNet.Length side = UnitsNet.Length.FromMeters(double.Max(3d * width.Meters.ToDouble(), 1.2d * height.Meters.ToDouble()));
             return volume switch {
@@ -347,7 +352,12 @@ internal static class SolvedMatter {
                 ? deck with { Body = updrafts with { Spacing = side / CloudSpacings, Radius = updrafts.Radius * (side / CloudSpacings / updrafts.Spacing) } } : deck;
 
         Sky Clouded(Sky sky) {
-            Setting setting = Setting.Of(room);
+            (Vector3 eye, Vector3 ahead) = room.Bind(static held => held.Picture.Frame).Map(static shown => {
+                Point3d origin = shown.Camera.Frame.Origin;
+                Vector3d way = shown.Camera.Target - origin;
+                double length = double.Max(double.Hypot(way.X, way.Y), RhinoMath.ZeroTolerance);
+                return (Metric(origin, shown.Camera.Unit), new Vector3((float)(way.X / length), (float)(way.Y / length), 0f));
+            }).IfNone((Vector3.Zero, Vector3.UnitY));
             Seq<CloudDeck> decks = (sky.Clouds.Exists(static deck => deck.Body is CloudUpdrafts or CloudVolume) ? sky.Clouds : sky.Clouds.Add(CloudDeck.Congestus))
                 .Fold((Made: Seq<CloudDeck>(), Next: 1u), (held, deck) => {
                     Option<CloudDeck> made = deck.Body switch {
@@ -360,17 +370,17 @@ internal static class SolvedMatter {
             return sky with {
                 Clouds = decks,
                 Clock = Running(sky.Clock, decks.Choose(static deck => deck.Body is CloudVolume body ? Some(new Vector3((float)body.SizeX.Meters, (float)deck.Depth.Meters, (float)body.SizeZ.Meters)) : None)
-                    .Map(static size => Risen(size, SourceRadius(size), CloudWarmth)).Fold(NodaTime.Duration.Zero, NodaTime.Duration.Max), s_cloudFrame),
+                    .Map(static size => Risen(size, SourceRadius(size), CloudWarmth)).Fold(NodaTime.Duration.Zero, NodaTime.Duration.Max), NodaTime.Duration.FromMilliseconds(250)),
             };
 
             CloudDeck Boxed(CloudDeck deck, CloudUpdrafts updrafts, uint number) {
                 UnitsNet.Length side = updrafts.Spacing * CloudSpacings;
                 double away = 3d * deck.BaseHeight.Meters.ToDouble() + side.Meters.ToDouble() / 2d;
-                Vector3 middle = setting.Eye + (float)away * setting.Ahead;
+                Vector3 middle = eye + (float)away * ahead;
                 bool placed = deck.CenterX != UnitsNet.Length.Zero || deck.CenterZ != UnitsNet.Length.Zero;
                 return deck with {
                     Body = new CloudVolume {
-                        Grid = number, SizeX = side, SizeZ = side, Threshold = CloudEdge * CloudWater, Softness = UnitsNet.Length.FromMeters(double.Max(side.Meters.ToDouble(), deck.Depth.Meters.ToDouble()) / Cells), Kind = CloudGrid.Density,
+                        Grid = number, SizeX = side, SizeZ = side, Threshold = CloudWater / 10f, Softness = UnitsNet.Length.FromMeters(double.Max(side.Meters.ToDouble(), deck.Depth.Meters.ToDouble()) / Cells), Kind = CloudGrid.Density,
                     },
                     CenterX = placed ? deck.CenterX : UnitsNet.Length.FromMeters(middle.X),
                     CenterZ = placed ? deck.CenterZ : UnitsNet.Length.FromMeters(-middle.Y),

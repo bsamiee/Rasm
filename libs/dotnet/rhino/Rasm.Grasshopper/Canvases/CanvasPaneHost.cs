@@ -105,7 +105,7 @@ internal sealed class CanvasPaneHost(OverlayHost docked, Canvas canvas, Document
            from watched in (
                from appeared in CanvasAppearance.Watch(canvas).Within(_ => when(OwnsDocument,
                    Appearance.Bind(appearance => _answer(appearance)).Map(unit) >> restage).As())
-               from modified in CanvasOperations.ModelChanged(canvas, document).PerTurn().Within(_ => restage)
+               from modified in CanvasOperations.ModelChanged(canvas, document).Signal(perTurn: true).Within(_ => restage)
                from settled in Scopes.Released(Scopes.Clear(_motion))
                from projected in HostEvent.Of<ProjectionChangedEventArgs>(handler => canvas.ProjectionChanged += handler, handler => canvas.ProjectionChanged -= handler)
                    .Within(_ => moved)
@@ -121,7 +121,7 @@ internal sealed class CanvasPaneHost(OverlayHost docked, Canvas canvas, Document
 
     private IO<Unit> Resized
         => (HostEvent.Of<EventArgs>(handler => canvas.SizeChanged += handler, handler => canvas.SizeChanged -= handler).Signal()
-            + HostEvent.Of<EventArgs>(handler => canvas.Shown += handler, handler => canvas.Shown -= handler).Signal()).PerTurn().Within(_ => Cover);
+            + HostEvent.Of<EventArgs>(handler => canvas.Shown += handler, handler => canvas.Shown -= handler).Signal()).Signal(perTurn: true).Within(_ => Cover);
 
     public IO<Unit> Cover
         => IO.lift(() => OperatingSystem.IsWindows()

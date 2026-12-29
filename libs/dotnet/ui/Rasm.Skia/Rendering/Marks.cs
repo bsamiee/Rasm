@@ -202,7 +202,7 @@ internal static class Marks {
             float smallest = sprites.Map(static held => held.Placed.Diameter).Min(diameter) / diameter;
             (SKImage ready, _, SKSamplingOptions sampling) = ImageRendering.Auto.PrefersMipmaps(smallest)
                 ? pass.Cache.PrepareImage(pass.Resources, image, image.Info.Rect, SKMatrix.CreateScale(smallest, smallest), ImageRendering.Auto)
-                : (image, SKRect.Empty, new SKSamplingOptions(SKFilterMode.Linear));
+                : (image, SKRect.Empty, ImageRendering.Auto.Magnification);
             SKRect atlas = ready.Info.Rect;
             return PaintCache.Recorded(bounds, recording => {
                 using SKPaint paint = new() { IsAntialias = true };
@@ -234,7 +234,7 @@ internal static class Marks {
         TensorPrimitives.ConvertToHalf(fractions, cells.Span);
         using SKImage? values = SKImage.FromPixelCopy(new SKImageInfo(field.Columns, field.Rows, SKColorType.AlphaF16, SKAlphaType.Premul), MemoryMarshal.AsBytes(cells.Span));
         SKMatrix matrix = frame.Matrix.PreConcat(SKMatrix.CreateScale(1f / field.Columns, 1f / field.Rows));
-        return Looked(values, ramp, new SKSamplingOptions(SKFilterMode.Nearest), matrix, raw: true)
+        return Looked(values, ramp, SKSamplingOptions.Default, matrix, raw: true)
             .Map(paint => paint.Using(owned => PaintCache.Recorded(interior.Path.Bounds, recording => recording.DrawPath(interior.Path, owned))));
     }
 

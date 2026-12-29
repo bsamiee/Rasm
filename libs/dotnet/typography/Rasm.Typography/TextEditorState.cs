@@ -32,7 +32,12 @@ public sealed record TextSelection(string Text, int Anchor, int Focus) {
 
     public int Length => Text.Length;
 
-    public string Selected => Text[Range.Start..Range.End];
+    public string Selected {
+        get {
+            (int start, int end) = Range;
+            return Text[start..end];
+        }
+    }
 
     public Option<int> Caret => Range is var (start, end) && start == end ? Some(start) : None;
 
@@ -115,10 +120,16 @@ public sealed record TextEditorState(TextSelection Selection, string SavedText) 
         ForwardDelete,
     }
 
-    private const int MaxUndoDepth = 128;
-
     public bool Multiline { get; init; }
     public Option<int> MaxLength { get; init; }
+    public int MaxUndoDepth {
+        get;
+        init {
+            field = int.Max(0, value);
+            Earlier = Earlier.Skip(int.Max(0, Earlier.Count - field));
+            Later = Later.Skip(int.Max(0, Later.Count - field));
+        }
+    } = 128;
     public int Revision { get; init; }
     private Option<TextSelection> BeforeComposition { get; init; }
     private Seq<TextSelection> Earlier { get; init; }
@@ -141,7 +152,7 @@ public sealed record TextEditorState(TextSelection Selection, string SavedText) 
         return source.ReplaceLineEndings(separator);
     }
 
-    public bool Fits(string text) => !MaxLength.Exists(most => text.Length > most);
+    public bool Fits(string text) => MaxLength.ForAll(most => text.Length <= most);
 
     private (string Source, string Separator) Lined(string text) => Multiline ? (text, "\n") : (text.TrimEnd('\r', '\n'), " ");
 
@@ -157,7 +168,10 @@ public sealed record TextEditorState(TextSelection Selection, string SavedText) 
             Clauses = marked.Clauses.Map(clause => clause with { Start = At(clause.Start), End = At(clause.End) }).Strict(),
         }, replaced, marking: true), composing: true);
 
-        int At(int offset) => source[..int.Clamp(offset, 0, source.Length)].ReplaceLineEndings(separator).Length;
+        int At(int offset) {
+            ReadOnlySpan<char> prefix = source.AsSpan(0, int.Clamp(offset, 0, source.Length));
+            return prefix.Length - prefix.Count("\r\n");
+        }
     }
 
     public TextEditorState Commit(string text, Option<(int Start, int End)> replaced = default, bool unmark = false) {
@@ -183,8 +197,8 @@ public sealed record TextEditorState(TextSelection Selection, string SavedText) 
         (int target, Change change) = (start < end, direction, by) switch {
             (true, _, _) => (end, Change.None),
             (_, CaretDirection.Backward, TextGranularity.Character) => (ErasedFrom(Selection.Text, start, layout), Change.Backspace),
-            (_, CaretDirection.Forward, TextGranularity.Character) => (Reached(start, direction, by, layout, pageHeight).Offset, Change.ForwardDelete),
-            _ => (Reached(start, direction, by, layout, pageHeight).Offset, Change.None),
+            _ => (Reached(start, direction, by, layout, pageHeight).Offset,
+                direction is CaretDirection.Forward && by is TextGranularity.Character ? Change.ForwardDelete : Change.None),
         };
         return target == start ? this : Saved(Selection.Replaced(new TextSelection(""), Some((start, target)), marking: false), change);
     }
@@ -217,7 +231,7 @@ public sealed record TextEditorState(TextSelection Selection, string SavedText) 
     public TextEditorState Synced(TextSelection external)
         => string.Equals(external.Text, Selection.Text, StringComparison.Ordinal)
             ? external == Selection ? this : this with { Selection = external, Revision = Revision + 1 }
-            : new(external) { Multiline = Multiline, MaxLength = MaxLength, Revision = Revision + 1 };
+            : Advanced(external) with { SavedText = external.Text, Earlier = [], Later = [] };
 
     // --- [HISTORY]
 
@@ -255,10 +269,8 @@ public sealed record TextEditorState(TextSelection Selection, string SavedText) 
             LastChange = change,
         };
 
-    private static Seq<TextSelection> Pushed(Seq<TextSelection> history, TextSelection snapshot)
-        => history.Last == Some(snapshot)
-            ? history
-            : (history.Count >= MaxUndoDepth ? history.Tail : history).Add(snapshot);
+    private Seq<TextSelection> Pushed(Seq<TextSelection> history, TextSelection snapshot)
+        => MaxUndoDepth is 0 || history.Last == Some(snapshot) ? history : (history.Count == MaxUndoDepth ? history.Tail : history).Add(snapshot);
 
     // --- [BOUNDARIES]
 

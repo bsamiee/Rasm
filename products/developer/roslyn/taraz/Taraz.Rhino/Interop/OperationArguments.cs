@@ -123,7 +123,7 @@ file sealed class StorageArguments(CompilationStart start, RhinoCommonSymbols sd
 
         bool ChecksNesting(IOperation operation)
             => operation switch {
-                IInvocationOperation test when IsOneOf(test.TargetMethod, tests) => Argument(test, 0)?.ConstantValue is not { HasValue: true, Value: 0 },
+                IInvocationOperation test when IsOneOf(test.TargetMethod, tests) => Argument(test, 0)?.ConstantValue.Value is not 0,
                 IInvocationOperation read => IsOneOf(read.TargetMethod, reads),
                 IArgumentOperation { Parent: (IPropertyReferenceOperation or IInvocationOperation { Type.SpecialType: SpecialType.System_Boolean }) and var use, Value: var value }
                     => value.Type?.SpecialType is not SpecialType.System_String && !IsOneOf(TargetSymbol(use), removals)

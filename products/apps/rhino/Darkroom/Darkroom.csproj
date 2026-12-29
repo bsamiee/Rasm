@@ -14,34 +14,21 @@
     <ItemGroup Label="Packages">
         <PackageReference Include="BitFaster.Caching" />
         <PackageReference Include="Humanizer.Core" ExcludeAssets="runtime" /> <!-- Rhino loads its own Humanizer for every plug-in -->
-        <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Streaming" />
-        <PackageReference Include="MathNet.Numerics" />
         <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
         <PackageReference Include="Microsoft.Extensions.Telemetry.Abstractions" /> <!-- Supplies the logging generator that replaces the default one removed by its transitive build targets -->
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
-        <PackageReference Include="NodaTime" />
-        <PackageReference Include="SkiaSharp" />
         <PackageReference Include="SuperLinq" />
-        <PackageReference Include="Thinktecture.Runtime.Extensions" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
-        <PackageReference Include="UnitsNet" />
-        <PackageReference Include="Wacton.Unicolour" />
     </ItemGroup>
 
     <ItemGroup Label="Projects">
-        <ProjectReference Include="../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Drafting/Rasm.Drafting.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Editing/Rasm.Editing.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/ui/Rasm.Skia.AppKit/Rasm.Skia.AppKit.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/system/Rasm.Processes/Rasm.Processes.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/system/Rasm.Processes/Rasm.Processes.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/ui/Rasm.Skia.AppKit/Rasm.Skia.AppKit.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/ui/Rasm.Skia.Charts/Rasm.Skia.Charts.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/observability/Rasm.Telemetry/Rasm.Telemetry.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 </Project>

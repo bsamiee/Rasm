@@ -67,8 +67,8 @@ public sealed partial class DrawingScale {
 
     private static Fin<UnitsNet.Length> FeetInches(string text, string side)
         => Imperial.Match(side) is { Success: true, Groups: var groups }
-            ? (Whole(groups["feet"]) * 12 + Whole(groups["inches"]) + QuantityValue.FromTerms(Whole(groups["numerator"]), Whole(groups["denominator"], absent: 1))) switch {
-                var inches when QuantityValue.IsFinite(inches) => UnitsNet.Length.FromInches(inches),
+            ? (Whole(groups["inches"]) + QuantityValue.FromTerms(Whole(groups["numerator"]), Whole(groups["denominator"], absent: 1))) switch {
+                var inches when QuantityValue.IsFinite(inches) => UnitsNet.Length.FromFeetInches(Whole(groups["feet"]), inches),
                 _ => Fault.Of(DraftingReason.Unreadable, text),
             }
             : Fault.Of(DraftingReason.Unreadable, text);
@@ -91,10 +91,9 @@ public sealed partial record ScaleSeries {
     private ScaleSeries(Seq<DrawingScale> members, Func<DrawingScale, Option<string>> notation, Seq<(string Key, DrawingScale Scale)> aliases = default) {
         Members = members.Distinct().Strict();
         _ordered = [.. Members.Order()];
-        Seq<(DrawingScale Scale, Option<string> Label)> labelled = Members.Map(scale => (scale, notation(scale))).Strict();
-        FrozenDictionary<DrawingScale, Option<string>> labels = labelled.ToFrozenDictionary(static entry => entry.Scale, static entry => entry.Label);
+        FrozenDictionary<DrawingScale, Option<string>> labels = Members.ToFrozenDictionary(identity, notation);
         Notation = scale => labels.TryGetValue(scale, out Option<string> label) ? label : notation(scale);
-        _names = (labelled.Choose(static entry => entry.Label.Map(text => (Key: Compact(text), entry.Scale))) + aliases)
+        _names = (Members.Choose(scale => labels[scale].Map(text => (Key: Compact(text), Scale: scale))) + aliases)
             .DistinctBy(static entry => entry.Key, StringComparer.OrdinalIgnoreCase)
             .ToFrozenDictionary(static entry => entry.Key, static entry => entry.Scale, StringComparer.OrdinalIgnoreCase);
         _hashCode = _ordered.Aggregate(0, static (hash, scale) => HashCode.Combine(hash, scale));
@@ -138,7 +137,7 @@ public sealed partial record ScaleSeries {
             && axes.ForAll(static axis => SheetBounds.Measured(axis.Paper) && SheetBounds.Measured(axis.Model))
                 ? axes.Filter(static axis => axis.Model != UnitsNet.Length.Zero)
                     .Traverse(static axis => DrawingScale.Between(axis.Paper, axis.Model).ToOption()).As()
-                    .Bind(limits => Fit(limits.Fold(Largest, static (held, limit) => held <= limit ? held : limit)))
+                    .Bind(limits => Fit(limits.Min(Largest)))
                 : None;
 
     public Option<DrawingScale> Ceiling(DrawingScale minimum)

@@ -66,7 +66,7 @@ internal static class RepairBrush {
 
     private static Fin<StudioState> OnChosen(StudioState state, Func<ChosenStroke, Fin<StudioState>> change) => Chosen(state).ToFin(Fault.Of(RhinoReason.Missing, nameof(PaintedStroke))).Bind(change);
 
-    private static double Year(StudioState state) => (state.Bench.Repair.Year || state.Finish.Map(static finish => RepairEvent.Present(finish.Design))).IfNone(0d);
+    private static double Year(StudioState state) => (state.Bench.Repair.Year || state.Age).IfNone(0d);
 
     // --- [CHANGES]
 

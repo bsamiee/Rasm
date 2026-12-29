@@ -84,7 +84,7 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
 
     private readonly ConcurrentDictionary<ITypeSymbol, bool> _isMutable = new(SymbolEqualityComparer.Default);
 
-    internal Mutations(CompilationStart host) : this(host, host.Table(static start => new LanguageExtSymbols(start))) { }
+    internal static Mutations For(CompilationStart host) => host.Table(static start => new Mutations(start, LanguageExtSymbols.For(start)));
 
     internal ImmutableHashSet<ISymbol> CellWrites { get; } = [
         with(SymbolEqualityComparer.Default),

@@ -10,8 +10,6 @@ namespace Rasm.RhinoCommon.Documents;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class LocalText {
-    private const int Context = 0;
-
     internal sealed record Speech(Assembly PlugIn, CultureInfo Culture) {
         private Messages Words { get; } = Messages.Of(PlugIn) | Messages.Of(typeof(LocalText).Assembly);
 
@@ -21,7 +19,7 @@ public static class LocalText {
 
         internal string Written(string english, params Seq<(string Name, MessageValue Value)> arguments) => Words.Write(Culture, english, arguments);
 
-        private string Tabled(string english) => Localization.LocalizeString(english, PlugIn, Context);
+        private string Tabled(string english) => Localization.LocalizeString(english, PlugIn, contextId: 0);
     }
 
     private static readonly ConditionalWeakTable<Assembly, Speech> s_speech = [];

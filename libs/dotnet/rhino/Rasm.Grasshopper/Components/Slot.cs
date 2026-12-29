@@ -16,7 +16,8 @@ namespace Rasm.Grasshopper.Components;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record Slot(Option<Name> Key = default, Option<string> Title = default, Option<object> Fallback = default, Option<string> Help = default) {
+internal sealed record Slot(Option<Name> Key = default, Option<string> Title = default, Option<object> Fallback = default) {
+    private Option<string> Help { get; init; }
     internal Option<(double Low, double High)> Range { get; init; }
     private Seq<(Type Owner, string Member)> Path { get; init; }
     private Seq<Type> Open { get; init; }
@@ -28,9 +29,7 @@ internal sealed record Slot(Option<Name> Key = default, Option<string> Title = d
             name.Map(static held => new Name(held)),
             name.Map(static held => CultureInfo.InvariantCulture.TextInfo.ToTitleCase(StateShape.Worded(held))),
             (Optional(parameter.HasDefaultValue ? parameter.DefaultValue : null) || Optional(source is { HasDefaultValue: true } ? source.DefaultValue : null))
-                .Filter(parameter.ParameterType.Type.IsInstanceOfType),
-            Optional(parameter.AttributeProvider.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>(inherit: true)
-                ?? source?.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()).Map(static held => held.Description)) {
+                .Filter(parameter.ParameterType.Type.IsInstanceOfType)) {
             Range = RangeOf(parameter.AttributeProvider.GetCustomAttribute<RangeAttribute>(inherit: true) ?? source?.GetCustomAttribute<RangeAttribute>()),
         };
     }

@@ -32,33 +32,25 @@ internal sealed record SettingAccess<T>(
 }
 
 public sealed record SettingsNode : StoreAddress, IConfigurationSource {
-    private closed record SettingsRoot {
-        public sealed record ApplicationNode : SettingsRoot;
-
-        public sealed record PlugInNode(Guid Id) : SettingsRoot;
-
-        public sealed record CommandNode(Command Command) : SettingsRoot;
-
-        public sealed record WindowPositionNode(Guid Id) : SettingsRoot;
-
-        public sealed record SkinNode(Skin Skin) : SettingsRoot;
+    private readonly union SettingsRoot(Guid, Command, Skin, SettingsRoot.WindowPositions) {
+        internal sealed record WindowPositions(Guid Id);
 
         internal Fin<PersistentSettings> Settings
             => this switch {
-                ApplicationNode => PersistentSettings.RhinoAppSettings,
-                PlugInNode { Id: var id } => Conversions.Present(id).ToFin(Fault.Of(RhinoReason.Invalid, this)).Map(PersistentSettings.FromPlugInId),
-                CommandNode { Command: var command } => Conversions.Required(command.Settings, subject: this),
-                WindowPositionNode => Owner.ToFin(Fault.Of(RhinoReason.Missing, this)).Bind(plugIn => Conversions.Required(plugIn.WindowPositionSettings, subject: this)),
-                SkinNode { Skin: var skin } => Conversions.Required(skin.Settings, subject: this),
+                null => PersistentSettings.RhinoAppSettings,
+                Guid id => Conversions.Present(id).ToFin(Fault.Of(RhinoReason.Invalid, id)).Map(PersistentSettings.FromPlugInId),
+                Command command => Conversions.Required(command.Settings, subject: command),
+                WindowPositions window => Owner.ToFin(Fault.Of(RhinoReason.Missing, window)).Bind(plugIn => Conversions.Required(plugIn.WindowPositionSettings, subject: window)),
+                Skin skin => Conversions.Required(skin.Settings, subject: skin),
             };
 
         internal Option<PlugIn> Owner
             => this switch {
-                ApplicationNode => Optional(PlugIn.Find(RhinoApp.CurrentRhinoId)),
-                PlugInNode plugIn => Optional(PlugIn.Find(plugIn.Id)),
-                WindowPositionNode window => Optional(PlugIn.Find(window.Id)),
-                CommandNode { Command: var command } => Optional(command.PlugIn),
-                SkinNode => None,
+                null => Optional(PlugIn.Find(RhinoApp.CurrentRhinoId)),
+                Guid id => Optional(PlugIn.Find(id)),
+                WindowPositions window => Optional(PlugIn.Find(window.Id)),
+                Command command => Optional(command.PlugIn),
+                Skin => None,
             };
     }
 
@@ -72,17 +64,19 @@ public sealed record SettingsNode : StoreAddress, IConfigurationSource {
 
     public bool Hidden { get; init; }
 
-    public static SettingsNode Application { get; } = new(new SettingsRoot.ApplicationNode());
+    public static SettingsNode Application { get; } = new(root: default);
 
-    public static SettingsNode Options => Application.Child(nameof(Options));
+    public static SettingsNode Options { get; } = Application.Child(nameof(Options));
 
-    public static SettingsNode Of(Guid plugIn) => new(new SettingsRoot.PlugInNode(plugIn));
+    internal static SettingsNode Appearance { get; } = Options.Child(nameof(Appearance));
 
-    public static SettingsNode Of(Command command) => new(new SettingsRoot.CommandNode(command));
+    public static SettingsNode Of(Guid plugIn) => new(plugIn);
 
-    public static SettingsNode Of(Skin skin) => new(new SettingsRoot.SkinNode(skin));
+    public static SettingsNode Of(Command command) => new(command);
 
-    public static SettingsNode WindowPositions(Guid plugIn) => new(new SettingsRoot.WindowPositionNode(plugIn));
+    public static SettingsNode Of(Skin skin) => new(skin);
+
+    public static SettingsNode WindowPositions(Guid plugIn) => new(new SettingsRoot.WindowPositions(plugIn));
 
     public static Fin<SettingsNode> Current => Session.Current.Bind(For);
 
@@ -99,7 +93,7 @@ public sealed record SettingsNode : StoreAddress, IConfigurationSource {
 
     protected override IO<StoreInterpreter> Connect(IO<Instant> now)
         => IO.lift(() => Root.Settings.Map<StoreInterpreter>(_ => new SettingsInterpreter(now, this,
-            Conversions.Present(Root is SettingsRoot.ApplicationNode or SettingsRoot.SkinNode || Root.Owner.IsSome, Saved)))).OnMainThread;
+            Conversions.Present(Root is null or Skin || Root.Owner.IsSome, Saved)))).OnMainThread;
 
     public IConfigurationProvider Build(IConfigurationBuilder builder) => new SettingsConfigurationProvider(this);
 
@@ -175,11 +169,8 @@ public sealed record SettingsNode : StoreAddress, IConfigurationSource {
                 select unit).As()).Map(unit).OnMainThread;
 
     private IO<Unit> Notify
-        => Root switch {
-            SettingsRoot.SkinNode skin => Changes(skin.Skin).SwapIO(static count => unchecked(count + 1)).Map(unit),
-            SettingsRoot.ApplicationNode or SettingsRoot.PlugInNode or SettingsRoot.CommandNode or SettingsRoot.WindowPositionNode =>
-                IO.lift(static () => PlugIn.FlushSettingsSavedQueue()).OnMainThread,
-        };
+        => Root is Skin skin ? Changes(skin).SwapIO(static count => unchecked(count + 1)).Map(unit)
+            : IO.lift(static () => PlugIn.FlushSettingsSavedQueue()).OnMainThread;
 
     // --- [EVENTS]
 
@@ -187,17 +178,17 @@ public sealed record SettingsNode : StoreAddress, IConfigurationSource {
 
     private static Atom<uint> Changes(Skin skin) => s_skinChanges.GetValue(skin, static _ => Atom(0u));
 
-    public HostEvent<Unit> Saved => Root is SettingsRoot.SkinNode skin ? HostEvent.Of(Changes(skin.Skin)).Signal() : Saves.Signal();
+    public HostEvent<Unit> Saved => Root is Skin skin ? HostEvent.Of(Changes(skin)).Signal() : Saves.Signal();
 
     public HostEvent<PersistentSettingsSavedEventArgs> SavedByAnotherRhino => Saves.Choose(static args => Conversions.Present(!args.SavedByThisRhino, args));
 
     private HostEvent<PersistentSettingsSavedEventArgs> Saves
         => Root switch {
-            SettingsRoot.ApplicationNode => HostEvent.Of<PersistentSettingsSavedEventArgs>(
+            null => HostEvent.Of<PersistentSettingsSavedEventArgs>(
                 static handler => RhinoApp.SettingsSaved += handler, static handler => RhinoApp.SettingsSaved -= handler),
-            SettingsRoot.SkinNode => HostEvent.Empty<PersistentSettingsSavedEventArgs>(),
-            SettingsRoot.PlugInNode or SettingsRoot.CommandNode or SettingsRoot.WindowPositionNode => new(
-                $"{Root}.{nameof(PlugIn.SettingsSaved)}",
+            Skin => HostEvent.Empty<PersistentSettingsSavedEventArgs>(),
+            Guid or Command or SettingsRoot.WindowPositions => new(
+                $"{Root.Value}.{nameof(PlugIn.SettingsSaved)}",
                 deliver => IO.lift(() => Root.Owner.ToFin(Fault.Of(RhinoReason.Missing, Root))).Bind(plugIn =>
                     HostEvent.Of<PersistentSettingsSavedEventArgs>(handler => plugIn.SettingsSaved += handler, handler => plugIn.SettingsSaved -= handler).Subscribe(deliver))),
         };

@@ -149,7 +149,7 @@ internal static class Atmospheres {
         SkyView sky = view.Sky;
         return Lit(sky.Settings, sky.Camera) with {
             time = (float)sky.Time,
-            shade = pins.Of(sky.Shade.Map(shade => new effect_volume_shade { view = Upright(shade.Camera), lamp = (uint)shade.Lamp, bias = (float)sky.Settings.ShadowBias.Meters })),
+            shade = pins.Of(sky.Shade.Map(shade => new effect_volume_shade { view = Upright(shade.Camera), lamp = (uint)shade.Lamp, bias = (float)sky.Settings.ShadowBias.Meters }).ToNullable()),
             clouds = pins.Of(Some(sky.Settings.Clouds).Filter(static decks => !decks.IsEmpty).Map(decks => sky.Drawing.Parameters(
                     count: (uint)decks.Count, lamp_count: (uint)sky.Settings.Lamps.Count, frame: unchecked((uint)long.CreateTruncating(double.Round(240d * sky.Time, MidpointRounding.ToEven))), interval: (float)interval) with {
                 lamps = pins.Of<shading_light>(sky.Settings.Lamps.Map(Upright).ToArray()),
@@ -159,9 +159,9 @@ internal static class Atmospheres {
                     fields = layer.Chain.Bytes.IsEmpty ? null : pins.Of(layer.Chain.Bytes), moving = layer.Chain.Moving.Flag,
                     pictures = (uint)layer.First, cells = (uint)layer.Cells, geographic = layer.Geographic.Flag,
                 }).IfNone(default(effect_cloud_following))).ToArray()),
-            })),
+            }).ToNullable()),
             night = pins.Of(sky.Settings.Night.Map(night => night.Parameters(
-                turn: (Matrix4x4.CreateFromQuaternion(night.Turn) * s_upright).Packed(), count: (uint)night.Catalog.Count, time: (float)sky.Time, seed: Seeded(sky, night.Seed)))),
+                turn: (Matrix4x4.CreateFromQuaternion(night.Turn) * s_upright).Packed(), count: (uint)night.Catalog.Count, time: (float)sky.Time, seed: Seeded(sky, night.Seed))).ToNullable()),
         };
     }
 
@@ -237,10 +237,10 @@ internal static class Atmospheres {
         => PlannedOperation.Of(nameof(NativeMethods.effect_sky_plan), pins => Lit(Sky.Default with { Air = SkyAir.Earth with { Matter = [] }, Lights = [] },
             held.Fog.Camera with { ViewToWorld = held.Fog.Camera.ViewToWorld with { Translation = Vector3.Zero } }) with {
             fog_count = 1u,
-            fogs = pins.Of(Some(MemoryMarshal.Read<effect_sky_fog>(held.Chain.Record.Span) with {
+            fogs = pins.Of<effect_sky_fog>(MemoryMarshal.Read<effect_sky_fog>(held.Chain.Record.Span) with {
                 fields = pins.Of(held.Chain.Bytes),
                 paint = new imaging_density_transfer { extinction = -Vector3.One, absorbed = 1f, forward = held.Fog.Glow, lean = held.Fog.Forward },
-            })),
+            }),
         }, effect_sky_role.picture, [
                 (effect_sky_role.depth, held.Fog.Depth), .. held.Colors.Cons(held.Chain.Pictures).Map(static (picture, number) => (effect_sky_role.cloud_textures + (uint)number, new PlannedSource(picture))),
             ]);

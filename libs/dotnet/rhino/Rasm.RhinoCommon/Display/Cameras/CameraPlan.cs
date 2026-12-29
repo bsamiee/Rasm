@@ -30,8 +30,6 @@ public sealed record CameraPlan(CameraView Plan, Size Extent, params Seq<(Key Ke
 
     public const double Border = 1d / (1d - 2d * Directed);
 
-    private const float Reach = 8f;
-
     private static readonly StyleRole s_field = new();
     private static readonly StyleRole s_camera = new();
     private static readonly StyleRole s_mark = new();
@@ -49,6 +47,13 @@ public sealed record CameraPlan(CameraView Plan, Size Extent, params Seq<(Key Ke
     };
 
     public Option<ImageSource> Model { get; init; }
+
+    public Marker CameraMarker { get; init; } = s_ring;
+    public Marker TargetMarker { get; init; } = s_diamond;
+    public Seq<PathEffect> AimPattern { get; init; } = s_dash;
+    public ColorValue Tone { get; init; } = s_gray;
+    public float Reach { get; init; } = 8f;
+    public (float Inset, float Tick, float Scale) LegendSize { get; init; } = (10f, 3f, 0.18f);
 
     public Seq<(Seq<Point3d> Points, bool Aim)> Traces { get; init; }
 
@@ -102,8 +107,8 @@ public sealed record CameraPlan(CameraView Plan, Size Extent, params Seq<(Key Ke
     }
 
     private static GradientShape Faded(Seq<Vector2> outline, Vector2 near, Vector2 far) {
-        Vector2 low = new(outline.Map(static at => at.X).Min(near.X), outline.Map(static at => at.Y).Min(near.Y));
-        Vector2 size = new Vector2(outline.Map(static at => at.X).Max(near.X), outline.Map(static at => at.Y).Max(near.Y)) - low;
+        (Vector2 low, Vector2 high) = outline.Fold((Low: near, High: near), static (bounds, point) => (Vector2.Min(bounds.Low, point), Vector2.Max(bounds.High, point)));
+        Vector2 size = high - low;
         UnitPoint from = Within(near);
         UnitPoint to = Within(far);
         return outline.Count < 3 || from == to || Vector2.DistanceSquared(near, far) < 1f
@@ -130,12 +135,19 @@ public sealed record CameraPlan(CameraView Plan, Size Extent, params Seq<(Key Ke
                 Inked(new Figure.Path(camera.Field) { Closed = camera.Field.Count >= 3 }, new Key.Named(nameof(Fields)).Under(camera.Key), camera.Key,
                     s_field, Covered(camera, timing), (Behaving(camera.Key, group.Map(static peer => peer.Key)).Behavior, AccessibilityProperties.Empty)))
             : placed.Bind(Direction);
-        Seq<View> traces = Traces.Map<View>(trace => Linework(trace.Points.Map(point => At(drawn, point)).Strict(), trace.Aim ? 0.42f : 0.76f, trace.Aim ? s_dash : []));
-        Seq<View> keyed = marks.Map<View>(row => Inked(new Figure.Points([row.At]) { Marker = Some(s_diamond) }, row.Key, row.Key, s_mark,
-            Pointed(timing) with { Fills = Seq<Paint>(Gray(0.58f)) },
+        ViewStyle active = Stroked(1f);
+        ViewStyle pointed = Stroked(0.68f) with {
+            Fills = Seq<Paint>(),
+            Lengths = [(LengthProperty.Reach, new StyleLength(Reach))],
+            States = [(StyleState.Chosen, Stroked(0.87f)), (StyleState.Hovered, active), (StyleState.Focused, active)],
+            Transition = timing,
+        };
+        ViewStyle marked = pointed with { Fills = Seq<Paint>(Tint(0.58f)) };
+        Seq<View> traces = Traces.Map<View>(trace => Linework(trace.Points.Map(point => At(drawn, point)).Strict(), trace.Aim ? 0.42f : 0.76f, trace.Aim ? AimPattern : []));
+        Seq<View> keyed = marks.Map<View>(row => Inked(new Figure.Points([row.At]) { Marker = Some(TargetMarker) }, row.Key, row.Key, s_mark, marked,
             Behaving(row.Key, marks.Filter(peer => Near(peer.At, row.At)).Map(static peer => peer.Key))));
         Seq<View> cameras = Grouped(placed, static camera => Vector2.Round(camera.Position / 2f), (camera, _) =>
-            Inked(new Figure.Points([camera.Position]) { Marker = Some(s_ring) }, camera.Key, camera.Key, s_camera, Pointed(timing),
+            Inked(new Figure.Points([camera.Position]) { Marker = Some(CameraMarker) }, camera.Key, camera.Key, s_camera, pointed,
                 Behaving(camera.Key, placed.Filter(peer => Near(peer.Position, camera.Position)).Map(static peer => peer.Key))));
         return new Layers([
             .. Model.Map(static image => new Image(image).Grown()).ToSeq(),
@@ -152,7 +164,9 @@ public sealed record CameraPlan(CameraView Plan, Size Extent, params Seq<(Key Ke
 
         (Behavior Behavior, AccessibilityProperties Accessibility) Behaving(Key key, Seq<Key> nearby) => Interactive ? Described(key, nearby.Strict()) : (Behavior.None, AccessibilityProperties.Empty);
 
-        static bool Near(Vector2 left, Vector2 right) => Vector2.DistanceSquared(left, right) <= Reach * Reach;
+        bool Near(Vector2 left, Vector2 right) => Vector2.DistanceSquared(left, right) <= Reach * Reach;
+
+        ViewStyle Stroked(float alpha) => new() { Strokes = Seq(new Stroke(Tint(alpha))) };
     }
 
     private bool IsHovered(Key key) => Hovered.Exists(held => held.Within(key));
@@ -196,24 +210,23 @@ public sealed record CameraPlan(CameraView Plan, Size Extent, params Seq<(Key Ke
     // --- [LEGEND]
 
     private Seq<Positioned> Legend() {
-        const float Inset = 10f;
-        const float Tick = 3f;
-        float baseline = Extent.Height - Inset;
+        (float inset, float tick, float scale) = LegendSize;
+        float baseline = Extent.Height - inset;
         double width = Plan.Window.Width;
         return North.Map(north => Seq(
-                new Positioned(new Vector2(Inset, Inset / 2f), Note(north)) { Align = UnitPoint.Top },
-                Line(new(Inset - Tick, Inset * 2.5f), new(Inset, Inset * 2f), new(Inset + Tick, Inset * 2.5f)),
-                Line(new(Inset, Inset * 2f), new(Inset, Inset * 3f)))).IfNone([])
-            + Corner.Map(view => new Positioned(new Vector2(Extent.Width - Inset, baseline), view) { Align = UnitPoint.BottomTrailing }).ToSeq()
+                new Positioned(new Vector2(inset, inset / 2f), Note(north)) { Align = UnitPoint.Top },
+                Line(new(inset - tick, inset * 2.5f), new(inset, inset * 2f), new(inset + tick, inset * 2.5f)),
+                Line(new(inset, inset * 2f), new(inset, inset * 3f)))).IfNone([])
+            + Corner.Map(view => new Positioned(new Vector2(Extent.Width - inset, baseline), view) { Align = UnitPoint.BottomTrailing }).ToSeq()
             + (from units in Units.Filter(static held => !LengthUnit.IsNone(held.Length))
                from domain in AxisRange.Validated(0f, (float)width).ToOption()
-               from length in new Axis.Continuous(domain).Ticks(0.18f).Find(static item => item.Major && item.Value > 0f)
-               let end = Inset + (float)(length.Value / width * Extent.Width)
+               from length in new Axis.Continuous(domain).Ticks(scale).Find(static item => item.Major && item.Value > 0f)
+               let end = inset + (float)(length.Value / width * Extent.Width)
                select Seq(
-                   Line(new(Inset, baseline - Tick), new(Inset, baseline), new(end, baseline), new(end, baseline - Tick)),
-                   new Positioned(new Vector2(Inset, baseline - Tick * 2f), Note(units.Format(length.Value))) { Align = UnitPoint.BottomLeading })).IfNone([]);
+                   Line(new(inset, baseline - tick), new(inset, baseline), new(end, baseline), new(end, baseline - tick)),
+                   new Positioned(new Vector2(inset, baseline - tick * 2f), Note(units.Format(length.Value))) { Align = UnitPoint.BottomLeading })).IfNone([]);
 
-        static Positioned Line(params Seq<Vector2> points) => Linework(points, 0.65f);
+        Positioned Line(params Seq<Vector2> points) => Linework(points, 0.65f);
 
         static Text Note(string text) => new(text) { Role = TypeRole.Note };
     }
@@ -235,20 +248,20 @@ public sealed record CameraPlan(CameraView Plan, Size Extent, params Seq<(Key Ke
 
     // --- [STYLES]
 
-    private static ColorValue Gray(float alpha) => s_gray with { Alpha = Fraction.Clamped(alpha) };
+    private ColorValue Tint(float alpha) => Tone with { Alpha = Fraction.Clamped(alpha) };
 
-    private static Mark Linework(Seq<Vector2> points, float alpha, Seq<PathEffect> patterns = default)
+    private Mark Linework(Seq<Vector2> points, float alpha, Seq<PathEffect> patterns = default)
         => new(new Figure.Path(points)) {
             Inspect = false,
             Style = new ElementStyle(s_trace) {
                 Rules = new([(s_trace, ViewStyle.Unpainted with {
-                    Strokes = Seq(new Stroke(Gray(alpha)) { Patterns = patterns.IsEmpty ? [] : [patterns] }),
+                    Strokes = Seq(new Stroke(Tint(alpha)) { Patterns = patterns.IsEmpty ? [] : [patterns] }),
                     Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 0.8f })],
                 })]),
             },
         };
 
-    private static ViewStyle Covered(Placement camera, TimingCurve timing) {
+    private ViewStyle Covered(Placement camera, TimingCurve timing) {
         ViewStyle pointed = Emphasis(0.31f, 0.92f, 1.1f);
         return Emphasis(0.075f, 0.22f, 0.5f) with {
             States = [(StyleState.Chosen, Emphasis(0.2f, 0.68f, 0.85f)), (StyleState.Hovered, pointed), (StyleState.Focused, pointed)],
@@ -258,25 +271,13 @@ public sealed record CameraPlan(CameraView Plan, Size Extent, params Seq<(Key Ke
         ViewStyle Emphasis(float fill, float edge, float width)
             => new() {
                 Fills = camera.Field.Count < 3 ? [] : Seq<Paint>(new Paint.Gradient(new ColorRamp.Smooth([]), camera.Fade) {
-                    Stops = [(Gray(fill), Fraction.MinValue), (Gray(fill * 0.42f), Fraction.Half), (Gray(0f), Fraction.MaxValue)],
+                    Stops = [(Tint(fill), Fraction.MinValue), (Tint(fill * 0.42f), Fraction.Half), (Tint(0f), Fraction.MaxValue)],
                 }),
-                Strokes = Seq(new Stroke(new ColorValue.Relative(new ColorValue.Mixed(new ColorValue.Fill(), s_gray, Fraction.Clamped(edge)), ColourSpace.Oklab) {
+                Strokes = Seq(new Stroke(new ColorValue.Relative(new ColorValue.Mixed(new ColorValue.Fill(), Tone, Fraction.Clamped(edge)), ColourSpace.Oklab) {
                     Scale = Vector256.Create(1d, 0d, 0d, 0d), Offset = Vector256.Create(0d, 0d, 0d, 1d),
                 })),
                 Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = width })],
             };
-    }
-
-    private static ViewStyle Pointed(TimingCurve timing) {
-        ViewStyle pointed = Stroked(1f);
-        return Stroked(0.68f) with {
-            Fills = Seq<Paint>(),
-            Lengths = [(LengthProperty.Reach, new StyleLength(Reach))],
-            States = [(StyleState.Chosen, Stroked(0.87f)), (StyleState.Hovered, pointed), (StyleState.Focused, pointed)],
-            Transition = timing,
-        };
-
-        static ViewStyle Stroked(float alpha) => new() { Strokes = Seq(new Stroke(Gray(alpha))) };
     }
 
     private static Marker Symbol(float size, Func<IconGrid, float, string> outline)

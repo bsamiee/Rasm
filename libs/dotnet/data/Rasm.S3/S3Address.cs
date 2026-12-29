@@ -103,24 +103,24 @@ public sealed record S3Address(Uri Endpoint, string Bucket, string? Region, Opti
                 TransferUtilityConfig transfers = new();
                 PartSizeBytes.Iter(size => transfers.MinSizeBeforePartUpload = size);
                 ConcurrentServiceRequests.Iter(count => transfers.ConcurrentServiceRequests = count);
-                return Client.Match(
-                    Some: borrowed => new Bucket(this, protocol, transfers, borrowed, ownsClient: false, normalizedPrefix, now),
-                    None: () => {
-                        AmazonS3Config client = new() {
-                            ForcePathStyle = true,
-                            RequestChecksumCalculation = RequestChecksumCalculation.WHEN_REQUIRED,
-                            ResponseChecksumValidation = ResponseChecksumValidation.WHEN_REQUIRED,
-                        };
-                        ConfigureClient.Iter(configure => configure(client));
-                        client.ServiceURL = Endpoint.AbsoluteUri;
-                        Optional(Region).Iter(region => client.AuthenticationRegion = region);
-                        Credentials.Iter(credentials => client.DefaultAWSCredentials = credentials);
-                        return new Bucket(this, protocol, transfers, new AmazonS3Client(client), ownsClient: true, normalizedPrefix, now);
-                    });
+                return new Bucket(this, protocol, transfers, Client.IfNone(CreateClient), normalizedPrefix, now);
             })
             .As()))
-            .Map<StoreInterpreter>(bucket => new S3Interpreter(now, bucket, new S3StageBackend(bucket, now)))
+            .Map<StoreInterpreter>(static bucket => new S3Interpreter(bucket, new S3StageBackend(bucket)))
             .BracketFail();
+
+        IAmazonS3 CreateClient() {
+            AmazonS3Config client = new() {
+                ForcePathStyle = true,
+                RequestChecksumCalculation = RequestChecksumCalculation.WHEN_REQUIRED,
+                ResponseChecksumValidation = ResponseChecksumValidation.WHEN_REQUIRED,
+            };
+            ConfigureClient.Iter(configure => configure(client));
+            client.ServiceURL = Endpoint.AbsoluteUri;
+            Optional(Region).Iter(region => client.AuthenticationRegion = region);
+            Credentials.Iter(credentials => client.DefaultAWSCredentials = credentials);
+            return new AmazonS3Client(client);
+        }
 
         static Fin<Protocol> ProtocolFor(Uri endpoint)
             => endpoint switch {

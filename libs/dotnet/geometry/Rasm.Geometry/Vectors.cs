@@ -17,14 +17,15 @@ public static class Vectors {
         Action<ReadOnlySpan<Vector3D<double>>, Span<TResult>> kernel)
         => (Fault.Unless(points.Length == results.Length, GeometryReason.Count, (points.Length, results.Length)),
             Fault.Unless(bands >= 1, GeometryReason.OutOfRange, bands))
-            .Apply(static (_, _) => unit).As().Map(_ => {
-                Parallel.For(0, bands, band => {
-                    int start = (int)((long)points.Length * band / bands);
-                    int count = (int)((long)points.Length * (band + 1) / bands) - start;
+            .Apply((_, _) => {
+                int partitions = int.Min(points.Length, bands);
+                Parallel.For(0, partitions, band => {
+                    int start = (int)((long)points.Length * band / partitions);
+                    int count = (int)((long)points.Length * (band + 1) / partitions) - start;
                     kernel(points.Span.Slice(start, count), results.Span.Slice(start, count));
                 });
                 return unit;
-            });
+            }).As();
 
     extension(Complex value) {
         public double Cross(Complex other) => Determinant2(value.Real, other.Imaginary, value.Imaginary, other.Real);

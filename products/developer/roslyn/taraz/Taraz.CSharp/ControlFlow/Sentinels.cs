@@ -331,7 +331,7 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
     }
 
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        Sentinels sentinels = new(host, host.Table(static start => new LanguageExtSymbols(start)), host.Table(static start => new ThinktectureSymbols(start)));
+        Sentinels sentinels = new(host, LanguageExtSymbols.For(host), host.Table(static start => new ThinktectureSymbols(start)));
         IEnumerable<Diagnostic> ReportFallback(IOperation operation, OperationAnalysisContext _)
             => sentinels.EmptyFallback(operation) is { } empty && !IsCapturedAsSyntax(operation, host)
                 ? [Diagnostic.Create(Descriptors.Sentinel, operation.Syntax.GetLocation(), operation.Syntax, empty.Syntax, sentinels.Remedy)]
@@ -340,7 +340,7 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
             new AnalyzerAction.Operation([OperationKind.Coalesce], ReportFallback),
             new AnalyzerAction.MemberReference(sentinels.FallbackMethods, ReportFallback),
             new AnalyzerAction.OperationBlock(sentinels.DefaultArguments),
-            new AnalyzerAction.CompilationEnd(() => new StoredSentinels(sentinels)),
+            new AnalyzerAction.CompilationEnd(new StoredSentinels(sentinels)),
         ];
     }
 }

@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using BitFaster.Caching.Lru;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
@@ -30,21 +31,18 @@ public sealed record MaterialMatch(
 
 internal sealed record MaterialAnswer(MaterialClue Clue, double Worth);
 
-internal sealed record MaterialReading(Option<string> Design, Seq<Option<MaterialAnswer>> Words) {
-    internal Option<MaterialAnswer> this[int word] => Words.At(word).Bind(identity);
+internal readonly record struct MaterialReading(Option<string> Design, Seq<Option<MaterialAnswer>> Words) {
+    internal Option<MaterialAnswer> this[int word] => Words.At(word).Flatten();
 }
 
 internal sealed record MaterialAnswers(Seq<double> Weights, HashMap<int, MaterialReading> Found) {
-    internal MaterialReading this[int material] => Found.Find(material).IfNone(static () => new MaterialReading(None, []));
+    internal MaterialReading this[int material] => Found.Find(material).IfNone(default(MaterialReading));
 }
 
 // --- [SEARCH]
 
 public sealed partial record MaterialSearch {
-    private const string Taken = "-";
-
-    private static readonly Func<string, Option<Unicolour>> s_english = memoUnsafe(static (string name) =>
-        Optional(Xkcd.FromName(name)) || Optional(Css.FromName(name)) || Optional(IsccNbs.FromName(name)));
+    private static readonly FastConcurrentLru<string, Option<Unicolour>> s_english = new(Xkcd.All.Count() + Css.All.Count() + IsccNbs.All.Count());
 
     public string Words { get; init; } = "";
 
@@ -71,7 +69,7 @@ public sealed partial record MaterialSearch {
             return toSeq(Range(run.First, run.Count)).Map(word => (word, near));
         }));
         return from laid in answered(string.Join(' ', words))
-               from bare in colors.IsEmpty ? laid : answered(string.Join(' ', words.Map((word, at) => colors.ContainsKey(at) ? Taken : word)))
+               from bare in colors.IsEmpty ? laid : answered(string.Join(' ', words.Map((word, at) => colors.ContainsKey(at) ? "-" : word)))
                select Joined(offered, words, colors, laid, bare,
                    Look.Map(look => toHashMap(Likeness.Rank(look, seen, static row => row.Look).Map(static row => (row.Item.Index, row.Difference)))).IfNone([]));
     }
@@ -80,27 +78,29 @@ public sealed partial record MaterialSearch {
         Seq<(int Index, ListedMaterial Material)> offered, Seq<string> words, HashMap<int, HashMap<int, MaterialAnswer>> colors, MaterialAnswers laid, MaterialAnswers bare,
         HashMap<int, AppearanceDifference> likeness) {
         double whole = double.Log(1d + offered.Count);
-        Seq<(ListedMaterial Material, int Index, MaterialReading Bare, MaterialReading Laid)> rows = offered.Map(row => (
-            row.Material, row.Index, Bare: bare[row.Index] with { Words = words.Map((_, word) => Seen(row.Index, word)).Strict() }, Laid: laid[row.Index])).Strict();
+        Seq<(ListedMaterial Material, int Index, MaterialReading Bare, MaterialReading Laid)> rows = offered.Map(row => {
+            MaterialReading full = laid[row.Index];
+            MaterialReading text = colors.IsEmpty ? full : bare[row.Index];
+            return (row.Material, row.Index, Bare: colors.IsEmpty ? full : text with {
+                Words = words.Map((_, word) => colors.Find(word).Match(
+                    Some: near => Better(near.Find(row.Index), full[word].Filter(static answer => answer.Clue is not MaterialClue.Told { Kind: MaterialAnswerKind.Layer })),
+                    None: () => text[word])).Strict(),
+            }, Laid: full);
+        }).Strict();
         Seq<double> weights = words.Map((_, word) => (rows.Exists(row => row.Bare[word].IsSome || row.Laid[word].IsSome), colors.ContainsKey(word)) switch {
             (false, _) => 0d,
             (_, true) => whole,
             _ => laid.Weights[word],
         }).Strict();
         double total = weights.Sum(identity) + (Look.IsSome ? whole : 0d);
-        Seq<(ListedMaterial Material, int Index, MaterialReading Read, Seq<int> Missed)> read = rows
-            .Map(row => (Bare: Missed(row.Material, row.Bare), Laid: Missed(row.Material, row.Laid)) switch {
-                var missed when missed.Bare.Count <= missed.Laid.Count => (row.Material, row.Index, Read: row.Bare, Missed: missed.Bare),
-                var missed => (row.Material, row.Index, Read: row.Laid, Missed: missed.Laid),
-            })
-            .Filter(row => words.IsEmpty || row.Read.Words.Exists(static held => held.IsSome)).Strict();
+        Seq<(ListedMaterial Material, int Index, MaterialReading Read, Seq<int> Missed)> read = rows.Map(row => {
+            Seq<int> missing = Missed(row.Material, row.Laid);
+            return !colors.IsEmpty && Missed(row.Material, row.Bare) is var rest && rest.Count <= missing.Count
+                ? (row.Material, row.Index, Read: row.Bare, Missed: rest)
+                : (row.Material, row.Index, Read: row.Laid, Missed: missing);
+        }).Filter(row => words.IsEmpty || row.Read.Words.Exists(static held => held.IsSome)).Strict();
         int fewest = read.Map(static row => row.Missed.Count).Min(int.MaxValue);
         return toSeq(read.Filter(row => row.Missed.Count == fewest).Map(Matched).OrderByDescending(static match => match.Score)).Strict();
-
-        Option<MaterialAnswer> Seen(int material, int word)
-            => colors.Find(word).Match(
-                Some: near => Better(near.Find(material), laid[material][word].Filter(static answer => answer.Clue is not MaterialClue.Told { Kind: MaterialAnswerKind.Layer })),
-                None: () => bare[material][word]);
 
         Seq<int> Missed(ListedMaterial material, MaterialReading reading)
             => toSeq(Range(0, words.Count)).Filter(word => reading[word].IsNone
@@ -129,9 +129,10 @@ public sealed partial record MaterialSearch {
     private Seq<(int First, int Count, Unicolour Color)> Colors(Seq<string> words)
         => toSeq(LanguageExt.List.unfold(0, first => first < words.Count
             ? Some(toSeq(Range(1, words.Count - first)).Rev().Map(count => (Count: count, Name: string.Join(' ', words.Skip(first).Take(count))))
-                .Choose(run => (ColorNames(run.Name) || s_english(run.Name)).Map(color => (First: first, run.Count, Color: color))).Head switch {
-                    var found => (found, first + found.Map(static run => run.Count).IfNone(1)),
-                })
+                .Choose(run => (ColorNames(run.Name) || s_english.GetOrAdd(run.Name, static name => Optional(Xkcd.FromName(name)) || Optional(Css.FromName(name)) || Optional(IsccNbs.FromName(name))))
+                    .Map(color => (First: first, run.Count, Color: color))).Head switch {
+                        var found => (found, first + found.Map(static run => run.Count).IfNone(1)),
+                    })
             : None)).Somes().Strict();
 
     private HashMap<int, MaterialAnswer> Near(Unicolour color, Seq<(int Index, PictureAppearance Look)> seen)
@@ -143,12 +144,10 @@ public sealed partial record MaterialSearch {
 // --- [CATALOG]
 
 public sealed unsafe class MaterialCatalog : IDisposable {
-    private const int Kept = 4;
-
     private readonly MaterialLibrary _library;
     private readonly NativeResource _search;
     private readonly FrozenDictionary<string, int> _listed;
-    private readonly Atom<Seq<(string Text, MaterialAnswers Found)>> _asked = Atom(Seq<(string Text, MaterialAnswers Found)>());
+    private readonly FastConcurrentLru<string, MaterialAnswers> _asked = new(capacity: 4);
 
     public Seq<ListedMaterial> Materials { get; }
 
@@ -186,28 +185,28 @@ public sealed unsafe class MaterialCatalog : IDisposable {
     // --- [WORDS]
 
     private Fin<MaterialAnswers> Answers(string text)
-        => text.Length is 0 ? new MaterialAnswers([], [])
-            : _asked.Value.Find(row => string.Equals(row.Text, text, StringComparison.Ordinal)).Map(static row => Fin.Succ(row.Found)).IfNone(() => Asked(text).Map(found => {
-                _ = _asked.Swap(rows => (text, found).Cons(rows).Take(Kept).Strict());
+        => text switch {
+            "" => new MaterialAnswers([], []),
+            _ when _asked.TryGet(text, out MaterialAnswers? cached) => cached,
+            _ => _search.Retained(search => {
+                using PinnedMemory pins = new();
+                return _library.Created((_, error) => {
+                    material_matches* found = null;
+                    return (_library.Table->search_find((material_search*)search, pins.Text(text), (nuint)Encoding.UTF8.GetByteCount(text), 0f, &found, error), (nint)found);
+                }, text, Read);
+            }).Map(found => {
+                _asked.AddOrUpdate(text, found);
                 return found;
-            }));
-
-    private Fin<MaterialAnswers> Asked(string text) {
-        using PinnedMemory pins = new();
-        nint typed = (nint)pins.Text(text);
-        return _search.Retained(search => _library.Created((_, error) => {
-            material_matches* found = null;
-            return (_library.Table->search_find((material_search*)search, (sbyte*)typed, (nuint)Encoding.UTF8.GetByteCount(text), 0f, &found, error), (nint)found);
-        }, text, Read));
-    }
+            }),
+        };
 
     private MaterialAnswers Read(nint found) {
         try {
             material_search_match_list list = _library.Table->matches_read((material_matches*)found);
             int words = checked((int)list.word_count);
             return new MaterialAnswers(
-                toSeq(new ReadOnlySpan<material_word>(list.words, words).ToArray()).Map(static word => word.weight).Strict(),
-                toSeq(new ReadOnlySpan<material_search_match>(list.matches, checked((int)list.count)).ToArray()).Choose(match => (match.entry switch {
+                Seq(new ReadOnlySpan<material_word>(list.words, words)).Map(static word => word.weight).Strict(),
+                Seq(new ReadOnlySpan<material_search_match>(list.matches, checked((int)list.count))).Choose(match => (match.entry switch {
                     > 0 and var entry => Some((int)entry - 1),
                     _ => _listed.TryGetValue(MaterialLibrary.Text(match.record) + (match.preset is null ? "" : $"/{MaterialLibrary.Text(match.preset)}"), out int listed) ? Some(listed) : None,
                 }).Map(place => (Place: place, Read: Read(match, words))))
@@ -218,7 +217,7 @@ public sealed unsafe class MaterialCatalog : IDisposable {
     }
 
     private static MaterialReading Read(material_search_match match, int words) {
-        Seq<material_answer> answers = toSeq(new ReadOnlySpan<material_answer>(match.answers, words).ToArray());
+        Seq<material_answer> answers = Seq(new ReadOnlySpan<material_answer>(match.answers, words));
         return new(answers.Exists(static answer => answer.kind is MaterialAnswerKind.Layer) ? Some(MaterialLibrary.Text(match.text)) : None, answers.Map(Answer).Strict());
     }
 

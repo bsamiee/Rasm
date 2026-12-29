@@ -45,21 +45,22 @@ public sealed record Terrain(
         (Vector3 across, Vector3 up) = Plane.Axes;
         (Vector3 right, Vector3 down, Vector3 normal) = ((float)Width.Meters / columns * across, (float)Length.Meters / rows * -up, Vector3.Cross(across, up));
         float[] heights = [.. Enumerable.Range(0, columns * rows).Select(at => rise * texels.Span[at / columns, at % columns].X)];
-        uint[] triangles = [.. Enumerable.Range(0, columns * int.Max(rows - 1, 0)).Where(at => at % columns < columns - 1
-            && float.IsFinite(heights[at] + heights[at + 1] + heights[at + columns] + heights[at + columns + 1]))
-            .SelectMany(at => (uint[])[(uint)at, (uint)(at + columns), (uint)(at + 1), (uint)(at + 1), (uint)(at + columns), (uint)(at + columns + 1)])];
-        return new(new MeshBody(Vertices((x, y, height) => (x + 0.5f) * right + (y + 0.5f) * down + height * normal), triangles) {
+        int[] corners = [0, columns, 1, 1, columns, columns + 1];
+        uint[] triangles = [.. Enumerable.Range(0, columns * (rows - 1)).Where(at => at % columns < columns - 1
+            && Vector4.AllWhereAllBitsSet(Vector4.IsFinite(new(heights[at], heights[at + 1], heights[at + columns], heights[at + columns + 1]))))
+            .SelectMany(_ => corners, static (at, offset) => (uint)(at + offset))];
+        return new(new MeshBody(Vertices((at, height) => (at % columns + 0.5f) * right + (at / columns + 0.5f) * down + height * normal), triangles) {
             Origin = Plane.Origin,
-            Normals = new(Vertices((x, y, height) => Vector3.Normalize(normal
-                - Slope(height, x, columns, step => y * columns + step) / right.LengthSquared() * right - Slope(height, y, rows, step => step * columns + x) / down.LengthSquared() * down)), triangles),
+            Normals = new(Vertices((at, height) => Vector3.Normalize(normal
+                - Slope(height, at, at % columns, columns, 1) / right.LengthSquared() * right
+                - Slope(height, at, at / columns, rows, columns) / down.LengthSquared() * down)), triangles),
         }) { Object = Some(Object), Materials = [Material], Fill = CutFill.Below };
 
-        Vector3[] Vertices(Func<int, int, float, Vector3> vertex)
-            => [.. heights.Select((height, at) => vertex(at % columns, at / columns, float.IsFinite(height) ? height : 0f))];
+        Vector3[] Vertices(Func<int, float, Vector3> vertex) => [.. heights.Select((height, at) => vertex(at, Known(height, 0f)))];
 
-        float Slope(float own, int at, int count, Func<int, int> place) {
-            (int before, int after) = (int.Max(at - 1, 0), int.Min(at + 1, count - 1));
-            return after > before ? (Known(heights[place(after)], own) - Known(heights[place(before)], own)) / (after - before) : 0f;
+        float Slope(float own, int index, int at, int count, int stride) {
+            (int before, int after) = (at > 0 ? 1 : 0, at + 1 < count ? 1 : 0);
+            return count > 1 ? (Known(heights[index + after * stride], own) - Known(heights[index - before * stride], own)) / (after + before) : 0f;
         }
 
         static float Known(float height, float own) => float.IsFinite(height) ? height : own;

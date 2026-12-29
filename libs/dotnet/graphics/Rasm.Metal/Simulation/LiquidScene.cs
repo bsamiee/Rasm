@@ -39,17 +39,15 @@ public sealed record LiquidScene(uint Capacity) {
                from sea in Sea.Traverse(held => BoundFields.Textured(renderer, held, MTLTextureType.k3D)).As()
                let given = Sources.Zip(sources, (source, stated) => stated.Record with { shape = source.Shape.Record(fields) }).ToArray()
                let standing = Bodies.Map(body => body.Record(fields)).ToArray()
-               select new BoundScene((_, pins) => (nint)pins.Of<simulation_liquid_scene>(new[] {
-                   new simulation_liquid_scene {
-                       matter = new() {
-                           gravity = Gravity, density = (float)Density.KilogramsPerCubicMeter, viscosity = (float)Viscosity.PascalSeconds, tension = Tension,
-                           contact = (float)Contact.Radians, spin = Spin, mixing = Mixing, rest = Rest, restitution = Restitution, onset = Onset, fastest = (float)Fastest.MetersPerSecond,
-                       },
-                       start = Start, span = Span, seed = Seed, count = Capacity, substeps = Substeps, cycles = Cycles, sea = SimulationLibrary.Pointer(sea),
-                       passing = BoundFields.Passing(fields.Shown + Sea.ToSeq()), follows = fields.Stated(pins),
-                       sources = new() { first = pins.Of<simulation_fluid_source>(given), count = (uint)given.Length },
-                       bodies = new() { first = pins.Of<simulation_body>(standing), count = (uint)standing.Length },
+               select new BoundScene((_, pins) => (nint)pins.Of<simulation_liquid_scene>(new simulation_liquid_scene {
+                   matter = new() {
+                       gravity = Gravity, density = (float)Density.KilogramsPerCubicMeter, viscosity = (float)Viscosity.PascalSeconds, tension = Tension,
+                       contact = (float)Contact.Radians, spin = Spin, mixing = Mixing, rest = Rest, restitution = Restitution, onset = Onset, fastest = (float)Fastest.MetersPerSecond,
                    },
+                   start = Start, span = Span, seed = Seed, count = Capacity, substeps = Substeps, cycles = Cycles, sea = SimulationLibrary.Pointer(sea),
+                   passing = BoundFields.Passing(fields.Shown + Sea.ToSeq()), follows = fields.Stated(pins),
+                   sources = new() { first = pins.Of<simulation_fluid_source>(given), count = (uint)given.Length },
+                   bodies = new() { first = pins.Of<simulation_body>(standing), count = (uint)standing.Length },
                }));
     }
 }

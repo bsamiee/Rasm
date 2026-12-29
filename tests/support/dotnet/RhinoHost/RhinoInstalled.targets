@@ -11,8 +11,8 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Host">
-        <Compile Include="$(MSBuildThisFileDirectory)RhinoProfile.cs" Link="Host/RhinoProfile.cs" />
+    <ItemGroup>
+        <Compile Include="$(MSBuildThisFileDirectory)RhinoProfile.cs" LinkBase="Host" />
         <RuntimeHostConfigurationOption Include="RepositoryRoot" Value="$(RepositoryRoot)" />
     </ItemGroup>
 

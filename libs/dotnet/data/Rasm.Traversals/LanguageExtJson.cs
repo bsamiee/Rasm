@@ -8,8 +8,6 @@ namespace Rasm.Traversals;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class LanguageExtJson : IJsonTypeInfoResolver {
-    private static readonly Func<JsonSerializerOptions, JsonTypeInfo> s_patch = Patched<object>;
-
     private static readonly FrozenDictionary<Type, Func<JsonSerializerOptions, JsonTypeInfo>> s_families = new Dictionary<Type, Func<JsonSerializerOptions, JsonTypeInfo>> {
         [typeof(Option<>)] = Optional<object>,
         [typeof(Seq<>)] = Sequence<object>,
@@ -24,13 +22,15 @@ public sealed class LanguageExtJson : IJsonTypeInfoResolver {
     public static LanguageExtJson Instance { get; } = new();
 
     public JsonTypeInfo? GetTypeInfo(Type type, JsonSerializerOptions options)
-        => type switch {
-            { IsConstructedGenericType: false } => null,
-            _ when !s_families.ContainsKey(type.GetGenericTypeDefinition()) || options.Converters.Any(converter => converter.CanConvert(type)) => null,
-            { GenericTypeArguments: [{ IsConstructedGenericType: true } inner] }
-                when type.GetGenericTypeDefinition() == typeof(Option<>) && inner.GetGenericTypeDefinition() == typeof(Option<>) => Closed(s_patch, inner.GenericTypeArguments)(options),
-            _ => Closed(s_families[type.GetGenericTypeDefinition()], type.GenericTypeArguments)(options),
-        };
+        => type.IsConstructedGenericType && type.GetGenericTypeDefinition() is var definition
+            && s_families.TryGetValue(definition, out Func<JsonSerializerOptions, JsonTypeInfo>? family)
+            && !options.Converters.Any(converter => converter.CanConvert(type))
+            ? type.GenericTypeArguments switch {
+                [{ IsConstructedGenericType: true } inner] when definition == typeof(Option<>) && inner.GetGenericTypeDefinition() == definition
+                    => Closed(Patched<object>, inner.GenericTypeArguments)(options),
+                var arguments => Closed(family, arguments)(options),
+            }
+            : null;
 
     private static Func<JsonSerializerOptions, JsonTypeInfo> Closed(Func<JsonSerializerOptions, JsonTypeInfo> family, Type[] arguments)
         => family.Method.GetGenericMethodDefinition().MakeGenericMethod(arguments).CreateDelegate<Func<JsonSerializerOptions, JsonTypeInfo>>();

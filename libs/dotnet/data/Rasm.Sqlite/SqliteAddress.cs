@@ -36,6 +36,8 @@ public sealed record SqliteAddress(Option<FilePath> Path = default, Option<Store
 
     public int MaxReaders { get; init; } = Environment.ProcessorCount;
 
+    public int ProgressInterval { get; init; } = 1_000;
+
     public static Operation<T> Session<T>(Func<DataConnection, IO<T>> work, SqlAccess access = SqlAccess.Read, Option<IsolationLevel> isolation = default)
         => Operation.For<SqliteInterpreter, T>(Replay.Once, (sqlite, scope) => access switch {
             SqlAccess.Read or SqlAccess.Write => sqlite.Session(access, work, isolation || Some(IsolationLevel.Serializable), scope),

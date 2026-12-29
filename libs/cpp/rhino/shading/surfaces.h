@@ -1,5 +1,8 @@
 #pragma once
 
+enum { rhino_shading_most_maps = 12 };
+
+#ifndef __METAL_VERSION__
 #include <stddef.h>
 #include <stdint.h>
 
@@ -117,7 +120,7 @@ typedef struct rhino_shading_pixels {
 
 typedef struct rhino_shading_map {
     void* texture;
-    uint8_t texel_float_of_lane[4];
+    uint8_t texel_float_of_lane[sizeof(uint32_t)];
     uint32_t reserved;
 } rhino_shading_map;
 
@@ -155,4 +158,5 @@ typedef struct rhino_shading_material {
 
 #ifdef __cplusplus
 }
+#endif
 #endif

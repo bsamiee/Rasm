@@ -103,6 +103,8 @@ internal sealed class NoticeBuffer<T>(int capacity, Func<T, T> overflow) : IDisp
 }
 
 public sealed class WatchSubscription : IAsyncDisposable {
+    internal const int DefaultCapacity = 256;
+
     private readonly Lock _gate = new();
     private int _claimed;
     private Task<Unit>? _stopping;
@@ -123,7 +125,7 @@ public sealed class WatchSubscription : IAsyncDisposable {
         .Bind(static source => source.runSource));
 
     public static IO<WatchSubscription> FromEvents<T>(string channel, Option<string> prefix, Func<Action<Option<T>>, IO<IO<Unit>>> attach,
-        Func<Option<T>, IO<ChangeNotice>> decode, int capacity = 256, StringComparison comparison = StringComparison.Ordinal)
+        Func<Option<T>, IO<ChangeNotice>> decode, int capacity = DefaultCapacity, StringComparison comparison = StringComparison.Ordinal)
         => Open(channel, prefix, capacity, () => new NoticeBuffer<Option<T>>(capacity, static _ => None),
             pending => attach(item => ignore(pending.Publish(item, replace: item.IsNone))),
             pending => new Source<ChangeNotice>(from item in pending.Notices.runSource
@@ -161,7 +163,7 @@ public sealed class WatchSubscription : IAsyncDisposable {
             return await detach.RunAsync(scope).ConfigureAwait(false);
         });
 
-    public static IO<WatchSubscription> FromSource(string channel, Option<string> prefix, IO<Source<ChangeNotice>> open, int capacity = 256,
+    public static IO<WatchSubscription> FromSource(string channel, Option<string> prefix, IO<Source<ChangeNotice>> open, int capacity = DefaultCapacity,
         StringComparison comparison = StringComparison.Ordinal) {
         return Open(channel, prefix, capacity,
             () => new NoticeBuffer<ChangeNotice>(capacity, static notice => notice with { Key = "", Kind = ChangeKind.Invalidated, Data = None }), Attach, static sink => sink.Notices);
@@ -174,16 +176,16 @@ public sealed class WatchSubscription : IAsyncDisposable {
         (TaskCompletionSource Ready, IO<Unit> Stop) Launch(NoticeBuffer<ChangeNotice> sink, SynchronizationContext? context) {
             CancellationTokenSource stopping = new();
             TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            Channel<Fin<Unit>> stopped = Channel.CreateBounded<Fin<Unit>>(1);
-            _ = Task.Run(PumpAsync, CancellationToken.None);
+            Task<Fin<Unit>> stopped = Task.Run(PumpAsync, CancellationToken.None);
             return (ready, IO.liftAsync(() => stopping.CancelAsync().ToUnit())
-                .Ensuring(IO.liftVAsync(env => stopped.Reader.ReadAsync(env.Token)).Bind(static outcome => IO.lift(outcome)))
+                .Ensuring(IO.liftAsync(env => stopped.WaitAsync(env.Token)).Bind(static outcome => IO.lift(outcome)))
                 .Ensuring(IO.lift(stopping.Dispose)));
 
-            async Task PumpAsync() {
+            async Task<Fin<Unit>> PumpAsync() {
                 IO<Unit> drain = open.Bind(source => IO.lift(() => ignore(ready.TrySetResult())) >>
                     source.ReduceIO(unit, (_, notice) => IO.lift(() => Reduced.Continue(notice.Matches(prefix, comparison) ? sink.Publish(notice) : unit))));
                 Resources resources = new(parent: null);
+                Fin<Unit> released;
                 try {
                     Fin<Unit> outcome = await IO.liftVAsync(async () => {
                         using EnvIO scope = EnvIO.New(resources, stopping.Token, stopping, context);
@@ -191,12 +193,12 @@ public sealed class WatchSubscription : IAsyncDisposable {
                     }).RunSafeAsync().ConfigureAwait(false);
                     _ = outcome.IfFail(Report);
                 } finally {
-                    Fin<Unit> released = await ReleaseIn(resources, context, ReleaseTracked).RunSafeAsync().ConfigureAwait(false);
+                    released = await ReleaseIn(resources, context, ReleaseTracked).RunSafeAsync().ConfigureAwait(false);
                     _ = released.IfFail(error => sink.Complete(error.ToException()));
                     _ = sink.Complete();
-                    _ = stopped.Writer.TryWrite(released);
-                    _ = stopped.Writer.TryComplete();
                 }
+
+                return released;
 
                 Unit Report(Error error) {
                     if (stopping.IsCancellationRequested && StorageReason.IsCancelled(error))

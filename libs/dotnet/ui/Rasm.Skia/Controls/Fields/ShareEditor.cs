@@ -41,28 +41,24 @@ public sealed record ShareEditor(Bound<Shares> Value) : View.Component {
     }
 
     private Grid Listed(Shares held, Seq<TrackSegment> segments, QuantityFormat format) {
-        Seq<Seq<View>> rows = segments.Map((segment, index) => Seq<View>(Typed(held, segment, index)) + Counted(segment) + Seq<View>(Locked(segment, index, format)) + Details(index)).Strict();
+        double reserved = held.Rows.Filter(static row => row.Held).Sum(static row => row.Part);
+        Seq<Seq<View>> rows = segments.Map((segment, index) => {
+            Share row = held.Rows[index];
+            Key key = segment.Key.Under(Value.Key);
+            double available = double.Clamp(1d - (reserved - (row.Held ? row.Part : 0d)), 0d, 1d);
+            Bound<double> share = Value.Focused(shares => shares.Rows.At(index).Map(static item => item.Part),
+                (shares, part) => shares.With(index, part), new Domain<double>.Measured(Scale.Percent.Below(available)));
+            Bound<bool> locked = Value.Focused(shares => shares.Rows.At(index).Map(static item => item.Held), (shares, keep) => shares.Holding(index, keep)) with {
+                Key = new Key.Named(nameof(Share.Held)).Under(key),
+                Name = Readout.Words.Write(format.Culture, "Share.Hold", ("item", segment.Label)),
+            };
+            return Seq<View>(new Slider<double>(share with { Key = key, Name = segment.Label }) { Kind = ControlKind.Scrub })
+                + Units.Bind(_ => segment.Value).Map<View>(static count => new Text(count) { Role = TypeRole.Value, MaxLines = 1, Style = StyleRole.Readout }).ToSeq()
+                + Seq<View>(new Toggle(locked) { Kind = ControlKind.Button, Content = [new Layers { Style = StyleRole.Lock }] }) + Details(index);
+        }).Strict();
         return new Grid(new Tracks(Seq(Sizing.Fill) + toSeq(Enumerable.Repeat(Sizing.Content, rows.Map(static row => row.Count).Max(1) - 1))), rows) {
             Align = UnitPoint.Leading,
             Width = Sizing.Fill,
         };
     }
-
-    private Seq<View> Counted(TrackSegment segment)
-        => Units.Bind(_ => segment.Value).Map<View>(static count => new Text(count) { Role = TypeRole.Value, MaxLines = 1, Style = StyleRole.Readout }).ToSeq();
-
-    private Slider<double> Typed(Shares held, TrackSegment segment, int index) {
-        double kept = held.Rows.Map((row, at) => at != index && row.Held ? row.Part : 0d).Sum(identity);
-        return new(Value.Focused(shares => shares.Rows.At(index).Map(static row => row.Part), (shares, part) => shares.With(index, part),
-            new Domain<double>.Measured(Scale.Percent.Below(double.Max(0d, 1d - kept)))) with { Key = segment.Key.Under(Value.Key), Name = segment.Label }) { Kind = ControlKind.Scrub };
-    }
-
-    private Toggle Locked(TrackSegment segment, int index, QuantityFormat format)
-        => new(Value.Focused(shares => shares.Rows.At(index).Map(static row => row.Held), (shares, held) => shares.Holding(index, held)) with {
-            Key = new Key.Named(nameof(Share.Held)).Under(segment.Key).Under(Value.Key),
-            Name = Readout.Words.Write(format.Culture, "Share.Hold", ("item", segment.Label)),
-        }) {
-            Kind = ControlKind.Button,
-            Content = [new Layers { Style = StyleRole.Lock }],
-        };
 }

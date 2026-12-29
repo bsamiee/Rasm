@@ -58,10 +58,8 @@ public sealed class CalloutProjection {
 
     public Seq<Seq<Point2d>> Paths(Curve curve, Tolerances tolerances) {
         double pixels = PointsPerUnit * _live.Map(static source => source.View.Dpi).IfNone(1d);
-        using PolylineCurve? sampled = curve.TryGetPolyline(out Polyline exact) ? null
-            : curve.ToPolyline(double.Min(tolerances.Absolute, CalloutMark.PixelTolerance / pixels), tolerances.Angle, 0d, 0d);
-        return sampled is not null && sampled.TryGetPolyline(out Polyline polyline) ? Paths(toSeq(polyline))
-            : exact is not null ? Paths(toSeq(exact)) : [];
+        return Primitive.Traced(curve, double.Min(tolerances.Absolute, CalloutMark.PixelTolerance / pixels), tolerances.Angle)
+            .Map(polyline => Paths(toSeq(polyline))).IfNone([]);
     }
 
     public IO<Seq<(SilhouetteType Kind, ComponentIndex Component, Seq<Point2d> Through)>> Silhouettes(GeometryBase geometry, SilhouetteType kinds,

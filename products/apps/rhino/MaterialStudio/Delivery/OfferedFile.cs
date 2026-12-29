@@ -37,6 +37,8 @@ internal sealed record DeliverySettings {
     internal HashMap<Key, Fin<Seq<PropertyFidelity>>> Losses { get; init; }
     internal Option<Seq<ViewedMaterial>> Viewed { get; init; }
 
+    internal Sheet Sheet => new(Paper, Orientation);
+
     internal static ScaleSeries Series(DocumentUnits units)
         => units.Length.IsKnownUnitSystem(out UnitSystem system) && system is UnitSystem.Inches or UnitSystem.Feet ? ScaleSeries.Architectural : ScaleSeries.Iso5455;
 

@@ -141,10 +141,9 @@ internal static class QueueForecast {
     private static Plan Placed(Plan plan, Instant now) {
         (int machine, Option<Instant> free) = plan.Machines.Map(static (at, index) => (Index: index, At: at))
             .Fold((Index: 0, At: Option<Instant>.None), static (best, row) => row.At.Exists(at => best.At.ForAll(held => at < held)) ? row : best);
-        Seq<(QueuedJob Job, Instant Due)> ready = plan.Left.Filter(row => row.Due <= free.IfNone(now)).Strict();
-        (QueuedJob job, Instant due) = ready.IsEmpty
-            ? plan.Left.OrderBy(static row => row.Due).ThenByDescending(static row => row.Job.Priority).ThenBy(static row => row.Job.Id).First()
-            : ready.OrderByDescending(static row => row.Job.Priority).ThenBy(static row => row.Due).ThenBy(static row => row.Job.Id).First();
+        Instant available = free.IfNone(now);
+        (QueuedJob job, Instant due) = plan.Left.OrderBy(row => Instant.Max(row.Due, available))
+            .ThenByDescending(static row => row.Job.Priority).ThenBy(static row => row.Due).ThenBy(static row => row.Job.Id).First();
         Option<Instant> starts = free.Map(at => Instant.Max(at, due));
         QueuedJob placed = job with {
             State = job.State is JobState.Waiting waiting ? waiting with { Ahead = plan.Ahead } : job.State,

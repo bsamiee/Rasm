@@ -46,7 +46,7 @@ public sealed unsafe class MaterialSpacing {
 
     internal MaterialSpacing(MaterialSpacings all, Seq<MaterialStep> steps, material_spacing row) {
         (_all, Step, Place, Pattern, _steps) = (all, steps[(int)row.node], MaterialLibrary.Text(row.place), (int)row.pattern, row.steps);
-        Controls = toSeq(new ReadOnlySpan<material_spacing_control>(row.controls, checked((int)row.control_count)).ToArray()).Map(static control =>
+        Controls = Seq(new ReadOnlySpan<material_spacing_control>(row.controls, checked((int)row.control_count))).Map(static control =>
             new SpacingControl(MaterialLibrary.Text(control.place)) { IsAngle = control.unit is parameter_unit.radian, Number = control.number }).Strict();
     }
 
@@ -81,7 +81,7 @@ public sealed unsafe class MaterialSpacings {
             material_spacing* rows = null;
             nuint count = 0;
             scheduling_status status = program.Library.Table->program_spacings_read((material_program*)address, &rows, &count, error);
-            return (status, toSeq(new ReadOnlySpan<material_spacing>(rows, checked((int)count)).ToArray()));
+            return (status, Seq(new ReadOnlySpan<material_spacing>(rows, checked((int)count))));
         }, nameof(MaterialSpacings)).Map(rows => new MaterialSpacings(program, rows))));
 
     // --- [SIZES]

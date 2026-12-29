@@ -67,7 +67,7 @@ public sealed class BorrowedMemoryEscapeRule() : CompilationStartAnalyzer(Descri
         private readonly ImmutableArray<ISymbol> _deferredCalls = [
             .. (host.Type(typeof(Enumerable))?.GetMembers() ?? []).Where(static member
                 => member is IMethodSymbol { ReturnType.OriginalDefinition.SpecialType: SpecialType.System_Collections_Generic_IEnumerable_T } method && Mutations.TakesDelegate(method)),
-            .. host.Table(static start => new LanguageExtSymbols(start)).Lifts,
+            .. LanguageExtSymbols.For(host).Lifts,
         ];
 
         internal IEnumerable<Diagnostic> Escapes(IOperation operation, OperationAnalysisContext analysis) {
@@ -118,7 +118,7 @@ public sealed class BorrowedMemoryEscapeRule() : CompilationStartAnalyzer(Descri
             } : []).Any(copy => Variable(copy) is { } variable && resources.Any(resource => IsSame(resource.Variable, variable)));
 
         private IEnumerable<(IOperation Resource, ISymbol? Variable, SyntaxNode Scope)> Resources(IOperation operation)
-            => Iterate(operation.Parent, static ancestor => ancestor.Parent).TakeWhile(static ancestor => ancestor is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
+            => Iterate(operation.Parent, static ancestor => ancestor.Parent).TakeWhile(InSameFunction)
                 .SelectMany(ancestor => ancestor switch {
                     IUsingOperation => DeclaredOperations.UsingResources(ancestor).Select(item => (item.Resource, item.Variable, ancestor.Syntax)),
                     IBlockOperation { Operations: var steps } => steps.TakeWhile(step => step.Syntax.SpanStart < operation.Syntax.SpanStart).OfType<IUsingDeclarationOperation>()

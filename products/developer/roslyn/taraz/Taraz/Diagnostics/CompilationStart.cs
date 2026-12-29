@@ -86,22 +86,21 @@ internal sealed class CompilationStart(Compilation compilation, AnalyzerOptions 
         return rule;
     }
 
-    internal INamedTypeSymbol? Type(string id) => Symbols(id).OfType<INamedTypeSymbol>().FirstOrDefault();
+    internal INamedTypeSymbol? Type(string id) => Members(id).OfType<INamedTypeSymbol>().FirstOrDefault();
 
-    internal ImmutableArray<ISymbol> Members(params ImmutableArray<string> ids) => [.. ids.SelectMany(id => Symbols(id))];
+    internal ImmutableArray<ISymbol> Members(string id) => _facts.Symbols.GetOrAdd(id, Resolve);
+
+    internal ImmutableArray<ISymbol> Members(params ImmutableArray<string> ids) => [.. ids.SelectMany(id => Members(id))];
 
     internal ImmutableArray<ISymbol> Members(MemberRole role) => Table(static host => host.RoleMembers).TryGetValue(role, out Lazy<ImmutableArray<ISymbol>>? members) ? members.Value : [];
 
     internal T Table<T>(Func<CompilationStart, T> build) where T : class
         => (T)_facts.Tables.GetOrAdd(typeof(T), _ => new(() => build(_facts.Host.Value))).Value;
 
-    private ImmutableArray<ISymbol> Symbols(string id)
-        => _facts.Symbols.GetOrAdd(id, Resolve);
-
     private ImmutableArray<ISymbol> Resolve(string id)
         => id.StartsWith("O:", StringComparison.Ordinal) && id.LastIndexOf('.') is > 2 and var dot && id[(dot + 1)..].Replace('#', '.') is var name
             ? [
-                .. Symbols($"T:{id[2..dot]}").OfType<INamedTypeSymbol>()
+                .. Members($"T:{id[2..dot]}").OfType<INamedTypeSymbol>()
                     .SelectMany(static owner => owner.GetTypeMembers().Where(static nested => nested.IsExtension).Prepend(owner))
                     .SelectMany(owner => owner.GetMembers(name)).Where(static member => member is IMethodSymbol or IPropertySymbol),
             ]

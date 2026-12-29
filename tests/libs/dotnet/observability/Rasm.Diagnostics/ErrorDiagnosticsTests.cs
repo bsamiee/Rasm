@@ -42,7 +42,7 @@ public sealed class ErrorDiagnosticsTests {
         IOException io = new("disk full");
         Error combined = Error.Many(Fault.Of(ValidationReason.Positive, -1), Error.New("flush", Error.New(io)));
 
-        Seq<ErrorCause> causes = combined.Causes();
+        Seq<(string Message, Option<Exception> Exception)> causes = combined.Causes();
 
         Assert.Equal(3, causes.Count);
         Assert.Equal("-1 must be positive", causes[0].Message);
@@ -70,23 +70,17 @@ public sealed class ErrorDiagnosticsTests {
     [Theory]
     [InlineData(ActivitySamplingResult.AllDataAndRecorded, true)]
     [InlineData(ActivitySamplingResult.PropagationData, false)]
-    public async Task SpanOptionsApplyParentTagsLinksAndEnrichOnlyWhenRecordingData(ActivitySamplingResult sampling, bool enriched) {
-        using ActivitySource source = new(nameof(SpanOptionsApplyParentTagsLinksAndEnrichOnlyWhenRecordingData));
+    public async Task SpansApplyParentTagsLinksAndEnrichOnlyWhenRecordingData(ActivitySamplingResult sampling, bool enriched) {
+        using ActivitySource source = new(nameof(SpansApplyParentTagsLinksAndEnrichOnlyWhenRecordingData));
         ActivityContext parent = new(ActivityTraceId.CreateRandom(), ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded, isRemote: true);
         ActivityLink link = new(new ActivityContext(ActivityTraceId.CreateRandom(), ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded));
         int enrichCalls = 0;
-        SpanOptions options = new() {
-            Kind = ActivityKind.Consumer,
-            Parent = parent,
-            Tags = [new KeyValuePair<string, object?>("batch.size", 3)],
-            Links = [link],
-            Enrich = Some<Action<Activity>>(span => {
+        IO<int> observed = source.Span("consume", IO.pure(9), ActivityKind.Consumer, parent,
+            tags: [new KeyValuePair<string, object?>("batch.size", 3)], links: [link], enrich: span => {
                 enrichCalls++;
                 _ = span.SetTag("enriched", value: true);
-            }),
-        };
+            });
 
-        IO<int> observed = source.Span("consume", options, IO.pure(9));
         List<Activity> stopped = [];
         using ActivityListener listener = Listen(source, stopped.Add, sampling);
         int outcome = await observed.RunAsync(TestContext.Current.CancellationToken);

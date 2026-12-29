@@ -31,11 +31,13 @@ internal static class OperationFacts {
 
     internal static IOperation Root(IOperation operation) => Iterate(operation, static child => child.Parent).Last();
 
+    internal static bool InSameFunction(IOperation operation) => operation is not (IAnonymousFunctionOperation or ILocalFunctionOperation);
+
     internal static IOperation ContainingBody(IOperation operation)
-        => Iterate(operation, static child => child.Parent).TakeWhile(static ancestor => ancestor is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).LastOrDefault() ?? operation;
+        => Iterate(operation, static child => child.Parent).TakeWhile(InSameFunction).LastOrDefault() ?? operation;
 
     internal static ITypeSymbol? EnclosingReturnType(IOperation site, CancellationToken token)
-        => FirstAncestor<IOperation>(site, static ancestor => ancestor is IAnonymousFunctionOperation or ILocalFunctionOperation) switch {
+        => CallGraph.EnclosingFunction(site) switch {
             IAnonymousFunctionOperation function => function.Symbol.ReturnType,
             ILocalFunctionOperation function => function.Symbol.ReturnType,
             _ => MemberType(site.SemanticModel?.GetEnclosingSymbol(site.Syntax.SpanStart, token)),
@@ -47,14 +49,14 @@ internal static class OperationFacts {
             ?.Parent is IConditionalAccessOperation conditional ? conditional.Operation : null;
 
     internal static IEnumerable<ICatchClauseOperation> Catching(IOperation value)
-        => Iterate(value.Parent, static parent => parent.Parent).TakeWhile(static parent => parent is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
+        => Iterate(value.Parent, static parent => parent.Parent).TakeWhile(InSameFunction)
             .OfType<ITryOperation>().Where(attempt => attempt.Body.Syntax.Span.Contains(value.Syntax.Span)).SelectMany(static attempt => attempt.Catches);
 
     internal static bool HandlesException(IOperation value, INamedTypeSymbol? exception)
         => Catching(value).Any(clause =>
             (clause.ExceptionType is null || (clause.ExceptionType is INamedTypeSymbol type && InheritsFrom(exception, type)))
             && clause.Filter is null or { ConstantValue.Value: true }
-            && !clause.Handler.Descendants(static step => step is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).Any(static step => step is IThrowOperation));
+            && !clause.Handler.Descendants(InSameFunction).Any(static step => step is IThrowOperation));
 
     // --- [OPERANDS]
 
@@ -96,7 +98,14 @@ internal static class OperationFacts {
 
     internal static IOperation? Receiver(IInvocationOperation call) => call.Instance ?? Argument(call, 0);
 
-    internal static IOperation? Argument(IInvocationOperation call, int ordinal) => call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal)?.Value;
+    internal static IOperation? Argument(IOperation call, int ordinal) => CallGraph.Arguments(call).FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal)?.Value;
+
+    internal static ImmutableArray<IOperation> InitializedElements(IOperation collection, bool includeScalar = false)
+        => collection switch {
+            ICollectionExpressionOperation { Elements: var elements } => elements,
+            IArrayCreationOperation { Initializer.ElementValues: var elements } => elements,
+            _ => includeScalar ? [collection] : [],
+        };
 
     internal static bool HasNoArguments(IInvocationOperation call) => (call.Instance is not null || call.TargetMethod.IsExtensionMethod) && call.Arguments.Length == (call.Instance is null ? 1 : 0);
 

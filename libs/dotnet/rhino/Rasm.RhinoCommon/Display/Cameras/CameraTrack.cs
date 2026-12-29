@@ -101,9 +101,9 @@ public sealed class CameraTrack {
            select new CameraSequence(this, rate, intervals);
 
     public Seq<Seq<CameraView>> Runs(int samples) {
-        const double Before = 1e-9;
         double[] cuts = [.. Cuts];
-        Seq<double> shares = toSeq(Enumerable.Range(0, samples)).Map(index => (double)index / int.Max(1, samples - 1)) + Marks + Cuts + Cuts.Map(static cut => cut - Before);
+        Seq<double> shares = toSeq(Enumerable.Range(0, samples)).Map(index => (double)index / int.Max(1, samples - 1)) + Marks + Cuts
+            + Cuts.Filter(static cut => cut > Snap).Map(static cut => double.BitDecrement(cut - Snap));
         return toSeq(shares.Distinct().Order().GroupBy(share => System.Array.BinarySearch(cuts, share) switch { < 0 and var missing => ~missing, var cut => cut + 1 }))
             .Choose(run => toSeq(run).Traverse(At).As().ToOption()).Filter(static run => run.Count > 1).Strict();
     }

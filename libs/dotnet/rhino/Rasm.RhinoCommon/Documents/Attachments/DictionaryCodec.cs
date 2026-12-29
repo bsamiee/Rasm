@@ -176,13 +176,11 @@ public static class DictionaryCodec {
 }
 
 public static class AttachedData {
-    private static readonly Guid s_shared = new(0x2544A64E, 0x220D, 0x4D65, 0xB8, 0xD4, 0x61, 0x1B, 0xB5, 0x7B, 0x46, 0xC7);
-
     // --- [DICTIONARIES]
 
     extension(CommonObject owner) {
-        internal Option<UserDictionary> SharedDictionary
-            => owner.HasUserData ? toSeq(owner.UserData.OfType<UserDictionary>()).Find(static data => data.GetType().GUID == s_shared) : None;
+        internal Option<SharedUserDictionary> SharedDictionary
+            => owner.HasUserData && owner.UserData.Find(typeof(SharedUserDictionary)) is SharedUserDictionary shared ? Some(shared) : None;
 
         public ArchivableDictionary AttachedDictionary
             => owner.SharedDictionary.Map(static shared => shared.Dictionary).IfNone(static () => new ArchivableDictionary());

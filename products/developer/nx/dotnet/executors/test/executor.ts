@@ -4,6 +4,7 @@ import { runProcess } from '@rasm/process/run';
 import { Cause, Config, Console, Effect, FileSystem, Function, Option, Path, Schema } from 'effect';
 import which from 'which';
 import { restoreExecutor } from '#/executors/restore/executor';
+import { MsbuildAnalyzer } from '#/msbuild-analyzer';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -36,7 +37,10 @@ const testExecutor = executor(
             Effect.tap((dumps) => Effect.forEach(dumps, (dump) => Console.log(`dump: ${path.join(resultsDirectory, dump)}`), { discard: true })),
         );
         const options = (mode: string, results: string) => ['--configuration', mode, '--results-directory', results, '--results-directory-layout', 'per-module', ...__unparsed__];
-        const local = runProcess(['dotnet', 'test', '--project', projectFile, '--no-build', ...options(configuration, stagedResults)], { cwd: path.dirname(projectFile), env: { TESTINGPLATFORM_PIPE_DIRECTORY: sockets }, stdout: 'inherit', stderr: 'inherit' }).pipe(Effect.asVoid);
+        const local = MsbuildAnalyzer.sdk(root).pipe(
+            Effect.flatMap(({ cli }) => runProcess([...cli, 'test', '--project', projectFile, '--no-build', ...options(configuration, stagedResults)], { cwd: path.dirname(projectFile), env: { TESTINGPLATFORM_PIPE_DIRECTORY: sockets }, stdout: 'inherit', stderr: 'inherit' })),
+            Effect.asVoid,
+        );
         const guest = Effect.gen(function* () {
             const available = windows === 'only' || ((yield* Effect.promise(() => which('windows', { nothrow: true }))) !== null && (yield* runProcess(['windows', 'status'], { cwd: root })).stdout.trim() === 'running');
             const results = path.join(stagedResults, 'windows');

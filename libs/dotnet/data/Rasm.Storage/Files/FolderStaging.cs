@@ -30,8 +30,6 @@ internal sealed class FolderStaging(FolderEntries files, AtomHashMap<FilePath, S
     private static readonly StoreCodec<Map<string, Precondition>> s_claims
         = StoreCodec.Json<Map<string, Precondition>>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()));
 
-    private static readonly Schedule s_released = Schedule.spaced(TimeSpan.FromMilliseconds(250)) | Schedule.recurs(40);
-
     private static readonly StoreCodec<FileReceipt> s_receipts = StoreCodec.Json<FileReceipt>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()));
 
     protected override StringComparer EntryComparer => StringComparer.OrdinalIgnoreCase;
@@ -160,21 +158,19 @@ internal sealed class FolderStaging(FolderEntries files, AtomHashMap<FilePath, S
     private IO<FileReceipt> Sealed(StageEntry entry, FilePath path, DigestKind digest)
         => (from confined in IO.lift(() => files.Address.Confined(path))
             from stream in use(path.OpenFlushable)
-            from before in FilePublication.Identity(stream.SafeFileHandle, path)
-            from identity in IO.lift(before.ToFin(Fault.Of(StorageReason.Invalid, path)))
-            from sidecar in IO.lift(FolderEntries.Beside(path, FolderAddress.Meta)).Bind(files.Recorded)
-            from metadata in sidecar.Traverse(held => held.Match(
-                stream, RandomAccess.GetLength(stream.SafeFileHandle), File.GetLastWriteTimeUtc(stream.SafeFileHandle).Ticks, before)).As()
+            from before in IO.lift(() => FileStamp.Of(stream.SafeFileHandle, path))
+            from identity in IO.lift(before.Identity.ToFin(Fault.Of(StorageReason.Invalid, path)))
+            from metadata in files.Metadata(path, stream, before)
             from hashed in FolderEntries.HashedStream(stream, digest)
             from flushed in files.Address.Durability.Flush(stream.SafeFileHandle, path)
             from after in FilePublication.Identity(path, follow: false)
             from stable in IO.lift(Fault.Unless(
-                before == after && RandomAccess.GetLength(stream.SafeFileHandle) == hashed.ByteCount,
+                before.Identity == after && RandomAccess.GetLength(stream.SafeFileHandle) == hashed.ByteCount,
                 StorageReason.Corrupt,
                 path))
             from stamp in files.Now
             select new FileReceipt(entry.DestinationKey, hashed.ByteCount, hashed.Digest, identity, files.Revised(hashed.Digest, stamp)) {
-                Headers = metadata.Bind(static matched => matched.Map(static held => held.Headers)),
+                Headers = metadata.Map(static held => held.Headers),
             }).Bracket();
 
     // --- [PUBLICATION]
@@ -312,7 +308,7 @@ internal sealed class FolderStaging(FolderEntries files, AtomHashMap<FilePath, S
     private IO<T> Held<T>(StageFiles stage, IO<T> body)
         => iff(IO.lift(() => stages.ContainsKey(stage.Lock)),
             body,
-            NativeFiles.OffUi(IO.lift(() => Directory.CreateDirectory(stage.Lock.Folder))).Bind(_ => stage.Acquire.RetryWhile(s_released, StorageReason.Contended.IsCauseOf))
+            NativeFiles.OffUi(IO.lift(() => Directory.CreateDirectory(stage.Lock.Folder))).Bind(_ => stage.Acquire.RetryWhile(files.Address.StageRetry, StorageReason.Contended.IsCauseOf))
                 .Using(_ => body, static (held, result) => FolderLocks.Released(IO.lift(held.Dispose), result))).As();
 
     private IO<Unit> Unlocked(StageFiles stage)

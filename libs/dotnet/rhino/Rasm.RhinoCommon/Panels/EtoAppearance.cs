@@ -20,6 +20,7 @@ namespace Rasm.RhinoCommon.Panels;
 
 public static class EtoAppearance {
     private static readonly Lazy<TextBox> s_field = new(static () => new TextBox());
+    internal static float ControlHeight => s_field.Value.GetPreferredSize().Height;
 
     [SupportedOSPlatformGuard("windows")]
     internal static bool Wpf(Widget widget) => OperatingSystem.IsWindows() && widget.Platform.IsWpf;
@@ -41,7 +42,7 @@ public static class EtoAppearance {
         HostAppearance read = new(new ColorScheme(Tone(SystemColors.WindowBackground), Tone(SystemColors.ControlText), Tone(SystemColors.Highlight)), Style(font), fonts) {
             CodeStyle = Style(code),
             TextSize = font.Size,
-            ControlHeight = s_field.Value.GetPreferredSize().Height,
+            ControlHeight = ControlHeight,
             Choices = DisplayChoice.Current,
             Modifiers = Application.Instance.CommonModifier is Keys.Application ? ModifierConvention.Apple : ModifierConvention.Standard,
         };

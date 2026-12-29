@@ -67,7 +67,7 @@ public sealed class HostRegistrationRule() : CompilationStartAnalyzer(Descriptor
 
         bool StaysRegistered(IInvocationOperation registration, IOperation provider, DataFlow flow) {
             ILookup<bool, SyntaxNode> returns = ContainingBody(registration)
-                .Descendants(static child => child is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).OfType<IReturnOperation>()
+                .Descendants(InSameFunction).OfType<IReturnOperation>()
                 .Select(static exit => exit.ReturnedValue).OfType<IOperation>()
                 .ToLookup(result => flow.ReachingDefinitions(result) is { IsEmpty: false } origins && origins.All(origin => IsOneOf(TargetSymbol(origin), successes)),
                     static result => result.Syntax);
@@ -120,7 +120,7 @@ public sealed class HostRegistrationRule() : CompilationStartAnalyzer(Descriptor
                 => operation is IInvocationOperation { IsVirtual: false, Instance: IInstanceReferenceOperation } call
                     && analysis.ContainingSymbol is IMethodSymbol { ContainingType: var type } method
                     && OverriddenMembersAndSelf(method).Any(member => IsOneOf(member, descriptions)) && BaseTypesAndSelf(type).Any(ancestor => IsOneOf(ancestor, customObjects))
-                    && !RhinoCommonSymbols.IsCaught(call)
+                    && !Catching(call).Any()
                     ? [Diagnostic.Create(Descriptors.UnusableRegistration, call.Syntax.GetLocation(), $"{type.Name}.{method.Name}",
                         call.Syntax, "reads the document copy of the object", "cannot add it because it asks for the description first")]
                     : []),

@@ -43,7 +43,6 @@ public sealed record GlyphRun {
     internal bool IsTab { get; private init; }
     internal int End => Start + Length;
 
-    private float Leading => ((Metrics.Descent - Metrics.Ascent) * (Style.LineHeight - 1f) + Metrics.Leading) / 2f;
     private Comparer<int> Order => Direction is TextDirection.RightToLeft ? s_descending : Comparer<int>.Default;
 
     // --- [DRAWING]
@@ -55,7 +54,10 @@ public sealed record GlyphRun {
         return SKTextBlob.CreatePositioned(MemoryMarshal.AsBytes(Glyphs.Span), SKTextEncoding.GlyphId, font, Positions.Span);
     }
 
-    internal (Seq<SKRect> Through, Seq<SKRect> Under) Lines(TextStyle style, SKTextBlob letters) {
+    internal (Seq<SKRect> Through, Seq<SKRect> Under) Lines(SKTextBlob letters, SKPoint origin) {
+        if (Source.IsNone)
+            return ([], []);
+        TextStyle style = Style.Stated;
         float end = Origin + Width;
         float hairline = float.Min(1f, Size / 10f);
         float thickness = float.Max(hairline, Metrics.UnderlineThickness ?? Size / 20f);
@@ -69,14 +71,16 @@ public sealed record GlyphRun {
                 UnderlineStyle.Thick => [Stroke(Origin, end, beneath, 2f * thickness)],
                 UnderlineStyle.Dashed => toSeq(Enumerable.Range(0, (int)float.Ceiling(Width / (4f * thickness))))
                     .Map(step => Origin + 4f * thickness * step)
-                    .Map(left => new SKRect(left, beneath - thickness / 2f, float.Min(end, left + 2f * thickness), beneath + thickness / 2f)).Strict(),
+                    .Map(left => Stroke(left, float.Min(end, left + 2f * thickness), beneath, thickness, extend: false)).Strict(),
                 UnderlineStyle.SkipInk => toSeq(((float[])[Origin, .. letters.GetIntercepts(beneath - thickness / 2f, beneath + thickness)
                         .Select((gap, index) => float.Clamp(gap - float.CosPi(index) * thickness, Origin, end)), end]).Chunk(2))
                     .Choose(segment => segment is [var start, var finish] && start < finish ? Some(Stroke(start, finish, beneath, thickness)) : None).Strict(),
             });
 
-        static SKRect Stroke(float start, float finish, float position, float weight)
-            => new(start - weight / 2f, position - weight / 2f, finish + weight / 2f, position + weight / 2f);
+        SKRect Stroke(float start, float finish, float position, float weight, bool extend = true) {
+            float cap = extend ? weight / 2f : 0f;
+            return new(start - cap + origin.X, position - weight / 2f + origin.Y, finish + cap + origin.X, position + weight / 2f + origin.Y);
+        }
     }
 
     // --- [MEASUREMENT]
@@ -85,12 +89,12 @@ public sealed record GlyphRun {
 
     internal float AdvanceTo(int offset) => (Carets.Span[offset - Start] - Carets.Span[0]) * (Direction is TextDirection.RightToLeft ? -1f : 1f);
 
-    internal static (float Baseline, float Height) Extent(IEnumerable<GlyphRun> runs, (float Baseline, float Height) fallback)
-        => runs.Aggregate(fallback, static (size, run) => {
-            float baseline = float.MaxNumber(size.Baseline, run.Leading - run.Metrics.Ascent + run.Rise);
-            float descent = float.MaxNumber(size.Height - size.Baseline, run.Leading + run.Metrics.Descent - run.Rise);
-            return (baseline, baseline + descent);
-        });
+    internal static (float Baseline, float Height) Extent(SKFontMetrics metrics, float lineHeight, float rise = 0f, (float Baseline, float Height) minimum = default) {
+        float leading = ((metrics.Descent - metrics.Ascent) * (lineHeight - 1f) + metrics.Leading) / 2f;
+        float baseline = float.MaxNumber(minimum.Baseline, leading - metrics.Ascent + rise);
+        float descent = float.MaxNumber(minimum.Height - minimum.Baseline, leading + metrics.Descent - rise);
+        return (baseline, baseline + descent);
+    }
 
     // --- [PIECES]
 

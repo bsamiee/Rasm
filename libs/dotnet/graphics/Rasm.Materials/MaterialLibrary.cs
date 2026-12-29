@@ -174,7 +174,7 @@ public abstract unsafe class MaterialLibrary : IDisposable {
            select (SurfaceTexture)kept;
 
     internal virtual void* Address(SurfaceTexture texture, PinnedMemory pins)
-        => texture is MemoryTexture held ? pins.Of<shading_texture_memory>(new[] { held.Memory }) : throw Foreign(texture);
+        => texture is MemoryTexture held ? pins.Of<shading_texture_memory>(held.Memory) : throw Foreign(texture);
 
     internal void* Address(Option<SurfaceTexture> texture, PinnedMemory pins) => (void*)texture.Map(held => (nint)Address(held, pins)).IfNone(0);
 

@@ -30,7 +30,7 @@ public enum ImageFacts {
 public sealed partial class ImageFormat {
     private const ImageFacts Described = ImageFacts.Density | ImageFacts.Created | ImageFacts.Software | ImageFacts.Fields;
     internal const ImageFacts Levelled = ImageFacts.LightLevels | ImageFacts.Mastering;
-    internal const int Quality = 95;
+    public const int Quality = 95;
 
     public static readonly ImageFormat Exr = new("exr", toSeq(OutputDepth.Items).Filter(static depth => depth.Levels.IsNone).Strict(),
         Described | ImageFacts.Alpha | ImageFacts.Unbounded | ImageFacts.Integers | ImageFacts.Color | ImageFacts.Window | ImageFacts.Layers);

@@ -37,22 +37,21 @@ internal static class BaseAdjustments {
     private const double ShortRadius = 30d;
     private const double LongRadius = 117d;
     private const double ArrowLength = 72d;
-    private const double ArrowWidth = 2.4d;
     private const double GripRadius = 4.6d;
     private const double GripStroke = 1.9d;
-    private static readonly ColorBinding s_ground = new Unicolour(ColourSpace.Rgb, 24d / 255d);
+    private static readonly ColorBinding s_ground = new Unicolour(ColourSpace.Rgb, 24d / byte.MaxValue);
     private static readonly ColorBinding s_casing = new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d, 0.4d);
     private static readonly ColorBinding s_white = new Unicolour(ColourSpace.Rgb, 1d);
-    private static readonly ColorBinding s_mist = new Unicolour(ColourSpace.Rgb, 236d / 255d, 206d / 255d, 186d / 255d);
-    private static readonly ColorBinding s_gold = new Unicolour(ColourSpace.Rgb, 1d, 236d / 255d, 200d / 255d);
+    private static readonly ColorBinding s_mist = new Unicolour(ColourSpace.Rgb, 236d / byte.MaxValue, 206d / byte.MaxValue, 186d / byte.MaxValue);
+    private static readonly ColorBinding s_gold = new Unicolour(ColourSpace.Rgb, 1d, 236d / byte.MaxValue, 200d / byte.MaxValue);
     private static readonly ColorBinding s_clear = new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d, 0d);
     private static readonly ColorBinding s_caught = ThemeKey.Of(static () => SmartTrackSettings.ActivePointColor);
     private static readonly TimingCurve s_motion = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(160d), PanelInterface.Move.Easing);
-    private static readonly Effect s_haze = Basis<Fog>() switch {
-        Effect<Fog> { State: Fog.Depth depth } fog => fog with { State = depth with { Density = depth.Density with { Value = 0f } } },
+    private static readonly Effect s_haze = Effect<Fog>.Basis switch {
+        { State: Fog.Depth depth } fog => fog with { State = depth with { Density = depth.Density with { Value = 0f } } },
         var fog => Fault.Of(FinishingReason.Missing, fog.Kind.Name).Throw<Effect>(),
     };
-    private static readonly Effect s_bloom = Basis<GlareScene>();
+    private static readonly Effect s_bloom = Effect<GlareScene>.Basis;
 
     // --- [SETTINGS]
 
@@ -101,14 +100,12 @@ internal static class BaseAdjustments {
         => Base(Property.Of(member).Under<GradingPrimary>(static grade => grade is GradingPrimary.Linear light ? Some(light) : None, static (_, light) => light), name);
 
     private static Property<Workspace, TValue> Base<T, TValue>(Property<T, TValue> setting, Option<string> name) where T : class, IEffect<T> where TValue : notnull {
-        Effect basis = Basis<T>();
+        Effect basis = Effect<T>.Basis;
         Property<Workspace, TValue> member = Prepared(Effect.Setting(setting), effect => effect.Plain && effect.Kind == basis.Kind, basis);
         return member with { Name = name.Map(static key => Wording.Write(LocalText.Culture, key)).IfNone(member.Name) };
     }
 
     private static bool IsHaze(Effect effect) => effect is Effect<Fog> { State: Fog.Depth, Plain: true };
-
-    private static Effect Basis<T>() where T : class, IEffect<T> => EffectCatalog.Standard.Kinds.First(static kind => kind is EffectKind<T>).First;
 
     private static Property<Workspace, TValue> Prepared<TValue>(Property<Effect, TValue> setting, Func<Effect, bool> matches, Effect basis, bool editsMix = false)
         where TValue : notnull
@@ -184,7 +181,7 @@ internal static class BaseAdjustments {
                 Readout = Some(Entry(mix, Scale.Percent.Notation)),
                 Style = part.Style.Combine(new WidgetStyle {
                     Stroke = Some<WidgetPaint>(s_gold), Width = Some<Scalar>(1.5d), Halo = Some<WidgetPaint>(s_casing),
-                    HaloWidth = 1.9d, PickboxRadius = 7d, Reveal = WidgetReveal.Always, Transition = s_motion,
+                    HaloWidth = GripStroke, PickboxRadius = 7d, Reveal = WidgetReveal.Always, Transition = s_motion,
                     States = HashMap((WidgetStyleState.Pressed, new WidgetStyle { Stroke = Some<WidgetPaint>(s_gold), Width = Some<Scalar>(2.8d), HaloWidth = 2.2d })),
                 }),
             }
@@ -246,7 +243,7 @@ internal static class BaseAdjustments {
                 Group = tip,
                 Shown = Some((1d - tip.In(WidgetStyleState.Hover)) * (1d - tip.In(WidgetStyleState.Pressed))),
                 Role = WidgetRole.Line,
-                Style = new WidgetStyle { Width = Some<Scalar>(ArrowWidth), Halo = Some<WidgetPaint>(s_casing), HaloWidth = GripStroke },
+                Style = new WidgetStyle { Width = Some<Scalar>(2.4d), Halo = Some<WidgetPaint>(s_casing), HaloWidth = GripStroke },
             }],
         };
     }
@@ -295,7 +292,7 @@ internal static class BaseAdjustments {
             Tooltip = neutral,
             Style = new WidgetStyle {
                 Reveal = WidgetReveal.Always, Opacity = Some(opacity), Width = Some<Scalar>(0d),
-                Stroke = Some<WidgetPaint>(new Unicolour(color.Configuration, ColourSpace.Rgb, color.Rgb.Tuple, 1d)),
+                Stroke = Some<WidgetPaint>(color.WithAlpha(1d)),
             },
         };
     }

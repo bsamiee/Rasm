@@ -49,7 +49,7 @@ internal sealed record ListRows<T>(CollectionView<T> Collection, CollectionRows<
 
         View Windowed(Func<View, Key, View> member)
             => Collection.Windowed(Rows, culture, (row, last) => member(Element(row, culture, separated: List.Separators && !last), row.Key),
-                (row, _) => Unfolded(row.Key) ? extent + row.Item.Face.Body.Count * context.Theme.Control * 2f : extent, extent) with {
+                (row, _) => Unfolded(row.Key) ? extent + row.Item.BodyHeight(context) : extent, extent) with {
                 Anchor = List.ScrollChosenIntoView ? Selection.Of(Collection.Chosen).Lead : None,
             };
     }

@@ -21,7 +21,7 @@ internal static class Contours {
 
     internal static Fin<PlannedOperation> Stated(Outlines outlines, Picture input, PixelExtent size, Func<Picture, Fin<IMTLTexture>> textures) {
         Seq<ContourLine> lines = outlines.Lines.Filter(static line => !line.Sources.IsEmpty).Map(line => outlines.Window.Fold(line, (held, window) => Within(held, window.Extent, new Rectangle(window.Origin, new Size(size.Width, size.Height))))).Strict();
-        return from deep in Fault.Unless(outlines.Depth.IsSome || lines.ForAll(static line => line.Taper.IsEmpty && line.World.IsNone), ImagingReason.Missing, nameof(outlines.Depth))
+        return from deep in Fault.Unless(outlines.Depth.IsSome || lines.ForAll(static line => line.Taper.IsNone && line.World.IsNone), ImagingReason.Missing, nameof(outlines.Depth))
                from seen in Fault.Unless(outlines.Lens.IsSome || lines.ForAll(static line => line.World.IsNone), ImagingReason.Missing, nameof(outlines.Lens))
                from chains in lines.IsEmpty ? Bare : lines.Traverse(Followed).As()
                from marks in lines.IsEmpty
@@ -49,7 +49,7 @@ internal static class Contours {
 
     private static float Widest(ContourLine line)
         => float.Max(line.Wobble.Magnitude, float.Min(MostSwell, line.Shares.Fold(line.Unevenness.IsSome ? MostSwell : 1f, static (held, share) => held * share.Magnitude)
-            * line.Taper.Map(static place => place.Share).Max(line.Taper.IsEmpty ? 1f : 0f)) * line.Width.Magnitude);
+            * line.Taper.Map(static held => held.Maximum).IfNone(1f)) * line.Width.Magnitude);
 
     private static unsafe imaging_contours Sheet(Outlines outlines, PixelExtent size, Seq<ContourLine> lines, Seq<FieldChain> chains, Seq<imaging_contour_mark> marks, PinnedMemory pins) {
         PixelExtent whole = outlines.Window.Map(static held => held.Extent).IfNone(size);
@@ -107,8 +107,7 @@ internal static class Contours {
     private static FieldGraph Widened(ContourLine line, imaging_contour_line stated) {
         Seq<Field> shares = [
             .. (line.Width with { Value = 1f }).Cons(line.Shares).Choose(static share => share.Followed),
-            .. Some(line.Taper).Filter(static taper => !taper.IsEmpty).Map(static taper => Field.Min(Field.Of(new field_ramp { past = field_repeat.continued, end = Vector3.UnitZ }), (float)taper[^1].Depth.Meters)
-                .Through([.. taper.Map(static place => ((float)place.Depth.Meters, place.Share))])).ToSeq(),
+            .. line.Taper.Map(static held => held.Field).ToSeq(),
             .. line.Unevenness.Filter(static held => held.Share > 0f).Map(static held => (Field.Of(held.Noise.Field(1f, held.Seed)) * held.Share + 1f).Through((0f, 0f), (MostSwell, MostSwell))).ToSeq(),
         ];
         return shares switch {

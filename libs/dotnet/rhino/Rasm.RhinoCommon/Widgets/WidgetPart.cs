@@ -18,6 +18,7 @@ public closed record PartFrame {
 
 public closed record PartInput {
     public sealed record Passive : PartInput;
+    internal static PartInput Idle { get; } = new Passive();
 
     public sealed record Press(StateEdit Run) : PartInput {
         public Option<Key> Key { get; init; }
@@ -43,14 +44,13 @@ public closed record PartInput {
 
 public sealed record WidgetPart(params Seq<Primitive> Primitives) {
     private static readonly PartFrame s_world = new PartFrame.Model(Plane.WorldXY);
-    private static readonly PartInput s_passive = new PartInput.Passive();
 
     public WidgetRole Role { get; init; } = WidgetRole.Trace;
     public Option<uint> Series { get; init; }
     public WidgetStyle Style { get; init; } = WidgetStyle.Empty;
     public PartFrame Frame { get; init; } = s_world;
     public Seq<PartMotion> Motions { get; init; }
-    public PartInput Input { get; init; } = s_passive;
+    public PartInput Input { get; init; } = PartInput.Idle;
     public Option<StateEdit> Secondary { get; init; }
     public Option<StateEdit> Click { get; init; }
     public Option<int> Rank { get; init; }
@@ -74,6 +74,20 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
 
     internal Seq<Bound> Fields
         => (toSeq(Primitives.OfType<Primitive.Label>().Select(static label => label.Readout)) + Readout.ToSeq()).Bind(static readout => readout.Fields);
+
+    internal bool Interactive => Input is not PartInput.Passive || Click.IsSome || Secondary.IsSome;
+    internal bool Scrollable => Step.IsSome || Scroll.IsSome || !Fields.IsEmpty;
+
+    internal WidgetPart Passive => this with {
+        Input = PartInput.Idle,
+        Secondary = None,
+        Click = None,
+        Step = None,
+        Scroll = None,
+        Tooltip = None,
+        FocusKey = None,
+        IsMenu = false,
+    };
 
     public static WidgetPart Anchored(Point3d at) => new() { Frame = new PartFrame.Model(new Plane(at, Vector3d.ZAxis)) };
 
@@ -135,14 +149,13 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
     internal Option<Key> Keyed
         => (Input is PartInput.Press press ? press.Key : None) || (Input.Held || Step).Map(static bound => bound.Key);
 
-    private Option<Key> Occurrence => HoverInstance || Group.Bind(static group => group.HoverInstance);
+    internal Option<Key> Occurrence => HoverInstance || Group.Bind(static group => group.Occurrence);
 
-    internal Option<Key> StableTarget
-        => FocusKey || (Keyed || (Scroll || Fields.Head).Map(static target => target.Key))
-            .Map(key => Occurrence.Map(instance => instance.Under(key)).IfNone(key)) || Occurrence;
+    internal Option<Key> StableTarget => FocusKey || Within(Keyed || (Scroll || Fields.Head).Map(static target => target.Key));
 
-    internal Option<Key> HoverKey
-        => (Keyed || Group.Bind(static group => group.Keyed)).Map(key => Occurrence.Map(part => part.Under(key)).IfNone(key)) || Occurrence;
+    internal Option<Key> HoverKey => Within(Keyed || Group.Bind(static group => group.Keyed));
+
+    private Option<Key> Within(Option<Key> target) => target.Map(key => Occurrence.Map(part => part.Under(key)).IfNone(key)) || Occurrence;
 
     internal bool SharesTarget(WidgetPart next)
         => Viewport == next.Viewport && FocusKey == next.FocusKey && StableTarget == next.StableTarget && Keyed == next.Keyed

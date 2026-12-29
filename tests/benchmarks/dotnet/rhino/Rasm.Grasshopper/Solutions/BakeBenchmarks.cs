@@ -34,7 +34,7 @@ public class BakeBenchmarks {
         _last = null;
         (_case, _scope) = RhinoBenchHost.OpenSession(
             from document in GrasshopperHost.Loaded >> RhinoBenchHost.HeadlessDocument
-            from populated in IO.lift(environment => DeterministicFixtures.PopulateScene(document, new SceneSpec(CurveCount: UnrelatedCurves), environment.Token)).OnMainThread
+            from populated in IO.lift(environment => new SceneSpec(CurveCount: UnrelatedCurves).Populate(document, environment.Token)).OnMainThread
             let revisions = Revisions(document)
             from original in revisions.Initial.Write
             let fixture = new BakeCase(document, original, revisions.Initial, revisions.Shifted)

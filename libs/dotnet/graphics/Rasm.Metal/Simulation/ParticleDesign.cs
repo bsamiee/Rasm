@@ -10,6 +10,7 @@ using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging.Volumes;
+using Rasm.Metal.Commands;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
 
@@ -135,12 +136,10 @@ public sealed record ParticleDesign {
         Seq<FollowingRecord> forces = Forces.Map(static force => force.Stated).Strict();
         return BoundFields.Of(renderer, Sources.Choose(static source => source.Region), sources + forces).Map(fields => new BoundScene((air, pins) => {
             (field_node[] followed, field_node[] births, field_node[] pushes) = (fields.Nodes(pins), fields.Nodes(sources, pins), fields.Nodes(forces, pins));
-            return (nint)pins.Of<simulation_particle_design>(new[] {
-                new simulation_particle_design {
-                    medium = Medium.Carrier, overflow = Overflow, flat = Flat ? 1u : 0u, seed = Seed, passing = BoundFields.Passing(fields.Shown),
-                    fields = pins.Of<field_node>(followed), field_count = (nuint)followed.Length, sources = pins.Of<field_node>(births), source_count = (nuint)births.Length,
-                    forces = pins.Of<field_node>(pushes), force_count = (nuint)pushes.Length, fluid = (simulation_fluid*)air,
-                },
+            return (nint)pins.Of<simulation_particle_design>(new simulation_particle_design {
+                medium = Medium.Carrier, overflow = Overflow, flat = Flat ? 1u : 0u, seed = Seed, passing = BoundFields.Passing(fields.Shown),
+                fields = pins.Of<field_node>(followed), field_count = (nuint)followed.Length, sources = pins.Of<field_node>(births), source_count = (nuint)births.Length,
+                forces = pins.Of<field_node>(pushes), force_count = (nuint)pushes.Length, fluid = (simulation_fluid*)air,
             });
         }));
     }
@@ -174,15 +173,7 @@ public sealed record ParticleView(Camera Camera) {
         };
 
     private unsafe KernelPlan Shown(BoundFields fields, Seq<FollowingRecord> looks, LivingParticles living, Solver<ParticleDesign> particles, NodaTime.Duration interval) {
-        return new KernelPlan(typeof(ParticleView).Assembly, SimulationNative.Export(nameof(SimulationNative.simulation_particle_sprites_plan)), Camera.Lens.Extent, () => {
-            PinnedMemory pins = new();
-            try {
-                return (Drawing(pins), pins);
-            } catch {
-                pins.Dispose();
-                throw;
-            }
-        }) {
+        return new KernelPlan(typeof(ParticleView).Assembly, SimulationNative.Export(nameof(SimulationNative.simulation_particle_sprites_plan)), Camera.Lens.Extent, () => PlannedOperation.Pinned(Drawing)) {
             ShaderResource = SimulationLibrary.ShaderResource,
             Reads = [
                 ((uint)simulation_particle_sprites_role.particles, living.Particles), ((uint)simulation_particle_sprites_role.homes, living.Homes),
@@ -195,16 +186,14 @@ public sealed record ParticleView(Camera Camera) {
 
         nint Drawing(PinnedMemory pins) {
             (field_node[] nodes, field_node[] rows) = (fields.Nodes(pins), fields.Nodes(looks, pins));
-            return (nint)pins.Of<simulation_particle_drawing>(new[] {
-                new simulation_particle_drawing {
-                    fields = pins.Of<field_node>(nodes), field_count = (nuint)nodes.Length, looks = pins.Of<field_node>(rows), look_count = (nuint)rows.Length, capacity = particles.Capacity, time = living.Time,
-                    sight = new simulation_particle_sight {
-                        domain = particles.Domain.Record, view = Camera.Metric(), opened = Opened.IfNone(Camera).Metric(), up = Vector3.UnitZ, froxels = Slices.Map(static slices => slices.Froxels).IfNone(default(effect_froxels)),
-                        sun = Sun.Map(static lamp => new shading_distant_light {
-                            direction = Vector3.Normalize(lamp.Direction), irradiance = lamp.Radiance * (float)(double.Pi * double.Pow(double.Sin((double)lamp.Radius.Radians), 2d)),
-                        }).IfNone(default(shading_distant_light)),
-                        dome = new shading_dome_light { above = Sky.Above, below = Sky.Below }, shutter = (float)Shutter.TotalSeconds, ahead = (float)Ahead.TotalSeconds, interval = (float)interval.TotalSeconds,
-                    },
+            return (nint)pins.Of<simulation_particle_drawing>(new simulation_particle_drawing {
+                fields = pins.Of<field_node>(nodes), field_count = (nuint)nodes.Length, looks = pins.Of<field_node>(rows), look_count = (nuint)rows.Length, capacity = particles.Capacity, time = living.Time,
+                sight = new simulation_particle_sight {
+                    domain = particles.Domain.Record, view = Camera.Metric(), opened = Opened.IfNone(Camera).Metric(), up = Vector3.UnitZ, froxels = Slices.Map(static slices => slices.Froxels).IfNone(default(effect_froxels)),
+                    sun = Sun.Map(static lamp => new shading_distant_light {
+                        direction = Vector3.Normalize(lamp.Direction), irradiance = lamp.Radiance * (float)(double.Pi * double.Pow(double.Sin((double)lamp.Radius.Radians), 2d)),
+                    }).IfNone(default(shading_distant_light)),
+                    dome = new shading_dome_light { above = Sky.Above, below = Sky.Below }, shutter = (float)Shutter.TotalSeconds, ahead = (float)Ahead.TotalSeconds, interval = (float)interval.TotalSeconds,
                 },
             });
         }

@@ -18,11 +18,9 @@ namespace MaterialStudio.Editing;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class JointEditor {
-    private const float Enlarged = 5f * 72f / 0.0254f;
+    private static readonly float s_enlarged = 5f * (float)UnitsNet.Length.FromMeters(1).DtpPoints.ToDouble();
     private const float Behind = 0.014f;
     private const float Proud = 0.006f;
-    private const double Usual = 0.01;
-    private const int Steps = 32;
     private static readonly ElementStyle s_unit = Filled(0.3f);
     private static readonly ElementStyle s_mortar = Filled(0.12f);
 
@@ -68,31 +66,29 @@ internal static class JointEditor {
 
     private static Seq<Row<MaterialDesign>> Edited(MaterialDesign design, MaterialControl<material_pointing> pointing) {
         MaterialControl<material_joint> joint = pointing.Control(static (ref held) => ref held.joint);
-        float width = Width(design);
+        float width = (float)UnitLayout.Of(design).Last.Bind(layout => layout.Beside.Member.Read(design)).Filter(static gap => gap > 0d).IfNone(0.01d);
         return [
             joint.Preset with { Name = "Shape" },
             (Row.Of(joint.Property) with { Name = "Section", Help = "Drag an edge to rake or slope the joint, and its middle to hollow or round it." }).Drawn(held => Drawn(held, width)),
         ];
     }
 
-    private static float Width(MaterialDesign design)
-        => (float)UnitLayout.Of(design).Last.Map(static layout => layout.Numbers.Beside).Filter(static width => width > 0d).IfNone(Usual);
-
     // --- [DRAWING]
 
     private static View Drawn(Bound<material_joint> value, float width) {
         float joint = width / 2f;
         float shown = 1.5f * joint;
+        int half = int.Max(1, (int)float.Ceiling(joint * s_enlarged));
         PlotPlane.Cartesian plane = new(AxisRange.Validated(-Behind, Proud).ThrowIfFail(), AxisRange.Validated(-shown, shown).ThrowIfFail());
         return new Interaction.Drag<material_joint>(value, Points(width)).Drawn(plane, [
             Unit(-shown, -joint), Unit(joint, shown),
             .. value.Value.Map(held => Closed(s_mortar, [
-                .. toSeq(Range(0, Steps + 1)).Map(step => 2f * step / Steps - 1f).Map(at => new Vector2(-held.Depth(at, width), at * joint)),
+                .. toSeq(Enumerable.Sequence(-half, half, 1)).Map(step => (float)step / half).Map(at => new Vector2(-held.Depth(at, width), at * joint)),
                 new Vector2(-Behind, joint), new Vector2(-Behind, -joint),
             ])).ToSeq(),
         ]) with {
-            Width = new Sizing.Fixed(new StyleLength((Behind + Proud) * Enlarged)),
-            Height = new Sizing.Fixed(new StyleLength(2f * shown * Enlarged)),
+            Width = new Sizing.Fixed(new StyleLength((Behind + Proud) * s_enlarged)),
+            Height = new Sizing.Fixed(new StyleLength(2f * shown * s_enlarged)),
             Accessibility = new() { Role = AccessibilityRole.Group, Label = value.Name },
         };
 

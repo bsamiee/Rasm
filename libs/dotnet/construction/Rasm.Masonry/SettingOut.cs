@@ -83,8 +83,8 @@ internal static class SettingOut {
         ];
     }
 
-    public static Seq<Complex> Arc(PlanarCircle circle, double from, double to)
-        => toSeq(Generate.LinearSpacedMap(49, from, to, angle => circle.Center + Complex.FromPolarCoordinates(circle.Radius, angle)));
+    private static Seq<Complex> Arc(PlanarCircle circle, double from, double to)
+        => new CircularArc(circle.Center, circle.At(from), to - from).Flattened(RingSection.Drawn);
 
     public static Mark Across(Complex left) => new Mark.Trace(left, -Complex.Conjugate(left)) { Line = MarkLine.Guide, Whole = true };
 

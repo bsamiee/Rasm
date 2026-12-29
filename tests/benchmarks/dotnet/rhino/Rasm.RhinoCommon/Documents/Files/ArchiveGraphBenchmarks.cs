@@ -21,7 +21,7 @@ public class ArchiveGraphBenchmarks : IDisposable {
         File3dm archive = new();
         _archive = archive;
         try {
-            _ = ArchiveFixtures.Populate(archive, Objects);
+            _ = Building.Populate(archive, Objects);
             _index = ArchiveGraph.Of(archive);
             _expected = Digest();
         } catch {

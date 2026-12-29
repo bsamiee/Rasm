@@ -186,8 +186,7 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
         return DocumentEvents.AttributesChanged.In(doc).Choose(args => args.RhinoObject.Id == id
                 ? Optional(args.OldAttributes).Map(before => Diff(before, args.NewAttributes))
                 : None)
-            + (DocumentEvents.ObjectAdded.In(doc) + DocumentEvents.ObjectDeleted.In(doc)
-                + DocumentEvents.ObjectUndeleted.In(doc))
+            + DocumentEvents.ObjectChanges(doc)
                 .Choose(args => args.ObjectId == id ? Some(Seq((Key: "", Kind: ChangeKind.Invalidated))) : None);
 
         Seq<(string Key, ChangeKind Kind)> Diff(ObjectAttributes before, ObjectAttributes after) {

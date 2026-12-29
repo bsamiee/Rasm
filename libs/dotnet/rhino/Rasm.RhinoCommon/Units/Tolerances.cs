@@ -28,17 +28,19 @@ public sealed partial class Tolerances {
 
     public Fin<Tolerances> Scaled(double factor) => Validated(Absolute * factor, Relative, Angle);
 
-    public bool Matches(Plane left, Plane right)
-        => Orthonormal(left) && Orthonormal(right) && left.Origin.DistanceTo(right.Origin) <= Absolute
+    internal double AccuracyAt(double length) => double.Min(Absolute, length * Relative);
+
+    public bool Matches(Plane left, Plane right) {
+        return Orthonormal(left) && Orthonormal(right) && left.Origin.DistanceTo(right.Origin) <= Absolute
             && Aligned(left.XAxis, right.XAxis) && Aligned(left.YAxis, right.YAxis);
 
-    private static bool Orthonormal(Plane plane)
-        => plane.Origin.IsValid && plane.XAxis.IsUnitVector && plane.YAxis.IsUnitVector && plane.ZAxis.IsUnitVector
-            && double.Abs(plane.XAxis * plane.YAxis) <= RhinoMath.SqrtEpsilon
-            && (Vector3d.CrossProduct(plane.XAxis, plane.YAxis) - plane.ZAxis).Length <= RhinoMath.SqrtEpsilon;
+        static bool Orthonormal(Plane plane)
+            => plane.Origin.IsValid && plane.XAxis.IsUnitVector && plane.YAxis.IsUnitVector && plane.ZAxis.IsUnitVector
+                && double.Abs(plane.XAxis * plane.YAxis) <= RhinoMath.SqrtEpsilon
+                && (Vector3d.CrossProduct(plane.XAxis, plane.YAxis) - plane.ZAxis).Length <= RhinoMath.SqrtEpsilon;
 
-    private bool Aligned(Vector3d left, Vector3d right)
-        => double.Atan2(Vector3d.CrossProduct(left, right).Length, left * right) <= Angle;
+        bool Aligned(Vector3d first, Vector3d second) => double.Atan2(Vector3d.CrossProduct(first, second).Length, first * second) <= Angle;
+    }
 }
 
 [SmartEnum]

@@ -76,8 +76,8 @@ internal static class SqliteStorage {
             var leaf => s_types.TryGetValue(leaf, out StrictType type) ? Some(type) : None,
         };
 
-    private static Seq<(Type Member, StrictType Type, Func<MappingSchema, MappingSchema> Registered)> Native(StrictType type, params ReadOnlySpan<Type> members)
-        => toSeq(members.ToArray()).Map(member => (Member: member, Type: type, Registered: new Func<MappingSchema, MappingSchema>(static schema => schema)));
+    private static Seq<(Type Member, StrictType Type, Func<MappingSchema, MappingSchema> Registered)> Native(StrictType type, params Seq<Type> members)
+        => members.Map(member => (Member: member, Type: type, Registered: new Func<MappingSchema, MappingSchema>(identity)));
 
     private static (Type Member, StrictType Type, Func<MappingSchema, MappingSchema> Registered) Stored<TValue, TBound, TRead>(StrictType type, Func<TValue, TBound> bind,
         Func<TRead, TValue> read) where TValue : notnull => (typeof(TValue), type, schema => schema.Stored(new SqlDataType(type.StorageType, typeof(TValue)), bind, read));

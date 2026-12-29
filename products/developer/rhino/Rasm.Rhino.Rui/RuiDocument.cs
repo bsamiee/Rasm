@@ -19,7 +19,7 @@ namespace Rasm.Rhino.Rui;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record RuiScript(Guid Id, Option<string> Text, Option<Macro> Macro, CommandPresentation Presentation);
+internal sealed record RuiScript(Guid Id, Option<(Macro Macro, string Text)> Command, CommandPresentation Presentation);
 
 internal sealed record RuiElement(XElement Element, HostPlatforms Scope, Seq<RuiScript> Scripts = default, Option<IconResource> Art = default) {
     internal static Seq<HostPlatforms> Hosts { get; } = toSeq(HostPlatforms.Items).Filter(static platform => platform != HostPlatforms.All).Strict();
@@ -53,24 +53,7 @@ internal sealed class RuiDocument(Guid plugInId, Assembly source) {
     internal Guid Id { get; } = plugInId;
     internal Option<IconResource> DefaultIcon { get; } = IconResource.PlugIn(source);
 
-    private readonly ILookup<string, (XName Locale, string Text)> _localized = (
-        from name in source.GetManifestResourceNames()
-        where name.Contains(".Localization.", StringComparison.Ordinal) && name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)
-        let segment = Path.GetExtension(Path.GetFileNameWithoutExtension(name)).TrimStart('.')
-        from culture in Try.lift(() => int.TryParse(segment, NumberStyles.None, CultureInfo.InvariantCulture, out int id)
-            ? CultureInfo.GetCultureInfo(id) : CultureInfo.GetCultureInfo(segment, predefinedOnly: true)).Run().ToOption().ToSeq()
-        let lcid = culture.LCID
-        where lcid != CultureInfo.InvariantCulture.LCID && lcid != s_english.LCID
-        let locale = Locale(lcid)
-        from stream in Optional(source.GetManifestResourceStream(name)).ToSeq()
-        from row in SuperEnumerable.Using(() => stream, static owned => XDocument.Load(owned).Descendants("RMASTRING"))
-        from english in Optional(row.Attribute("English")?.Value).ToSeq()
-        from local in Optional(row.Attribute("Localized")?.Value).ToSeq()
-        let parts = english.Split("[[", 2)
-        orderby lcid, parts.Length
-        select (Key: parts[0], Locale: locale, Text: local))
-        .DistinctBy(static row => (row.Key, row.Locale))
-        .ToLookup(static row => row.Key, static row => (row.Locale, row.Text), StringComparer.Ordinal);
+    private readonly Func<string, Seq<(XName Locale, string Text)>> _localized = Translations(source);
 
     private readonly HostPlatforms _target = RuiElement.Coverage(source.GetCustomAttributes<SupportedOSPlatformAttribute>()
         .SelectMany(os => RuiElement.Hosts.Filter(platform => os.PlatformName.StartsWith(platform.PlatformName, StringComparison.OrdinalIgnoreCase))));
@@ -79,21 +62,41 @@ internal sealed class RuiDocument(Guid plugInId, Assembly source) {
 
     private static XName Locale(int lcid) => string.Create(CultureInfo.InvariantCulture, $"locale_{lcid}");
 
+    private static Func<string, Seq<(XName Locale, string Text)>> Translations(Assembly source) {
+        Messages messages = Messages.Of(source);
+        ILookup<string, (XName Locale, string Text)> resources = (
+            from name in source.GetManifestResourceNames()
+            where name.Contains(".Localization.", StringComparison.Ordinal) && name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)
+            let segment = Path.GetExtension(Path.GetFileNameWithoutExtension(name)).TrimStart('.')
+            from culture in Try.lift(() => int.TryParse(segment, NumberStyles.None, CultureInfo.InvariantCulture, out int id)
+                ? CultureInfo.GetCultureInfo(id) : CultureInfo.GetCultureInfo(segment, predefinedOnly: true)).Run().ToOption().ToSeq()
+            let lcid = culture.LCID
+            where lcid != CultureInfo.InvariantCulture.LCID && lcid != s_english.LCID
+            let locale = Locale(lcid)
+            from stream in Optional(source.GetManifestResourceStream(name)).ToSeq()
+            from row in SuperEnumerable.Using(() => stream, static owned => XDocument.Load(owned).Descendants("RMASTRING"))
+            from english in Optional(row.Attribute("English")?.Value).ToSeq()
+            from local in Optional(row.Attribute("Localized")?.Value).ToSeq()
+            let parts = english.Split("[[", 2)
+            orderby lcid, parts.Length
+            select (Key: parts[0], Locale: locale, Text: local))
+            .ToLookup(static row => row.Key, static row => (row.Locale, row.Text), StringComparer.Ordinal);
+        Seq<(CultureInfo Language, XName Locale)> languages = Messages.Languages(source)
+            .Map(static language => (Language: language, Locale: Locale(CultureInfo.CreateSpecificCulture(language.Name).LCID))).Filter(static row => row.Locale != s_source).Strict();
+        return memo((string english) => (s_source, messages.Localized(s_english, english)).Cons(toSeq(
+            languages.Choose(row => messages.Pattern(row.Language, english).Map(text => (row.Locale, Text: text)))
+                .Concat(toSeq(resources[english])).DistinctBy(static row => row.Locale))).Strict());
+    }
+
     internal XElement Text(string element, string english)
-        => new(element, new XElement(s_source, English(english)), Localized(english).Map(static row => new XElement(row.Locale, row.Text)));
-
-    private string English(string text) => Messages.Of(source).Localized(s_english, text);
-
-    private Seq<(XName Locale, string Text)> Localized(string english)
-        => toSeq((from language in Messages.Languages(source)
-                  let locale = Locale(CultureInfo.CreateSpecificCulture(language.Name).LCID)
-                  where locale != s_source
-                  from text in Messages.Of(source).Pattern(language, english).ToSeq()
-                  select (Locale: locale, Text: text)).Concat(toSeq(_localized[english])).DistinctBy(static row => row.Locale)).Strict();
+        => new(element, _localized(english).Map(static row => new XElement(row.Locale, row.Text)));
 
     private Seq<XElement> Tooltip(CommandPresentation presentation) {
-        Seq<XElement> texts = Seq(s_source).Concat(toSeq((presentation.Help.ToSeq() + presentation.Notes).Bind(Localized).Map(static row => row.Locale).Distinct()))
-            .Choose(locale => presentation.Tooltip(english => Localized(english).Find(row => row.Locale == locale).Map(static row => row.Text).IfNone(() => English(english)))
+        Seq<XElement> texts = (presentation.Help.ToSeq() + presentation.Notes).Bind(_localized).Map(static row => row.Locale).Distinct()
+            .Choose(locale => presentation.Tooltip(english => {
+                Seq<(XName Locale, string Text)> rows = _localized(english);
+                return rows.Find(row => row.Locale == locale).IfNone(rows[0]).Text;
+            })
                 .Map(text => new XElement(locale, text))).Strict();
         return texts.IsEmpty ? [] : [new XElement("tooltip", texts), new XElement("help_text", texts)];
     }
@@ -135,12 +138,12 @@ internal sealed class RuiDocument(Guid plugInId, Assembly source) {
     // --- [MACROS]
 
     internal Fin<RuiScript> Script(Option<Macro> macro, CommandPresentation presentation)
-        => macro.Traverse(static held => held.Text).As().Map(text => new RuiScript(
+        => macro.Traverse(static held => held.Text.Map(text => (Macro: held, Text: text))).As().Map(command => new RuiScript(
             Uuid.NewNameBased(Id, "macro_item/" + string.Concat(
-                Seq(presentation.Name, text, presentation.Caption, presentation.Tooltip(identity).Map(static help => "/" + help),
+                Seq(presentation.Name, command.Map(static held => held.Text), presentation.Caption, presentation.Tooltip(identity).Map(static help => "/" + help),
                     presentation.Icon.Map(icon => IconId(icon).ToString("D")), presentation.Platforms.Key)
                 .Map(static part => part.Match(static field => string.Create(CultureInfo.InvariantCulture, $"{field.Length}:{field}"), static () => "0:")))),
-            text, macro, presentation));
+            command, presentation));
 
     private XElement MacroItem(RuiScript script) {
         CommandPresentation presentation = script.Presentation;
@@ -151,13 +154,13 @@ internal sealed class RuiDocument(Guid plugInId, Assembly source) {
             Tooltip(presentation),
             Text("button_text", presentation.Caption),
             Text("menu_text", presentation.Caption),
-            script.Text.Map(static text => new XElement("script", text)).ToSeq());
+            script.Command.Map(static command => new XElement("script", command.Text)).ToSeq());
     }
 
     private static Fin<Unit> Checked(Seq<CommandDefinition> registered, Seq<RuiScript> macros) {
         ILookup<string, CommandDefinition> commands = registered.ToLookup(static command => command.EnglishName, StringComparer.OrdinalIgnoreCase);
-        return macros.Choose(static held => held.Macro)
-            .Bind(static root => root.Chain)
+        return macros.Choose(static held => held.Command)
+            .Bind(static command => command.Macro.Chain)
             .Distinct()
             .Filter(static macro => macro.Definition.IsSome)
             .Traverse(macro =>

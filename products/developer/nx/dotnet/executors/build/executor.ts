@@ -38,7 +38,7 @@ const buildExecutor = executor.batch(
             Stream.flattenIterable,
             Stream.mergeEffect(
                 Effect.gen(function* () {
-                    const [maxCpuCount, analyzer, compilerPipe] = yield* Effect.all([MsbuildAnalyzer.maxCpuCount, Effect.cached(MsbuildAnalyzer.locateEvaluator(root)), MsbuildAnalyzer.startCompilerServer(root), restoreExecutor.prepare(context)]);
+                    const [maxCpuCount, analyzer, compilerPipe, { cli }] = yield* Effect.all([MsbuildAnalyzer.maxCpuCount, Effect.cached(MsbuildAnalyzer.locateEvaluator(root)), MsbuildAnalyzer.startCompilerServer(root), MsbuildAnalyzer.sdk(root), restoreExecutor.prepare(context)]);
                     const execute = Effect.fnUntraced(function* (group: Array.NonEmptyReadonlyArray<Member>) {
                         const fs = yield* FileSystem.FileSystem;
                         const {
@@ -80,7 +80,7 @@ const buildExecutor = executor.batch(
                                   return [solution, `-logger:Outcomes,${(yield* analyzer).binary}`, '-p:OnlyReferenceAndBuildProjectsEnabledInSolutionConfiguration=false'];
                               });
                         const command = [
-                            'dotnet',
+                            ...cli,
                             verb,
                             ...subject,
                             '-check',

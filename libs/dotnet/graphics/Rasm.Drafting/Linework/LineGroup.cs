@@ -25,7 +25,9 @@ public sealed record LineWidth : IComparable<LineWidth> {
 
     public UnitsNet.Length Width { get; }
 
-    public UnitsNet.Length MinimumGap => UnitMath.Max(Width * 2, UnitsNet.Length.FromMillimeters(0.7m));
+    public UnitsNet.Length MinimumGap => Spacing(Width);
+
+    internal static UnitsNet.Length Spacing(UnitsNet.Length width) => UnitMath.Max(width * 2, Width070.Width);
 
     [MethodShape]
     public static Fin<LineWidth> Validated(UnitsNet.Length width)
@@ -108,16 +110,19 @@ public sealed record LineGroup {
 
     // --- [ISO_128]
 
-    public static readonly LineGroup Group025 = Iso(LineWidth.Width013, LineWidth.Width018, LineWidth.Width025, LineWidth.Width050);
-    public static readonly LineGroup Group035 = Iso(LineWidth.Width018, LineWidth.Width025, LineWidth.Width035, LineWidth.Width070);
-    public static readonly LineGroup Group050 = Iso(LineWidth.Width025, LineWidth.Width035, LineWidth.Width050, LineWidth.Width100);
-    public static readonly LineGroup Group070 = Iso(LineWidth.Width035, LineWidth.Width050, LineWidth.Width070, LineWidth.Width140);
-    public static readonly LineGroup Group100 = Iso(LineWidth.Width050, LineWidth.Width070, LineWidth.Width100, LineWidth.Width200);
+    public static readonly LineGroup Group025 = Iso(LineWidth.Width025);
+    public static readonly LineGroup Group035 = Iso(LineWidth.Width035);
+    public static readonly LineGroup Group050 = Iso(LineWidth.Width050);
+    public static readonly LineGroup Group070 = Iso(LineWidth.Width070);
+    public static readonly LineGroup Group100 = Iso(LineWidth.Width100);
 
     public static Seq<LineGroup> Iso128 { get; } = [Group025, Group035, Group050, Group070, Group100];
 
-    private static LineGroup Iso(LineWidth narrow, LineWidth medium, LineWidth wide, LineWidth extraWide)
-        => new(narrow, narrow, medium, wide, extraWide) { Source = Publication.Iso128Part23.At("Table 2") };
+    private static LineGroup Iso(LineWidth wide) {
+        int at = LineWidth.Series.IndexOf(wide);
+        LineWidth narrow = LineWidth.Series[at - 2];
+        return new(narrow, narrow, LineWidth.Series[at - 1], wide, LineWidth.Series[at + 2]) { Source = Publication.Iso128Part23.At("Table 2") };
+    }
 
     // --- [UNITED_STATES]
 

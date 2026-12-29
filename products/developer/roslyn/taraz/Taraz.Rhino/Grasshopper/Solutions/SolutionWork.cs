@@ -11,7 +11,10 @@ namespace Taraz.Rhino.Grasshopper.Solutions;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class SolutionWork(CompilationStart host, RhinoCommonSymbols rhino, GrasshopperSymbols grasshopper) {
-    private sealed record Polling(ImmutableHashSet<ISymbol> Independent, ImmutableHashSet<ISymbol> Supplied);
+    private sealed record Polling(ImmutableHashSet<ISymbol> Independent, ImmutableHashSet<ISymbol> Supplied) {
+        internal bool Observes(CallGraph.Edge edge, ImmutableHashSet<Location> checks, ImmutableHashSet<Location> forwarded)
+            => checks.Contains(edge.Site) || edge.Bodies.Any(Independent.Contains) || (forwarded.Contains(edge.Site) && edge.Bodies.Any(Supplied.Contains));
+    }
 
     private readonly ImmutableArray<ISymbol> _operatorTypes = host.Members($"T:{typeof(ParallelEnumerable).FullName}", $"T:{typeof(Enumerable).FullName}");
 
@@ -35,6 +38,8 @@ internal sealed class SolutionWork(CompilationStart host, RhinoCommonSymbols rhi
 
     private readonly INamedTypeSymbol? _token = host.Type(typeof(CancellationToken));
 
+    private readonly INamedTypeSymbol? _task = host.Type(typeof(Task));
+
     private readonly ImmutableArray<ISymbol> _cancellableCalls = host.Members(
         $"O:{typeof(Task).FullName}.{nameof(Task.Wait)}", $"O:{typeof(Task).FullName}.{nameof(Task.Delay)}",
         $"O:{typeof(SemaphoreSlim).FullName}.{nameof(SemaphoreSlim.Wait)}", $"O:{typeof(SemaphoreSlim).FullName}.{nameof(SemaphoreSlim.WaitAsync)}");
@@ -49,12 +54,16 @@ internal sealed class SolutionWork(CompilationStart host, RhinoCommonSymbols rhi
 
     internal IEnumerable<Diagnostic> Find(
         CallGraph graph, ImmutableArray<Observation> facts, ImmutableArray<(ISymbol Solve, ImmutableArray<ISymbol> Bodies)> solutions, ImmutableHashSet<Location> headless, CancellationToken token) {
+        ImmutableHashSet<ISymbol> bodies = [with(SymbolEqualityComparer.Default), .. solutions.SelectMany(static solution => solution.Bodies)];
         ILookup<ISymbol, CallGraph.Edge> calls = (
-            from body in solutions.SelectMany(static solution => solution.Bodies).Distinct(SymbolEqualityComparer.Default)
+            from body in bodies
             from edge in graph.EdgesFrom(body, static _ => false)
             select (Body: body, Edge: edge)).ToLookup(static row => row.Body, static row => row.Edge, SymbolEqualityComparer.Default);
         ImmutableHashSet<Location> sites = [.. calls.SelectMany(static body => body).Select(static call => call.Site)];
-        ILookup<ISymbol, Location> loops = UncancelledLoops(facts, solutions, calls, sites, token);
+        ImmutableArray<Observation.Loop> loops = [.. facts.OfType<Observation.Loop>().Where(loop => bodies.Contains(loop.Body))];
+        ImmutableArray<Observation.TokenUse> uses = loops.IsEmpty ? [] : [.. facts.OfType<Observation.TokenUse>().Where(use => sites.Contains(use.Site))];
+        ILookup<ISymbol, Location> unobserved = (uses.IsEmpty ? loops : UncancelledLoops(loops, uses, solutions, calls, token))
+            .ToLookup(static loop => loop.Body, static loop => loop.Site, SymbolEqualityComparer.Default);
         return [
             .. from parallel in facts.OfType<Observation.ParallelCall>()
                where sites.Contains(parallel.Site)
@@ -65,7 +74,7 @@ internal sealed class SolutionWork(CompilationStart host, RhinoCommonSymbols rhi
                select Diagnostic.Create(Descriptors.SolveWrite, site, Reachability.Source(site, token), DisplayName(solution.Solve)),
             .. from solution in solutions
                from body in solution.Bodies
-               from loop in loops[body]
+               from loop in unobserved[body]
                select Diagnostic.Create(Descriptors.UncancelledSolve, loop, DisplayName(solution.Solve)),
         ];
     }
@@ -97,7 +106,7 @@ internal sealed class SolutionWork(CompilationStart host, RhinoCommonSymbols rhi
                 && ExplicitParent(check) is not ISimpleAssignmentOperation { Target: IDiscardOperation } => [(instance, null)],
             IInvocationOperation call when !IsSame(call.TargetMethod.ContainingType, _token) && !IsOneOf(call.TargetMethod, _linkedSources)
                 && (IsInSource(call.TargetMethod) || ObservesCancellation(call))
-                => from argument in CallGraph.Arguments(operation)
+                => from argument in call.Arguments
                    where !argument.IsImplicit && IsSame(argument.Parameter?.Type, _token)
                    select (argument.Value, IsInSource(call.TargetMethod) && argument.Parameter is { } parameter ? OriginalDeclaration(parameter) : null),
             _ => [],
@@ -105,8 +114,7 @@ internal sealed class SolutionWork(CompilationStart host, RhinoCommonSymbols rhi
 
     private bool ObservesCancellation(IInvocationOperation call)
         => (IsOneOf(call.TargetMethod, _cancellableCalls) || IsOneOf(call.TargetMethod, rhino.ParallelLoops))
-        && (call.Type is not INamedTypeSymbol type || (!IsSame(type, host.Type(typeof(Task))) && !IsSame(type, host.Type(typeof(Task<>))))
-            || FirstAncestor<IAwaitOperation>(call, awaited => awaited.Operation.DescendantsAndSelf().Contains(call)) is not null);
+        && (!InheritsFrom(call.Type, _task) || IsInside<IAwaitOperation>(call));
 
     private ImmutableHashSet<ISymbol> TokenOrigins(IOperation value, DataFlow flow, ImmutableHashSet<IOperation> visited) {
         ImmutableHashSet<ISymbol> empty = ImmutableHashSet<ISymbol>.Empty.WithComparer(DeclarationComparer.s_shared);
@@ -114,9 +122,8 @@ internal sealed class SolutionWork(CompilationStart host, RhinoCommonSymbols rhi
                 step => step is IPropertyReferenceOperation { Instance: var source } read && IsOneOf(read.Property, _sourceTokens) ? source : null)
             .Select(origin => origin switch {
                 IInvocationOperation link when IsOneOf(link.TargetMethod, _linkedSources) => empty.Union(
-                    from argument in link.Arguments
-                    let input = SkipConversions(argument.Value)
-                    from token in IsSame(input.Type, _token) ? [input] : RhinoCommonSymbols.InitializedElements(input)
+                    from token in CallGraph.ExpandedArguments(link)
+                    where IsSame(token.Type, _token)
                     from source in TokenOrigins(token, flow, visited.Add(value))
                     select source),
                 _ when (Variable(origin) ?? TargetSymbol(origin)) is { } source && (source is IParameterSymbol || IsOneOf(source, grasshopper.Tokens))
@@ -125,10 +132,9 @@ internal sealed class SolutionWork(CompilationStart host, RhinoCommonSymbols rhi
             }).Aggregate((ImmutableHashSet<ISymbol>?)null, static (common, path) => common is null ? path : common.Intersect(path)) ?? empty;
     }
 
-    private ILookup<ISymbol, Location> UncancelledLoops(
-        ImmutableArray<Observation> facts, ImmutableArray<(ISymbol Solve, ImmutableArray<ISymbol> Bodies)> solutions,
-        ILookup<ISymbol, CallGraph.Edge> calls, ImmutableHashSet<Location> sites, CancellationToken token) {
-        ImmutableArray<Observation.TokenUse> uses = [.. facts.OfType<Observation.TokenUse>().Where(use => sites.Contains(use.Site))];
+    private IEnumerable<Observation.Loop> UncancelledLoops(
+        ImmutableArray<Observation.Loop> loops, ImmutableArray<Observation.TokenUse> uses, ImmutableArray<(ISymbol Solve, ImmutableArray<ISymbol> Bodies)> solutions,
+        ILookup<ISymbol, CallGraph.Edge> calls, CancellationToken token) {
         ILookup<ISymbol?, ISymbol> sources = uses.ToLookup(static use => use.Parameter, static use => use.Source, SymbolEqualityComparer.Default);
         ILookup<ISymbol, ISymbol?> parameters = uses.ToLookup(static use => use.Source, static use => use.Parameter, SymbolEqualityComparer.Default);
         ImmutableHashSet<ISymbol> observed = [with(SymbolEqualityComparer.Default), .. TraverseBreadthFirst(sources[null], source => sources[source], SymbolEqualityComparer.Default)];
@@ -145,16 +151,15 @@ internal sealed class SolutionWork(CompilationStart host, RhinoCommonSymbols rhi
         ImmutableHashSet<Location> direct = [.. checks.Where(use => use.Parameter is null && supplied.Contains(use.Source)).Select(static use => use.Site)];
         ImmutableHashSet<Location> forwarded = [.. checks.Where(static use => use.Parameter is not null).Select(static use => use.Site)];
         ImmutableHashSet<Location> observedInBody = [.. checks.Where(static use => use.Parameter is null).Select(static use => use.Site)];
-        (ImmutableHashSet<ISymbol> independent, ImmutableHashSet<ISymbol> dependent) = PollingMethods(calls, direct, forwarded, observedInBody, token);
-        return (from loop in facts.OfType<Observation.Loop>()
-                let inspections = calls[loop.Body].Where(edge => edge.Site.SourceTree == loop.Syntax.SyntaxTree && loop.Syntax.Span.Contains(edge.Site.SourceSpan)
-                    && (observedInBody.Contains(edge.Site) || edge.Bodies.Any(independent.Contains)
-                        || (forwarded.Contains(edge.Site) && edge.Bodies.Any(dependent.Contains)))).Select(static edge => edge.Site).ToImmutableHashSet()
-                where inspections.IsEmpty || RepeatsWithoutCancellation(loop, inspections, token)
-                select loop).ToLookup(static loop => loop.Body, static loop => loop.Site, SymbolEqualityComparer.Default);
+        Polling polling = PollingMethods(calls, direct, forwarded, observedInBody, token);
+        return from loop in loops
+               let inspections = calls[loop.Body].Where(edge => edge.Site.SourceTree == loop.Syntax.SyntaxTree && loop.Syntax.Span.Contains(edge.Site.SourceSpan)
+                   && polling.Observes(edge, observedInBody, forwarded)).Select(static edge => edge.Site).ToImmutableHashSet()
+               where inspections.IsEmpty || RepeatsWithoutCancellation(loop, inspections, token)
+               select loop;
     }
 
-    private (ImmutableHashSet<ISymbol> Independent, ImmutableHashSet<ISymbol> Supplied) PollingMethods(ILookup<ISymbol, CallGraph.Edge> calls,
+    private Polling PollingMethods(ILookup<ISymbol, CallGraph.Edge> calls,
         ImmutableHashSet<Location> direct, ImmutableHashSet<Location> forwarded, ImmutableHashSet<Location> observed, CancellationToken token) {
         ILookup<ISymbol, (IMethodBodyOperation Body, DataFlow Flow)> bodies = (
             from callers in calls
@@ -166,19 +171,17 @@ internal sealed class SolutionWork(CompilationStart host, RhinoCommonSymbols rhi
             .ToLookup(static row => row.Owner, static row => row.Method, SymbolEqualityComparer.Default);
 
         ImmutableHashSet<ISymbol> empty = ImmutableHashSet<ISymbol>.Empty.WithComparer(SymbolEqualityComparer.Default);
-        Polling result = Iterate(new Polling(empty, empty), known => {
+        return Iterate(new Polling(empty, empty), known => {
             ImmutableHashSet<ISymbol> Expand(ImmutableHashSet<ISymbol> present, ImmutableHashSet<Location> checks)
                 => present.Union(from method in bodies
                                  where !present.Contains(method.Key)
-                                 let sites = calls[method.Key].Where(edge => checks.Contains(edge.Site) || edge.Bodies.Any(known.Independent.Contains)
-                                     || (forwarded.Contains(edge.Site) && edge.Bodies.Any(known.Supplied.Contains))).Select(static edge => edge.Site).ToImmutableHashSet()
+                                 let sites = calls[method.Key].Where(edge => known.Observes(edge, checks, forwarded)).Select(static edge => edge.Site).ToImmutableHashSet()
                                  where !sites.IsEmpty && method.Any(body => body.Flow.Before(body.Body, step => step is IInvocationOperation
                                      && sites.Contains(step.Syntax.GetLocation())) is ( { IsEmpty: false }, false))
                                  select method.Key);
             Polling next = new(Expand(known.Independent, direct), Expand(known.Supplied, observed));
             return next.Independent.Count == known.Independent.Count && next.Supplied.Count == known.Supplied.Count ? null : next;
         }).Last();
-        return (result.Independent, result.Supplied);
     }
 
     private bool RepeatsWithoutCancellation(Observation.Loop loop, ImmutableHashSet<Location> inspections, CancellationToken token) {
@@ -195,7 +198,7 @@ internal sealed class SolutionWork(CompilationStart host, RhinoCommonSymbols rhi
             IWhileLoopOperation { Condition: { } condition } => condition,
             IForLoopOperation { Condition: { } condition } => condition,
             _ => loop.Body,
-        }).DescendantsAndSelf(static step => step is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).FirstOrDefault(static step => step.ChildOperations.Count is 0);
+        }).DescendantsAndSelf(InSameFunction).FirstOrDefault(static step => step.ChildOperations.Count is 0);
 
     // --- [LOOPS]
 
@@ -208,7 +211,7 @@ internal sealed class SolutionWork(CompilationStart host, RhinoCommonSymbols rhi
             },
             IForLoopOperation {
                 Before: [IVariableDeclarationGroupOperation { Declarations: [IVariableDeclarationOperation { Declarators: [var counter] }] }],
-                Condition: IBinaryOperation { OperatorMethod: null, LeftOperand: ILocalReferenceOperation left, RightOperand.ConstantValue: { HasValue: true, Value: int limit } } test,
+                Condition: IBinaryOperation { OperatorMethod: null, LeftOperand: ILocalReferenceOperation left, RightOperand.ConstantValue.Value: int limit } test,
                 AtLoopBottom: [IExpressionStatementOperation { Operation: var update }],
             } when counter.Symbol.Type.SpecialType is SpecialType.System_Int32 && counter.Initializer?.Value.ConstantValue.HasValue is true
                 && IsSame(left.Local, counter.Symbol) && !loop.Body.DescendantsAndSelf().SelectMany(AssignedVariables).Any(variable => IsSame(variable, counter.Symbol))
@@ -226,10 +229,10 @@ internal sealed class SolutionWork(CompilationStart host, RhinoCommonSymbols rhi
         => update switch {
             IIncrementOrDecrementOperation { OperatorMethod: null, Kind: var kind, Target: var target } when IsSame(Variable(target), counter)
                 => kind is OperationKind.Increment ? 1L : -1L,
-            ICompoundAssignmentOperation { OperatorMethod: null, OperatorKind: BinaryOperatorKind.Add, Target: var target, Value.ConstantValue: { HasValue: true, Value: int step } }
-                when IsSame(Variable(target), counter) => step,
-            ICompoundAssignmentOperation { OperatorMethod: null, OperatorKind: BinaryOperatorKind.Subtract, Target: var target, Value.ConstantValue: { HasValue: true, Value: int step } }
-                when IsSame(Variable(target), counter) => -(long)step,
+            ICompoundAssignmentOperation {
+                OperatorMethod: null, OperatorKind: (BinaryOperatorKind.Add or BinaryOperatorKind.Subtract) and var kind,
+                Target: var target, Value.ConstantValue.Value: int step
+            } when IsSame(Variable(target), counter) => kind is BinaryOperatorKind.Add ? step : -(long)step,
             _ => 0L,
         };
 }

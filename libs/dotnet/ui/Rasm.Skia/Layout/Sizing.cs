@@ -108,4 +108,6 @@ public sealed record BoxSizing(Sizing Width, Sizing Height) {
     internal static BoxSizing Fixed(SKSize size) => new(new Sizing.Fixed(new StyleLength(size.Width)), new Sizing.Fixed(new StyleLength(size.Height)));
 }
 
-public sealed record TrackSpan(int Columns, int Rows);
+public sealed record TrackSpan(int Columns, int Rows) {
+    internal static TrackSpan Single { get; } = new(1, 1);
+}

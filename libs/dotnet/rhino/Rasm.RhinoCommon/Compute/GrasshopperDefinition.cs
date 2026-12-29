@@ -9,15 +9,12 @@ namespace Rasm.RhinoCommon.Compute;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal enum ValueFormat {
-    Json = 0,
-    Archive = 1,
-}
+internal enum ValueFormat { Json = 0, Archive = 1 }
 
-internal sealed record ArchiveWire(string? Data = null);
+internal sealed record ArchiveWire(ReadOnlyMemory<byte>? Data = null);
 
 internal sealed record SolveWire(
-    string? Algo = null,
+    byte[]? Algo = null,
     string? Pointer = null,
     string? FileName = null,
     double AbsoluteTolerance = 0d,
@@ -91,7 +88,7 @@ public sealed record GrasshopperDefinition {
     // --- [READING]
 
     public static ComputeCall<GrasshopperDefinition> Read(ReadOnlyMemory<byte> file, Option<string> fileName = default)
-        => Read(new SolveWire(Algo: Convert.ToBase64String(file.Span), FileName: fileName.ValueUnsafe()));
+        => Read(new SolveWire(Algo: file.ToArray(), FileName: fileName.ValueUnsafe()));
 
     public static ComputeCall<GrasshopperDefinition> Read(string pointer, Option<string> fileName = default) => Read(new SolveWire(Pointer: pointer, FileName: fileName.ValueUnsafe()));
 
@@ -125,7 +122,7 @@ public sealed record GrasshopperDefinition {
 
     public ComputeCall<DefinitionResult> Solve(SolveContext context, ReadOnlyMemory<byte> archive)
         => Solve(context, 0, _ => Fault.Unless(TakesArchives, RhinoReason.Unsupported, _source.FileName)
-            .Map(_ => new SolveWire(DataFormat: ValueFormat.Archive, Archive: archive.IsEmpty ? null : new ArchiveWire(Convert.ToBase64String(archive.Span)))));
+            .Map(_ => new SolveWire(DataFormat: ValueFormat.Archive, Archive: archive.IsEmpty ? null : new ArchiveWire(archive))));
 
     private ComputeCall<DefinitionResult> Solve(SolveContext context, int release, Func<int, Fin<SolveWire>> given)
         => new(
@@ -154,8 +151,7 @@ public sealed record GrasshopperDefinition {
         => from wire in ComputeJson.Read<SolveWire>(answer)
            from trees in Calls.Each(toSeq(wire.Values ?? []), static (tree, _) => GrasshopperTree.Read(tree).Map(read => (tree.ParamName, read)))
            from unique in Conversions.Unique(trees, static tree => tree.ParamName, StringComparer.Ordinal)
-           from archive in (wire.Values is { Length: > 0 } ? None : Conversions.Present(wire.Archive?.Data))
-               .Traverse(static data => Try.lift(() => (ReadOnlyMemory<byte>)Convert.FromBase64String(data)).Run()).As()
+           let archive = wire is { Values: not { Length: > 0 }, Archive.Data: { Length: > 0 } data } ? Some(data) : Option<ReadOnlyMemory<byte>>.None
            let solved = new DefinitionResult(toMap(unique), archive, toSeq(wire.Warnings ?? []), toSeq(wire.Errors ?? []),
                toSeq(Conversions.Unset(timing).Split(',')).Choose(static entry => NameValueWithParametersHeaderValue.TryParse(entry, out NameValueWithParametersHeaderValue? metric)
                    ? toSeq(metric.Parameters).Find(static held => string.Equals(held.Name, "dur", StringComparison.OrdinalIgnoreCase))

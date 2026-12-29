@@ -39,20 +39,20 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
 
     public static PixelReader Mapped(PixelExtent extent, PixelContent content, Func<ReadOnlySpan2D<float>> samples)
         => Declared(extent, content) with {
-            Read = region => IO.lift(() => PixelExtent.Validated(region.Width, region.Height).Bind(size => {
+            Read = region => IO.lift(() => PixelExtent.Validated(region.Width, region.Height).Bind(Fin<PixelFrame> (size) => {
                 ReadOnlySpan2D<float> source = samples();
                 int lanes = source.Width / extent.Width;
-                return Fault.Unless(source.Height >= extent.Height && lanes is >= 1 and <= 4, ImagingReason.Mismatch, (source.Width, source.Height, extent))
-                    .Map(_ => new PixelFrame(region.Location, size, extent, content, block => Lanes(samples(), lanes, region, block)));
+                if (source.Height < extent.Height || lanes is < 1 or > 4)
+                    return Fault.Of(ImagingReason.Mismatch, (source.Width, source.Height, extent));
+
+                (PixelFrame frame, Memory2D<Vector4> pixels) = PixelFrame.Blank(region.Location, size, extent, content);
+                pixels.Span.Fill(Vector4.UnitW);
+                for (int row = 0; row < size.Height; row++)
+                    source.GetRowSpan(region.Y + row).Slice(region.X * lanes, size.Width * lanes).AsSpan2D(size.Width, lanes)
+                        .CopyTo(MemoryMarshal.Cast<Vector4, float>(pixels.Span.GetRowSpan(row)).AsSpan2D(size.Width, 4)[.., ..lanes]);
+                return frame;
             })),
         };
-
-    private static void Lanes(ReadOnlySpan2D<float> source, int lanes, Rectangle region, Span<float> block) {
-        MemoryMarshal.Cast<float, Vector4>(block).Fill(Vector4.UnitW);
-        for (int row = 0; row < region.Height; row++)
-            source.GetRowSpan(region.Y + row).Slice(region.X * lanes, region.Width * lanes).AsSpan2D(region.Width, lanes)
-                .CopyTo(block.Slice(4 * row * region.Width, 4 * region.Width).AsSpan2D(region.Width, 4)[.., ..lanes]);
-    }
 
     public static Seq<PixelReader> Together(PixelExtent extent, Rectangle window, Seq<PixelContent> contents, Func<Rectangle, IO<Seq<PixelFrame>>> read) {
         Atom<Option<(Rectangle Region, Seq<PixelFrame> Frames)>> latest = Atom(Option<(Rectangle Region, Seq<PixelFrame> Frames)>.None);
@@ -129,12 +129,12 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
         (int columns, int rows) = (int.Clamp(most, 1, Extent.Width / held), int.Clamp(most, 1, Extent.Height / held));
         return from whole in IO.lift(Fault.Unless(Fills && !Integers, ImagingReason.Unsupported, (Window, Integers)))
                from sheet in IO.lift(PixelExtent.Validated(columns * held, rows * held))
-               from drawn in PixelFrame.Filled(sheet, Content, pixels => toSeq(Enumerable.Range(0, columns * rows)).IterM(cell =>
-                   Cut(new Rectangle(Place(cell % columns, columns, Extent.Width), Place(cell / columns, rows, Extent.Height), held, held)).Bind(square => IO.lift(() =>
-                       square.View.Span.CopyTo(pixels.Span.Slice(cell / columns * held, cell % columns * held, held, held))))))
+               from drawn in PixelFrame.Filled(sheet, Content, pixels => toSeq(Enumerable.Range(0, columns * rows)).IterM(cell => {
+                   (int row, int column) = int.DivRem(cell, columns);
+                   Rectangle area = new(PixelExtent.Center(column, columns, Extent.Width - held), PixelExtent.Center(row, rows, Extent.Height - held), held, held);
+                   return Cut(area).Bind(square => IO.lift(() => square.View.Span.CopyTo(pixels.Span.Slice(row * held, column * held, held, held))));
+               }))
                select drawn;
-
-        int Place(int at, int count, int length) => (int)((2L * at + 1L) * (length - held) / (2L * count));
     }
 
     private readonly struct Averaging(PixelFrame source, PixelExtent size, Rectangle region, Memory2D<Vector4> pixels) : IAction {
@@ -168,13 +168,11 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
 
     private readonly struct Picking(PixelFrame source, PixelExtent size, Rectangle region, Memory2D<Vector4> pixels) : IAction {
         public void Invoke(int i) {
-            ReadOnlySpan<Vector4> row = source.View.Span.GetRowSpan(Middle(region.Y + i, source.Extent.Height, size.Height) - source.Origin.Y);
+            ReadOnlySpan<Vector4> row = source.View.Span.GetRowSpan(PixelExtent.Center(region.Y + i, size.Height, source.Extent.Height) - source.Origin.Y);
             Span<Vector4> line = pixels.Span.GetRowSpan(i);
             for (int x = 0; x < line.Length; x++)
-                line[x] = row[Middle(region.X + x, source.Extent.Width, size.Width) - source.Origin.X];
+                line[x] = row[PixelExtent.Center(region.X + x, size.Width, source.Extent.Width) - source.Origin.X];
         }
-
-        private static int Middle(int at, int full, int size) => (int)((2L * at + 1L) * full / (2L * size));
     }
 
     internal (PixelReader Pixels, IO<FileMetadata> Metadata) Metered(FileMetadata stated) => Content.Encoding.Map(static encoding => encoding.Transfer)

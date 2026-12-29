@@ -35,7 +35,7 @@ internal sealed class LanguageExtSymbols(CompilationStart host, INamedTypeSymbol
     private readonly INamedTypeSymbol? _fail = Type(host, prelude, "T:LanguageExt.Fail`1");
     private readonly ImmutableArray<ISymbol> _cleanups = host.Members(MemberRole.Cleanup);
 
-    internal LanguageExtSymbols(CompilationStart host) : this(host, host.Type("T:LanguageExt.Prelude")) { }
+    internal static LanguageExtSymbols For(CompilationStart host) => host.Table(static start => new LanguageExtSymbols(start, start.Type("T:LanguageExt.Prelude")));
 
     internal INamedTypeSymbol? Prelude { get; } = prelude;
 

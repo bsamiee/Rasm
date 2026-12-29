@@ -64,13 +64,13 @@ file sealed class StateSymbols(CompilationStart host, RhinoCommonSymbols sdk) {
         IEnumerable<IMethodSymbol> Called(IMethodSymbol body)
             => (body.PartialImplementationPart ?? body).DeclaringSyntaxReferences
                 .SelectMany(declaration => host.Operation(declaration.GetSyntax(token), token)?
-                    .Descendants(static step => step is not (IAnonymousFunctionOperation or ILocalFunctionOperation)) ?? [])
+                    .Descendants(InSameFunction) ?? [])
                 .OfType<IInvocationOperation>().Select(static call => call.TargetMethod);
     }
 
     internal static bool IsSettledOutside(IOperation edit, DataFlow flow, Func<IOperation, bool> settles)
         => CallGraph.EnclosingFunction(edit) switch {
-            ILocalFunctionOperation local when local.Parent is { } parent => ContainingBody(parent).Descendants(static step => step is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
+            ILocalFunctionOperation local when local.Parent is { } parent => ContainingBody(parent).Descendants(InSameFunction)
                 .OfType<IInvocationOperation>().Where(call => IsSame(call.TargetMethod, local.Symbol)).ToImmutableArray() is { IsEmpty: false } calls
                 && calls.All(call => !flow.Exits(call, settles)),
             IAnonymousFunctionOperation lambda when ExplicitParent(lambda) is IDelegateCreationOperation creation

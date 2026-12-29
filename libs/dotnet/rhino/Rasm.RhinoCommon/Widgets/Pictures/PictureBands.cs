@@ -25,7 +25,8 @@ public sealed record PictureBand(Key Id, string Label, Fin<IO<Unit>> Pick) {
 
 public sealed record PictureBands(Key Key, CameraView Camera, Seq<PictureBand> Bands) {
     private static readonly TimingCurve.Eased s_fill = new(NodaTime.Duration.FromMilliseconds(300), Easing.Validated(0.22d, 0.8d, 0.24d, 1d).ThrowIfFail());
-    private static readonly TimingCurve s_follow = new TimingCurve.Decay(NodaTime.Duration.FromSeconds(double.Log(0.5d) / (60d * double.Log(0.8d))));
+    public Option<TimingCurve> Follow { get; init; }
+    public Fraction MinimumFocus { get; init; } = Fraction.Clamped(0.34f);
 
     public (string Loading, string Failed) Unavailable { get; init; } = (LocalText.Of("Loading").Local, LocalText.Of("Unavailable").Local);
 
@@ -40,7 +41,7 @@ public sealed record PictureBands(Key Key, CameraView Camera, Seq<PictureBand> B
     public static IO<Unit> Filled(TimeProvider clock, MotionLevel motion)
         => when(motion == MotionLevel.Full, IO.lift(clock.GetTimestamp).Bind(start => MainLoop.Continuous(
             repeatUntil(MainLoop.Turn.Bind(_ => IO.lift(() => clock.GetElapsedTime(start) >= s_fill.Length.ToTimeSpan())), static done => done)
-                .Map(static _ => unit)))).As();
+                .Map(unit)))).As();
 
     public Option<Widget> In<TState>(WidgetState<TState> state) where TState : notnull
         => from theme in state.Theme.Filter(_ => !Bands.IsEmpty)
@@ -55,9 +56,9 @@ public sealed record PictureBands(Key Key, CameraView Camera, Seq<PictureBand> B
         Option<Key> hover = state.Hovered.Filter(key => Filling.IsNone && Bands.Exists(band => band.Id == key && band.Pick.IsSucc));
         TrackPartition target = (Filling | hover)
             .Bind(id => Bands.Map(static (band, slot) => (band.Id, Slot: slot)).Find(item => item.Id == id))
-            .Map(item => TrackPartition.Focused(Bands.Count, item.Slot, Filling.IsSome ? Fraction.MaxValue : Fraction.Clamped(float.Max(0.34f, 2f / (Bands.Count + 1)))))
+            .Map(item => TrackPartition.Focused(Bands.Count, item.Slot, Filling.IsSome ? Fraction.MaxValue : Fraction.Clamped(float.Max((float)MinimumFocus, 2f / (Bands.Count + 1)))))
             .IfNone(() => TrackPartition.Equal(Bands.Count));
-        TrackPartition layout = state.Sampled(Key, target, Filling.IsSome ? s_fill : s_follow);
+        TrackPartition layout = state.Sampled(Key, target, Filling.IsSome ? s_fill : Follow.IfNone(theme.Timing.Move));
         Option<(float Origin, float Width, float Scale)> frame =
             from over in Over
             from window in over.Viewer.VisibleWindow(Camera, over.Tolerance)
@@ -66,11 +67,12 @@ public sealed record PictureBands(Key Key, CameraView Camera, Seq<PictureBand> B
             let width = pixels * ((float)window.High.X - (float)window.Low.X)
             where width is > 0f and < float.PositiveInfinity
             select (pixels * (float)window.Low.X, width, scale);
-        Seq<(PictureBand Band, float Left, float Right)> spans = Bands.Zip(
+        Seq<(PictureBand Band, float Left, float Right, Fin<PartInput> Input)> spans = Bands.Zip(
             frame.Map(bounds => layout.PixelSpans(bounds.Origin, bounds.Width)).IfNone(layout.Spans),
-            static (band, span) => (band, span.Start, span.End)).Strict();
+            (band, span) => (band, span.Start, span.End, band.Pick.Map(pick => Filling.IsSome ? PartInput.Idle
+                : new PartInput.Press(new StateEdit((_, _) => pick)) { Key = band.Id }))).Strict();
         Widget pictures = Monoid.combine(spans.Filter(static span => span.Right > span.Left)
-            .Map(span => Pictured(span.Band, new UnitRect(new UnitPoint(At(span.Left), visible.Low.Y), new UnitPoint(At(span.Right), visible.High.Y)))));
+            .Map(span => Pictured(span.Band, span.Input, new UnitRect(new UnitPoint(At(span.Left), visible.Low.Y), new UnitPoint(At(span.Right), visible.High.Y)))));
         return Filling.IsSome ? pictures
             : pictures + Ruled(state, theme, Camera.Sheet.Cropped(visible), spans, hover,
                 frame.Map(static bounds => bounds.Width / bounds.Scale).IfNone(float.PositiveInfinity));
@@ -80,25 +82,20 @@ public sealed record PictureBands(Key Key, CameraView Camera, Seq<PictureBand> B
 
     // --- [PICTURES]
 
-    private Widget Pictured(PictureBand band, UnitRect crop) {
-        Rectangle3d area = Camera.Sheet.Cropped(crop);
-        return band.Pick.Match(
-            Succ: _ => band.Picture.Map<Widget>(picture => new WidgetPart(picture with { Clip = Some(crop), Unavailable = Some(Unavailable) }) {
-                Input = Filling.IsSome ? new PartInput.Passive() : Choosing(band),
-            }).IfNone(Widget.Empty),
-            Fail: error => new WidgetPart(area.Outline(), new Primitive.Label(Unavailable.Failed, area.Center)) {
-                Input = new PartInput.Passive(), Tooltip = error.Message,
-                Role = WidgetRole.Content, Style = new WidgetStyle { Fill = Some<WidgetPaint>(Shade), OccludedOpacity = 1d },
+    private Widget Pictured(PictureBand band, Fin<PartInput> input, UnitRect crop)
+        => input.Match(
+            Succ: choice => band.Picture.Map<Widget>(picture => new WidgetPart(picture with { Clip = Some(crop), Unavailable = Some(Unavailable) }) { Input = choice }).IfNone(Widget.Empty),
+            Fail: error => {
+                Rectangle3d area = Camera.Sheet.Cropped(crop);
+                return new WidgetPart(area.Outline(), new Primitive.Label(Unavailable.Failed, area.Center)) {
+                    Tooltip = error.Message, Role = WidgetRole.Content, Style = new WidgetStyle { Fill = Some<WidgetPaint>(Shade), OccludedOpacity = 1d },
+                };
             });
-    }
-
-    private static PartInput Choosing(PictureBand band)
-        => band.Pick.Match<PartInput>(Succ: pick => new PartInput.Press(new StateEdit((_, _) => pick)) { Key = band.Id }, Fail: static _ => new PartInput.Passive());
 
     // --- [RULER]
 
     private Widget Ruled<TState>(WidgetState<TState> state, SolvedTheme theme, Rectangle3d area,
-        Seq<(PictureBand Band, float Left, float Right)> spans, Option<Key> hover, double width) where TState : notnull {
+        Seq<(PictureBand Band, float Left, float Right, Fin<PartInput> Input)> spans, Option<Key> hover, double width) where TState : notnull {
         Plane plane = area.Plane with { Origin = area.PointAt(0d, 0d) };
         WidgetPart anchor = WidgetPart.Anchored(area.Center);
         Scalar point = new Scalar.PointAt(anchor);
@@ -129,8 +126,8 @@ public sealed record PictureBands(Key Key, CameraView Camera, Seq<PictureBand> B
 
         Primitive.Path Slash(Scalar x) => new(At((x - tick).Max(0d), baseline - tick), At((x + tick).Min(area.Width), baseline + tick));
 
-        WidgetPart Labeled((PictureBand Band, float Left, float Right) span) {
-            (PictureBand band, float left, float right) = span;
+        WidgetPart Labeled((PictureBand Band, float Left, float Right, Fin<PartInput> Input) span) {
+            (PictureBand band, float left, float right, Fin<PartInput> input) = span;
             bool emphasized = hover.IsSome ? hover == Some(band.Id) : band.Current;
             double size = theme.Typed(emphasized ? TypeRole.Heading : TypeRole.Body).Size;
             WidgetStyle lettering = new() {
@@ -143,7 +140,7 @@ public sealed record PictureBands(Key Key, CameraView Camera, Seq<PictureBand> B
             return new WidgetPart(new Primitive.Label(band.Label, At(area.Width * (left + right) / 2d, baseline + (2d * gap + up / 2d) * point)) {
                 Along = Some(upright ? plane.YAxis : plane.XAxis),
             }) {
-                Role = WidgetRole.Content, Style = lettering, Input = Choosing(band),
+                Role = WidgetRole.Content, Style = lettering, Input = input.IfFail(PartInput.Idle),
                 Shown = Some((area.Width * (right - left) > (across + 2d * gap) * point) * (area.Height > baseline + (up + 4d * gap) * point)),
             };
         }

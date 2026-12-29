@@ -135,7 +135,7 @@ public sealed record CameraView(Plane Frame, Point3d Target, CameraLens Lens, Fr
             .Bind(next => last.SwapIO(prior => next.Exists(current => prior.Exists(previous =>
                 previous.Viewport == current.Viewport && previous.Camera.SameProjection(current.Camera))) ? prior : next)).OnMainThread;
         return new(read, new HostEvent<Option<(Guid Viewport, CameraView Camera)>>(nameof(Live), deliver =>
-            Viewports.Changed(doc).PerTurn().Within(_ => read.Bind(view => IO.lift(() => deliver(view)))))
+            Viewports.Changed(doc).Signal(perTurn: true).Within(_ => read.Bind(view => IO.lift(() => deliver(view)))))
             .Distinct(static _ => unit, static view => view).Signal().Feed);
     }
 

@@ -36,12 +36,16 @@ public sealed partial class Easing {
             _ => Parameter().Map(Sample),
         };
 
-        Option<double> Parameter() => (x1, x2) switch {
-            (0d, 0d) => Some(double.Cbrt(elapsed)),
-            (1d, 0d) when double.Cbrt(1d - 2d * elapsed) is var mirror => Some(elapsed / (1d + mirror + mirror * mirror)),
-            _ => Brent.TryFindRoot(Residual, 0d, 1d, Precision.DoublePrecision * elapsed, maxIterations: 200, out double root)
-                || Bisection.TryFindRoot(Residual, 0d, 1d, Precision.DoublePrecision * elapsed, maxIterations: 200, out root) ? Some(root) : None,
-        };
+        Option<double> Parameter() {
+            double accuracy = double.Max(double.Epsilon, Precision.DoublePrecision * elapsed);
+            int iterations = 1 - double.ILogB(accuracy);
+            return (x1, x2) switch {
+                (0d, 0d) => Some(double.Cbrt(elapsed)),
+                (1d, 0d) when double.Cbrt(1d - 2d * elapsed) is var mirror => Some(elapsed / (1d + mirror + mirror * mirror)),
+                _ => Brent.TryFindRoot(Residual, 0d, 1d, accuracy, iterations, out double root)
+                    || Bisection.TryFindRoot(Residual, 0d, 1d, accuracy, iterations, out root) ? Some(root) : None,
+            };
+        }
 
         double Residual(double at) => (Cubic(x1, x2, at) - elapsed) / elapsed;
 

@@ -59,7 +59,7 @@ internal sealed record StripLine(double Height, double Gap, Option<WidgetStyle> 
 }
 
 public sealed record StripTile(Readout Label) {
-    public PartInput Input { get; init; } = new PartInput.Passive();
+    public PartInput Input { get; init; } = PartInput.Idle;
     public Option<Readout> Help { get; init; }
 
     public Seq<Readout> Captions { get; init; }
@@ -196,7 +196,7 @@ public static class ViewportStrip {
                 StripTile button = new(label) {
                     Key = new Key.Ordinal(direction < 0 ? 0u : 1u).Under(scroll.Key),
                     Input = enabled ? new PartInput.Press(new StateEdit((_, _) =>
-                        scroll.Edited(new Edit<int>(EditPhase.Commit, row => int.Clamp(int.Clamp(row, 0, last) + direction, 0, last))))) : new PartInput.Passive(),
+                        scroll.Edited(new Edit<int>(EditPhase.Commit, row => int.Clamp(int.Clamp(row, 0, last) + direction, 0, last))))) : PartInput.Idle,
                     Help = help,
                     Style = enabled ? resting.Style : resting.Style with { Opacity = Some<Scalar>(0.45d) },
                 };

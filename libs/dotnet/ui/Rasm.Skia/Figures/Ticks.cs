@@ -24,11 +24,14 @@ internal sealed class ScaleTicks(Axis.Continuous axis) {
     private const int ReadoutDigits = 3;
 
     private static readonly Seq<(int Mantissa, int Shift, int Divisions)> s_decade = [(1, 0, 5), (2, 0, 4), (5, 0, 5), (1, 1, 5)];
-    private static readonly Seq<(double Step, int Divisions)> s_sixtieths = [(1d, 5), (2d, 4), (5d, 5), (10d, 5), (15d, 3), (30d, 3)];
+    private static readonly Seq<(double Step, int Divisions)> s_sixtieths = [
+        .. s_decade.Map(static row => (row.Mantissa * Math.Pow(10d, row.Shift), row.Divisions)), (15d, 3), (30d, 3),
+    ];
     private static readonly Seq<(double Step, int Divisions)> s_degrees = [.. s_sixtieths, (45d, 3), (90d, 3), (180d, 4), (360d, 4)];
     private static readonly Seq<(double Step, int Divisions)> s_clock = [
         .. s_sixtieths, .. s_sixtieths.Map(static row => (row.Step * NodaConstants.SecondsPerMinute, row.Divisions)),
-        (3_600d, 4), (7_200d, 4), (10_800d, 3), (21_600d, 6), (43_200d, 4), (86_400d, 4),
+        .. Seq<(double Hours, int Divisions)>((1d, 4), (2d, 4), (3d, 3), (6d, 6), (12d, 4), (NodaConstants.HoursPerDay, 4))
+            .Map(static row => (row.Hours * NodaConstants.SecondsPerHour, row.Divisions)),
     ];
 
     private readonly Scale _scale = axis.Scale;
@@ -237,18 +240,22 @@ internal sealed class CalendarTicks(Axis.Time axis) {
         select (row.Unit, count);
 
     private readonly CalendarSystem _calendar = axis.Calendar.IfNone(CalendarSystem.Iso);
+    private readonly Instant _start = axis.Moment(axis.Domain.Low);
 
     internal Seq<Tick> Ticks(float least) {
         ((PeriodUnits Unit, int Count) major, Option<(PeriodUnits Unit, int Count)> minor) = Intervals(least);
+        Instant end = axis.Moment(axis.Domain.High);
+        Offset[] offsets = [.. axis.Zone.GetZoneIntervals(_start, end + NodaTime.Duration.Epsilon).Select(static interval => interval.WallOffset)];
+        (Offset low, Offset high) = (offsets.Min(), offsets.Max());
         return toSeq(minor.ToSeq().Prepend(major)
-            .SelectMany((step, rank) => Placed(step).Map(at => new Tick(at, rank is 0)))
+            .SelectMany((step, rank) => Placed(step, end, low, high).Select(at => new Tick(at, rank is 0)))
             .DistinctBy(static tick => tick.Value)
             .OrderBy(static tick => tick.Value)
             .ToArray());
     }
 
     private ((PeriodUnits Unit, int Count) Major, Option<(PeriodUnits Unit, int Count)> Minor) Intervals(float least) {
-        LocalDateTime low = axis.Moment(axis.Domain.Low).InZone(axis.Zone, _calendar).LocalDateTime;
+        LocalDateTime low = _start.InZone(axis.Zone, _calendar).LocalDateTime;
         Instant start = Placing(low);
         double need = double.Max(ScaleTicks.Share(least) * Math.Abs((double)axis.Domain.Span), axis.Quantum);
         double Length(PeriodUnits units, int count) => units switch {
@@ -264,26 +271,23 @@ internal sealed class CalendarTicks(Axis.Time axis) {
                 None: () => ((PeriodUnits.Years, 1), s_steps.Last));
     }
 
-    private Seq<float> Placed((PeriodUnits Unit, int Count) step) {
-        (Instant start, Instant end) = (axis.Moment(axis.Domain.Low), axis.Moment(axis.Domain.High));
-        Offset[] offsets = [.. axis.Zone.GetZoneIntervals(start, end + NodaTime.Duration.Epsilon).Select(static interval => interval.WallOffset)];
-        (Offset least, Offset most) = (offsets.Min(), offsets.Max());
-        int year = start.InZone(axis.Zone, _calendar).Year;
+    private IEnumerable<float> Placed((PeriodUnits Unit, int Count) step, Instant end, Offset least, Offset most) {
+        int year = _start.InZone(axis.Zone, _calendar).Year;
         LocalDateTime epoch = step.Unit switch {
-            PeriodUnits.Milliseconds => start.WithOffset(least).LocalDateTime.With(TimeAdjusters.TruncateToSecond),
-            PeriodUnits.Seconds or PeriodUnits.Minutes or PeriodUnits.Hours => start.WithOffset(least).Date.AtMidnight(),
+            PeriodUnits.Milliseconds => _start.WithOffset(least).LocalDateTime.With(TimeAdjusters.TruncateToSecond),
+            PeriodUnits.Seconds or PeriodUnits.Minutes or PeriodUnits.Hours => _start.WithOffset(least).Date.AtMidnight(),
             PeriodUnits.Days => s_epoch,
             PeriodUnits.Weeks => s_epoch.With(DateAdjusters.PreviousOrSame(axis.WeekStart)),
             _ => new LocalDate(int.Max(_calendar.MinYear, year - (step.Unit is PeriodUnits.Years ? Euclid.Modulus(year, step.Count) : 0)), 1, 1, _calendar).AtMidnight(),
         };
-        return toSeq(ScaleTicks.Ranks(Math.Ceiling(Elapsed(start, least) / step.Count), Math.Floor(Elapsed(end, most) / step.Count))
+        return ScaleTicks.Ranks(Math.Ceiling(Elapsed(_start, least) / step.Count), Math.Floor(Elapsed(end, most) / step.Count))
             .Select(rank => epoch.Plus(Stride(step.Unit, (long)rank * step.Count)))
             .Select(axis.Zone.MapLocal)
             .SelectMany<ZoneLocalMapping, ZonedDateTime>(static mapping => mapping.Count switch {
                 2 => [mapping.First(), mapping.Last()],
                 _ => [Resolvers.LenientResolver(mapping)],
             })
-            .Select(static at => at.ToInstant()).Where(moment => moment >= start && moment <= end).Select(axis.At));
+            .Select(static at => at.ToInstant()).Where(moment => moment >= _start && moment <= end).Select(axis.At);
 
         double Elapsed(Instant at, Offset offset) => Period.Between(epoch, at.WithOffset(offset, epoch.Calendar).LocalDateTime, step.Unit).ToBuilder()[step.Unit];
     }

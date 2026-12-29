@@ -30,7 +30,25 @@ const Marker = Schema.fromJsonString(Schema.Struct({ key: Schema.String, root: S
 
 const decodeMarker = Schema.decodeUnknownOption(Marker);
 const encodeMarker = Schema.encodeEffect(Marker);
-const sdkVersions = Cache.make({ lookup: (cwd: string) => Effect.map(runProcess(['dotnet', '--version'], { cwd, env: ENVIRONMENT }), ({ stdout }) => stdout.trim()), capacity: Number.POSITIVE_INFINITY, requireServicesAt: 'lookup' }).pipe(Effect.runSync);
+const sdks = Cache.make({
+    lookup: Effect.fnUntraced(function* (cwd: string) {
+        const options = { cwd, env: ENVIRONMENT };
+        const version = (yield* runProcess(['dotnet', '--version'], options)).stdout.trim();
+        const directory = yield* runProcess(['dotnet', '--list-sdks'], options).pipe(
+            Effect.map(({ stdout }) =>
+                Iterable.findFirst(stdout.matchAll(SDK_ROW), ({ groups }) => groups?.['version'] === version).pipe(
+                    Option.flatMapNullishOr(({ groups }) => groups?.['folder']),
+                    Option.map((folder) => join(folder, version)),
+                ),
+            ),
+            Effect.cached,
+        );
+        const managed = platform === 'darwin' ? Option.toArray(Option.map(yield* directory, (folder) => join(folder, 'dotnet.dll'))) : [];
+        return { version, directory, cli: ['dotnet', ...managed] as const };
+    }),
+    capacity: Number.POSITIVE_INFINITY,
+    requireServicesAt: 'lookup',
+}).pipe(Effect.runSync);
 
 const settingsGlobs = (folder: string) => NxWorkspace.ancestorsOrSelf(folder).map((ancestor) => posix.join(escapeGlob(ancestor), '{*.props,*.targets,global.json,nuget.config,NuGet.config,NuGet.Config}'));
 
@@ -50,9 +68,9 @@ const locateEvaluator = Effect.fnUntraced(function* (workspaceRoot: string) {
         const program = [posix.join(escapeGlob(folder), '{*.csproj,**/*.cs,**/*.props,**/*.targets,packages.lock.json}')];
         const sources = [...program, ...settingsGlobs(folder), '.config/dotnet/*.{props,targets,globalconfig}', '**/buildTransitive/*.{props,targets}'];
         const options = ['-property:RunAnalyzers=false'];
-        const [host, sdk, digest] = yield* Effect.all([fs.realPath(dotnet), Cache.get(sdkVersions, workspaceRoot), Effect.promise(() => hashWithWorkspaceContext(workspaceRoot, sources))], { concurrency: 'unbounded' });
+        const [host, sdk, digest] = yield* Effect.all([fs.realPath(dotnet), Cache.get(sdks, workspaceRoot), Effect.promise(() => hashWithWorkspaceContext(workspaceRoot, sources))], { concurrency: 'unbounded' });
         const store = join(dirname(sharedDataDirectory(workspaceRoot, 'cache')), parse(PROJECT).name);
-        const key = hashArray([host, sdk, platform, arch, ...options, digest]);
+        const key = hashArray([host, sdk.version, platform, arch, ...options, digest]);
         const directory = join(store, key);
         const active = join(store, 'active');
         const marker = join(active, hashArray([workspaceRoot]));
@@ -63,7 +81,7 @@ const locateEvaluator = Effect.fnUntraced(function* (workspaceRoot: string) {
         const publish = Effect.gen(function* () {
             const stage = yield* fs.makeTempDirectoryScoped({ directory: store });
             const output = join(stage, 'publish');
-            yield* runProcess([dotnet, 'publish', PROJECT, '--artifacts-path', join(stage, 'artifacts'), '--output', output, '-consoleLoggerParameters:ErrorsOnly;NoSummary', ...options], { cwd, env: ENVIRONMENT }).pipe(
+            yield* runProcess([...sdk.cli, 'publish', PROJECT, '--artifacts-path', join(stage, 'artifacts'), '--output', output, '-consoleLoggerParameters:ErrorsOnly;NoSummary', ...options], { cwd, env: ENVIRONMENT }).pipe(
                 Effect.catchTag('ProcessError', (failure) => (String.hasNonWhitespace(failure.stdout) ? failure.withOutput({ stderr: failure.stdout }) : failure)),
             );
             yield* fs.remove(directory, { recursive: true, force: true });
@@ -104,13 +122,13 @@ const MsbuildAnalyzer = {
     encodeXml: (element: Xml.Element) => Stream.fromIterable(Xml.toEvents(element)).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString),
     escapeMSBuild: (text: string) => text.replaceAll(/[$%'\(\)*;?@]/gv, (character) => `%${character.charCodeAt(0).toString(16)}`),
     settingsGlobs,
-    sdkVersion: (workspaceRoot: string) => Cache.get(sdkVersions, workspaceRoot),
+    sdk: (workspaceRoot: string) => Cache.get(sdks, workspaceRoot),
     startCompilerServer: (workspaceRoot: string) =>
-        Effect.all([Cache.get(sdkVersions, workspaceRoot), runProcess(['dotnet', '--list-sdks'], { cwd: workspaceRoot, env: ENVIRONMENT })], { concurrency: 'unbounded' }).pipe(
-            Effect.map(([version, { stdout }]) =>
-                Iterable.findFirst(stdout.matchAll(SDK_ROW), ({ groups }) => groups?.['version'] === version).pipe(
-                    Option.flatMapNullishOr(({ groups }) => groups?.['folder']),
-                    Option.map((folder) => join(folder, version, 'Roslyn', 'bincore', 'VBCSCompiler.dll')),
+        Cache.get(sdks, workspaceRoot).pipe(
+            Effect.flatMap(Struct.get('directory')),
+            Effect.map((directory) =>
+                directory.pipe(
+                    Option.map((folder) => join(folder, 'Roslyn', 'bincore', 'VBCSCompiler.dll')),
                     Option.map((server) => ({ server, pipe: hashArray([userInfo().username, server]) })),
                     Option.map(({ server, pipe }) => ChildProcess.make('dotnet', [server, `-pipename:${pipe}`], { cwd: dirname(server), env: ENVIRONMENT, extendEnv: true, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).pipe(Effect.flatMap(Struct.get('unref')), Effect.as(pipe))),
                 ),

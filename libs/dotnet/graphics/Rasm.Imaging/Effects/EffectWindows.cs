@@ -17,20 +17,20 @@ namespace Rasm.Imaging.Effects;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record EffectWindows {
-    private const long HeldBytes = 1L << 30;
-
     private readonly PixelExtent _largest;
+    private readonly PixelExtent _whole;
     private readonly long _margin;
     private readonly long _side;
 
     private EffectWindows(PixelExtent extent, EffectReach reach, PixelExtent largest, int reduction) {
         (Extent, Reach, Reduction, _largest, _margin) = (extent, reach, reduction, largest, 2L * (reach.Pixels + reach.Grid - 1L));
-        _side = long.Min(long.Min(largest.Width, largest.Height), long.Max((long)double.Sqrt(WindowedPicture.DrawnPixels), _margin + _margin / 2L));
+        _side = long.Min(largest.ShortSide, long.Max((long)double.Sqrt(WindowedPicture.DrawnPixels), _margin + _margin / 2L));
+        _whole = extent.Reduced(reduction);
     }
 
     internal PixelExtent Extent { get; }
 
-    internal Rectangle Parts => new(0, 0, (Extent.Width + Reduction - 1) / Reduction, (Extent.Height + Reduction - 1) / Reduction);
+    internal Rectangle Parts => new(0, 0, _whole.Width, _whole.Height);
     internal EffectReach Reach { get; }
     internal int Reduction { get; }
 
@@ -61,23 +61,22 @@ internal sealed record EffectWindows {
 
     internal Fin<Seq<PixelReader>> Streams(Rectangle shown, Seq<PixelContent> contents, Func<Rectangle, Rectangle, IO<Seq<PixelFrame>>> draw) {
         Atom<Option<(Rectangle Part, Seq<PixelFrame> Frames)>> latest = Atom(Option<(Rectangle Part, Seq<PixelFrame> Frames)>.None);
-        int ahead = int.Max(1, (int)long.Min(2L * Reach.Pixels, HeldBytes / (16L * shown.Width * int.Max(1, contents.Count))));
-        return from whole in PixelExtent.Validated(Parts.Width, Parts.Height)
-               from streams in contents.Map((content, index) => new PixelReader(whole, shown, content, region => Read(whole, region).Map(frames => frames[index])).Rebased()).Traverse(identity).As()
-               select streams.Strict();
+        int ahead = int.Max(1, (int)long.Min(2L * Reach.Pixels, WindowedPicture.DrawnPixels / shown.Width / int.Max(1, contents.Count)));
+        return contents.Map((content, index) => new PixelReader(_whole, shown, content, region => Read(region).Map(frames => frames[index])).Rebased())
+            .Traverse(identity).As().Map(static streams => streams.Strict());
 
-        IO<Seq<PixelFrame>> Read(PixelExtent whole, Rectangle region)
+        IO<Seq<PixelFrame>> Read(Rectangle region)
             => latest.ValueIO.Bind(drawn => drawn.Filter(row => row.Part.Contains(region)).Match(
                 Some: static row => IO.pure(row.Frames),
                 None: () => {
                     Rectangle part = region with { Height = int.Clamp(ahead, region.Height, shown.Bottom - region.Y) };
-                    return Joined(whole, part).Bind(made => latest.SwapIO(_ => Some((part, made))).Map(_ => made));
+                    return Joined(part).Bind(made => latest.SwapIO(_ => Some((part, made))).Map(_ => made));
                 }));
 
-        IO<Seq<PixelFrame>> Joined(PixelExtent whole, Rectangle part)
+        IO<Seq<PixelFrame>> Joined(Rectangle part)
             => from size in IO.lift(PixelExtent.Validated(part.Width, part.Height))
                from rows in Cells(part).MapM(cell => draw(cell, Around(cell)).Map(frames => (Cell: cell, Frames: frames)))
-               select contents.Map((content, index) => new PixelFrame(part.Location, size, whole, content, block => {
+               select contents.Map((content, index) => new PixelFrame(part.Location, size, _whole, content, block => {
                    Span2D<Vector4> pixels = MemoryMarshal.Cast<float, Vector4>(block).AsSpan2D(size.Height, size.Width);
                    foreach ((Rectangle cell, Seq<PixelFrame> frames) in rows)
                        frames[index].View.Span.CopyTo(pixels.Slice(cell.Y - part.Y, cell.X - part.X, cell.Height, cell.Width));

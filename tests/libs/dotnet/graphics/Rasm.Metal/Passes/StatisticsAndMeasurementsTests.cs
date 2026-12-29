@@ -150,7 +150,7 @@ public sealed class StatisticsAndMeasurementsTests {
         });
         Picture source = TextureSamples.Pass(pixels, extent);
 
-        Palette measured = TestHost.Renderer.Measured(source.Read(new Measurement.Palette(2))).Run();
+        Palette measured = TestHost.Renderer.Measured(source.Read(new Measurement.Palette(new PaletteClustering(2)))).Run();
 
         Assert.Collection(measured.Colors,
             static blue => {

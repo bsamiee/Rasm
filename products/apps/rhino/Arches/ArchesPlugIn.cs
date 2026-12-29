@@ -47,7 +47,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
                 static (doc, id) => new WidgetSource<ArchState>.State(ArchState.Selected(doc, Some(id)), new WidgetHost.Overlay { Document = Some(doc), Owner = Some(id) }) {
                     Presence = IO.pure(WidgetPresence.Shown with { Waits = true }),
                     InspectionKey = Some(Eto.Forms.Keys.Control),
-                    Drafted = held => ShowDraft(doc, id, held.Map(static draft => draft.Value)),
+                    Drafted = held => Drafts(doc).SwapMaybeIO(active => held.IsSome == active.Contains(id) ? None : Some(held.IsSome ? active.Add(id) : active.Remove(id))).Map(unit),
                 }))).Map(unit),
         ],
         Toolbars = new RuiFile {
@@ -61,9 +61,6 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
     // --- [WIDGET]
 
     private static Atom<HashSet<Guid>> Drafts(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(ArchesPlugIn), static _ => Atom(HashSet<Guid>()));
-
-    private static IO<Unit> ShowDraft(RhinoDoc doc, Guid owner, Option<ArchState> draft)
-        => Drafts(doc).SwapMaybeIO(active => draft.IsSome == active.Contains(owner) ? None : Some(draft.IsSome ? active.Add(owner) : active.Remove(owner))).Map(unit);
 
     private static IO<Unit> RetainLooks(RhinoDoc doc) {
         Atom<HashSet<Guid>> drafted = Drafts(doc);
@@ -82,7 +79,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
                from watched in (HostEvent.Of(drafted).Signal() + HostEvent.Of(pinned).Signal()
                    + DocumentEvents.ObjectReplaced.In(doc).Signal() + DocumentEvents.SelectionChanged.In(doc).Signal()
                    + DocumentEvents.GroupsChanged.In(doc).Signal() + DocumentEvents.AttributesChanged.In(doc).Signal())
-                   .PerTurn().Within(_ => read)
+                   .Signal(perTurn: true).Within(_ => read)
                from readied in read
                from enabled in new ViewConduit(doc) { Presence = ConduitPresence.LiveOnly, Looks = looks }.Enable()
                select unit;

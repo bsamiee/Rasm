@@ -30,8 +30,8 @@ public static class SetupPlacing {
         public unsafe LightingSetup Plain {
             get {
                 using PinnedMemory pins = new();
-                shading_light_rig* rig = pins.Of<shading_light_rig>(new[] { setup.Parameters(Gamut.StandardRgb, pins) });
-                shading_light_daylight* daylight = pins.Of<shading_light_daylight>(new[] { s_daylight });
+                shading_light_rig* rig = pins.Of<shading_light_rig>(setup.Parameters(Gamut.StandardRgb, pins));
+                shading_light_daylight* daylight = pins.Of<shading_light_daylight>(s_daylight);
                 return Standing(setup, ShadingTypes.shading_light_rig_exposed(rig, daylight).illuminance, ShadingTypes.shading_light_rig_sky(rig, daylight),
                     [.. toSeq(Range(0, setup.Lamps.Count + ShadingTypes.shading_light_rig_added_lamps)).Map(index => ShadingTypes.shading_light_rig_lamp_at(rig, daylight, (uint)index))],
                     setup.Mirrored ? setup.Cards.Map(static card => card with { Azimuth = -card.Azimuth }) : setup.Cards);
@@ -43,7 +43,7 @@ public static class SetupPlacing {
             shading_light[] lamps = new shading_light[setup.Lamps.Count + ShadingTypes.shading_light_rig_added_lamps];
             shading_lamp[] spectra = new shading_lamp[lamps.Length];
             shading_light_mask[] cards = new shading_light_mask[setup.Cards.Count];
-            shading_light_rig_placed placed = NativeMethods.shading_rig_place(pins.Of<shading_light_rig>(new[] { setup.Parameters(Gamut.StandardRgb, pins) }), pins.Of<shading_light_daylight>(new[] { s_daylight }),
+            shading_light_rig_placed placed = NativeMethods.shading_rig_place(pins.Of<shading_light_rig>(setup.Parameters(Gamut.StandardRgb, pins)), pins.Of<shading_light_daylight>(s_daylight),
                 stand, pins.Of<shading_light>(lamps), pins.Of<shading_lamp>(spectra), pins.Of<shading_light_mask>(cards));
             return new(
                 toSeq(lamps.Take((int)placed.lamps)).Map(lamp => (EffectLamp.Of(lamp), lamp.emitter > 0u ? Some(UnitsNet.Temperature.FromKelvins(spectra[lamp.emitter - 1u].temperature)) : None)).Strict(),
@@ -53,7 +53,7 @@ public static class SetupPlacing {
         public Reading<LightingSetup> Following(PixelFrame photograph, int most = 3) {
             Picture picture = Picture.Of(photograph, ColorEncoding.LinearSrgb);
             Picture small = new Picture.Filtered(picture, new ImageFilter.Scale(photograph.Size.Fitted(PixelExtent.Validated(256, 256).ThrowIfFail()), Resampling.Linear));
-            return (picture.Read(new Measurement.Lighting()), small.Read(new Measurement.Palette(most))).Apply((light, palette) => setup.Following(light, palette, most)).As();
+            return (picture.Read(new Measurement.Lighting()), small.Read(new Measurement.Palette(new PaletteClustering(most)))).Apply((light, palette) => setup.Following(light, palette, most)).As();
         }
 
         public unsafe LightingSetup Following(MeasuredLighting reading, Palette palette, int most = 3) {
@@ -67,7 +67,7 @@ public static class SetupPlacing {
             })];
             shading_light_rig_lamp[] lamps = new shading_light_rig_lamp[most];
             shading_light_rig_card[] cards = new shading_light_rig_card[setup.Cards.Count];
-            shading_light_rig followed = NativeMethods.imaging_rig_follow(pins.Of<shading_light_rig>(new[] { setup.Parameters(Gamut.StandardRgb, pins) }), pins.Of<shading_light_daylight>(new[] { s_daylight }), &light,
+            shading_light_rig followed = NativeMethods.imaging_rig_follow(pins.Of<shading_light_rig>(setup.Parameters(Gamut.StandardRgb, pins)), pins.Of<shading_light_daylight>(s_daylight), &light,
                 pins.Of<imaging_light_accent>(accents), (nuint)accents.Length, (uint)most, pins.Of<shading_light_rig_lamp>(lamps), pins.Of<shading_light_rig_card>(cards));
             return Standing(setup, followed.illuminance, followed.sky, lamps.AsSpan(0, (int)followed.lamps.count).ToArray(),
                 setup.Cards.Map((card, index) => card with { Azimuth = Angle.FromRadians(cards[index].azimuth) }));

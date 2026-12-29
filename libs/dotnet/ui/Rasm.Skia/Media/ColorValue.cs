@@ -36,7 +36,7 @@ public closed record ColorValue {
         public Vector256<double> Offset { get; init; }
 
         internal Unicolour Shifted(Unicolour origin) {
-            (double first, double second, double third) = origin.GetRepresentation(Space);
+            (double first, double second, double third) = origin.GetTriplet(Space);
             Vector256<double> channels = Vector256.Create(first, second, third, origin.Alpha.A);
             Vector256<double> shifted = Vector256.FusedMultiplyAdd(Vector256.ConditionalSelect(Vector256.IsNaN(channels), Vector256<double>.Zero, channels), Scale, Offset);
             return new(origin.Configuration, Space, shifted[0], shifted[1], shifted[2], double.IsNaN(shifted[3]) ? 0d : double.Clamp(shifted[3], 0d, 1d));

@@ -18,7 +18,7 @@ namespace Taraz.CSharp.LanguageExt;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class CatchPredicateRule() : CompilationStartAnalyzer(Descriptors.CatchPredicate) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        LanguageExtSymbols package = LanguageExtSymbols.For(host);
         if (package.Prelude is null) return [];
 
         static bool IsPredicate(ITypeSymbol? type) => type is INamedTypeSymbol { DelegateInvokeMethod.ReturnType.SpecialType: SpecialType.System_Boolean };
@@ -91,7 +91,7 @@ public sealed class CatchPredicateRule() : CompilationStartAnalyzer(Descriptors.
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ErrorTypeTestRule() : CompilationStartAnalyzer(Descriptors.ErrorTypeTest) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        LanguageExtSymbols package = LanguageExtSymbols.For(host);
         if (package.Error is null) return [];
 
         ImmutableArray<IMethodSymbol> fold = GetMethods(package.Error, "FoldM");
@@ -145,7 +145,7 @@ public sealed class ErrorTypeTestRule() : CompilationStartAnalyzer(Descriptors.E
                 && OnlyOrigins(source, flow, value => MaterializedFold(value, flow) || MaterializedHelper(value, cancellation), NarrowSequence);
 
         static ImmutableArray<IOperation> Returns(IBlockOperation body)
-            => [.. body.Descendants(static child => child is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
+            => [.. body.Descendants(InSameFunction)
                 .OfType<IReturnOperation>().Select(static exit => exit.ReturnedValue).OfType<IOperation>()];
 
         static bool OnlyOrigins(IOperation value, DataFlow flow, Func<IOperation, bool> accepts, Func<IOperation, IOperation?>? step = null)
@@ -284,7 +284,7 @@ public sealed class ErrorTypeTestRule() : CompilationStartAnalyzer(Descriptors.E
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ErrorMessageMatchRule() : CompilationStartAnalyzer(Descriptors.ErrorMessageMatch) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        LanguageExtSymbols package = LanguageExtSymbols.For(host);
         INamedTypeSymbol text = host.Compilation.GetSpecialType(SpecialType.System_String);
         ISymbol? empty = host.Members("F:System.String.Empty").FirstOrDefault();
         ImmutableArray<ISymbol> messages = package.Error is null
@@ -370,7 +370,7 @@ public sealed class ErrorMessageTemplateRule() : CompilationStartAnalyzer(Descri
     private static readonly Regex s_placeholder = new(@"(?<=(?<!\{)\{)[^{}]+(?=\}(?!\}))", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        LanguageExtSymbols package = LanguageExtSymbols.For(host);
         if (package.ErrorFactories.IsEmpty) return [];
 
         ImmutableArray<INamedTypeSymbol> errorTypes = [.. new[] { package.Expected, host.Type("T:LanguageExt.Common.Exceptional") }.OfType<INamedTypeSymbol>()];

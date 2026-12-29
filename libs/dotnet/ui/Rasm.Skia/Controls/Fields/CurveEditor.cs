@@ -89,7 +89,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
         Seq<double> shares = below.Zip(below.Tail, static (low, high) => double.Abs(high - low)).Strict();
         double most = shares.Max(0d);
         return from centers in most > 0d ? AxisRange.Validated(Plane.X.Value(0.5f / Bins), Plane.X.Value(1f - 0.5f / Bins)).ToOption() : None
-               select (View)new Mark(new Figure.Bars(centers, new Samples(shares.Map(share => Plane.Y.Value((float)(share / most))).ToArray())) { Floor = Plane.Y.Domain.From }) {
+               select (View)new Mark(new Figure.Bars(centers, Samples.Of(shares.Map(share => Plane.Y.Value((float)(share / most))))) { Floor = Plane.Y.Domain.From }) {
                    Style = StyleRole.Trace,
                };
     }
@@ -128,15 +128,15 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
         Option<EmpiricalDistribution> shared = Distribution.Filter(_ => held.Measure == ResponseMeasure.Value);
         return new Grid(new Tracks(toSeq(Enumerable.Repeat(Sizing.Fill, shared.IsSome ? 3 : 2))), held.Knots.Map((_, index) => {
             Scale between = along.Within(index > 0 ? held.Knots[index - 1].At : along.Low.At, index + 1 < held.Knots.Count ? held.Knots[index + 1].At : along.High.At);
-            return Seq<View>(Typed(index, placed, between, static knot => knot.At, static (knot, at) => knot with { At = at }))
-                + shared.Map<View>(spread => Typed(index, Readout.Words.Write(format.Culture, "Curve.Affects"), Scale.Percent,
+            return Seq<View>(Typed(index, nameof(Knot<>.At), placed, between, static knot => knot.At, static (knot, at) => knot with { At = at }))
+                + shared.Map<View>(spread => Typed(index, nameof(EmpiricalDistribution.ShareBelow), Readout.Words.Write(format.Culture, "Curve.Affects"), Scale.Percent,
                     knot => 1d - spread.ShareBelow(knot.At), (knot, share) => knot with { At = spread.ValueAt(1d - share) })).ToSeq()
-                + Seq<View>(Typed(index, level, up, static knot => knot.Value, static (knot, value) => knot with { Value = value }));
+                + Seq<View>(Typed(index, nameof(Knot<>.Value), level, up, static knot => knot.Value, static (knot, value) => knot with { Value = value }));
         })) { Width = Sizing.Fill };
     }
 
-    private Slider<double> Typed(int index, string name, Scale scale, Func<Knot<double>, double> read, Func<Knot<double>, double, Knot<double>> write)
+    private Slider<double> Typed(int index, string member, string name, Scale scale, Func<Knot<double>, double> read, Func<Knot<double>, double, Knot<double>> write)
         => new(Value.Focused(response => response.Knots.At(Grips.Keyed(index)).Map(read),
             (response, number) => response with { Knots = response.Knots.Map((knot, at) => at == index ? write(knot, number) : knot) },
-            new Domain<double>.Measured(scale)) with { Key = new Key.Named(name).Under(Grips.Keyed(index)).Under(Value.Key), Name = name }) { Kind = ControlKind.Scrub };
+            new Domain<double>.Measured(scale)) with { Key = new Key.Named(member).Under(Grips.Keyed(index)).Under(Value.Key), Name = name }) { Kind = ControlKind.Scrub };
 }

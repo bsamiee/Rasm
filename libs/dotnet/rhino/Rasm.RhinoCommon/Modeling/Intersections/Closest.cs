@@ -42,16 +42,19 @@ public sealed record Closest(params Seq<GeometryBase> To) {
         => (subject, other) switch {
             (Curve curve, _) => Beside(curve, [other], reach),
             (Point point, _) => IO.lift(() => Foot(other, point.Location, Within).Map(foot => foot.Map(on => new ClosestPair(new ClosestPoint(point.Location, None, [], None), on)))),
-            (PointCloud cloud, not (Point or Curve)) => IO.lift(() => ParallelEnumerable.Range(0, cloud.Count)
-                .Select(index => Foot(other, cloud.PointAt(index), Within).MapFail(error => error.Indexed(index))
-                    .Map(foot => foot.Map(on => new ClosestPair(OnCloud(cloud, index), on))))
-                .Aggregate(Fin.Succ(Option<ClosestPair>.None), Combine, Combine, static nearest => nearest)),
+            (PointCloud cloud, not (Point or Curve)) => IO.lift(environment => {
+                ParallelQuery<int> points = ParallelEnumerable.Range(0, cloud.Count).WithCancellation(environment.Token);
+                return (Threaded ? points : points.WithDegreeOfParallelism(1))
+                    .Select(index => Foot(other, cloud.PointAt(index), Within).MapFail(error => error.Indexed(index))
+                        .Map(foot => foot.Map(on => new ClosestPair(OnCloud(cloud, index), on))))
+                    .Aggregate(Fin.Succ(Option<ClosestPair>.None), Combine, Combine, static nearest => nearest);
+            }),
             (_, Curve or Point or PointCloud) => Apart(conditions, other, subject, reach).Map(static pair => pair.Map(static held => held with { OnSubject = held.OnOther, OnOther = held.OnSubject })),
             (Mesh first, Mesh second) => IO.lift(() => Native.Available ? Measured(first, second) : Fault.Of(RhinoReason.Unavailable, nameof(Closest))),
             _ => (from first in Crossing.Meshed(conditions, subject)
                   from second in Crossing.Meshed(conditions, other)
                   from near in (this with { Within = None }).Apart(conditions, first, second, 0d)
-                  from exact in IO.lift(() => near.Traverse(pair => Settled(conditions.Tolerances.Absolute, subject, other, pair.OnSubject.Point)).As())
+                  from exact in near.Traverse(pair => Settled(conditions.Tolerances, subject, other, pair.OnSubject.Point)).As()
                   select exact).Bracket(),
         };
 
@@ -60,18 +63,16 @@ public sealed record Closest(params Seq<GeometryBase> To) {
     private static Fin<Option<ClosestPair>> Combine(Fin<Option<ClosestPair>> held, Fin<Option<ClosestPair>> next)
         => held.Bind(first => next.Map(second => Nearest(first, second)));
 
-    private static Fin<ClosestPair> Settled(double tolerance, GeometryBase subject, GeometryBase other, Point3d start) {
-        const int Steps = 64;
-        return Nearer(start).Bind(first => Onward(first, Steps));
-
-        Fin<ClosestPair> Nearer(Point3d at)
-            => from onOther in Required(other, at)
-               from onSubject in Required(subject, onOther.Point)
-               select new ClosestPair(onSubject, onOther);
-
-        Fin<ClosestPair> Onward(ClosestPair held, int left)
-            => Nearer(held.OnSubject.Point).Bind(next => left is 0 || held.Distance - next.Distance <= tolerance / Steps ? next : Onward(next, left - 1));
-    }
+    private static IO<ClosestPair> Settled(Tolerances tolerances, GeometryBase subject, GeometryBase other, Point3d start)
+        => Monad.recur<IO, Option<ClosestPair>, ClosestPair>(None, prior =>
+            IO.lift(() => from onOther in Required(other, prior.Map(static pair => pair.OnSubject.Point).IfNone(start))
+                          from onSubject in Required(subject, onOther.Point)
+                          let next = new ClosestPair(onSubject, onOther)
+                          let distance = next.Distance
+                          let improvement = prior.Map(static pair => pair.Distance).IfNone(double.PositiveInfinity) - distance
+                          select distance > 0d && improvement > tolerances.AccuracyAt(distance)
+                              ? Next.Loop<Option<ClosestPair>, ClosestPair>(Some(next))
+                              : Next.Done<Option<ClosestPair>, ClosestPair>(improvement < 0d ? prior.IfNone(next) : next))).As();
 
     private static IO<Option<ClosestPair>> Beside(Curve curve, Seq<GeometryBase> candidates, double reach)
         => from token in cancelToken
@@ -114,7 +115,7 @@ public sealed record Closest(params Seq<GeometryBase> To) {
     public static IO<T> Field<T>(GeometryBase source, Func<ScalarField, IO<T>> sampled, bool signed = false)
         => (from measured in Calls.OnGeometry([source], IO.pure(source).Bind(static geometry => geometry switch {
             Extrusion { CapCount: > 0 } or BrepFace => BrepConversion.Scoped(geometry).Map(static GeometryBase (brep) => brep),
-                { IsDocumentControlled: true } => Scopes.Acquired(Calls.Copied(geometry)),
+            { IsDocumentControlled: true } => Scopes.Acquired(Calls.Copied(geometry)),
             _ => IO.pure(geometry),
         }))
             let box = measured.GetBoundingBox(accurate: true)

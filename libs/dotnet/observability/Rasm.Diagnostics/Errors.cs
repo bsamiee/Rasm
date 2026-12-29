@@ -102,6 +102,6 @@ public static class Fault {
             => error.HasReason<TReason>(held => EqualityComparer<TReason>.Default.Equals(held, reason));
 
         public bool HasReason<TReason>(Func<TReason, bool> predicate) where TReason : IFaultReason
-            => error.SelectReasons<TReason, bool>((_, reason) => predicate(reason)).Any(static matches => matches);
+            => error.Reasons<TReason>().Exists(predicate);
     }
 }

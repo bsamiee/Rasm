@@ -84,10 +84,10 @@ public sealed record OutlineSolid(Plane Frame, Interval Through) : ISingleOperat
 
     private Seq<IO<Curve>> Drawn(Conditions conditions, ArcPolygon outline, Seq<int> seams, double distance) {
         Transform place = Transform.PlaneToPlane(Plane.WorldXY, At(distance)) * Transform.Scale(Point3d.Origin, Scale);
-        double least = conditions.Tolerances.Absolute / 100d;
+        double scale = double.Abs(Scale);
         return outline.Rings.Zip(seams, (ring, seam) => Scopes.Transfer(CurveCombination.Appended((ring.Skip(seam) + ring.Take(seam)).Map(side => Calls.Of<Curve>(() => {
             (Point3d from, Point3d to) = (side.Start.Raised.ToPoint3d(), side.End.Raised.ToPoint3d());
-            return side.Sagitta * Scale > least
+            return side.Sagitta * scale > conditions.Tolerances.AccuracyAt(side.Length * scale)
                 ? new ArcCurve(new Arc(from, side.Tangent(0d).Raised.ToDirection(), to), 0d, 1d)
                 : new LineCurve(new Line(from, to), 0d, 1d);
         }))), curve => Calls.Accepted(() => curve.Transform(place)).Map(_ => curve)));

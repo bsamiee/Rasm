@@ -49,29 +49,31 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
         init;
     }
 
+    private CommandPresentation Titled => Presentation with { Icon = Presentation.Icon | IconResource.PlugIn(Identity.Assembly) };
+
     public HostView.Panel Panel
         => new() {
             Identity = Identity,
             Kind = Kind,
             Placement = Placement,
-            Presentation = Presentation with { Icon = Presentation.Icon | IconResource.PlugIn(Identity.Assembly) },
+            Presentation = Titled,
             Children = [scope => scope.DocumentIO.Bind(doc => Show(doc)).Map(static shown => new Mounted(shown.Control) { Fills = true })],
-            Closing = (doc, documentClosing) => unless(documentClosing, Present(doc).Bind(static present => present.Traverse(static shown => shown.Dock.Closed).As().Map(unit))).As(),
+            Closing = (doc, documentClosing) => unless(documentClosing, Shown.Read(doc).Bind(static present => present.Traverse(static shown => shown.Dock.Closed).As().Map(unit))).As(),
         };
 
     public CommandDefinition Open
-        => new(Presentation.Name, run => Show(run.Document, expand: true).Map(unit)) { Presentation = Panel.Presentation };
+        => new(Presentation.Name, run => Show(run.Document, expand: true).Map(unit)) { Presentation = Titled };
 
     public CommandDefinition Editing(
         Func<RhinoDoc, IO<Unit>>? opened = null,
         Func<RhinoDoc, Key, IO<Unit>>? shown = null)
         => new(Presentation.Name, run => run.Mode switch {
             RunMode.Interactive => opened is null ? Show(run.Document, expand: true).Map(unit) : opened(run.Document),
-            RunMode.Scripted => IO.lift(() => State(run.Document)).Bind(source => Stepped(run, source, Panel.Presentation.Text,
+            RunMode.Scripted => IO.lift(() => State(run.Document)).Bind(source => Stepped(run, source, Presentation.Text,
                 _ => Interface.Tools.Map(static Row<TState> (tool) => new Group<TState>([.. tool.Groups, .. tool.Actions]) { Key = tool.Key, Name = tool.Name, Shown = tool.Shown }) + Interface.Commands,
                 group => Interface.Tools.Find(tool => tool.Key == group).Traverse(tool => shown is null
                     ? Show(run.Document).Bind(present => present.Arrange(layout => Interface.Opened(layout, tool.Key))) : shown(run.Document, tool.Key)).As().Map(unit))),
-        }) { Presentation = Panel.Presentation };
+        }) { Presentation = Titled };
 
     private static IO<Unit> Stepped(CommandRun run, StateSource<TState> source, string prompt, Func<TState, Seq<Row<TState>>> rows, Func<Key, IO<Unit>> entered) {
         IO<TState> read = source.Read.Bind(static targets => IO.lift(Conversions.Required(targets.Head, subject: typeof(TState))));
@@ -124,21 +126,19 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
 
     public IO<T> Prompted<T>(RhinoDoc doc, IO<T> asked) {
         IO<T> prompted = MainLoop.Turn >> IO.lift(() => RhinoApp.SetFocusToMainWindow(doc)).OnMainThread >> asked.OnMainThread;
-        return Present(doc).OnMainThread.Bind(present => present.Match(Some: shown => shown.Session.Lending(prompted), None: () => prompted));
+        return Shown.Read(doc).OnMainThread.Bind(present => present.Match(Some: shown => shown.Session.Lending(prompted), None: () => prompted));
     }
 
     public IO<Unit> Toggle(RhinoDoc doc, PanelState hidden) => Show(doc).Bind(shown => shown.Arrange(layout => layout with { Panel = layout.Panel == PanelState.Docked ? hidden : PanelState.Docked })).OnMainThread;
 
     private DocumentSlot<ShownInterface<TState>> Shown => new(Identity.GUID);
 
-    private IO<Option<ShownInterface<TState>>> Present(RhinoDoc doc) => Shown.Read(doc);
-
     internal IO<Unit> Register(RhinoDoc doc) => Scopes.Released(Shown.Remove(doc).Map(unit));
 
     // --- [EDITING]
 
     public IO<Option<TState>> Edit(RhinoDoc doc, TState initial)
-        => (from present in Present(doc)
+        => (from present in Shown.Read(doc)
             from prior in present.Traverse(static shown => shown.Session.Shown).As()
             let visible = present.Filter(_ => prior.Exists(static state => !state.Hidden))
             from answer in visible.Traverse(static shown => shown.Session.Show(static state => state with { Hidden = true })).As()

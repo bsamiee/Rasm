@@ -19,8 +19,6 @@ public sealed record EdgeLines(Seq<(Curve Curve, EdgeKind Kind, EdgePlace Place,
 }
 
 public sealed record SurfaceEdges : IOperation<GeometryBase, EdgeLines> {
-    private static readonly double s_slope = double.Sqrt(0.5d);
-
     public Vector3d Up { get; init; } = Vector3d.ZAxis;
 
     [Range(0d, double.Pi, MaximumIsExclusive = true)]
@@ -30,10 +28,10 @@ public sealed record SurfaceEdges : IOperation<GeometryBase, EdgeLines> {
 
     public IO<EdgeLines> Run(Conditions conditions, GeometryBase subject)
         => IO.lift(() => Axis).Bind(up => Operations.Detached(Seq(subject), held => held[0] switch {
-            Mesh mesh => MeshFacets.Of(conditions.Tolerances, mesh).Bind(facets => Drawn(conditions, Placed(conditions.Tolerances, up, facets.Normals.Length, facets.Edges),
+            Mesh mesh => MeshFacets.Of(conditions.Tolerances, mesh).Bind(facets => Drawn(conditions, Placed(conditions.Tolerances, up, facets.Normals.Length, facets.Edges).Edges,
                 static (first, _) => Calls.Of<Curve>(() => new LineCurve(first.Chord)))),
             var solid => BrepConversion.Scoped(solid).Bind(brep => IO.lift(() => Divided(conditions.Tolerances, brep))
-                .Bind(pieces => Drawn(conditions, Placed(conditions.Tolerances, up, brep.Faces.Count, pieces), (first, last) => Between(brep.Edges[first.Edge], new Interval(first.Span.T0, last.Span.T1))))).Bracket(),
+                .Bind(pieces => Drawn(conditions, Placed(conditions.Tolerances, up, brep.Faces.Count, pieces).Edges, (first, last) => Between(brep.Edges[first.Edge], new Interval(first.Span.T0, last.Span.T1))))).Bracket(),
         }));
 
     private static IO<Curve> Between(BrepEdge edge, Interval span) => Calls.Of(() => span == edge.Domain ? edge.DuplicateCurve() : edge.Trim(span));
@@ -62,16 +60,16 @@ public sealed record SurfaceEdges : IOperation<GeometryBase, EdgeLines> {
         }
     }
 
-    internal static bool IsPlumb(Vector3d direction, Vector3d up) => double.Abs(direction * up) > s_slope;
+    internal static bool IsPlumb(Vector3d direction, Vector3d up) => double.Abs(direction * up) > Vector3d.CrossProduct(direction, up).Length;
 
-    internal Seq<(EdgePiece Piece, Option<EdgePlace> Place)> Placed(Tolerances tolerances, Vector3d up, int faces, Seq<EdgePiece> pieces) {
+    internal (Seq<(EdgePiece Piece, Option<EdgePlace> Place)> Edges, ForestDisjointSet<int> Smooth) Placed(Tolerances tolerances, Vector3d up, int faces, Seq<EdgePiece> pieces) {
         Seq<(EdgePiece Piece, bool Sharp)> told = pieces.Filter(static piece => piece.Second.IsSome || !piece.First.Normal.IsZero)
             .Map(piece => (piece, piece.Second.IsNone || piece.Turn > Crease)).Strict();
-        ForestDisjointSet<int> smooth = TopologyGraph.Partition(Enumerable.Range(0, faces), told.Filter(static row => !row.Sharp).SelectMany(static row => row.Piece.Faces));
+        ForestDisjointSet<int> smooth = TopologyGraph.Partition(Enumerable.Range(0, faces), told.Filter(static row => !row.Sharp).Choose(static row => row.Piece.Faces));
         ILookup<int, Line> rims = told.Filter(static row => row.Sharp).Map(static row => row.Piece).SelectMany(piece => piece.Sides.Map(side => (Patch: smooth.FindSet(side.Face), piece.Chord))).ToLookup(static row => row.Patch, static row => row.Chord);
 
         bool Opens(EdgePiece piece, EdgeSide side) {
-            Point3d beside = piece.Chord.PointAt(0.5d) - side.Into * (10d * tolerances.Absolute);
+            Point3d beside = piece.Chord.PointAt(0.5d) - side.Into * tolerances.Absolute;
             Vector3d across = Vector3d.CrossProduct(up, side.Normal);
             double[] reaches = [.. rims[smooth.FindSet(side.Face)]
                 .Select(rim => (Rim: rim, From: (rim.From - beside) * up, To: (rim.To - beside) * up))
@@ -95,7 +93,7 @@ public sealed record SurfaceEdges : IOperation<GeometryBase, EdgeLines> {
             };
         }
 
-        return told.Map(row => (row.Piece, Conversions.Present(row.Sharp, row.Piece).Map(Place))).Strict();
+        return (told.Map(row => (row.Piece, Conversions.Present(row.Sharp, row.Piece).Map(Place))).Strict(), smooth);
     }
 
     // --- [SOLIDS]

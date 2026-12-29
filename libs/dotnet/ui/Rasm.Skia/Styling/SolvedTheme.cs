@@ -33,23 +33,29 @@ public sealed record SolvedTheme {
     private (Unicolour Ground, HashMap<Ink, Unicolour> Inks) Surface { get; }
     private HashMap<(Tier Tier, bool Light), (Unicolour Ground, HashMap<Ink, Unicolour> Inks)> Surfaces { get; }
     private HashMap<TypeRole, SolvedType> Types { get; }
+    private HashMap<Tier, TierStyle> Tiers { get; }
     private HashMap<Tier, ElementStyle> Grounds { get; }
 
     internal SolvedTheme(Theme theme, HostAppearance host, (double Strong, double Soft, double Mark) floors, HashMap<TypeRole, SolvedType> types, float stem) {
         (Theme, Host, Floors, Types, Stem) = (theme, host, floors, types, stem);
         _categories = new(Ordered);
         Surface = SurfaceOver(theme.ColorScheme.Ground);
-        Surfaces = toHashMap(from tier in toSeq(Tier.Items)
-                             let style = Tiered(tier)
+        Tiers = host.Choices.Contains(DisplayChoice.LessTransparency) ? theme.AllTiers.Map(static style => style with {
+            Backdrop = style.Backdrop.Map(static Backdrop (_) => new Backdrop.Solid()),
+            Least = Fraction.MaxValue,
+            Most = Fraction.MaxValue,
+        }) : theme.AllTiers;
+        Surfaces = toHashMap(from entry in toSeq(Tiers.AsIterable())
+                             let style = entry.Value
                              from row in Seq((Light: false, Color: style.Surface), (Light: true, Color: style.LightSurface))
                              from color in row.Color.ToSeq()
-                             select ((tier, row.Light), SurfaceOver(color)));
+                             select ((entry.Key, row.Light), SurfaceOver(color)));
         Control = theme.Metrics.Control;
-        Grounds = toHashMap(from tier in toSeq(Tier.Items)
-                            let backdrop = Tiered(tier).Backdrop
-                            let shadows = Shadows(tier)
+        Grounds = toHashMap(from entry in toSeq(Tiers.AsIterable())
+                            let backdrop = entry.Value.Backdrop
+                            let shadows = theme.Elevation.Shadows(entry.Value.Elevation, Control)
                             where backdrop.IsSome || !shadows.IsEmpty
-                            select (tier, ElementStyle.Styled(s_pane, new ViewStyle { Fills = Seq<Paint>(new ColorValue.Ground()), Backdrop = backdrop, Shadows = shadows })));
+                            select (entry.Key, ElementStyle.Styled(s_pane, new ViewStyle { Fills = Seq<Paint>(new ColorValue.Ground()), Backdrop = backdrop, Shadows = shadows })));
         Motion = theme.Motion.Lower(host.Choices.Contains(DisplayChoice.LessMotion) ? MotionLevel.Less : MotionLevel.Full);
         Timing = theme.Timing.At(Motion);
 
@@ -71,15 +77,7 @@ public sealed record SolvedTheme {
 
     public SolvedType Typed(TypeRole role) => Types[role];
 
-    public TierStyle Tiered(Tier tier)
-        => Theme.Tiers.Find(tier).IfNone(() => TierStyle.Standard[tier]) switch {
-            var style when Host.Choices.Contains(DisplayChoice.LessTransparency) => style with {
-                Backdrop = style.Backdrop.Map(static Backdrop (_) => new Backdrop.Solid()),
-                Least = Fraction.MaxValue,
-                Most = Fraction.MaxValue,
-            },
-            var style => style,
-        };
+    public TierStyle Tiered(Tier tier) => Tiers[tier];
 
     public Seq<Shadow> Shadows(Tier tier) => Theme.Elevation.Shadows(Tiered(tier).Elevation, Control);
 

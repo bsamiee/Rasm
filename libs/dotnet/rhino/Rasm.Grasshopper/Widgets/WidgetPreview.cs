@@ -127,7 +127,7 @@ internal sealed record WidgetPreview(
 
     // --- [PROJECTION]
 
-    internal Widget Project(Widget widget, WidgetStyleSheet presence, Func<WidgetPart, WidgetMarks> marks) {
+    internal Widget Project(Widget widget, double tolerance, WidgetStyleSheet presence, Func<WidgetPart, WidgetMarks> marks) {
         WidgetStyleSheet theme = WidgetStyleSheet.Base;
         Widget projected = widget with { Parts = widget.Parts.Choose(part => marks(part) is { Hidden: false } ink ? Projected(part, ink) : None).Strict() };
         return Wires ? projected : projected.Passive().MapParts(static part => part with { Group = None, Readout = None });
@@ -149,7 +149,7 @@ internal sealed record WidgetPreview(
             WidgetStyle mask = !Wires ? s_faceOnly : !Meshes && face.IsSome ? s_wireOnly : WidgetStyle.Empty;
             WidgetPart drawn = part with {
                 Primitives = primitives,
-                Style = (paint with { Fill = authored.Fill || face.Bind(shape => Facet(shape, ink.Faces)).Map(Painted) || paint.Fill }).Combine(mask),
+                Style = (paint with { Fill = authored.Fill || face.Bind(shape => Facet(shape, ink.Faces, tolerance)).Map(Painted) || paint.Fill }).Combine(mask),
             };
             return Conversions.Present(part.Primitives.IsEmpty ? Wires : !layers.IsEmpty, drawn)
                 .Map(visible => Wires && part.Group.Exists(Hidden)
@@ -208,23 +208,22 @@ internal sealed record WidgetPreview(
     private static bool Trimmed(BrepEdge edge)
         => edge.TrimIndices().Any(index => edge.Brep.Trims[index].IsoStatus is not (IsoStatus.West or IsoStatus.East or IsoStatus.North or IsoStatus.South));
 
-    private static Option<Color> Facet(Primitive primitive, HashMap<FaceKind, Color> faces) {
+    private static Option<Color> Facet(Primitive primitive, HashMap<FaceKind, Color> faces, double tolerance) {
         Option<Color> flat = faces.Find(FaceKind.PlanarNatural);
         Option<Color> curved = faces.Find(FaceKind.CurvedNatural);
         return primitive switch {
             Primitive.Geometry { Value: Mesh mesh, Pattern: var pattern } => pattern.Match(
                 Some: static value => Some(value.Diffuse.ToEto()),
-                None: () => flat != curved && Plane.FitPlaneToPoints(mesh.Vertices.ToPoint3dArray(), out _, out double deviation) is not PlaneFitResult.Failure
-                    && deviation <= 0.001d ? flat : curved),
-            Primitive.Geometry { Value: Brep { Faces.Count: 1 } brep } => faces.Find(SurfaceKind(brep.Faces[0])),
-            Primitive.Geometry { Value: Surface surface } => faces.Find(SurfaceKind(surface)),
+                None: () => flat != curved && Point3d.ArePointsCoplanar(mesh.Vertices.ToPoint3dArray(), tolerance) ? flat : curved),
+            Primitive.Geometry { Value: Brep { Faces.Count: 1 } brep } => faces.Find(SurfaceKind(brep.Faces[0], tolerance)),
+            Primitive.Geometry { Value: Surface surface } => faces.Find(SurfaceKind(surface, tolerance)),
             Primitive.Geometry or Primitive.Shape { IsCurved: true } => curved,
             CameraPicture or Primitive.Built or Primitive.Sector or Primitive.Path or Primitive.Ruler or Primitive.Shape
                 or Primitive.Label or Primitive.Field or Primitive.Burst or Primitive.Inset or Primitive.Painting or Primitive.Image or Primitive.Object or Primitive.Grip => flat,
         };
     }
 
-    private static FaceKind SurfaceKind(Surface surface) => (surface.IsPlanar(), surface is BrepFace { IsSurface: false }) switch {
+    private static FaceKind SurfaceKind(Surface surface, double tolerance) => (surface.IsPlanar(tolerance), surface is BrepFace { IsSurface: false }) switch {
         (true, true) => FaceKind.PlanarTrimmed,
         (true, false) => FaceKind.PlanarNatural,
         (false, true) => FaceKind.CurvedTrimmed,

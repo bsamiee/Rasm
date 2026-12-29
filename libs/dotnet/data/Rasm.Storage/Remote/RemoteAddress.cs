@@ -1,6 +1,5 @@
 using System.IO.Pipelines;
 using System.Net;
-using System.Threading.Channels;
 using NodaTime;
 using Rasm.Traversals;
 
@@ -159,11 +158,7 @@ internal sealed class Connection(RemoteAddress address, HttpClient client, Remot
         };
 
     private IO<Unit> Retriable(HttpResponseMessage response, StorageReason reason)
-        => (response.Headers.RetryAfter switch {
-            { Delta: { } delta } => IO.pure(NodaTime.Duration.FromTimeSpan(delta)),
-            { Date: { } date } => now.Map(at => Instant.FromDateTimeOffset(date) - at),
-            _ => IO.pure(NodaTime.Duration.Zero),
-        }).Bind(delay => IO.fail<Unit>(reason.WithRetryAfter((Endpoint, response.StatusCode), delay)));
+        => reason.WithRetryAfter((Endpoint, response.StatusCode), response.Headers.RetryAfter, now).Bind(IO.fail<Unit>);
 
     private IO<T> Timed<T>(IO<T> exchange)
         => address.RequestTimeout.Fold(exchange, (request, timeout) => IO.liftVAsync(async env => {
@@ -220,12 +215,12 @@ internal sealed class WriteProgress<T> {
 
 file sealed class UploadContent(Frame.Open frame, RemoteLimits limits, Func<PipeWriter, IO<bool>> write, CancellationToken token) : HttpContent {
     private static readonly StreamPipeWriterOptions s_writer = new(leaveOpen: true);
-    private readonly Channel<bool> _completion = Channel.CreateUnbounded<bool>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+    private readonly TaskCompletionSource<bool> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly CancellationTokenSource _abort = new();
     private int _started;
 
     internal IO<Unit> Finished(bool accepted)
-        => IO.liftVAsync(async () => {
+        => IO.liftVAsync(async env => {
             Dispose();
             using (_abort) {
                 bool written;
@@ -233,7 +228,7 @@ file sealed class UploadContent(Frame.Open frame, RemoteLimits limits, Func<Pipe
                     if (!accepted)
                         await _abort.CancelAsync().ConfigureAwait(false);
                 } finally {
-                    written = await _completion.Reader.ReadAsync(CancellationToken.None).ConfigureAwait(false);
+                    written = await _completion.Task.WaitAsync(env.Token).ConfigureAwait(false);
                 }
 
                 return !accepted || written ? unit : Fault.Of(StorageReason.Unavailable, nameof(Frame.UploadCommitted)).Throw<Unit>();
@@ -255,7 +250,7 @@ file sealed class UploadContent(Frame.Open frame, RemoteLimits limits, Func<Pipe
                         Succ: static _ => null, Fail: static error => error.ToException())).ToUnit()))
                 .RunAsync(linked.Token).ConfigureAwait(false);
         } finally {
-            _ = _completion.Writer.TryWrite(written);
+            _ = _completion.TrySetResult(written);
         }
     }
 
@@ -266,7 +261,7 @@ file sealed class UploadContent(Frame.Open frame, RemoteLimits limits, Func<Pipe
 
     protected override void Dispose(bool disposing) {
         if (disposing && Interlocked.Exchange(ref _started, 1) is 0)
-            _ = _completion.Writer.TryWrite(item: false);
+            _ = _completion.TrySetResult(result: false);
 
         base.Dispose(disposing);
     }

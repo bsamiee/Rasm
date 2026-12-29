@@ -146,11 +146,12 @@ public sealed record WidgetShadow(Vector2d Offset, double Blur, double Alpha) {
 
 [SmartEnum]
 public sealed partial class WidgetDepth {
-    public static readonly WidgetDepth Visible = new(rhino_style_flags.visible);
-    public static readonly WidgetDepth XRay = new(rhino_style_flags.xray);
-    public static readonly WidgetDepth Overlay = new(rhino_style_flags.overlay);
+    public static readonly WidgetDepth Visible = new(rhino_style_flags.visible, 0d);
+    public static readonly WidgetDepth XRay = new(rhino_style_flags.xray, 0.30d);
+    public static readonly WidgetDepth Overlay = new(rhino_style_flags.overlay, 0d);
 
     internal rhino_style_flags Lowered { get; }
+    internal double OccludedOpacity { get; }
 }
 
 public sealed record DashPattern {
@@ -189,6 +190,7 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
     public Option<Scalar> Opacity { get; init; }
     public Option<WidgetDepth> Depth { get; init; }
     public Option<double> OccludedOpacity { get; init; }
+    internal double EffectiveOccludedOpacity => OccludedOpacity.IfNone(() => Depth.Map(static depth => depth.OccludedOpacity).IfNone(0d));
     public Option<DashPattern> OccludedDash { get; init; }
     public Option<double> InactiveOpacity { get; init; }
     public Option<double> InactiveWidth { get; init; }

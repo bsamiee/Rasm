@@ -93,8 +93,6 @@ public sealed record VolumeMask(LampMask Mask) : IDomains<VolumeMask> {
 // --- [SCENE]
 
 public sealed record VolumeScene : IEffect<VolumeScene> {
-    private const int MostShades = 8;
-
     private static readonly VolumeView s_daylit = VolumeView.Standard with { Sky = new DomeLight { Above = new Vector3(0.25f, 0.3f, 0.38f), Below = new Vector3(0.08f) } };
 
     public static VolumeScene Default { get; } = Bank(Volume.Fog);
@@ -126,7 +124,9 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
 
     public EffectNeeds Needs => (Volumes.Exists(static volume => volume.Moves) ? Clock.Needs : EffectNeeds.None) with { OptionalGuides = [PlaneRole.Depth], Images = Masks.Choose(static mask => mask.Picture) };
 
-    public Seq<SceneSight> Sights(EffectContext context) => Shadows ? Lamps.Take(MostShades).Map(Sight).Distinct().Strict() : [];
+    private Seq<SceneSight> ShadowsFrom => Shadows ? Lamps.Take(8).Map(Sight) : [];
+
+    public Seq<SceneSight> Sights(EffectContext context) => ShadowsFrom.Distinct().Strict();
 
     public Option<EffectReach> Reach(EffectContext context)
         => from reads in context.Reads
@@ -149,7 +149,7 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
     public Fin<Seq<Option<Picture>>> Pictured(Func<string, Fin<Picture>> file) => Masks.Traverse(mask => mask.Picture.Traverse(file).As()).As();
 
     public Seq<(int Lamp, Camera Camera, Picture Depth)> Shaded(HashMap<SceneSight, (Camera Camera, Picture Depth)> sights)
-        => Shadows ? Lamps.Take(MostShades).Map((lamp, index) => sights.Find(Sight(lamp)).Map(seen => (Lamp: index, seen.Camera, seen.Depth))).Somes().Strict() : [];
+        => ShadowsFrom.Map((sight, index) => sights.Find(sight).Map(seen => (Lamp: index, seen.Camera, seen.Depth))).Somes().Strict();
 
     private static SceneSight Sight(EffectLamp lamp) => new(lamp.Middle) { Clear = true };
 

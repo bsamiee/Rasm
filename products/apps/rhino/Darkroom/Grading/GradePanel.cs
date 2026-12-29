@@ -80,7 +80,7 @@ internal static class GradePanel {
             ], culture.Figure(listed.Count), Gap.Inset);
         View Detail(Effect effect) {
             Option<PictureDifference> reach = workspace.Picture.Reaches.Find(effect.Id);
-            Key key = EffectRows.DifferenceKey(effect);
+            Key key = new Key.Named(nameof(EffectDifference)).Under(Item.KeyOf(effect.Id));
             bool hovered = form.State.Hovered.Exists(held => held.Within(key));
             Seq<PlaneRole> missing = EffectRows.MissingGuides(workspace, effect);
             bool available = workspace.Picture.Frame.IsSome && missing.IsEmpty;

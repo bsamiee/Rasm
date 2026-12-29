@@ -433,8 +433,9 @@ internal sealed class PictureGraph {
             Picture.Masked masked => Selections.Plan(masked).Bind(work => Lower(masked, work)),
             Picture.Measured measured => Lower(measured, Statistics.Plan(measured)),
             Picture.Quantized owner => owner.Scheme switch {
-                QuantizationScheme.Uniform uniform => Lower(owner, Uniform(owner.Input, uniform)),
-                QuantizationScheme.Palettized palette => Lower(owner, Work.Transform(owner.Input, (QuantizationScheme)palette, QuantizationKernels.Rounded)),
+                QuantizationScheme.Uniform { Pattern: DitherPattern.Diffusion, Amount: not 0f } or QuantizationScheme.Palettized
+                    => Lower(owner, Work.Transform(owner.Input, owner.Scheme, QuantizationKernels.Rounded)),
+                QuantizationScheme.Uniform uniform => Lower(owner, Chained(owner.Input, [QuantizationKernels.Uniform(uniform)], owner.Input.Content)),
                 QuantizationScheme.Jpeg { Saves.IsEmpty: true } => Walked(owner.Input),
                 QuantizationScheme.Jpeg history => Lower(owner, Work.Operation((owner.Input, History: history), owner.Input, static (held, _, _) => Videos.Saved(held.History, held.Input))),
             },
@@ -444,11 +445,6 @@ internal sealed class PictureGraph {
             Picture.Reconstructed view => Lower(view, Work.Transform(view.Input, view, ReconstructedPicture.Encode, static (pass, _) => pass.Extent, stable: false)),
             Picture.Kernel kernel => Fault.Of(ImagingReason.Unsupported, kernel.Run.Function),
         };
-
-    private static Work Uniform(Picture input, QuantizationScheme.Uniform uniform)
-        => uniform is { Pattern: DitherPattern.Diffusion, Amount: not 0f }
-            ? Work.Transform(input, (QuantizationScheme)uniform, QuantizationKernels.Rounded)
-            : Chained(input, [QuantizationKernels.Uniform(uniform)], input.Content);
 
     private static Fin<Work> Generated(Picture.Generated generated)
         => generated.Generator switch {

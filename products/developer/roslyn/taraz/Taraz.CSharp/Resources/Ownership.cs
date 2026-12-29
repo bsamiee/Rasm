@@ -18,7 +18,7 @@ namespace Taraz.CSharp.Resources;
 
 internal sealed class Ownership(CompilationStart host) {
     private readonly Disposal _runtime = host.Table(static start => new Disposal(start));
-    private readonly LanguageExtSymbols _package = host.Table(static start => new LanguageExtSymbols(start));
+    private readonly LanguageExtSymbols _package = LanguageExtSymbols.For(host);
     private readonly ImmutableArray<ISymbol> _newResources = host.Members(MemberRole.NewResource);
     private readonly ImmutableArray<ISymbol> _ownedOutputs = host.Members(MemberRole.OwnedOutput);
     private readonly ImmutableArray<ISymbol> _conditionalOwners = host.Members(MemberRole.ConditionalOwner);
@@ -266,7 +266,7 @@ public sealed class UnownedTemporaryRule() : CompilationStartAnalyzer(Descriptor
 public sealed class SharedInstanceReleaseRule() : CompilationStartAnalyzer(Descriptors.SharedInstanceRelease) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         Disposal runtime = host.Table(static start => new Disposal(start));
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        LanguageExtSymbols package = LanguageExtSymbols.For(host);
         ImmutableArray<ISymbol> shared = [
             .. from row in host.Members(MemberRole.SharedInstance)
                from member in row is INamedTypeSymbol owner
@@ -323,7 +323,7 @@ public sealed class SharedInstanceReleaseRule() : CompilationStartAnalyzer(Descr
                    where inputs.Length is 1
                    select inputs[0],
             IAwaitOperation { Operation: var awaited } => [awaited],
-            IAnonymousFunctionOperation { Body: var body } => body.Descendants(static part => part is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
+            IAnonymousFunctionOperation { Body: var body } => body.Descendants(InSameFunction)
                 .OfType<IReturnOperation>().Select(static exit => exit.ReturnedValue).OfType<IOperation>(),
             _ => [],
         };

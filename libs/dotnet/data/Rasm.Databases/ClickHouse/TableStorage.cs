@@ -130,7 +130,7 @@ public closed record MergeEngine<T> where T : class {
             Replacing { Version.IsNone: true, IsDeleted.IsSome: true } => Fault.Of(StorageReason.Invalid, (Row: typeof(T), Engine: this)),
             Replacing { Version: var version, IsDeleted: var deleted } => (
                     version.Traverse(column => NonNull(column, IsVersionType)).As(),
-                    deleted.Traverse(column => NonNull(column, IsDeletedType)).As())
+                    deleted.Traverse(column => NonNull(column, static type => type == typeof(byte) || type == typeof(bool))).As())
                 .Apply((ver, del) => Fault.Unless(
                         !ver.Exists(v => del.Exists(d => string.Equals(v.ColumnName, d.ColumnName, StringComparison.Ordinal))),
                         StorageReason.Invalid,
@@ -157,14 +157,9 @@ public closed record MergeEngine<T> where T : class {
         };
 
         static bool IsVersionType(Type type)
-            => type == typeof(sbyte) || type == typeof(byte) || type == typeof(short) || type == typeof(ushort)
-                || type == typeof(int) || type == typeof(uint) || type == typeof(long) || type == typeof(ulong)
+            => IsCollapsingVersionType(type) || type.IsEnum || type == typeof(BigInteger)
                 || type == typeof(DateTime) || type == typeof(DateTimeOffset) || type == typeof(DateOnly)
-                || type == typeof(Instant) || type == typeof(LocalDate) || type == typeof(NodaTime.Duration)
-                || type == typeof(BigInteger) || type == typeof(Int128) || type == typeof(UInt128)
-                || type.IsEnum;
-
-        static bool IsDeletedType(Type type) => type == typeof(byte) || type == typeof(bool);
+                || type == typeof(Instant) || type == typeof(LocalDate) || type == typeof(NodaTime.Duration);
 
         static bool IsCollapsingVersionType(Type type)
             => type == typeof(byte) || type == typeof(ushort) || type == typeof(uint) || type == typeof(ulong)

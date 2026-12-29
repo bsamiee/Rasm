@@ -10,11 +10,11 @@ namespace Taraz.CSharp.Numerics;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class LateRangeTestRule() : CompilationStartAnalyzer(Descriptors.LateRangeTest) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        NumericTypes runtime = host.Table(static start => new NumericTypes(start));
+        NumericTypes runtime = NumericTypes.For(host);
         INamedTypeSymbol? exception = host.Type(typeof(Exception));
-        ImmutableArray<ISymbol> roundings = [
-            .. new[] { typeof(Math).FullName, "System.MathF", typeof(double).FullName, typeof(float).FullName, "System.Half", typeof(decimal).FullName }.SelectMany(owner => host.Members(
-                $"O:{owner}.{nameof(Math.Round)}", $"O:{owner}.{nameof(Math.Floor)}", $"O:{owner}.{nameof(Math.Ceiling)}", $"O:{owner}.{nameof(Math.Truncate)}")),
+        ImmutableArray<IMethodSymbol> roundings = [
+            .. runtime.FloatingPoint.Append(host.Compilation.GetSpecialType(SpecialType.System_Decimal)).Append(host.Type(typeof(Math))).Append(host.Type("T:System.MathF"))
+                .SelectMany(static owner => GetMethods(owner, nameof(Math.Round), nameof(Math.Floor), nameof(Math.Ceiling), nameof(Math.Truncate))),
         ];
         IOperation? RoundedOperand(IOperation definition) => definition is IInvocationOperation call && IsOneOf(call.TargetMethod, roundings) ? Receiver(call) : Numeric.ScaledOperand(definition);
 
@@ -55,7 +55,7 @@ public sealed class LateRangeTestRule() : CompilationStartAnalyzer(Descriptors.L
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class EnumRangeRule() : CompilationStartAnalyzer(Descriptors.EnumRange) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        NumericTypes integers = host.Table(static start => new NumericTypes(start));
+        NumericTypes integers = NumericTypes.For(host);
         ImmutableArray<ISymbol> conversions = [
             .. (host.Type(typeof(Convert))?.GetMembers() ?? []).OfType<IMethodSymbol>().Where(static method => method is {
                 IsStatic: true, Parameters: [{ Type.SpecialType: SpecialType.System_Object }, ..],
@@ -75,7 +75,7 @@ public sealed class EnumRangeRule() : CompilationStartAnalyzer(Descriptors.EnumR
                         INamedTypeSymbol { EnumUnderlyingType: not null } declared => declared.GetMembers().OfType<IFieldSymbol>()
                             .FirstOrDefault(member => member.ConstantValue is IConvertible constant && !range.Contains(NumericTypes.IntegerValue(constant)))?.Name,
                         { SpecialType: SpecialType.System_Enum } or ITypeParameterSymbol when IsAnyEnum(type) && IsExternallyVisible(analysis.ContainingSymbol)
-                            && !ContainingBody(call).Descendants(static part => part is not (ILocalFunctionOperation or IAnonymousFunctionOperation)).OfType<IInvocationOperation>()
+                            && !ContainingBody(call).Descendants(InSameFunction).OfType<IInvocationOperation>()
                                 .Any(other => IsOneOf(other.TargetMethod, widths)) => range.Signed ? "ulong.MaxValue" : "-1",
                         _ => null,
                     }) is { } outside

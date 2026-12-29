@@ -50,7 +50,7 @@
 
     <ItemGroup Label="Native Libraries">
         <NativeLibrary Update="$(InterfaceLibrary)" NxImplicitDependency="$(MetalLibrary)" />
-        <NativeLibrary Include="$(MetalLibrary)" RuntimeIdentifiers="$(MacOSRuntimeIdentifier)" MethodClassName="NativeMethods" />
+        <NativeLibrary Include="$(MetalLibrary)" RuntimeIdentifiers="$(MacOSRuntimeIdentifier)" />
         <AssemblyMetadata Include="pipeline archive" Value="$(MetalLibrary).mtl4archive" />
     </ItemGroup>
 
@@ -60,6 +60,9 @@
             Access="Public" LibraryPath="$(InterfaceLibrary)" Presets="false" Using="Rasm.Geometry.Meshes;Rasm.Imaging;Rasm.Imaging.Analysis;Rasm.Imaging.Relief;Rasm.Imaging.Shading" />
         <BindingHeader Update="$(NativeSources)materials/scene.h" Presets="true" />
         <BindingHeader Include="@(InterfaceHeader);$(NativeSources)imaging/pixel_format.h" Exclude="@(BindingHeader)" MethodClassName="MaterialTypes" Access="Public" Bodies="true" Using="Rasm.Geometry.Meshes;Rasm.Imaging;Rasm.Imaging.Media;Rasm.Imaging.Relief;Rasm.Imaging.Shading;static Rasm.Imaging.Shading.ShadingTypes" Presets="false" />
+        <InterfaceHeader Include="@(InterfaceHeader)" MethodClassName="MetalInterface" />
+        <BindingHeader Include="$(NativeSources)materials/interface.h;$(NativeSources)materials/library.h" MethodClassName="MetalInterface" LibraryPath="$(MetalLibrary)" Using="Rasm.Imaging" />
+        <BindingExport Include="material_interface_read;material_interface_verify" MethodClassName="MetalInterface" />
     </ItemGroup>
 
     <ItemGroup Label="Enumerations">

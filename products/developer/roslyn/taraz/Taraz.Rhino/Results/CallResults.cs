@@ -15,14 +15,8 @@ public sealed class UntestedResultRule() : UntestedResultAnalyzer(Descriptors.Un
             new(
                 [.. host.Members([.. host.Rows("NullResults").Select(static row => row[0])]).Where(static member => Annotation(member) is not NullableAnnotation.NotAnnotated)],
                 [null], [], CachedProperties: host.Members("P:Rhino.Display.DrawEventArgs.Viewport", "P:Rhino.Display.DisplayPipeline.Viewport")),
-            new(host.Members("O:Rhino.Geometry.Curve.JoinCurves", "M:Rhino.Geometry.Brep.GetConnectedComponents",
-                "M:Rhino.Geometry.Brep.GetTangentConnectedComponents(System.Double,System.Boolean)", "M:Rhino.Geometry.Brep.GetRegions",
-                "M:Rhino.Geometry.Brep.Split(Rhino.Geometry.Brep,System.Double)", "M:Rhino.Geometry.Brep.Split(Rhino.Geometry.Brep,System.Double,System.Boolean@)",
-                "M:Rhino.Geometry.Brep.Split(System.Collections.Generic.IEnumerable{Rhino.Geometry.Brep},System.Double)",
-                "M:Rhino.Geometry.Brep.Split(System.Collections.Generic.IEnumerable{Rhino.Geometry.Curve},System.Double)",
-                "M:Rhino.Geometry.Brep.Split(System.Collections.Generic.IEnumerable{Rhino.Geometry.GeometryBase},Rhino.Geometry.Vector3d,System.Boolean,System.Double)",
-                "M:Rhino.Geometry.Brep.CreateBooleanSplit(Rhino.Geometry.Brep,Rhino.Geometry.Brep,System.Double)",
-                "M:Rhino.Geometry.Brep.CreateBooleanSplit(System.Collections.Generic.IEnumerable{Rhino.Geometry.Brep},System.Collections.Generic.IEnumerable{Rhino.Geometry.Brep},System.Double)"),
+            new(host.Members("O:Rhino.Geometry.Curve.JoinCurves", "O:Rhino.Geometry.Brep.GetConnectedComponents",
+                "O:Rhino.Geometry.Brep.GetTangentConnectedComponents", "O:Rhino.Geometry.Brep.GetRegions", "O:Rhino.Geometry.Brep.Split", "O:Rhino.Geometry.Brep.CreateBooleanSplit"),
                 [Array.Empty<object>()], []),
             new(host.Members("O:Grasshopper2.Geometry.SpatialTree.SpatialTree`1.NearestItem", "O:Grasshopper2.Geometry.SpatialTree.SpatialTree`1.FurthestItem"), [-1d], []),
             new(host.Members("O:Rhino.Geometry.Mesh.CollapseFacesByEdgeLength"), [-1d, -2d], []),
@@ -142,8 +136,11 @@ public sealed class CallResultRule() : CompilationStartAnalyzer(
     }
 
     private static bool IsFactor(IOperation read)
-        => ExplicitParent(read) is IBinaryOperation { OperatorKind: BinaryOperatorKind.Multiply }
-        || (ExplicitParent(read) is ICompoundAssignmentOperation { OperatorKind: BinaryOperatorKind.Multiply, Value: var value } && SkipConversions(value) == read);
+        => ExplicitParent(read) switch {
+            IBinaryOperation { OperatorKind: BinaryOperatorKind.Multiply } => true,
+            ICompoundAssignmentOperation { OperatorKind: BinaryOperatorKind.Multiply, Value: var value } => SkipConversions(value) == read,
+            _ => false,
+        };
 
     private static bool IsReturned(IOperation read)
         => ExplicitParent(Iterate(read, static value => ExplicitParent(value) switch {

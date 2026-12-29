@@ -141,10 +141,14 @@ internal sealed record LaidLine(LayoutZone Zone, Seq<LaidUnit> Units, double Ope
         (double count, double headers) = (own.Voussoirs.IfNone(1), own.Headers.IfNone(1));
         double share = (unit.Voussoir + 0.5d) / count;
         double below = Zone.Rings.Take(unit.Ring).Sum(ring => Thick(ring, share));
-        (double low, double high) = (below + unit.From / headers * Thick(own, share), below + unit.To / headers * Thick(own, share));
-        (Complex from, Complex to, Complex back, Complex step) = (Raised(unit.Voussoir / count, low).Place, Raised((unit.Voussoir + 1d) / count, low).Place, Raised(share, high).Place, Raised(share, high).Step);
+        double pitch = Thick(own, share) / headers;
+        (double low, double high) = (below + unit.From * pitch, below + unit.To * pitch);
+        (Complex from, Complex start) = Raised(unit.Voussoir / count, low);
+        (Complex to, Complex end) = Raised((unit.Voussoir + 1d) / count, low);
+        (Complex back, Complex step) = Raised(share, high);
         Complex outward = step / Complex.Abs(step);
-        return ((from + to) / 4d + back / 2d, outward, double.Abs(outward.Cross(Raised((unit.Voussoir + 1d) / count, (low + high) / 2d).Place - Raised(unit.Voussoir / count, (low + high) / 2d).Place)), (high - low) * Complex.Abs(step));
+        Complex across = to - from + (end - start) * ((high - low) / 2d);
+        return ((from + to) / 4d + back / 2d, outward, double.Abs(outward.Cross(across)), (high - low) * Complex.Abs(step));
 
         (Complex Place, Complex Step) Raised(double at, double height) {
             (Complex point, Complex tangent, _) = Zone.Soffit.Locate(at);

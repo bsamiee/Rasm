@@ -8,6 +8,7 @@ using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Panels;
+using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 
@@ -25,7 +26,7 @@ internal sealed class LivePictures(LivePicturePolicy policy) {
 
         internal bool Current => Shown.Exists(shown => shown.Finished && shown.Key.Equals(Key));
 
-        internal bool Near(float margin) => Frame.IntersectsWith(SKRect.Inflate(Clip, margin, margin));
+        internal bool Needed(float margin) => !Current && Frame.IntersectsWith(SKRect.Inflate(Clip, margin, margin));
     }
 
     internal sealed record State {
@@ -73,7 +74,8 @@ internal sealed class LivePictures(LivePicturePolicy policy) {
                 ? well : well with { Shown = Some((well.Key, Fin.Succ(lease), true)) });
         }));
         float margin = mount.Theme.Points(policy.PrefetchMargin);
-        HashSet<(object Identity, SKSizeI Pixels)> wanted = toHashSet(wells.Values.ToSeq().Filter(well => !well.Current && well.Near(margin) && mount.Stage.Phase != StagePhase.Hidden).Map(static well => well.Key));
+        HashSet<(object Identity, SKSizeI Pixels)> wanted = mount.Stage.Phase == StagePhase.Hidden ? []
+            : toHashSet(wells.Values.ToSeq().Filter(well => well.Needed(margin)).Map(static well => well.Key));
         return state with { Wells = wells, Jobs = state.Jobs.Filter((key, _) => wanted.Contains(key)) };
     }
 
@@ -122,9 +124,8 @@ internal sealed class LivePictures(LivePicturePolicy policy) {
         Option<SKPoint> pointer = mount.Pointers.Pointer.Bind(at => Pointers.Staged(map, at.Pane, at.At));
         Option<Seq<Key>> capture = mount.Pointers.Capture.Map(static held => held.Owner);
         Option<Seq<Key>> segments = field.Map(static key => new Key.Path([key]).Segments);
-        return toSeq(toSeq(state.Wells.AsIterable())
-            .Filter(entry => !entry.Value.Current && !state.Jobs.ContainsKey(entry.Value.Key)
-                && entry.Value.Near(margin) && Allowed(entry.Key))
+        return toSeq(state.Wells.AsIterable()
+            .Where(entry => entry.Value.Needed(margin) && !state.Jobs.ContainsKey(entry.Value.Key) && Allowed(entry.Key))
             .Select(entry => (Well: entry.Value, Rank: Rank(entry.Key, entry.Value),
                 Distance: pointer.Map(at => SKPoint.Distance(at, new SKPoint(entry.Value.Frame.MidX, entry.Value.Frame.MidY))).IfNone(0f)))
             .OrderBy(static job => job.Rank).ThenBy(static job => job.Distance)
@@ -184,11 +185,10 @@ internal sealed class LivePictures(LivePicturePolicy policy) {
     }
 
     internal void Close(State state) {
-        toSeq(state.Jobs.Values.ToSeq().Map(static job => job.Scope) + toSeq(_unsettled.Values))
+        (state.Jobs.Values.ToSeq().Map(static job => job.Scope) + toSeq(_unsettled.Values))
             .Distinct()
             .Iter(static scope => ignore(CancelSafe(scope)));
-        (state.Retiring + state.Leases).Distinct().Iter(static lease => lease.Dispose());
-        _cache.Clear();
+        Disposables.DisposeAll((state.Retiring + state.Leases).Distinct().Map<Action>(static lease => lease.Dispose).Add(_cache.Clear));
     }
 
     private static Unit CancelSafe(EnvIO scope) => Try.lift(() => { scope.Source.Cancel(); return unit; }).Run().IfFail(unit);

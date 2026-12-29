@@ -19,11 +19,9 @@ internal sealed record Arcade(int Bays = 1) {
     public Seq<Option<Arch>> Own { get; init; }
 
     [JsonIgnore]
-    public int Lead => toSeq(Range(0, Bays)).Find(bay => OwnAt(bay).IsNone).IfNone(0);
+    public int Lead => Own.TakeWhile(static own => own.IsSome).Count switch { var leading when leading < Bays => leading, _ => 0 };
 
-    internal Seq<int> Altered => toSeq(Range(0, Bays)).Filter(bay => OwnAt(bay).IsSome).Strict();
-
-    internal Seq<Option<double>> Widths => toSeq(Range(0, Bays)).Map(bay => OwnAt(bay).Map(static own => own.Length)).Strict();
+    internal Seq<int> Altered => toSeq(Range(0, int.Min(Bays, Own.Count))).Filter(bay => Own[bay].IsSome).Strict();
 
     public Option<Arch> OwnAt(int bay) => Own.At(bay).Flatten();
 
@@ -32,19 +30,21 @@ internal sealed record Arcade(int Bays = 1) {
                from bounded in Fault.Unless(Bays <= arch.RowCapacity, ArchReason.TooManyArches, Bays)
                let piers = arch.Piers
                from finite in Fault.Unless(piers.ForAll(static pier => pier is >= 0d and < double.PositiveInfinity), ArchReason.PierUnmeasured, piers)
+               let bays = toSeq(Range(0, Bays)).Map(OwnAt)
+               let fallback = filling ? Option<Arch>.None : Some(arch)
                from spans in Rail.Match(
-                   Some: rail => rail.Bays(filling ? Widths : Widths.Map(width => width || Some(arch.Length)).Strict(), piers).Bind(Along),
-                   None: () => Straight(arch, Widths.Map(width => width.IfNone(arch.Length)).Strict(), piers))
+                   Some: rail => rail.Bays(bays.Map(bay => (bay || fallback).Map(static own => own.Length)).Strict(), piers).Bind(Along),
+                   None: () => Straight(arch, bays.Map(bay => bay.IfNone(arch)).Strict(), piers))
                select spans;
 
         Fin<Seq<ArchSpan>> Along(Seq<Line> chords) => arch.Span.Along(chords[Lead]).Bind(lead => chords.Traverse(lead.Along).As());
     }
 
-    private Fin<Seq<ArchSpan>> Straight(Arch arch, Seq<double> widths, Seq<double> piers) {
+    private Fin<Seq<ArchSpan>> Straight(Arch arch, Seq<Arch> bays, Seq<double> piers) {
+        Seq<double> widths = bays.Map(static bay => bay.Length).Strict();
         Seq<double> starts = widths.Init.Zip(piers, static (width, pier) => width + pier).Scan(0d, static (at, pitch) => at + pitch).Strict();
-        Seq<(double Left, double Right)> feetAt = widths.Map((width, index) => {
-            Arch bay = OwnAt(index).IfNone(arch);
-            double ramp = bay.Shape.Slope * width;
+        Seq<(double Left, double Right)> feetAt = bays.Map(static bay => {
+            double ramp = bay.Ramp;
             double turn = double.CopySign(1d, bay.Shape.Rise);
             return (turn * double.Max(0d, -ramp), turn * double.Max(0d, ramp));
         }).Strict();

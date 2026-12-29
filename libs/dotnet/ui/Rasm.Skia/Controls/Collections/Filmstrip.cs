@@ -23,8 +23,12 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
 
     internal View Build(BuildContext context) {
         SolvedTheme theme = context.Theme;
-        CollectionRows<T> rows = Collection.Weight.Map(weight => Rows.Only(item => weight(item) is > 0f and < float.PositiveInfinity)).IfNone(Rows);
-        Frame frame = new(rows, rows.Rows.Map(row => Collection.Weight.Map(weight => weight(row.Item.Item)).IfNone(1f)).Strict(), Collection.Chooser(rows),
+        Seq<float> measured = Collection.Weight.Map(weight => Rows.Rows.Map(row => weight(row.Item.Item)).Strict()).IfNone([]);
+        Seq<float> weights = measured.Filter(Positive).Strict();
+        CollectionRows<T> rows = weights.Count == measured.Count ? Rows : new(Rows.Sections.Map(section => section with {
+            Rows = section.Rows.Filter(row => Positive(measured[Rows.ByKey[row.Key].Index])).Strict(),
+        }).Strict()) { Ranked = Rows.Ranked };
+        Frame frame = new(rows, weights, Collection.Chooser(rows),
             Selection.Of(Collection.Chosen).Lead.Bind(rows.ByKey.Find).Map(static entry => entry.Index),
             Collection.Disabled ? None : (Collection.Hover || context.Hovered.Bind(path => path.Find(rows.ByKey.ContainsKey)))
                 .Bind(rows.ByKey.Find).Map(static entry => entry.Index), context);
@@ -36,10 +40,23 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
                     Composed(compact.Compact)) { Along = PhysicalAxis.Vertical },
             None: () => Composed(Frames));
 
-        View Composed(Arrangement.Frames film)
-            => Collection.Compared.Filter(compared => frame.Rows.Keys.Count > 0 && (compared.Shown is ComparisonMode.Slices || compared.Pictures.Count + frame.Rows.Keys.Count > 1)).Match(
-                Some: compared => Compared(film, frame, compared, new SKSize(width, float.Max(1f, film.Height.Based(theme.Control * (compared.Shown is ComparisonMode.Slices ? 4f : 6f), width, theme)))),
-                None: () => Strip(film, frame, new SKSize(width, float.Max(1f, film.Height.Based(theme.Control, width, theme)))));
+        static bool Positive(float weight) => weight is > 0f and < float.PositiveInfinity;
+
+        View Composed(Arrangement.Frames film) {
+            Option<ImageComparison> comparison = Collection.Compared.Filter(compared => !rows.Keys.IsEmpty && (compared.Shown is ComparisonMode.Slices || compared.Pictures.Count + rows.Keys.Count > 1));
+            float fit = comparison.Map(compared => {
+                int count = compared.Pictures.Count + rows.Keys.Count;
+                int panes = compared.Shown switch {
+                    ComparisonMode.SideBySide => count,
+                    ComparisonMode.Difference => count - 1,
+                    ComparisonMode.Slices or ComparisonMode.Wipe => 1,
+                };
+                float height = width / (float)Collection.Aspect;
+                return float.MinNumber(context.Height, compared.Shown.Along.Map(horizontal: height / panes, vertical: height * panes));
+            }).IfNone(theme.Control);
+            SKSize size = new(width, float.Max(1f, film.Height.Based(float.IsFinite(fit) ? fit : theme.Control, width, theme)));
+            return comparison.Match(Some: compared => Compared(film, frame, compared, size), None: () => Strip(film, frame, size));
+        }
     }
 
     // --- [STRIP]
@@ -49,11 +66,10 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
         Option<View> addition = Collection.Addition(frame.Context.Format.Culture)
             .Map(add => add with { BoxSizing = BoxSizing.Fixed(new SKSize(size.Height, size.Height)) });
         (float spacing, Seq<float> settled, SKSize footprint) = Fitted(film, frame, size, addition.IsSome);
-        TrackPartition target = TrackPartition.FromWidths(settled);
+        (TrackPartition target, double natural) = TrackPartition.Measured(settled);
         (TrackPartition sampled, Option<double> points) = Sampled(target, frame.Rows.Keys, None, frame.Context.Theme);
-        float natural = Extents.Summed(settled, 0f);
-        float extent = points.Map(float.CreateSaturating).IfNone(natural);
-        Seq<float> widths = sampled == target && extent.CompareTo(natural) is 0 ? settled : sampled.Widths.Map(share => share * extent).Strict();
+        float extent = float.CreateSaturating(points.IfNone(natural));
+        Seq<float> widths = sampled == target && extent.CompareTo((float)natural) is 0 ? settled : sampled.Widths.Map(share => share * extent).Strict();
         Seq<Key> tiles = frame.Rows.Keys + addition.Bind(static add => add.Key).ToSeq();
         float height = square ? widths.Max(addition.Map(_ => size.Height).IfNone(0f)) : size.Height;
         return Surfaced(frame.Choose.Drawn(member => new View.List(PhysicalAxis.Horizontal, tiles, key => frame.Rows.ByKey.Find(key).Map(tile => {
@@ -88,9 +104,9 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
         float spacing = dense ? film.DenseGap.Map(theme.Points).IfNone(gap) : gap;
         float room = float.Max(0f, Extents.WithoutGaps(size.Width, spacing, frame.Rows.Keys.Count) - (adding ? size.Height + spacing : 0f));
         float share = float.Clamp((room - (frame.Lead.IsSome ? selected : 0f)) / int.Max(1, frame.Rows.Keys.Count - (frame.Lead.IsSome ? 1 : 0)), least, float.Max(rest, least));
-        Seq<float> widths = TrackSize.Distributed(frame.Weights.Map((weight, index) =>
+        Seq<float> widths = TrackSize.Distributed(frame.Rows.Keys.Map((_, index) =>
             (weighed, frame.Lead == Some(index), frame.Over.Map(at => int.Abs(index - at)).ToNullable()) switch {
-                (true, _, _) => new TrackSize(0f, Weight: weight),
+                (true, _, _) => new TrackSize(0f, Weight: frame.Weights[index]),
                 (false, true, _) => Yielding(selected, tier: 2, firm: film.Widths == FramePolicy.PinnedChosen),
                 (false, false, 0) => Yielding(dense ? float.Max(share, magnifiedWidth) : hoveredWidth, tier: 1),
                 (false, false, int away) when dense && neighbors.At(away - 1).ToNullable() is float near => Yielding(float.Max(share, near), tier: 1),
@@ -189,16 +205,14 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
         => context.RightToLeft && along == PhysicalAxis.Horizontal ? tiles.Rev() : tiles;
 
     private Option<View> Tracked(Seq<(Option<T> Item, float Length)> tiles, float spacing, PhysicalAxis along)
-        => Collection.Track.Filter(_ => tiles.Exists(static tile => tile.Item.IsSome)).Map<View>(draw => {
+        => Collection.Track.Filter(_ => tiles.Exists(static tile => tile.Item.IsSome)).Map(draw => {
             Ruler ruler = Ruler.Of(tiles.Map(static tile => tile.Length), spacing);
             Seq<(T Item, float Start, float End)> spans = tiles.Map((tile, index) => tile.Item.Map(item => {
                 (float start, float extent) = ruler.At(index);
                 return (item, start, start + extent);
             })).Somes().Strict();
             Sizing length = new Sizing.Fixed(new StyleLength(ruler.Total));
-            return new View.Layers(draw(spans).Stretched(along)) {
-                BoxSizing = along.Map(horizontal: new BoxSizing(length, Sizing.Content), vertical: new BoxSizing(Sizing.Content, length)),
-            };
+            return new View.Layers(draw(spans).Stretched(along)).Resized(along, length);
         });
 
     private View Surfaced(View primary, Option<View> track, Sizing height, Behavior transfers, BuildContext context, PhysicalAxis along) {

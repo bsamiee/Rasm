@@ -45,7 +45,7 @@ internal sealed class ColorBoundary {
     internal SKColorF ToWorking(Unicolour color)
         => Encoding.Filter(_ => color.Configuration == Configuration).Match(
             Some: encoding => {
-                (double red, double green, double blue) = color.GetRepresentation(encoding);
+                (double red, double green, double blue) = color.GetTriplet(encoding);
                 return new((float)red, (float)green, (float)blue, (float)color.Alpha.A);
             },
             None: () => ToWorking(color.ToSKColorF()));

@@ -17,7 +17,6 @@ public static class AppSettings {
     private static readonly SettingsNode s_general = SettingsNode.Options.Child("General");
     private static readonly SettingsNode s_mouse = SettingsNode.Options.Child("Mouse");
     private static readonly SettingsNode s_modelAid = SettingsNode.Options.Child("ModelAid");
-    private static readonly SettingsNode s_appearance = SettingsNode.Options.Child("Appearance");
     private static readonly SettingsNode s_graphics = SettingsNode.Options.Child("OpenGL");
     private static readonly SettingsNode s_themes = SettingsNode.Options.Child("Themes");
     private static readonly SettingsNode s_runtime = SettingsNode.Application.Child("UI").Child("Settings");
@@ -160,13 +159,13 @@ public static class AppSettings {
 
     // --- [APPEARANCE]
 
-    public static Preference<Option<int>> DirectionArrowThickness { get; } = Stored<int>(s_appearance);
+    public static Preference<Option<int>> DirectionArrowThickness { get; } = Stored<int>(SettingsNode.Appearance);
 
-    public static Preference<Option<System.Drawing.Color>> DirectionArrowColorU { get; } = Stored<System.Drawing.Color>(s_appearance);
-    public static Preference<Option<System.Drawing.Color>> DirectionArrowColorV { get; } = Stored<System.Drawing.Color>(s_appearance);
-    public static Preference<Option<System.Drawing.Color>> DirectionArrowColorW { get; } = Stored<System.Drawing.Color>(s_appearance);
+    public static Preference<Option<System.Drawing.Color>> DirectionArrowColorU { get; } = Stored<System.Drawing.Color>(SettingsNode.Appearance);
+    public static Preference<Option<System.Drawing.Color>> DirectionArrowColorV { get; } = Stored<System.Drawing.Color>(SettingsNode.Appearance);
+    public static Preference<Option<System.Drawing.Color>> DirectionArrowColorW { get; } = Stored<System.Drawing.Color>(SettingsNode.Appearance);
 
-    public static Preference<Option<bool>> ShowViewportBorder { get; } = Stored<bool>(s_appearance);
+    public static Preference<Option<bool>> ShowViewportBorder { get; } = Stored<bool>(SettingsNode.Appearance);
 
     // --- [GRAPHICS]
 

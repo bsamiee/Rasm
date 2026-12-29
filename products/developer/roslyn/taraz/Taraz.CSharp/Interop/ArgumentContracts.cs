@@ -68,11 +68,10 @@ public sealed class RefusedArgumentRule() : CompilationStartAnalyzer(Descriptors
             IConversionOperation conversion => conversion.Operand,
             IPropertyReferenceOperation { Property.SetMethod.Parameters: [.., var last], Parent: ISimpleAssignmentOperation assignment }
                 when assignment.Target == operation && parameter?.Ordinal == last.Ordinal => assignment.Value,
-            IInvocationOperation { TargetMethod.ReducedFrom: not null } call when parameter?.Ordinal is 0 => call.Instance,
+            IInvocationOperation { TargetMethod.ReducedFrom: not null } call when parameter is not null => parameter.Ordinal is 0 ? call.Instance : Argument(call, parameter.Ordinal - 1),
             IBinaryOperation binary => parameter?.Ordinal is 0 ? binary.LeftOperand : binary.RightOperand,
             IUnaryOperation unary => unary.Operand,
-            _ => operation.ChildOperations.OfType<IArgumentOperation>().FirstOrDefault(argument => argument.Parameter?.Ordinal
-                + (operation is IInvocationOperation { TargetMethod.ReducedFrom: not null } ? 1 : 0) == parameter?.Ordinal)?.Value,
+            _ => parameter is null ? null : Argument(operation, parameter.Ordinal),
         };
 
     private static ImmutableArray<IOperation> Values(IOperation input, DataFlow flow)
@@ -89,11 +88,9 @@ public sealed class RefusedArgumentRule() : CompilationStartAnalyzer(Descriptors
 
     private static IEnumerable<IOperation> Elements(IOperation collection)
         => collection switch {
-            IArrayCreationOperation { Initializer.ElementValues: var elements } => elements,
-            ICollectionExpressionOperation { Elements: var elements } => elements,
             IObjectCreationOperation { Initializer.Initializers: var additions }
                 => additions.OfType<IInvocationOperation>().Select(static call => Argument(call, 0)).OfType<IOperation>(),
-            _ => [],
+            _ => InitializedElements(collection),
         };
 
     // --- [CONDITIONS]
