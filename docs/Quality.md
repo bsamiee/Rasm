@@ -259,4 +259,4 @@ Steps of `.config/hk.pkl` share one form:
 - `ast-grep` takes no `--format` beside `--update-all`, which then writes no fix and exits 0
 - Shell steps holding a pipe set `shell = "bash -o errexit -o pipefail -c"`, as a missing program before a pipe otherwise passes
 
-VS Code uses the workspace TypeScript SDK and Oxlint, Roslyn with `.editorconfig`, clangd with CMake compile databases, and metal-analyzer with `.config/metal.cfg`. Use Problems to inspect diagnostics from open files and the Nx project targets for workspace coverage.
+VS Code uses the workspace TypeScript SDK and Oxlint, Roslyn with `.editorconfig`, and clangd with CMake compile databases. When you open or save a shader, metal-analyzer uses `.config/metal.cfg` and `-fsyntax-only` to report front-end diagnostics without generating AIR. Use Problems to inspect diagnostics from open files and the Nx project targets for workspace coverage.
