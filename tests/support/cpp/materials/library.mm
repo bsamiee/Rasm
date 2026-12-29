@@ -167,23 +167,20 @@ auto Library::appearance(std::span<const Node> chain) const -> std::expected<app
         material_property_slope_variance,
         material_property_coat_height);
     const auto window = [&](material_program& source, int texel) {
-        return bake(source, {.origin = {}, .texel = std::exp2(static_cast<float>(texel)), .width = side, .height = side, .row_mask = rows, .pace = scheduling_pace_frame})
-            .and_then([&](const Baked& baked) {
-                const auto over = [&](auto read) {
-                    return std::views::indices(std::size_t{side} * side)
-                           | std::views::transform([&, read](std::size_t at) { return read(baked, at % side, at / side); })
-                           | std::ranges::to<std::vector>();
-                };
-                const auto level = [](const Baked& from, std::size_t x, std::size_t y) static { return from.at(material_property_coat_height, x, y); };
-                constexpr auto sound = [](float value) static { return std::isfinite(value); };
-                appearance::Window made{.texel = texel, .side = side, .color = over(color_and_roughness), .height = over(level)};
-                const auto pixels = std::views::indices(made.height.size());
-                const auto bad = std::ranges::find_if_not(pixels, [&](std::size_t at) { return sound(made.height[at]) && std::ranges::all_of(made.color[at], sound); });
-                return bad == pixels.end()
-                           ? std::expected<appearance::Window, Compute_error>{std::move(made)}
-                           : metal::failure(Compute_failure::readback,
-                                 std::format("At ({}, {}) with 2^{} m texels, color and roughness are {} and coat height is {}", *bad % side, *bad / side, texel, made.color[*bad], made.height[*bad]));
-            });
+        return bake(source, {.origin = {}, .texel = std::exp2(static_cast<float>(texel)), .width = side, .height = side, .row_mask = rows}).and_then([&](const Baked& baked) {
+            const auto over = [&](auto read) {
+                return std::views::indices(std::size_t{side} * side) | std::views::transform([&, read](std::size_t at) { return read(baked, at % side, at / side); }) | std::ranges::to<std::vector>();
+            };
+            const auto level = [](const Baked& from, std::size_t x, std::size_t y) static { return from.at(material_property_coat_height, x, y); };
+            constexpr auto sound = [](float value) static { return std::isfinite(value); };
+            appearance::Window made{.texel = texel, .side = side, .color = over(color_and_roughness), .height = over(level)};
+            const auto pixels = std::views::indices(made.height.size());
+            const auto bad = std::ranges::find_if_not(pixels, [&](std::size_t at) { return sound(made.height[at]) && std::ranges::all_of(made.color[at], sound); });
+            return bad == pixels.end()
+                       ? std::expected<appearance::Window, Compute_error>{std::move(made)}
+                       : metal::failure(Compute_failure::readback,
+                             std::format("At ({}, {}) with 2^{} m texels, color and roughness are {} and coat height is {}", *bad % side, *bad / side, texel, made.color[*bad], made.height[*bad]));
+        });
     };
     return program(chain).and_then([&](const auto& made) {
         return window(*made, -12).and_then([&](appearance::Window grain) {
