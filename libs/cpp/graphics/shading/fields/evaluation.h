@@ -64,7 +64,6 @@ static_assert(sizeof(field_follower) == 32U && alignof(field_follower) == 4U && 
 
 constant uint fields_form [[function_constant(field_form_constant)]];
 constant uint fields_kinds [[function_constant(field_kinds_constant)]];
-constant uint active_field_kinds = is_function_constant_defined(fields_kinds) ? fields_kinds : ~0U;
 
 template <typename... Type>
 struct Field_types {
@@ -208,12 +207,12 @@ struct Field_reading {
     }
 
     template <uint Number, typename First, typename... Rest>
-    [[gnu::always_inline]] auto chosen_from(const Field_site& at) const -> Field_sample {
-        const bool used = (active_field_kinds & field_kind_bit(Number)) != 0U;
+    [[gnu::always_inline]] auto chosen_from(const Field_site& at, const uint kinds) const -> Field_sample {
+        const bool used = (kinds & field_kind_bit(Number)) != 0U;
         if constexpr (sizeof...(Rest) == 0U) {
             return used ? sampled<First>(at) : Field_sample();
         } else {
-            return used && step().type == Number ? sampled<First>(at) : chosen_from<Number + 1U, Rest...>(at);
+            return used && step().type == Number ? sampled<First>(at) : chosen_from<Number + 1U, Rest...>(at, kinds);
         }
     }
 };
@@ -286,11 +285,12 @@ template <typename State, typename Host, typename Take, typename... Type>
     metal::array<Field_sample, field_places + 1> held{};
     const device uchar* const first = static_cast<const device uchar*>(chain);
     const uint steps = types.form != field_chain_form_none && chain != nullptr ? static_cast<const device field_chain_header*>(chain)->steps : 0U;
+    const uint kinds = steps > 0U && is_function_constant_defined(fields_kinds) ? fields_kinds : ~0U;
     return fold_chain<field_steps_limit>(first + sizeof(field_chain_header), steps, start, [&](const device uchar* const record, const State state) __attribute__((always_inline)) {
         const field_reach reach = field_reach(reinterpret_cast<const device field_step*>(record)->reach);
         const Sited_host<Host> own = reach != field_reach_texel ? sited_once(host, at, reach) : Sited_host<Host>{host, at};
         const Field_reading<Host> read{held, record, own.host};
-        const Field_sample found = read.template chosen_from<1U, Type...>(own.at);
+        const Field_sample found = read.template chosen_from<1U, Type...>(own.at, kinds);
         const State next = take(state, read, found);
         held[read.step().place] = found;
         return next;
