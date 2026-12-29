@@ -207,7 +207,8 @@ Metal compilation:
 - Pass `ShaderBundle(.module, digest: shaderInterfaceDigest)` as `bundle:`. `PipelineLibrary` refuses a metallib built from other headers
 - A bundle can ship `default.mtl4archive` beside `default.metallib`. `PipelineLibrary` searches it before the renderer’s cache, except during shader validation or pipeline script capture
 - State the digest of a library loaded elsewhere in `PipelineLibrary(device:library:digest:)`, or none for one without a `layout_` function
-- SwiftPM tracks declared inputs to the whole build command. Compiler dependency files narrow recompilation within it to affected AIR objects
+- SwiftPM tracks the whole build command. Metal reads the public and interface header search paths of CMake dependencies. Private host headers must not change every shader's compiler arguments
+- Compiler dependency files narrow recompilation to affected AIR objects
 - SwiftPM can run one compiler command per library concurrently. Compare the source inputs of those commands for overlap. A header can reach several libraries without producing another AIR object
 - `MetalCompiler` shares `textures.pcm` and AIR files across checkouts in the `metal-air` cache. Its key includes the SDK path and build version. Project headers contribute their content digests
 - It tries `METAL_AIR_CACHE_DIR`, `CCHROOT`, `XDG_CACHE_HOME`, the user cache and the temporary directory in order

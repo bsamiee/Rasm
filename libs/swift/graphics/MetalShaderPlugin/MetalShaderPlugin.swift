@@ -51,7 +51,8 @@ extension Target {
         let manifests = files.filter { $0.lastPathComponent == manifest.lastPathComponent }
         return try manifests.first { $0.filePath == manifest.filePath }.map { file throws(ShaderPluginError) in
             let text = try file.reading { try String(contentsOf: file, encoding: .utf8) }
-            let keywords = Set([")", "BASE_DIRS", "FILE_SET", "FILES", "INTERFACE", "PRIVATE", "PUBLIC", "TYPE"])
+            let scopes = Set(["INTERFACE", "PRIVATE", "PUBLIC"])
+            let keywords = scopes.union([")", "BASE_DIRS", "FILE_SET", "FILES", "TYPE"])
             let tokens = text.matches(of: /(?:#\[\[[\s\S]*?\]\]|#[^\n\r]*)|"((?:\\.|[^"\\])*)"|([()])|([^\s()#"]+)/).compactMap { match -> (word: String, quoted: Bool)? in
                 switch (match.output.1, match.output.2, match.output.3) {
                 case (let quoted?, _, _): (String(quoted).replacing(/\\(.)/) { escaped in String(escaped.output.1) }, true)
@@ -59,12 +60,14 @@ extension Target {
                 default: nil
                 }
             }
-            func literals(after keyword: String) -> [String] {
-                tokens.indices.filter { !tokens[$0].quoted && tokens[$0].word == keyword }.flatMap { index in
+            func literals(after keyword: String, exported: Bool = false) -> [String] {
+                tokens.indices.filter { index in
+                    !tokens[index].quoted && tokens[index].word == keyword && (!exported || tokens[..<index].last { !$0.quoted && scopes.contains($0.word) }?.word != "PRIVATE")
+                }.flatMap { index in
                     tokens[(index + 1)...].prefix { $0.quoted || !keywords.contains($0.word) }.compactMap { $0.word.contains("$") ? nil : $0.word }
                 }
             }
-            let search = literals(after: "BASE_DIRS").uniqued(on: \.self).map { URL(filePath: $0, directoryHint: .isDirectory, relativeTo: base).absoluteURL.canonical }.filter(\.isDirectory)
+            let search = literals(after: "BASE_DIRS", exported: true).uniqued(on: \.self).map { URL(filePath: $0, directoryHint: .isDirectory, relativeTo: base).absoluteURL.canonical }.filter(\.isDirectory)
             let nested = manifests.filter { $0 != file }.map { $0.deletingLastPathComponent().pathComponents }
             switch nested {
             case []: return (files, search)
